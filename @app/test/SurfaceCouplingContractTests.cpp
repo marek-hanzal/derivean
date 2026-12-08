@@ -1,6 +1,10 @@
 // Cohesive GPU contract fixtures for deterministic two-way surface coupling and composite volume,
 // enthalpy, and horizontal momentum conservation across coarse-fine overlaps and wet/dry rings (975 lines).
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
 #include "GpuContractTests.hpp"
 #include "SurfaceLocalRefluxTests.hpp"
 

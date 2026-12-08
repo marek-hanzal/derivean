@@ -1,4 +1,10 @@
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "runner/fn/StepDesktopGpuFrame.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "surface/transport/SurfaceBudgetMeasurements.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"

@@ -1,6 +1,10 @@
 #include "SurfaceDragHeatingTests.hpp"
 
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"

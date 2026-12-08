@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 
+#include "simulation/service/GpuSimulationEngine.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuSubmissionFences.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"

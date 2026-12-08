@@ -1,5 +1,11 @@
 // Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion, sensible heat & optical emissivity (#118), basalt-granite lithology, and #146 water drag at both scales (1189 lines).
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "runner/fn/StepDesktopGpuFrame.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 #include "PlanetThinFilmContractTests.hpp"
 

@@ -1,5 +1,12 @@
 // Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback (including Reset + live 1x/3x microsteps), and #142 atomic async & blocking planet+mantle readback fault injection (2682 lines).
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 #include "PlanetDepthDiagnosticTests.hpp"
 

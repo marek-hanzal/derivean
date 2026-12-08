@@ -1,6 +1,12 @@
 #include "LandingMaterializationRollbackTests.hpp"
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
+#include "simulation/service/GpuSimulationEngine.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"

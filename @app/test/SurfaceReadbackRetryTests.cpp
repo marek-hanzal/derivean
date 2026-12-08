@@ -1,7 +1,13 @@
 // Cohesive GPU regression fixtures for stale planetary readback during landing, live shifts, and surface edits (379 lines).
 #include "SurfaceReadbackRetryTests.hpp"
 
-#include "GpuContractTestHelpers.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
