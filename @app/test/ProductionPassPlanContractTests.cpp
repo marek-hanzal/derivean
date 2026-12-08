@@ -1,6 +1,8 @@
 // Cohesive production-path GPU contract test verifying live GpuSimulationEngine pass-plan parity across
 // toggle combinations, runtime toggle recompilation, post-dispatch GPU phase equilibrium, and rejection of
 // missing or unbound production equilibration passes (#136, 532 lines).
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "ProductionPassPlanContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -8,13 +10,17 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 #include "planet/type/PlanetConfiguration.hpp"
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "frame/fn/SimulationExecutionPlanDispatch.hpp"
+#include "replay/fn/ResetSurfaceRegionPersistence.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "frame/fn/RecordGpuSimulationFrame.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL.h>
 #include <array>

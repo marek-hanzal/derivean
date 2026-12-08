@@ -1,9 +1,10 @@
 #include "OrbitalPlayerArrowContractTests.hpp"
 
 #include "globe/fn/RaycastPlanetGlobe.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <array>
 #include <cmath>

@@ -4,9 +4,11 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "math/type/Vector3Double.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <algorithm>

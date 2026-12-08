@@ -1,33 +1,35 @@
-// Zero-work eviction replay preserves and retries its departure ledger even without pending evolution (338 lines).
+// Zero-work eviction replay preserves and retries its departure ledger even without pending evolution (340 lines).
 #include "surface/persistence/DepartureLedgerScenarios.hpp"
 
 #include "surface/persistence/DepartureLedgerFixture.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
-#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
-#include "simulation/fn/SurfaceRegionReplay.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "surface/fn/TransferSurfaceBuffers.hpp"
+#include "surface/fn/InitializeSurfaceDomains.hpp"
+#include "surface/fn/PublishOriginFootProbe.hpp"
+#include "thermal/fn/SurfaceRadiativeCoolingDispatch.hpp"
+#include "replay/fn/ResetSurfaceRegionPersistence.hpp"
+#include "surface/landing/fn/PreparePendingSurfaceTransition.hpp"
+#include "replay/fn/SurfaceRegionReplay.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>

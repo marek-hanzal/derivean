@@ -6,7 +6,13 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "world/type/FrameDiagnosticReport.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <chrono>

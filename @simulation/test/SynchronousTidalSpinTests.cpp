@@ -1,4 +1,6 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
+#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 
 #include <cmath>
 #include <cstdio>

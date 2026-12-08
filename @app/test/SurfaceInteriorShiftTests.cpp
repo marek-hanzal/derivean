@@ -1,15 +1,27 @@
-// Cohesive interior shift, nearby landing, and cold replay GPU contracts with a shared fixture (366 lines).
+// Cohesive interior shift, nearby landing, and cold replay GPU contracts with a shared fixture (378 lines).
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "SurfaceInteriorShiftTests.hpp"
 
 #include "SurfaceHostBoundaryFixture.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "surface/fn/TransferSurfaceSnapshot.hpp"
+#include "planet/fn/ReadPlanetState.hpp"
+#include "replay/fn/ResetSurfaceRegionPersistence.hpp"
+#include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
+#include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
+#include "surface/landing/fn/PreparePendingSurfaceTransition.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "frame/fn/RecordGpuSimulationFrame.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "math/type/Vector3Double.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>

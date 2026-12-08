@@ -1,11 +1,16 @@
-// Cohesive SDL desktop resize fixtures for ordered events, picking, dragging, and stationary inspection (299 lines).
+// Cohesive SDL desktop resize fixtures for ordered events, picking, dragging, and stationary inspection (304 lines).
 #include "DesktopMapResizeTests.hpp"
 
-#include "input/fn/DesktopInputHandler.hpp"
+#include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "input/event/fn/HandleDesktopEvent.hpp"
+#include "input/type/DesktopInputState.hpp"
+#include "input/type/DesktopViewport.hpp"
+#include "ui/service/DiagnosticHud.hpp"
 #include "input/service/DesktopEventQueue.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "planet/inspection/fn/SamplePlanetCell.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
 
 #include <array>
 #include <cmath>

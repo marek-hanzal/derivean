@@ -1,4 +1,4 @@
-// Cohesive production GPU contracts for thin-film enthalpy, radiative and geothermal exchange, and drainage (386 lines).
+// Cohesive production GPU contracts for thin-film enthalpy, radiative and geothermal exchange, and drainage (395 lines).
 #include "SurfaceFilmThermalContractTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -7,16 +7,19 @@
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "surface/fixture/SurfaceCellIndex.hpp"
 #include "surface/transport/SurfaceBudgetMeasurements.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
 
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
-#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "surface/fn/TransferSurfaceBuffers.hpp"
+#include "surface/fn/DispatchSurfaceStep.hpp"
+#include "thermal/fn/SurfaceRadiativeCoolingDispatch.hpp"
 
 #include <algorithm>
 #include <array>

@@ -1,25 +1,26 @@
-// A single controlled radiative exchange ledger compares accumulated live and deep-time energy at double-single precision (341 lines).
+// A single controlled radiative exchange ledger compares accumulated live and deep-time energy at double-single precision (342 lines).
 #include "clock/radiation/RadiationClockChecks.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "surface/fixture/SurfaceCellIndex.hpp"
 #include "surface/transport/SurfaceBudgetMeasurements.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
-#include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
 
 #include <algorithm>
 #include <array>

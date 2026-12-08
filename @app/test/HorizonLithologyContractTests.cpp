@@ -1,4 +1,4 @@
-// Shared offscreen horizon captures compare lithology, depth-weighted phase and thermal emission across LODs (649 lines).
+// Shared offscreen horizon captures compare lithology, depth-weighted phase and thermal emission across LODs (652 lines).
 #include "HorizonLithologyContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -8,11 +8,14 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <algorithm>

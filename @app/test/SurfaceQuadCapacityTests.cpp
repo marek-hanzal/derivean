@@ -1,14 +1,14 @@
 #include "GpuContractTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuMaterialTable.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "planet/type/PlanetConfiguration.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "world/fn/RecordSurfaceQuadDrawFinalization.hpp"
-#include "world/type/CameraSubmergenceState.hpp"
-#include "world/type/SurfaceCullUniforms.hpp"
-#include "world/type/SurfaceQuadDrawCommand.hpp"
+#include "gpu/fn/TransferGpuBuffer.hpp"
+#include "surface/visibility/fn/RecordSurfaceQuadDrawFinalization.hpp"
+#include "surface/color/type/CameraSubmergenceState.hpp"
+#include "surface/visibility/type/SurfaceCullUniforms.hpp"
+#include "surface/visibility/type/SurfaceQuadDrawCommand.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>

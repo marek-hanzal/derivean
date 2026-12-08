@@ -1,9 +1,9 @@
 #include "GeothermalFluxDiagnosticTests.hpp"
 
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuPlanetBuffers.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
+#include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"
+#include "planet/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "threading/service/NativeThreadPool.hpp"
 #include "world/type/SimulationWorldState.hpp"

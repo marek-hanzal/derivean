@@ -1,4 +1,4 @@
-// One offscreen render fixture measures coverage while varying underwater camera depth, medium, and angle (787 lines).
+// One offscreen render fixture measures coverage while varying underwater camera depth, medium, and angle (788 lines).
 #include "player/fixture/PlayerWaveScenarios.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -7,9 +7,10 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/teleport/fn/CrosshairTeleport.hpp"
+#include "camera/type/CameraRay.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>

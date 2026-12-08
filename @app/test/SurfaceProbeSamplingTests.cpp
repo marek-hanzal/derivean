@@ -1,4 +1,4 @@
-// One offscreen crosshair fixture covers shoreline thermodynamics, domain seams, cliffs, and the distant horizon (277 lines).
+// One offscreen crosshair fixture covers shoreline thermodynamics, domain seams, cliffs, and the distant horizon (284 lines).
 #include "SurfaceProbeSamplingTests.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -9,7 +9,9 @@
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>

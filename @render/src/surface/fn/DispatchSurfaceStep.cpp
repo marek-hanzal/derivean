@@ -1,6 +1,7 @@
-// Cohesive production surface-step plan recording its continuum, AMR coupling, and thermal pass order (269 lines).
+// Cohesive production surface-step plan recording its continuum, AMR coupling, and thermal pass order (270 lines).
 #include "surface/fn/DispatchSurfaceStep.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "pipeline/type/SimulationPassIdentifier.hpp"

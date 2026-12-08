@@ -1,4 +1,4 @@
-// The same solar arc fixture compares initial irradiance, live steps, and the short-arc GPU integral across backend tolerances (259 lines).
+// The same solar arc fixture compares initial irradiance, live steps, and the short-arc GPU integral across backend tolerances (260 lines).
 #include "clock/solar/SolarClockChecks.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -14,10 +14,11 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "math/type/Vector3Double.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
 
 #include <algorithm>
 #include <array>

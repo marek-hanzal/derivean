@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #77 mixed melt/crust AMR coupling, conservative restriction equilibration, and reflux (783 lines).
+// Cohesive GPU contract test suite for #77 mixed melt/crust AMR coupling, conservative restriction equilibration, and reflux (791 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
@@ -11,11 +11,13 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
-#include "simulation/type/SurfaceCouplingRefluxUniforms.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "gpu/fn/TransferGpuBuffer.hpp"
+#include "surface/fn/TransferSurfaceBuffers.hpp"
+#include "surface/fn/DispatchSurfaceCoupling.hpp"
+#include "surface/coupling/type/SurfaceCouplingRefluxUniforms.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 
 #include <SDL3/SDL_timer.h>
 #include <algorithm>

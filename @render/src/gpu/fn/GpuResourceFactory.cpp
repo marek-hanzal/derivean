@@ -10,7 +10,7 @@
 #include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 #include "gpu/type/GpuHorizonSeamTriangle.hpp"
 #include "material/type/RheologyModel.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
 #include "planet/mantle/fn/PlanetMantleDiffusionSchedule.hpp"
 #include "frame/fn/SimulationExecutionPlanDispatch.hpp"

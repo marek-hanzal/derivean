@@ -1,12 +1,16 @@
-// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/sub-background/zero-background radiative balance, deep-time jump replay, and ledger conservation (1331 lines).
+// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/sub-background/zero-background radiative balance, deep-time jump replay, and ledger conservation (1343 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "runner/fn/StepDesktopGpuFrame.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "surface/transport/SurfaceBudgetMeasurements.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 #include "SurfaceFilmThermalContractTests.hpp"
@@ -17,7 +21,7 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"
 
 #include <algorithm>
 #include <array>

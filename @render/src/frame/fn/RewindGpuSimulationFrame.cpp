@@ -1,10 +1,12 @@
-// Cohesive rollback contract capturing and restoring the same recorded-frame host state, clocks and protected GPU slots (282 lines).
+// Cohesive rollback contract capturing and restoring the same recorded-frame host state, clocks and protected GPU slots (284 lines).
 #include "frame/fn/RewindGpuSimulationFrame.hpp"
 #include "surface/fn/BackupSurfacePersistenceForPlanetReset.hpp"
-#include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "replay/fn/CommittedSimulationEventLedger.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include <algorithm>
 #include <cmath>
 

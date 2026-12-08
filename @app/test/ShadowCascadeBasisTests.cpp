@@ -1,6 +1,6 @@
 #include "ShadowCascadeBasisTests.hpp"
 
-#include "world/fn/ShadowCascadeBuilder.hpp"
+#include "shadow/fn/ShadowCascadeBuilder.hpp"
 
 #include <glm/geometric.hpp>
 

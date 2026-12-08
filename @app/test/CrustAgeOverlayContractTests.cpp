@@ -3,8 +3,9 @@
 #include "OrbitalFrameCapture.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <algorithm>

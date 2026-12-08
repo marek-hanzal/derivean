@@ -1,5 +1,10 @@
-// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, split simulation clock (#132), elevation histogram, and GPU arc-parameter contract tests (1810 lines).
+// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, split simulation clock (#132), elevation histogram, and GPU arc-parameter contract tests (1815 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
+#include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
+#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
 #include "time/fn/SimulationClockOperations.hpp"

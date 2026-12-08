@@ -4,7 +4,8 @@
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "surface/fixture/SurfaceCellIndex.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include "material/fn/PhaseEquilibrium.hpp"
 

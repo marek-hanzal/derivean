@@ -4,7 +4,8 @@
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "lighting/fn/AtmosphericOpticalDepth.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 namespace derivean::render::world {
 

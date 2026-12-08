@@ -1,28 +1,30 @@
-// One host-boundary crossing verifies all authoritative GPU resources through a single injected failure and retry (467 lines).
+// One host-boundary crossing verifies all authoritative GPU resources through a single injected failure and retry (469 lines).
 #include "clock/replay/BudgetedReplayScenarios.hpp"
 #include "surface/reanchor/LiveShiftRollbackFixture.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
-#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
-#include "simulation/fn/SurfaceRegionReplay.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "gpu/fn/TransferGpuBuffer.hpp"
+#include "surface/fn/TransferSurfaceSnapshot.hpp"
+#include "surface/fn/DispatchSurfaceShift.hpp"
+#include "thermal/fn/SurfaceRadiativeCoolingDispatch.hpp"
+#include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
+#include "replay/fn/SurfaceRegionReplay.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
 
 #include <algorithm>
 #include <array>

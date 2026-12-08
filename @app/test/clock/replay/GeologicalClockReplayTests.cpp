@@ -1,24 +1,29 @@
-// The complete warp, live resume, and replay sequence carries one split clock through submission rollback and bit-exact replay (485 lines).
+// The complete warp, live resume, and replay sequence carries one split clock through submission rollback and bit-exact replay (490 lines).
 #include "clock/replay/ReplayClockChecks.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
+#include "time/type/SimulationClock.hpp"
 
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "math/type/Vector3Double.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
 
 #include <algorithm>
 #include <array>

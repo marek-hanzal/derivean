@@ -5,9 +5,9 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL_stdinc.h>

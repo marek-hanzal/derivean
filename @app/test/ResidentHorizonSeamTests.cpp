@@ -1,4 +1,5 @@
-// Cohesive D3 collar regression with GPU depth, shadow and probe readback across a live shift (260 lines).
+// Cohesive D3 collar regression with GPU depth, shadow and probe readback across a live shift (263 lines).
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -7,10 +8,12 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/constant/LocalSurfaceColorDepth.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "surface/color/constant/LocalSurfaceColorDepth.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <algorithm>

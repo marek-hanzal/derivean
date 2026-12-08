@@ -2,10 +2,15 @@
 
 #include "camera/type/CameraRay.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/locomotion/fn/StepPlayerLocomotion.hpp"
+#include "player/teleport/fn/CrosshairTeleport.hpp"
 #include "player/type/PlayerLocomotionCommand.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "math/type/Vector3Double.hpp"
 
 #include <cmath>
 #include <cstdio>

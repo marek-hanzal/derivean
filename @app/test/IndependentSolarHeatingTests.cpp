@@ -1,4 +1,5 @@
-// Cohesive GPU contract for independent radiation switches, shortwave-only phase feedback and saturation, and their A/B and surface HUD reporting (303 lines).
+// Cohesive GPU contract for independent radiation switches, shortwave-only phase feedback and saturation, and their A/B and surface HUD reporting (309 lines).
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "AblationExperimentRunner.hpp"
 #include "GpuContractTests.hpp"
 
@@ -9,7 +10,12 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
 
 #include <array>
 #include <cmath>

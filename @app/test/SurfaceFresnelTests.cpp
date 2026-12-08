@@ -1,12 +1,14 @@
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "GpuContractTests.hpp"
 #include "OrbitalFrameCapture.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuMaterialTable.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "gpu/fn/TransferGpuBuffer.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <algorithm>

@@ -2,7 +2,9 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <algorithm>
 

@@ -1,6 +1,6 @@
 #include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
 #include <algorithm>
 #include <cmath>
 

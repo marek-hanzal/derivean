@@ -2,7 +2,8 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 namespace derivean::application::test {
 

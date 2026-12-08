@@ -1,13 +1,16 @@
-// Landing persistence checks share the same GPU fixtures for nearby shifts, detours, and replay (388 lines).
+// Landing persistence checks share the same GPU fixtures for nearby shifts, detours, and replay (400 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "runner/fn/StepDesktopGpuFrame.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "surface/fixture/SurfaceCellIndex.hpp"
 #include "surface/transport/SurfaceBudgetMeasurements.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "math/type/Vector3Double.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 

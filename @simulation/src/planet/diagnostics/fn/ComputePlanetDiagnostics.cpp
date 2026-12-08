@@ -1,4 +1,4 @@
-// Cohesive reduction of one coherent planet snapshot into extrema, mass, energy, and astronomy telemetry (287 lines).
+// Cohesive reduction of one coherent planet snapshot into extrema, mass, energy, and astronomy telemetry (298 lines).
 #include "planet/diagnostics/type/CellMechanicalEnergy.hpp"
 #include "planet/diagnostics/fn/ComputeCellMechanicalEnergy.hpp"
 #include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"

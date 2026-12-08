@@ -1,16 +1,21 @@
-// Cohesive rendered-depth fixture for relief, one-pixel readback, inspection, and desktop landing (318 lines).
+// Cohesive rendered-depth fixture for relief, one-pixel readback, inspection, and desktop landing (323 lines).
 #include "OrbitalGlobePickingTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
-#include "input/fn/DesktopInputHandler.hpp"
+#include "input/event/fn/HandleDesktopEvent.hpp"
+#include "input/type/DesktopInputState.hpp"
+#include "input/type/DesktopViewport.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "camera/type/CameraState.hpp"
 #include "input/service/OrbitalPointerPicking.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <cmath>

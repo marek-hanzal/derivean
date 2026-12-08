@@ -1,6 +1,10 @@
 #include "GpuContractTests.hpp"
 
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <cmath>
 #include <cstdio>

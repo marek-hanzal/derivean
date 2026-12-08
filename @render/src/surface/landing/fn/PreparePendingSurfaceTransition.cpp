@@ -1,4 +1,4 @@
-// Cohesive landing coordinator preserving departure capture and the priority of the four destination paths (268 lines).
+// Cohesive landing coordinator preserving departure capture and the priority of the four destination paths (269 lines).
 #include "surface/landing/fn/PreparePendingSurfaceTransition.hpp"
 #include "readback/fn/PublishGpuSurfaceProbe.hpp"
 #include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
@@ -15,7 +15,8 @@
 #include "player/fn/ComputePlayerMapPose.hpp"
 #include "replay/fn/CommittedSimulationEventLedger.hpp"
 #include "replay/fn/SurfaceRegionReplay.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

@@ -1,6 +1,8 @@
 #include "thermal/fn/BuildRadiativeJumpUniforms.hpp"
 #include "thermal/fn/PackInteriorUniformVectors.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 #include "time/fn/SimulationClockOperations.hpp"

@@ -1,7 +1,7 @@
 #include "world/service/WorldRenderer.hpp"
 #include "globe/constant/OrbitalGlobeGeometry.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
 #include "globe/type/GlobeVertexUniforms.hpp"
 #include <glm/geometric.hpp>
 

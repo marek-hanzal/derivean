@@ -1,10 +1,13 @@
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "LiveSimulationSchedulerTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "frame/fn/RecordGpuSimulationFrame.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -2,7 +2,7 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "world/type/OrbitalPlayerMarkerUniforms.hpp"
 #include "world/type/SimulationWorldState.hpp"
 

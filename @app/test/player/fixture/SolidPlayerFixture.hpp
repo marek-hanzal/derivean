@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include <glm/vec3.hpp>
 #include <vector>
 

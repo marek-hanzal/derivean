@@ -3,14 +3,16 @@
 #include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
 #include "replay/fn/ResolvePlanetSnapshotEpoch.hpp"
 #include "planet/fn/ReadPlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
 #include "replay/fn/VisitedSurfaceRegions.hpp"
 #include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
 #include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
 #include "surface/fn/InitializeSurfaceDomains.hpp"
 #include "surface/fn/PublishOriginFootProbe.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include <cstdio>
 
 namespace derivean::render::simulation {

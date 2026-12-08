@@ -1,6 +1,7 @@
 // Cohesive Metal GPU contract suite for Slice 4.4 (#97): rate-independent bit-identical geological time-warp across warp speeds and
 // frame budgets, authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram
 // invariants, same-seed GPU A/B ablation comparison (#144), orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2172 lines).
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "AblationExperimentDurationContractTests.hpp"
 #include "GpuContractTests.hpp"
 
@@ -10,11 +11,15 @@
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/type/PlanetDiagnostics.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "world/type/FrameDiagnosticReport.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>

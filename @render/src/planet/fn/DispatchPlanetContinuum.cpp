@@ -1,4 +1,4 @@
-// Cohesive planet finite-volume frame dispatch, including its validated pass order, packed uniforms, and recorded epoch (265 lines).
+// Cohesive planet finite-volume frame dispatch, including its validated pass order, packed uniforms, and recorded epoch (266 lines).
 #include "planet/fn/DispatchPlanetContinuum.hpp"
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 
@@ -11,6 +11,7 @@
 #include <cmath>
 #include "thermal/fn/PackInteriorUniformVectors.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "planet/type/PlanetCellUpdateUniforms.hpp"
 #include "planet/type/PlanetEdgeFluxUniforms.hpp"
 

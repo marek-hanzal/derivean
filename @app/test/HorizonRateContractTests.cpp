@@ -3,7 +3,9 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "ui/fn/ApplyHudTelemetry.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
 
 #include <RmlUi/Core/Core.h>
 #include <SDL3/SDL_gpu.h>

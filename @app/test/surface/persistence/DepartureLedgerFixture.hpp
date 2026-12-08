@@ -1,8 +1,9 @@
 #pragma once
 
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "math/type/Vector3Double.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>

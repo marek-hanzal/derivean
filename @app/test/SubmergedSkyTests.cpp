@@ -1,3 +1,4 @@
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "GpuContractTests.hpp"
 #include "OrbitalFrameCapture.hpp"
 
@@ -5,7 +6,9 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <algorithm>

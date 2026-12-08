@@ -1,12 +1,15 @@
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "GpuContractTests.hpp"
 
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuSubmissionFences.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
-#include "simulation/service/ReplayFenceTimingObserver.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "frame/fn/RecordGpuSimulationFrame.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "frame/fn/GpuSubmissionFences.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "planet/fn/ReadPlanetState.hpp"
+#include "replay/service/ReplayFenceTimingObserver.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
 
 #include <algorithm>
 #include <chrono>

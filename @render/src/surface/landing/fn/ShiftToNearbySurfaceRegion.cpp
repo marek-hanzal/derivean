@@ -1,4 +1,4 @@
-// Cohesive nearby landing transaction protecting and moving authoritative surface buffers before publishing arrival (282 lines).
+// Cohesive nearby landing transaction protecting and moving authoritative surface buffers before publishing arrival (283 lines).
 #include "surface/landing/fn/ShiftToNearbySurfaceRegion.hpp"
 #include "replay/fn/CommitSurfaceReplayFrame.hpp"
 
@@ -6,7 +6,7 @@
 #include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
 #include "replay/fn/ResolvePlanetSnapshotEpoch.hpp"
 #include "planet/fn/ReadPlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
 #include "replay/fn/VisitedSurfaceRegions.hpp"
 #include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
 #include "replay/fn/CompactSurfaceShiftHistory.hpp"
@@ -16,7 +16,8 @@
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "replay/fn/SurfaceRegionReplay.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include <cmath>
 #include <cstdio>
 #include <utility>

@@ -1,20 +1,29 @@
-// Cohesive GPU regression for the edit, live shift, and landing lifecycle (329 lines).
+// Cohesive GPU regression for the edit, live shift, and landing lifecycle (345 lines).
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "SurfaceEditAnchorTests.hpp"
 
 #include "simulation/service/GpuSimulationEngine.hpp"
+#include "frame/fn/RecordGpuSimulationFrame.hpp"
+#include "readback/fn/PublishGpuSurfaceProbe.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "surface/fixture/SurfaceCellIndex.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "surface/fn/TransferSurfaceBuffers.hpp"
+#include "surface/fn/TransferSurfaceSnapshot.hpp"
+#include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
+#include "replay/fn/ResetSurfaceRegionPersistence.hpp"
+#include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
+#include "surface/landing/fn/PreparePendingSurfaceTransition.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 
 #include <algorithm>

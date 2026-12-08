@@ -1,7 +1,8 @@
-// Cohesive production GPU solar panel calibration and analytic fixed-hour-angle dose checks (362 lines).
+// Cohesive production GPU solar panel calibration and analytic fixed-hour-angle dose checks (366 lines).
 #include "SolarPanelCalibrationTests.hpp"
 
-#include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
+#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -9,7 +10,10 @@
 #include "planet/fn/InitializePlanetState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "math/type/Vector3Double.hpp"
 
 #include <algorithm>
 #include <array>

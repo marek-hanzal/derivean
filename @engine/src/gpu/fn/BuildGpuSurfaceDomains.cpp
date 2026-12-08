@@ -1,10 +1,12 @@
-// Cohesive zero-allocation Delaunay spatial patch builder and epoch-keyed planetary vertex snapshot resolver for surface initialization and replay (#107, #111) (259 lines).
+// Cohesive zero-allocation Delaunay spatial patch builder and epoch-keyed planetary vertex snapshot resolver for surface initialization and replay (#107, #111) (261 lines).
 #include "gpu/fn/ComputeDelaunayDualBasis.hpp"
 #include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "math/type/Vector3Double.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <array>

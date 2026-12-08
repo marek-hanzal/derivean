@@ -1,4 +1,5 @@
-// Submerged rendering checks share the same controlled GPU surface, offscreen render and depth readback (359 lines).
+// Submerged rendering checks share the same controlled GPU surface, offscreen render and depth readback (361 lines).
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "GpuContractTests.hpp"
 #include "NeutralDisplayRadiance.hpp"
 #include "VacuumSkyCapture.hpp"
@@ -7,7 +8,8 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <algorithm>

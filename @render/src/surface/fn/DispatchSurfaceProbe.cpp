@@ -1,6 +1,7 @@
 #include "surface/fn/DispatchSurfaceProbe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "horizon/fn/ComputePlanetarySurfaceReliefEnvelope.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include "horizon/fn/RecordHorizonSeamPatch.hpp"
 #include "readback/type/SurfaceProbeUniforms.hpp"

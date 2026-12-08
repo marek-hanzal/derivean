@@ -1,7 +1,12 @@
 #include "DesktopSpaceInputTests.hpp"
 
-#include "input/fn/DesktopInputHandler.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "input/surface/fn/ApplySurfaceKeyboardMovement.hpp"
+#include "input/event/fn/HandleDesktopEvent.hpp"
+#include "input/type/DesktopInputState.hpp"
+#include "input/type/DesktopViewport.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
 
 #include <cstdio>
 

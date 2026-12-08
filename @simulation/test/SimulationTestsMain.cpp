@@ -1,6 +1,11 @@
-// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry, East-positive geography & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (740 lines).
+// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry, East-positive geography & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (758 lines).
 #include "PhaseEquilibriumAndDagTests.hpp"
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
+#include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
+#include "interior/geothermal/fn/ComputeGeothermalProperties.hpp"
+#include "interior/lithosphere/fn/ComputeLithosphereProperties.hpp"
+#include "material/type/MaterialIdentifier.hpp"
+#include "interior/type/PlanetInteriorConfiguration.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -8,8 +13,21 @@
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/diagnostics/type/CellMechanicalEnergy.hpp"
+#include "planet/diagnostics/fn/ComputeCellMechanicalEnergy.hpp"
+#include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"
+#include "planet/inspection/fn/SamplePlanetCell.hpp"
+#include "math/type/Vector3Double.hpp"
+#include "planet/type/PlanetCellSample.hpp"
+#include "planet/type/PlanetDiagnostics.hpp"
+#include "planet/type/PlanetConfiguration.hpp"
+#include "planet/type/PlanetState.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "geography/type/GeographicCoordinatesDegrees.hpp"
+#include "sphere/type/DelaunayBarycentricLocation.hpp"
 
 #include <algorithm>
 #include <cmath>

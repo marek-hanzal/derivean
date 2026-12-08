@@ -5,7 +5,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "runner/fn/StepDesktopGpuFrame.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "surface/fixture/SurfaceCellIndex.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -14,9 +14,12 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "math/type/Vector3Double.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
 
 #include <algorithm>
 #include <array>

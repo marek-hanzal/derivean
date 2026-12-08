@@ -4,7 +4,8 @@
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "lighting/fn/AtmosphericOpticalDepth.hpp"
 #include "lighting/fn/EvaluateSkyLight.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <algorithm>
 #include <cmath>

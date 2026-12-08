@@ -2,7 +2,12 @@
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cmath>

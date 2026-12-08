@@ -1,8 +1,8 @@
-// Cohesive GPU and ledger contract tests for #137 (bounded run-length replay event ledger, complete resident memory accounting, 24h 5.184M-tick & variable-delta bounds, prefix-pruning clock invariance, cancellation rollback, and bit-exact Path A / Path B / #113 GPU replay) (710 lines).
+// Cohesive GPU and ledger contract tests for #137 (bounded run-length replay event ledger, complete resident memory accounting, 24h 5.184M-tick & variable-delta bounds, prefix-pruning clock invariance, cancellation rollback, and bit-exact Path A / Path B / #113 GPU replay) (720 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "surface/transport/SurfaceBudgetMeasurements.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -10,12 +10,16 @@
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
-#include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
+#include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
+#include "replay/fn/ResetSurfaceRegionPersistence.hpp"
+#include "replay/fn/MeasureResidentReplayMemory.hpp"
+#include "replay/fn/CommitSurfaceReplayFrame.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>

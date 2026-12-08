@@ -3,7 +3,8 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "ui/fn/MeasureFramePreparationAndSubmissionMilliseconds.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
 
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ElementDocument.h>

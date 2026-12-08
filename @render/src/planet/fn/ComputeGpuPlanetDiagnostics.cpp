@@ -1,14 +1,21 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (440 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (447 lines).
 #include "planet/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
+#include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
+#include "interior/lithosphere/fn/ComputeLithosphereProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/diagnostics/type/CellMechanicalEnergy.hpp"
+#include "planet/diagnostics/fn/ComputeCellMechanicalEnergy.hpp"
+#include "planet/type/PlanetDiagnostics.hpp"
+#include "planet/type/PlanetConfiguration.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -6,16 +6,16 @@
 #include "readback/fn/PublishGpuSurfaceProbe.hpp"
 #include "gpu/fn/BuildGpuPlanetBuffers.hpp"
 #include "gpu/fn/BuildGpuSurfaceDomains.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
+#include "planet/type/PlanetContinuousSample.hpp"
 #include "planet/fn/UploadPlanetReset.hpp"
 #include "planet/fn/RecordPlanetWriteEpoch.hpp"
 #include "frame/fn/GpuSubmissionFences.hpp"
 #include "replay/fn/ResetSurfaceRegionPersistence.hpp"
 #include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
 #include "surface/fn/InitializeSurfaceDomains.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
 #include <cstdio>
 #include <utility>
 

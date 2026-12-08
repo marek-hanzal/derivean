@@ -1,12 +1,16 @@
-// Cohesive GPU planet readback tests for captured step metadata, published diagnostics, and inspection staging (262 lines).
+// Cohesive GPU planet readback tests for captured step metadata, published diagnostics, and inspection staging (267 lines).
 #include "GpuContractTests.hpp"
 
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "frame/fn/RecordGpuSimulationFrame.hpp"
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
+#include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "planet/fn/ReadPlanetState.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <algorithm>
 #include <array>

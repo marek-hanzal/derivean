@@ -1,6 +1,8 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
+#include "planet/type/PlanetConfiguration.hpp"
+#include "planet/type/PlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <array>

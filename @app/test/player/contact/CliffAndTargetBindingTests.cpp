@@ -1,3 +1,4 @@
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "player/fixture/PlayerFootprintScenarios.hpp"
 
 #include "player/fixture/SolidPlayerFixture.hpp"

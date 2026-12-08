@@ -1,19 +1,20 @@
-// Cohesive GPU surface-shift depth, dry material and boundary ledger regressions sharing one fixture (267 lines).
+// Cohesive GPU surface-shift depth, dry material and boundary ledger regressions sharing one fixture (274 lines).
 #include "SurfaceShiftDepthTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "surface/fixture/SurfaceCellIndex.hpp"
 #include "surface/transport/SurfaceBudgetMeasurements.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "surface/fn/TransferSurfaceBuffers.hpp"
+#include "surface/fn/DispatchSurfaceShift.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>

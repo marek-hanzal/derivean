@@ -2,7 +2,7 @@
 
 #include "surface/fixture/SurfaceCellIndex.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
-#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>

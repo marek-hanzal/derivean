@@ -16,11 +16,12 @@
 #include "surface/landing/fn/PreparePendingSurfaceTransition.hpp"
 #include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
 #include "gpu/fn/GpuResourceFactory.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/teleport/fn/CrosshairTeleport.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "frame/fn/GpuSubmissionFences.hpp"
 #include "frame/fn/SimulationExecutionPlanDispatch.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
 
 namespace derivean::render::simulation {
 

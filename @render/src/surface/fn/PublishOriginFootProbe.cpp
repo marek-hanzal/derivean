@@ -4,8 +4,9 @@
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/DecodeGpuSurfaceProbeReadback.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "player/contact/fn/HasPlayerSupportAtLandingHeight.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
 #include "readback/type/SurfaceProbeUniforms.hpp"
 #include <algorithm>
 #include <cmath>

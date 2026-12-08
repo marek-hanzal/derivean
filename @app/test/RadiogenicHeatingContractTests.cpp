@@ -1,11 +1,14 @@
 #include "GpuContractTests.hpp"
 #include "RadiogenicExchangeTests.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <cmath>
 #include <cstdio>

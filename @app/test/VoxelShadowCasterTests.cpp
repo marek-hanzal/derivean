@@ -1,10 +1,12 @@
-// Shares the offscreen terrain and luminance fixture across voxel, near-horizon Sun, and D1 caster regressions (348 lines).
+// Shares the offscreen terrain and luminance fixture across voxel, near-horizon Sun, and D1 caster regressions (350 lines).
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "VoxelShadowCasterTests.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>

@@ -2,7 +2,8 @@
 #include "gpu/fn/ComputeDelaunayDualBasis.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <cmath>

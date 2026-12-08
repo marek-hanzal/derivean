@@ -3,7 +3,7 @@
 #include "OrbitalFrameCapture.hpp"
 
 #include "globe/fn/RaycastPlanetGlobe.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/type/SimulationWorldState.hpp"
 

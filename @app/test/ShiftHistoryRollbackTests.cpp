@@ -1,10 +1,21 @@
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "ShiftHistoryRollbackTests.hpp"
 
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "surface/fn/TransferSurfaceBuffers.hpp"
+#include "replay/fn/ResetSurfaceRegionPersistence.hpp"
+#include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
+#include "surface/landing/fn/PreparePendingSurfaceTransition.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "frame/fn/RecordGpuSimulationFrame.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "math/type/Vector3Double.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>

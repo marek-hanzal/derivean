@@ -2,8 +2,8 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "world/type/CameraSubmergenceState.hpp"
-#include "world/type/SkyDomeUniforms.hpp"
+#include "surface/color/type/CameraSubmergenceState.hpp"
+#include "sky/type/SkyDomeUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <chrono>

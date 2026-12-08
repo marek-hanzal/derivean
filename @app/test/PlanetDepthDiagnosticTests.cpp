@@ -4,9 +4,9 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
+#include "planet/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 
 #include <algorithm>
 #include <array>

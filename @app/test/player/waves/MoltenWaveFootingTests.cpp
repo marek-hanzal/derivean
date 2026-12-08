@@ -6,9 +6,9 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/locomotion/fn/StepPlayerLocomotion.hpp"
+#include "player/type/PlayerLocomotionCommand.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>

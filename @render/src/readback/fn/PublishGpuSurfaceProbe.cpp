@@ -1,7 +1,7 @@
 #include "readback/fn/PublishGpuSurfaceProbe.hpp"
 #include "gpu/fn/DecodeGpuSurfaceProbeReadback.hpp"
 #include "frame/fn/GpuSubmissionFences.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include <array>
 #include <cstdio>
 #include <optional>

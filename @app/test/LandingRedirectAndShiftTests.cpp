@@ -8,7 +8,10 @@
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
+#include "math/type/Vector3Double.hpp"
 
 #include <algorithm>
 #include <cmath>

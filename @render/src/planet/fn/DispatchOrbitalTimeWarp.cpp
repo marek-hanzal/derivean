@@ -3,12 +3,14 @@
 #include "planet/mantle/fn/PlanetMantleDiffusionDispatch.hpp"
 
 #include "frame/fn/ApplyGpuReset.hpp"
-#include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
 #include "planet/fn/DispatchPlanetRadiativeJump.hpp"
 #include "planet/fn/DispatchPlanetContinuum.hpp"
 #include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include <algorithm>
 #include <cmath>
 

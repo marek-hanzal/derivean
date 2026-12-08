@@ -1,7 +1,11 @@
 #include "FlatMapNavigationContractTests.hpp"
 #include "OrbitalFrameCapture.hpp"
 
-#include "input/fn/DesktopInputHandler.hpp"
+#include "input/event/fn/HandleDesktopEvent.hpp"
+#include "input/type/DesktopInputState.hpp"
+#include "input/type/DesktopViewport.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <algorithm>
 #include <array>

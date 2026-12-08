@@ -1,4 +1,4 @@
-// A common near-solidus mantle fixture compares extraction and replenishment paths against the same melt and mass constraints (894 lines).
+// A common near-solidus mantle fixture compares extraction and replenishment paths against the same melt and mass constraints (896 lines).
 #include "interior/differentiation/DifferentiationChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
@@ -7,13 +7,15 @@
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
+#include "interior/lithosphere/fn/ComputeLithosphereProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/type/PlanetState.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include <algorithm>
 #include <cmath>

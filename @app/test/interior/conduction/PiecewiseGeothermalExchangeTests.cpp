@@ -1,4 +1,4 @@
-// The phased thermal exchange fixture shares a budget and independently calculated heat transfer across thermal regimes (607 lines).
+// The phased thermal exchange fixture shares a budget and independently calculated heat transfer across thermal regimes (608 lines).
 #include "interior/conduction/ConductionChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
@@ -9,14 +9,15 @@
 #include "surface/fixture/SurfaceCellIndex.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
+#include "material/type/MaterialIdentifier.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include <algorithm>
 #include <cmath>

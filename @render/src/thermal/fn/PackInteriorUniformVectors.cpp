@@ -1,5 +1,8 @@
 #include "thermal/fn/PackInteriorUniformVectors.hpp"
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
+#include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
+#include "interior/geothermal/fn/ComputeGeothermalProperties.hpp"
+#include "interior/lithosphere/fn/ComputeLithosphereProperties.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include <algorithm>
 #include <cmath>

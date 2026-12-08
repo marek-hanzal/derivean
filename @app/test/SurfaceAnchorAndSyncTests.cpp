@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), #120 (derived probe/horizon/flight limits), #138 (East-positive longitude parity), and #159 (horizon flow sampling) (1766 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), #120 (derived probe/horizon/flight limits), #138 (East-positive longitude parity), and #159 (horizon flow sampling) (1780 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
@@ -12,11 +12,21 @@
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
+#include "player/locomotion/fn/ComputeSafeUnprobedFlightFeetElevation.hpp"
+#include "player/locomotion/fn/StepPlayerLocomotion.hpp"
+#include "player/teleport/fn/CrosshairTeleport.hpp"
+#include "player/type/PlayerLocomotionCommand.hpp"
+#include "camera/type/CameraRay.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
 
 #include <algorithm>
 #include <cmath>

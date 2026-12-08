@@ -1,6 +1,6 @@
 #include "planet/mantle/fn/PlanetMantleDiffusionDispatch.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
 #include "planet/mantle/fn/PlanetMantleDiffusionSchedule.hpp"
 #include "planet/mantle/type/PlanetMantleDiffusionInitializeUniforms.hpp"
 #include "planet/mantle/type/PlanetMantleDiffusionStepUniforms.hpp"

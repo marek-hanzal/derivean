@@ -1,11 +1,18 @@
 #include "GpuContractTests.hpp"
 
 #include "simulation/service/GpuSimulationEngine.hpp"
+#include "frame/fn/RecordGpuSimulationFrame.hpp"
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
+#include "readback/fn/PublishGpuSurfaceProbe.hpp"
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "gpu/fn/TransferGpuBuffer.hpp"
+#include "replay/fn/ResetSurfaceRegionPersistence.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <array>
 #include <cmath>

@@ -1,3 +1,4 @@
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "SurfaceProbeIntersectionTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -5,10 +6,11 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/teleport/fn/CrosshairTeleport.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/constant/LocalSurfaceColorDepth.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "surface/color/constant/LocalSurfaceColorDepth.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <algorithm>

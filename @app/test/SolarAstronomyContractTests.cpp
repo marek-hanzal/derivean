@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for Slice 3 (#79 Water world, Coriolis, & evolving equinox declination), #82 octant terminator, and #109 polar-night radiative stability (729 lines).
+// Cohesive GPU contract tests for Slice 3 (#79 Water world, Coriolis, & evolving equinox declination), #82 octant terminator, and #109 polar-night radiative stability (738 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
@@ -9,14 +9,19 @@
 #include "SolarPanelCalibrationTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "math/type/Vector3Double.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
 
 #include <algorithm>
 #include <cmath>

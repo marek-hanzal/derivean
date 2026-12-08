@@ -2,9 +2,11 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
+#include "gpu/fn/TransferGpuBuffer.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
 
 #include <array>
 #include <cmath>

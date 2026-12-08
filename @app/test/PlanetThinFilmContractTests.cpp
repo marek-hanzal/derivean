@@ -1,4 +1,4 @@
-// Cohesive #170 GPU contract for planetary film conservation, radiation and wet/dry transport (277 lines).
+// Cohesive #170 GPU contract for planetary film conservation, radiation and wet/dry transport (281 lines).
 #include "PlanetThinFilmContractTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -6,11 +6,15 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "gpu/fn/TransferGpuBuffer.hpp"
+#include "planet/fn/DispatchPlanetContinuum.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <array>
 #include <cmath>

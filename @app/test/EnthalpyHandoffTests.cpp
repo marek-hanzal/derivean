@@ -1,4 +1,4 @@
-// Cohesive GPU contracts for enthalpy transport, resistance heating, handoff, and parent-shift phase equilibrium (577 lines).
+// Cohesive GPU contracts for enthalpy transport, resistance heating, handoff, and parent-shift phase equilibrium (588 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
@@ -12,10 +12,17 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
+#include "math/type/Vector3Double.hpp"
+#include "planet/type/PlanetConfiguration.hpp"
+#include "planet/type/PlanetState.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
 
 #include <algorithm>
 #include <cmath>

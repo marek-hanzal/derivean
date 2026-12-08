@@ -4,7 +4,7 @@
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
 #include "planet/fn/ReadPlanetState.hpp"
 #include "surface/fn/DispatchSurfaceShift.hpp"
 #include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"

@@ -1,7 +1,8 @@
 #include "surface/cache/fn/BeginDepartingSurfaceRegionCapture.hpp"
 #include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include "surface/fn/ComputeGreatCircleDistance.hpp"
 #include "replay/fn/VisitedSurfaceRegions.hpp"

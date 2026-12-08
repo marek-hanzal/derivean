@@ -1,12 +1,14 @@
-// Cohesive offscreen surface regression for material-driven motion, geometry seams, and anchor-stable shading (326 lines).
+// Cohesive offscreen surface regression for material-driven motion, geometry seams, and anchor-stable shading (328 lines).
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "world/constant/LocalSurfaceColorDepth.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "surface/color/constant/LocalSurfaceColorDepth.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <algorithm>

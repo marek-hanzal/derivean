@@ -5,8 +5,11 @@
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "surface/fixture/SurfaceCellIndex.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "player/locomotion/constant/PlayerLocomotionConstants.hpp"
+#include "player/locomotion/fn/StepPlayerLocomotion.hpp"
+#include "player/type/PlayerLocomotionCommand.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>

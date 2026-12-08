@@ -1,12 +1,16 @@
-// Cohesive crust-age GPU contracts for precision, replay, and differentiation (301 lines).
+// Cohesive crust-age GPU contracts for precision, replay, and differentiation (305 lines).
 #include "GpuContractTests.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/lithosphere/fn/ComputeLithosphereProperties.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL.h>
 #include <cmath>

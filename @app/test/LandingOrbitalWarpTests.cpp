@@ -1,12 +1,18 @@
-// Cohesive GPU landing transition tests for authoritative surface control, world reset, and orbital warp cancellation (423 lines).
+// Cohesive GPU landing transition tests for authoritative surface control, world reset, and orbital warp cancellation (429 lines).
 #include "GpuContractTests.hpp"
 #include "LandingResetTests.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "player/fn/ComputePlayerMapPose.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/locomotion/fn/StepPlayerLocomotion.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "player/type/PlayerLocomotionCommand.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "math/type/Vector3Double.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdio>

@@ -6,7 +6,12 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/fn/ApplyHudTelemetry.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "world/type/FrameDiagnosticReport.hpp"
 
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>

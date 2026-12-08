@@ -1,4 +1,4 @@
-// The rendered seam fixture shares its seeded scene and captures to compare coverage at the same seam from above and from the side (367 lines).
+// The rendered seam fixture shares its seeded scene and captures to compare coverage at the same seam from above and from the side (363 lines).
 #include "surface/seams/SurfaceSeamChecks.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -9,23 +9,19 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
-#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
-#include "simulation/fn/SurfaceRegionReplay.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "thermal/fn/SurfaceRadiativeCoolingDispatch.hpp"
+#include "replay/fn/SurfaceRegionReplay.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>

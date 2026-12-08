@@ -1,10 +1,10 @@
 #include "surface/transport/AdvectionMaterialFixture.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuMaterialTable.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/type/PlanetConfiguration.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
+#include "gpu/fn/TransferGpuBuffer.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include <SDL3/SDL_gpu.h>

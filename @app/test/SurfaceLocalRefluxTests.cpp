@@ -1,4 +1,4 @@
-// Local GPU halo and reflux fixtures verify paired transfers, anchor shifts, and isothermal wetting (308 lines).
+// Local GPU halo and reflux fixtures verify paired transfers, anchor shifts, and isothermal wetting (314 lines).
 #include "SurfaceLocalRefluxTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -6,12 +6,13 @@
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "surface/fixture/SurfaceCellIndex.hpp"
 #include "surface/transport/SurfaceBudgetMeasurements.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "surface/fn/TransferSurfaceBuffers.hpp"
+#include "surface/fn/DispatchSurfaceCoupling.hpp"
 
 #include <SDL3/SDL.h>
 #include <algorithm>

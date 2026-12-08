@@ -1,4 +1,4 @@
-// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, #136 production pass-plan parity, #138 East-positive longitude parity, and live scheduler accounting (289 lines).
+// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, #136 production pass-plan parity, #138 East-positive longitude parity, and live scheduler accounting (299 lines).
 #include "GeothermalFluxDiagnosticTests.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
@@ -11,11 +11,18 @@
 #include "TeleportRayReanchorTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
+#include "interior/lithosphere/fn/ComputeLithosphereProperties.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
 
 #include <SDL3/SDL.h>
 #include <algorithm>

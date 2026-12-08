@@ -6,10 +6,16 @@
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "math/type/Vector3Double.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>

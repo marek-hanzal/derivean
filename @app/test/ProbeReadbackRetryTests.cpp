@@ -1,13 +1,18 @@
-// One shared GPU fixture covers probe ring mapping, origin publication, and recovery under slot pressure (320 lines).
+// One shared GPU fixture covers probe ring mapping, origin publication, and recovery under slot pressure (326 lines).
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "GpuContractTests.hpp"
 
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "frame/fn/RecordGpuSimulationFrame.hpp"
+#include "readback/fn/PublishGpuSurfaceProbe.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "planet/fn/ReadPlanetState.hpp"
+#include "surface/fn/PublishOriginFootProbe.hpp"
+#include "replay/fn/ResetSurfaceRegionPersistence.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <algorithm>
 #include <cmath>

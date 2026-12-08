@@ -1,6 +1,6 @@
 #include "replay/fn/ResetSurfaceRegionPersistence.hpp"
 #include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
 #include "replay/fn/CommittedSimulationEventLedger.hpp"
 
 #include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
@@ -8,7 +8,8 @@
 #include "replay/fn/VisitedSurfaceRegions.hpp"
 #include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include <utility>
 
 namespace derivean::render::simulation {

@@ -1,13 +1,14 @@
 #include "thermal/fn/DispatchRadiativeTimeJump.hpp"
 #include "frame/fn/RewindGpuSimulationFrame.hpp"
 #include "frame/fn/ApplyGpuReset.hpp"
-#include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
 #include "replay/fn/CommittedSimulationEventLedger.hpp"
 #include "planet/fn/DispatchPlanetRadiativeJump.hpp"
 #include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
 #include "thermal/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include <algorithm>
 #include <cmath>
 

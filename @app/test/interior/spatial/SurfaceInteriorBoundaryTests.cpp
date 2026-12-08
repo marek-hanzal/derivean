@@ -1,4 +1,4 @@
-// One neighboring-cell crossing tracks the same surface column and underlying crust across an anchor change (283 lines).
+// One neighboring-cell crossing tracks the same surface column and underlying crust across an anchor change (285 lines).
 #include "interior/spatial/SpatialChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
@@ -9,14 +9,16 @@
 #include "surface/fixture/SurfaceCellIndex.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "math/type/Vector3Double.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
 
 #include <algorithm>
 #include <cmath>

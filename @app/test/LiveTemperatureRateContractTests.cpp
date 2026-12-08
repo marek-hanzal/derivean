@@ -1,11 +1,14 @@
-// Cohesive live planet telemetry contract with production-GPU fixtures for cooling, phase change, and transport (262 lines).
+// Cohesive live planet telemetry contract with production-GPU fixtures for cooling, phase change, and transport (265 lines).
 #include "GpuContractTests.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL.h>
 #include <algorithm>

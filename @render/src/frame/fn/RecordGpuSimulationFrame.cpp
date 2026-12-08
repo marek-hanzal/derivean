@@ -2,7 +2,6 @@
 #include "frame/fn/RewindGpuSimulationFrame.hpp"
 #include "frame/fn/ApplyGpuReset.hpp"
 #include "thermal/fn/DispatchRadiativeTimeJump.hpp"
-#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "replay/fn/CommittedSimulationEventLedger.hpp"
 #include "planet/fn/DispatchPlanetContinuum.hpp"
 #include "planet/fn/ReadPlanetState.hpp"
@@ -12,7 +11,8 @@
 #include "replay/fn/SurfaceRegionReplay.hpp"
 #include "surface/fn/DispatchSurfaceStep.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include <algorithm>
 #include <cmath>
 

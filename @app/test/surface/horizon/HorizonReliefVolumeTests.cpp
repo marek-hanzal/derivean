@@ -1,4 +1,4 @@
-// The same crust relief fixture follows two anchor routes and compares their mass and high-altitude probe results (514 lines).
+// The same crust relief fixture follows two anchor routes and compares their mass and high-altitude probe results (510 lines).
 #include "surface/horizon/HorizonSeamChecks.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -9,24 +9,20 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
-#include "simulation/fn/GpuResourceFactory.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
-#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
-#include "simulation/fn/SurfaceRegionReplay.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
+#include "gpu/fn/GpuResourceFactory.hpp"
+#include "thermal/fn/SurfaceRadiativeCoolingDispatch.hpp"
+#include "replay/fn/SurfaceRegionReplay.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>
