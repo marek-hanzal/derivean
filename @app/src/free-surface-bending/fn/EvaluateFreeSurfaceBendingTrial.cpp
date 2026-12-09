@@ -1,6 +1,7 @@
 #include "free-surface-bending/fn/EvaluateFreeSurfaceBendingTrial.hpp"
 
 #include "floating-elastic-strip/fn/EvaluateFloatingElasticStrip.hpp"
+#include "free-surface-fracture/fn/EvaluateFreeSurfaceFractureScreening.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "layered-cooling-channel/fn/ReadLayeredChannel.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
@@ -49,12 +50,16 @@ FreeSurfaceBendingTrial evaluateFreeSurfaceBendingTrial(
     }
     auto response = evaluateFloatingElasticStrip(stripGeometry, skinThicknesses, pressures);
     if (!response) return {.status = Status::Invalid};
+    const auto fractureScreening = evaluateFreeSurfaceFractureScreening(
+        response->upperBendingStressPascals, skinThicknesses, stripGeometry.cellLengthMeters);
+    if (!fractureScreening) return {.status = Status::Invalid};
 
     const auto skinRange = std::ranges::minmax(skinThicknesses);
     FreeSurfaceBendingTrial trial{
         .status = loaded ? Status::Loaded : Status::Unloaded,
         .stiffnessOffsetsMeters = std::vector<double>(offsets.size()),
         .upperBendingStressPascals = std::move(response->upperBendingStressPascals),
+        .fractureScreening = *fractureScreening,
         .minimumSkinMeters = skinRange.min,
         .maximumSkinMeters = skinRange.max,
         .bendingEnergyJoules = response->bendingEnergyJoules,

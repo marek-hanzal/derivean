@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Elastic skin</title>
+    <title>DeRivean · Skin fracture test</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -55,6 +55,25 @@
                 <div class="metric-row surface-map-labels">
                     <span class="metric-label">West</span><span class="metric-label">East</span>
                 </div>
+            </div>
+            <div class="elastic-stress">
+                <div class="panel-heading">Critical flaw depth</div>
+                <div class="metric-row crack-row">
+                    <span class="metric-label">Olivine proxy</span>
+                    <span id="free-surface-fracture-lower-toughness" class="metric-value crack-reading"></span>
+                    <span id="free-surface-fracture-upper-toughness" class="metric-value crack-reading"></span>
+                </div>
+                <div class="metric-row crack-row">
+                    <span class="metric-label">Upper</span>
+                    <span id="free-surface-fracture-upper-face-lower-toughness" class="metric-value crack-reading"></span>
+                    <span id="free-surface-fracture-upper-face-upper-toughness" class="metric-value crack-reading"></span>
+                </div>
+                <div class="metric-row crack-row">
+                    <span class="metric-label">Lower</span>
+                    <span id="free-surface-fracture-lower-face-lower-toughness" class="metric-value crack-reading"></span>
+                    <span id="free-surface-fracture-lower-face-upper-toughness" class="metric-value crack-reading"></span>
+                </div>
+                <div id="free-surface-fracture-limit" class="metric-label crack-position-note"></div>
             </div>
         </div>
     </div>

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "free-surface-fracture/schema/FreeSurfaceFractureScreening.hpp"
+
 #include <vector>
 
 namespace derivean::application {
@@ -10,6 +12,7 @@ struct FreeSurfaceBendingTrial {
     Status status = Status::Ready;
     std::vector<double> stiffnessOffsetsMeters;
     std::vector<double> upperBendingStressPascals;
+    FreeSurfaceFractureScreening fractureScreening;
     double minimumSkinMeters = 0.0;
     double maximumSkinMeters = 0.0;
     double peakLoadPascals = 0.0;

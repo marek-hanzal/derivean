@@ -138,6 +138,15 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Papathanasiou, T. K., Karperaki, A. E., Theotokoglou, E. E., & Belibassakis, K. A. (2015).** *Hydroelastic analysis of ice shelves under long wave excitation.* Natural Hazards and Earth System Sciences, 15, 1851–1857. [DOI](https://doi.org/10.5194/nhess-15-1851-2015).
   - **Informs:** Position-dependent rigidity $D=Eh^3/[12(1-\nu^2)]$, cylindrical bending, and through-thickness normal stress in the strip (§2.1, Eq. 4). The lab uses a static captured pressure and the existing [forsterite moduli](#solid-elasticity).
 
+### Edge crack opening in bending
+
+- **Brown, W. F., Jr., & Srawley, J. E. (1966).** *Plane Strain Crack Toughness Testing of High Strength Metallic Materials.* ASTM STP 410. [ASTM](https://store.astm.org/stp410-eb.html). **Teh, L. S. (2002).** *Library of Geometric Influences for Stress Intensity Factor Weight Functions.* University College London, doctoral thesis. [§2.5, equation 2.39](https://discovery.ucl.ac.uk/id/eprint/10102355/1/Library_of_geometric_influence.pdf#page=102).
+  - **Informs:** The finite-strip edge crack geometry factor under pure bending, including the $a/h\le0.6$ fit interval, in `@simulation/src/edge-crack-bending`.
+- **deMartin, B., Hirth, G., & Evans, B. (2004).** *Experimental Constraints on Thermal Cracking of Peridotite at Oceanic Spreading Centers.* Geophysical Monograph Series 148, 167–185. [DOI](https://doi.org/10.1029/148GM07). **Neveu, M., Desch, S. J., & Castillo-Rogez, J. C. (2015).** *Core cracking and hydrothermal circulation can profoundly affect Ceres’ geophysical evolution.* Journal of Geophysical Research: Planets, 120. [DOI](https://doi.org/10.1002/2014JE004714).
+  - **Informs:** The controlled cooling estimate for polycrystalline olivine and its reported uncertainty (Neveu et al., §3.2). The lab takes the two ends of that interval as sensitivity inputs in `@simulation/src/olivine-fracture`.
+- **Gajdoš, Ľ., & Šperl, M. (2020).** *Fracture Mechanics Based Analysis of the Fatigue Life of Defective Welded Joints.* Materials Transactions, 61(5), 926–934. [DOI](https://doi.org/10.2320/matertrans.MT-M2019258).
+  - **Informs:** The independent Tada bending fit (equations 3–5) used for test expectations in `@simulation/test/EdgeCrackBendingTests.cpp`.
+
 ## Planetary Geometry & Numerical Methods
 
 - **DeRivean, original implementation.** [Engine Origin, revision 8dcee47f](https://github.com/marek-hanzal/derivean/tree/8dcee47f).

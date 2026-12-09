@@ -65,7 +65,7 @@
     position: fixed;
     right: 14dp;
     top: 14dp;
-    width: 272dp;
+    width: 316dp;
     max-width: 90%;
 }
 
@@ -86,4 +86,19 @@
 
 #free-surface-stress-profile .profile-level {
     background-color: #efad86;
+}
+
+.crack-row .metric-label {
+    flex: 1;
+}
+
+.crack-reading {
+    display: block;
+    flex: 0 0 114dp;
+    white-space: nowrap;
+    text-align: right;
+}
+
+.crack-position-note {
+    margin-top: 4dp;
 }

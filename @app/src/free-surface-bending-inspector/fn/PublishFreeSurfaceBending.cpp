@@ -2,6 +2,7 @@
 
 #include "free-surface-bending/schema/FreeSurfaceBendingTrial.hpp"
 #include "free-surface-bending-inspector/fn/PublishFreeSurfaceBendingStress.hpp"
+#include "free-surface-fracture-inspector/fn/PublishFreeSurfaceFractureScreening.hpp"
 #include "free-surface-inspector/fn/PublishStripProfile.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
@@ -61,6 +62,7 @@ void DiagnosticHud::publishFreeSurfaceBending(const FreeSurfaceBendingTrial& tri
     setDocumentElementNumber(document, "free-surface-bending-scale", "±%.3f mm", 1000.0 * scale);
     publishStripProfile(document, "free-surface-bending-profile", trial.stiffnessOffsetsMeters, scale);
     publishFreeSurfaceBendingStress(document, trial.upperBendingStressPascals, freeSurfaceLab::channelGeometry.cellLengthMeters);
+    publishFreeSurfaceFractureScreening(document, trial.fractureScreening);
 }
 
 } // namespace derivean::application::ui

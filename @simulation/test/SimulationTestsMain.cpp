@@ -74,6 +74,7 @@ int runFreeSurfaceChannelTests();
 int runCoolingChannelTests();
 int runLayeredCoolingChannelTests();
 int runFloatingElasticStripTests();
+int runEdgeCrackBendingTests();
 int runDampedOscillatorTests();
 int runPlanetaryAstronomyAndCoriolisTests();
 int runPlanetContinuousSampleTests();
@@ -818,6 +819,7 @@ int main() {
     failureCount += derivean::simulation::test::runCoolingChannelTests();
     failureCount += derivean::simulation::test::runLayeredCoolingChannelTests();
     failureCount += derivean::simulation::test::runFloatingElasticStripTests();
+    failureCount += derivean::simulation::test::runEdgeCrackBendingTests();
     failureCount += derivean::simulation::test::runDampedOscillatorTests();
     testInteriorPropertiesAndInitialPlanetState();
     failureCount += derivean::simulation::test::runPlanetContinuousSampleTests();
