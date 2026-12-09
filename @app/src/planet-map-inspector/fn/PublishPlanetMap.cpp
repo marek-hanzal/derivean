@@ -29,8 +29,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     auto* ramp = document_->GetElementById("surface-temperature-ramp");
     const int swatchCount = ramp->GetNumChildren();
     for (int swatchIndex = 0; swatchIndex < swatchCount; ++swatchIndex) {
-        const double fraction = map.maximumKelvin > map.minimumKelvin ?
-            (static_cast<double>(swatchIndex) + 0.5) / swatchCount : 0.5;
+        const double fraction = map.maximumKelvin > map.minimumKelvin && swatchCount > 1 ?
+            static_cast<double>(swatchIndex) / (swatchCount - 1) : 0.5;
         const auto color = render::world::surfaceTemperatureColor(fraction) * 255.0f;
         char background[8];
         std::snprintf(background, sizeof(background), "#%02x%02x%02x", static_cast<unsigned>(std::lround(color.r)),

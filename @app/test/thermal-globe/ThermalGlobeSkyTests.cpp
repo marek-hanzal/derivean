@@ -3,7 +3,9 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "planet-temperature-map/fn/BuildPlanetTemperatureMap.hpp"
+#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
@@ -202,23 +204,26 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     const auto coldSurface = surfaceColor(181.0f);
     using namespace simulation::postImpact;
     const auto direction = glm::normalize(engine::camera::computeActiveCameraPosition(camera));
-    const auto region = locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
-    PostImpactPlanetCooling regionalCooling{};
-    regionalCooling.surfaceTemperaturesKelvin.fill(100.0);
-    regionalCooling.surfaceTemperaturesKelvin[region] = 110.0;
-    const auto map = render::world::buildPlanetTemperatureMap(regionalCooling);
-    const auto readsWarmRegion = [&](const engine::camera::CameraState& view) {
+    const auto regionalCooling = evaluatePostImpactPlanetCooling(0.0);
+    if (!regionalCooling) return false;
+    const auto map = render::world::buildPlanetTemperatureMap(*regionalCooling);
+    const auto readsLandingRegion = [&](const engine::camera::CameraState& view) {
+        const auto landing = engine::surfaceExplorer::pickSurfaceDestination(view, {0.5f, 0.5f}, static_cast<float>(width) / height);
+        if (!landing) return false;
         if (!renderFrame(view, 100.0f, &map)) return false;
+        const auto region = locatePostImpactPlanetRegion({landing->x, landing->y, landing->z});
+        const auto expected = map.temperatureColors[region] * 255.0f;
         const auto* center = pixels + ((height / 2U) * width + width / 2U) * 4U;
-        const bool warm = center[blueFirst ? 2 : 0] > 200 && center[blueFirst ? 0 : 2] < 80;
+        const bool matches = std::abs(center[blueFirst ? 2 : 0] - expected.r) < 2.0f &&
+            std::abs(center[1] - expected.g) < 2.0f && std::abs(center[blueFirst ? 0 : 2] - expected.b) < 2.0f;
         SDL_UnmapGPUTransferBuffer(device, download.get());
-        return warm;
+        return matches;
     };
     auto flatCamera = camera;
     flatCamera.orbitalFlatMapEnabled = true;
     flatCamera.orbitalFlatCenterLonRadians = std::atan2(-direction.z, direction.x);
     flatCamera.orbitalFlatCenterLatRadians = std::asin(direction.y);
-    const bool regionalMap = readsWarmRegion(camera) && readsWarmRegion(flatCamera);
+    const bool regionalMap = readsLandingRegion(camera) && readsLandingRegion(flatCamera);
     const bool hotSurfaceKeepsColor = yearZero[0] > 180 && yearZero[0] < 252 && yearZero[0] > yearZero[1] + 8 &&
         yearZero[1] > yearZero[2] + 8 && convectingSurface[0] > convectingSurface[1] + 25 &&
         convectingSurface[1] > convectingSurface[2] + 25;

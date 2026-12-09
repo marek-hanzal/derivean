@@ -7,6 +7,7 @@
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "post-impact-planet-heat/fn/ExchangePostImpactPlanetHeat.hpp"
+#include "post-impact-planet-initial-state/fn/SeedPostImpactPlanetTemperature.hpp"
 #include "post-impact-planet-insolation/fn/ComputePostImpactInsolation.hpp"
 
 #include <algorithm>
@@ -34,19 +35,26 @@ using RegionalFluxes = std::array<double, postImpactPlanetRegionCount>;
 
 } // namespace
 
-std::optional<PostImpactPlanetCooling> evaluatePostImpactPlanetCooling(double elapsedSeconds, bool includeSunlight) {
+std::optional<PostImpactPlanetCooling> evaluatePostImpactPlanetCooling(double elapsedSeconds, bool includeSunlight,
+    std::optional<std::uint64_t> impactSeed) {
     if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
-    PostImpactPlanetCooling result{};
-    result.surfaceTemperaturesKelvin.fill(mantlePotentialTemperatureKelvin);
-    if (elapsedSeconds == 0.0) return result;
-
     const auto& grid = postImpactPlanetGrid();
     if (grid.cellDirections.size() != postImpactPlanetRegionCount) return std::nullopt;
+    const auto offsets = impactSeed ? seedPostImpactPlanetTemperature(grid, *impactSeed) : RegionalFluxes{};
+    PostImpactPlanetCooling result{};
+    for (std::size_t region = 0; region < offsets.size(); ++region) {
+        result.surfaceTemperaturesKelvin[region] = mantlePotentialTemperatureKelvin + offsets[region];
+    }
+    if (elapsedSeconds == 0.0) return result;
     auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling);
     if (!setup) return std::nullopt;
     initializeMantleAdiabat(setup->shells);
     Columns columns;
     columns.fill({setup->shells, mantlePotentialTemperatureKelvin});
+    for (std::size_t region = 0; region < columns.size(); ++region) {
+        columns[region].surfaceTemperatureKelvin = result.surfaceTemperaturesKelvin[region];
+        if (!applyPostImpactColumnTemperatureOffset(columns[region], setup->enthalpyTable, offsets[region])) return std::nullopt;
+    }
     Columns trial = columns;
     const auto insolation = includeSunlight ? computePostImpactInsolation(grid) : RegionalFluxes{};
     std::vector<mixtureRadialCooling::MixtureCoolingIteration> scratch(setup->shells.size());

@@ -1,7 +1,9 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
 #include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "post-impact-planet-initial-state/fn/SeedPostImpactPlanetTemperature.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,14 +11,46 @@
 
 namespace derivean::simulation::test {
 
+namespace {
+
+[[nodiscard]] bool keepsInitialInventory(const sphere::VoronoiSphereGrid& grid) {
+    using namespace postImpact;
+    const auto offsets = seedPostImpactPlanetTemperature(grid, referenceImpactThermalSeed);
+    const auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling);
+    if (!setup) return false;
+    double inventoryChange = 0.0;
+    double totalRedistributedHeat = 0.0;
+    for (std::size_t region = 0; region < offsets.size(); ++region) {
+        PostImpactPlanetColumn column{setup->shells, mantlePotentialTemperatureKelvin + offsets[region]};
+        if (!applyPostImpactColumnTemperatureOffset(column, setup->enthalpyTable, offsets[region])) return false;
+        for (std::size_t layer = 0; layer < column.shells.size(); ++layer) {
+            const auto& original = setup->shells[layer];
+            const auto& seeded = column.shells[layer];
+            const double heat = grid.cellAreasSquareMeters[region] *
+                (seeded.initialEnthalpyJoulesPerSquareMeter - original.initialEnthalpyJoulesPerSquareMeter);
+            inventoryChange += heat;
+            totalRedistributedHeat += std::abs(heat);
+            if (seeded.constituentsPerSquareMeter[0].massKilograms != original.constituentsPerSquareMeter[0].massKilograms ||
+                seeded.constituentsPerSquareMeter[1].massKilograms != original.constituentsPerSquareMeter[1].massKilograms) return false;
+        }
+    }
+    return totalRedistributedHeat > 0.0 && std::abs(inventoryChange) < 1.0e-12 * totalRedistributedHeat;
+}
+
+} // namespace
+
 int runPostImpactPlanetCoolingTests() {
     using namespace postImpact;
     constexpr double tenDays = 10.0 * 86400.0;
-    const auto start = evaluatePostImpactPlanetCooling(0.0);
-    const auto uniform = evaluatePostImpactPlanetCooling(tenDays, false);
+    const auto start = evaluatePostImpactPlanetCooling(0.0, false, std::nullopt);
+    const auto uniform = evaluatePostImpactPlanetCooling(tenDays, false, std::nullopt);
     const auto radial = evaluatePostImpactCooling(tenDays);
-    const auto sunlit = evaluatePostImpactPlanetCooling(tenDays);
-    if (!start || !uniform || !radial || !sunlit) return 1;
+    const auto sunlit = evaluatePostImpactPlanetCooling(tenDays, true, std::nullopt);
+    const auto seeded = evaluatePostImpactPlanetCooling(0.0);
+    const auto replayed = evaluatePostImpactPlanetCooling(0.0);
+    const auto anotherSeed = evaluatePostImpactPlanetCooling(0.0, true, referenceImpactThermalSeed + 1U);
+    const auto cooledSeed = evaluatePostImpactPlanetCooling(tenDays);
+    if (!start || !uniform || !radial || !sunlit || !seeded || !replayed || !anotherSeed || !cooledSeed) return 1;
 
     const auto& grid = postImpactPlanetGrid();
     const auto [low, high] = std::ranges::minmax(sunlit->surfaceTemperaturesKelvin);
@@ -36,10 +70,21 @@ int runPostImpactPlanetCoolingTests() {
     for (std::size_t region = 0; region < grid.cellDirections.size(); ++region) {
         regions &= locatePostImpactPlanetRegion(grid.cellDirections[region]) == region;
     }
+    const auto [seedLow, seedHigh] = std::ranges::minmax(seeded->surfaceTemperaturesKelvin);
+    const auto [cooledLow, cooledHigh] = std::ranges::minmax(cooledSeed->surfaceTemperaturesKelvin);
+    const double seededResidual = cooledSeed->storedEnergyLossJoules + cooledSeed->absorbedEnergyJoules - cooledSeed->radiatedEnergyJoules;
+    const bool impact = seedLow < mantlePotentialTemperatureKelvin && seedHigh > mantlePotentialTemperatureKelvin &&
+        seedHigh - seedLow <= initialImpactHemisphericContrastKelvin &&
+        seeded->surfaceTemperaturesKelvin == replayed->surfaceTemperaturesKelvin &&
+        seeded->surfaceTemperaturesKelvin != anotherSeed->surfaceTemperaturesKelvin &&
+        cooledHigh - cooledLow > high - low && cooledSeed->transferredHeatFromWarmRegionsJoules > 0.0 &&
+        std::abs(seededResidual) < 1.0e-10 * cooledSeed->radiatedEnergyJoules && keepsInitialInventory(grid);
     std::printf("[post-impact-planet] %s | uniform=%d regions=%d; %.3f–%.3f K at 10 days, energy residual %+.3e\n",
         uniformControl && sunlight && regions ? "PASS" : "FAIL", uniformControl, regions,
         low, high, residual / sunlit->radiatedEnergyJoules);
-    return uniformControl && sunlight && regions ? 0 : 1;
+    std::printf("[post-impact-seed] %s | %.3f–%.3f K at reset, %.3f–%.3f K at 10 days, energy residual %+.3e\n",
+        impact ? "PASS" : "FAIL", seedLow, seedHigh, cooledLow, cooledHigh, seededResidual / cooledSeed->radiatedEnergyJoules);
+    return uniformControl && sunlight && regions && impact ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

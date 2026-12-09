@@ -63,6 +63,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 ## Post-impact initial state
 
+- **Stewart, S. T., Lock, S. J., & Mukhopadhyay, S. (2015).** *How Much of the Mantle Melts in a Giant Impact?* 46th Lunar and Planetary Science Conference, abstract 2263. [Figure 2 and discussion](https://www.hou.usra.edu/meetings/lpsc2015/pdf/2263.pdf).
+  - **Informs:** The hot impact side and cooler antipode in the [regional starting scenario](architecture.md#planetary-surface-temperatures). Its 500 K contour interval gives the chosen contrast scale for the approximation. The amplitudes and coordinates of the published temperature field are outside the contract of the scenario.
 - **Canup, R. M. (2004).** *Simulations of a late lunar-forming impact.* Icarus, 168(2), 433–456. [DOI](https://doi.org/10.1016/j.icarus.2003.09.028).
   - **Informs:** The differentiated condensed-planet approximation and placement of metallic iron at the center, based on the disposition of the impactor's core (§4.1).
 - **Wang, H. S., Lineweaver, C. H., & Ireland, T. R. (2018).** *The elemental abundances (with uncertainties) of the most Earth-like planet.* Icarus, 299, 460–474. [DOI](https://doi.org/10.1016/j.icarus.2017.08.024).
