@@ -17,6 +17,7 @@ struct MixtureCoolingShell {
     double inwardBoundaryDepthMeters = 0.0;
     double volumePerSquareMeter = 0.0;
     double inwardConvectiveConductanceWattsPerSquareMeterKelvin = 0.0;
+    double inwardAdiabaticTemperatureRiseRatio = 0.0;
 };
 
 } // namespace derivean::simulation::mixtureRadialCooling

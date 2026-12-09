@@ -13,4 +13,9 @@ namespace derivean::simulation::thermalConvection {
     const ThermalConvectionProperties& properties
 ) noexcept;
 
+[[nodiscard]] double computeBuoyantDiffusivitySquareMetersPerSecond(
+    double buoyancyGradientPerSecondSquared, double mixingLengthMeters, double densityKilogramsPerCubicMeter,
+    double solidFraction, const ThermalConvectionProperties& properties
+) noexcept;
+
 } // namespace derivean::simulation::thermalConvection

@@ -12,14 +12,18 @@ int runPostImpactCoolingTests() {
     using namespace postImpact;
     constexpr double daySeconds = 24.0 * 60.0 * 60.0;
     constexpr double thousandYearsSeconds = 1'000.0 * 365.25 * daySeconds;
-    const auto start = evaluatePostImpactCooling(0.0);
-    const auto oneDay = evaluatePostImpactCooling(daySeconds);
-    const auto hundredDays = evaluatePostImpactCooling(100.0 * daySeconds);
+    const auto evaluateConduction = [](double elapsedSeconds,
+                                      std::uint32_t resolution = coolingSamplesPerDoubling, double emissivity = bareSurfaceEmissivity) {
+        return evaluatePostImpactCooling(elapsedSeconds, resolution, emissivity, MantleConvection::Disabled);
+    };
+    const auto start = evaluateConduction(0.0);
+    const auto oneDay = evaluateConduction(daySeconds);
+    const auto hundredDays = evaluateConduction(100.0 * daySeconds);
     const auto solveStarted = std::chrono::steady_clock::now();
-    const auto thousandYears = evaluatePostImpactCooling(thousandYearsSeconds);
+    const auto thousandYears = evaluateConduction(thousandYearsSeconds);
     const double solveMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - solveStarted).count();
-    const auto refined = evaluatePostImpactCooling(thousandYearsSeconds, 2U * coolingSamplesPerDoubling);
-    const auto insulated = evaluatePostImpactCooling(thousandYearsSeconds, coolingSamplesPerDoubling, 0.0);
+    const auto refined = evaluateConduction(thousandYearsSeconds, 2U * coolingSamplesPerDoubling);
+    const auto insulated = evaluateConduction(thousandYearsSeconds, coolingSamplesPerDoubling, 0.0);
     if (!start || !oneDay || !hundredDays || !thousandYears || !refined || !insulated) {
         std::puts("[FAIL] Post-impact cooling checkpoints");
         return 1;

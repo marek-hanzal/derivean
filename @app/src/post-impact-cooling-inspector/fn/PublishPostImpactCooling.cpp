@@ -10,7 +10,9 @@ std::optional<double> DiagnosticHud::publishPostImpactCooling(double elapsedSeco
     if (document_ == nullptr) {
         return std::nullopt;
     }
-    const auto cooling = simulation::postImpact::evaluatePostImpactCooling(elapsedSeconds);
+    using namespace simulation::postImpact;
+    const auto cooling = evaluatePostImpactCooling(elapsedSeconds, coolingSamplesPerDoubling,
+        bareSurfaceEmissivity, MantleConvection::Disabled);
     if (!cooling) {
         return std::nullopt;
     }

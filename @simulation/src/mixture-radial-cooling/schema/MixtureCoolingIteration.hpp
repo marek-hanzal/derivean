@@ -12,6 +12,7 @@ struct MixtureCoolingIteration {
     double outwardFluxResponseSquareMeterKelvinsPerWatt = 0.0;
     double uncoupledFraction = 0.0;
     double inwardHeatingAtReferenceWattsPerSquareMeter = 0.0;
+    bool inwardConvectionActive = false;
 };
 
 } // namespace derivean::simulation::mixtureRadialCooling

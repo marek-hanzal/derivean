@@ -4,6 +4,7 @@
 #include "mixture-cooling/fn/EquilibrateMixtureEnthalpy.hpp"
 #include "mixture-cooling/fn/MixtureConstituentMasses.hpp"
 #include "radiating-surface/fn/SolveRadiatingSurfaceTemperature.hpp"
+#include "thermal-convection/fn/SuperadiabaticTemperatureDifference.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,17 @@
 namespace derivean::simulation::mixtureRadialCooling {
 
 namespace {
+
+[[nodiscard]] bool hasOutwardConvection(
+    const MixtureCoolingShell& shell, std::span<const MixtureCoolingIteration> iteration, std::size_t shellIndex
+) noexcept {
+    if (shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin == 0.0 || shellIndex + 1U >= iteration.size()) {
+        return false;
+    }
+    const double ratio = shell.inwardAdiabaticTemperatureRiseRatio;
+    return ratio == 0.0 || thermalConvection::positiveSuperadiabaticDifferenceKelvin(
+        iteration[shellIndex].equilibrium.temperatureKelvin, iteration[shellIndex + 1U].equilibrium.temperatureKelvin, ratio) > 0.0;
+}
 
 [[nodiscard]] std::optional<double> prepareTemperatureResponse(
     std::span<const MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
@@ -28,12 +40,16 @@ namespace {
         const double slope = trial.equilibrium.temperatureSlopeKelvinPerJoule;
         const double unforcedLocal = trial.equilibrium.temperatureKelvin - slope * trial.trialChangeJoulesPerSquareMeter;
         const double stepResponse = stepSeconds * slope;
-        const double inwardConductance = shell.inwardConductanceWattsPerSquareMeterKelvin +
-            shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin;
-        const double effectiveConductance = inwardConductance / (1.0 + inwardConductance * inwardResponse);
+        trial.inwardConvectionActive = hasOutwardConvection(shell, iteration, shellIndex);
+        const double convectiveConductance = trial.inwardConvectionActive ? shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin : 0.0;
+        const double inwardConductance = shell.inwardConductanceWattsPerSquareMeterKelvin + convectiveConductance;
+        const double inwardResponseFactor = 1.0 + inwardConductance * inwardResponse;
+        const double effectiveConductance = inwardConductance / inwardResponseFactor;
+        // An adiabatically rising parcel expands. The same convective flux must leave the donor and enter the receiver.
+        const double adiabaticConductance = (convectiveConductance / inwardResponseFactor) * shell.inwardAdiabaticTemperatureRiseRatio;
         trial.inwardHeatingAtReferenceWattsPerSquareMeter = effectiveConductance *
-            (inwardUnforcedTemperatureKelvin - unforcedLocal);
-        trial.uncoupledFraction = 1.0 / (1.0 + stepResponse * effectiveConductance);
+            (inwardUnforcedTemperatureKelvin - unforcedLocal) - adiabaticConductance * unforcedLocal;
+        trial.uncoupledFraction = 1.0 / (1.0 + stepResponse * (effectiveConductance + adiabaticConductance));
         trial.outwardFluxResponseSquareMeterKelvinsPerWatt = stepResponse * trial.uncoupledFraction;
         trial.unforcedTemperatureKelvin = unforcedLocal + trial.outwardFluxResponseSquareMeterKelvinsPerWatt *
             trial.inwardHeatingAtReferenceWattsPerSquareMeter;
@@ -77,6 +93,15 @@ namespace {
         const double confirmedTemperature = trial.equilibrium.temperatureKelvin;
         converged &= std::abs(confirmedTemperature - modelTemperature) <=
             temperatureTolerance * std::max(1.0, std::abs(confirmedTemperature));
+    }
+    if (converged) {
+        for (std::size_t shellIndex = 0; shellIndex + 1U < shells.size(); ++shellIndex) {
+            const auto& shell = shells[shellIndex];
+            if (shell.inwardAdiabaticTemperatureRiseRatio != 0.0 &&
+                hasOutwardConvection(shell, iteration, shellIndex) != iteration[shellIndex].inwardConvectionActive) {
+                return false;
+            }
+        }
     }
     return converged;
 }

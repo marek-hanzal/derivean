@@ -21,7 +21,19 @@ double computeConvectiveDiffusivitySquareMetersPerSecond(
     double solidFraction,
     const ThermalConvectionProperties& properties
 ) noexcept {
-    if (inwardTemperatureGradientKelvinPerMeter <= 0.0 || mixingLengthMeters <= 0.0 ||
+    if (inwardTemperatureGradientKelvinPerMeter <= 0.0) {
+        return 0.0;
+    }
+    return computeBuoyantDiffusivitySquareMetersPerSecond(properties.volumetricThermalExpansionPerKelvin *
+        gravityMetersPerSecondSquared * inwardTemperatureGradientKelvinPerMeter,
+        mixingLengthMeters, densityKilogramsPerCubicMeter, solidFraction, properties);
+}
+
+double computeBuoyantDiffusivitySquareMetersPerSecond(
+    double buoyancyGradientPerSecondSquared, double mixingLengthMeters, double densityKilogramsPerCubicMeter,
+    double solidFraction, const ThermalConvectionProperties& properties
+) noexcept {
+    if (buoyancyGradientPerSecondSquared <= 0.0 || mixingLengthMeters <= 0.0 ||
         solidFraction >= properties.maximumMobileSolidFraction) {
         return 0.0;
     }
@@ -30,8 +42,6 @@ double computeConvectiveDiffusivitySquareMetersPerSecond(
     const double inverseKinematicViscosity = densityKilogramsPerCubicMeter * inverseRelativeViscosity /
         properties.meltDynamicViscosityPascalSeconds;
     const double mixingLengthSquared = mixingLengthMeters * mixingLengthMeters;
-    const double buoyancyGradientPerSecondSquared = properties.volumetricThermalExpansionPerKelvin *
-        gravityMetersPerSecondSquared * inwardTemperatureGradientKelvinPerMeter;
     const double viscousDiffusivity = buoyancyGradientPerSecondSquared * mixingLengthSquared * mixingLengthSquared *
         inverseKinematicViscosity / 18.0;
     const double reynoldsNumber = viscousDiffusivity * inverseKinematicViscosity;

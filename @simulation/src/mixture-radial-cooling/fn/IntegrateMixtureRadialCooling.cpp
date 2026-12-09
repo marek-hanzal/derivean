@@ -11,13 +11,17 @@ namespace derivean::simulation::mixtureRadialCooling {
 std::optional<MixtureCoolingBoundary> integrateMixtureRadialCooling(
     const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, std::span<MixtureCoolingShell> shells,
     double initialSurfaceTemperatureKelvin, double surfaceResistance, double emissivity,
-    double firstStepSeconds, double stepGrowth, double elapsedSeconds
+    double firstStepSeconds, double stepGrowth, double elapsedSeconds,
+    PrepareCoolingStep prepareStep
 ) {
     MixtureCoolingBoundary boundary{initialSurfaceTemperatureKelvin,
         material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, initialSurfaceTemperatureKelvin, 0.0)};
     double currentSeconds = 0.0;
     std::vector<MixtureCoolingIteration> iteration(shells.size());
     while (currentSeconds < elapsedSeconds) {
+        if (prepareStep != nullptr) {
+            prepareStep(shells, boundary.temperatureKelvin);
+        }
         double step = std::min(elapsedSeconds - currentSeconds, std::max(firstStepSeconds, currentSeconds * stepGrowth));
         std::optional<double> nextSurface;
         while (currentSeconds + step > currentSeconds) {

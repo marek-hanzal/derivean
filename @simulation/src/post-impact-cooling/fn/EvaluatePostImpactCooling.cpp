@@ -4,6 +4,7 @@
 #include "mixture-cooling/fn/BuildMixtureEnthalpyTable.hpp"
 #include "mixture-radial-cooling/fn/IntegrateMixtureRadialCooling.hpp"
 #include "mixture-radial-cooling/fn/SampleMixtureRadialTemperature.hpp"
+#include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingShells.hpp"
 #include "post-impact-initial-state/fn/SamplePostImpactState.hpp"
 #include "radiating-surface/fn/ComputeRadiationResistanceLength.hpp"
@@ -15,7 +16,7 @@
 namespace derivean::simulation::postImpact {
 
 std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
-    double elapsedSeconds, std::uint32_t samplesPerDoubling, double emissivity
+    double elapsedSeconds, std::uint32_t samplesPerDoubling, double emissivity, MantleConvection convection
 ) {
     if (!(elapsedSeconds >= 0.0) || !std::isfinite(elapsedSeconds) || samplesPerDoubling == 0U ||
         !(emissivity >= 0.0 && emissivity <= 1.0)) {
@@ -40,8 +41,12 @@ std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
         shells.front().midpointDepthMeters, surfaceRadiusMeters, conductivity);
     const double firstStep = firstThickness * shells.front().constituentsPerSquareMeter[0].massKilograms *
         mantleSpecificHeatJoulesPerKilogramKelvin / conductivity;
+    const auto prepareStep = convection == MantleConvection::Enabled ? preparePostImpactConvection : nullptr;
+    if (prepareStep != nullptr) {
+        initializeMantleAdiabat(shells);
+    }
     const auto boundary = mixtureRadialCooling::integrateMixtureRadialCooling(*enthalpyTable, shells,
-        initialSurfaceTemperature, surfaceResistance, emissivity, firstStep, stepGrowth, elapsedSeconds);
+        initialSurfaceTemperature, surfaceResistance, emissivity, firstStep, stepGrowth, elapsedSeconds, prepareStep);
     if (!boundary) {
         return std::nullopt;
     }
@@ -65,6 +70,11 @@ std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
     const double initialCenter = samplePostImpactState(surfaceRadiusMeters)->temperatureKelvin;
     const double initialCentralShell = samplePostImpactState(centralShell.midpointDepthMeters)->temperatureKelvin;
     const double centerTemperature = initialCenter + (centralShell.equilibrium.temperatureKelvin - initialCentralShell);
+    double peakMantleConvectivePower = 0.0;
+    if (prepareStep != nullptr) {
+        prepareStep(shells, boundary->temperatureKelvin);
+        peakMantleConvectivePower = measurePeakMantleConvectivePowerWatts(shells);
+    }
     constexpr double area = 4.0 * std::numbers::pi * surfaceRadiusMeters * surfaceRadiusMeters;
     return PostImpactCoolingState{
         boundary->temperatureKelvin,
@@ -72,7 +82,7 @@ std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
         mixtureRadialCooling::sampleMixtureRadialTemperature(shells, boundary->temperatureKelvin, 10.0),
         centerTemperature, solidDepth,
         bodyHeatLoss * area, boundary->emittedJoulesPerSquareMeter * area, boundary->radiativeFluxWattsPerSquareMeter * area,
-        mantleMass * area, coreMass * area,
+        mantleMass * area, coreMass * area, peakMantleConvectivePower,
     };
 }
 

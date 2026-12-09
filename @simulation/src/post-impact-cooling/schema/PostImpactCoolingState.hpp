@@ -13,6 +13,7 @@ struct PostImpactCoolingState {
     double radiatedPowerWatts;
     double mantleMassKilograms;
     double coreMassKilograms;
+    double peakMantleConvectivePowerWatts;
 };
 
 } // namespace derivean::simulation::postImpact
