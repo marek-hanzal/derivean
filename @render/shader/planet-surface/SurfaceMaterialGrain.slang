@@ -8,27 +8,22 @@ float surfaceGrainHash(int3 cell) {
     return float(hash ^ (hash >> 16u)) * (1.0 / 4294967296.0);
 }
 
-float sampleSurfaceGrain(float3 relativeMeters, int3 anchorWholeMeters, int cellsPerMeter, float pixelSpanMeters) {
-    const float footprint = pixelSpanMeters * float(cellsPerMeter);
-    // Fade an octave out before projecting more than half of a grain into one pixel.
-    const float weight = 1.0 - smoothstep(0.20, 0.50, footprint);
-    if (weight <= 0.0) return 0.0;
+float surfaceVoxelGrainGain(float3 relativeMeters, int4 voxelAnchor) {
+    const int voxelsPerMeter = voxelAnchor.w;
+    const float3 voxelCoordinates = relativeMeters * float(voxelsPerMeter);
+    const float footprint = max(length(ddx(voxelCoordinates)), length(ddy(voxelCoordinates)));
+    // Suppress unresolved cells before they can flicker as the camera moves.
+    const float voxelWeight = 1.0 - smoothstep(0.35, 0.80, footprint);
+    if (voxelWeight <= 0.0) return 1.0;
 
-    const float3 coordinate = relativeMeters * float(cellsPerMeter);
-    const int3 cell = anchorWholeMeters * cellsPerMeter + int3(floor(coordinate));
-    const float3 fraction = frac(coordinate);
-    const float3 blend = fraction * fraction * (3.0 - 2.0 * fraction);
-
-    const float nearBottom = lerp(surfaceGrainHash(cell), surfaceGrainHash(cell + int3(1, 0, 0)), blend.x);
-    const float nearTop = lerp(surfaceGrainHash(cell + int3(0, 1, 0)), surfaceGrainHash(cell + int3(1, 1, 0)), blend.x);
-    const float farBottom = lerp(surfaceGrainHash(cell + int3(0, 0, 1)), surfaceGrainHash(cell + int3(1, 0, 1)), blend.x);
-    const float farTop = lerp(surfaceGrainHash(cell + int3(0, 1, 1)), surfaceGrainHash(cell + int3(1, 1, 1)), blend.x);
-    return (lerp(lerp(nearBottom, nearTop, blend.y), lerp(farBottom, farTop, blend.y), blend.z) - 0.5) * weight;
-}
-
-float surfaceGrainGain(float3 relativeMeters, int3 anchorWholeMeters) {
-    const float pixelSpanMeters = max(length(ddx(relativeMeters)), length(ddy(relativeMeters)));
-    const float mottling = sampleSurfaceGrain(relativeMeters, anchorWholeMeters, 1, pixelSpanMeters);
-    const float specks = sampleSurfaceGrain(relativeMeters, anchorWholeMeters, 4, pixelSpanMeters);
-    return 1.0 + 0.18 * mottling + 0.13 * specks;
+    const int3 voxel = voxelAnchor.xyz * voxelsPerMeter + int3(floor(voxelCoordinates));
+    const float voxelTone = surfaceGrainHash(voxel) - 0.5;
+    const float speckWeight = 1.0 - smoothstep(0.35, 0.80, footprint * 4.0);
+    float speckTone = 0.0;
+    if (speckWeight > 0.0) {
+        const int3 speckWithinVoxel = int3(frac(voxelCoordinates) * 4.0);
+        const int3 speck = voxel * 4 + speckWithinVoxel;
+        speckTone = surfaceGrainHash(speck + int3(19, 3, 11)) - 0.5;
+    }
+    return 1.0 + 0.18 * voxelTone * voxelWeight + 0.07 * speckTone * speckWeight;
 }

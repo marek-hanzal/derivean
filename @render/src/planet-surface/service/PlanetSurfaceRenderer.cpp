@@ -138,6 +138,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
     // Keep Earth-scale integer metres separate from the fractional vertex coordinates so
     // the same material grain is sampled when the player moves to another tangent chart.
+    static_assert(cellsPerSurfaceChunkSide % smallestSurfaceChunkMeters == 0U);
+    constexpr int finestVoxelsPerMeter = cellsPerSurfaceChunkSide / smallestSurfaceChunkMeters;
     const glm::dvec3 chartOriginMeters = explorer.up * radiusMeters;
     const glm::dvec3 grainAnchorWholeMeters = glm::floor(chartOriginMeters);
     const glm::vec3 grainOffsetMeters(chartOriginMeters - grainAnchorWholeMeters);
@@ -145,7 +147,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         projection * glm::lookAt(glm::vec3{0.0f}, glm::vec3(view.look), glm::vec3(viewUp)),
         {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)}, {localSun, static_cast<float>(cellsPerSurfaceChunkSide)}, {emissionRadiance_, 0.0f},
         {glm::vec3(explorer.east), grainOffsetMeters.x}, {glm::vec3(explorer.up), grainOffsetMeters.y},
-        {glm::vec3(explorer.south), grainOffsetMeters.z}, {glm::ivec3(grainAnchorWholeMeters), 0},
+        {glm::vec3(explorer.south), grainOffsetMeters.z}, {glm::ivec3(grainAnchorWholeMeters), finestVoxelsPerMeter},
     };
     const PlanetSurfaceSkyUniforms sky{
         {glm::vec3(surfaceDirectionToWorld(explorer, view.look)), 0.0f},

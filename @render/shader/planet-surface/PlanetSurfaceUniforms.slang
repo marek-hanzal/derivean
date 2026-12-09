@@ -10,7 +10,7 @@ struct PlanetSurfaceUniforms {
     float4 worldEastAndGrainOffsetX;
     float4 worldUpAndGrainOffsetY;
     float4 worldSouthAndGrainOffsetZ;
-    int4 grainAnchorWholeMeters;
+    int4 voxelGrainAnchor; // xyz: whole world metres, w: voxels per metre.
 };
 
 struct PlanetSurfaceVertexOutput {

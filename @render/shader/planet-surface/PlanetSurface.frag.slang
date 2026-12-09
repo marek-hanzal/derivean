@@ -15,6 +15,6 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 reflected = float3(0.88, 0.89, 0.92) * (0.034 + 0.33 * sunlight);
     const float3 emission = compressThermalGlobeHighlights(uniforms.emissionRadiance.xyz);
     const float3 displayLinear = applyAgxToneMapping(reflected + emission, 0.94);
-    const float grain = surfaceGrainGain(input.grainRelativeMeters, uniforms.grainAnchorWholeMeters.xyz);
+    const float grain = surfaceVoxelGrainGain(input.grainRelativeMeters, uniforms.voxelGrainAnchor);
     return float4(encodeLinearToSrgb(saturate(displayLinear * grain)), 1.0);
 }

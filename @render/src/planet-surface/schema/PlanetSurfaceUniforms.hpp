@@ -13,7 +13,7 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 worldEastAndGrainOffsetX;
     glm::vec4 worldUpAndGrainOffsetY;
     glm::vec4 worldSouthAndGrainOffsetZ;
-    glm::ivec4 grainAnchorWholeMeters;
+    glm::ivec4 voxelGrainAnchor; // xyz: whole world metres, w: voxels per metre.
 };
 
 static_assert(sizeof(PlanetSurfaceUniforms) == 176U);
