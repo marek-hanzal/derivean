@@ -123,7 +123,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     inspector.publishPlanetMap(true, NaturalSurface, legend, 0);
     inspector.publishPlanetSize({});
     context->Update();
-    const bool sizeAtImpact = sizeCard->IsVisible() &&
+    const bool sizeAtImpact = sizeCard->IsVisible(true) &&
         document->GetElementById("planet-reference-radius")->GetInnerRML() == "6371 km" &&
         document->GetElementById("planet-equivalent-radius")->GetInnerRML() == "6371.000 km" &&
         document->GetElementById("planet-equivalent-circumference")->GetInnerRML() == "40030.174 km" &&
@@ -163,7 +163,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     inspector.publishPlanetMap(false, NaturalSurface, legend, 0);
     context->Update();
     const bool shearCardVisibility = shearHiddenOnSurfaceMap && shearHiddenOnThermalMap && shearCard->IsVisible();
-    const bool planetSize = sizeAtImpact && sizeAfterCooling && smallSizeChange && !sizeCard->IsVisible();
+    const bool planetSize = sizeAtImpact && sizeAfterCooling && smallSizeChange && !sizeCard->IsVisible(true);
     const bool passed = planetSize && hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
         dropReadout && contractionReadout && propagationReadout && mapReadout && reliefReadout && shearCardVisibility && longJump;
     std::printf("[surface-heating] Clicks and distinct surface readouts: %s "
