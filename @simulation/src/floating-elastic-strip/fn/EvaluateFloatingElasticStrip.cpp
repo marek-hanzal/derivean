@@ -59,8 +59,9 @@ void addCurvatureEnergy(std::span<StripMatrixRow, 3> rows, double weight) noexce
 
 std::optional<FloatingElasticStripResponse> evaluateFloatingElasticStrip(const FloatingElasticStripGeometry& geometry,
     std::span<const double> thicknessesMeters, std::span<const double> appliedPressuresPascals,
-    std::span<const double> bendingStiffnessScales) {
+    std::span<const double> bendingStiffnessScales, std::optional<std::size_t> openFaceIndex) {
     if (thicknessesMeters.size() < 3 || appliedPressuresPascals.size() != thicknessesMeters.size() ||
+        (openFaceIndex && (*openFaceIndex == 0 || *openFaceIndex >= thicknessesMeters.size())) ||
         !positiveFinite(geometry.cellLengthMeters) || !positiveFinite(geometry.widthMeters) ||
         !positiveFinite(geometry.youngModulusPascals) || !positiveFinite(geometry.hydrostaticStiffnessPascalsPerMeter) ||
         !(geometry.poissonRatio > -1.0 && geometry.poissonRatio < 0.5) ||
@@ -75,10 +76,16 @@ std::optional<FloatingElasticStripResponse> evaluateFloatingElasticStrip(const F
     const double hydrostaticScale = geometry.hydrostaticStiffnessPascalsPerMeter;
     const double cylindricalModulus = geometry.youngModulusPascals / (1.0 - geometry.poissonRatio * geometry.poissonRatio);
     const double curvatureWeightFactor = (cylindricalModulus / 12.0) / (hydrostaticScale * cellLengthSquared * cellLengthSquared);
-    const auto stiffnessScale = [&](std::size_t row) { return bendingStiffnessScales.empty() ? 1.0 : bendingStiffnessScales[row]; };
+    const auto stiffnessScale = [&](std::size_t row) {
+        // A curvature stencil crossing the open face can exert neither shear nor bending moment.
+        if (openFaceIndex && (row == *openFaceIndex - 1 || row == *openFaceIndex)) return 0.0;
+        return bendingStiffnessScales.empty() ? 1.0 : bendingStiffnessScales[row];
+    };
     const auto curvatureWeight = [&](std::size_t row) {
+        const double scale = stiffnessScale(row);
+        if (scale == 0.0) return 0.0;
         const double thickness = thicknessesMeters[row];
-        return (curvatureWeightFactor * thickness * thickness * thickness) * stiffnessScale(row);
+        return (curvatureWeightFactor * thickness * thickness * thickness) * scale;
     };
     const std::size_t count = thicknessesMeters.size();
     std::vector<StripMatrixRow> rows(count);
@@ -100,6 +107,8 @@ std::optional<FloatingElasticStripResponse> evaluateFloatingElasticStrip(const F
         response.appliedWorkJoules += halfCellArea * appliedPressuresPascals[cell] * displacement[cell];
     }
     for (std::size_t sample = 1; sample + 1 < count; ++sample) {
+        const double scale = stiffnessScale(sample);
+        if (scale == 0.0) continue;
         const double secondDifference = (displacement[sample + 1] - displacement[sample]) -
             (displacement[sample] - displacement[sample - 1]);
         response.bendingEnergyJoules += halfCellArea * hydrostaticScale * curvatureWeight(sample) * secondDifference * secondDifference;

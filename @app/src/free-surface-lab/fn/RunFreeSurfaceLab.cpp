@@ -1,4 +1,4 @@
-// 295 lines. The scene loop runs one channel and publishes its accepted state to all clients.
+// 296 lines. The scene loop runs one channel and publishes its accepted state to all clients.
 #include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
 
 #include "free-surface-lab-mcp/fn/ReadFreeSurfaceLabMcp.hpp"
@@ -142,7 +142,8 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
             "The lab stops at status solid. Surface offsets are cell heights relative to referenceDepthMeters, in west-to-east order. "
             "Each cell spans cellLengthMeters. Peak mobile speed is the instantaneous maximum on interior faces. "
             "Relative energy drift divides the change in stored plus emitted energy by initial energy. "
-            "The liveLid bonds and mechanical ledger advance each tick. Crack bridge readings describe frozen-snapshot trials.",
+            "The liveLid bonds and mechanical ledger advance each tick. Crack bridge readings describe frozen-snapshot trials. "
+            "Local pressure compares an intact face and a prepared open face under the same captured pressure.",
         .readState = [&] {
             const double elapsedSeconds = static_cast<double>(steps) * simulationStepSeconds;
             return nlohmann::json{

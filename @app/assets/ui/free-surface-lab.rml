@@ -1,3 +1,4 @@
+<!-- 274 lines. The lab document hosts the channel controls and readouts for the same accepted scene. -->
 <rml>
 <head>
     <title>DeRivean · Neighbor edge flaw</title>
@@ -159,6 +160,12 @@
             <div class="free-surface-plot">
                 <div class="free-surface-profile-zero"></div>
                 <div id="free-surface-bending-profile"></div>
+            </div>
+            <div id="free-surface-local-pressure" class="elastic-stress">
+                <div class="metric-row"><span class="metric-label">Local pressure</span><span id="free-surface-local-pressure-head" class="metric-value"></span></div>
+                <div class="panel-heading">Intact / open face</div>
+                <div class="metric-row"><span class="metric-label">Shear to east</span><span id="free-surface-local-pressure-force" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Next cell displacement</span><span id="free-surface-local-pressure-displacement" class="metric-value"></span></div>
             </div>
             <div class="elastic-stress">
                 <div class="metric-row"><span class="metric-label">Upper tension</span><span id="free-surface-upper-tension" class="metric-value"></span></div>

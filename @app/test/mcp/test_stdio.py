@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (336 lines).
+"""Exercise the released game through its MCP stdio entry point (390 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -163,6 +163,59 @@ def verify_live_lid(binary):
         assert advance(160) == after
         print("Free-surface live lid redistribution and replay passed")
 
+
+def verify_local_pressure(binary):
+    with open_game(binary, "--free-surface-lab") as client:
+        discover(client)
+
+        def advance(seconds):
+            client.call("game_step", {"seconds": seconds})
+            state = client.await_step()
+            assert state["status"] == "ready", state
+            return state["physics"]
+
+        assert client.call("game_get_state")["physics"]["localPressure"] is None
+        advance(160)
+        raised = advance(440)
+        local = raised["localPressure"]
+        assert local is not None, raised
+        face, loaded = local["cutFaceIndex"], local["loadedCellIndex"]
+        assert face == 8 and loaded == face - 1
+        height = raised["surfaceOffsetsMeters"]
+        hydrostatic_stiffness = local["hydrostaticStiffnessPascalsPerMeter"]
+        pressure = hydrostatic_stiffness * (height[loaded] - math.fsum(height) / len(height))
+        assert math.isclose(pressure, local["appliedPressurePascals"], rel_tol=1e-12)
+        assert math.isclose(local["reservoirPressurePascals"], -pressure / len(height), rel_tol=1e-12)
+        cell_area = local["cellAreaSquareMeters"]
+
+        for key in ("intact", "open"):
+            response = local[key]
+            offsets = response["deflectionsMeters"]
+            assert len(offsets) == len(height)
+            assert abs(math.fsum(offsets) * cell_area) < 1e-12, response
+            work = 0.5 * pressure * cell_area * offsets[loaded]
+            assert math.isclose(work, response["appliedWorkJoules"], rel_tol=1e-12), response
+            assert math.isclose(work, response["bendingEnergyJoules"] + response["buoyancyEnergyJoules"],
+                                rel_tol=1e-12), response
+            force = cell_area * math.fsum(hydrostatic_stiffness * offset - local["reservoirPressurePascals"]
+                                          for offset in offsets[face:])
+            assert math.isclose(force, response["forceAcrossFaceNewtons"], rel_tol=1e-12, abs_tol=1e-9), response
+            opposite_force = cell_area * math.fsum(hydrostatic_stiffness * offsets[cell] - local["reservoirPressurePascals"]
+                                                  - (pressure if cell == loaded else 0.0) for cell in range(face))
+            assert math.isclose(force, -opposite_force, rel_tol=1e-12, abs_tol=1e-9), response
+
+        assert abs(local["intact"]["forceAcrossFaceNewtons"]) > 100
+        assert abs(local["open"]["forceAcrossFaceNewtons"]) < 1e-9
+        assert abs(local["intact"]["deflectionsMeters"][face] - local["open"]["deflectionsMeters"][face]) > 1e-4
+        assert abs(raised["relativeEnergyDrift"]) < 1e-10
+        assert client.call("game_reset")["physics"]["localPressure"] is None
+        assert advance(600)["localPressure"] == local
+
+        client.call("game_set_lab_profile", {"profile": "flat"})
+        flat = advance(600)["localPressure"]
+        assert flat is not None and abs(flat["appliedPressurePascals"]) < 1e-9, flat
+        assert all(abs(offset) < 1e-12 for key in ("intact", "open") for offset in flat[key]["deflectionsMeters"])
+        print("Free-surface local pressure, open cut, balanced volume and work, flat control and replay passed")
 
 def verify_planet(binary):
     with open_game(binary) as client:
@@ -329,6 +382,7 @@ if __name__ == "__main__":
     executable = Path(sys.argv[1] if len(sys.argv) > 1 else ".out/app/derivean").resolve()
     verify_lab(executable)
     verify_live_lid(executable)
+    verify_local_pressure(executable)
     verify_planet(executable)
     verify_planet_lid(executable)
     verify_planet_events(executable)

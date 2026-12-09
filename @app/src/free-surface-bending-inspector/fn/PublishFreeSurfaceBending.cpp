@@ -27,6 +27,24 @@ namespace {
     return "";
 }
 
+void publishLocalPressure(Rml::ElementDocument& document,
+    const std::optional<simulation::localStripPressure::LocalStripPressureReading>& reading) {
+    auto* panel = document.GetElementById("free-surface-local-pressure");
+    if (!panel) return;
+    panel->SetProperty("display", reading ? "block" : "none");
+    if (!reading) return;
+
+    setDocumentElementNumber(document, "free-surface-local-pressure-head", "%+.3f kPa", reading->appliedPressurePascals / 1000.0);
+    char comparison[64];
+    std::snprintf(comparison, sizeof(comparison), "%+.2f / %+.2f N", reading->intactForceAcrossFaceNewtons,
+        reading->openForceAcrossFaceNewtons);
+    setDocumentElementText(document, "free-surface-local-pressure-force", comparison);
+    const auto receiver = reading->cutFaceIndex;
+    std::snprintf(comparison, sizeof(comparison), "%+.3f / %+.3f mm", 1000.0 * reading->intact.deflectionsMeters[receiver],
+        1000.0 * reading->open.deflectionsMeters[receiver]);
+    setDocumentElementText(document, "free-surface-local-pressure-displacement", comparison);
+}
+
 } // namespace
 
 bool DiagnosticHud::initializeFreeSurfaceBendingControls() {
@@ -67,6 +85,7 @@ void DiagnosticHud::publishFreeSurfaceBending(const FreeSurfaceBendingTrial& tri
     publishStripProfile(document, "free-surface-bending-profile", trial.stiffnessOffsetsMeters, scale);
     publishFreeSurfaceBendingStress(document, trial.upperBendingStressPascals, freeSurfaceLab::channelGeometry.cellLengthMeters);
     publishFreeSurfaceFractureScreening(document, trial.fractureScreening);
+    publishLocalPressure(document, trial.localPressure);
 }
 
 } // namespace derivean::application::ui

@@ -9,4 +9,7 @@ namespace derivean::application {
 [[nodiscard]] FreeSurfaceBendingTrial evaluateFreeSurfaceBendingTrial(
     const simulation::layeredCoolingChannel::LayeredCoolingChannelState& state, FreeSurfaceBendingAction action);
 
+[[nodiscard]] std::optional<simulation::localStripPressure::LocalStripPressureReading> sampleFreeSurfaceLocalPressure(
+    const simulation::layeredCoolingChannel::LayeredCoolingChannelState& state);
+
 } // namespace derivean::application

@@ -1,5 +1,6 @@
 #include "free-surface-lab-mcp/fn/ReadFreeSurfaceLabMcp.hpp"
 
+#include "free-surface-bending/fn/EvaluateFreeSurfaceBendingTrial.hpp"
 #include "free-surface-crack-feed/fn/EvaluateFreeSurfaceCrackFeed.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-lab/fn/MeasureFreeSurfaceLabEnergy.hpp"
@@ -87,6 +88,33 @@ json readCrackTransfer(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHis
     return readings;
 }
 
+json readLocalPressure(const simulation::layeredCoolingChannel::LayeredCoolingChannelState& state) {
+    const auto reading = sampleFreeSurfaceLocalPressure(state);
+    if (!reading) return nullptr;
+
+    const auto readResponse = [](const simulation::floatingElasticStrip::FloatingElasticStripResponse& response,
+        double forceAcrossFaceNewtons) {
+        return json{
+            {"deflectionsMeters", response.deflectionsMeters},
+            {"bendingEnergyJoules", response.bendingEnergyJoules},
+            {"buoyancyEnergyJoules", response.buoyancyEnergyJoules},
+            {"appliedWorkJoules", response.appliedWorkJoules},
+            {"forceAcrossFaceNewtons", forceAcrossFaceNewtons},
+        };
+    };
+    return {
+        {"loadedCellIndex", reading->loadedCellIndex},
+        {"cutFaceIndex", reading->cutFaceIndex},
+        {"appliedPressurePascals", reading->appliedPressurePascals},
+        {"reservoirPressurePascals", reading->reservoirPressurePascals},
+        {"cellAreaSquareMeters", freeSurfaceLab::columnProperties.areaSquareMeters},
+        {"hydrostaticStiffnessPascalsPerMeter", freeSurfaceLab::channelGeometry.densityKilogramsPerCubicMeter *
+            freeSurfaceLab::channelGeometry.gravityMetersPerSecondSquared},
+        {"intact", readResponse(reading->intact, reading->intactForceAcrossFaceNewtons)},
+        {"open", readResponse(reading->open, reading->openForceAcrossFaceNewtons)},
+    };
+}
+
 } // namespace
 
 nlohmann::json readFreeSurfaceLabMcp(const simulation::layeredCoolingChannel::LayeredCoolingChannelState& state,
@@ -113,6 +141,7 @@ nlohmann::json readFreeSurfaceLabMcp(const simulation::layeredCoolingChannel::La
         {"relativeEnergyDrift", (measureFreeSurfaceLabEnergyJoules(state) - initialEnergyJoules) / initialEnergyJoules},
         {"connectedSkin", thermalOnset.hasConnectedSkin},
         {"liveLid", readLiveLid(liveLid)},
+        {"localPressure", readLocalPressure(state)},
         {"crackBridge", readCrackTransfer(thermalOnset, elapsedSeconds)},
     };
 }
