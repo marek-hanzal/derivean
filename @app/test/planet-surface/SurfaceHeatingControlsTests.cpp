@@ -55,22 +55,34 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         inspector.takeSurfaceHeatingSelection() == MantleConvection::Enabled && !inspector.takeSurfaceHeatingSelection();
     inspector.publishSurfaceShear(makeSurfaceShearTrial(std::nullopt));
     const auto* shearButton = document->GetElementById("run-surface-shear");
-    const bool disabledBeforeBreak = shearButton && shearButton->HasAttribute("disabled");
+    const auto* loadBondButton = document->GetElementById("load-surface-shear-bond");
+    const bool disabledBeforeBreak = shearButton && shearButton->HasAttribute("disabled") &&
+        loadBondButton && loadBondButton->HasAttribute("disabled");
     auto shear = makeSurfaceShearTrial(cooling->patch.centerLidBond.fractureAgeSeconds);
     inspector.publishSurfaceShear(shear);
     const bool initialForces =
         document->GetElementById("surface-shear-bond-force")->GetInnerRML() == "500.000 / 250.000 mN";
-    const bool startsAfterBreak = click("run-surface-shear") && inspector.takeSurfaceShearRunRequest() &&
+    const bool startsAfterBreak = click("run-surface-shear") && inspector.takeSurfaceShearRunRequest() == SurfaceShearRun::Flow &&
         !inspector.takeSurfaceShearRunRequest();
-    shear.running = true;
+    startSurfaceShearTrial(shear, SurfaceShearRun::Flow);
     const bool advances = advanceSurfaceShearTrial(shear, 10.0);
     inspector.publishSurfaceShear(shear);
     const bool shearReadout = disabledBeforeBreak && initialForces && startsAfterBreak && advances && !shear.running &&
         document->GetElementById("surface-shear-status")->GetInnerRML() == "Complete" &&
-        document->GetElementById("surface-shear-travel")->GetInnerRML() == "+3 (+0.375 m)" &&
+        document->GetElementById("surface-shear-travel")->GetInnerRML() == "+3 / +3" &&
+        document->GetElementById("surface-shear-bond-state")->GetInnerRML() == "Intact" &&
         document->GetElementById("surface-shear-heat")->GetInnerRML() == "26.285 mJ";
-    const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout;
-    std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d)\n", passed ? "PASS" : "FAIL", shearReadout);
+    const bool loadsBond = click("load-surface-shear-bond") && inspector.takeSurfaceShearRunRequest() == SurfaceShearRun::LoadToFailure;
+    startSurfaceShearTrial(shear, SurfaceShearRun::LoadToFailure);
+    const bool advancesAfterFailure = advanceSurfaceShearTrial(shear, 10.0);
+    inspector.publishSurfaceShear(shear);
+    const bool fractureReadout = loadsBond && advancesAfterFailure && !shear.running &&
+        document->GetElementById("surface-shear-travel")->GetInnerRML() == "+3 / +2" &&
+        document->GetElementById("surface-shear-bond-state")->GetInnerRML() == "Broken" &&
+        document->GetElementById("surface-shear-fracture-work")->GetInnerRML() == "9.233 J";
+    const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout;
+    std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d fracture=%d)\n",
+        passed ? "PASS" : "FAIL", shearReadout, fractureReadout);
     return passed;
 }
 

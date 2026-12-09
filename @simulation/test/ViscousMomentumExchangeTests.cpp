@@ -1,3 +1,4 @@
+#include "shear-bond-fracture/fn/EvaluateShearBondLoading.hpp"
 #include "viscous-momentum-exchange/fn/AdvanceViscousMomentum.hpp"
 #include "viscous-shear-travel/fn/EvaluateViscousShearTravel.hpp"
 
@@ -87,6 +88,18 @@ int runViscousMomentumExchangeTests() {
     const auto shortTravel = evaluateViscousShearTravel(travelFace, travelInitial, shortSeconds);
     check(shortTravel && std::abs(shortTravel->secondDisplacementMeters / (0.25 * shortSeconds * shortSeconds) - 1.0) < 1e-8,
         "short steps preserve the quadratic displacement of the initially stationary mass");
+
+    using shearBondFracture::evaluateShearBondLoading;
+    // Stiffness is 4 N/m and the 2 m² face costs 2 J. One meter of shear reaches the threshold.
+    const auto below = evaluateShearBondLoading(0.5, 2.0, 2.0, 4.0, 1.0);
+    const auto threshold = evaluateShearBondLoading(1.0, 2.0, 2.0, 4.0, 1.0);
+    const auto overloaded = evaluateShearBondLoading(-2.0, 2.0, 2.0, 4.0, 1.0);
+    check(below && near(below->appliedWorkJoules, 0.5) && near(below->elasticEnergyJoules, 0.5) &&
+        below->fractureWorkJoules == 0.0 && threshold && near(threshold->fractureWorkJoules, 2.0) &&
+        overloaded && near(overloaded->fractureWorkJoules, 2.0) && overloaded->elasticEnergyJoules == 0.0 &&
+        overloaded->appliedWorkJoules == overloaded->fractureWorkJoules &&
+        !evaluateShearBondLoading(1.0, 2.0, 2.0, 4.0, 0.0),
+        "shear stores recoverable work below threshold and stops supplying work at failure in either direction");
     return failures;
 }
 

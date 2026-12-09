@@ -20,7 +20,7 @@ struct PlanetSurfaceUniforms {
     float4 patchGeometry; // Width, half extent, reference elevation, columns per side.
     float4 patchColumns[9]; // Emission and occupied top.
     float4 shearCarrierEmission;
-    SurfaceVoxelFace voxelFaces[43];
+    SurfaceVoxelFace voxelFaces[48];
 };
 
 struct PlanetSurfaceVertexOutput {

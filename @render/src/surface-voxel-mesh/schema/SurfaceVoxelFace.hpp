@@ -10,7 +10,7 @@ namespace derivean::render::world {
 inline constexpr std::size_t maximumSurfaceVoxelFaces = ::derivean::simulation::postImpact::postImpactPatchColumnCount +
     2 * ::derivean::simulation::postImpact::postImpactPatchColumnsPerSide * (::derivean::simulation::postImpact::postImpactPatchColumnsPerSide + 1);
 
-inline constexpr std::size_t maximumSurfaceShearFaces = 10;
+inline constexpr std::size_t maximumSurfaceShearFaces = 15;
 
 struct alignas(16) SurfaceVoxelFace {
     glm::vec4 footprintMeters; // Minimum east/south, then maximum east/south.

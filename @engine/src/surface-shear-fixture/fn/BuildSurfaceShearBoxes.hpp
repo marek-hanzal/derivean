@@ -12,7 +12,7 @@ namespace derivean::engine::surfaceExplorer {
     return (glm::dvec2{cell} + 0.5) * shearSpecimenWidthMeters;
 }
 
-[[nodiscard]] inline std::array<SurfaceShearBox, 2> buildSurfaceShearBoxes(
+[[nodiscard]] inline std::array<SurfaceShearBox, 3> buildSurfaceShearBoxes(
     const SurfaceShearPlacement& placement, double groundElevationMeters) noexcept {
     const auto makeBox = [](glm::ivec2 minimumCell, glm::ivec2 extentCells, double lowerElevation) {
         return SurfaceShearBox{
@@ -21,11 +21,12 @@ namespace derivean::engine::surfaceExplorer {
             lowerElevation, lowerElevation + shearSpecimenHeightMeters};
     };
     const auto drivenCell = placement.initialDrivenCell;
+    const double solidElevation = groundElevationMeters + shearSpecimenHeightMeters;
     return {
         makeBox(drivenCell + glm::ivec2{placement.carrierOffsetCells - shearCarrierCellCount / 2, 0},
             {shearCarrierCellCount, 1}, groundElevationMeters),
-        makeBox(drivenCell + glm::ivec2{placement.specimenOffsetCells, 1 - shearSpecimenCellCount},
-            {1, shearSpecimenCellCount}, groundElevationMeters + shearSpecimenHeightMeters),
+        makeBox(drivenCell + glm::ivec2{placement.drivenOffsetCells, 0}, {1, 1}, solidElevation),
+        makeBox(drivenCell + glm::ivec2{placement.followerOffsetCells, -1}, {1, 1}, solidElevation),
     };
 }
 

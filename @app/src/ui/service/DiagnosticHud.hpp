@@ -84,7 +84,7 @@ public:
     std::optional<simulation::postImpact::MantleConvection> takeSurfaceHeatingSelection() noexcept;
     void publishSurfaceHeating(const SurfaceCoolingReadings& readings);
     bool initializeSurfaceShearControls();
-    bool takeSurfaceShearRunRequest() noexcept;
+    std::optional<SurfaceShearRun> takeSurfaceShearRunRequest() noexcept;
     void publishSurfaceShear(const SurfaceShearTrial& trial);
     void publishPlanetSurfaceReadings(double temperatureKelvin, double altitudeMeters, double groundElevationMeters, bool flying,
         bool running, bool computing, bool failed, std::size_t visibleChunks, bool navigationOpen);

@@ -15,7 +15,7 @@ namespace derivean::render::world {
     const auto& placement = *relief.shearPlacement;
     const auto base = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief,
         readShearFixtureCellCenterMeters(placement.initialDrivenCell)));
-    const auto boxes = buildSurfaceShearBoxes(placement, base);
+    const auto [carrier, driven, follower] = buildSurfaceShearBoxes(placement, base);
     std::size_t next = 0;
     const auto append = [&](const SurfaceShearBox& box, float material) {
         const auto west = static_cast<float>(box.minimumMeters.x);
@@ -30,8 +30,14 @@ namespace derivean::render::world {
         faces[next++] = {{west, north, east, north}, {bottom, top, -1.0f, material}};
         faces[next++] = {{west, south, east, south}, {bottom, top, 1.0f, material}};
     };
-    append(boxes[0], static_cast<float>(::derivean::simulation::postImpact::postImpactPatchColumnCount + 1));
-    append(boxes[1], static_cast<float>(::derivean::simulation::postImpact::postImpactPatchCenterIndex + 1));
+    append(carrier, static_cast<float>(::derivean::simulation::postImpact::postImpactPatchColumnCount + 1));
+    constexpr float solidMaterial = static_cast<float>(::derivean::simulation::postImpact::postImpactPatchCenterIndex + 1);
+    if (placement.followerOffsetCells == placement.drivenOffsetCells) {
+        append({follower.minimumMeters, driven.maximumMeters, driven.lowerElevationMeters, driven.upperElevationMeters}, solidMaterial);
+    } else {
+        append(driven, solidMaterial);
+        append(follower, solidMaterial);
+    }
     return next;
 }
 

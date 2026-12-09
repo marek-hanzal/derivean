@@ -59,9 +59,9 @@ namespace derivean::engine::surfaceExplorer {
     const auto& placement = *relief.shearPlacement;
     const double fixtureBase = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief,
         readShearFixtureCellCenterMeters(placement.initialDrivenCell)));
-    const auto boxes = buildSurfaceShearBoxes(placement, fixtureBase);
-    const auto& solid = boxes[1];
-    return footprintContains(solid, footprintMeters) ? std::max(ground, solid.upperElevationMeters) : ground;
+    const auto [carrier, driven, follower] = buildSurfaceShearBoxes(placement, fixtureBase);
+    return footprintContains(driven, footprintMeters) || footprintContains(follower, footprintMeters)
+        ? std::max(ground, driven.upperElevationMeters) : ground;
 }
 
 } // namespace derivean::engine::surfaceExplorer

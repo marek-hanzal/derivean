@@ -1,6 +1,9 @@
 #pragma once
 
+#include "planet-surface-shear/schema/SurfaceShearRun.hpp"
+
 #include <RmlUi/Core/EventListener.h>
+#include <optional>
 
 namespace Rml {
 class Element;
@@ -14,11 +17,12 @@ public:
     ~SurfaceShearControls() override;
     bool attach(Rml::ElementDocument& document);
     void ProcessEvent(Rml::Event& event) override;
-    [[nodiscard]] bool takeRunRequest() noexcept;
+    [[nodiscard]] std::optional<SurfaceShearRun> takeRunRequest() noexcept;
 
 private:
     Rml::Element* runButton_ = nullptr;
-    bool runRequested_ = false;
+    Rml::Element* loadBondButton_ = nullptr;
+    std::optional<SurfaceShearRun> runRequested_;
 };
 
 } // namespace derivean::application::ui

@@ -24,6 +24,6 @@ struct alignas(16) PlanetSurfaceUniforms {
     std::array<SurfaceVoxelFace, maximumSurfaceVoxelFaces + maximumSurfaceShearFaces> voxelFaces{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 1744U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 1904U);
 
 } // namespace derivean::render::world

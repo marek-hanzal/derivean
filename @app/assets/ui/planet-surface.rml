@@ -27,11 +27,14 @@
         <div class="panel-heading">Bonded voxel shear</div>
         <div class="time-jump-group">
             <button id="run-surface-shear" class="time-jump-button">Run shear</button>
+            <button id="load-surface-shear-bond" class="time-jump-button">Shear to failure</button>
             <span id="surface-shear-status" class="metric-label"></span>
         </div>
-        <div class="metric-row"><span class="metric-label">Rock cells moved</span><span id="surface-shear-travel" class="metric-value"></span></div>
-        <div class="metric-row"><span class="metric-label">Rock / melt speed</span><span id="surface-shear-speeds" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Driven / follower cells</span><span id="surface-shear-travel" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Driven / follower speed</span><span id="surface-shear-speeds" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Bond</span><span id="surface-shear-bond-state" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Melt / bond force</span><span id="surface-shear-bond-force" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Fracture work</span><span id="surface-shear-fracture-work" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Shear heat</span><span id="surface-shear-heat" class="metric-value"></span></div>
     </div>
     <div id="surface-inspector" class="inspector-stack">

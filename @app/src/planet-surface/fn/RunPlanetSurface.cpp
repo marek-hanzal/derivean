@@ -74,12 +74,6 @@ int runPlanetSurface(SDL_Window* window) {
     auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
     auto shearTrial = makeSurfaceShearTrial(coolingReadings.patch.centerLidBond.fractureAgeSeconds);
     inspector.publishSurfaceShear(shearTrial);
-    const auto startShear = [&] {
-        if (shearTrial.fractureAgeSeconds && !shearTrial.running) {
-            shearTrial = makeSurfaceShearTrial(shearTrial.fractureAgeSeconds);
-            shearTrial.running = true;
-        }
-    };
     // Stand just south of the interior rim, looking into the center footprint.
     explorer.chartMeters.y = 0.5 * readSurfaceFootprintWidthMeters(heatingPatch.relief) + 4.0;
     explorer.yawRadians = 0.0;
@@ -141,13 +135,14 @@ int runPlanetSurface(SDL_Window* window) {
                 runningClock = !runningClock;
                 continue;
             }
-            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_B && !event.key.repeat && !navigation.opened) {
-                startShear();
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !navigation.opened &&
+                (event.key.key == SDLK_B || event.key.key == SDLK_N)) {
+                startSurfaceShearTrial(shearTrial, event.key.key == SDLK_B ? SurfaceShearRun::Flow : SurfaceShearRun::LoadToFailure);
                 continue;
             }
             if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) continue;
             const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
-            if (inspector.takeSurfaceShearRunRequest()) startShear();
+            if (const auto run = inspector.takeSurfaceShearRunRequest()) startSurfaceShearTrial(shearTrial, *run);
             if (const auto selection = inspector.takeSurfaceHeatingSelection(); selection && *selection != requestedCenterConvection) {
                 requestedCenterConvection = *selection;
                 requestCooling(targetSeconds);
