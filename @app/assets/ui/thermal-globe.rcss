@@ -48,7 +48,8 @@
     width: 100%;
 }
 
-.surface-planet-size {
+.surface-planet-size,
+#surface-impact-origin {
     margin-top: 8dp;
 }
 
