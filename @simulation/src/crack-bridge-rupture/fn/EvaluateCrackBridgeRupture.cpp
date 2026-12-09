@@ -1,6 +1,6 @@
 #include "crack-bridge-rupture/fn/EvaluateCrackBridgeRupture.hpp"
 
-#include "crack-bridge-tension/fn/EvaluateCrackBridgeTension.hpp"
+#include "crack-bridge-tension/fn/EvaluateLocalCrackBridgeSection.hpp"
 #include "parallel-brittle-bonds/fn/EvaluateParallelBondLoading.hpp"
 
 #include <cmath>
@@ -10,7 +10,10 @@ namespace derivean::simulation::crackBridgeRupture {
 std::optional<CrackBridgeRupture> evaluateCrackBridgeRupture(double driverStiffnessNewtonsPerMeter,
     double intactStiffnessNewtonsPerMeter, double bondedAreaSquareMeters, double stiffnessPerAreaNewtonsPerCubicMeter,
     double tensileStrengthPascals, double requestedEndDisplacementMeters) noexcept {
-    const double bridgeStiffness = bondedAreaSquareMeters * stiffnessPerAreaNewtonsPerCubicMeter;
+    const auto bridge = crackBridgeTension::evaluateLocalCrackBridgeSection(
+        bondedAreaSquareMeters, stiffnessPerAreaNewtonsPerCubicMeter, tensileStrengthPascals);
+    if (!bridge) return std::nullopt;
+    const double bridgeStiffness = bridge->stiffnessNewtonsPerMeter;
     const double dryStiffnessSum = driverStiffnessNewtonsPerMeter + intactStiffnessNewtonsPerMeter;
     const double closedStiffnessSum = dryStiffnessSum + bridgeStiffness;
     if (driverStiffnessNewtonsPerMeter <= 0.0 || intactStiffnessNewtonsPerMeter <= 0.0 ||
@@ -19,15 +22,13 @@ std::optional<CrackBridgeRupture> evaluateCrackBridgeRupture(double driverStiffn
 
     const double closedOpeningFraction = driverStiffnessNewtonsPerMeter / closedStiffnessSum;
     const double dryOpeningFraction = driverStiffnessNewtonsPerMeter / dryStiffnessSum;
-    const double intactOpening = closedOpeningFraction * requestedEndDisplacementMeters;
-    const auto proof = crackBridgeTension::evaluateLocalCrackBridgeTension(
-        bondedAreaSquareMeters, stiffnessPerAreaNewtonsPerCubicMeter, tensileStrengthPascals, intactOpening);
-    if (!proof) return std::nullopt;
-
-    const double intactForceAtLimit = intactStiffnessNewtonsPerMeter * proof->bridgeExtensionMeters;
-    const double limitEndDisplacement = proof->bridgeExtensionMeters +
-        (proof->bridgeForceNewtons + intactForceAtLimit) / driverStiffnessNewtonsPerMeter;
-    const bool ruptured = proof->reachedTensileLimit && requestedEndDisplacementMeters >= limitEndDisplacement;
+    const double openingBefore = bridge->openingLimitMeters;
+    const double bridgeForceAtLimit = bridge->forceLimitNewtons;
+    const double intactForceAtLimit = intactStiffnessNewtonsPerMeter * openingBefore;
+    // Compare in actuator coordinates so a query at the reported displacement sees the rupture.
+    const double limitEndDisplacement = openingBefore +
+        (bridgeForceAtLimit / driverStiffnessNewtonsPerMeter + intactForceAtLimit / driverStiffnessNewtonsPerMeter);
+    const bool ruptured = bridgeStiffness > 0.0 && requestedEndDisplacementMeters >= limitEndDisplacement;
     const double activeBridgeStiffness = ruptured ? 0.0 : bridgeStiffness;
     const auto final = parallelBrittleBonds::sampleIntactParallelBondLoading(
         {driverStiffnessNewtonsPerMeter, {activeBridgeStiffness, intactStiffnessNewtonsPerMeter}, {}},
@@ -42,28 +43,28 @@ std::optional<CrackBridgeRupture> evaluateCrackBridgeRupture(double driverStiffn
         .event = std::nullopt,
     };
     if (ruptured) {
-        const double openingBefore = proof->bridgeExtensionMeters;
         // Hold the actuator at the event displacement. Removing the bridge unloads the driver,
         // which increases the opening and force on the intact path.
-        const double openingIncrease = proof->bridgeForceNewtons / dryStiffnessSum;
+        const double openingIncrease = bridgeForceAtLimit / dryStiffnessSum;
         const double intactForceIncrease = intactStiffnessNewtonsPerMeter * openingIncrease;
-        const double excessRelease = 0.5 * proof->bridgeForceNewtons * openingIncrease;
+        const double excessRelease = 0.5 * bridgeForceAtLimit * openingIncrease;
         result.event = CrackBridgeRuptureEvent{
             .endDisplacementMeters = limitEndDisplacement,
-            .bridgeForceBeforeNewtons = proof->bridgeForceNewtons,
+            .bridgeForceBeforeNewtons = bridgeForceAtLimit,
             .intactForceBeforeNewtons = intactForceAtLimit,
             .intactForceIncreaseNewtons = intactForceIncrease,
             .additionalOpeningBeforeMeters = openingBefore,
             .openingIncreaseMeters = openingIncrease,
-            .separationWorkJoules = proof->elasticEnergyJoules,
+            .separationWorkJoules = 0.5 * (bridgeForceAtLimit / bridgeStiffness) * bridgeForceAtLimit,
             .excessReleaseJoules = excessRelease,
         };
-        const double workBefore = 0.5 * (intactForceAtLimit + proof->bridgeForceNewtons) * limitEndDisplacement;
+        const double workBefore = 0.5 * (intactForceAtLimit + bridgeForceAtLimit) * limitEndDisplacement;
         const double meanForceAfter = 0.5 * (intactForceAtLimit + intactForceIncrease) + 0.5 * result.intactForceNewtons;
         result.actuatorWorkJoules = workBefore + meanForceAfter * (requestedEndDisplacementMeters - limitEndDisplacement);
     }
     if (!std::isfinite(result.actuatorWorkJoules) || !std::isfinite(result.elasticEnergyJoules) ||
-        (result.event && !std::isfinite(result.event->excessReleaseJoules))) return std::nullopt;
+        (result.event && (!std::isfinite(result.event->separationWorkJoules) ||
+            !std::isfinite(result.event->excessReleaseJoules)))) return std::nullopt;
     return result;
 }
 

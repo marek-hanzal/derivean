@@ -1,6 +1,6 @@
 #include "crack-bridge-tension/fn/EvaluateCrackBridgeTension.hpp"
 
-#include "crack-bridge-tension/schema/CrackBridgeSection.hpp"
+#include "crack-bridge-tension/fn/EvaluateLocalCrackBridgeSection.hpp"
 #include "parallel-brittle-bonds/fn/EvaluateParallelBondLoading.hpp"
 
 #include <algorithm>
@@ -12,7 +12,8 @@ namespace {
 
 [[nodiscard]] CrackBridgeSection makeCrackBridgeSection(
     double bondedAreaSquareMeters, double stiffnessPerAreaNewtonsPerCubicMeter, double tensileStrengthPascals) noexcept {
-    return {stiffnessPerAreaNewtonsPerCubicMeter * bondedAreaSquareMeters, tensileStrengthPascals * bondedAreaSquareMeters};
+    return {stiffnessPerAreaNewtonsPerCubicMeter * bondedAreaSquareMeters, tensileStrengthPascals * bondedAreaSquareMeters,
+        tensileStrengthPascals / stiffnessPerAreaNewtonsPerCubicMeter};
 }
 
 [[nodiscard]] bool positiveFinite(double value) noexcept {
@@ -79,24 +80,31 @@ std::optional<CrackBridgeTension> evaluateCrackBridgeTension(
     };
 }
 
-std::optional<CrackBridgeTension> evaluateLocalCrackBridgeTension(double bondedAreaSquareMeters,
-    double stiffnessPerAreaNewtonsPerCubicMeter, double tensileStrengthPascals, double requestedOpeningMeters) noexcept {
+std::optional<CrackBridgeSection> evaluateLocalCrackBridgeSection(double bondedAreaSquareMeters,
+    double stiffnessPerAreaNewtonsPerCubicMeter, double tensileStrengthPascals) noexcept {
     if (!std::isfinite(bondedAreaSquareMeters) || bondedAreaSquareMeters < 0.0 ||
-        !positiveFinite(stiffnessPerAreaNewtonsPerCubicMeter) || !positiveFinite(tensileStrengthPascals) ||
-        !std::isfinite(requestedOpeningMeters) || requestedOpeningMeters < 0.0) return std::nullopt;
-    if (bondedAreaSquareMeters == 0.0) return CrackBridgeTension{.testedEndDisplacementMeters = requestedOpeningMeters};
+        !positiveFinite(stiffnessPerAreaNewtonsPerCubicMeter) || !positiveFinite(tensileStrengthPascals)) return std::nullopt;
+    if (bondedAreaSquareMeters == 0.0) return CrackBridgeSection{};
 
     const auto section = makeCrackBridgeSection(
         bondedAreaSquareMeters, stiffnessPerAreaNewtonsPerCubicMeter, tensileStrengthPascals);
-    const double limitingOpening = tensileStrengthPascals / stiffnessPerAreaNewtonsPerCubicMeter;
     if (!positiveFinite(section.stiffnessNewtonsPerMeter) || !positiveFinite(section.forceLimitNewtons) ||
-        !positiveFinite(limitingOpening)) return std::nullopt;
+        !positiveFinite(section.openingLimitMeters)) return std::nullopt;
+    return section;
+}
 
-    const bool reachesLimit = requestedOpeningMeters >= limitingOpening;
-    const double opening = std::min(requestedOpeningMeters, limitingOpening);
-    const double force = reachesLimit ? section.forceLimitNewtons : section.stiffnessNewtonsPerMeter * opening;
+std::optional<CrackBridgeTension> evaluateLocalCrackBridgeTension(double bondedAreaSquareMeters,
+    double stiffnessPerAreaNewtonsPerCubicMeter, double tensileStrengthPascals, double requestedOpeningMeters) noexcept {
+    const auto section = evaluateLocalCrackBridgeSection(
+        bondedAreaSquareMeters, stiffnessPerAreaNewtonsPerCubicMeter, tensileStrengthPascals);
+    if (!section || !std::isfinite(requestedOpeningMeters) || requestedOpeningMeters < 0.0) return std::nullopt;
+    if (bondedAreaSquareMeters == 0.0) return CrackBridgeTension{.testedEndDisplacementMeters = requestedOpeningMeters};
+
+    const bool reachesLimit = requestedOpeningMeters >= section->openingLimitMeters;
+    const double opening = std::min(requestedOpeningMeters, section->openingLimitMeters);
+    const double force = reachesLimit ? section->forceLimitNewtons : section->stiffnessNewtonsPerMeter * opening;
     const double work = 0.5 * force * opening;
-    const double stored = 0.5 * (force / section.stiffnessNewtonsPerMeter) * force;
+    const double stored = 0.5 * (force / section->stiffnessNewtonsPerMeter) * force;
     if (!std::isfinite(work) || !std::isfinite(stored)) return std::nullopt;
 
     return CrackBridgeTension{

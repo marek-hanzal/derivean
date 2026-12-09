@@ -30,8 +30,11 @@ using crackBridgeRupture::evaluateCrackBridgeRupture;
     const auto justBelow = evaluateCrackBridgeRupture(100.0, 50.0, 0.5, 200.0, 4.0, std::nextafter(0.05, 0.0));
     const auto atBreak = evaluateCrackBridgeRupture(100.0, 50.0, 0.5, 200.0, 4.0, 0.05);
     const auto compliant = evaluateCrackBridgeRupture(1.0e-100, 1.0e100, 1.0, 1.0e100, 1.0e305, 1.0e105);
+    // This actuator limit is exactly 5 m, even though rounding the local opening separately can miss it.
+    const auto exactLimit = evaluateCrackBridgeRupture(1.0, 2.0, 0.5, 6.0, 5.0, 5.0);
     // In the scaled fixture the lips open 5e-96 m, while the actuator moves 1e105 m.
     return justBelow && !justBelow->event && atBreak && atBreak->event &&
+        exactLimit && exactLimit->event && exactLimit->event->endDisplacementMeters == 5.0 &&
         compliant && !compliant->event && near(compliant->bridgeForceNewtons / 50000.0, 1.0) &&
         near(compliant->elasticEnergyJoules / 5.0e109, 1.0);
 }
