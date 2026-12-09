@@ -27,6 +27,7 @@ void advanceWithBudget(void* context, std::size_t count, ParallelExecutor::Task 
 
 bool verifyConvectiveFace() {
     using namespace postImpact;
+    constexpr auto silicatePhase = phaseChange::dryPeridotitePhaseChange;
     const auto table = mixtureCooling::buildMixtureEnthalpyTable(coolingMaterials, enthalpyReferenceTemperatureKelvin);
     if (!table) return false;
     mixtureRadialCooling::MixtureCoolingShell geometry{};
@@ -34,13 +35,13 @@ bool verifyConvectiveFace() {
     geometry.inwardAdiabaticTemperatureRiseRatio = 0.1;
 
     // The colder end starts solid. Check a small affine transfer and a stiff step crossing the solidus.
-    const std::array referenceEnthalpies{15e6, 32e6};
+    constexpr std::array referenceEnthalpies{12e6, 32e6};
     const auto colder = mixtureRadialCooling::equilibrateCoolingShell(*table, geometry, referenceEnthalpies[0], 0);
     const auto hotter = mixtureRadialCooling::equilibrateCoolingShell(*table, geometry, referenceEnthalpies[1], 0);
     if (!colder || !hotter) return false;
     const double initialGap = thermalConvection::superadiabaticTemperatureDifferenceKelvin(colder->temperatureKelvin,
         hotter->temperatureKelvin, geometry.inwardAdiabaticTemperatureRiseRatio);
-    bool valid = true;
+    bool valid = colder->temperatureKelvin < silicatePhase.solidusKelvin && hotter->temperatureKelvin > silicatePhase.liquidusKelvin;
     for (double duration : {0.01, 1000.0}) {
         mixtureRadialCooling::CompactMixtureCoolingShell outer{0.0, *colder, 2000.0};
         mixtureRadialCooling::CompactMixtureCoolingShell inner{0.0, *hotter, 0.0};
@@ -50,11 +51,12 @@ bool verifyConvectiveFace() {
         const double transfer = outer.enthalpyChangeJoulesPerSquareMeter;
         valid &= finalGap > 0.0 && finalGap < initialGap && transfer > 0.0 && transfer == -inner.enthalpyChangeJoulesPerSquareMeter &&
             std::abs(transfer - 2000.0 * duration * finalGap) < 1e-10 * transfer;
-        valid &= (outer.equilibrium.upperEnthalpyKnotIndex != colder->upperEnthalpyKnotIndex) == (duration == 1000.0);
+        valid &= (outer.equilibrium.temperatureKelvin > silicatePhase.solidusKelvin) == (duration == 1000.0);
     }
     mixtureRadialCooling::CompactMixtureCoolingShell outer{0.0, *hotter, 2000.0};
     mixtureRadialCooling::CompactMixtureCoolingShell inner{0.0, *colder, 0.0};
-    return valid && exchangePostImpactConvectiveFace(*table, geometry, geometry, outer, inner, {32e6, 15e6}, 1000.0) &&
+    return valid && exchangePostImpactConvectiveFace(*table, geometry, geometry, outer, inner,
+        {referenceEnthalpies[1], referenceEnthalpies[0]}, 1000.0) &&
         outer.enthalpyChangeJoulesPerSquareMeter == 0.0 && inner.enthalpyChangeJoulesPerSquareMeter == 0.0;
 }
 
