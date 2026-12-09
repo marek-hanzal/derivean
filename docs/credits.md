@@ -516,6 +516,13 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 ## Third-Party Libraries & Fonts
 
+- **Model Context Protocol contributors (2025).** *Model Context Protocol specification, revision 2025-11-25.* [Stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [Lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) · [Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+  - **Informs:** The [MCP control](architecture.md#mcp-control) transport, initialization, tool discovery, and tool results.
+- **Lohmann, N., and contributors (2025).** *JSON for Modern C++, version 3.12.0.* [Release](https://github.com/nlohmann/json/releases/tag/v3.12.0).
+  - **Informs:** Header-only JSON parsing and serialization for MCP stdio.
+- **Microsoft (2022).** *Named Pipe Type, Read, and Wait Modes* and *SetNamedPipeHandleState.* Microsoft Learn. [Pipe modes](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-type-read-and-wait-modes) · [Function reference](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-setnamedpipehandlestate).
+  - **Informs:** Nonblocking Windows pipe writes for the MCP server inside the desktop frame loop.
+
 - **Rouwe, J., and contributors.** [Jolt Physics 5.7.0](https://github.com/jrouwe/JoltPhysics/tree/v5.7.0) (MIT License). The surface player uses the library's [virtual character, swept contact and stair solver](https://jrouwe.github.io/JoltPhysicsDocs/5.7.0/class_character_virtual.html). The player dimensions and static Windows build configuration come from [DeRivean's archived Jolt integration](https://github.com/marek-hanzal/derivean/tree/8dcee47fee082bc1de42b677c0bea2ba1dd38419/@engine).
 
 - **Google and WebM Project contributors (2025).** [libwebp 1.6.0](https://chromium.googlesource.com/webm/libwebp/+/refs/tags/v1.6.0) ([BSD 3-Clause notice](../@render/packages/libwebp-COPYING.txt)). Static decoding of the embedded panorama and lunar reflectance textures in `@render/src/space-sky/fn/LoadEmbeddedSkyTexture.cpp`.

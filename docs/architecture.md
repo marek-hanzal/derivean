@@ -4,6 +4,26 @@ DeRivean is a native desktop voxel physics sandbox. This branch opens on the con
 
 On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` so Slang can compile native Metal libraries during the build.
 
+## MCP control
+
+The shipping binary can serve [MCP over stdio](credits.md#third-party-libraries--fonts) on demand. A client starts a new game window and owns its stdin and stdout. Closing the client input closes that window. Runtime logs go to stderr. The mode opens the regular desktop window and requires a graphical session.
+
+```sh
+codex mcp add derivean -- /absolute/path/to/derivean --mcp
+# For the free-surface lab, append --free-surface-lab to the server command.
+```
+
+The default scene is the post-impact planet surface. Optional `--surface` selects it explicitly. `--free-surface-lab` selects the cooling channel and crack bridge sample. The tool list advertises the active scene's capabilities and step limits.
+
+- `game_get_state` reports the latest accepted simulation time and physical readings. `status: "computing"` means a queued step is still underway. `targetSeconds` is the current requested age, and `elapsedSeconds` is the age of the readings.
+- `game_step` queues a duration in simulation seconds and pauses live time. Poll `game_get_state` for completion. The lab rounds to the nearest 1/120 s tick and may stop early at `solid`. The planet reports `failed` if its worker rejects the advance.
+- `game_set_running` sets live time explicitly. A pause lets the in-flight planetary calculation finish and cancels outstanding lab ticks. `game_reset` cancels queued work and restores the current seed or fixture at zero, paused.
+- `game_set_lab_profile` selects the raised wave or flat control and restores its starting state. The lab exposes height offsets, mobile speed, radiated energy, energy drift, and the captured crack and bridge diagnostics. The planet reports the current player region and global temperatures and radiation.
+
+`@app/src/mcp` owns the protocol and standard streams. Each scene owns its tool bindings and provides readings from the same confirmed state and clock operations the window uses. At most one request is dispatched per frame. The transport caps each incoming line at 32 KiB and holds only one unsent reply, leaving simulation work under its existing scheduling budget.
+
+After a release build, run `python3 @app/test/mcp/test_stdio.py` from the repository root to verify the two production scenes through their stdio entry points.
+
 ## CPU simulation contract
 
 The CPU experiment replaces planetary and surface-material evolution. The GPU reference runtime is documented from Module ownership onward. Use separate builds to compare their behavior.

@@ -27,6 +27,7 @@ end
 
 includes("../@simulation", "../@engine", "../@render")
 
+add_requires("nlohmann_json v3.12.0")
 add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = false, svg = false}})
 
 rule("embed-application-resources")
@@ -101,7 +102,7 @@ target("derivean")
     add_files("src/**.cpp")
     add_includedirs("src")
     add_deps("derivean-engine", "derivean-render")
-    add_packages("libsdl3", "rmlui")
+    add_packages("libsdl3", "rmlui", "nlohmann_json")
     set_targetdir("../.out/app")
 
     if is_plat("macosx") then

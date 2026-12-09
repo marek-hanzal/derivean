@@ -4,6 +4,8 @@
 
 namespace derivean::application {
 
-int runFreeSurfaceLab(SDL_Window* window);
+class McpSession;
+
+int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp = nullptr);
 
 } // namespace derivean::application

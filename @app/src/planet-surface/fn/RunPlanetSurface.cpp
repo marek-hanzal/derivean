@@ -1,8 +1,12 @@
-// 281 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 321 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
+#include "mcp/service/McpSession.hpp"
+#include "mcp/type/McpTools.hpp"
+#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
+#include "planet-surface-mcp/fn/ReadPlanetSurfaceMcp.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
@@ -46,7 +50,7 @@ constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
 
 } // namespace
 
-int runPlanetSurface(SDL_Window* window) try {
+int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     auto viewport = input::readDesktopViewport(window);
     input::DesktopEventQueue events;
     if (!viewport || !events.initialize(window)) {
@@ -118,11 +122,13 @@ int runPlanetSurface(SDL_Window* window) try {
     auto requestedCenterConvection = MantleConvection::Enabled;
     double confirmedSeconds = 0.0;
     double targetSeconds = 0.0;
+    double requestedSeconds = 0.0;
     constexpr double liveRefreshSeconds = 0.25;
     bool runningClock = false;
     bool computing = false;
     bool failed = false;
     const auto requestCooling = [&](double seconds) {
+        requestedSeconds = seconds;
         computing = true;
         failed = false;
         coolingWorker.request({seconds, requestedCenterConvection, true, activeImpactSeed});
@@ -134,6 +140,56 @@ int runPlanetSurface(SDL_Window* window) try {
         publishCooling(resetReadings, refreshPlanet);
         targetSeconds = confirmedSeconds = 0.0;
         runningClock = computing = failed = false;
+    };
+    const auto applyTimeControl = [&](const orbit::DesktopTimeControl& timeControl) {
+        switch (timeControl.action) {
+            case TimeAction::Reset:
+                resetToOrigin(confirmedSeconds != 0.0);
+                break;
+            case TimeAction::Jump:
+                targetSeconds += timeControl.durationSeconds;
+                requestCooling(targetSeconds);
+                break;
+            case TimeAction::Live:
+                runningClock = true;
+                break;
+            case TimeAction::Pause:
+            case TimeAction::Stop:
+                runningClock = false;
+                break;
+        }
+    };
+    const auto currentRegion = [&] {
+        const auto direction = surfaceExplorerDirection(explorer, radiusMeters);
+        return simulation::postImpact::locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
+    };
+    const McpTools mcpTools{
+        .minimumStepSeconds = 1.0e-6,
+        .maximumStepSeconds = 1'000'000.0 * orbit::secondsPerJulianYear,
+        .readState = [&] {
+            return nlohmann::json{
+                {"scene", "planet_surface"},
+                {"status", failed ? "failed" : computing ? "computing" : "ready"},
+                {"running", runningClock},
+                {"elapsedSeconds", confirmedSeconds},
+                {"targetSeconds", computing ? requestedSeconds : confirmedSeconds},
+                {"physics", readPlanetSurfaceMcp(*coolingReadings.planet, activeImpactSeed, currentRegion(),
+                    readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.altitudeMeters)},
+            };
+        },
+        .step = [&](double seconds) -> const char* {
+            if (computing) return "A step is already computing. Poll game_get_state.";
+            if (confirmedSeconds + seconds == confirmedSeconds) return "This duration is too small to advance the current clock.";
+            applyTimeControl({TimeAction::Pause});
+            targetSeconds = confirmedSeconds;
+            applyTimeControl({TimeAction::Jump, seconds});
+            return nullptr;
+        },
+        .setRunning = [&](bool running) -> const char* {
+            applyTimeControl({running ? TimeAction::Live : TimeAction::Pause});
+            return nullptr;
+        },
+        .reset = [&] { applyTimeControl({TimeAction::Reset}); },
     };
     const auto switchImpactSeed = [&](ImpactSeedStep step) {
         const auto nextSeed = step == ImpactSeedStep::Next ? activeImpactSeed + std::uint64_t{1} : activeImpactSeed - std::uint64_t{1};
@@ -202,23 +258,7 @@ int runPlanetSurface(SDL_Window* window) try {
                 requestedCenterConvection = *selection;
                 requestCooling(targetSeconds);
             }
-            if (!timeControl) continue;
-            switch (timeControl->action) {
-                case TimeAction::Reset:
-                    resetToOrigin(confirmedSeconds != 0.0);
-                    break;
-                case TimeAction::Jump:
-                    targetSeconds += timeControl->durationSeconds;
-                    requestCooling(targetSeconds);
-                    break;
-                case TimeAction::Live:
-                    runningClock = true;
-                    break;
-                case TimeAction::Pause:
-                case TimeAction::Stop:
-                    runningClock = false;
-                    break;
-            }
+            if (timeControl) applyTimeControl(*timeControl);
         }
         if (!controls.running) break;
 
@@ -235,6 +275,7 @@ int runPlanetSurface(SDL_Window* window) try {
                 std::fprintf(stderr, "[surface] Cooling failed at %.17g seconds.\n", result->seconds);
             }
         }
+        if (mcp && !mcp->poll(mcpTools)) break;
         if (runningClock) {
             targetSeconds += realSeconds;
             if (!computing && targetSeconds - confirmedSeconds >= liveRefreshSeconds) {
@@ -258,8 +299,7 @@ int runPlanetSurface(SDL_Window* window) try {
             .isSimulationPaused = !runningClock,
             .worldElapsedSimulationClock = simulation::time::makeSimulationClock(confirmedSeconds),
         });
-        const auto direction = surfaceExplorerDirection(explorer, radiusMeters);
-        const auto region = simulation::postImpact::locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
+        const auto region = currentRegion();
         const double localTemperature = coolingReadings.planet->surfaceTemperaturesKelvin[region];
         inspector.publishPlanetMap(navigation.opened, navigation.mapMode, surfaceMap, region);
         inspector.publishPlanetSurfaceReadings(localTemperature, explorer.altitudeMeters,

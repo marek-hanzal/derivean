@@ -1,5 +1,9 @@
-// 252 lines. Own the native event loop and publish only accepted channel states.
+// 292 lines. The scene loop runs one channel and publishes its accepted state to all clients.
 #include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
+
+#include "free-surface-lab-mcp/fn/ReadFreeSurfaceLabMcp.hpp"
+#include "mcp/service/McpSession.hpp"
+#include "mcp/type/McpTools.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "free-surface-bending/fn/EvaluateFreeSurfaceBendingTrial.hpp"
@@ -31,10 +35,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <exception>
 #include <utility>
 
 namespace derivean::application {
-int runFreeSurfaceLab(SDL_Window* window) {
+int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
     using namespace freeSurfaceLab;
     using namespace freeSurfaceThermalOnset;
     using namespace simulation::layeredCoolingChannel;
@@ -131,6 +136,38 @@ int runFreeSurfaceLab(SDL_Window* window) {
         updated = true;
     };
 
+    const McpTools mcpTools{
+        .minimumStepSeconds = simulationStepSeconds,
+        .maximumStepSeconds = 600.0, // Same per-command budget as the longest lab time control.
+        .readState = [&] {
+            const double elapsedSeconds = static_cast<double>(steps) * simulationStepSeconds;
+            return nlohmann::json{
+                {"scene", "free_surface_lab"},
+                {"profile", flatStart ? "flat" : "raised"},
+                {"status", solid ? "solid" : pendingJumpSteps > 0 ? "computing" : "ready"},
+                {"running", playing},
+                {"elapsedSeconds", elapsedSeconds},
+                {"targetSeconds", static_cast<double>(steps + pendingJumpSteps) * simulationStepSeconds},
+                {"fixedStepSeconds", simulationStepSeconds},
+                {"physics", readFreeSurfaceLabMcp(state, thermalOnset, elapsedSeconds, initialRelief, initialEnergy)},
+            };
+        },
+        .step = [&](double seconds) -> const char* {
+            if (solid) return "The lab is fully solid. Reset it before stepping again.";
+            if (pendingJumpSteps > 0) return "A step is already computing. Poll game_get_state.";
+            applyTimeControl({TimeAction::Jump, seconds});
+            return nullptr;
+        },
+        .setRunning = [&](bool running) -> const char* {
+            if (running && solid) return "The lab is fully solid. Reset it before running again.";
+            if (running && pendingJumpSteps > 0) return "A step is already computing. Poll game_get_state.";
+            applyTimeControl({running ? TimeAction::Live : TimeAction::Pause});
+            return nullptr;
+        },
+        .reset = [&] { applyTimeControl({TimeAction::Reset}); },
+        .setLabProfile = [&](bool flat) { flatStart = flat; reset(); },
+    };
+
     const auto evaluateBending = [&](FreeSurfaceBendingAction action) {
         applyTimeControl({TimeAction::Pause});
         bending = evaluateFreeSurfaceBendingTrial(state, action);
@@ -188,7 +225,7 @@ int runFreeSurfaceLab(SDL_Window* window) {
             }
             if (const auto action = inspector.takeFreeSurfaceBendingAction()) evaluateBending(*action);
         }
-        if (!visible) break;
+        if (!visible || (mcp && !mcp->poll(mcpTools))) break;
         // Bound catch-up after a stall and budget fixed steps per frame, even during a jump.
         if (playing) pendingLiveSeconds += std::min(realSeconds, 0.1);
         constexpr std::uint64_t jumpBudgetNanoseconds = 4 * SDL_NS_PER_MS;
@@ -247,6 +284,9 @@ int runFreeSurfaceLab(SDL_Window* window) {
         }
     }
     return 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "[free surface] Gameplay failed: %s\n", error.what());
+    return 1;
 }
 
 } // namespace derivean::application

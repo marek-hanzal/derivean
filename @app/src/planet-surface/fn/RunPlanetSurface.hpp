@@ -4,6 +4,8 @@
 
 namespace derivean::application {
 
-int runPlanetSurface(SDL_Window* window);
+class McpSession;
+
+int runPlanetSurface(SDL_Window* window, McpSession* mcp = nullptr);
 
 } // namespace derivean::application
