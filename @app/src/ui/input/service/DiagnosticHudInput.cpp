@@ -76,6 +76,7 @@ bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
     Rml::Element* hoveredElement = context_->GetHoverElement();
     while (hoveredElement != nullptr) {
         if (hoveredElement->GetTagName() == "button" || hoveredElement->GetId() == "surface-map-layers" ||
+            hoveredElement->GetId() == "surface-planet-size" ||
             hoveredElement->GetId() == "surface-map-scale") {
             return true;
         }

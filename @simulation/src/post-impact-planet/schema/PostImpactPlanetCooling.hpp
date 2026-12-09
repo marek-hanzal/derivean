@@ -14,6 +14,7 @@ struct PostImpactPlanetCooling {
     double radiatedEnergyJoules = 0.0;
     double absorbedEnergyJoules = 0.0;
     double transferredHeatFromWarmRegionsJoules = 0.0;
+    double solidLidVolumeChangeCubicMeters = 0.0;
 };
 
 } // namespace derivean::simulation::postImpact

@@ -5,10 +5,14 @@
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "post-impact-planet/schema/PostImpactPlanetCooling.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
 #include <RmlUi/Core/Core.h>
+
+#include <numbers>
 
 namespace derivean::application::test {
 
@@ -109,13 +113,31 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     legend.elevation.minimum = -0.000033;
     legend.elevation.maximum = -0.000012;
     legend.elevation.values[0] = -0.000025;
+    const auto* sizeCard = document->GetElementById("surface-planet-size");
     const auto* shearCard = document->GetElementById("surface-shear-card");
-    if (!shearCard) return false;
+    if (!sizeCard || !shearCard) return false;
     const bool jumpClicked = click("jump-hundred-thousand-years");
     const auto jump = inspector.consumePendingTimeControl();
     const bool longJump = jumpClicked && jump && jump->action == orbit::DesktopTimeControl::Action::Jump &&
         jump->durationSeconds == 100000.0 * orbit::secondsPerJulianYear;
     inspector.publishPlanetMap(true, NaturalSurface, legend, 0);
+    inspector.publishPlanetSize({});
+    context->Update();
+    const bool sizeAtImpact = sizeCard->IsVisible() &&
+        document->GetElementById("planet-reference-radius")->GetInnerRML() == "6371 km" &&
+        document->GetElementById("planet-equivalent-radius")->GetInnerRML() == "6371.000 km" &&
+        document->GetElementById("planet-equivalent-circumference")->GetInnerRML() == "40030.174 km" &&
+        document->GetElementById("planet-circumference-change")->GetInnerRML() == "+0.00 m";
+    constexpr double referenceRadius = surfaceRadiusMeters;
+    constexpr double cooledRadius = referenceRadius - 100.0;
+    PostImpactPlanetCooling cooled{};
+    cooled.solidLidVolumeChangeCubicMeters = (4.0 * std::numbers::pi / 3.0) * (cooledRadius - referenceRadius) *
+        (cooledRadius * cooledRadius + cooledRadius * referenceRadius + referenceRadius * referenceRadius);
+    inspector.publishPlanetSize(cooled);
+    const bool sizeAfterCooling = document->GetElementById("planet-equivalent-radius")->GetInnerRML() == "6370.900 km" &&
+        document->GetElementById("planet-equivalent-circumference")->GetInnerRML() == "40029.545 km" &&
+        document->GetElementById("planet-circumference-change")->GetInnerRML() == "-628.32 m";
+
     const bool thermalSelect = click("overlay-thermal-state") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == ThermalState;
     const bool shearHiddenOnSurfaceMap = !shearCard->IsVisible();
     inspector.publishPlanetMap(true, ThermalState, legend, 0);
@@ -126,20 +148,21 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     const bool shearHiddenOnThermalMap = !shearCard->IsVisible();
     inspector.publishPlanetMap(true, CoolingRelief, legend, 0);
     const bool reliefReadout = document->GetElementById("overlay-cooling-relief")->IsClassSet("is-active") &&
-        document->GetElementById("surface-map-scale-title")->GetInnerRML() == "Elevation from year zero" &&
+        document->GetElementById("surface-map-scale-title")->GetInnerRML() == "Surface shift since impact" &&
         document->GetElementById("surface-map-minimum")->GetInnerRML() == "-0.000033 m" &&
         document->GetElementById("surface-map-maximum")->GetInnerRML() == "-0.000012 m" &&
         document->GetElementById("surface-map-here")->GetInnerRML() == "Here -0.000025 m" &&
-        document->GetElementById("surface-map-range")->GetInnerRML() == "Δ 0.000021 m" &&
+        document->GetElementById("surface-map-range")->GetInnerRML() == "Span 0.000021 m" &&
         click("overlay-natural-surface") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == NaturalSurface;
     inspector.publishPlanetMap(false, NaturalSurface, legend, 0);
     context->Update();
     const bool shearCardVisibility = shearHiddenOnSurfaceMap && shearHiddenOnThermalMap && shearCard->IsVisible();
-    const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
+    const bool planetSize = sizeAtImpact && sizeAfterCooling && !sizeCard->IsVisible();
+    const bool passed = planetSize && hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
         dropReadout && contractionReadout && propagationReadout && mapReadout && reliefReadout && shearCardVisibility && longJump;
     std::printf("[surface-heating] Clicks and distinct surface readouts: %s "
-        "(shear=%d fracture=%d ledge=%d shear card visibility=%d cooling relief=%d 100k jump=%d)\n",
-        passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout, shearCardVisibility, reliefReadout, longJump);
+        "(shear=%d fracture=%d ledge=%d shear card visibility=%d cooling relief=%d 100k jump=%d planet size=%d)\n",
+        passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout, shearCardVisibility, reliefReadout, longJump, planetSize);
     return passed;
 }
 

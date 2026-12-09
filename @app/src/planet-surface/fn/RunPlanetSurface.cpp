@@ -83,10 +83,14 @@ int runPlanetSurface(SDL_Window* window) {
     explorer.chartMeters.y = 0.5 * readSurfaceFootprintWidthMeters(heatingPatch.relief) + 4.0;
     explorer.yawRadians = 0.0;
     inspector.publishSurfaceHeating(coolingReadings, heatingPatch.relief);
+    inspector.publishPlanetSize(*coolingReadings.planet);
     const auto publishCooling = [&](const SurfaceCoolingReadings& readings, bool refreshPlanet) {
         const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
         coolingReadings = readings;
-        if (refreshPlanet) surfaceMap = render::world::buildPlanetSurfaceMap(*readings.planet);
+        if (refreshPlanet) {
+            surfaceMap = render::world::buildPlanetSurfaceMap(*readings.planet);
+            inspector.publishPlanetSize(*readings.planet);
+        }
         heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
         if (shearTrial.fractureAgeSeconds != readings.patch.centerLidBond.fractureAgeSeconds) {
             shearTrial = makeSurfaceShearTrial(readings.patch.centerLidBond.fractureAgeSeconds);

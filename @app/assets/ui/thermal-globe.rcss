@@ -33,12 +33,17 @@
     flex-wrap: wrap;
 }
 
-.surface-map-layers {
+.surface-map-panels {
     display: none;
     position: fixed;
     top: 14dp;
     right: 14dp;
-    width: 188dp;
+    width: 248dp;
+    max-width: 90%;
+}
+
+.surface-planet-size {
+    margin-top: 8dp;
 }
 
 .map-layer-button {

@@ -13,12 +13,12 @@ namespace derivean::application::ui {
 void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
     const render::world::PlanetSurfaceMap& map, std::size_t localRegion) {
     if (document_ == nullptr) return;
-    auto* layers = document_->GetElementById("surface-map-layers");
+    auto* panels = document_->GetElementById("surface-map-panels");
     auto* legend = document_->GetElementById("surface-map-scale");
-    if (!layers || !legend) return;
+    if (!panels || !legend) return;
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
     const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
-    layers->SetProperty("display", navigationOpen ? "block" : "none");
+    panels->SetProperty("display", navigationOpen ? "block" : "none");
     legend->SetProperty("display", navigationOpen && layer ? "block" : "none");
     if (auto* shearCard = document_->GetElementById("surface-shear-card")) {
         shearCard->SetProperty("display", navigationOpen ? "none" : "block");
@@ -31,9 +31,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const bool elevation = mode == CoolingRelief;
     const bool fineElevation = elevation && std::abs(layer->minimum) < 1.0 && std::abs(layer->maximum) < 1.0;
     const char* valueFormat = elevation ? (fineElevation ? "%.6f m" : "%.2f m") : "%.3f K";
-    const char* rangeFormat = elevation ? (fineElevation ? "Δ %.6f m" : "Δ %.2f m") : "Δ %.3f K";
+    const char* rangeFormat = elevation ? (fineElevation ? "Span %.6f m" : "Span %.2f m") : "Δ %.3f K";
     const char* locationFormat = elevation ? (fineElevation ? "Here %.6f m" : "Here %.2f m") : "Here %.3f K";
-    setDocumentElementText(*document_, "surface-map-scale-title", elevation ? "Elevation from year zero" : "Surface temperature");
+    setDocumentElementText(*document_, "surface-map-scale-title", elevation ? "Surface shift since impact" : "Surface temperature");
     setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum);
     setDocumentElementNumber(*document_, "surface-map-maximum", valueFormat, layer->maximum);
     setDocumentElementNumber(*document_, "surface-map-range", rangeFormat, layer->maximum - layer->minimum);

@@ -82,6 +82,7 @@ using RegionalFluxes = std::array<double, postImpactPlanetRegionCount>;
         const double solidDepth = measurePostImpactSolidDepthMeters(shells, column.surfaceTemperatureKelvin);
         const auto volumeChange = measurePostImpactLidVolumeChange(shells, column.surfaceTemperatureKelvin, solidDepth);
         result.surfaceContraction[region] = {solidDepth, volumeChange.totalCubicMetersPerSquareMeter};
+        result.solidLidVolumeChangeCubicMeters += volumeChange.totalCubicMetersPerSquareMeter * area;
     }
     return result;
 }

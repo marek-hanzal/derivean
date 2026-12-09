@@ -43,6 +43,7 @@
 namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceShearTrial; }
 namespace derivean::engine::surfaceExplorer { struct SurfaceRelief; }
 namespace derivean::render::world { struct PlanetSurfaceMap; }
+namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; }
 
 namespace derivean::application::ui {
 
@@ -92,6 +93,7 @@ public:
     void publishSurfaceLedge(const simulation::postImpact::PostImpactLedgeReading& ledge);
     void publishPlanetSurfaceReadings(double temperatureKelvin, double altitudeMeters, double groundElevationMeters, bool flying,
         bool running, bool computing, bool failed, std::size_t visibleChunks, bool navigationOpen);
+    void publishPlanetSize(const simulation::postImpact::PostImpactPlanetCooling& cooling);
     void publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
         const render::world::PlanetSurfaceMap& map, std::size_t localRegion);
     std::optional<double> publishPostImpactCooling(double elapsedSeconds);

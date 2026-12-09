@@ -24,11 +24,20 @@
             <span id="surface-clock-state" class="metric-label"></span>
         </div>
     </div>
-    <div id="surface-map-layers" class="diagnostic-card surface-map-layers">
-        <div class="panel-heading">Map layers</div>
-        <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Surface</button>
-        <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
-        <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
+    <div id="surface-map-panels" class="surface-map-panels">
+        <div id="surface-map-layers" class="diagnostic-card">
+            <div class="panel-heading">Map layers</div>
+            <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Surface</button>
+            <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
+            <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
+        </div>
+        <div id="surface-planet-size" class="diagnostic-card surface-planet-size">
+            <div class="panel-heading">Planet size</div>
+            <div class="metric-row"><span class="metric-label">Reference radius</span><span id="planet-reference-radius" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Equivalent radius</span><span id="planet-equivalent-radius" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Equiv. circumference</span><span id="planet-equivalent-circumference" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Circ. change since impact</span><span id="planet-circumference-change" class="metric-value"></span></div>
+        </div>
     </div>
     <div id="surface-map-scale" class="diagnostic-card surface-map-scale">
         <div class="panel-heading simulation-time-heading">

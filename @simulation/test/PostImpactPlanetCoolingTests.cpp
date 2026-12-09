@@ -84,10 +84,13 @@ int runPostImpactPlanetCoolingTests() {
         seeded->surfaceTemperaturesKelvin != anotherSeed->surfaceTemperaturesKelvin &&
         cooledHigh - cooledLow > high - low && cooledSeed->transferredHeatFromWarmRegionsJoules > 0.0 &&
         std::abs(seededResidual) < 1.0e-10 * cooledSeed->radiatedEnergyJoules && keepsInitialInventory(grid);
-    const bool contractionAtReset = std::ranges::all_of(seeded->surfaceContraction, [](const auto& contraction) {
+    const bool contractionAtReset = seeded->solidLidVolumeChangeCubicMeters == 0.0 &&
+        std::ranges::all_of(seeded->surfaceContraction, [](const auto& contraction) {
         return contraction.solidDepthMeters == 0.0 && contraction.volumeChangeCubicMetersPerSquareMeter == 0.0;
     });
-    const bool uniformContraction = solidRadial->volumeChangeCubicMetersPerSquareMeter < 0.0 &&
+    const double uniformVolume = solidRadial->volumeChangeCubicMetersPerSquareMeter * grid.totalSurfaceAreaSquareMeters;
+    const bool uniformContraction = uniformVolume < 0.0 &&
+        std::abs(solidUniform->solidLidVolumeChangeCubicMeters - uniformVolume) < 1e-12 * std::abs(uniformVolume) &&
         std::ranges::all_of(solidUniform->surfaceContraction, [&](const auto& contraction) {
             return contraction.solidDepthMeters == solidRadial->solidSurfaceDepthMeters &&
                 contraction.volumeChangeCubicMetersPerSquareMeter == solidRadial->volumeChangeCubicMetersPerSquareMeter;
@@ -97,12 +100,18 @@ int runPostImpactPlanetCoolingTests() {
         if (!cooling) return false;
         const auto [low, high] = std::ranges::minmax(cooling->surfaceContraction, {},
             &PostImpactSurfaceContraction::volumeChangeCubicMetersPerSquareMeter);
+        const auto& grid = postImpactPlanetGrid();
+        double reconstructedVolume = 0.0;
+        for (std::size_t region = 0; region < cooling->surfaceContraction.size(); ++region) {
+            reconstructedVolume += grid.cellAreasSquareMeters[region] *
+                cooling->surfaceContraction[region].volumeChangeCubicMetersPerSquareMeter;
+        }
         const double error = (cooling->storedEnergyLossJoules + cooling->absorbedEnergyJoules -
             cooling->radiatedEnergyJoules) / cooling->radiatedEnergyJoules;
         const bool valid = std::ranges::all_of(cooling->surfaceContraction, [](const auto& reading) {
             return std::isfinite(reading.solidDepthMeters) && reading.solidDepthMeters >= 0.0 &&
                 std::isfinite(reading.volumeChangeCubicMetersPerSquareMeter) && reading.volumeChangeCubicMetersPerSquareMeter <= 0.0;
-        }) && std::abs(error) < 1.0e-10 &&
+        }) && cooling->solidLidVolumeChangeCubicMeters == reconstructedVolume && std::abs(error) < 1.0e-10 &&
             (expectRegionalRelief ? low.volumeChangeCubicMetersPerSquareMeter < high.volumeChangeCubicMetersPerSquareMeter :
                 low.volumeChangeCubicMetersPerSquareMeter == 0.0 && high.volumeChangeCubicMetersPerSquareMeter == 0.0);
         const auto [shallow, deep] = std::ranges::minmax(cooling->surfaceContraction, {},
