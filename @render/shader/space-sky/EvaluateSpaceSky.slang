@@ -1,5 +1,6 @@
 #pragma once
 
+#include "space-sky/SolarAngularRadius.slang"
 #include "space-sky/SpaceSkyLayout.slang"
 #include "world/SiderealStarfield.slang"
 
@@ -27,14 +28,14 @@ float computeDiscCoverage(float chordDistance, float discRadius, float pixelAngl
     return 1.0 - smoothstep(discRadius - halfPixelAngle, discRadius + halfPixelAngle, chordDistance);
 }
 
-float3 drawPreviewSun(float3 direction, float3 directionToSun, float angularRadius, float pixelAngle) {
+float3 drawPreviewSun(float3 direction, float3 directionToSun, float pixelAngle) {
     const float chordDistance = length(direction - directionToSun);
-    const float normalizedRadius = chordDistance / angularRadius;
+    const float normalizedRadius = chordDistance / kSolarAngularRadiusRadians;
     if (normalizedRadius > 5.0) {
         return float3(0.0);
     }
     const float3 sunlight = float3(1.0, 0.86, 0.67);
-    const float discCoverage = computeDiscCoverage(chordDistance, angularRadius, pixelAngle);
+    const float discCoverage = computeDiscCoverage(chordDistance, kSolarAngularRadiusRadians, pixelAngle);
     const float limbDarkening = 0.50 + 0.50 * sqrt(saturate(1.0 - normalizedRadius * normalizedRadius));
     const float halo = 0.23 * exp(-2.2 * max(0.0, normalizedRadius - 1.0)) * (1.0 - smoothstep(3.0, 5.0, normalizedRadius));
     return sunlight * (18.0 * discCoverage * limbDarkening + halo);
@@ -63,15 +64,13 @@ float3 drawPreviewMoon(
 }
 
 float3 evaluatePreviewSpaceSky(
-    float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, float3 eyePosition, SpaceSkyLayout layout
+    float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, SpaceSkyLayout layout
 ) {
     const float3 direction = normalize(unnormalizedRay);
     const float pixelAngle = max(length(rightRayStep), length(downRayStep)) / length(unnormalizedRay);
     float3 background = float3(0.0016, 0.0020, 0.0028) + sampleMilkyWay(direction, layout);
     background += 0.55 * evaluateSiderealStarfield(unnormalizedRay, rightRayStep, downRayStep);
-    const float3 directionToSun = normalize(layout.sunAnchorAndAngularRadius.xyz - eyePosition);
-    const float3 directionToMoon = normalize(layout.moonAnchorAndAngularRadius.xyz - eyePosition);
-    const float3 moonlightDirection = normalize(layout.sunAnchorAndAngularRadius.xyz - layout.moonAnchorAndAngularRadius.xyz);
-    background += drawPreviewSun(direction, directionToSun, layout.sunAnchorAndAngularRadius.w, pixelAngle);
-    return drawPreviewMoon(background, direction, directionToMoon, moonlightDirection, layout.moonAnchorAndAngularRadius.w, pixelAngle);
+    background += drawPreviewSun(direction, layout.sunDirection.xyz, pixelAngle);
+    return drawPreviewMoon(background, direction, layout.moonDirectionAndAngularRadius.xyz, layout.sunDirection.xyz,
+        layout.moonDirectionAndAngularRadius.w, pixelAngle);
 }

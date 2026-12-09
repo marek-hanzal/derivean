@@ -235,6 +235,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 ## Thermal Optics, Radiative Transfer & GPU-Driven Rendering
 
+- **Prša, A., et al. (2016).** *Nominal Values for Selected Solar and Planetary Quantities: IAU 2015 Resolution B3.* The Astronomical Journal, 152(2), 41. https://doi.org/10.3847/0004-6256/152/2/41
+  - **Informs:** The nominal solar radius and mean viewing distance of one astronomical unit give the solar disc's angular half-width of about 0.266 degrees in `@render/shader/space-sky/SolarAngularRadius.slang`.
 - **Wright, E. / NASA Goddard Space Flight Center Scientific Visualization Studio (2020).** *Deep Star Maps 2020* (SVS 4851), from the ESA Gaia DR2 and related star catalogues. https://svs.gsfc.nasa.gov/4851/
   - **Informs:** The original project’s Galactic-coordinate Milky Way WebP, restored unchanged from `ancient/original:@render/assets/milkyway.webp` and sampled in the thermal globe sky.
 - **Wright, E. / NASA Goddard Space Flight Center Scientific Visualization Studio and Lunar Reconnaissance Orbiter Camera (2019).** *CGI Moon Kit* (SVS 4720), Wide Angle Camera global color mosaic. https://svs.gsfc.nasa.gov/4720/

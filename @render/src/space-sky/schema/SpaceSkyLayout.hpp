@@ -5,8 +5,8 @@
 namespace derivean::render::world {
 
 struct alignas(16) SpaceSkyLayout {
-    glm::vec4 sunAnchorAndAngularRadius;
-    glm::vec4 moonAnchorAndAngularRadius;
+    glm::vec4 sunDirection;
+    glm::vec4 moonDirectionAndAngularRadius;
     glm::vec4 galacticAxisCenter;
     glm::vec4 galacticAxisEast;
     glm::vec4 galacticAxisNorth;
