@@ -9,10 +9,8 @@
 
 namespace derivean::simulation {
 
-// Only whole scheduled steps become replay checkpoints. A query may read an
-// additional shortened step without inserting it into subsequent history.
-// A backward query requires a fresh session even if it is after the latest
-// checkpoint, because a larger earlier request may have discovered a split.
+// Only accepted canonical steps become replay checkpoints. A shortened read
+// cannot change their endpoints, including endpoints created by retry halving.
 template <typename Frame, typename EvaluateTrial, typename ReadFrame>
 [[nodiscard]] auto sampleCoolingSchedule(CoolingStepCursor& checkpoint, Frame& confirmed, Frame& trial,
     double requestedSeconds, double firstStepSeconds, double stepGrowth,
@@ -20,36 +18,47 @@ template <typename Frame, typename EvaluateTrial, typename ReadFrame>
     -> std::optional<decltype(readFrame(confirmed, requestedSeconds))> {
     if (stop.stop_requested() || requestedSeconds < checkpoint.latestRequestedSeconds) return std::nullopt;
     checkpoint.latestRequestedSeconds = requestedSeconds;
-    auto cursor = checkpoint;
-    std::optional<Frame> partial;
-    while (cursor.ageSeconds < requestedSeconds) {
-        const double remainingSeconds = requestedSeconds - cursor.ageSeconds;
-        const double scheduledStep = std::min(cursor.nextStepLimitSeconds,
-            std::max(firstStepSeconds, cursor.ageSeconds * stepGrowth));
-        const bool sampling = partial.has_value() || remainingSeconds < scheduledStep;
-        double step = std::min(remainingSeconds, scheduledStep);
-        auto& current = partial ? *partial : confirmed;
+    while (checkpoint.ageSeconds < requestedSeconds) {
+        const double scheduledStep = std::min(checkpoint.nextStepLimitSeconds,
+            std::max(firstStepSeconds, checkpoint.ageSeconds * stepGrowth));
+        double step = scheduledStep;
         while (true) {
-            if (stop.stop_requested() || cursor.ageSeconds + step <= cursor.ageSeconds) return std::nullopt;
-            if (evaluateTrial(current, trial, step, cursor.ageSeconds, scheduledStep, sampling)) break;
+            if (stop.stop_requested() || checkpoint.ageSeconds + step <= checkpoint.ageSeconds) return std::nullopt;
+            if (evaluateTrial(confirmed, trial, step, checkpoint.ageSeconds, scheduledStep, false)) break;
             step *= 0.5;
         }
         if (stop.stop_requested()) return std::nullopt;
-        if (sampling && step == remainingSeconds) return readFrame(trial, requestedSeconds);
-        cursor.ageSeconds += step;
-        cursor.nextStepLimitSeconds = step * (1.0 + stepGrowth);
-        if (!sampling) {
+        const double acceptedAge = checkpoint.ageSeconds + step;
+        if (acceptedAge <= requestedSeconds) {
             std::swap(confirmed, trial);
-            checkpoint = cursor;
-        } else if (partial) {
-            std::swap(*partial, trial);
-        } else {
-            // A shortened trial generally succeeds. When it needed a retry,
-            // keep the partial path separate until reaching the requested age.
-            partial.emplace(std::move(trial));
+            checkpoint.ageSeconds = acceptedAge;
+            checkpoint.nextStepLimitSeconds = step * (1.0 + stepGrowth);
+            continue;
+        }
+
+        // The next canonical state is beyond the requested time. Use disposable
+        // shorter samples, possibly with retries, solely for the readout.
+        std::optional<Frame> partial;
+        double sampledAge = checkpoint.ageSeconds;
+        double nextSampleLimit = requestedSeconds - sampledAge;
+        while (sampledAge < requestedSeconds) {
+            double sampleStep = std::min(nextSampleLimit, requestedSeconds - sampledAge);
+            const double lookahead = partial ? acceptedAge - sampledAge : step;
+            const auto& current = partial ? *partial : confirmed;
+            while (true) {
+                if (stop.stop_requested() || sampledAge + sampleStep <= sampledAge) return std::nullopt;
+                if (evaluateTrial(current, trial, sampleStep, sampledAge, lookahead, true)) break;
+                sampleStep *= 0.5;
+            }
+            if (stop.stop_requested()) return std::nullopt;
+            sampledAge += sampleStep;
+            if (sampledAge >= requestedSeconds) return readFrame(trial, requestedSeconds);
+            nextSampleLimit = sampleStep * (1.0 + stepGrowth);
+            if (partial) std::swap(*partial, trial);
+            else partial.emplace(std::move(trial));
         }
     }
-    return readFrame(partial ? *partial : confirmed, requestedSeconds);
+    return readFrame(confirmed, requestedSeconds);
 }
 
 } // namespace derivean::simulation
