@@ -78,7 +78,9 @@ bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
         if (hoveredElement->GetTagName() == "button" || hoveredElement->GetId() == "surface-map-layers" ||
             hoveredElement->GetId() == "surface-planet-size" ||
             hoveredElement->GetId() == "surface-impact-origin" ||
-            hoveredElement->GetId() == "surface-map-scale") {
+            hoveredElement->GetId() == "surface-map-scale" ||
+            hoveredElement->GetId() == "planet-event-panel" ||
+            hoveredElement->GetId() == "planet-event-popup") {
             return true;
         }
         hoveredElement = hoveredElement->GetParentNode();

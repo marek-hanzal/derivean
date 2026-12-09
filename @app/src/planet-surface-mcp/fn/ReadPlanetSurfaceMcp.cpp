@@ -1,10 +1,7 @@
 #include "planet-surface-mcp/fn/ReadPlanetSurfaceMcp.hpp"
 
 #include "post-impact-planet/schema/PostImpactPlanetCooling.hpp"
-#include "regional-surface-relief/fn/ReadRegionalSurfaceElevation.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
-
-#include <glm/geometric.hpp>
+#include "regional-lid-deformation/fn/ReadRegionalLidVoxelStep.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -25,19 +22,12 @@ namespace {
 
 [[nodiscard]] nlohmann::json readLidContact(const simulation::postImpact::PostImpactLidDeformation& lid,
     const engine::surfaceExplorer::RegionalSurfaceRelief& relief, double radiusMeters) {
-    using namespace engine::surfaceExplorer;
-    const auto& site = *relief.lidDeformation;
-    constexpr double halfCellMeters = 0.5 / surfaceCellsPerMeter;
-    const glm::dvec3 row = site.up + (halfCellMeters / radiusMeters) * site.south;
-    const glm::dvec3 across = (halfCellMeters / radiusMeters) * site.east;
-    const double firstGround = readRegionalSurfaceElevationMeters(relief, glm::normalize(row - across), radiusMeters);
-    const double secondGround = readRegionalSurfaceElevationMeters(relief, glm::normalize(row + across), radiusMeters);
     const auto& contact = lid.contact;
     return {
         {"edgeIndex", lid.edgeIndex},
         {"sharedSolidDepthMeters", lid.sharedSolidDepthMeters},
         {"freeVerticalOffsetMeters", lid.freeVerticalOffsetMeters},
-        {"voxelStepMeters", secondGround - firstGround},
+        {"voxelStepMeters", engine::surfaceExplorer::readRegionalLidVoxelStepMeters(relief, radiusMeters)},
         {"shallow", readShearBand(contact.bands.front())},
         {"deep", readShearBand(contact.bands.back())},
         {"deeperStressChangeAtShallowFracturePascals", contact.deeperStressChangeAtShallowFracturePascals},

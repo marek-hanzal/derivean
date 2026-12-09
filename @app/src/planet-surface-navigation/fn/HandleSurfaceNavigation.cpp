@@ -1,13 +1,11 @@
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 
-#include "globe/fn/RaycastPlanetGlobe.hpp"
+#include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
 #include "input/orbit/fn/OrbitalPointerControls.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
-#include <algorithm>
-#include <cmath>
 #include <glm/geometric.hpp>
 #include <limits>
 #include <utility>
@@ -19,15 +17,6 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
     engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters) {
     using namespace engine::surfaceExplorer;
     const float aspectRatio = input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight);
-    const auto centerOnPlayer = [&] {
-        const auto direction = surfaceExplorerDirection(explorer, radiusMeters);
-        navigation.camera.orbitalAzimuthRadians = static_cast<float>(std::atan2(direction.z, direction.x));
-        navigation.camera.orbitalElevationRadians = std::clamp(static_cast<float>(std::asin(direction.y)), -1.48f, 1.48f);
-        navigation.camera.orbitalFlatCenterLonRadians = -navigation.camera.orbitalAzimuthRadians;
-        const float mapScale = engine::globe::computeOrbitalFlatMapScale(aspectRatio, navigation.camera.orbitalFlatZoom).y;
-        navigation.camera.orbitalFlatCenterLatRadians = engine::globe::clampOrbitalFlatMapCenterLatitude(
-            static_cast<float>(std::asin(direction.y)), mapScale);
-    };
 
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
         if (event.key.key == SDLK_TAB) {
@@ -37,7 +26,8 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             controls.lastSpaceAtNanoseconds = std::numeric_limits<std::uint64_t>::max();
             controls.lookCaptured = false;
             SDL_SetWindowRelativeMouseMode(window, false);
-            if (navigation.opened) centerOnPlayer();
+            if (navigation.opened) centerSurfaceNavigationOn(navigation.camera,
+                surfaceExplorerDirection(explorer, radiusMeters), aspectRatio);
             return true;
         }
         if (navigation.opened && event.key.key == SDLK_ESCAPE) {

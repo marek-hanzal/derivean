@@ -114,6 +114,7 @@ void DiagnosticHud::shutdown() noexcept {
     freeSurfaceCrackContactControls_.reset();
     viscousMomentumControls_.reset();
     elasticSampleControls_.reset();
+    planetEventControls_.reset();
     if (document_ != nullptr) {
         document_->Close();
         document_ = nullptr;

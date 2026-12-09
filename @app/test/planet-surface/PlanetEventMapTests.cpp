@@ -1,0 +1,166 @@
+#include "GpuContractTests.hpp"
+
+#include "globe/fn/ProjectOrbitalMapPoint.hpp"
+#include "planet-event-cluster/fn/ClusterPlanetEvents.hpp"
+#include "planet-event-navigation/fn/ApplyPlanetEventMapAction.hpp"
+#include "planet-event/fn/QueryPlanetEvents.hpp"
+#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
+#include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
+#include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
+#include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+
+#include <RmlUi/Core/Box.h>
+#include <RmlUi/Core/Core.h>
+#include <array>
+#include <cmath>
+#include <cstdio>
+
+namespace derivean::application::test {
+
+namespace {
+
+[[nodiscard]] bool verifiesZoomAndProjection() {
+    using namespace engine;
+    using namespace planetEvent;
+    const auto turn = [](double angle) { return glm::dvec3{std::cos(angle), 0.0, std::sin(angle)}; };
+    const PlanetEvent first{"first", PlanetEventKind::CrustFracture, "First", turn(0.0), {}, {}, 1.0, 1.0};
+    const PlanetEvent second{"second", PlanetEventKind::CrustFracture, "Second", turn(0.060), {}, {}, 1.0, 1.0};
+    const PlanetEvent overlap{"overlap", PlanetEventKind::TerrainMovement, "Overlap", first.surfaceDirection, {}, {}, 1.0, 1.0};
+    const PlanetEvent farSide{"far", PlanetEventKind::TerrainMovement, "Far", -first.surfaceDirection, {}, {}, 1.0, 1.0};
+    const std::array events{&first, &second, &overlap, &farSide};
+    camera::CameraState camera;
+    constexpr glm::vec2 viewport{1440.0f, 900.0f};
+    constexpr float aspectRatio = viewport.x / viewport.y;
+    centerSurfaceNavigationOn(camera, first.surfaceDirection, aspectRatio);
+    const auto distant = clusterPlanetEvents(events, camera, aspectRatio, viewport, 34.0f);
+    camera.orbitalDistanceUnits = 12.0f;
+    const auto nearby = clusterPlanetEvents(events, camera, aspectRatio, viewport, 34.0f);
+    const auto globePoint = globe::projectOrbitalMapPoint(camera, aspectRatio, second.surfaceDirection);
+    const auto globePicked = globePoint ? surfaceExplorer::pickSurfaceDestination(camera, *globePoint, aspectRatio) : std::nullopt;
+
+    camera.orbitalFlatMapEnabled = true;
+    camera.orbitalFlatZoom = 4.0f;
+    camera.orbitalFlatCenterLonRadians = 3.13f;
+    const auto flatPoint = globe::projectOrbitalMapPoint(camera, aspectRatio, farSide.surfaceDirection);
+    const auto flatPicked = flatPoint ? surfaceExplorer::pickSurfaceDestination(camera, *flatPoint, aspectRatio) : std::nullopt;
+    std::printf("[planet-event-map] clusters: distant=%zu nearby=%zu; round trips globe=%.3g flat=%.3g\n",
+        distant.size(), nearby.size(), globePicked ? glm::length(*globePicked - second.surfaceDirection) : -1.0,
+        flatPicked ? glm::length(*flatPicked - farSide.surfaceDirection) : -1.0);
+    return distant.size() == 1 && distant.front().events.size() == 3 &&
+        nearby.size() == 2 && nearby.front().events.size() == 2 &&
+        nearby.front().events[0] == &first && nearby.front().events[1] == &overlap &&
+        globePicked && glm::length(*globePicked - second.surfaceDirection) < 1e-5 &&
+        flatPicked && glm::length(*flatPicked - farSide.surfaceDirection) < 1e-5;
+}
+
+} // namespace
+
+bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace engine::planetEvent;
+    using namespace engine::surfaceExplorer;
+    using namespace simulation::postImpact;
+    constexpr double yearSeconds = 365.25 * 86400.0;
+    constexpr float density = 2.0f;
+    constexpr input::DesktopViewport viewport{800, 600, 1600, 1200};
+    constexpr float aspectRatio = 4.0f / 3.0f;
+    const auto cooling = evaluatePostImpactPlanetCooling(100000.0 * yearSeconds);
+    if (!cooling) return false;
+    SurfaceRelief relief{};
+    relief.regions = buildRegionalSurfaceRelief(*cooling, surfaceRadiusMeters);
+    const auto events = readRegionalLidEvents(*cooling, *relief.regions, surfaceRadiusMeters);
+    const auto syntheticSubVoxel = events.empty() ? std::vector<PlanetEvent>{} :
+        std::vector<PlanetEvent>{{"small", PlanetEventKind::TerrainMovement, "Small", events.front().surfaceDirection,
+            {}, 0.0, 0.004, 0.0}};
+    const bool source = events.size() == 3 && events[0].occurredAtSeconds && events[1].occurredAtSeconds &&
+        events[0].depthMeters > 0.0 && events[1].depthMeters > events[0].depthMeters &&
+        queryPlanetEvents(syntheticSubVoxel, 0.001, {}, false).size() == 1 &&
+        queryPlanetEvents(syntheticSubVoxel, surfaceVoxelHeightMeters, {}, true).empty();
+    if (!source) return false;
+
+    ui::DiagnosticHud inspector;
+    if (!inspector.initialize(graphicsDevice, viewport.pixelWidth, viewport.pixelHeight, density, "ui/planet-surface.rml") ||
+        !inspector.initializePlanetEventControls()) return false;
+    auto* context = Rml::GetContext("derivean-diagnostics-overlay");
+    auto* document = context ? context->GetDocument(0) : nullptr;
+    if (!document) return false;
+    SurfaceNavigation navigation{.opened = true};
+    PlanetSurfaceInput controls;
+    auto explorer = placeSurfaceExplorer(-events.front().surfaceDirection);
+    centerSurfaceNavigationOn(navigation.camera, -events.front().surfaceDirection, aspectRatio);
+    const render::world::PlanetSurfaceMap map{};
+    const auto mode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
+    const auto publishReading = [&](std::span<const PlanetEvent> reading) {
+        inspector.publishPlanetMap(navigation.opened, mode, map, 0);
+        inspector.publishPlanetEvents(navigation.opened, navigation.camera, reading);
+        context->Update();
+    };
+    const auto publish = [&] { publishReading(events); };
+    const auto click = [&](const char* identifier) {
+        auto* button = document->GetElementById(identifier);
+        if (!button) return false;
+        const auto center = (button->GetAbsoluteOffset(Rml::BoxArea::Border) + 0.5f * button->GetBox().GetSize(Rml::BoxArea::Border)) /
+            density;
+        SDL_Event down{.type = SDL_EVENT_MOUSE_BUTTON_DOWN};
+        down.button.button = SDL_BUTTON_LEFT;
+        down.button.x = center.x;
+        down.button.y = center.y;
+        const bool consumed = handleSurfaceNavigation(down, nullptr, viewport, inspector, navigation, controls, explorer, surfaceRadiusMeters);
+        return consumed && !navigation.pressedAt && inspector.processMouseButtonUp(center.x, center.y, 0);
+    };
+
+    publish();
+    if (!click("planet-event-fractures") || !click("planet-event-movement")) return false;
+    publish();
+    if (document->GetElementById("planet-event-pin-0") || !click("planet-event-focus")) return false;
+    const auto focus = inspector.takePlanetEventMapAction();
+    if (!focus || focus->kind != PlanetEventMapAction::Kind::Focus) return false;
+    const bool focused = !applyPlanetEventMapAction(*focus, events, nullptr, navigation, controls, explorer, relief,
+        surfaceRadiusMeters, aspectRatio) && navigation.opened;
+    publish();
+    const auto* pin = document->GetElementById("planet-event-pin-0");
+    if (!pin || pin->GetInnerRML() != "3" || !click("planet-event-pin-0")) return false;
+    publish();
+    if (!click("planet-event-detail-1")) return false;
+    publish();
+    const auto details = document->GetElementById("planet-event-popup")->GetInnerRML();
+    const bool selection = details.find("Deep crust fracture") != std::string::npos &&
+        details.find("below the surface") != std::string::npos && details.find("8.312") != std::string::npos;
+    const bool independent = document->GetElementById("overlay-thermal-state")->IsClassSet("is-active") &&
+        document->GetElementById("planet-event-fractures")->IsClassSet("is-active") &&
+        document->GetElementById("planet-event-movement")->IsClassSet("is-active");
+    if (!click("planet-event-pin-0")) return false;
+    publish();
+    if (!click("planet-event-detail-2")) return false;
+    publish();
+    const bool reselection = document->GetElementById("planet-event-popup")->GetInnerRML().find("Surface step") != std::string::npos;
+    auto smallEvents = events;
+    for (auto& event : smallEvents) event.surfaceVoxelStepMeters = 0.125;
+    if (!click("planet-event-threshold-1")) return false;
+    publishReading(smallEvents);
+    const bool hiddenAtOneMeter = !document->GetElementById("planet-event-pin-0");
+    if (!click("planet-event-threshold-0")) return false;
+    publishReading(smallEvents);
+    const bool threshold = hiddenAtOneMeter && document->GetElementById("planet-event-pin-0");
+    publish();
+    if (!click("planet-event-pin-0")) return false;
+    publish();
+    if (!click("planet-event-detail-1")) return false;
+    publish();
+    if (!click("planet-event-visit")) return false;
+    const auto visit = inspector.takePlanetEventMapAction();
+    const bool traveled = visit && visit->kind == PlanetEventMapAction::Kind::Visit &&
+        applyPlanetEventMapAction(*visit, events, nullptr, navigation, controls, explorer, relief, surfaceRadiusMeters, aspectRatio) &&
+        !navigation.opened && surfaceRadiusMeters * glm::length(surfaceExplorerDirection(explorer, surfaceRadiusMeters) -
+            events.front().surfaceDirection) < 7.0;
+    publish();
+    const bool zoom = verifiesZoomAndProjection();
+    const bool passed = focused && selection && reselection && threshold && independent && traveled && zoom;
+    std::printf("[planet-event-map] %s | focus=%d details=%d reselect=%d threshold=%d independent=%d visit=%d zoom and projections=%d\n",
+        passed ? "PASS" : "FAIL", focused, selection, reselection, threshold, independent, traveled, zoom);
+    return passed;
+}
+
+} // namespace derivean::application::test

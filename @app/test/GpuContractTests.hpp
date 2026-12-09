@@ -15,6 +15,7 @@ bool verifyRegionalSurfaceRelief();
 bool verifySurfaceDrop();
 bool verifySurfaceStrip();
 bool verifySurfaceCoolingSession();
+bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice);
 bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice);

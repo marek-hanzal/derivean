@@ -2,6 +2,7 @@
 
 #include "camera/type/CameraState.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "globe/fn/ProjectOrbitalMapPoint.hpp"
 #include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
 
 #include <algorithm>
@@ -19,9 +20,7 @@ namespace derivean::render::world {
     const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(normal);
     constexpr double radiansPerDegree = std::numbers::pi / 180.0;
     const double latitude = geographic.latitudeDegrees * radiansPerDegree;
-    const double longitudeOffset = std::remainder(geographic.longitudeDegrees * radiansPerDegree -
-        camera.orbitalFlatCenterLonRadians, 2.0 * std::numbers::pi);
-    const double latitudeOffset = latitude - camera.orbitalFlatCenterLatRadians;
+    const auto location = engine::globe::projectFlatMapPoint(camera, mapScale, marker.surfaceDirection);
 
     simulation::math::Vector3Double east, north;
     simulation::sphere::computeGeographicEastNorthTangents(normal, east, north);
@@ -29,9 +28,7 @@ namespace derivean::render::world {
     const double northHeading = glm::dot(marker.tangentHeading, glm::dvec3{north.coordinateX, north.coordinateY, north.coordinateZ});
     // A degree of longitude spans cos(latitude) times the surface distance of a degree of latitude.
     const auto projectedHeading = glm::normalize(glm::dvec2{eastHeading, northHeading * std::max(std::cos(latitude), 1.0e-5)});
-    return {static_cast<float>(longitudeOffset / std::numbers::pi) * mapScale.x,
-        static_cast<float>(latitudeOffset / (0.5 * std::numbers::pi)) * mapScale.y,
-        static_cast<float>(projectedHeading.x), static_cast<float>(projectedHeading.y)};
+    return {location, glm::vec2(projectedHeading)};
 }
 
 } // namespace derivean::render::world

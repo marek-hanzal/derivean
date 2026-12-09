@@ -1,4 +1,4 @@
-// 327 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 341 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -6,6 +6,8 @@
 #include "mcp/service/McpSession.hpp"
 #include "mcp/type/McpTools.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
+#include "planet-event-mcp/fn/ReadPlanetEventsMcp.hpp"
+#include "planet-event-navigation/fn/ApplyPlanetEventMapAction.hpp"
 #include "planet-surface-mcp/fn/ReadPlanetSurfaceMcp.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
@@ -24,6 +26,7 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -65,7 +68,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         !inspector.initialize(graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
                                input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
         !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls() ||
-        !inspector.initializeImpactSeedControls()) {
+        !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls()) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
@@ -86,6 +89,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     auto coolingReadings = *initialPlanet;
     auto surfaceMap = render::world::buildPlanetSurfaceMap(*coolingReadings.planet);
     auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+    auto planetEvents = engine::planetEvent::readRegionalLidEvents(*coolingReadings.planet, *heatingPatch.relief.regions, radiusMeters);
     auto shearTrial = makeSurfaceShearTrial(coolingReadings.patch.centerLidBond.fractureAgeSeconds);
     inspector.publishSurfaceShear(shearTrial);
     inspector.publishSurfaceLedge(coolingReadings.ledge);
@@ -103,6 +107,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             inspector.publishPlanetSize(*readings.planet);
         }
         heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+        planetEvents = engine::planetEvent::readRegionalLidEvents(*readings.planet, *heatingPatch.relief.regions, radiusMeters);
         if (shearTrial.fractureAgeSeconds != readings.patch.centerLidBond.fractureAgeSeconds) {
             shearTrial = makeSurfaceShearTrial(readings.patch.centerLidBond.fractureAgeSeconds);
             inspector.publishSurfaceShear(shearTrial);
@@ -196,6 +201,9 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             return nullptr;
         },
         .reset = [&] { applyTimeControl({TimeAction::Reset}); },
+        .findPlanetEvents = [&](double minimumMeters, auto kind) {
+            return readPlanetEventsMcp(planetEvents, activeImpactSeed, confirmedSeconds, minimumMeters, kind);
+        },
     };
     const auto switchImpactSeed = [&](ImpactSeedStep step) {
         const auto nextSeed = step == ImpactSeedStep::Next ? activeImpactSeed + std::uint64_t{1} : activeImpactSeed - std::uint64_t{1};
@@ -252,6 +260,11 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                 continue;
             }
             const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
+            if (const auto action = inspector.takePlanetEventMapAction(); action &&
+                applyPlanetEventMapAction(*action, planetEvents, window, navigation, controls, explorer, heatingPatch.relief,
+                    radiusMeters, input::computeDrawableAspectRatio(viewport->pixelWidth, viewport->pixelHeight))) {
+                teleport.cancel();
+            }
             if (!controls.lookCaptured) teleport.cancel();
             if (std::exchange(controls.teleportRequested, false)) teleport.request();
             if (const auto mode = inspector.consumePendingOrbitalDiagnosticOverlayMode()) navigation.mapMode = *mode;
@@ -308,6 +321,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         const auto region = currentRegion();
         const double localTemperature = coolingReadings.planet->surfaceTemperaturesKelvin[region];
         inspector.publishPlanetMap(navigation.opened, navigation.mapMode, surfaceMap, region);
+        inspector.publishPlanetEvents(navigation.opened, navigation.camera, planetEvents);
         inspector.publishPlanetSurfaceReadings(localTemperature, explorer.altitudeMeters,
             readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.flying,
             runningClock, computing, failed, renderer.visibleChunkCount(), navigation.opened,

@@ -2,6 +2,7 @@
 
 #include "shear-fracture/schema/CoupledShearReading.hpp"
 
+#include <array>
 #include <cstddef>
 
 namespace derivean::simulation::postImpact {
@@ -11,6 +12,7 @@ struct PostImpactLidDeformation {
     double sharedSolidDepthMeters = 0.0;
     double freeVerticalOffsetMeters = 0.0;
     shearFracture::CoupledShearReading contact{};
+    std::array<double, 2> fractureDepthMeters{};
 
     bool operator==(const PostImpactLidDeformation&) const = default;
 };

@@ -14,6 +14,7 @@
 #include "mixture-inspector/fn/ApplyMixtureReadings.hpp"
 #include "mixture-inspector/schema/MixtureHeatControl.hpp"
 #include "orbit/time/type/DesktopTimeControl.hpp"
+#include "planet-event-map/service/PlanetEventMapControls.hpp"
 #include "plastic-shear-inspector/service/PlasticShearControls.hpp"
 #include "post-impact-origin-inspector/service/ImpactSeedControls.hpp"
 #include "closed-settling-inspector/fn/ApplyClosedSettlingReadings.hpp"
@@ -77,6 +78,11 @@ public:
     std::optional<orbit::DesktopTimeControl> consumePendingTimeControl() noexcept;
     std::optional<MixtureHeatControl> consumePendingMixtureHeatControl() noexcept;
     std::optional<engine::camera::OrbitalDiagnosticOverlayMode> consumePendingOrbitalDiagnosticOverlayMode() noexcept;
+
+    bool initializePlanetEventControls();
+    void publishPlanetEvents(bool opened, const engine::camera::CameraState& camera,
+        std::span<const engine::planetEvent::PlanetEvent> events);
+    std::optional<PlanetEventMapAction> takePlanetEventMapAction() noexcept;
 
     void updateTelemetry(const engine::world::FrameDiagnosticReport& report, double wallClockSeconds = 0.0);
     void updateSegregation(const simulation::radialSegregation::RadialSegregationState& uniform,
@@ -193,6 +199,7 @@ private:
     std::unique_ptr<GranularSurfaceControls> granularSurfaceControls_;
     std::unique_ptr<ThermalColumnPairControls> thermalColumnPairControls_;
     std::unique_ptr<SurfaceHeatingControls> surfaceHeatingControls_;
+    std::unique_ptr<PlanetEventMapControls> planetEventControls_;
     std::unique_ptr<SurfaceShearControls> surfaceShearControls_;
     std::unique_ptr<ImpactSeedControls> impactSeedControls_;
     std::unique_ptr<ThermalBuoyancyControls> thermalBuoyancyControls_;

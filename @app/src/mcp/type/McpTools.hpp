@@ -1,6 +1,9 @@
 #pragma once
 
+#include "planet-event/schema/PlanetEventKind.hpp"
+
 #include <nlohmann/json.hpp>
+#include <optional>
 
 #include <functional>
 
@@ -16,6 +19,7 @@ struct McpTools {
     std::function<const char*(bool running)> setRunning;
     std::function<void()> reset;
     std::function<void(bool flat)> setLabProfile{};
+    std::function<nlohmann::json(double minimumMeters, std::optional<engine::planetEvent::PlanetEventKind>)> findPlanetEvents{};
 };
 
 } // namespace derivean::application

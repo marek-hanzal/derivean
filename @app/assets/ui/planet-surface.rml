@@ -4,8 +4,11 @@
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="surface-crosshair.rcss"/>
+    <link type="text/rcss" href="planet-events.rcss"/>
 </head>
 <body>
+    <div id="planet-event-pins"></div>
+    <div id="planet-event-popup" class="diagnostic-card"></div>
     <div id="surface-crosshair" class="surface-crosshair">
         <div class="surface-crosshair-horizontal-background"></div>
         <div class="surface-crosshair-vertical-background"></div>
@@ -38,6 +41,18 @@
             <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
             <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
             <button id="overlay-lid-load" class="time-jump-button map-layer-button">Lid load</button>
+        </div>
+        <div id="planet-event-panel" class="diagnostic-card surface-map-panel">
+            <div class="panel-heading">Map events</div>
+            <button id="planet-event-fractures" class="time-jump-button map-layer-button">Crust fractures</button>
+            <button id="planet-event-movement" class="time-jump-button map-layer-button">Terrain movement</button>
+            <div class="metric-label planet-event-minimum-label">Minimum surface step</div>
+            <div class="time-jump-group">
+                <button id="planet-event-threshold-0" class="time-jump-button">1 voxel</button>
+                <button id="planet-event-threshold-1" class="time-jump-button">1 m</button>
+                <button id="planet-event-threshold-2" class="time-jump-button">5 m</button>
+            </div>
+            <button id="planet-event-focus" class="time-jump-button map-layer-button" disabled>Find on map</button>
         </div>
         <div id="surface-planet-size" class="diagnostic-card surface-map-panel surface-planet-size">
             <div class="panel-heading">Planet size</div>

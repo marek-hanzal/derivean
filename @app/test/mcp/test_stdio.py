@@ -221,6 +221,40 @@ def verify_planet_lid(binary):
         print("Planet lid MCP load transfer, voxel relief, energy and replay passed")
 
 
+def verify_planet_events(binary):
+    year = 365.25 * 86400
+    with open_game(binary) as client:
+        tools = discover(client)
+        assert tools["game_find_planet_events"]["properties"]["minimumDisplacementMeters"]["default"] == 0.001
+        client.call("game_find_planet_events", {"kind": "volcano"}, expect_error=True)
+        client.call("game_find_planet_events", {"minimumDisplacementMeters": -1}, expect_error=True)
+        client.call("game_find_planet_events", {"minimumDisplacementMeters": "1"}, expect_error=True)
+        client.call("game_find_planet_events", {"unsupported": 1}, expect_error=True)
+        origin = client.call("game_find_planet_events")
+        assert origin["observedAtSeconds"] == 0 and not origin["events"], origin
+        client.call("game_step", {"seconds": 100000 * year})
+        state = client.await_step()
+        assert state["status"] == "ready" and state["elapsedSeconds"] == 100000 * year
+        result = client.call("game_find_planet_events")
+        events = result["events"]
+        assert result["impactSeed"] == origin["impactSeed"]
+        assert result["observedAtSeconds"] == 100000 * year and len(events) == 3, result
+        assert len({event["id"] for event in events}) == 3
+        assert len({(event["latitudeDegrees"], event["longitudeDegrees"]) for event in events}) == 1
+        assert all(event["surfaceVoxelStepMeters"] == state["physics"]["lidContact"]["voxelStepMeters"] for event in events)
+        shallow, deep, surface = events
+        assert 0 < shallow["depthMeters"] < deep["depthMeters"] and surface["depthMeters"] == 0
+        assert 0 < shallow["occurredAtSeconds"] <= deep["occurredAtSeconds"] <= result["observedAtSeconds"]
+        assert surface["occurredAtSeconds"] is None
+        subset = client.call("game_find_planet_events", {"kind": "terrain_movement", "minimumDisplacementMeters": 8})
+        assert subset["events"] == [surface], subset
+        upper = client.call("game_find_planet_events", {"minimumDisplacementMeters": 8.31})
+        assert upper["events"] == [], upper  # The observed voxel step is 8.3125 m.
+        client.call("game_reset")
+        assert client.call("game_find_planet_events") == origin
+        print("Planet events discovery, filters, coordinates, depth and reset passed")
+
+
 def verify_backpressure_shutdown(binary, *, close_input):
     # Keep stdout open and unread after initializing. Verify shutdown on input
     # disconnect and also when both streams stay open and the client stops reading.
@@ -251,5 +285,6 @@ if __name__ == "__main__":
     verify_live_lid(executable)
     verify_planet(executable)
     verify_planet_lid(executable)
+    verify_planet_events(executable)
     verify_backpressure_shutdown(executable, close_input=True)
     verify_backpressure_shutdown(executable, close_input=False)

@@ -1,5 +1,7 @@
 #include "mcp/fn/HandleMcpRequest.hpp"
 
+#include "planet-event/fn/QueryPlanetEvents.hpp"
+
 #include <cmath>
 #include <string>
 
@@ -7,6 +9,8 @@ namespace derivean::application {
 namespace {
 
 using nlohmann::json;
+
+constexpr double defaultEventMinimumDisplacementMeters = 0.001;
 
 json errorReply(const json& identifier, int code, const char* message) {
     return {{"jsonrpc", "2.0"}, {"id", identifier}, {"error", {{"code", code}, {"message", message}}}};
@@ -61,12 +65,43 @@ json listTools(const McpTools& tools) {
             "Use raised to release a wave and flat as the control.",
             {{"profile", {{"type", "string"}, {"enum", {"raised", "flat"}}}}}, {"profile"}));
     }
+    if (tools.findPlanetEvents) {
+        definitions.push_back(toolDefinition("game_find_planet_events",
+            "Find fractures and terrain movement in the last accepted planetary snapshot. Filter on absolute physical "
+            "displacement before voxel rounding. Results include stable site identifiers within the seed, "
+            "geographic coordinates, depth at fracture, and the current signed voxel step. "
+            "Terrain movement is a current observation and has no separate fracture timestamp.",
+            {{"minimumDisplacementMeters", {{"type", "number"}, {"minimum", 0.0},
+                {"default", defaultEventMinimumDisplacementMeters}}},
+             {"kind", {{"type", "string"}, {"enum", {"crust_fracture", "terrain_movement"}}}}}));
+    }
     return {{"tools", std::move(definitions)}};
+}
+
+json findPlanetEvents(const json& arguments, const McpTools& tools) {
+    double minimumMeters = defaultEventMinimumDisplacementMeters;
+    std::optional<engine::planetEvent::PlanetEventKind> kind;
+    for (const auto& [key, value] : arguments.items()) {
+        if (key == "minimumDisplacementMeters" && value.is_number()) {
+            minimumMeters = value.get<double>();
+            if (!std::isfinite(minimumMeters) || minimumMeters < 0.0) {
+                return toolError("minimumDisplacementMeters must be finite and nonnegative.");
+            }
+        } else if (key == "kind" && value.is_string()) {
+            kind = engine::planetEvent::parsePlanetEventKind(value.get_ref<const std::string&>());
+            if (!kind) return toolError("kind must be crust_fracture or terrain_movement.");
+        } else {
+            return toolError("Supported arguments are numeric minimumDisplacementMeters and optional string kind.");
+        }
+    }
+    return toolReply(tools.findPlanetEvents(minimumMeters, kind));
 }
 
 json callTool(const json& parameters, const McpTools& tools) {
     const auto& name = parameters.at("name");
     const auto arguments = parameters.value("arguments", json::object());
+
+    if (name == "game_find_planet_events" && tools.findPlanetEvents) return findPlanetEvents(arguments, tools);
 
     if (name == "game_get_state" || name == "game_reset") {
         if (!arguments.empty()) return toolError("This tool takes no arguments.");

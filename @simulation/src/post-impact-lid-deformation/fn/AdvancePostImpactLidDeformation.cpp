@@ -35,11 +35,17 @@ PostImpactLidDeformation advancePostImpactLidDeformation(PostImpactLidDeformatio
     // Half the old combined gauge deforms in the common support and half in each branch.
     const double stiffnessPascalsPerMeter = silicateElasticity::forsteriteShearModulusPascalsAt1200Kelvin /
         lidDeformationBankWidthMeters;
-    const std::array frictionLimits{dryFrictionPascals(0.25 * previous.sharedSolidDepthMeters),
-        dryFrictionPascals(0.75 * previous.sharedSolidDepthMeters)};
-    previous.contact = shearFracture::advanceCoupledShear(previous.contact, previous.freeVerticalOffsetMeters,
+    const std::array bandDepthMeters{0.25 * previous.sharedSolidDepthMeters, 0.75 * previous.sharedSolidDepthMeters};
+    const std::array frictionLimits{dryFrictionPascals(bandDepthMeters.front()), dryFrictionPascals(bandDepthMeters.back())};
+    const auto contact = shearFracture::advanceCoupledShear(previous.contact, previous.freeVerticalOffsetMeters,
         stiffnessPascalsPerMeter, frictionLimits, ultramaficFracture::untreatedShearFractureEnergyJoulesPerSquareMeter,
         fractureAgeSeconds);
+    for (std::size_t band = 0; band < contact.bands.size(); ++band) {
+        if (!previous.contact.bands[band].fractureAgeSeconds && contact.bands[band].fractureAgeSeconds) {
+            previous.fractureDepthMeters[band] = bandDepthMeters[band];
+        }
+    }
+    previous.contact = contact;
     return previous;
 }
 
