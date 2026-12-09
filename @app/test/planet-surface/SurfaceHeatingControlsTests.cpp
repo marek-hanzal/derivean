@@ -113,7 +113,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     legend.elevation.minimum = -0.000033;
     legend.elevation.maximum = -0.000012;
     legend.elevation.values[0] = -0.000025;
-    const auto* sizeCard = document->GetElementById("surface-planet-size");
+    auto* sizeCard = document->GetElementById("surface-planet-size");
     const auto* shearCard = document->GetElementById("surface-shear-card");
     if (!sizeCard || !shearCard) return false;
     const bool jumpClicked = click("jump-hundred-thousand-years");
@@ -123,7 +123,19 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     inspector.publishPlanetMap(true, NaturalSurface, legend, 0);
     inspector.publishPlanetSize({});
     context->Update();
+    auto* mapLayers = document->GetElementById("surface-map-layers");
+    auto* sizeChange = document->GetElementById("planet-circumference-change");
+    if (!mapLayers || !sizeChange) return false;
+    const auto layersOffset = mapLayers->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto layersBounds = mapLayers->GetBox().GetSize(Rml::BoxArea::Border);
+    const auto sizeOffset = sizeCard->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto sizeBounds = sizeCard->GetBox().GetSize(Rml::BoxArea::Border);
+    const auto changeOffset = sizeChange->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto changeBounds = sizeChange->GetBox().GetSize(Rml::BoxArea::Border);
     const bool sizeAtImpact = sizeCard->IsVisible(true) &&
+        sizeOffset.y > layersOffset.y + layersBounds.y && sizeBounds.x == layersBounds.x &&
+        changeOffset.x + changeBounds.x <= sizeOffset.x + sizeBounds.x &&
+        changeOffset.y + changeBounds.y <= sizeOffset.y + sizeBounds.y &&
         document->GetElementById("planet-reference-radius")->GetInnerRML() == "6371 km" &&
         document->GetElementById("planet-equivalent-radius")->GetInnerRML() == "6371.000 km" &&
         document->GetElementById("planet-equivalent-circumference")->GetInnerRML() == "40030.174 km" &&

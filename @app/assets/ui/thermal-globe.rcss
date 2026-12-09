@@ -42,6 +42,12 @@
     max-width: 90%;
 }
 
+.surface-map-panel {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+}
+
 .surface-planet-size {
     margin-top: 8dp;
 }
