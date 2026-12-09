@@ -10,17 +10,23 @@ namespace derivean::simulation::crackBridgeRupture {
 std::optional<CrackBridgeRupture> evaluateCrackBridgeRupture(double driverStiffnessNewtonsPerMeter,
     double intactStiffnessNewtonsPerMeter, double bondedAreaSquareMeters, double stiffnessPerAreaNewtonsPerCubicMeter,
     double tensileStrengthPascals, double requestedEndDisplacementMeters) noexcept {
-    const auto proof = crackBridgeTension::evaluateLocalCrackBridgeTension(
-        bondedAreaSquareMeters, stiffnessPerAreaNewtonsPerCubicMeter, tensileStrengthPascals, requestedEndDisplacementMeters);
     const double bridgeStiffness = bondedAreaSquareMeters * stiffnessPerAreaNewtonsPerCubicMeter;
     const double dryStiffnessSum = driverStiffnessNewtonsPerMeter + intactStiffnessNewtonsPerMeter;
     const double closedStiffnessSum = dryStiffnessSum + bridgeStiffness;
-    if (!proof || driverStiffnessNewtonsPerMeter <= 0.0 || intactStiffnessNewtonsPerMeter <= 0.0 ||
+    if (driverStiffnessNewtonsPerMeter <= 0.0 || intactStiffnessNewtonsPerMeter <= 0.0 ||
+        !std::isfinite(requestedEndDisplacementMeters) || requestedEndDisplacementMeters < 0.0 ||
         !std::isfinite(closedStiffnessSum)) return std::nullopt;
 
     const double closedOpeningFraction = driverStiffnessNewtonsPerMeter / closedStiffnessSum;
     const double dryOpeningFraction = driverStiffnessNewtonsPerMeter / dryStiffnessSum;
-    const double limitEndDisplacement = proof->bridgeExtensionMeters / closedOpeningFraction;
+    const double intactOpening = closedOpeningFraction * requestedEndDisplacementMeters;
+    const auto proof = crackBridgeTension::evaluateLocalCrackBridgeTension(
+        bondedAreaSquareMeters, stiffnessPerAreaNewtonsPerCubicMeter, tensileStrengthPascals, intactOpening);
+    if (!proof) return std::nullopt;
+
+    const double intactForceAtLimit = intactStiffnessNewtonsPerMeter * proof->bridgeExtensionMeters;
+    const double limitEndDisplacement = proof->bridgeExtensionMeters +
+        (proof->bridgeForceNewtons + intactForceAtLimit) / driverStiffnessNewtonsPerMeter;
     const bool ruptured = proof->reachedTensileLimit && requestedEndDisplacementMeters >= limitEndDisplacement;
     const double activeBridgeStiffness = ruptured ? 0.0 : bridgeStiffness;
     const auto final = parallelBrittleBonds::sampleIntactParallelBondLoading(
@@ -37,7 +43,6 @@ std::optional<CrackBridgeRupture> evaluateCrackBridgeRupture(double driverStiffn
     };
     if (ruptured) {
         const double openingBefore = proof->bridgeExtensionMeters;
-        const double intactForceBefore = intactStiffnessNewtonsPerMeter * openingBefore;
         // Hold the actuator at the event displacement. Removing the bridge unloads the driver,
         // which increases the opening and force on the intact path.
         const double openingIncrease = proof->bridgeForceNewtons / dryStiffnessSum;
@@ -46,15 +51,15 @@ std::optional<CrackBridgeRupture> evaluateCrackBridgeRupture(double driverStiffn
         result.event = CrackBridgeRuptureEvent{
             .endDisplacementMeters = limitEndDisplacement,
             .bridgeForceBeforeNewtons = proof->bridgeForceNewtons,
-            .intactForceBeforeNewtons = intactForceBefore,
+            .intactForceBeforeNewtons = intactForceAtLimit,
             .intactForceIncreaseNewtons = intactForceIncrease,
             .additionalOpeningBeforeMeters = openingBefore,
             .openingIncreaseMeters = openingIncrease,
             .separationWorkJoules = proof->elasticEnergyJoules,
             .excessReleaseJoules = excessRelease,
         };
-        const double workBefore = 0.5 * (intactForceBefore + proof->bridgeForceNewtons) * limitEndDisplacement;
-        const double meanForceAfter = 0.5 * (intactForceBefore + intactForceIncrease) + 0.5 * result.intactForceNewtons;
+        const double workBefore = 0.5 * (intactForceAtLimit + proof->bridgeForceNewtons) * limitEndDisplacement;
+        const double meanForceAfter = 0.5 * (intactForceAtLimit + intactForceIncrease) + 0.5 * result.intactForceNewtons;
         result.actuatorWorkJoules = workBefore + meanForceAfter * (requestedEndDisplacementMeters - limitEndDisplacement);
     }
     if (!std::isfinite(result.actuatorWorkJoules) || !std::isfinite(result.elasticEnergyJoules) ||
