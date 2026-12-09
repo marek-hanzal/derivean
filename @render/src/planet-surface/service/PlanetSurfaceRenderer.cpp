@@ -114,7 +114,7 @@ bool PlanetSurfaceRenderer::uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands
 
 bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
     const SurfaceExplorer& explorer, const SurfaceChunkStream& stream, double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio,
-    const SurfaceHeatingPatch* heatingPatch, SurfaceDepthProjection* depthProjection) {
+    const SurfaceHeatingPatch* heatingPatch, SurfaceDepthProjection* depthProjection, bool showVoxelGrid) {
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
     const auto* relief = heatingPatch != nullptr ? &heatingPatch->relief : nullptr;
@@ -135,6 +135,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)}, {localSun, static_cast<float>(cellsPerSurfaceChunkSide)}, {emissionRadiance_, 0.0f},
         {explorer.surfaceGridOriginCells, surfaceCellsPerMeter, 0U},
     };
+    surface.voxelGridVisible = showVoxelGrid;
     if (depthProjection) *depthProjection = {surface.viewProjection, view.eyeMeters};
     const auto voxelFaceCount = heatingPatch != nullptr ?
         configureSurfaceVoxelMesh(surface, explorer, radiusMeters, *heatingPatch) : 0U;

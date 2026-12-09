@@ -81,6 +81,8 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
                     input.lastSpaceAtNanoseconds = now;
                     input.jump = !explorer.flying;
                 }
+            } else if (event.key.key == SDLK_G) {
+                input.showVoxelGrid = !input.showVoxelGrid;
             } else if (event.key.key == SDLK_R) {
                 return orbit::DesktopTimeControl{Action::Reset};
             } else {

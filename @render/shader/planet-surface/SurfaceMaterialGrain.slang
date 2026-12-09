@@ -13,10 +13,8 @@ float surfaceGrainHash(uint3 address) {
     return float(value.z >> 8u) * (1.0 / 16777216.0);
 }
 
-float surfaceVoxelGain(float3 voxelCoordinates, uint2 originCells, uint faceAxis) {
+float surfaceVoxelGain(float3 voxelCoordinates, float2 faceCoordinates, uint2 originCells, uint faceAxis) {
     const uint texelsPerAxis = 8u;
-    const float2 faceCoordinates = faceAxis == 0u ? voxelCoordinates.zy :
-        faceAxis == 1u ? voxelCoordinates.xz : voxelCoordinates.xy;
     const float2 texelCoordinates = faceCoordinates * float(texelsPerAxis);
     const float footprint = max(length(ddx(texelCoordinates)), length(ddy(texelCoordinates)));
     // Suppress unresolved texels before they can flicker as the camera moves.

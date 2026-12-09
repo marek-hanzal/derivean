@@ -1,6 +1,7 @@
-// Offscreen surface and streaming acceptance suite, 309 lines. Shared readback keeps motion and mesh checks on one renderer.
+// Offscreen surface and streaming acceptance suite, 344 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
 #include "SurfaceFlightControlsTests.hpp"
+#include "SurfaceVoxelGridProbe.hpp"
 #include "VerifySurfaceWallTexels.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -13,6 +14,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
@@ -190,12 +192,13 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     int distantSurfaceContrast = 0;
     const auto sampleFrame = [&](double temperature, bool readback, double& elapsedMilliseconds, std::array<int, 2>& brightness,
                                  const render::world::SurfaceHeatingPatch* terrain = nullptr,
-                                 std::optional<double> probeWallEastMeters = std::nullopt) {
+                                 std::optional<double> probeWallEastMeters = std::nullopt, bool showVoxelGrid = false,
+                                 SurfaceVoxelGridProbe* gridProbe = nullptr) {
         const auto start = std::chrono::steady_clock::now();
         auto* commands = SDL_AcquireGPUCommandBuffer(device);
         if (!commands) return false;
         if (!renderer.draw(commands, color.get(), depth, explorer, stream, radius, static_cast<float>(temperature),
-                static_cast<float>(width) / height, terrain)) {
+                static_cast<float>(width) / height, terrain, nullptr, showVoxelGrid)) {
             SDL_CancelGPUCommandBuffer(commands);
             return false;
         }
@@ -243,6 +246,10 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         }
         const bool voxelTexels = !probeWallEastMeters || verifySurfaceWallTexels(luminance,
             readSurfaceExplorerView(explorer, radius, &terrain->relief), *probeWallEastMeters, width, height);
+        if (gridProbe) {
+            readSurfaceVoxelGridProbe(*gridProbe, luminance,
+                readSurfaceExplorerView(explorer, radius, terrain ? &terrain->relief : nullptr), width, height);
+        }
         SDL_UnmapGPUTransferBuffer(device, download.get());
         return surfaceCovered && voxelTexels;
     };
@@ -303,7 +310,35 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     explorer.yawRadians = 0.5 * std::numbers::pi;
     const double wallEastMeters = -radius * glm::dot(towardHigher, explorer.up) / glm::dot(towardHigher, explorer.east);
     const double snappedWall = std::round(wallEastMeters * surfaceCellsPerMeter) / surfaceCellsPerMeter;
-    return sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, snappedWall) &&
+    if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, snappedWall)) return false;
+    const auto verifyGrid = [&](const char* face, SurfaceVoxelGridProbe& probe, const render::world::SurfaceHeatingPatch* relief) {
+        if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, relief, std::nullopt, false, &probe)) return false;
+        const auto gridOff = probe.brightness;
+        return sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, relief, std::nullopt, true, &probe) &&
+            verifySurfaceVoxelGridProbe(face, gridOff, probe.brightness);
+    };
+    constexpr double halfCellMeters = 0.5 / surfaceCellsPerMeter;
+    const auto wallView = readSurfaceExplorerView(explorer, radius, &terrain.relief);
+    const double bottom = std::floor(wallView.eyeMeters.y / surfaceVoxelHeightMeters) * surfaceVoxelHeightMeters;
+    const double middle = bottom + 0.5 * surfaceVoxelHeightMeters;
+    SurfaceVoxelGridProbe wallProbe{{
+        glm::dvec3{snappedWall, bottom, halfCellMeters},
+        {snappedWall, middle, 0.0},
+        {snappedWall, middle, 0.25 * halfCellMeters},
+        {snappedWall, middle, halfCellMeters},
+    }};
+    if (!verifyGrid("wall", wallProbe, &terrain)) return false;
+
+    explorer = {};
+    explorer.chartMeters = {halfCellMeters, halfCellMeters};
+    explorer.pitchRadians = -0.5 * std::numbers::pi;
+    SurfaceVoxelGridProbe floorProbe{{
+        glm::dvec3{0.0, 0.0, halfCellMeters},
+        {halfCellMeters, 0.0, 0.0},
+        {0.25 * halfCellMeters, 0.0, halfCellMeters},
+        {halfCellMeters, 0.0, halfCellMeters},
+    }};
+    return verifyGrid("floor", floorProbe, nullptr) &&
         verifySurfaceTeleport(graphicsDevice, renderer, color.get(), depth, {width, height});
 }
 } // namespace derivean::application::test

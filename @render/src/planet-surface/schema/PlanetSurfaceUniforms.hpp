@@ -4,6 +4,7 @@
 #include "surface-voxel-mesh/schema/SurfaceVoxelFace.hpp"
 
 #include <array>
+#include <cstdint>
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
@@ -25,8 +26,9 @@ struct alignas(16) PlanetSurfaceUniforms {
     std::array<SurfaceVoxelFace, maximumSurfaceVoxelFaces + maximumSurfaceShearFaces + maximumSurfaceDropFaces +
         maximumSurfaceStripFaces> voxelFaces{};
     glm::uvec4 regionalGeometry{}; // x: wall offset, y: layers per metre, z: mixed roofs, w: transition roofs. Offsets count float4 words.
+    std::uint32_t voxelGridVisible = 0U;
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 2784U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 2800U);
 
 } // namespace derivean::render::world

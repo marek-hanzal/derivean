@@ -81,12 +81,22 @@ bool verifySurfaceFlightControls() {
     event.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_LEFT};
     handle(event);
     const bool plainClickIgnored = !controls.teleportRequested;
+    const bool gridStartsVisible = controls.showVoxelGrid;
+    event.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_G};
+    handle(event);
+    const bool gridHidden = !controls.showVoxelGrid;
+    event.key.repeat = true;
+    handle(event);
+    const bool ignoresGridRepeat = !controls.showVoxelGrid;
+    event.key.repeat = false;
+    handle(event);
+    const bool gridToggle = gridStartsVisible && gridHidden && ignoresGridRepeat && controls.showVoxelGrid;
 
     const bool flight = climbsInPlace && descendsInPlace && stopsAtGround && verticalLimit && usesCruiseSpeed;
     const bool wheel = doubles && halves && maximum && minimum && wheelOnlyInFlight;
-    std::printf("[surface-flight] vertical/cruise=%d wheel/direction/limits=%d shift click=%d\n",
-        flight, wheel, shiftedClick && plainClickIgnored);
-    return flight && wheel && shiftedClick && plainClickIgnored;
+    std::printf("[surface-flight] vertical/cruise=%d wheel/direction/limits=%d shift click=%d grid toggle=%d\n",
+        flight, wheel, shiftedClick && plainClickIgnored, gridToggle);
+    return flight && wheel && shiftedClick && plainClickIgnored && gridToggle;
 }
 
 bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,

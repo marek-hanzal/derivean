@@ -257,7 +257,7 @@ int runPlanetSurface(SDL_Window* window) {
             runningClock, computing, failed, renderer.visibleChunkCount(), navigation.opened,
             controls.lookCaptured, controls.cruiseMetersPerSecond);
         if (!renderSurfaceFrame(window, graphicsDevice, renderer, inspector, explorer, stream, navigation,
-                static_cast<float>(localTemperature), heatingPatch, surfaceMap, controls.lookCaptured, teleport)) {
+                static_cast<float>(localTemperature), heatingPatch, surfaceMap, controls, teleport)) {
             std::fprintf(stderr, "[surface] Could not draw the frame: %s\n", SDL_GetError());
             return 1;
         }

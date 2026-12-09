@@ -9,6 +9,7 @@ namespace derivean::application::ui { class DiagnosticHud; }
 
 namespace derivean::application {
 
+struct PlanetSurfaceInput;
 struct SurfaceNavigation;
 class SurfaceTeleport;
 
@@ -16,6 +17,6 @@ class SurfaceTeleport;
     render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceChunkStream& stream,
     const SurfaceNavigation& navigation, float temperatureKelvin, const render::world::SurfaceHeatingPatch& heatingPatch,
-    const render::world::PlanetSurfaceMap& surfaceMap, bool lookCaptured, SurfaceTeleport& teleport);
+    const render::world::PlanetSurfaceMap& surfaceMap, const PlanetSurfaceInput& controls, SurfaceTeleport& teleport);
 
 } // namespace derivean::application

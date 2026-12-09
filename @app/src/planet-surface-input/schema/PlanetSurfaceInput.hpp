@@ -12,6 +12,7 @@ namespace derivean::application {
 struct PlanetSurfaceInput {
     bool running = true;
     bool lookCaptured = false;
+    bool showVoxelGrid = true;
     bool jump = false;
     bool teleportRequested = false;
     SDL_Keymod heldModifiers = SDL_KMOD_NONE;

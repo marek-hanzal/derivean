@@ -2,6 +2,7 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
@@ -20,7 +21,7 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
     render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector, const SurfaceExplorer& explorer,
     const SurfaceChunkStream& stream, const SurfaceNavigation& navigation, float temperatureKelvin,
     const render::world::SurfaceHeatingPatch& heatingPatch, const render::world::PlanetSurfaceMap& surfaceMap,
-    bool lookCaptured, SurfaceTeleport& teleport) {
+    const PlanetSurfaceInput& controls, SurfaceTeleport& teleport) {
     constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
     auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (commands == nullptr) return false;
@@ -48,8 +49,8 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
         } else {
             auto* depth = graphicsDevice.prepareDepthTarget(width, height);
             drawn = depth != nullptr && renderer.draw(commands, screen, depth, explorer, stream,
-                radiusMeters, temperatureKelvin, aspectRatio, &heatingPatch, lookCaptured ? &depthProjection : nullptr);
-            if (lookCaptured) pickableDepth = depth;
+                radiusMeters, temperatureKelvin, aspectRatio, &heatingPatch, controls.lookCaptured ? &depthProjection : nullptr, controls.showVoxelGrid);
+            if (controls.lookCaptured) pickableDepth = depth;
         }
         if (drawn) {
             inspector.renderOverlay(commands, screen);
