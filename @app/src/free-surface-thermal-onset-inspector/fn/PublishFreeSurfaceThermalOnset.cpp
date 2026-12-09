@@ -14,6 +14,7 @@ namespace derivean::application::ui {
 namespace {
 
 using simulation::thermalFractureOnset::ThermalFractureOnset;
+using freeSurfaceThermalOnset::FreeSurfaceThermalFailure;
 constexpr double pascalsPerMegapascal = 1.0e6;
 
 [[nodiscard]] std::string describeOnset(const ThermalFractureOnset& onset) {
@@ -36,14 +37,22 @@ constexpr double pascalsPerMegapascal = 1.0e6;
     return result + " m";
 }
 
-void publishOnsetRow(Rml::ElementDocument& document, const char* eventIdentifier, const char* freeIdentifier,
-    const char* stripIdentifier, const std::optional<ThermalFractureOnset>& onset) {
-    setDocumentElementText(document, eventIdentifier, onset ? describeOnset(*onset).c_str() : "Pending");
-    if (onset) {
-        setDocumentElementNumber(document, freeIdentifier, "%.3f MPa", onset->freePeakStressPascals / pascalsPerMegapascal);
-    } else {
-        setDocumentElementText(document, freeIdentifier, "—");
+void publishFailureRow(Rml::ElementDocument& document, const char* eventIdentifier, const char* tensionIdentifier,
+    const char* energyIdentifier, const char* stripIdentifier, const std::optional<FreeSurfaceThermalFailure>& failure) {
+    std::string event = "Pending";
+    char tension[64] = "—";
+    char energy[64] = "—";
+    if (failure) {
+        const auto& [onset, release] = *failure;
+        event = describeOnset(onset);
+        std::snprintf(tension, sizeof(tension), "%.3f → %.3f MPa",
+            onset.heldPeakStressPascals / pascalsPerMegapascal, release.peakTensionAfterPascals / pascalsPerMegapascal);
+        std::snprintf(energy, sizeof(energy), "%.3f / %.3f J", release.newSurfaceEnergyJoules,
+            release.unallocatedReleaseJoules);
     }
+    setDocumentElementText(document, eventIdentifier, event.c_str());
+    setDocumentElementText(document, tensionIdentifier, tension);
+    setDocumentElementText(document, energyIdentifier, energy);
     if (auto* strip = document.GetElementById(stripIdentifier)) {
         constexpr int count = static_cast<int>(freeSurfaceLab::channelCellCount);
         if (strip->GetNumChildren() == 0) {
@@ -52,8 +61,12 @@ void publishOnsetRow(Rml::ElementDocument& document, const char* eventIdentifier
             strip->SetInnerRML(cells);
         }
         for (int section = 0; section < strip->GetNumChildren(); ++section) {
-            const bool hit = onset && std::ranges::binary_search(onset->sectionsAtThreshold, static_cast<std::size_t>(section));
-            strip->GetChild(section)->SetClass("thermal-onset-hit", hit);
+            const bool hit = failure &&
+                std::ranges::binary_search(failure->onset.sectionsAtThreshold, static_cast<std::size_t>(section));
+            const bool opened = hit && failure->release.openedThroughSkin;
+            auto* cell = strip->GetChild(section);
+            cell->SetClass("thermal-onset-hit", hit && !opened);
+            cell->SetClass("thermal-fracture-cut", opened);
         }
     }
 }
@@ -63,17 +76,28 @@ void publishOnsetRow(Rml::ElementDocument& document, const char* eventIdentifier
 void DiagnosticHud::publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& history) {
     if (!document_) return;
     auto& document = *document_;
-    const bool complete = history.lowerStrengthOnset && history.upperStrengthOnset;
-    setDocumentElementText(document, "free-surface-thermal-onset-status",
-        complete ? "Thresholds reached" : history.hasConnectedSkin ? "Connected skin · cooling" : "Waiting for a connected solid skin");
+    const auto& lower = history.lowerStrengthFailure;
+    const auto& upper = history.upperStrengthFailure;
+    const char* status = history.hasConnectedSkin ? "Connected skin · cooling" : "Waiting for a connected solid skin";
+    if (lower && upper) {
+        const auto opened = static_cast<int>(lower->release.openedThroughSkin) +
+            static_cast<int>(upper->release.openedThroughSkin);
+        status = opened == 2 ? "Through-cuts · axial tension released in both trials"
+            : opened == 1 ? "Through-cuts in one trial" : "Thresholds reached · skin held in both trials";
+    } else if (lower || upper) {
+        const auto& first = lower ? *lower : *upper;
+        status = first.release.openedThroughSkin ? "First trial released · second trial cooling"
+            : "First trial held · second trial cooling";
+    }
+    setDocumentElementText(document, "free-surface-thermal-onset-status", status);
     setDocumentElementNumber(document, "free-surface-thermal-onset-lower-limit", "Held · %.0f MPa",
         freeSurfaceThermalOnset::lowerCoolingTensileStrengthPascals / pascalsPerMegapascal);
     setDocumentElementNumber(document, "free-surface-thermal-onset-upper-limit", "Held · %.0f MPa",
         freeSurfaceThermalOnset::upperCoolingTensileStrengthPascals / pascalsPerMegapascal);
-    publishOnsetRow(document, "free-surface-thermal-onset-lower", "free-surface-thermal-onset-lower-free",
-        "free-surface-thermal-onset-lower-strip", history.lowerStrengthOnset);
-    publishOnsetRow(document, "free-surface-thermal-onset-upper", "free-surface-thermal-onset-upper-free",
-        "free-surface-thermal-onset-upper-strip", history.upperStrengthOnset);
+    publishFailureRow(document, "free-surface-thermal-onset-lower", "free-surface-thermal-onset-lower-tension",
+        "free-surface-thermal-onset-lower-energy", "free-surface-thermal-onset-lower-strip", lower);
+    publishFailureRow(document, "free-surface-thermal-onset-upper", "free-surface-thermal-onset-upper-tension",
+        "free-surface-thermal-onset-upper-energy", "free-surface-thermal-onset-upper-strip", upper);
 }
 
 } // namespace derivean::application::ui

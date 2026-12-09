@@ -4,12 +4,15 @@
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-thermal-onset/constant/FreeSurfaceThermalStrength.hpp"
 #include "layered-skin-thermoelasticity/fn/ReadLayeredSkinThermoelasticSection.hpp"
+#include "post-impact-lid-bond/constant/OlivineCleavage.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
 #include "silicate-elasticity/constant/ForsteriteThermalExpansion.hpp"
 #include "thermal-fracture-onset/fn/ReadThermalFractureOnset.hpp"
+#include "thermal-fracture-release/fn/EvaluateThermalFractureRelease.hpp"
 #include "thermoelastic-restraint/fn/EvaluateThermoelasticRestraint.hpp"
 
 #include <array>
+#include <utility>
 
 namespace derivean::application::freeSurfaceThermalOnset {
 
@@ -18,7 +21,7 @@ void observeFreeSurfaceThermalOnset(FreeSurfaceThermalOnsetHistory& history,
     using namespace freeSurfaceLab;
     using namespace simulation::thermoelasticRestraint;
     using namespace simulation::silicateElasticity;
-    if (history.lowerStrengthOnset && history.upperStrengthOnset) return;
+    if (history.lowerStrengthFailure && history.upperStrengthFailure) return;
     if (state.columns.size() != channelCellCount) return;
 
     constexpr double youngModulus = forsteriteYoungModulusPascalsAt1200Kelvin;
@@ -37,15 +40,18 @@ void observeFreeSurfaceThermalOnset(FreeSurfaceThermalOnsetHistory& history,
     const auto restraint = evaluateThermoelasticRestraint(sections, channelGeometry.cellLengthMeters, youngModulus);
     if (!restraint) return;
     history.hasConnectedSkin = true;
-    using simulation::thermalFractureOnset::readThermalFractureOnset;
-    if (!history.lowerStrengthOnset) {
-        history.lowerStrengthOnset = readThermalFractureOnset(
-            sections, *restraint, channelGeometry.widthMeters, lowerCoolingTensileStrengthPascals, elapsedSeconds);
-    }
-    if (!history.upperStrengthOnset) {
-        history.upperStrengthOnset = readThermalFractureOnset(
-            sections, *restraint, channelGeometry.widthMeters, upperCoolingTensileStrengthPascals, elapsedSeconds);
-    }
+    const auto recordFirstFailure = [&](std::optional<FreeSurfaceThermalFailure>& failure, double strengthPascals) {
+        if (failure) return;
+        auto onset = simulation::thermalFractureOnset::readThermalFractureOnset(
+            sections, *restraint, channelGeometry.widthMeters, strengthPascals, elapsedSeconds);
+        if (!onset) return;
+        const auto release = simulation::thermalFractureRelease::evaluateThermalFractureRelease(
+            sections, *onset, channelGeometry.widthMeters,
+            simulation::postImpact::olivineSingleCleavageSurfaceEnergyJoulesPerSquareMeter);
+        if (release) failure = FreeSurfaceThermalFailure{std::move(*onset), *release};
+    };
+    recordFirstFailure(history.lowerStrengthFailure, lowerCoolingTensileStrengthPascals);
+    recordFirstFailure(history.upperStrengthFailure, upperCoolingTensileStrengthPascals);
 }
 
 } // namespace derivean::application::freeSurfaceThermalOnset

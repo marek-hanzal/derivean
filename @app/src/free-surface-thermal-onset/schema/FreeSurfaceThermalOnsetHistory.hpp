@@ -1,6 +1,6 @@
 #pragma once
 
-#include "thermal-fracture-onset/schema/ThermalFractureOnset.hpp"
+#include "free-surface-thermal-onset/schema/FreeSurfaceThermalFailure.hpp"
 
 #include <optional>
 
@@ -8,8 +8,8 @@ namespace derivean::application::freeSurfaceThermalOnset {
 
 struct FreeSurfaceThermalOnsetHistory {
     bool hasConnectedSkin = false;
-    std::optional<simulation::thermalFractureOnset::ThermalFractureOnset> lowerStrengthOnset;
-    std::optional<simulation::thermalFractureOnset::ThermalFractureOnset> upperStrengthOnset;
+    std::optional<FreeSurfaceThermalFailure> lowerStrengthFailure;
+    std::optional<FreeSurfaceThermalFailure> upperStrengthFailure;
 };
 
 } // namespace derivean::application::freeSurfaceThermalOnset

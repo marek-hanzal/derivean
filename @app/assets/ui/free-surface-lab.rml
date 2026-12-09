@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Thermal crack onset</title>
+    <title>DeRivean · Thermal crack release</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -25,7 +25,7 @@
     </div>
     <div class="diagnostic-card free-surface-thermal-onset">
         <div class="panel-heading simulation-time-heading">
-            <span>Thermal crack onset</span><span class="metric-label">Basalt strength proxy</span>
+            <span>Thermal crack release</span><span class="metric-label">Basalt strength proxy</span>
         </div>
         <div id="free-surface-thermal-onset-status" class="metric-label"></div>
         <div class="thermal-onset-case">
@@ -34,7 +34,8 @@
                 <span id="free-surface-thermal-onset-lower" class="metric-warm"></span>
             </div>
             <div id="free-surface-thermal-onset-lower-strip" class="thermal-onset-strip"></div>
-            <div class="metric-row"><span class="metric-label">Peak if free at onset</span><span id="free-surface-thermal-onset-lower-free" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Peak tension</span><span id="free-surface-thermal-onset-lower-tension" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">New faces / excess</span><span id="free-surface-thermal-onset-lower-energy" class="metric-value"></span></div>
         </div>
         <div class="thermal-onset-case">
             <div class="metric-row">
@@ -42,7 +43,8 @@
                 <span id="free-surface-thermal-onset-upper" class="metric-warm"></span>
             </div>
             <div id="free-surface-thermal-onset-upper-strip" class="thermal-onset-strip"></div>
-            <div class="metric-row"><span class="metric-label">Peak if free at onset</span><span id="free-surface-thermal-onset-upper-free" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Peak tension</span><span id="free-surface-thermal-onset-upper-tension" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">New faces / excess</span><span id="free-surface-thermal-onset-upper-energy" class="metric-value"></span></div>
         </div>
         <div class="metric-row surface-map-labels">
             <span class="metric-label">West · 0 m</span><span class="metric-label">East</span>

@@ -451,7 +451,15 @@ The layered channel screens the first tensile failure of the connected skin as i
 
 The lab uses 12 and 18 MPa as two independent tensile strength cases. They span measured failure during restrained cooling of microcrystalline basalt in Lamur et al. (2018), Fig. 3. They are a sensitivity proxy for a cooling test. The dry peridotite heat profile and forsterite elastic constants retain their own models. Once a continuous solid interval covers the channel, evaluate the unbroken specimen on each accepted thermal step until both cases have reached onset. Each independent case freezes its first qualifying step and every section at or above its limit on that step. This preserves spatial ties in the flat control and makes onset independent of the UI time jump. The free peak in each row is sampled at that same age.
 
-The marked sections locate the start of tensile failure at cell resolution. The test stops each case at onset, so it leaves crack depth, opening, new surface area, energy release and subsequent stress redistribution for the following coupling. The cooling and liquid flow remain authoritative and unchanged by the screening. [Thermoelastic and thermal-fracture references](credits.md#solid-elasticity)
+The marked sections locate tensile failure at cell resolution. The thermal and liquid states supply the onset profile. [Thermoelastic and thermal-fracture references](credits.md#solid-elasticity)
+
+#### Unloading the cooled skin after a full cut
+
+At onset, each independent held case trials a transverse cut through the local solid thickness and across the channel width at each marked section center. Treat all sections tied at the sampled instant as one proposed cut set. The test requires axial tension and draws from the pre-cut restraint energy once for the whole set. With width $b$ and section thickness $h_i$, new faces cost $2\Gamma b\sum_i h_i$. The single-surface value $\Gamma=1.26$ J/m² comes from the existing olivine cleavage reference. It is an idealized surface cost, separate from the basalt tensile-strength proxy used to locate the first failure.
+
+An accepted cut gives every remaining segment at least one force-free axial end. Axial force and restraint storage then fall to zero across the series span. The reported post-cut peak is the local self-equilibrated thermal stress away from the cuts. The fixed outer ends do no work during separation. Pre-cut restraint energy equals new surface energy plus the release held in a separate account for unresolved motion and dissipation. If the proposed cuts cannot open, the intact stress and storage are retained. The card holds this first event until reset, so one large time jump and smaller jumps read the same crossing.
+
+This is a quasistatic through-cut trial of a single load path. It leaves out crack-tip propagation, elastic wave travel, bypass paths, fragment displacements and feedback to the thermal and liquid states. Simultaneous cutting in the flat control tests the symmetry and the shared energy budget at the chosen step resolution. [Fracture and cleavage references](credits.md#brittle-fracture)
 
 #### Well-mixed reference
 

@@ -36,6 +36,10 @@
     background-color: #efad86;
 }
 
+.thermal-fracture-cut {
+    background-color: #fb706e;
+}
+
 .free-surface-plot {
     position: relative;
     height: 39dp;

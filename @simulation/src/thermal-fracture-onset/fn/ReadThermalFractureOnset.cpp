@@ -15,6 +15,7 @@ std::optional<ThermalFractureOnset> readThermalFractureOnset(
         tensileStrengthPascals <= 0.0 || !std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
     ThermalFractureOnset event{
         .elapsedSeconds = elapsedSeconds,
+        .axialForceNewtonsPerMeter = restraint.axialForceNewtonsPerMeter,
         .restraintEnergyJoules = restraint.extraElasticEnergyJoulesPerMeter * widthMeters,
     };
     if (!std::isfinite(event.restraintEnergyJoules)) return std::nullopt;
