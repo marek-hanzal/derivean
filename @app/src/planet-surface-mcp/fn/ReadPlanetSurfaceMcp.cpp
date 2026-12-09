@@ -1,8 +1,11 @@
 #include "planet-surface-mcp/fn/ReadPlanetSurfaceMcp.hpp"
 
+#include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "post-impact-planet/schema/PostImpactPlanetCooling.hpp"
 #include "regional-lid-deformation/fn/ReadRegionalLidVoxelStep.hpp"
 #include "shear-rim/fn/ReadShearRim.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -57,10 +60,34 @@ namespace {
         {"drivingWorkJoules", work.drivingWorkJoules},
         {"confinementWorkJoules", work.confinementWorkJoules},
         {"elasticEnergyJoules", work.elasticEnergyJoules},
+        {"gravitationalEnergyJoules", work.gravitationalEnergyJoules},
         {"fractureWorkJoules", work.fractureWorkJoules},
         {"frictionHeatJoules", work.frictionHeatJoules},
         {"releasedMechanicalEnergyJoules", work.releasedMechanicalEnergyJoules},
     };
+}
+
+[[nodiscard]] nlohmann::json readLidTransport(const simulation::postImpact::PostImpactLidTransport& transport,
+    const engine::surfaceExplorer::RegionalSurfaceRelief& relief) {
+    using namespace simulation::postImpact;
+    constexpr double layerHeight = engine::surfaceExplorer::surfaceVoxelHeightMeters;
+    const auto& grid = postImpactPlanetGrid();
+    auto columns = nlohmann::json::array();
+    const auto& changes = transport.substrateVolumeChangeCubicMetersPerSquareMeter;
+    for (std::size_t region = 0; region < changes.size(); ++region) {
+        if (changes[region] == 0.0) continue;
+        const double volume = grid.cellAreasSquareMeters[region] * changes[region];
+        const auto& column = relief.columns[region];
+        columns.push_back({
+            {"regionIndex", region},
+            {"substrateVolumeChangeCubicMeters", volume},
+            {"substrateMassChangeKilograms", volume * mantleDensityKilogramsPerCubicMeter},
+            {"surfaceElevationMeters", column.topLayer * layerHeight},
+            {"solidBaseElevationMeters", column.solidBaseLayer ?
+                nlohmann::json(*column.solidBaseLayer * layerHeight) : nlohmann::json(nullptr)},
+        });
+    }
+    return columns;
 }
 
 } // namespace
@@ -86,6 +113,7 @@ nlohmann::json readPlanetSurfaceMcp(const simulation::postImpact::PostImpactPlan
         {"neighborLidContact", contacts.size() < 2 ? nlohmann::json(nullptr) : contacts[1]},
         {"lidContacts", std::move(contacts)},
         {"lidSupport", planet.lidDeformation ? readLidSupport(*planet.lidDeformation) : nlohmann::json(nullptr)},
+        {"lidTransport", planet.lidTransport ? readLidTransport(*planet.lidTransport, relief) : nlohmann::json(nullptr)},
         {"playerRegion", {
             {"index", regionIndex},
             {"surfaceTemperatureKelvin", planet.surfaceTemperaturesKelvin[regionIndex]},

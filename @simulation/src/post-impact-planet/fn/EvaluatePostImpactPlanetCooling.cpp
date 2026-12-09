@@ -1,5 +1,6 @@
 #include "post-impact-lid-deformation/fn/AdvancePostImpactLidDeformation.hpp"
 #include "post-impact-lid-deformation/fn/SelectPostImpactLidDeformation.hpp"
+#include "post-impact-lid-transport/fn/ReadPostImpactLidTransport.hpp"
 #include "post-impact-lid-load/fn/MeasurePostImpactLidBoundaryLoad.hpp"
 #include "post-impact-lid-strain/fn/BuildPostImpactLidStrainProfile.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
@@ -104,6 +105,7 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
     std::array<std::vector<thermoelasticStrip::ThermalStrainSample>, postImpactPlanetRegionCount> lidStrainProfiles;
     result.origin = session.origin;
     result.lidDeformation = frame.lidDeformation;
+    if (frame.lidDeformation) result.lidTransport = readPostImpactLidTransport(*frame.lidDeformation);
     result.radiatedEnergyJoules = frame.radiatedEnergyJoules;
     result.transferredHeatFromWarmRegionsJoules = frame.transferredHeatFromWarmRegionsJoules;
     for (std::size_t region = 0; region < frame.columns.size(); ++region) {

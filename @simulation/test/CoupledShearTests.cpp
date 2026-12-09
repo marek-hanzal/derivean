@@ -1,5 +1,6 @@
 #include "shear-fracture/fn/AdvanceCoupledShear.hpp"
 #include "shear-rim/fn/ReadShearRim.hpp"
+#include "post-impact-lid-transport/fn/ComputeLidSubstrateExchange.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,7 +17,7 @@ namespace {
 [[nodiscard]] bool energyCloses(const shearFracture::CoupledShearReading& state) {
     const auto& work = state.work;
     return near(work.drivingWorkJoules + work.confinementWorkJoules,
-        work.elasticEnergyJoules + work.fractureWorkJoules + work.frictionHeatJoules +
+        work.elasticEnergyJoules + work.gravitationalEnergyJoules + work.fractureWorkJoules + work.frictionHeatJoules +
         work.releasedMechanicalEnergyJoules);
 }
 
@@ -57,6 +58,31 @@ namespace {
         moved.work.fractureWorkJoules == cutRim.work.fractureWorkJoules &&
         !readShearRim(interrupted).throughCutAgeSeconds &&
         energyCloses(intact) && energyCloses(openRim) && energyCloses(cutRim) && energyCloses(moved) && energyCloses(interrupted);
+}
+
+[[nodiscard]] bool verifiesSubstrateSupport() {
+    using namespace postImpact;
+    using namespace shearFracture;
+    constexpr double centralArea = 2.0;
+    constexpr double surroundingArea = 6.0;
+    constexpr double relativeOffset = 0.4;
+    const auto exchange = computeLidSubstrateExchange(centralArea, surroundingArea, relativeOffset);
+    const auto reversed = computeLidSubstrateExchange(centralArea, surroundingArea, -relativeOffset);
+    const bool volumePreserved = near(exchange.centralVolumeChangeCubicMetersPerSquareMeter, 0.30) &&
+        near(exchange.surroundingVolumeChangeCubicMetersPerSquareMeter, -0.10) &&
+        near(centralArea * exchange.centralVolumeChangeCubicMetersPerSquareMeter +
+            surroundingArea * exchange.surroundingVolumeChangeCubicMetersPerSquareMeter, 0.0) &&
+        near(reversed.centralVolumeChangeCubicMetersPerSquareMeter, -0.30) &&
+        near(reversed.surroundingVolumeChangeCubicMetersPerSquareMeter, 0.10);
+
+    constexpr std::array<ShearContactLoading, maximumCoupledShearContacts> loading{
+        ShearContactLoading{2.0, 0.60, 1.0, {100.0, 100.0}, 1.0}};
+    // With a 200 N/m gravitational spring in parallel with the elastic support,
+    // the intact contact gives 200(0.6 - u) = (200 + 200)u.
+    const auto held = advanceCoupledShear({}, loading, 100.0, 0.01, std::nullopt, false, 200.0);
+    return volumePreserved && near(held.supportOffsetMeters, 0.20) &&
+        near(held.work.gravitationalEnergyJoules, 4.0) && near(held.work.elasticEnergyJoules, 20.0) &&
+        near(held.work.drivingWorkJoules, 24.0) && energyCloses(held);
 }
 
 } // namespace
@@ -107,9 +133,10 @@ int runCoupledShearTests() {
     const bool balanced = energyCloses(held) && energyCloses(belowSeparationWork) && energyCloses(released) &&
         energyCloses(next) && energyCloses(detached) && energyCloses(reattached);
     const bool closedRim = verifiesClosedRim();
-    std::printf("[coupled-shear] transfer=%d threshold and cascade=%d history=%d energy=%d closed rim and motion=%d\n",
-        transfer, cascade, history, balanced, closedRim);
-    return transfer && cascade && history && balanced && closedRim ? 0 : 1;
+    const bool substrateSupport = verifiesSubstrateSupport();
+    std::printf("[coupled-shear] transfer=%d threshold and cascade=%d history=%d energy=%d closed rim and motion=%d substrate=%d\n",
+        transfer, cascade, history, balanced, closedRim, substrateSupport);
+    return transfer && cascade && history && balanced && closedRim && substrateSupport ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

@@ -23,6 +23,7 @@ namespace {
         first.planet->radiatedEnergyJoules != second.planet->radiatedEnergyJoules ||
         first.planet->transferredHeatFromWarmRegionsJoules != second.planet->transferredHeatFromWarmRegionsJoules ||
         first.planet->lidDeformation != second.planet->lidDeformation ||
+        first.planet->lidTransport != second.planet->lidTransport ||
         first.patch.centerLidBond.fractureAgeSeconds != second.patch.centerLidBond.fractureAgeSeconds) return false;
     for (std::size_t region = 0; region < first.planet->surfaceContraction.size(); ++region) {
         const auto& left = first.planet->surfaceContraction[region];

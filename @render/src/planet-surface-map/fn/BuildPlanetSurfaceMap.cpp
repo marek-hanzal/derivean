@@ -2,9 +2,8 @@
 
 #include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
-#include "surface-relief/fn/ComputeRadialSurfaceElevation.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +24,8 @@ void colorLayer(PlanetSurfaceMapLayer& layer) {
 
 } // namespace
 
-PlanetSurfaceMap buildPlanetSurfaceMap(const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling) {
+PlanetSurfaceMap buildPlanetSurfaceMap(const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling,
+    const engine::surfaceExplorer::RegionalSurfaceRelief& relief) {
     const auto& grid = ::derivean::simulation::postImpact::postImpactPlanetGrid();
     PlanetSurfaceMap map{};
     map.temperature.values = cooling.surfaceTemperaturesKelvin;
@@ -40,9 +40,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(const ::derivean::simulation::postImpact:
             group[static_cast<glm::length_t>(neighbor % 4U)] = grid.cellNeighborIndices[region][neighbor];
         }
         map.emissionColors[region] = {computeSurfaceEmissionRadiance(kelvin), 1.0f};
-        const double volumeChange = cooling.surfaceContraction[region].volumeChangeCubicMetersPerSquareMeter;
-        map.elevation.values[region] = engine::surfaceExplorer::computeRadialSurfaceElevationMeters(
-            volumeChange, ::derivean::simulation::postImpact::surfaceRadiusMeters);
+        map.elevation.values[region] = engine::surfaceExplorer::surfaceVoxelColumnElevationMeters(relief.columns[region]);
     }
     for (std::size_t edgeIndex = 0; edgeIndex < grid.edges.size(); ++edgeIndex) {
         const auto& load = cooling.lidBoundaryLoads[edgeIndex];

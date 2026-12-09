@@ -1,6 +1,7 @@
 // 275 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
 #include "GpuContractTests.hpp"
 #include "VerifyRegionalLidDeformation.hpp"
+#include "VerifyTranslatedCrustColumn.hpp"
 
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
@@ -78,8 +79,7 @@ using namespace render::world;
         const auto direction = vector(grid.cellDirections[region]);
         const auto player = placeSurfaceExplorer(direction);
         const double ground = readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &cooledPatch.relief);
-        const double rounded = surfaceVoxelColumnElevationMeters(
-            makeSurfaceVoxelColumn(contraction->volumeChangeCubicMetersPerSquareMeter, surfaceRadiusMeters));
+        const double rounded = surfaceVoxelColumnElevationMeters(cooledPatch.relief.regions->columns[region]);
         const auto view = readSurfaceExplorerView(player, surfaceRadiusMeters, &cooledPatch.relief);
         const std::array<glm::vec4, 1> chunks{{{-2.0f, -2.0f, 4.0f, 0.0f}}};
         RegionalSurfaceGeometry geometry;
@@ -94,13 +94,13 @@ using namespace render::world;
             return false;
         }
     }
-    std::printf("[regional-relief] 100k yr: two occupied surfaces %.3f / %.3f m\n", lowerElevation, higherElevation);
+    std::printf("[regional-relief] 100k yr: free cooling extrema %.3f / %.3f m\n", lowerElevation, higherElevation);
     if (!cooled->planet->lidDeformation || cooled->planet->lidDeformation->contactCount != 6) return false;
     bool allWallsMatch = true;
     for (std::size_t index = 0; index < cooled->planet->lidDeformation->contactCount; ++index) {
         allWallsMatch = verifyRegionalLidDeformation(*cooled->planet, index) && allWallsMatch;
     }
-    return allWallsMatch;
+    return verifyTranslatedCrustColumn(*cooled->planet) && allWallsMatch;
 }
 
 [[nodiscard]] bool verifiesRegionalBoundary() {

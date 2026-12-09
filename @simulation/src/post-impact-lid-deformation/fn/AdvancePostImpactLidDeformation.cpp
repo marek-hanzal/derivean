@@ -2,6 +2,7 @@
 
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "post-impact-lid-deformation/constant/PostImpactLidDeformationGeometry.hpp"
+#include "post-impact-lid-transport/fn/ComputeLidSubstrateExchange.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "shear-fracture/fn/AdvanceCoupledShear.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
@@ -40,8 +41,13 @@ PostImpactLidDeformation advancePostImpactLidDeformation(PostImpactLidDeformatio
 
     const double stiffnessPascalsPerMeter = silicateElasticity::forsteriteShearModulusPascalsAt1200Kelvin /
         lidDeformationBankWidthMeters;
+    // Reference hydrostatic balance supplies the weight at zero displacement.
+    // The incremental head contributes rho g times the effective communicating area (OpenStax 14.14).
+    const double gravitationalStiffnessNewtonsPerMeter = mantleDensityKilogramsPerCubicMeter *
+        surfaceGravityMetersPerSecondSquared * communicatingLidAreaSquareMeters(
+            grid.cellAreasSquareMeters[previous.sharedRegionIndex], previous.surroundingAreaSquareMeters);
     const auto shear = shearFracture::advanceCoupledShear(previous.shear, loading, stiffnessPascalsPerMeter,
-        ultramaficFracture::untreatedShearFractureEnergyJoulesPerSquareMeter, fractureAgeSeconds, holdPrimaryContact);
+        ultramaficFracture::untreatedShearFractureEnergyJoulesPerSquareMeter, fractureAgeSeconds, holdPrimaryContact, gravitationalStiffnessNewtonsPerMeter);
     for (std::size_t index = 0; index < previous.contactCount; ++index) {
         const auto& before = previous.shear.contacts[index].bands;
         const auto& after = shear.contacts[index].bands;

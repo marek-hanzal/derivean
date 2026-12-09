@@ -52,6 +52,11 @@ std::optional<PostImpactLidDeformation> selectPostImpactLidDeformation(
         if (edgeIndex == result.edgeIndices[0] || edgeIndex == result.edgeIndices[1]) continue;
         result.edgeIndices[result.contactCount++] = edgeIndex;
     }
+    for (std::size_t index = 0; index < result.contactCount; ++index) {
+        const auto& edge = edges[result.edgeIndices[index]];
+        const auto outerRegion = edge.firstCellIndex == sharedRegion ? edge.secondCellIndex : edge.firstCellIndex;
+        result.surroundingAreaSquareMeters += grid.cellAreasSquareMeters[outerRegion];
+    }
     return result;
 }
 

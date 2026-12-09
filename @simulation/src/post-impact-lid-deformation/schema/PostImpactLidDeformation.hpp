@@ -10,6 +10,7 @@ struct PostImpactLidDeformation {
     std::array<std::size_t, shearFracture::maximumCoupledShearContacts> edgeIndices{};
     std::size_t contactCount = 0;
     std::size_t sharedRegionIndex = 0;
+    double surroundingAreaSquareMeters = 0.0;
     shearFracture::CoupledShearReading shear{};
     std::array<std::array<double, 2>, shearFracture::maximumCoupledShearContacts> fractureDepthMeters{};
 

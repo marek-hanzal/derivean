@@ -77,15 +77,14 @@ namespace derivean::application::test {
         castFromLowerBank(upperGround - 0.5 * surfaceVoxelHeightMeters, upperHit) && upperHit.mFraction == 0.5f &&
         !castFromLowerBank(upperGround + 0.5 * surfaceVoxelHeightMeters, aboveHit);
 
-    auto lockedCooling = cooling;
-    lockedCooling.lidDeformation->shear.contacts[contactIndex].bands = {};
-    relief.regions = buildRegionalSurfaceRelief(lockedCooling, radiusMeters);
-    const double lockedOffset = groundAt(samplingDistance) - groundAt(-samplingDistance);
-    const double actualOffset = secondGround - firstGround;
-    const bool visible = std::abs(actualOffset - lockedOffset) >= surfaceVoxelHeightMeters;
-    std::printf("[regional-lid-slip] contact %zu: %+.4f m locked, %+.4f m slipped, matching mesh=%d collider=%d\n",
-        contactIndex, lockedOffset, actualOffset, sawSharedRiser, matchingCollider);
-    return visible && sawSharedRiser && matchingCollider;
+    const double measuredStep = secondGround - firstGround;
+    const auto& firstColumn = regionalRelief.columns[site.firstRegion];
+    const auto& secondColumn = regionalRelief.columns[site.secondRegion];
+    const bool usesMovedColumns = firstGround == surfaceVoxelColumnElevationMeters(firstColumn) &&
+        secondGround == surfaceVoxelColumnElevationMeters(secondColumn);
+    std::printf("[regional-lid-slip] contact %zu: step %+.4f m, projected columns=%d mesh=%d collider=%d\n",
+        contactIndex, measuredStep, usesMovedColumns, sawSharedRiser, matchingCollider);
+    return usesMovedColumns && sawSharedRiser && matchingCollider;
 }
 
 } // namespace derivean::application::test

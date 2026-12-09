@@ -6,6 +6,7 @@ struct ShearWork {
     double drivingWorkJoules = 0.0;
     double confinementWorkJoules = 0.0;
     double elasticEnergyJoules = 0.0;
+    double gravitationalEnergyJoules = 0.0;
     double fractureWorkJoules = 0.0;
     double frictionHeatJoules = 0.0;
     double releasedMechanicalEnergyJoules = 0.0;

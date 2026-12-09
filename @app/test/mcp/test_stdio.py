@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (318 lines).
+"""Exercise the released game through its MCP stdio entry point (336 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -195,7 +195,7 @@ def verify_planet_lid(binary):
             physics = state["physics"]
             contacts = physics["lidContacts"]
             assert contacts[:2] == [physics["lidContact"], physics["neighborLidContact"]]
-            return contacts, physics["lidSupport"]
+            return contacts, physics["lidSupport"], physics["lidTransport"]
 
         def advance(years):
             client.call("game_step", {"seconds": years * year})
@@ -204,7 +204,8 @@ def verify_planet_lid(binary):
             return readings(state)
 
         origin = readings(client.call("game_get_state"))
-        contacts, shared = origin
+        contacts, shared, origin_transport = origin
+        assert origin_transport is None
         assert shared["contactCount"] == len(contacts) == 6 and shared["throughCutContactCount"] == 0
         assert len({contact["edgeIndex"] for contact in contacts}) == 6
         for contact in contacts:
@@ -212,18 +213,21 @@ def verify_planet_lid(binary):
             assert contact["sharedSolidDepthMeters"] == contact["voxelStepMeters"] == 0
             assert contact["strikeLengthMeters"] > 0
 
-        intact, intact_support = advance(5000)
+        intact, intact_support, intact_transport = advance(5000)
+        assert intact_transport is None
         assert intact_support["throughCutContactCount"] == 0
         for contact in intact:
             assert contact["shallow"]["failedAtSeconds"] is None and contact["deep"]["failedAtSeconds"] is None, contact
             assert contact["shallow"]["shearStressPascals"] == contact["deep"]["shearStressPascals"], contact
 
-        _, opened_support = advance(3000)
-        assert opened_support["throughCutContactCount"] == 2 and opened_support["throughCutAgeSeconds"] is None
-        fractured, fractured_support = advance(2000)
+        _, opened_support, opened_transport = advance(2500)
+        assert opened_support["throughCutContactCount"] == 4 and opened_support["throughCutAgeSeconds"] is None
+        assert opened_transport is None
+        fractured, fractured_support, fractured_transport = advance(2500)
+        assert fractured_transport is not None
         assert fractured_support["throughCutContactCount"] == fractured_support["contactCount"]
         assert fractured_support["neighborShallowStressChangeAtPrimaryFracturePascals"] > 0, fractured_support
-        assert 8000 * year < fractured_support["throughCutAgeSeconds"] <= 10000 * year
+        assert 7500 * year < fractured_support["throughCutAgeSeconds"] <= 10000 * year
         assert fractured_support["throughCutAgeSeconds"] == max(contact["deep"]["failedAtSeconds"] for contact in fractured)
         for contact in fractured:
             shallow, deep = contact["shallow"], contact["deep"]
@@ -231,21 +235,35 @@ def verify_planet_lid(binary):
             for band in (shallow, deep):
                 assert band["availableFractureWorkJoules"] >= band["requiredFractureWorkJoules"] > 0, band
 
-        later, work = advance(90000)
+        later, work, transport = advance(90000)
         for previous, contact in zip(fractured, later):
             for band in ("shallow", "deep"):
                 assert contact[band]["failedAtSeconds"] == previous[band]["failedAtSeconds"], contact
             voxel_step = contact["voxelStepMeters"]
             assert voxel_step * 16 == round(voxel_step * 16) and abs(voxel_step) > abs(previous["voxelStepMeters"]), contact
-            assert abs(voxel_step - contact["shallow"]["slipMeters"]) < 1 / 16, contact
-        energies = ("elasticEnergy", "fractureWork", "frictionHeat", "releasedMechanicalEnergy")
+        assert len(transport) == 7
+        volume = [column["substrateVolumeChangeCubicMeters"] for column in transport]
+        mass = [column["substrateMassChangeKilograms"] for column in transport]
+        for changes in (volume, mass):
+            assert sum(change > 0 for change in changes) == 1
+            assert abs(sum(changes)) <= 1e-12 * max(changes), changes
+        for column in transport:
+            assert column["solidBaseElevationMeters"] < column["surfaceElevationMeters"], column
+            assert column["surfaceElevationMeters"] * 16 == round(column["surfaceElevationMeters"] * 16), column
+        by_region = {column["regionIndex"]: column for column in transport}
+        for contact in later:
+            first = by_region[contact["firstRegionIndex"]]["surfaceElevationMeters"]
+            second = by_region[contact["secondRegionIndex"]]["surfaceElevationMeters"]
+            assert contact["voxelStepMeters"] == second - first
+        assert work["gravitationalEnergyJoules"] > 0
+        energies = ("elasticEnergy", "gravitationalEnergy", "fractureWork", "frictionHeat", "releasedMechanicalEnergy")
         total = sum(work[energy + "Joules"] for energy in energies)
         assert math.isclose(total, work["drivingWorkJoules"] + work["confinementWorkJoules"], rel_tol=1e-12), work
         assert work["fractureWorkJoules"] == fractured_support["fractureWorkJoules"]
         assert work["throughCutAgeSeconds"] == fractured_support["throughCutAgeSeconds"]
         assert work["supportOffsetMeters"] > fractured_support["supportOffsetMeters"]
         assert readings(client.call("game_reset")) == origin
-        assert advance(100000) == (later, work)
+        assert advance(100000) == (later, work, transport)
         print("Planet lid MCP perimeter, closure, motion, voxel relief, energy and replay passed")
 
 def verify_planet_events(binary):

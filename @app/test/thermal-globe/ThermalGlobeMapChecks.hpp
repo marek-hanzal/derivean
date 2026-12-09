@@ -3,6 +3,8 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -34,7 +36,8 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
         regionalCooling->lidBoundaryLoads[edgeIndex] = {2.0, 0.0, 6e6, 12e6, 210.0};
         break;
     }
-    const auto map = render::world::buildPlanetSurfaceMap(*regionalCooling);
+    const auto map = render::world::buildPlanetSurfaceMap(*regionalCooling,
+        engine::surfaceExplorer::buildRegionalSurfaceRelief(*regionalCooling, surfaceRadiusMeters));
     const auto readsLandingRegion = [&](const engine::camera::CameraState& view,
         engine::camera::OrbitalDiagnosticOverlayMode mode, const render::world::PlanetSurfaceMapLayer& layer) {
         const auto landing = engine::surfaceExplorer::pickSurfaceDestination(view, {0.5f, 0.5f}, aspectRatio);
@@ -66,7 +69,8 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     })->midpointDirection;
     PostImpactPlanetCooling uniformCooling{};
     uniformCooling.surfaceTemperaturesKelvin.fill(100.0);
-    const auto uniformMap = render::world::buildPlanetSurfaceMap(uniformCooling);
+    const auto uniformMap = render::world::buildPlanetSurfaceMap(uniformCooling, engine::surfaceExplorer::buildRegionalSurfaceRelief(
+        uniformCooling, simulation::postImpact::surfaceRadiusMeters));
     const auto strokeWidth = [&](const engine::camera::CameraState& view) {
         if (!renderFrame(view, 100.0f, &uniformMap, false)) return 0;
         const auto baseline = readPixel(0, 0);
@@ -111,7 +115,8 @@ bool verifyThermalGlobeAxis(int drawableHeight, const RenderFrame& renderFrame, 
     const UnmapPixels& unmapPixels) {
     simulation::postImpact::PostImpactPlanetCooling uniformCooling{};
     uniformCooling.surfaceTemperaturesKelvin.fill(100.0);
-    const auto uniformMap = render::world::buildPlanetSurfaceMap(uniformCooling);
+    const auto uniformMap = render::world::buildPlanetSurfaceMap(uniformCooling, engine::surfaceExplorer::buildRegionalSurfaceRelief(
+        uniformCooling, simulation::postImpact::surfaceRadiusMeters));
     engine::camera::CameraState camera{};
     camera.orbitalElevationRadians = 0.0f;
     const auto projectHeightToRow = [drawableHeight](const engine::camera::CameraState& view, float heightAboveCenter) {

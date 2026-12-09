@@ -89,8 +89,8 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     SurfaceNavigation navigation{.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState};
     SurfaceCoolingWorker coolingWorker;
     auto coolingReadings = *initialPlanet;
-    auto surfaceMap = render::world::buildPlanetSurfaceMap(*coolingReadings.planet);
     auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+    auto surfaceMap = render::world::buildPlanetSurfaceMap(*coolingReadings.planet, *heatingPatch.relief.regions);
     auto planetEvents = engine::planetEvent::readRegionalLidEvents(*coolingReadings.planet, *heatingPatch.relief.regions, radiusMeters);
     auto shearTrial = makeSurfaceShearTrial(coolingReadings.patch.centerLidBond.fractureAgeSeconds);
     inspector.publishSurfaceShear(shearTrial);
@@ -104,11 +104,11 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     const auto publishCooling = [&](const SurfaceCoolingReadings& readings, bool refreshPlanet) {
         const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
         coolingReadings = readings;
+        heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
         if (refreshPlanet) {
-            surfaceMap = render::world::buildPlanetSurfaceMap(*readings.planet);
+            surfaceMap = render::world::buildPlanetSurfaceMap(*readings.planet, *heatingPatch.relief.regions);
             inspector.publishPlanetSize(*readings.planet);
         }
-        heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
         planetEvents = engine::planetEvent::readRegionalLidEvents(*readings.planet, *heatingPatch.relief.regions, radiusMeters);
         if (shearTrial.fractureAgeSeconds != readings.patch.centerLidBond.fractureAgeSeconds) {
             shearTrial = makeSurfaceShearTrial(readings.patch.centerLidBond.fractureAgeSeconds);

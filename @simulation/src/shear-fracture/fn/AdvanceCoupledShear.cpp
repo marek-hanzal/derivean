@@ -35,13 +35,14 @@ namespace {
     return contact.bands[bandIndex].fractureAgeSeconds ? std::clamp(trial, -limit, limit) : trial;
 }
 
-[[nodiscard]] double forceBalancedOffset(const CoupledShearReading& state, double stiffness) noexcept {
+[[nodiscard]] double forceBalancedOffset(const CoupledShearReading& state, double stiffness, double gravitationalStiffness) noexcept {
     const double sharedArea = supportArea(state);
     if (sharedArea == 0.0) return 0.0;
     double lower = 0.0;
     double upper = 0.0;
     double weightedOffset = 0.0;
-    double totalArea = sharedArea;
+    const double foundationStiffness = sharedArea * stiffness + gravitationalStiffness;
+    double totalArea = foundationStiffness / stiffness;
     for (const auto& contact : state.contacts) {
         const double area = contactArea(contact.loading);
         if (area == 0.0) continue;
@@ -55,7 +56,7 @@ namespace {
     }
     const double stuckOffset = weightedOffset / totalArea;
     const auto forceResidual = [&](double offset) {
-        double residual = -sharedArea * stiffness * offset;
+        double residual = -foundationStiffness * offset;
         for (const auto& contact : state.contacts) {
             const auto& load = contact.loading;
             const double area = contactArea(load);
@@ -100,8 +101,16 @@ namespace {
     return energy;
 }
 
-[[nodiscard]] double relax(CoupledShearReading& state, double stiffness) noexcept {
-    state.supportOffsetMeters = forceBalancedOffset(state, stiffness);
+[[nodiscard]] double gravitationalEnergy(double offset, double gravitationalStiffness) noexcept {
+    return 0.5 * gravitationalStiffness * offset * offset;
+}
+
+[[nodiscard]] double storedEnergy(const ShearWork& work) noexcept {
+    return work.elasticEnergyJoules + work.gravitationalEnergyJoules;
+}
+
+[[nodiscard]] double relax(CoupledShearReading& state, double stiffness, double gravitationalStiffness) noexcept {
+    state.supportOffsetMeters = forceBalancedOffset(state, stiffness, gravitationalStiffness);
     double frictionHeat = 0.0;
     for (auto& contact : state.contacts) {
         const double area = contactArea(contact.loading);
@@ -118,12 +127,13 @@ namespace {
         }
     }
     state.work.elasticEnergyJoules = elasticEnergy(state, stiffness);
+    state.work.gravitationalEnergyJoules = gravitationalEnergy(state.supportOffsetMeters, gravitationalStiffness);
     state.work.frictionHeatJoules += frictionHeat;
     return frictionHeat;
 }
 
 void fractureLoadedBands(CoupledShearReading& state, double stiffness, double separationWork, double fractureAge,
-    bool holdPrimaryContact) noexcept {
+    bool holdPrimaryContact, double gravitationalStiffness) noexcept {
     // Try the primary contact first, shallow before deep, and restart after each event.
     const std::size_t bandCount = state.contacts.size() * state.contacts.front().bands.size();
     for (std::size_t event = 0; event < bandCount; ++event) {
@@ -137,8 +147,8 @@ void fractureLoadedBands(CoupledShearReading& state, double stiffness, double se
                 auto candidate = state;
                 auto& fracturedBand = candidate.contacts[index].bands[band];
                 fracturedBand.fractureAgeSeconds = fractureAge;
-                const double frictionHeat = relax(candidate, stiffness);
-                const double available = (state.work.elasticEnergyJoules - candidate.work.elasticEnergyJoules) -
+                const double frictionHeat = relax(candidate, stiffness, gravitationalStiffness);
+                const double available = (storedEnergy(state.work) - storedEnergy(candidate.work)) -
                     frictionHeat;
                 if (available < cost) continue;
                 fracturedBand.stressBeforeFracturePascals = contact.bands[band].stressPascals;
@@ -167,7 +177,7 @@ void fractureLoadedBands(CoupledShearReading& state, double stiffness, double se
 
 CoupledShearReading advanceCoupledShear(CoupledShearReading state,
     const std::array<ShearContactLoading, maximumCoupledShearContacts>& loading, double stiffness, double separationWork,
-    std::optional<double> fractureAge, bool holdPrimaryContact) noexcept {
+    std::optional<double> fractureAge, bool holdPrimaryContact, double gravitationalStiffness) noexcept {
     // Growing or eroding the engaged thickness changes its elastic energy even at fixed coordinates.
     for (std::size_t index = 0; index < loading.size(); ++index) {
         auto& current = state.contacts[index].loading;
@@ -176,19 +186,20 @@ CoupledShearReading advanceCoupledShear(CoupledShearReading state,
         current.directionFromSharedBank = loading[index].directionFromSharedBank;
         current.frictionLimitsPascals = loading[index].frictionLimitsPascals;
     }
-    const double restrainedEnergy = elasticEnergy(state, stiffness);
-    state.work.confinementWorkJoules += restrainedEnergy - state.work.elasticEnergyJoules;
-    const double confinementHeat = relax(state, stiffness);
-    const double restedEnergy = state.work.elasticEnergyJoules;
+    const double restrainedEnergy = elasticEnergy(state, stiffness) +
+        gravitationalEnergy(state.supportOffsetMeters, gravitationalStiffness);
+    state.work.confinementWorkJoules += restrainedEnergy - storedEnergy(state.work);
+    const double confinementHeat = relax(state, stiffness, gravitationalStiffness);
+    const double restedEnergy = storedEnergy(state.work);
     state.work.releasedMechanicalEnergyJoules += std::max(0.0, restrainedEnergy - restedEnergy - confinementHeat);
 
     // Incremental displacement work equals the change in spring energy plus slip dissipation.
     for (std::size_t index = 0; index < loading.size(); ++index) {
         state.contacts[index].loading.imposedOffsetMeters = loading[index].imposedOffsetMeters;
     }
-    const double drivingHeat = relax(state, stiffness);
-    state.work.drivingWorkJoules += state.work.elasticEnergyJoules - restedEnergy + drivingHeat;
-    if (fractureAge) fractureLoadedBands(state, stiffness, separationWork, *fractureAge, holdPrimaryContact);
+    const double drivingHeat = relax(state, stiffness, gravitationalStiffness);
+    state.work.drivingWorkJoules += storedEnergy(state.work) - restedEnergy + drivingHeat;
+    if (fractureAge) fractureLoadedBands(state, stiffness, separationWork, *fractureAge, holdPrimaryContact, gravitationalStiffness);
     return state;
 }
 
