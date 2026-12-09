@@ -10,6 +10,7 @@ namespace derivean::application::freeSurfaceLab {
 bool publishFreeSurfaceLabFrame(ui::DiagnosticHud& inspector,
     const simulation::layeredCoolingChannel::LayeredCoolingChannelState& state, FreeSurfaceLabReading reading,
     const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& thermalOnset,
+    const simulation::liveCoolingLid::LiveCoolingLidState& liveLid,
     std::vector<render::world::SurfaceVoxelFace>& faces, std::array<glm::vec3, channelCellCount>& cellEmissions) {
     using namespace simulation::conductiveLayerColumn;
     using namespace simulation::layeredCoolingChannel;
@@ -28,7 +29,7 @@ bool publishFreeSurfaceLabFrame(ui::DiagnosticHud& inspector,
     reading.centerDepthMeters = channelGeometry.referenceDepthMeters + surface.cellSurfaceOffsetsMeters[centerCell];
     reading.peakFlowMetersPerSecond = measurePeakMobileSpeedMetersPerSecond(state);
     inspector.publishFreeSurfaceLab(reading);
-    inspector.publishFreeSurfaceThermalOnset(thermalOnset, reading.elapsedSeconds);
+    inspector.publishFreeSurfaceThermalOnset(thermalOnset, liveLid, reading.elapsedSeconds);
     return true;
 }
 

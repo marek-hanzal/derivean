@@ -1,4 +1,5 @@
 #include "ui/service/DiagnosticHud.hpp"
+#include "live-cooling-lid-inspector/fn/PublishLiveCoolingLid.hpp"
 
 #include "free-surface-crack-bridge-inspector/fn/PublishFreeSurfaceCrackBridge.hpp"
 #include "free-surface-crack-feed-inspector/fn/PublishFreeSurfaceCrackFeed.hpp"
@@ -78,9 +79,10 @@ void publishFailureRow(Rml::ElementDocument& document, const char* eventIdentifi
 } // namespace
 
 void DiagnosticHud::publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& history,
-    double elapsedSeconds) {
+    const simulation::liveCoolingLid::LiveCoolingLidState& liveLid, double elapsedSeconds) {
     if (!document_) return;
     auto& document = *document_;
+    publishLiveCoolingLid(document, liveLid);
     const auto& lower = history.lowerStrengthFailure;
     const auto& upper = history.upperStrengthFailure;
     const char* status = history.hasConnectedSkin ? "Connected skin · cooling" : "Waiting for a connected solid skin";

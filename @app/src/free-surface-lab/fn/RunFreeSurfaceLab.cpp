@@ -1,4 +1,4 @@
-// 297 lines. The scene loop runs one channel and publishes its accepted state to all clients.
+// 295 lines. The scene loop runs one channel and publishes its accepted state to all clients.
 #include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
 
 #include "free-surface-lab-mcp/fn/ReadFreeSurfaceLabMcp.hpp"
@@ -10,12 +10,11 @@
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-lab/fn/MakeFreeSurfaceLabState.hpp"
 #include "free-surface-lab/fn/MeasureFreeSurfaceLabEnergy.hpp"
+#include "free-surface-lab-step/fn/AdvanceFreeSurfaceLabStep.hpp"
 #include "free-surface-lab-view/fn/MakeFreeSurfaceLabCamera.hpp"
 #include "free-surface-lab-view/fn/PublishFreeSurfaceLabFrame.hpp"
-#include "free-surface-thermal-onset/fn/ObserveFreeSurfaceThermalOnset.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
-#include "layered-cooling-channel/fn/AdvanceLayeredChannel.hpp"
 #include "layered-cooling-channel/fn/InitializeLayeredChannel.hpp"
 #include "layered-cooling-channel/fn/ReadLayeredChannel.hpp"
 #include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
@@ -94,7 +93,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
     bool solid = false;
     FreeSurfaceBendingTrial bending;
     FreeSurfaceThermalOnsetHistory thermalOnset;
-    observeFreeSurfaceThermalOnset(thermalOnset, state, 0.0);
+    simulation::liveCoolingLid::LiveCoolingLidState liveLid;
     auto lastTick = SDL_GetTicksNS();
     const auto reset = [&] {
         state = initializeLayeredChannel(makeFreeSurfaceLabState(flatStart), channelGeometry.referenceDepthMeters, columnProperties);
@@ -107,7 +106,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
         solid = false;
         bending = {};
         thermalOnset = {};
-        observeFreeSurfaceThermalOnset(thermalOnset, state, 0.0);
+        liveLid = {};
         updated = true;
     };
 
@@ -143,7 +142,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
             "The lab stops at status solid. Surface offsets are cell heights relative to referenceDepthMeters, in west-to-east order. "
             "Each cell spans cellLengthMeters. Peak mobile speed is the instantaneous maximum on interior faces. "
             "Relative energy drift divides the change in stored plus emitted energy by initial energy. "
-            "Stored energy includes enthalpy, kinetic, and potential energy. Crack bridge readings describe diagnostic trials.",
+            "The liveLid bonds and mechanical ledger advance each tick. Crack bridge readings describe frozen-snapshot trials.",
         .readState = [&] {
             const double elapsedSeconds = static_cast<double>(steps) * simulationStepSeconds;
             return nlohmann::json{
@@ -154,7 +153,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
                 {"elapsedSeconds", elapsedSeconds},
                 {"targetSeconds", static_cast<double>(steps + pendingJumpSteps) * simulationStepSeconds},
                 {"fixedStepSeconds", simulationStepSeconds},
-                {"physics", readFreeSurfaceLabMcp(state, thermalOnset, elapsedSeconds, initialRelief, initialEnergy)},
+                {"physics", readFreeSurfaceLabMcp(state, thermalOnset, liveLid, elapsedSeconds, initialRelief, initialEnergy)},
             };
         },
         .step = [&](double seconds) -> const char* {
@@ -237,18 +236,17 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
         const auto simulationStart = SDL_GetTicksNS();
         while ((pendingJumpSteps > 0 || pendingLiveSeconds >= simulationStepSeconds) &&
             SDL_GetTicksNS() - simulationStart < jumpBudgetNanoseconds) {
-            if (!advanceLayeredChannel(channelGeometry, columnProperties, state, simulationStepSeconds, trial, workspace)) {
+            const double nextTime = static_cast<double>(steps + 1U) * simulationStepSeconds;
+            if (!advanceFreeSurfaceLabStep(state, trial, workspace, thermalOnset, liveLid, nextTime)) {
                 std::fprintf(stderr, "[free surface] The cooling step could not be completed.\n");
                 return 1;
             }
-            std::swap(state, trial);
             if (pendingJumpSteps > 0) {
                 --pendingJumpSteps;
             } else {
                 pendingLiveSeconds -= simulationStepSeconds;
             }
             ++steps;
-            observeFreeSurfaceThermalOnset(thermalOnset, state, static_cast<double>(steps) * simulationStepSeconds);
             updated = true;
             solid = std::ranges::all_of(state.columns, [](const auto& column) {
                 return std::ranges::all_of(column, [](const auto& layer) { return layer.enthalpyJoules <= 0.0; });
@@ -269,7 +267,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
                 .initialReliefMeters = initialRelief,
                 .radiatedJoules = state.radiatedJoules,
                 .relativeEnergyDrift = (measureFreeSurfaceLabEnergyJoules(state) - initialEnergy) / initialEnergy,
-            }, thermalOnset, faces, cellEmissions)) {
+            }, thermalOnset, liveLid, faces, cellEmissions)) {
                 std::fprintf(stderr, "[free surface] Could not publish the thermal view.\n");
                 return 1;
             }

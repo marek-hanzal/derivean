@@ -69,6 +69,7 @@ int runPlaneCouetteFlowTests();
 int runPlanePoiseuilleFlowTests();
 int runViscousMomentumExchangeTests();
 int runParallelBondLoadingTests();
+int runLiveCoolingLidTests();
 int runConnectedLiquidColumnTests();
 int runFreeSurfaceChannelTests();
 int runCoolingChannelTests();
@@ -827,6 +828,7 @@ int main() {
     failureCount += derivean::simulation::test::runPlanePoiseuilleFlowTests();
     failureCount += derivean::simulation::test::runViscousMomentumExchangeTests();
     failureCount += derivean::simulation::test::runParallelBondLoadingTests();
+    failureCount += derivean::simulation::test::runLiveCoolingLidTests();
     failureCount += derivean::simulation::test::runConnectedLiquidColumnTests();
     failureCount += derivean::simulation::test::runFreeSurfaceChannelTests();
     failureCount += derivean::simulation::test::runCoolingChannelTests();

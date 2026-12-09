@@ -47,6 +47,7 @@ namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceS
 namespace derivean::application::freeSurfaceThermalOnset { struct FreeSurfaceThermalOnsetHistory; }
 namespace derivean::engine::surfaceExplorer { struct SurfaceRelief; }
 namespace derivean::render::world { struct PlanetSurfaceMap; }
+namespace derivean::simulation::liveCoolingLid { struct LiveCoolingLidState; }
 namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; struct PostImpactPlanetOrigin; }
 
 namespace derivean::application::ui {
@@ -113,7 +114,8 @@ public:
     bool handleFreeSurfaceCrackContactKey(SDL_Keycode key);
     std::optional<FreeSurfaceBendingAction> takeFreeSurfaceBendingAction() noexcept;
     void publishFreeSurfaceBending(const FreeSurfaceBendingTrial& trial);
-    void publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& history, double elapsedSeconds);
+    void publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& history,
+        const simulation::liveCoolingLid::LiveCoolingLidState& liveLid, double elapsedSeconds);
     bool initializePlasticShearPreview();
     bool initializeInclinedShearPreview();
     bool initializeGranularSlopePreview();

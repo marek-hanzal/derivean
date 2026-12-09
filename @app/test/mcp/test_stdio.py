@@ -125,6 +125,41 @@ def verify_lab(binary):
         print("Free-surface lab MCP passed")
 
 
+def verify_live_lid(binary):
+    with open_game(binary, "--free-surface-lab") as client:
+        discover(client)
+
+        def advance(seconds):
+            client.call("game_step", {"seconds": seconds})
+            readings = client.await_step()
+            assert readings["status"] == "ready", readings
+            assert abs(readings["physics"]["relativeEnergyDrift"]) < 1e-10, readings
+            lid = readings["physics"]["liveLid"]
+            scale = max(1.0, abs(lid["thermalDriveWorkJoules"]))
+            assert abs(lid["mechanicalEnergyResidualJoules"]) < 1e-12 * scale, lid
+            return lid
+
+        before = advance(150)
+        assert before["connected"] and before["flawedBondFailedAtSeconds"] is None, before
+        assert before["neighborBondForceNewtons"] == before["heldControlNeighborForceNewtons"], before
+
+        after = advance(10)
+        assert 150 < after["flawedBondFailedAtSeconds"] <= 160, after
+        assert after["flawedBondForceNewtons"] == 0 and after["neighborBondFailedAtSeconds"] is None, after
+        assert after["neighborBondForceNewtons"] > after["heldControlNeighborForceNewtons"] > 0, after
+
+        both_broken = advance(10)
+        assert both_broken["flawedBondFailedAtSeconds"] == after["flawedBondFailedAtSeconds"], both_broken
+        assert 160 < both_broken["neighborBondFailedAtSeconds"] <= 170, both_broken
+        assert both_broken["neighborBondForceNewtons"] == 0, both_broken
+        assert both_broken["fractureWorkJoules"] > after["fractureWorkJoules"] > 0, both_broken
+
+        reset = client.call("game_reset")["physics"]["liveLid"]
+        assert reset["cutSectionIndex"] is None and reset["flawedBondFailedAtSeconds"] is None, reset
+        assert advance(160) == after
+        print("Free-surface live lid redistribution and replay passed")
+
+
 def verify_planet(binary):
     with open_game(binary) as client:
         assert "game_set_lab_profile" not in discover(client)
@@ -174,6 +209,7 @@ def verify_backpressure_shutdown(binary, *, close_input):
 if __name__ == "__main__":
     executable = Path(sys.argv[1] if len(sys.argv) > 1 else ".out/app/derivean").resolve()
     verify_lab(executable)
+    verify_live_lid(executable)
     verify_planet(executable)
     verify_backpressure_shutdown(executable, close_input=True)
     verify_backpressure_shutdown(executable, close_input=False)

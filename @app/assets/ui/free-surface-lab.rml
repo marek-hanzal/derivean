@@ -24,6 +24,15 @@
             <span id="free-surface-status" class="metric-label"></span>
         </div>
     </div>
+    <div class="diagnostic-card live-cooling-lid">
+        <div class="panel-heading simulation-time-heading">
+            <span>Live cooling lid</span><span id="live-lid-status" class="metric-label"></span>
+        </div>
+        <div class="metric-row"><span class="metric-label">Flawed bond</span><span id="live-lid-flawed-bond" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Neighbor bond</span><span id="live-lid-neighbor-bond" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Neighbor with both held</span><span id="live-lid-held-neighbor" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">New faces / release</span><span id="live-lid-energy" class="metric-value"></span></div>
+    </div>
     <div class="diagnostic-card free-surface-thermal-onset">
         <div class="panel-heading simulation-time-heading">
             <span>Thermal crack release</span><span class="metric-label">Basalt strength proxy</span>

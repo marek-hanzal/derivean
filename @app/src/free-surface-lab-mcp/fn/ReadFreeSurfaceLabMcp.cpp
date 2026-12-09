@@ -6,6 +6,7 @@
 #include "free-surface-neighbor-edge-crack/fn/EvaluateFreeSurfaceNeighborEdgeCracks.hpp"
 #include "free-surface-thermal-onset/schema/FreeSurfaceThermalOnsetHistory.hpp"
 #include "layered-cooling-channel/fn/ReadLayeredChannel.hpp"
+#include "live-cooling-lid/fn/AdvanceLiveCoolingLid.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -13,6 +14,29 @@ namespace derivean::application {
 namespace {
 
 using nlohmann::json;
+
+json readLiveLid(const simulation::liveCoolingLid::LiveCoolingLidState& state) {
+    const auto& bonds = state.bonds;
+    const auto failureTime = [&](std::size_t contact) -> json {
+        const auto age = bonds.failureAgeSeconds[contact];
+        return age ? json(*age) : json(nullptr);
+    };
+    return {
+        {"connected", state.connected},
+        {"cutSectionIndex", state.cutSection ? json(*state.cutSection) : json(nullptr)},
+        {"initialFlawDepthMeters", state.initialFlawDepthMeters},
+        {"flawedBondForceNewtons", bonds.supportForceNewtons[0]},
+        {"flawedBondFailedAtSeconds", failureTime(0)},
+        {"neighborBondForceNewtons", bonds.supportForceNewtons[1]},
+        {"neighborBondFailedAtSeconds", failureTime(1)},
+        {"heldControlNeighborForceNewtons", state.intactNeighborForceNewtons},
+        {"thermalDriveWorkJoules", state.thermalDriveWorkJoules},
+        {"elasticEnergyJoules", bonds.elasticEnergyJoules},
+        {"fractureWorkJoules", bonds.fractureWorkJoules},
+        {"releasedMechanicalEnergyJoules", bonds.releasedMechanicalEnergyJoules},
+        {"mechanicalEnergyResidualJoules", simulation::liveCoolingLid::measureLiveCoolingLidEnergyResidualJoules(state)},
+    };
+}
 
 json readCrackTransfer(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& thermalOnset, double elapsedSeconds) {
     const auto& captured = thermalOnset.connectedStripTransfer;
@@ -67,6 +91,7 @@ json readCrackTransfer(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHis
 
 nlohmann::json readFreeSurfaceLabMcp(const simulation::layeredCoolingChannel::LayeredCoolingChannelState& state,
     const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& thermalOnset,
+    const simulation::liveCoolingLid::LiveCoolingLidState& liveLid,
     double elapsedSeconds, double initialReliefMeters, double initialEnergyJoules) {
     using namespace freeSurfaceLab;
     using namespace simulation::conductiveLayerColumn;
@@ -87,6 +112,7 @@ nlohmann::json readFreeSurfaceLabMcp(const simulation::layeredCoolingChannel::La
         {"radiatedJoules", state.radiatedJoules},
         {"relativeEnergyDrift", (measureFreeSurfaceLabEnergyJoules(state) - initialEnergyJoules) / initialEnergyJoules},
         {"connectedSkin", thermalOnset.hasConnectedSkin},
+        {"liveLid", readLiveLid(liveLid)},
         {"crackBridge", readCrackTransfer(thermalOnset, elapsedSeconds)},
     };
 }

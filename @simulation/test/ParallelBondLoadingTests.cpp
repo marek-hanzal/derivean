@@ -39,8 +39,17 @@ int runParallelBondLoadingTests() {
     const bool samplesWithoutFailure = !sampled.failureAgeSeconds[0] && !sampled.failureAgeSeconds[1] &&
         near(sampled.supportForceNewtons[0], 2.0) && near(sampled.supportForceNewtons[1], 1.0) &&
         sampled.fractureWorkJoules == 0.0 && near(sampled.elasticEnergyJoules, 4.5);
-    std::printf("[parallel-bonds] redistribution=%d replay=%d cascade=%d\n", transfersLoad, replayMatches, immediateCascade);
-    return transfersLoad && replayMatches && immediateCascade && samplesWithoutFailure ? 0 : 1;
+    // 2 N in the first intact support requires 3 m of total displacement.
+    // Energy alone would open it sooner, so the extra released work is 9 / 3.5 - 1 J.
+    constexpr ParallelBondLoading strengthGatedDriver{3.0, {1.0, 0.5}, {1.0, 1.0}, {2.0, 2.0}};
+    const auto belowStrength = evaluateParallelBondLoading(initial, strengthGatedDriver, 2.9, 2.9);
+    const auto atStrength = evaluateParallelBondLoading(belowStrength, strengthGatedDriver, 3.0, 3.0);
+    const bool requiresEnergyAndStrength = !belowStrength.failureAgeSeconds[0] &&
+        atStrength.failureAgeSeconds[0] == 3.0 && !atStrength.failureAgeSeconds[1] &&
+        atStrength.fractureWorkJoules == 1.0 && near(atStrength.releasedMechanicalEnergyJoules, 9.0 / 3.5 - 1.0);
+    std::printf("[parallel-bonds] redistribution=%d replay=%d cascade=%d strength=%d\n",
+        transfersLoad, replayMatches, immediateCascade, requiresEnergyAndStrength);
+    return transfersLoad && replayMatches && immediateCascade && samplesWithoutFailure && requiresEnergyAndStrength ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test
