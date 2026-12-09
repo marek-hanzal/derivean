@@ -57,10 +57,8 @@
 }
 
 .surface-clock-anchor {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
+    position: relative;
+    margin-top: 5dp;
     display: flex;
     justify-content: center;
     pointer-events: none;
@@ -89,11 +87,6 @@
 
 #surface-clock-state.is-warning {
     color: #ffba80;
-}
-
-.surface-hud.is-compact .surface-clock-anchor {
-    position: relative;
-    margin-top: 5dp;
 }
 
 .surface-hud-panels {
