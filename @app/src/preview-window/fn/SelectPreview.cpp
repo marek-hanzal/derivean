@@ -26,6 +26,7 @@ constexpr PreviewWindow previewWindows[] = {
     {Preview::GranularSurface, "--granular-surface-lab", "DeRivean · Dry granular surface", "ui/granular-surface-lab.rml", false},
     {Preview::ThermalColumnPair, "--thermal-column-pair", "DeRivean · Heat across mantle columns", "ui/thermal-column-pair.rml", false},
     {Preview::ThermalBuoyancy, "--thermal-buoyancy", "DeRivean · Thermal buoyancy", "ui/thermal-buoyancy.rml", false},
+    {Preview::ThermalCirculation, "--thermal-circulation", "DeRivean · Thermal circulation", "ui/thermal-circulation.rml", false},
 };
 
 } // namespace

@@ -38,6 +38,11 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Monteux, J., Qaddah, B., & Andrault, D. (2023).** [Reference melt properties](#magma-ocean-physics--material-properties).
   - **Informs:** The fixed-pressure, first-order thermal density change in `@simulation/src/thermal-expansion/fn/ComputeThermalDensityChange.hpp` uses their reference melt density and volumetric thermal expansion.
 
+## Thermal circulation
+
+- **Abdellatif, H. H., Young, J., Arcilesi, D., & Christensen, R. (2025).** *Preliminary Experimental Validation of Single-Phase Natural Circulation Loop Based on RELAP5-3D Code: Part I.* Journal of Nuclear Engineering, 6(3), 38. [DOI](https://doi.org/10.3390/jne6030038).
+  - **Informs:** The closed-loop hydrostatic driving head (§3, Eq. 5) and balance with hydraulic resistance in `@simulation/src/thermal-circulation/fn/EvaluateThermalCirculation.cpp`. The DeRivean loop reuses its [plane Poiseuille law](#viscous-loading) for laminar slit resistance and the [thermal buoyancy](#thermal-buoyancy) material reference.
+
 ## Viscous loading
 
 - **MIT OpenCourseWare (2013).** *Couette & Poiseuille Flows.* MIT 2.25 Advanced Fluid Mechanics, handout dated 2008. [Course notes](https://ocw.mit.edu/courses/2-25-advanced-fluid-mechanics-fall-2013/1a114d602956fa0dd328155f9b45f93d_MIT2_25F13_Couet_and_Pois.pdf#page=1).

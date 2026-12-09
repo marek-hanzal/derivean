@@ -63,6 +63,16 @@ At fixed pressure and composition, the first-order density difference is `−ref
 
 Each selection is an independent static initial state with the same volume and a mass determined by its density. The comparison evaluates the force at release. Displacement and transport begin with a separate momentum step.
 
+### Thermal circulation startup
+
+Launch `derivean --thermal-circulation` to release two equal-volume plugs of liquid silicate in a closed rectangular loop. The vertical legs and horizontal returns each span the thermal-buoyancy cell side (about 7.25 m). The channel uses the connected-column passage's 10 mm width and 1 mm gap. This keeps the test in the viscous regime. Use the same three temperatures and gravity as the buoyancy test, with the two different temperatures paired in either order. The shared material has a constant reference viscosity of 1 Pa·s. Both density interfaces start in the middle of the horizontal returns. Each plug keeps its volume, density and mass throughout the comparison.
+
+The hydrostatic driving pressure is $(\rho_R-\rho_L)gH$. One signed volume flow $Q$ passes through the entire channel of area $A$. The lumped momentum balance is $I\,\mathrm{d}Q/\mathrm{d}t=\Delta p-RQ$, with inertance $I=m_{\mathrm{total}}/A^2$ and resistance $R$ from the existing plane Poiseuille conductance over the loop length. Solve from rest, with time constant $I/R$ (0.25 ms for this geometry) and steady flow $\Delta p/R$. The viscous law approximates wall traction with its steady laminar value during the transient and uses mean flow momentum. It approximates the slit as parallel plates and leaves the flow around the corners unresolved. The reference Reynolds number based on the gap is about $10^{-5}$.
+
+Kinetic energy is $IQ^2/2$. Integrate $RQ^2$ independently as viscous heat. The gravitational loss follows from the equal and opposite motion of the two plug centers of mass. Interface travel $s$ raises the left plug's center of mass by $sH/(H+L)$ and lowers the other's, where $L$ is the length of one horizontal return. The difference between lost potential energy and the sum of kinetic energy and generated heat measures balance error. The heat ledger retains dissipated energy during this fixed-property comparison.
+
+The solution is valid while both interfaces remain in the horizontal returns. The checkpoint at ten days is within that limit (3.07 m of travel in returns with 3.63 m from midpoint to corner). The prescribed initial temperatures set the driving head for startup. Redistribution of enthalpy through the vertical legs and its feedback on the flow require an evolving thermal state. [Circulation references](credits.md#thermal-circulation)
+
 ### Radial convection
 
 The model adds a local outward convective heat flux for a temperature increase with depth. At a shell interface, the parcel mixing length is its distance to the closer of the upper mobile boundary and the center. The upper mobile boundary is the interpolated crossing of the reference crystal packing fraction. Thermal buoyancy uses the Boussinesq approximation with fixed reference density and $g(r)=4\pi G\rho r/3$, the gravity of the mass inside radius $r$. The incompressible experiment uses the temperature gradient as the buoyancy gradient.

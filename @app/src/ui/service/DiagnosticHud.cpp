@@ -98,6 +98,7 @@ bool DiagnosticHud::initialize(
 }
 
 void DiagnosticHud::shutdown() noexcept {
+    thermalCirculationControls_.reset();
     thermalBuoyancyControls_.reset();
     thermalColumnPairControls_.reset();
     granularSurfaceControls_.reset();
