@@ -7,6 +7,8 @@ namespace derivean::simulation::crackNeighborOpening {
 struct PrestressedCrackNeighborOpening {
     CrackNeighborOpening opening;
     double placementForceNewtons;
+    double axialForceBeforeNewtons;
+    double axialForceAfterNewtons;
     double peakTensionBeforePascals;
     double peakTensionIncreasePascals;
     double tensileLimitPascals;

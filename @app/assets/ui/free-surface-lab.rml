@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Crack under cooling load</title>
+    <title>DeRivean · Neighbor edge flaw</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -76,6 +76,14 @@
         <div class="metric-row"><span class="metric-label">Peak tension / jump</span><span id="crack-neighbor-prestress-tension" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Initiation limit · basalt proxy</span><span id="crack-neighbor-prestress-limit" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Available before / after</span><span id="crack-neighbor-prestress-energy" class="metric-value"></span></div>
+        <div class="panel-heading simulation-time-heading thermal-transfer-heading">
+            <span>Neighbor edge flaw</span><span id="neighbor-edge-crack-status" class="metric-value"></span>
+        </div>
+        <div class="metric-row"><span class="metric-label">30% initial depth</span><span id="neighbor-edge-crack-shallow" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">50% initial depth</span><span id="neighbor-edge-crack-deep" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">30% tip before / after</span><span id="neighbor-edge-crack-intensity" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Critical depth after</span><span id="neighbor-edge-crack-critical" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Toughness · olivine</span><span id="neighbor-edge-crack-toughness" class="metric-value"></span></div>
     </div>
     <div class="diagnostic-card free-surface-bending">
         <div class="panel-heading simulation-time-heading">

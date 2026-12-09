@@ -5,6 +5,7 @@
 #include "free-surface-crack-neighbor/fn/EvaluateFreeSurfaceCrackNeighbor.hpp"
 #include "free-surface-crack-neighbor-inspector/fn/PublishFreeSurfaceCrackNeighbor.hpp"
 #include "free-surface-crack-rupture-inspector/fn/PublishFreeSurfaceCrackRupture.hpp"
+#include "free-surface-neighbor-edge-crack-inspector/fn/PublishFreeSurfaceNeighborEdgeCracks.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
 #include <algorithm>
@@ -89,7 +90,9 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
     setDocumentElementText(document, "crack-feed-bonded-area", area);
     setDocumentElementText(document, "crack-feed-local-pull", pull);
     publishFreeSurfaceCrackRupture(document, rupture, hasSolidBridge);
-    publishFreeSurfaceCrackNeighbor(document, neighbor, rupture && rupture->event.has_value());
+    const bool bridgeRuptured = rupture && rupture->event.has_value();
+    publishFreeSurfaceCrackNeighbor(document, neighbor, bridgeRuptured);
+    publishFreeSurfaceNeighborEdgeCracks(document, neighbor.edgeCracks, bridgeRuptured);
 }
 
 } // namespace derivean::application::ui

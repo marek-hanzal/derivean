@@ -4,6 +4,7 @@
 #include "crack-bridge-tension/fn/EvaluateLocalCrackBridgeSection.hpp"
 #include "crack-neighbor-opening/fn/EvaluateCrackNeighborOpening.hpp"
 #include "crack-neighbor-opening/fn/EvaluatePrestressedCrackNeighborOpening.hpp"
+#include "free-surface-neighbor-edge-crack/fn/EvaluateFreeSurfaceNeighborEdgeCracks.hpp"
 #include "free-surface-thermal-onset/constant/FreeSurfaceThermalStrength.hpp"
 #include "post-impact-lid-bond/constant/OlivineCleavage.hpp"
 
@@ -30,12 +31,16 @@ FreeSurfaceCrackNeighbor evaluateFreeSurfaceCrackNeighbor(
         .cutAreaSquareMeters = area,
         .singleFaceEnergyJoulesPerSquareMeter = singleFaceEnergy,
     };
-    return {
+    FreeSurfaceCrackNeighbor result{
         .control = evaluateCrackNeighborOpening(rupture, restraint.connectorStiffnessNewtonsPerMeter,
             bridge->stiffnessNewtonsPerMeter, area, singleFaceEnergy),
         .prestressed = evaluatePrestressedCrackNeighborOpening(rupture, restraint.connectorStiffnessNewtonsPerMeter,
             bridge->stiffnessNewtonsPerMeter, preload),
+        .edgeCracks = {},
     };
+    if (result.prestressed)
+        result.edgeCracks = freeSurfaceNeighborEdgeCrack::evaluateFreeSurfaceNeighborEdgeCracks(area, *result.prestressed);
+    return result;
 }
 
 } // namespace derivean::application::freeSurfaceCrackNeighbor

@@ -44,7 +44,8 @@ using crackNeighborOpening::evaluateCrackNeighborOpening;
     constexpr double neighborRemoved = 2.0 * 12.25 / 200.0;
     constexpr double bridgeRemoved = (121.0 / 9.0) * (1.0 / 200.0 + 1.0 / 100.0);
     const auto& opening = triggered->opening;
-    return near(triggered->placementForceNewtons, 2.0) && near(triggered->peakTensionBeforePascals, 7.0) &&
+    return near(triggered->placementForceNewtons, 2.0) && near(triggered->axialForceBeforeNewtons, 3.0) &&
+        near(triggered->axialForceAfterNewtons, 11.0 / 3.0) && near(triggered->peakTensionBeforePascals, 7.0) &&
         near(triggered->peakTensionIncreasePascals, 4.0 / 3.0) &&
         near(opening.availableBeforeJoules, energyBefore - neighborRemoved) &&
         near(opening.availableAfterJoules, bridgeRemoved) && near(opening.separationWorkJoules, 0.05) &&

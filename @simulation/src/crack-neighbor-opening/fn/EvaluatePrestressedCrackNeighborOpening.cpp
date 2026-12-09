@@ -36,7 +36,7 @@ std::optional<PrestressedCrackNeighborOpening> evaluatePrestressedCrackNeighborO
         preload.singleFaceEnergyJoulesPerSquareMeter, tensionBefore >= preload.tensileLimitPascals,
         tensionAfter >= preload.tensileLimitPascals);
     if (!opening) return std::nullopt;
-    return PrestressedCrackNeighborOpening{*opening, preload.placementForceNewtons,
+    return PrestressedCrackNeighborOpening{*opening, preload.placementForceNewtons, forceBefore, forceAfter,
         tensionBefore, tensionIncrease, preload.tensileLimitPascals};
 }
 

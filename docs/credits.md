@@ -165,6 +165,11 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Rezaee, M., & Hassannejad, R. (2010).** *Free vibration analysis of simply supported beam with breathing crack using perturbation method.* Acta Mechanica Solida Sinica, 23(5), 459–470. [Article](https://doi.org/10.1016/S0894-9166(10)60048-1) · [Full text, §2.1](https://pubs-en.cstam.org.cn/data/article/amss/preview/pdf/gtlxxb-e201005010.pdf#page=3).
   - **Informs:** The rotational compliance of an open edge crack from the bending stress intensity and strain-energy release rate. The [floating strip](architecture.md#single-edge-crack-growth-on-the-floating-strip) integrates this relation with its existing finite-strip geometry factor and resolves quasistatic load redistribution.
 
+### Edge crack opening in tension
+
+- **Brown, W. F., Jr., & Srawley, J. E. (1966).** *Plane Strain Crack Toughness Testing of High Strength Metallic Materials.* ASTM STP 410. [ASTM](https://store.astm.org/stp410-eb.html). **Shi, L. (2023).** *Computations and Measurements of the Stress Intensity Factors of Cracked/Notched Plates by the Finite Element and Digital Image Correlation Methods.* PhD thesis, University of Manchester, Table 3.2. [University of Manchester](https://research.manchester.ac.uk/en/studentTheses/computations-and-measurements-of-the-stress-intensity-factors-of-/).
+  - **Informs:** The polynomial and calibrated depth interval for a finite strip with a single sharp edge under uniform tension in `@simulation/src/edge-crack-tension`. The held-force [neighbor flaw trial](architecture.md#existing-edge-flaw-under-the-captured-axial-load) uses the existing lower [olivine toughness](#edge-crack-opening-in-bending) and the existing [forsterite moduli](#solid-elasticity).
+
 ## Planetary Geometry & Numerical Methods
 
 - **DeRivean, original implementation.** [Engine Origin, revision 8dcee47f](https://github.com/marek-hanzal/derivean/tree/8dcee47f).
