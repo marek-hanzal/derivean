@@ -5,6 +5,7 @@
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
+#include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <glm/geometric.hpp>
+#include <vector>
 
 namespace derivean::application::test {
 
@@ -135,10 +137,27 @@ using namespace render::world;
         const auto lowerStart = glm::dvec3{geometry.drawWords[index]};
         const auto lowerEnd = glm::dvec3{geometry.drawWords[index + 1U]};
         const auto upperStart = glm::dvec3{geometry.drawWords[index + 2U]};
+        if (geometry.drawWords[index].w != lowerGround || geometry.drawWords[index + 1U].w != lowerGround ||
+            geometry.drawWords[index + 2U].w != upperGround || geometry.drawWords[index + 3U].w != upperGround) return false;
         wallLength += glm::length(lowerEnd - lowerStart);
         if (std::abs(glm::length(upperStart - lowerStart) - (upperGround - lowerGround)) > 1e-4) return false;
     }
     return wallLength >= 15.9;
+}
+
+[[nodiscard]] bool verifiesNearTileEdgeWall() {
+    // A nearly coincident bisector belongs to the tile containing its positive offset.
+    constexpr double offsetMeters = 1e-9;
+    constexpr double tileEdgeMeters = 16.0;
+    std::vector<glm::vec4> wall;
+    appendRegionalSurfaceWall(wall, {0.0f, 0.0f, tileEdgeMeters, 0.0f},
+        {offsetMeters, 0.0}, {offsetMeters, tileEdgeMeters}, {1.0, 0.0, -offsetMeters},
+        -32.0, 0.0, surfaceRadiusMeters);
+    double length = 0.0;
+    for (std::size_t index = 0; index < wall.size(); index += surfaceWallDrawWords) {
+        length += glm::distance(glm::dvec3{wall[index]}, glm::dvec3{wall[index + 1U]});
+    }
+    return std::abs(length - tileEdgeMeters) < 1e-4;
 }
 
 } // namespace
@@ -146,8 +165,10 @@ using namespace render::world;
 bool verifyRegionalSurfaceRelief() {
     const bool landing = verifiesRegionalLanding();
     const bool boundary = verifiesRegionalBoundary();
-    std::printf("[regional-relief] landing, reset and roof sampling=%d boundary and risers=%d\n", landing, boundary);
-    return landing && boundary;
+    const bool nearTileEdge = verifiesNearTileEdgeWall();
+    std::printf("[regional-relief] landing, reset and roof sampling=%d boundary and risers=%d near tile edge=%d\n",
+        landing, boundary, nearTileEdge);
+    return landing && boundary && nearTileEdge;
 }
 
 } // namespace derivean::application::test

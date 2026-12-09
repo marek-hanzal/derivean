@@ -48,26 +48,23 @@ PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint i
     return output;
 }
 
-PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceIdentifier, float radius) {
+PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceIdentifier) {
     const uint record = uniforms.regionalGeometry.x + 4u * instanceIdentifier;
+    const uint corner[6] = {0u, 1u, 2u, 2u, 1u, 3u};
+    const float4 vertex = surfaceGeometry[record + corner[vertexIdentifier]];
     const float3 lowerStart = surfaceGeometry[record].xyz;
-    const float3 lowerEnd = surfaceGeometry[record + 1u].xyz;
     const float3 upperStart = surfaceGeometry[record + 2u].xyz;
     const float3 upperEnd = surfaceGeometry[record + 3u].xyz;
-    const float3 points[4] = {lowerStart, lowerEnd, upperStart, upperEnd};
-    const uint corner[6] = {0u, 1u, 2u, 2u, 1u, 3u};
-    const float3 position = points[corner[vertexIdentifier]];
+    const float3 alongWall = upperEnd - upperStart;
     PlanetSurfaceVertexOutput output;
-    output.clipPosition = mul(uniforms.viewProjection, float4(position - uniforms.eyeMetersAndRadius.xyz, 1.0));
-    output.radialNormal = normalize(cross(upperEnd - upperStart, upperStart - lowerStart));
-    const float3 fromCenter = position + float3(0.0, radius, 0.0);
-    output.chartMeters = float2(dot(position, normalize(upperEnd - upperStart)),
-        2.0 * (length(fromCenter) - radius));
+    output.clipPosition = mul(uniforms.viewProjection, float4(vertex.xyz - uniforms.eyeMetersAndRadius.xyz, 1.0));
+    output.radialNormal = normalize(cross(alongWall, upperStart - lowerStart));
+    output.chartMeters = float2(dot(vertex.xyz, normalize(alongWall)), 2.0 * vertex.w);
     output.heatingCoordinates = 0.0;
     output.materialRegion = 0.0;
     output.wallGrain = 1u;
     output.terrainRegion = 0u;
-    output.terrainElevation = 0.0;
+    output.terrainElevation = vertex.w;
     return output;
 }
 
@@ -76,7 +73,7 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
     const int cellsPerChunkSide = int(uniforms.localSunAndCellsPerSide.w);
     int2 grid = int2(vertexIdentifier % (cellsPerChunkSide + 1), vertexIdentifier / (cellsPerChunkSide + 1));
     const float radius = uniforms.eyeMetersAndRadius.w;
-    if (uniforms.surfaceGrid.w == 2u) return drawRegionalWall(vertexIdentifier, instanceIdentifier, radius);
+    if (uniforms.surfaceGrid.w == 2u) return drawRegionalWall(vertexIdentifier, instanceIdentifier);
     if (uniforms.surfaceGrid.w != 0u) {
         return drawVoxelFace(grid, cellsPerChunkSide, instanceIdentifier, radius);
     }

@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <limits>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
@@ -33,10 +32,9 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 void appendWallWithinTriangle(std::vector<glm::vec4>& destination, const std::array<glm::dvec2, 3>& triangle,
     glm::dvec2 start, glm::dvec2 end, glm::dvec3 ownerPlane, double lower, double upper, double radius) {
     // Keep an edge that coincides with a tessellation edge on the owning side only.
-    // The projected bisector inherits rounding from products at planet scale.
-    const double planeRoundingMeters = 16.0 * std::numeric_limits<double>::epsilon() * radius;
+    // A bisector just inside a tile still owns a wall across the full height of its sliver.
     if (std::ranges::none_of(triangle, [&](auto point) {
-            return glm::dot(glm::dvec2{ownerPlane}, point) + ownerPlane.z < -planeRoundingMeters;
+            return glm::dot(glm::dvec2{ownerPlane}, point) + ownerPlane.z < 0.0;
         })) return;
     const auto firstEdge = triangle[1] - triangle[0];
     const auto secondEdge = triangle[2] - triangle[0];
@@ -71,7 +69,7 @@ void appendWallWithinTriangle(std::vector<glm::vec4>& destination, const std::ar
     const auto endPoint = [&](double distance, double elevation) {
         const auto weight = firstWeights + (secondWeights - firstWeights) * distance;
         return glm::vec4{glm::vec3{weight.x * (surface[0] + outward[0] * elevation) +
-            weight.y * (surface[1] + outward[1] * elevation) + weight.z * (surface[2] + outward[2] * elevation)}, 0.0f};
+            weight.y * (surface[1] + outward[1] * elevation) + weight.z * (surface[2] + outward[2] * elevation)}, static_cast<float>(elevation)};
     };
     // These are interpolated on the same triangles that draw the chunk roofs.
     // Directly projecting the clipped endpoints onto the sphere would leave gaps at coarse detail levels.
