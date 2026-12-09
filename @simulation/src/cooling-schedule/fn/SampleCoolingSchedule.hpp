@@ -11,12 +11,15 @@ namespace derivean::simulation {
 
 // Only whole scheduled steps become replay checkpoints. A query may read an
 // additional shortened step without inserting it into subsequent history.
+// A backward query requires a fresh session even if it is after the latest
+// checkpoint, because a larger earlier request may have discovered a split.
 template <typename Frame, typename EvaluateTrial, typename ReadFrame>
 [[nodiscard]] auto sampleCoolingSchedule(CoolingStepCursor& checkpoint, Frame& confirmed, Frame& trial,
     double requestedSeconds, double firstStepSeconds, double stepGrowth,
     EvaluateTrial&& evaluateTrial, ReadFrame&& readFrame, std::stop_token stop)
     -> std::optional<decltype(readFrame(confirmed, requestedSeconds))> {
-    if (stop.stop_requested() || requestedSeconds < checkpoint.ageSeconds) return std::nullopt;
+    if (stop.stop_requested() || requestedSeconds < checkpoint.latestRequestedSeconds) return std::nullopt;
+    checkpoint.latestRequestedSeconds = requestedSeconds;
     auto cursor = checkpoint;
     std::optional<Frame> partial;
     while (cursor.ageSeconds < requestedSeconds) {

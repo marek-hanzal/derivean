@@ -11,6 +11,7 @@ struct SurfaceCoolingSession {
     std::optional<simulation::postImpact::PostImpactPlanetSession> planet;
     std::optional<simulation::postImpact::PostImpactPlanetCooling> planetReadings;
     double planetReadingAgeSeconds = 0.0;
+    double latestRequestedSeconds = 0.0;
 };
 
 } // namespace derivean::application

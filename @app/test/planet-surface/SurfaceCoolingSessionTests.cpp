@@ -73,15 +73,20 @@ bool verifySurfaceCoolingSession() {
     }
     if (!session.planet || !session.planetReadings) return false;
     const auto before = session.planet->cursor.ageSeconds;
-    bool dispatched = false;
+    std::size_t dispatched = 0U;
     const simulation::ParallelExecutor trackDispatch{&dispatched, 1U,
         [](void* context, std::size_t count, simulation::ParallelExecutor::Task task, void* taskContext) {
-            *static_cast<bool*>(context) = true;
+            ++*static_cast<std::size_t*>(context);
             for (std::size_t item = 0; item < count; ++item) task(taskContext, item, 0U);
         }};
     const auto toggled = sampleSurfaceCooling(session, {24.0 * daySeconds + 0.25, MantleConvection::Enabled, true}, {}, trackDispatch);
-    const bool usesCachedPlanet = !dispatched && toggled && toggled->planet && session.planet->cursor.ageSeconds == before &&
+    const bool usesCachedPlanet = dispatched == 0U && toggled && toggled->planet && session.planet->cursor.ageSeconds == before &&
         toggled->planet->radiatedEnergyJoules == session.planetReadings->radiatedEnergyJoules;
+
+    const double seekAge = 24.0 * daySeconds + 0.125;
+    const auto sought = sampleSurfaceCooling(session, {seekAge, MantleConvection::Disabled, true}, {}, trackDispatch);
+    const auto direct = evaluateSurfaceCooling({seekAge, MantleConvection::Disabled, true});
+    const bool backwardReplay = sought && direct && dispatched > 1U && sameThermalSample(*sought, *direct);
 
     std::atomic<bool> validSlots{true};
     for (const std::uint32_t batch : {0U, 1U, 2U, 3U, 42U, 642U}) {
@@ -100,9 +105,9 @@ bool verifySurfaceCoolingSession() {
         }
     }
     const bool cancelled = verifySupersededRequest();
-    const bool passed = checkpoints && usesCachedPlanet && validSlots && cancelled;
-    std::printf("[surface-cooling-session] %s replay=%d cache=%d worker slots=%d superseded=%d\n",
-        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, validSlots.load(), cancelled);
+    const bool passed = checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled;
+    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d\n",
+        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled);
     return passed;
 }
 

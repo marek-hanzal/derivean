@@ -17,8 +17,7 @@ using namespace simulation::postImpact;
 
 [[nodiscard]] std::optional<PostImpactPatchReadings> samplePatch(std::optional<PostImpactPatchSession>& session,
     MantleConvection convection, double ageSeconds, std::stop_token stop, simulation::ParallelExecutor executor = {}) {
-    const double checkpoint = session ? (session->uniform ? session->uniform->cursor.ageSeconds : session->cursor.ageSeconds) : 0.0;
-    if (!session || ageSeconds < checkpoint) {
+    if (!session) {
         session = buildPostImpactPatchSession(convection, coolingSamplesPerDoubling, surfaceLidBondGeometry);
     }
     return session ? samplePostImpactPatch(*session, ageSeconds, stop, executor) : std::nullopt;
@@ -26,7 +25,7 @@ using namespace simulation::postImpact;
 
 [[nodiscard]] bool samplePlanet(SurfaceCoolingSession& session, double ageSeconds,
     simulation::ParallelExecutor executor, std::stop_token stop) {
-    if (!session.planet || ageSeconds < session.planet->cursor.ageSeconds) session.planet = buildPostImpactPlanetSession();
+    if (!session.planet) session.planet = buildPostImpactPlanetSession();
     if (!session.planet) return false;
     const auto readings = samplePostImpactPlanetCooling(*session.planet, ageSeconds, executor, stop);
     if (!readings) return false;
@@ -61,6 +60,8 @@ std::optional<SurfaceCoolingReadings> sampleSurfaceCooling(SurfaceCoolingSession
     SurfaceCoolingRequest request, std::stop_token stop, simulation::ParallelExecutor executor,
     engine::threading::NativeThreadPool* independentWorkers) {
     if (!std::isfinite(request.seconds) || request.seconds < 0.0 || stop.stop_requested()) return std::nullopt;
+    if (request.seconds < session.latestRequestedSeconds) session = {};
+    session.latestRequestedSeconds = request.seconds;
     const bool needsPlanet = request.includePlanetCooling &&
         (!session.planetReadings || session.planetReadingAgeSeconds != request.seconds);
     const bool conduction = request.centerConvection == MantleConvection::Disabled;
