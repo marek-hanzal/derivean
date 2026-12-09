@@ -78,7 +78,8 @@ void appendWallWithinTriangle(std::vector<glm::vec4>& destination, const std::ar
     const auto upperStart = endPoint(begin, upper);
     const auto upperEnd = endPoint(finish, upper);
     // Discard segments that collapse at GPU precision.
-    if (upperStart == upperEnd || upperStart == lowerStart) return;
+    const auto upperStartPosition = glm::vec3{upperStart};
+    if (upperStartPosition == glm::vec3{upperEnd} || upperStartPosition == glm::vec3{lowerStart}) return;
     destination.insert(destination.end(), {lowerStart, lowerEnd, upperStart, upperEnd});
 }
 
