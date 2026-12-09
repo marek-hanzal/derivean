@@ -41,7 +41,7 @@ bool verifySurfaceCollisionStreaming() {
     moveEast(0.1);
     const bool stoppedBeforeWall = eastAtWorldOrigin() < -reanchorDistanceMeters &&
         eastAtWorldOrigin() > -reanchorDistanceMeters - 1.0 && explorer.altitudeMeters == 0.0;
-    const bool reanchored = explorer.surfaceGridOriginCells != glm::uvec2{} && glm::length(explorer.chartMeters) < 1.0;
+    const bool reanchored = explorer.surfaceGridOriginCells != glm::uvec2{};
     moveEast(0.1);
     const bool rebuiltAfterReanchor = eastAtWorldOrigin() < -reanchorDistanceMeters &&
         eastAtWorldOrigin() > -reanchorDistanceMeters - 1.0 && explorer.altitudeMeters == 0.0;
@@ -65,10 +65,28 @@ bool verifySurfaceCollisionStreaming() {
         duration = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
     std::ranges::sort(durationsMilliseconds);
+    // At full speed the first wall redirects the player along its face. The second wall is
+    // outside the straight path of the original input and still must stop the redirected sweep.
+    relief.regions.reset();
+    relief.columnWidthCells = snapSurfaceFootprintWidthCells(40.0);
+    relief.columns[2] = cliff;
+    relief.columns[4] = cliff;
+    collision.invalidateTerrain();
+    explorer = SurfaceExplorer{.chartMeters = {-24.0, -35.0}, .yawRadians = 0.0, .pitchRadians = 0.0, .flying = true};
+    constexpr SurfaceMotion diagonalCruise{.forward = -1.0, .lateral = 1.0,
+        .cruiseMetersPerSecond = maximumFlightMetersPerSecond};
+    for (int repeat = 0; repeat < 10; ++repeat) {
+        advanceSurfaceExplorer(collision, explorer, diagonalCruise, radius, gravity, 100000.0, 0.1, &relief);
+    }
+    const bool stopsAfterSliding = explorer.chartMeters.x > 19.0 && explorer.chartMeters.x < 20.0 &&
+        explorer.chartMeters.y > -21.0 && explorer.chartMeters.y < -20.0 && explorer.altitudeMeters == 0.0;
+    std::printf("[surface-collision] second wall contact at %.4f, %.4f, altitude %.4f\n",
+        explorer.chartMeters.x, explorer.chartMeters.y, explorer.altitudeMeters);
     std::printf("[surface-collision] fast wall=%d reanchor=%d wall after reanchor=%d refreshed terrain=%d, "
-        "streamed flight median %.3f ms max %.3f ms\n", stoppedBeforeWall, reanchored, rebuiltAfterReanchor,
-        replacedGeometry, durationsMilliseconds[durationsMilliseconds.size() / 2], durationsMilliseconds.back());
-    return stoppedBeforeWall && reanchored && rebuiltAfterReanchor && replacedGeometry;
+        "two-wall slide=%d, streamed flight median %.3f ms max %.3f ms\n", stoppedBeforeWall, reanchored,
+        rebuiltAfterReanchor, replacedGeometry, stopsAfterSliding, durationsMilliseconds[durationsMilliseconds.size() / 2],
+        durationsMilliseconds.back());
+    return stoppedBeforeWall && reanchored && rebuiltAfterReanchor && replacedGeometry && stopsAfterSliding;
 }
 
 } // namespace derivean::application::test

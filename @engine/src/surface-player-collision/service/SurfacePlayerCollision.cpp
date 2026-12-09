@@ -21,7 +21,6 @@
 
 #include <algorithm>
 #include <map>
-#include <numbers>
 #include <stdexcept>
 #include <utility>
 
@@ -85,9 +84,8 @@ struct SurfacePlayerCollision::Resources {
     bool invalidated = true;
 
     Resources() {
-        // The swept region is at most 200 m long, four metres wide and discretized into 2 m tiles.
-        // 2048 bodies leave space for the overlap between previous and current query regions.
-        world.Init(2048, 0, 2048, 2048, layers, layers, layers);
+        // A 4 m query square needs nine 2 m tiles at most, plus the static fixtures.
+        world.Init(64, 0, 64, 64, layers, layers, layers);
         // A flat foot leaves stair climbing to WalkStairs instead of rolling up a voxel on a round cap.
         const auto cylinder = new JPH::CylinderShape(0.5f * surfacePlayerHeightMeters,
             surfacePlayerRadiusMeters, surfacePlayerSkinMeters);
@@ -124,8 +122,8 @@ struct SurfacePlayerCollision::Resources {
         return body;
     }
 
-    void refreshTerrain(const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters,
-        glm::dvec2 start, glm::dvec2 displacement) {
+    void refreshTerrain(const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::dvec2 center) {
+        bool terrainChanged = false;
         if (invalidated || relief != currentRelief || explorer.up != chartUp || explorer.east != chartEast ||
             radiusMeters != chartRadiusMeters) {
             clearTerrain();
@@ -138,25 +136,17 @@ struct SurfacePlayerCollision::Resources {
             chartEast = explorer.east;
             chartRadiusMeters = radiusMeters;
             invalidated = false;
+            terrainChanged = true;
         }
-        const auto end = start + displacement;
         constexpr double margin = surfaceCollisionTileMarginMeters;
-        const auto minimum = glm::ivec2(glm::floor((glm::min(start, end) - margin) / tileWidthMeters));
-        const auto maximum = glm::ivec2(glm::floor((glm::max(start, end) + margin) / tileWidthMeters));
-        const double lengthSquared = glm::dot(displacement, displacement);
-        const auto inPath = [&](int east, int south) {
-            const auto center = tileWidthMeters * (glm::dvec2{east, south} + 0.5);
-            const double along = lengthSquared == 0.0 ? 0.0 : glm::dot(center - start, displacement) / lengthSquared;
-            const auto nearest = start + std::clamp(along, 0.0, 1.0) * displacement;
-            // The tile's bounding circle adds the half diagonal to the character query margin.
-            constexpr double tileHalfDiagonalMeters = std::numbers::sqrt2 * tileWidthMeters / 2.0;
-            return glm::length(center - nearest) <= margin + tileHalfDiagonalMeters;
-        };
+        const auto minimum = glm::ivec2(glm::floor((center - margin) / tileWidthMeters));
+        const auto maximum = glm::ivec2(glm::floor((center + margin) / tileWidthMeters));
         for (auto tile = tiles.begin(); tile != tiles.end();) {
             const auto [east, south] = tile->first;
-            if (east < minimum.x || east > maximum.x || south < minimum.y || south > maximum.y || !inPath(east, south)) {
+            if (east < minimum.x || east > maximum.x || south < minimum.y || south > maximum.y) {
                 removeBody(tile->second);
                 tile = tiles.erase(tile);
+                terrainChanged = true;
             } else {
                 ++tile;
             }
@@ -164,11 +154,15 @@ struct SurfacePlayerCollision::Resources {
         for (int south = minimum.y; south <= maximum.y; ++south) {
             for (int east = minimum.x; east <= maximum.x; ++east) {
                 const TileCoordinates coordinates{east, south};
-                if (!inPath(east, south) || tiles.contains(coordinates)) continue;
+                if (tiles.contains(coordinates)) continue;
                 const auto shape = buildSurfaceCollisionTile(explorer, relief, radiusMeters, tileWidthCells * glm::ivec2{east, south});
                 tiles.emplace(coordinates, addStaticBody(shape, {east * tileWidthMeters, 0.0, south * tileWidthMeters}));
+                terrainChanged = true;
             }
         }
+        // This is a query-only world. Reclaim old broad-phase nodes when static tiles change,
+        // since a dynamic world update does not do it for us.
+        if (terrainChanged) world.OptimizeBroadPhase();
     }
 };
 
@@ -189,7 +183,7 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
     auto& resources = *resources_;
     const glm::dvec2 start{feetMeters.x, feetMeters.z};
     const glm::dvec2 travel = seconds * glm::dvec2{horizontalMetersPerSecond.x, horizontalMetersPerSecond.z};
-    resources.refreshTerrain(explorer, relief, radiusMeters, start, travel);
+    resources.refreshTerrain(explorer, relief, radiusMeters, start);
     auto& character = *resources.character;
     const float stepSeconds = static_cast<float>(seconds);
     character.SetPosition(joltPosition(feetMeters));
@@ -199,14 +193,26 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
         static_cast<float>(horizontalMetersPerSecond.z)};
     if (explorer.flying) {
         // Run both axes through Jolt. Only the completed forward motion contributes pitch lift.
+        const auto updateVertical = [&](float speed) {
+            character.SetLinearVelocity(JPH::Vec3{0.0f, speed, 0.0f});
+            character.Update(stepSeconds, JPH::Vec3::sZero(), {}, {}, {}, {}, resources.allocator);
+        };
         character.SetLinearVelocity(horizontal);
         character.Update(stepSeconds, JPH::Vec3::sZero(), {}, {}, {}, {}, resources.allocator);
+        const double contactLift = character.GetPosition().GetY() - feetMeters.y;
+        if (std::abs(contactLift) > surfacePlayerContactToleranceMeters) {
+            // A corner can lift the character during separation. Verify with a Jolt sweep that
+            // the new horizontal position is reachable at the original flight height.
+            updateVertical(static_cast<float>(-contactLift / seconds));
+            if (std::abs(character.GetPosition().GetY() - feetMeters.y) > surfacePlayerContactToleranceMeters) {
+                character.SetPosition(joltPosition(feetMeters));
+            }
+        }
         const double distanceSquared = glm::dot(travel, travel);
         const double fraction = distanceSquared == 0.0 ? 0.0 : std::clamp(
             glm::dot(chartPosition(character.GetPosition()) - start, travel) / distanceSquared, 0.0, 1.0);
         const float verticalSpeed = static_cast<float>(verticalMetersPerSecond + fraction * flightPitchMetersPerSecond);
-        character.SetLinearVelocity(JPH::Vec3{0.0f, verticalSpeed, 0.0f});
-        character.Update(stepSeconds, JPH::Vec3::sZero(), {}, {}, {}, {}, resources.allocator);
+        if (verticalSpeed != 0.0f) updateVertical(verticalSpeed);
     } else {
         const bool grounded = character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround &&
             verticalMetersPerSecond <= 0.0;

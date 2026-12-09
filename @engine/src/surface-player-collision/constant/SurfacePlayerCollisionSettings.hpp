@@ -11,7 +11,8 @@ inline constexpr float surfacePlayerContactToleranceMeters = 0.001f;
 
 // Queries include space around the swept character for Jolt's step and floor probes.
 inline constexpr double surfaceCollisionTileMarginMeters = 2.0;
-// Cap each query to 200 m even at the maximum cruise speed.
+// A redirected slide can point anywhere inside the loaded margin. Leave the other half for the body and probes.
+inline constexpr double maximumSurfaceCollisionTravelMeters = 0.5 * surfaceCollisionTileMarginMeters;
 inline constexpr double maximumSurfaceCollisionStepSeconds = 0.1;
 
 } // namespace derivean::engine::surfaceExplorer

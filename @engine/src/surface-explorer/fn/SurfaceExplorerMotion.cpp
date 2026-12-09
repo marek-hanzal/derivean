@@ -97,8 +97,6 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
     const SurfaceRelief* relief) {
     // Drop floating-point remainders smaller than a nanosecond after subdividing a long input.
     for (double remaining = seconds; remaining > 1e-9;) {
-        const double step = std::min(remaining, maximumSurfaceCollisionStepSeconds);
-        remaining -= step;
         const double groundElevation = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
         const auto view = readSurfaceExplorerView(explorer, radiusMeters);
         const auto forward = explorer.flying ? view.look : glm::normalize(glm::cross(view.radialUp, view.right));
@@ -108,15 +106,20 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
             ? computeSurfaceFlightSpeed(motion.cruiseMetersPerSecond, explorer.altitudeMeters, motion.accelerated)
             : (motion.accelerated ? sprintMetersPerSecond : walkMetersPerSecond);
         const double radialMotion = glm::dot(direction, view.radialUp) * speed;
-        const auto tangent = (direction * speed - radialMotion * view.radialUp) * step;
-        const auto advanced = view.radialUp + tangent / (radiusMeters + groundElevation + explorer.altitudeMeters);
-        const auto destination = radiusMeters * glm::dvec2{advanced.x, advanced.z} / advanced.y;
-        const auto chartVelocity = (destination - explorer.chartMeters) / step;
+        const auto tangent = (direction * speed - radialMotion * view.radialUp) /
+            (radiusMeters + groundElevation + explorer.altitudeMeters);
+        const auto projectedVelocity = (radiusMeters * glm::dvec2{tangent.x, tangent.z} - explorer.chartMeters * tangent.y) /
+            view.radialUp.y;
+        const double timeLimit = std::min(remaining, maximumSurfaceCollisionStepSeconds);
+        const double step = glm::dot(projectedVelocity, projectedVelocity) * timeLimit * timeLimit >
+            maximumSurfaceCollisionTravelMeters * maximumSurfaceCollisionTravelMeters
+            ? maximumSurfaceCollisionTravelMeters / glm::length(projectedVelocity) : timeLimit;
+        remaining -= step;
         const auto feet = glm::dvec3{explorer.chartMeters.x, groundElevation + explorer.altitudeMeters, explorer.chartMeters.y};
         const double verticalSpeed = explorer.flying
             ? motion.vertical * std::min(motion.cruiseMetersPerSecond, maximumVerticalFlightMetersPerSecond)
             : explorer.radialVelocityMetersPerSecond;
-        const auto resolved = collision.move(explorer, relief, radiusMeters, feet, {chartVelocity.x, 0.0, chartVelocity.y},
+        const auto resolved = collision.move(explorer, relief, radiusMeters, feet, {projectedVelocity.x, 0.0, projectedVelocity.y},
             radialMotion, verticalSpeed, motion.jump, surfaceGravityMetersPerSecondSquared, step);
         explorer.chartMeters = {resolved.feetMeters.x, resolved.feetMeters.z};
         const double support = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
