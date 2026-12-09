@@ -6,6 +6,9 @@
 
 namespace derivean::simulation::edgeCrackTension {
 
+[[nodiscard]] std::optional<double> measureTensileEdgeCrackComplianceMetersPerNewton(
+    double frontWidthMeters, double planeStrainModulusPascals, double depthFraction) noexcept;
+
 // Evaluate the open edge under a held axial force, growing at most to the geometry fit limit.
 [[nodiscard]] std::optional<TensileEdgeCrackResponse> evaluateTensileEdgeCrack(
     const TensileEdgeCrackSpecimen& specimen, double axialForceNewtons) noexcept;

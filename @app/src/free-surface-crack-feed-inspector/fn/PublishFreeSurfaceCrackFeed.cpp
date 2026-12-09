@@ -6,6 +6,7 @@
 #include "free-surface-crack-neighbor-inspector/fn/PublishFreeSurfaceCrackNeighbor.hpp"
 #include "free-surface-crack-rupture-inspector/fn/PublishFreeSurfaceCrackRupture.hpp"
 #include "free-surface-neighbor-edge-crack-inspector/fn/PublishFreeSurfaceNeighborEdgeCracks.hpp"
+#include "free-surface-neighbor-edge-crack/fn/EvaluateFreeSurfaceNeighborEdgeCracks.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
 #include <algorithm>
@@ -40,6 +41,8 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
     char pull[64] = "—";
     std::optional<simulation::crackBridgeRupture::CrackBridgeRupture> rupture;
     freeSurfaceCrackNeighbor::FreeSurfaceCrackNeighbor neighbor;
+    std::array<std::optional<freeSurfaceNeighborEdgeCrack::FreeSurfaceNeighborEdgeCrack>,
+        freeSurfaceNeighborEdgeCrack::preparedDepthFractions.size()> edgeCracks{};
     bool hasSolidBridge = false;
     if (captured && captured->fillTrial) {
         const double age = std::max(0.0, elapsedSeconds - captured->onset.elapsedSeconds);
@@ -62,6 +65,8 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
             const double bondedArea = feed->bondedAreaSquareMeters;
             hasSolidBridge = bondedArea > 0.0;
             if (hasSolidBridge) {
+                edgeCracks = freeSurfaceNeighborEdgeCrack::evaluateFreeSurfaceNeighborEdgeCracks(
+                    *captured->fillTrial, bondedArea, captured->transfer.restraint);
                 rupture = evaluateFreeSurfaceCrackFeedRupture(*captured->fillTrial, *feed, captured->transfer.restraint);
                 if (rupture && rupture->event) neighbor = freeSurfaceCrackNeighbor::evaluateFreeSurfaceCrackNeighbor(
                     *captured->fillTrial, bondedArea, captured->transfer.restraint, *rupture->event);
@@ -92,7 +97,7 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
     publishFreeSurfaceCrackRupture(document, rupture, hasSolidBridge);
     const bool bridgeRuptured = rupture && rupture->event.has_value();
     publishFreeSurfaceCrackNeighbor(document, neighbor, bridgeRuptured);
-    publishFreeSurfaceNeighborEdgeCracks(document, neighbor.edgeCracks, bridgeRuptured);
+    publishFreeSurfaceNeighborEdgeCracks(document, edgeCracks, hasSolidBridge);
 }
 
 } // namespace derivean::application::ui

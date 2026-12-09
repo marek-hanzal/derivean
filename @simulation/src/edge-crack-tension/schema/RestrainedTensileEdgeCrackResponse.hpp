@@ -8,6 +8,7 @@ struct RestrainedTensileEdgeCrackResponse {
     Status status;
     double initialDepthMeters;
     double finalDepthMeters;
+    double finalDepthFraction;
     double initialIntensityPascalRootMeters;
     double finalIntensityPascalRootMeters;
     double initialOpeningForceNewtons;

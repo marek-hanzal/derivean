@@ -84,6 +84,7 @@ int runThermalLoadTransferTests();
 int runUnilateralStripContactTests();
 int runCrackBridgeTensionTests();
 int runCrackBridgeRuptureTests();
+int runCrackTipBridgeTransferTests();
 int runCrackNeighborOpeningTests();
 int runCrackFillCoolingTests();
 int runCrackFeedTests();
@@ -841,6 +842,7 @@ int main() {
     failureCount += derivean::simulation::test::runUnilateralStripContactTests();
     failureCount += derivean::simulation::test::runCrackBridgeTensionTests();
     failureCount += derivean::simulation::test::runCrackBridgeRuptureTests();
+    failureCount += derivean::simulation::test::runCrackTipBridgeTransferTests();
     failureCount += derivean::simulation::test::runCrackNeighborOpeningTests();
     failureCount += derivean::simulation::test::runCrackFillCoolingTests();
     failureCount += derivean::simulation::test::runCrackFeedTests();

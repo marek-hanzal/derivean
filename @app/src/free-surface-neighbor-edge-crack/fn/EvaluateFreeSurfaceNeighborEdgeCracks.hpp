@@ -1,13 +1,15 @@
 #pragma once
 
-#include "crack-neighbor-opening/schema/PrestressedCrackNeighborOpening.hpp"
+#include "free-surface-crack-fill/schema/FreeSurfaceCrackFill.hpp"
 #include "free-surface-neighbor-edge-crack/constant/FreeSurfaceNeighborEdgeCrackFixture.hpp"
 #include "free-surface-neighbor-edge-crack/schema/FreeSurfaceNeighborEdgeCrack.hpp"
+#include "thermal-load-transfer/schema/ThermalStripRestraint.hpp"
 
 namespace derivean::application::freeSurfaceNeighborEdgeCrack {
 
 [[nodiscard]] std::array<std::optional<FreeSurfaceNeighborEdgeCrack>, preparedDepthFractions.size()>
 evaluateFreeSurfaceNeighborEdgeCracks(
-    double grossAreaSquareMeters, const simulation::crackNeighborOpening::PrestressedCrackNeighborOpening& loading) noexcept;
+    const freeSurfaceCrackFill::FreeSurfaceCrackFill& trial, double bondedBridgeAreaSquareMeters,
+    const simulation::thermalLoadTransfer::ThermalStripRestraint& restraint) noexcept;
 
 } // namespace derivean::application::freeSurfaceNeighborEdgeCrack

@@ -1,12 +1,12 @@
 #pragma once
 
-#include "edge-crack-tension/schema/RestrainedTensileEdgeCrackResponse.hpp"
+#include "crack-tip-bridge-transfer/schema/CrackTipBridgeTransfer.hpp"
 
 namespace derivean::application::freeSurfaceNeighborEdgeCrack {
 
 struct FreeSurfaceNeighborEdgeCrack {
     simulation::edgeCrackTension::RestrainedTensileEdgeCrackResponse before;
-    simulation::edgeCrackTension::RestrainedTensileEdgeCrackResponse after;
+    simulation::crackTipBridgeTransfer::CrackTipBridgeTransfer transfer;
 };
 
 } // namespace derivean::application::freeSurfaceNeighborEdgeCrack

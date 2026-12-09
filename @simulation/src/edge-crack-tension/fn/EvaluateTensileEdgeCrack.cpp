@@ -66,7 +66,23 @@ namespace {
     return (end - start) * differenceQuotient;
 }
 
+// Bower §9.4.4. Integrate dC/da = 2 b (K/F)^2 / E' using the finite-width tensile geometry.
+[[nodiscard]] double edgeCrackComplianceScale(double frontWidthMeters, double planeStrainModulusPascals) noexcept {
+    return (2.0 * std::numbers::pi / planeStrainModulusPascals) / frontWidthMeters;
+}
+
 } // namespace
+
+std::optional<double> measureTensileEdgeCrackComplianceMetersPerNewton(
+    double frontWidthMeters, double planeStrainModulusPascals, double depthFraction) noexcept {
+    if (!positiveFinite(frontWidthMeters) || !positiveFinite(planeStrainModulusPascals) ||
+        !(depthFraction >= 0.0 && depthFraction <= maximumCalibratedCrackDepthFraction)) return std::nullopt;
+    if (depthFraction == 0.0) return 0.0;
+    const double compliance = edgeCrackComplianceScale(frontWidthMeters, planeStrainModulusPascals) *
+        integratedIntensitySquared(0.0, depthFraction);
+    if (!std::isfinite(compliance)) return std::nullopt;
+    return compliance;
+}
 
 std::optional<TensileEdgeCrackResponse> evaluateTensileEdgeCrack(
     const TensileEdgeCrackSpecimen& specimen, double axialForceNewtons) noexcept {
@@ -115,9 +131,7 @@ std::optional<RestrainedTensileEdgeCrackResponse> evaluateRestrainedTensileEdgeC
     if (!validSpecimen(specimen, area) || !std::isfinite(uncrackedAxialForceNewtons) ||
         !positiveFinite(uncrackedFrameComplianceMetersPerNewton)) return std::nullopt;
 
-    // Bower §9.4.4. Integrate dC/da = 2 b (K/F)^2 / E' using the same tensile geometry.
-    const double complianceScale = (2.0 * std::numbers::pi / specimen.planeStrainModulusPascals) /
-        specimen.frontWidthMeters;
+    const double complianceScale = edgeCrackComplianceScale(specimen.frontWidthMeters, specimen.planeStrainModulusPascals);
     const double openingForce = std::max(0.0, uncrackedAxialForceNewtons);
     const double intensityPerNewton = std::sqrt(std::numbers::pi * specimen.thicknessMeters) / area;
     const auto frameComplianceAt = [&](double depthFraction) {
@@ -137,7 +151,7 @@ std::optional<RestrainedTensileEdgeCrackResponse> evaluateRestrainedTensileEdgeC
     const double initialIntensity = intensityAt(start);
     const double capIntensity = intensityAt(cap);
     if (!std::isfinite(initialIntensity) || !std::isfinite(capIntensity)) return std::nullopt;
-    RestrainedTensileEdgeCrackResponse result{Status::Held, startDepth, startDepth, initialIntensity,
+    RestrainedTensileEdgeCrackResponse result{Status::Held, startDepth, startDepth, start, initialIntensity,
         initialIntensity, forceAt(start)};
     if (initialIntensity < specimen.toughnessPascalRootMeters) return result;
 
@@ -161,6 +175,7 @@ std::optional<RestrainedTensileEdgeCrackResponse> evaluateRestrainedTensileEdgeC
     const double complianceIncrease = complianceScale * integratedIntensitySquared(start, end);
     const double finalForce = forceAt(end);
     result.finalDepthMeters = end * specimen.thicknessMeters;
+    result.finalDepthFraction = end;
     result.finalIntensityPascalRootMeters = intensityAt(end);
     result.forceDropNewtons = result.initialOpeningForceNewtons * (complianceIncrease / frameComplianceAt(end));
     // Fixed ends do no work. Use the exact stored-energy difference without subtracting nearly equal energies.

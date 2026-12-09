@@ -81,8 +81,8 @@
         </div>
         <div class="metric-row"><span class="metric-label">30% flaw</span><span id="neighbor-edge-crack-shallow" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">50% flaw</span><span id="neighbor-edge-crack-deep" class="metric-value"></span></div>
-        <div class="metric-row"><span class="metric-label">30% tip before / after</span><span id="neighbor-edge-crack-intensity" class="metric-value"></span></div>
-        <div class="metric-row"><span class="metric-label">50% start force · drop</span><span id="neighbor-edge-crack-unloading" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">30% force jump at rupture</span><span id="neighbor-edge-crack-shallow-jump" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">50% force jump at rupture</span><span id="neighbor-edge-crack-deep-jump" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Toughness · olivine</span><span id="neighbor-edge-crack-toughness" class="metric-value"></span></div>
     </div>
     <div class="diagnostic-card free-surface-bending">

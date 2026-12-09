@@ -1,5 +1,6 @@
 #include "crack-bridge-rupture/fn/EvaluateCrackBridgeRupture.hpp"
 
+#include "crack-bridge-rupture/fn/MeasureCrackBridgeUnloading.hpp"
 #include "crack-bridge-tension/fn/EvaluateLocalCrackBridgeSection.hpp"
 #include "parallel-brittle-bonds/fn/EvaluateParallelBondLoading.hpp"
 
@@ -45,21 +46,21 @@ std::optional<CrackBridgeRupture> evaluateCrackBridgeRupture(double driverStiffn
     if (ruptured) {
         // Hold the actuator at the event displacement. Removing the bridge unloads the driver,
         // which increases the opening and force on the intact path.
-        const double openingIncrease = bridgeForceAtLimit / dryStiffnessSum;
-        const double intactForceIncrease = intactStiffnessNewtonsPerMeter * openingIncrease;
-        const double excessRelease = 0.5 * bridgeForceAtLimit * openingIncrease;
+        const auto unloading = measureCrackBridgeUnloading(
+            driverStiffnessNewtonsPerMeter, intactStiffnessNewtonsPerMeter, bridgeForceAtLimit);
         result.event = CrackBridgeRuptureEvent{
             .endDisplacementMeters = limitEndDisplacement,
             .bridgeForceBeforeNewtons = bridgeForceAtLimit,
             .intactForceBeforeNewtons = intactForceAtLimit,
-            .intactForceIncreaseNewtons = intactForceIncrease,
+            .intactForceIncreaseNewtons = unloading.neighborForceIncreaseNewtons,
             .additionalOpeningBeforeMeters = openingBefore,
-            .openingIncreaseMeters = openingIncrease,
+            .openingIncreaseMeters = unloading.openingIncreaseMeters,
             .separationWorkJoules = 0.5 * (bridgeForceAtLimit / bridgeStiffness) * bridgeForceAtLimit,
-            .excessReleaseJoules = excessRelease,
+            .excessReleaseJoules = unloading.excessReleaseJoules,
         };
         const double workBefore = 0.5 * (intactForceAtLimit + bridgeForceAtLimit) * limitEndDisplacement;
-        const double meanForceAfter = 0.5 * (intactForceAtLimit + intactForceIncrease) + 0.5 * result.intactForceNewtons;
+        const double meanForceAfter = 0.5 * (intactForceAtLimit + unloading.neighborForceIncreaseNewtons) +
+            0.5 * result.intactForceNewtons;
         result.actuatorWorkJoules = workBefore + meanForceAfter * (requestedEndDisplacementMeters - limitEndDisplacement);
     }
     if (!std::isfinite(result.actuatorWorkJoules) || !std::isfinite(result.elasticEnergyJoules) ||

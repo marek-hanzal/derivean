@@ -9,6 +9,6 @@ namespace derivean::application::ui {
 
 void publishFreeSurfaceNeighborEdgeCracks(Rml::ElementDocument& document,
     const std::array<std::optional<freeSurfaceNeighborEdgeCrack::FreeSurfaceNeighborEdgeCrack>,
-        freeSurfaceNeighborEdgeCrack::preparedDepthFractions.size()>& trials, bool bridgeRuptured);
+        freeSurfaceNeighborEdgeCrack::preparedDepthFractions.size()>& trials, bool hasSolidBridge);
 
 } // namespace derivean::application::ui
