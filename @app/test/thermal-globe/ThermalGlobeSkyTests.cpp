@@ -51,13 +51,13 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     const std::uint8_t* pixels = nullptr;
     const auto renderFrame = [&](const engine::camera::CameraState& camera, float temperatureKelvin = 181.0f,
         const render::world::PlanetTemperatureMap* map = nullptr, bool showGrid = false,
-        std::optional<glm::dvec3> playerDirection = std::nullopt) {
+        std::optional<render::world::SurfaceLocationMarker> playerMarker = std::nullopt) {
         auto* drawCommands = SDL_AcquireGPUCommandBuffer(device);
         if (drawCommands == nullptr) {
             return false;
         }
         if (!render::world::drawThermalGlobe(drawCommands, color.get(), pipeline, textures, camera,
-                static_cast<float>(width) / height, temperatureKelvin, 1.0f, playerDirection, map, map != nullptr, showGrid)) {
+                static_cast<float>(width) / height, temperatureKelvin, 1.0f, playerMarker, map, map != nullptr, showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
             return false;
         }
@@ -211,7 +211,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     const bool regionalMap = verifyThermalGlobeMapLayers(camera, static_cast<float>(width) / height,
         renderFrame, readCenterPixel, unmapPixels);
     const bool globeAxis = verifyThermalGlobeAxis(height, renderFrame, readCenterPixel, unmapPixels);
-    const bool playerMarker = verifyThermalGlobePlayerMarker(renderFrame, readCenterPixel, unmapPixels);
+    const bool playerMarker = verifyThermalGlobePlayerMarker(height, renderFrame, readCenterPixel, unmapPixels);
     const bool hotSurfaceKeepsColor = yearZero[0] > 180 && yearZero[0] < 252 && yearZero[0] > yearZero[1] + 8 &&
         yearZero[1] > yearZero[2] + 8 && convectingSurface[0] > convectingSurface[1] + 25 &&
         convectingSurface[1] > convectingSurface[2] + 25;

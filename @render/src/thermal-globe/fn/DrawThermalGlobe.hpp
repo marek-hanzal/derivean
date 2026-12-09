@@ -2,8 +2,8 @@
 
 #include "camera/type/CameraState.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
 
-#include <glm/vec3.hpp>
 #include <optional>
 
 namespace derivean::render::world {
@@ -22,7 +22,7 @@ bool drawThermalGlobe(
     float viewportAspectRatio,
     float temperatureKelvin,
     float emissivity,
-    std::optional<glm::dvec3> playerDirection = std::nullopt,
+    std::optional<SurfaceLocationMarker> playerMarker = std::nullopt,
     const PlanetTemperatureMap* regionalMap = nullptr, bool showSurfaceTemperature = false, bool showRegionGrid = false
 );
 

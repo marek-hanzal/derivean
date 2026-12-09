@@ -48,7 +48,7 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
                     thermalGlobeGridDistancePixels(region, direction, rightDirectionStep, downDirectionStep, uniforms), 1.0);
             }
         }
-        return float4(drawSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.surfaceLocationArrow), 1.0);
+        return float4(drawFlatSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.flatMarkerLocationAndHeading), 1.0);
     }
 
     const float3 rightRayStep = ddx(input.worldRay);
@@ -66,8 +66,9 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
     // Sample the projected direction across the whole pixel quad, including at the limb.
     const float distanceToSurface = projectedDistance - sqrt(max(signedDistanceSquared, 0.0));
     const float3 normal = normalize(cameraPosition + ray * distanceToSurface);
-    const float3 rightDirectionStep = showGrid ? ddx(normal) : float3(0.0);
-    const float3 downDirectionStep = showGrid ? ddy(normal) : float3(0.0);
+    const bool sampleSurfaceDirections = showGrid || uniforms.globeMarkerNormalAndDepth.w > 0.0;
+    const float3 rightDirectionStep = sampleSurfaceDirections ? ddx(normal) : float3(0.0);
+    const float3 downDirectionStep = sampleSurfaceDirections ? ddy(normal) : float3(0.0);
     float3 globeColor = float3(0.0);
     float gridDistance = 1.0e6;
     if (planetCoverage > 0.0) {
@@ -89,7 +90,8 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
         const float3 gridColor = showGrid ? drawThermalGlobeGrid(shadedColor, gridDistance, 1.0) : shadedColor;
         const float3 displayColor = regionalMap ? drawGlobeAxis(gridColor, input.clipCoordinates, pixelSize,
             uniforms.projectedGlobeAxis, 1.0, cameraPosition.y, radius) : gridColor;
-        return float4(drawSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.surfaceLocationArrow), 1.0);
+        return float4(drawGlobeSurfaceLocationArrow(displayColor, normal, rightDirectionStep, downDirectionStep,
+            pixelSize.y, 1.0, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale), 1.0);
     }
 
     // Only the uncovered fraction of a limb pixel can receive light from the distant sky.
@@ -100,6 +102,6 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
     const float3 gridColor = showGrid ? drawThermalGlobeGrid(shadedColor, gridDistance, planetCoverage) : shadedColor;
     const float3 displayColor = regionalMap ? drawGlobeAxis(gridColor, input.clipCoordinates, pixelSize,
         uniforms.projectedGlobeAxis, planetCoverage, cameraPosition.y, radius) : gridColor;
-    return float4(drawSurfaceLocationArrow(displayColor,
-        input.clipCoordinates, pixelSize, uniforms.surfaceLocationArrow), 1.0);
+    return float4(drawGlobeSurfaceLocationArrow(displayColor, normal, rightDirectionStep, downDirectionStep,
+        pixelSize.y, planetCoverage, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale), 1.0);
 }

@@ -5,10 +5,11 @@
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
-#include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <SDL3/SDL.h>
+#include <glm/geometric.hpp>
 
 namespace derivean::application {
 
@@ -32,8 +33,13 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
     if (screen != nullptr) {
         const float aspectRatio = input::computeDrawableAspectRatio(width, height);
         if (navigation.opened) {
+            const auto view = readSurfaceExplorerView(explorer, radiusMeters);
+            const render::world::SurfaceLocationMarker marker{
+                surfaceDirectionToWorld(explorer, view.radialUp),
+                surfaceDirectionToWorld(explorer, glm::cross(view.radialUp, view.right)),
+            };
             drawn = renderer.drawNavigationGlobe(commands, screen, navigation.camera, aspectRatio, temperatureKelvin,
-                static_cast<float>(simulation::postImpact::bareSurfaceEmissivity), surfaceExplorerDirection(explorer, radiusMeters),
+                static_cast<float>(simulation::postImpact::bareSurfaceEmissivity), marker,
                 temperatureMap, navigation.mapMode == engine::camera::OrbitalDiagnosticOverlayMode::ThermalState,
                 navigation.showRegionGrid);
         } else {

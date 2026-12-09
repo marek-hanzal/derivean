@@ -5,6 +5,7 @@
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/vec4.hpp>
@@ -27,7 +28,8 @@ public:
         double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio, const SurfaceHeatingPatch* heatingPatch = nullptr);
     [[nodiscard]] bool drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
         const engine::camera::CameraState& camera, float aspectRatio, float temperatureKelvin,
-        float emissivity, glm::dvec3 playerDirection, const PlanetTemperatureMap& map, bool showSurfaceTemperature, bool showRegionGrid);
+        float emissivity, const SurfaceLocationMarker& playerMarker, const PlanetTemperatureMap& map,
+        bool showSurfaceTemperature, bool showRegionGrid);
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept { return visibleChunks_.size(); }
 
 private:

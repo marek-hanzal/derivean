@@ -1,44 +1,19 @@
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
-#include "geography/fn/GeographicCoordinates.hpp"
 #include "globe-axis/fn/ProjectGlobeAxis.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "planet-temperature-map/schema/PlanetTemperatureMap.hpp"
 #include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
+#include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
 
 #include <glm/matrix.hpp>
-#include <glm/geometric.hpp>
 #include <cmath>
-#include <numbers>
 
 namespace derivean::render::world {
-
-namespace {
-
-[[nodiscard]] glm::vec4 projectSurfaceLocation(const engine::camera::CameraState& camera, glm::vec3 observer,
-    const glm::mat4& viewProjection, glm::vec2 mapScale, const std::optional<glm::dvec3>& direction) noexcept {
-    if (!direction) return {};
-    if (camera.orbitalFlatMapEnabled) {
-        const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees({direction->x, direction->y, direction->z});
-        constexpr double radiansPerDegree = std::numbers::pi / 180.0;
-        const double longitude = std::remainder(geographic.longitudeDegrees * radiansPerDegree -
-            camera.orbitalFlatCenterLonRadians, 2.0 * std::numbers::pi);
-        const double latitude = geographic.latitudeDegrees * radiansPerDegree - camera.orbitalFlatCenterLatRadians;
-        return {static_cast<float>(longitude / std::numbers::pi) * mapScale.x,
-            static_cast<float>(latitude / (0.5 * std::numbers::pi)) * mapScale.y, 1.0f, 0.0f};
-    }
-    constexpr float globeRadius = engine::globe::orbitalGlobeRenderRadius;
-    const auto normal = glm::vec3(*direction);
-    if (camera.orbitalDistanceUnits <= globeRadius || glm::dot(normal, observer) < globeRadius) return {};
-    const auto clip = viewProjection * glm::vec4{normal * globeRadius, 1.0f};
-    return {clip.x / clip.w, clip.y / clip.w, 1.0f, 0.0f};
-}
-
-} // namespace
 
 SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevice& graphicsDevice) {
     const auto colorFormat = graphicsDevice.swapchainFormat();
@@ -85,7 +60,7 @@ bool drawThermalGlobe(
     float viewportAspectRatio,
     float temperatureKelvin,
     float emissivity,
-    std::optional<glm::dvec3> playerDirection, const PlanetTemperatureMap* regionalMap,
+    std::optional<SurfaceLocationMarker> playerMarker, const PlanetTemperatureMap* regionalMap,
     bool showSurfaceTemperature, bool showRegionGrid
 ) {
     const auto projection = engine::camera::computeReversedZProjectionMatrix(
@@ -95,21 +70,33 @@ bool drawThermalGlobe(
     static const SpaceSkyLayout spaceSky = buildPreviewSpaceSkyLayout();
     const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(camera);
     const auto observer = engine::camera::computeActiveCameraPosition(camera);
+    constexpr float globeRadius = engine::globe::orbitalGlobeRenderRadius;
     ThermalGlobeUniforms uniforms{
         .inverseViewProjection = glm::inverse(viewProjection),
-        .cameraPositionAndRadius = {observer, engine::globe::orbitalGlobeRenderRadius},
+        .cameraPositionAndRadius = {observer, globeRadius},
         .temperatureEmissivityAndMapCenter = {
             temperatureKelvin, emissivity, camera.orbitalFlatCenterLonRadians, camera.orbitalFlatCenterLatRadians,
         },
         .mapScaleAndVisibility = {mapScale.x, mapScale.y, camera.orbitalFlatMapEnabled ? 1.0f : 0.0f, camera.orbitalUnlitEnabled ? 1.0f : 0.0f},
         .spaceSky = spaceSky,
-        .surfaceLocationArrow = projectSurfaceLocation(camera, observer, viewProjection, mapScale, playerDirection),
+        .flatMarkerLocationAndHeading = {}, .globeMarkerNormalAndDepth = {}, .globeMarkerHeadingAndProjectionScale = {},
         .projectedGlobeAxis = {},
         .regionalMapOptions = {}, .regionalDirections = {}, .regionalColors = {}, .regionalNeighborGroups = {},
     };
+    if (playerMarker) {
+        if (camera.orbitalFlatMapEnabled) {
+            uniforms.flatMarkerLocationAndHeading = projectFlatSurfaceMarker(camera, mapScale, *playerMarker);
+        } else {
+            const auto normal = glm::vec3(playerMarker->surfaceDirection);
+            const auto clip = viewProjection * glm::vec4{normal * globeRadius, 1.0f};
+            uniforms.globeMarkerNormalAndDepth = {normal, clip.w / globeRadius};
+            uniforms.globeMarkerHeadingAndProjectionScale = {glm::vec3(playerMarker->tangentHeading),
+                std::tan(0.5f * camera.verticalFieldOfViewRadians)};
+        }
+    }
     if (regionalMap != nullptr) {
         if (!camera.orbitalFlatMapEnabled) {
-            uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, engine::globe::orbitalGlobeRenderRadius);
+            uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, globeRadius);
         }
         uniforms.regionalMapOptions = {1.0f, showSurfaceTemperature ? 1.0f : 0.0f, showRegionGrid ? 1.0f : 0.0f, 0.0f};
         uniforms.regionalDirections = regionalMap->directions;
