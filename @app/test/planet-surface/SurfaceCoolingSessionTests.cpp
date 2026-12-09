@@ -1,0 +1,109 @@
+#include "GpuContractTests.hpp"
+
+#include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
+#include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
+#include "threading/service/NativeThreadPool.hpp"
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <thread>
+
+namespace derivean::application::test {
+
+namespace {
+
+[[nodiscard]] bool sameThermalSample(const SurfaceCoolingReadings& first, const SurfaceCoolingReadings& second) {
+    if (!first.planet || !second.planet ||
+        first.planet->surfaceTemperaturesKelvin != second.planet->surfaceTemperaturesKelvin ||
+        first.planet->radiatedEnergyJoules != second.planet->radiatedEnergyJoules ||
+        first.planet->transferredHeatFromWarmRegionsJoules != second.planet->transferredHeatFromWarmRegionsJoules ||
+        first.patch.centerLidBond.fractureAgeSeconds != second.patch.centerLidBond.fractureAgeSeconds) return false;
+    for (std::size_t region = 0; region < first.planet->surfaceContraction.size(); ++region) {
+        const auto& left = first.planet->surfaceContraction[region];
+        const auto& right = second.planet->surfaceContraction[region];
+        if (left.solidDepthMeters != right.solidDepthMeters ||
+            left.volumeChangeCubicMetersPerSquareMeter != right.volumeChangeCubicMetersPerSquareMeter) return false;
+    }
+    for (std::size_t column = 0; column < first.patch.columns.size(); ++column) {
+        if (first.patch.columns[column].surfaceTemperatureKelvin != second.patch.columns[column].surfaceTemperatureKelvin ||
+            first.patch.columns[column].radiatedEnergyJoulesPerSquareMeter != second.patch.columns[column].radiatedEnergyJoulesPerSquareMeter) return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool verifySupersededRequest() {
+    using simulation::postImpact::MantleConvection;
+    using namespace std::chrono_literals;
+    SurfaceCoolingWorker worker;
+    worker.request({1000000.0 * 365.25 * 86400.0, MantleConvection::Disabled, true});
+    std::this_thread::sleep_for(5ms);
+    worker.discardPending();
+    worker.request({0.0, MantleConvection::Enabled, true});
+    const auto timeout = std::chrono::steady_clock::now() + 5s;
+    while (std::chrono::steady_clock::now() < timeout) {
+        if (const auto snapshot = worker.takeReady()) {
+            return snapshot->seconds == 0.0 && snapshot->cooling && snapshot->cooling->planet &&
+                snapshot->cooling->planet->radiatedEnergyJoules == 0.0;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+    return false;
+}
+
+} // namespace
+
+bool verifySurfaceCoolingSession() {
+    using namespace engine::threading;
+    using simulation::postImpact::MantleConvection;
+    NativeThreadPool workers{ThreadQualityOfService::PerformanceCore, 3};
+    const simulation::ParallelExecutor executor{&workers, workers.workerCount() + 1U,
+        [](void* context, std::size_t count, simulation::ParallelExecutor::Task task, void* taskContext) {
+            static_cast<NativeThreadPool*>(context)->executeParallelFor(static_cast<std::uint32_t>(count),
+                [=](std::uint32_t item, std::uint32_t slot) { task(taskContext, item, slot); });
+        }};
+    constexpr double daySeconds = 86400.0;
+    SurfaceCoolingSession session;
+    bool checkpoints = true;
+    for (const double ageSeconds : {daySeconds, 14.0 * daySeconds, 18.0 * daySeconds, 24.0 * daySeconds, 24.0 * daySeconds + 0.25}) {
+        const auto current = sampleSurfaceCooling(session, {ageSeconds, MantleConvection::Disabled, true}, {}, executor);
+        const auto replay = evaluateSurfaceCooling({ageSeconds, MantleConvection::Disabled, true});
+        checkpoints &= current && replay && sameThermalSample(*current, *replay);
+    }
+    if (!session.planet || !session.planetReadings) return false;
+    const auto before = session.planet->cursor.ageSeconds;
+    bool dispatched = false;
+    const simulation::ParallelExecutor trackDispatch{&dispatched, 1U,
+        [](void* context, std::size_t count, simulation::ParallelExecutor::Task task, void* taskContext) {
+            *static_cast<bool*>(context) = true;
+            for (std::size_t item = 0; item < count; ++item) task(taskContext, item, 0U);
+        }};
+    const auto toggled = sampleSurfaceCooling(session, {24.0 * daySeconds + 0.25, MantleConvection::Enabled, true}, {}, trackDispatch);
+    const bool usesCachedPlanet = !dispatched && toggled && toggled->planet && session.planet->cursor.ageSeconds == before &&
+        toggled->planet->radiatedEnergyJoules == session.planetReadings->radiatedEnergyJoules;
+
+    std::atomic<bool> validSlots{true};
+    for (const std::uint32_t batch : {0U, 1U, 2U, 3U, 42U, 642U}) {
+        for (int repeat = 0; repeat < 12; ++repeat) {
+            std::array<std::atomic<int>, 642> visits{};
+            std::array<std::atomic<int>, 4> active{};
+            workers.executeParallelFor(batch, [&](std::uint32_t item, std::uint32_t slot) {
+                if (item >= batch || slot >= active.size()) { validSlots.store(false); return; }
+                if (active[slot].fetch_add(1) != 0) validSlots.store(false);
+                ++visits[item];
+                --active[slot];
+            });
+            for (std::uint32_t item = 0; item < batch; ++item) {
+                if (visits[item] != 1) validSlots.store(false);
+            }
+        }
+    }
+    const bool cancelled = verifySupersededRequest();
+    const bool passed = checkpoints && usesCachedPlanet && validSlots && cancelled;
+    std::printf("[surface-cooling-session] %s replay=%d cache=%d worker slots=%d superseded=%d\n",
+        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, validSlots.load(), cancelled);
+    return passed;
+}
+
+} // namespace derivean::application::test

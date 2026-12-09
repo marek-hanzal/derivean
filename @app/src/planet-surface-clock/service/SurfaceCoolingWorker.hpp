@@ -24,6 +24,8 @@ private:
 
     std::mutex mutex_;
     std::condition_variable_any wake_;
+    std::stop_source activeRequest_;
+    bool resetSession_ = false;
     std::uint64_t revision_ = 0;
     std::optional<SurfaceCoolingRequest> pendingRequest_;
     std::optional<SurfaceCoolingSnapshot> ready_;

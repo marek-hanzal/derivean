@@ -77,6 +77,7 @@ constexpr GpuContractSuite suites[]{
     {"surface-contraction", "surfaceContraction", [](const GpuContractContext&) { return verifySurfaceContraction(); }},
     {"surface-drop", "surfaceDrop", [](const GpuContractContext&) { return verifySurfaceDrop(); }},
     {"surface-strip", "surfaceStrip", [](const GpuContractContext&) { return verifySurfaceStrip(); }},
+    {"surface-cooling-session", "surfaceCoolingSession", [](const GpuContractContext&) { return verifySurfaceCoolingSession(); }},
     {"surface-heating", "surfaceHeating", runDeviceContract<verifySurfaceHeatingControls>},
     {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
     {"thermal-globe-time", {}, runDeviceContract<verifyThermalGlobeTime>},

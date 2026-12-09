@@ -13,6 +13,7 @@ bool verifySurfaceRelief();
 bool verifySurfaceContraction();
 bool verifySurfaceDrop();
 bool verifySurfaceStrip();
+bool verifySurfaceCoolingSession();
 bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice);
 bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice);

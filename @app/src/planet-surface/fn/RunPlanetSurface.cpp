@@ -83,10 +83,10 @@ int runPlanetSurface(SDL_Window* window) {
     explorer.chartMeters.y = 0.5 * readSurfaceFootprintWidthMeters(heatingPatch.relief) + 4.0;
     explorer.yawRadians = 0.0;
     inspector.publishSurfaceHeating(coolingReadings, heatingPatch.relief);
-    const auto publishCooling = [&](const SurfaceCoolingReadings& readings) {
+    const auto publishCooling = [&](const SurfaceCoolingReadings& readings, bool refreshPlanet) {
         const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
         coolingReadings = readings;
-        surfaceMap = render::world::buildPlanetSurfaceMap(*readings.planet);
+        if (refreshPlanet) surfaceMap = render::world::buildPlanetSurfaceMap(*readings.planet);
         heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
         if (shearTrial.fractureAgeSeconds != readings.patch.centerLidBond.fractureAgeSeconds) {
             shearTrial = makeSurfaceShearTrial(readings.patch.centerLidBond.fractureAgeSeconds);
@@ -160,7 +160,7 @@ int runPlanetSurface(SDL_Window* window) {
                 case TimeAction::Reset: {
                     auto resetReadings = *initialPlanet;
                     resetReadings.centerConvection = requestedCenterConvection;
-                    publishCooling(resetReadings);
+                    publishCooling(resetReadings, confirmedSeconds != 0.0);
                     targetSeconds = confirmedSeconds = 0.0;
                     runningClock = false;
                     computing = failed = false;
@@ -185,8 +185,8 @@ int runPlanetSurface(SDL_Window* window) {
         if (const auto result = coolingWorker.takeReady()) {
             computing = false;
             if (result->cooling) {
+                publishCooling(*result->cooling, result->seconds != confirmedSeconds);
                 confirmedSeconds = result->seconds;
-                publishCooling(*result->cooling);
             } else {
                 failed = true;
                 runningClock = false;
