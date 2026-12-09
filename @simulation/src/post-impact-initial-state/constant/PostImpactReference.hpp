@@ -1,5 +1,7 @@
 #pragma once
 
+#include "gravity/constant/NewtonianGravitationalConstant.hpp"
+
 #include <numbers>
 
 namespace derivean::simulation::postImpact {
@@ -8,6 +10,9 @@ namespace derivean::simulation::postImpact {
 inline constexpr double surfaceRadiusMeters = 6'371'000.0;
 inline constexpr double coreRadiusMeters = 3'480'000.0;
 inline constexpr double totalMassKilograms = 5.9722e24;
+inline constexpr double surfaceGravityMetersPerSecondSquared =
+    gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * totalMassKilograms /
+    (surfaceRadiusMeters * surfaceRadiusMeters);
 inline constexpr double coreMassFraction = 0.325;
 inline constexpr double coreMassKilograms = totalMassKilograms * coreMassFraction;
 inline constexpr double mantleMassKilograms = totalMassKilograms - coreMassKilograms;

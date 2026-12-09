@@ -1,16 +1,17 @@
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
-#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "planet-surface-drop/constant/SurfaceDropFixture.hpp"
+#include "post-impact-ledge/fn/EvaluatePostImpactLedge.hpp"
 
 namespace derivean::application {
 
 std::optional<SurfaceCoolingReadings> evaluateSurfaceCooling(SurfaceCoolingRequest request) {
     using namespace simulation::postImpact;
-    using namespace engine::surfaceExplorer;
-    constexpr LidBondGeometry bond{1.0 / surfaceCellsPerMeter, surfaceVoxelHeightMeters};
-    const auto patch = evaluatePostImpactPatch(request.seconds, request.centerConvection, coolingSamplesPerDoubling, bond);
+    const auto patch = evaluatePostImpactPatch(request.seconds, request.centerConvection, coolingSamplesPerDoubling, surfaceLedgeBondGeometry);
     if (!patch) return std::nullopt;
+    const auto ledge = evaluatePostImpactLedge(patch->centerLidBond, request.seconds,
+        surfaceDropVoxelMassKilograms, surfaceDropClearanceMeters, surfaceGravityMetersPerSecondSquared);
+    if (!ledge) return std::nullopt;
     const auto& center = patch->columns[postImpactPatchCenterIndex];
     double referenceTemperature = center.surfaceTemperatureKelvin;
     double referenceVolumeChange = center.volumeChangeCubicMetersPerSquareMeter;
@@ -20,7 +21,7 @@ std::optional<SurfaceCoolingReadings> evaluateSurfaceCooling(SurfaceCoolingReque
         referenceTemperature = reference->surfaceTemperatureKelvin;
         referenceVolumeChange = reference->volumeChangeCubicMetersPerSquareMeter;
     }
-    return SurfaceCoolingReadings{referenceTemperature, *patch, request.centerConvection, referenceVolumeChange};
+    return SurfaceCoolingReadings{referenceTemperature, *patch, request.centerConvection, referenceVolumeChange, *ledge};
 }
 
 } // namespace derivean::application

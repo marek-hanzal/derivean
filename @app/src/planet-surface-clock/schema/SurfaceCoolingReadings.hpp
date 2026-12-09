@@ -1,6 +1,7 @@
 #pragma once
 
 #include "post-impact-surface-patch/fn/EvaluatePostImpactPatch.hpp"
+#include "post-impact-ledge/schema/PostImpactLedgeReading.hpp"
 
 namespace derivean::application {
 
@@ -9,6 +10,7 @@ struct SurfaceCoolingReadings {
     simulation::postImpact::PostImpactPatchReadings patch;
     simulation::postImpact::MantleConvection centerConvection;
     double referenceVolumeChangeCubicMetersPerSquareMeter;
+    simulation::postImpact::PostImpactLedgeReading ledge;
 };
 
 } // namespace derivean::application
