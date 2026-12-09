@@ -94,20 +94,29 @@ bool verifyThermalGlobeAxis(int drawableHeight, const RenderFrame& renderFrame, 
     const auto uniformMap = render::world::buildPlanetTemperatureMap(uniformCooling);
     engine::camera::CameraState camera{};
     camera.orbitalElevationRadians = 0.0f;
-    const auto poleRow = [drawableHeight](const engine::camera::CameraState& view) {
-        return static_cast<int>(std::lround(0.5f * drawableHeight * engine::globe::orbitalGlobeRenderRadius /
-            (view.orbitalDistanceUnits * std::tan(0.5f * view.verticalFieldOfViewRadians))));
+    const auto projectHeightToRow = [drawableHeight](const engine::camera::CameraState& view, float heightAboveCenter) {
+        const float depth = view.orbitalDistanceUnits - heightAboveCenter * std::sin(view.orbitalElevationRadians);
+        const float up = heightAboveCenter * std::cos(view.orbitalElevationRadians);
+        return static_cast<int>(std::lround(-0.5f * drawableHeight * up /
+            (depth * std::tan(0.5f * view.verticalFieldOfViewRadians))));
+    };
+    constexpr float globeRadius = engine::globe::orbitalGlobeRenderRadius;
+    constexpr float guideRadius = 1.16f * globeRadius;
+    constexpr int labelOffset = 24;
+    const auto readsPoleLetters = [&](const engine::camera::CameraState& view) {
+        const int northLabelRow = projectHeightToRow(view, guideRadius) - labelOffset;
+        const int southLabelRow = projectHeightToRow(view, -guideRadius) + labelOffset;
+        const auto northLetter = readPixel(-5, northLabelRow);
+        // The horizontal stroke crosses a different pixel row at each fractional projection.
+        const int southLetterRed = std::max({readPixel(0, southLabelRow - 6)[0], readPixel(0, southLabelRow - 7)[0],
+            readPixel(0, southLabelRow - 8)[0]});
+        return northLetter[2] > 215 && southLetterRed > 230;
     };
     const auto measureGuide = [&](const engine::camera::CameraState& view) {
         if (!renderFrame(view, 100.0f, &uniformMap, false)) return 0;
-        const int row = poleRow(view);
-        const auto northRing = readPixel(3, -row);
-        const auto southRing = readPixel(3, row);
-        const auto northLetter = readPixel(18, -row);
-        // The horizontal stroke crosses a different pixel row at each fractional pole projection.
-        const int southLetterRed = std::max({readPixel(23, row - 6)[0], readPixel(23, row - 7)[0], readPixel(23, row - 8)[0]});
-        const bool poles = northRing[2] > 215 && northRing[1] > 180 && southRing[0] > 230 &&
-            northLetter[2] > 215 && southLetterRed > 230;
+        const auto northRing = readPixel(3, projectHeightToRow(view, globeRadius));
+        const auto southRing = readPixel(3, projectHeightToRow(view, -globeRadius));
+        const bool poles = northRing[2] > 215 && northRing[1] > 180 && southRing[0] > 230 && readsPoleLetters(view);
         const auto background = readPixel(6, 9);
         int strokeWidth = 0;
         for (int column = -5; column <= 5; ++column) {
@@ -121,15 +130,23 @@ bool verifyThermalGlobeAxis(int drawableHeight, const RenderFrame& renderFrame, 
     auto zoomed = camera;
     zoomed.orbitalDistanceUnits = 21.0f;
     const int zoomedWidth = measureGuide(zoomed);
+    auto tilted = camera;
+    tilted.orbitalDistanceUnits = 65.0f;
+    tilted.orbitalElevationRadians = 1.48f;
+    if (!renderFrame(tilted, 100.0f, &uniformMap, false)) return false;
+    const bool separatedLabels = readsPoleLetters(tilted);
+    unmapPixels();
     camera.orbitalFlatMapEnabled = true;
     if (!renderFrame(camera, 100.0f, &uniformMap, false)) return false;
-    const int row = poleRow(camera);
+    const int northLabelRow = projectHeightToRow(camera, guideRadius) - labelOffset;
+    const int southLabelRow = projectHeightToRow(camera, -guideRadius) + labelOffset;
     const bool flatMapClear = readPixel(0, 9) == readPixel(6, 9) &&
-        readPixel(18, -row) == readPixel(40, -row) && readPixel(23, row - 6) == readPixel(40, row - 6);
+        readPixel(-5, northLabelRow) == readPixel(40, northLabelRow) &&
+        readPixel(0, southLabelRow - 7) == readPixel(40, southLabelRow - 7);
     unmapPixels();
-    const bool passed = normalWidth > 0 && normalWidth <= 4 && normalWidth == zoomedWidth && flatMapClear;
-    std::printf("[thermal-globe-axis] pole labels and stroke %d/%d px, flat map clear=%d (%s)\n",
-        normalWidth, zoomedWidth, flatMapClear, passed ? "PASS" : "FAIL");
+    const bool passed = normalWidth > 0 && normalWidth <= 4 && normalWidth == zoomedWidth && separatedLabels && flatMapClear;
+    std::printf("[thermal-globe-axis] pole labels and stroke %d/%d px, labels separated=%d, flat map clear=%d (%s)\n",
+        normalWidth, zoomedWidth, separatedLabels, flatMapClear, passed ? "PASS" : "FAIL");
     return passed;
 }
 
