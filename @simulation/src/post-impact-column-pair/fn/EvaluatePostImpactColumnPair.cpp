@@ -6,6 +6,7 @@
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
+#include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,8 +22,9 @@ using mixtureRadialCooling::MixtureCoolingShell;
     double surfaceTemperatureKelvin, double radiatedEnergy) noexcept {
     double energyLoss = 0.0;
     for (const auto& shell : shells) energyLoss -= shell.enthalpyChangeJoulesPerSquareMeter;
-    return {surfaceTemperatureKelvin, measurePostImpactSolidDepthMeters(shells, surfaceTemperatureKelvin),
-        energyLoss, radiatedEnergy};
+    const double solidDepth = measurePostImpactSolidDepthMeters(shells, surfaceTemperatureKelvin);
+    return {surfaceTemperatureKelvin, solidDepth, energyLoss, radiatedEnergy,
+        measurePostImpactVolumeChangeCubicMetersPerSquareMeter(solidDepth)};
 }
 
 } // namespace

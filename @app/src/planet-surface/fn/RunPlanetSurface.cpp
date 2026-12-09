@@ -17,6 +17,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -40,7 +41,10 @@ constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
 
 [[nodiscard]] render::world::SurfaceHeatingPatch buildSurfaceHeatingPatch(
     const SurfaceExplorer& site, const SurfaceCoolingReadings& readings) {
-    return {site.east, site.up, site.south, simulation::postImpact::postImpactColumnWidthMeters,
+    return {{site.east, site.up, site.south, snapSurfaceFootprintWidthCells(simulation::postImpact::postImpactColumnWidthMeters),
+                makeSurfaceVoxelColumn(readings.referenceVolumeChangeCubicMetersPerSquareMeter, radiusMeters),
+                makeSurfaceVoxelColumn(readings.columns.west.volumeChangeCubicMetersPerSquareMeter, radiusMeters),
+                makeSurfaceVoxelColumn(readings.columns.east.volumeChangeCubicMetersPerSquareMeter, radiusMeters)},
         render::world::computeSurfaceEmissionRadiance(readings.columns.west.surfaceTemperatureKelvin),
         render::world::computeSurfaceEmissionRadiance(readings.columns.east.surfaceTemperatureKelvin)};
 }
@@ -114,6 +118,17 @@ int runPlanetSurface(SDL_Window* window) {
     auto coolingReadings = *initialPlanet;
     auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
     inspector.publishSurfaceHeating(coolingReadings);
+    const auto publishCooling = [&](const SurfaceCoolingReadings& readings) {
+        const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
+        coolingReadings = readings;
+        heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+        if (explorer.flying || explorer.altitudeMeters > 0.0) {
+            const double ground = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
+            explorer.altitudeMeters = std::max(0.0, explorer.altitudeMeters + previousGround - ground);
+            if (explorer.altitudeMeters == 0.0) explorer.radialVelocityMetersPerSecond = 0.0;
+        }
+        inspector.publishSurfaceHeating(coolingReadings);
+    };
     auto requestedEastConvection = MantleConvection::Enabled;
     double confirmedSeconds = 0.0;
     double targetSeconds = 0.0;
@@ -163,16 +178,16 @@ int runPlanetSurface(SDL_Window* window) {
             }
             if (!timeControl) continue;
             switch (timeControl->action) {
-                case TimeAction::Reset:
-                    coolingReadings = *initialPlanet;
-                    coolingReadings.eastConvection = requestedEastConvection;
-                    heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
-                    inspector.publishSurfaceHeating(coolingReadings);
+                case TimeAction::Reset: {
+                    auto resetReadings = *initialPlanet;
+                    resetReadings.eastConvection = requestedEastConvection;
+                    publishCooling(resetReadings);
                     targetSeconds = confirmedSeconds = 0.0;
                     runningClock = false;
                     computing = failed = false;
                     coolingWorker.discardPending();
                     break;
+                }
                 case TimeAction::Jump:
                     targetSeconds += timeControl->durationSeconds;
                     requestCooling(targetSeconds);
@@ -192,9 +207,7 @@ int runPlanetSurface(SDL_Window* window) {
             computing = false;
             if (result->cooling) {
                 confirmedSeconds = result->seconds;
-                coolingReadings = *result->cooling;
-                heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
-                inspector.publishSurfaceHeating(coolingReadings);
+                publishCooling(*result->cooling);
             } else {
                 failed = true;
                 runningClock = false;
@@ -212,14 +225,15 @@ int runPlanetSurface(SDL_Window* window) {
 
         if (!navigation.opened) {
             advanceSurfaceExplorer(explorer, readPlanetSurfaceMotion(controls), radiusMeters, surfaceGravity,
-                                   maximumAltitudeMeters, std::min(realSeconds, 0.1));
+                                   maximumAltitudeMeters, std::min(realSeconds, 0.1), &heatingPatch.relief);
             updateSurfaceChunkStream(stream, explorer.chartMeters);
         }
         inspector.updateTelemetry({
             .isSimulationPaused = !runningClock,
             .worldElapsedSimulationClock = simulation::time::makeSimulationClock(confirmedSeconds),
         });
-        inspector.publishPlanetSurfaceReadings(coolingReadings.referenceTemperatureKelvin, explorer.altitudeMeters, explorer.flying,
+        inspector.publishPlanetSurfaceReadings(coolingReadings.referenceTemperatureKelvin, explorer.altitudeMeters,
+            readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.flying,
             runningClock, computing, failed, renderer.visibleChunkCount(), navigation.opened);
         if (!renderSurfaceFrame(window, graphicsDevice, renderer, inspector, explorer, stream, navigation,
                 static_cast<float>(coolingReadings.referenceTemperatureKelvin), heatingPatch)) {

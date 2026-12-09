@@ -34,7 +34,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         std::fprintf(stderr, "[surface-heating] East supply button failed.\n");
         return false;
     }
-    inspector.publishSurfaceHeating({columns->west.surfaceTemperatureKelvin, *columns, MantleConvection::Disabled});
+    inspector.publishSurfaceHeating({columns->west.surfaceTemperatureKelvin, *columns, MantleConvection::Disabled, 0.0});
     const bool hotAndCold = document->GetElementById("surface-west-temperature")->GetInnerRML() !=
         document->GetElementById("surface-east-temperature")->GetInnerRML();
     const bool resetSelection = click("surface-same-supply") &&

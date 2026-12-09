@@ -16,11 +16,44 @@ float3 projectChart(float2 chartMeters, float radiusMeters) {
         chartMeters.y / length);
 }
 
+PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint instanceIdentifier, float radius) {
+    const SurfaceVoxelFace face = uniforms.voxelFaces[instanceIdentifier];
+    const float4 bounds = face.footprintMeters;
+    const float4 layers = face.elevationsAndMaterial;
+    const float2 fraction = float2(grid) / float(cellsPerChunkSide);
+    const bool eastFacing = layers.z != 0.0 && bounds.x == bounds.z;
+    const bool southFacing = layers.z != 0.0 && !eastFacing;
+    const float2 coordinate = lerp(bounds.xy, bounds.zw, fraction);
+    const float elevation = lerp(layers.x, layers.y, eastFacing ? fraction.x : fraction.y);
+    const float3 sitePoint = projectChart(coordinate, radius);
+    const float3 siteEast = uniforms.heatingPatchEast.xyz;
+    const float3 siteSouth = uniforms.heatingPatchSouth.xyz;
+    const float3 siteUp = uniforms.heatingPatchUp.xyz;
+    const float3 outward = normalize(siteUp + siteEast * (coordinate.x / radius) + siteSouth * (coordinate.y / radius));
+    const float3 point = uniforms.heatingPatchOrigin.xyz + siteEast * sitePoint.x + siteUp * sitePoint.y + siteSouth * sitePoint.z;
+
+    PlanetSurfaceVertexOutput output;
+    output.clipPosition = mul(uniforms.viewProjection,
+        float4(point + outward * elevation - uniforms.eyeMetersAndRadius.xyz, 1.0));
+    output.radialNormal = eastFacing ? siteEast * layers.z : southFacing ? siteSouth * layers.z : outward;
+    output.chartMeters = eastFacing ? float2(coordinate.y, 2.0 * elevation) :
+        southFacing ? float2(coordinate.x, 2.0 * elevation) : point.xz / (1.0 + point.y / radius);
+    output.heatingCoordinates = float3(coordinate, 1.0);
+    output.materialRegion = layers.w;
+    output.wallGrain = layers.z != 0.0 ? 1u : 0u;
+    return output;
+}
+
 [shader("vertex")]
 PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint instanceIdentifier : SV_InstanceID) {
-    const float4 chunk = surfaceChunks[instanceIdentifier];
     const int cellsPerChunkSide = int(uniforms.localSunAndCellsPerSide.w);
     int2 grid = int2(vertexIdentifier % (cellsPerChunkSide + 1), vertexIdentifier / (cellsPerChunkSide + 1));
+    const float radius = uniforms.eyeMetersAndRadius.w;
+    if (uniforms.surfaceGrid.w != 0u) {
+        return drawVoxelFace(grid, cellsPerChunkSide, instanceIdentifier, radius);
+    }
+
+    const float4 chunk = surfaceChunks[instanceIdentifier];
     const uint coarseEdges = uint(chunk.w);
     // Collapse odd boundary vertices onto the preceding even vertex. The resulting edges are
     // whole coarse segments, so the rasterizer sees exactly the same endpoints on both sides.
@@ -32,13 +65,16 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
     }
     const float spacing = chunk.z / float(cellsPerChunkSide);
     const float2 chart = chunk.xy + float2(grid) * spacing;
-    const float radius = uniforms.eyeMetersAndRadius.w;
     const float3 position = projectChart(chart, radius);
     PlanetSurfaceVertexOutput output;
     output.radialNormal = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
+    const float3 elevatedPosition = position + output.radialNormal * uniforms.voxelColumnElevations.x;
+    output.clipPosition = mul(uniforms.viewProjection, float4(elevatedPosition - uniforms.eyeMetersAndRadius.xyz, 1.0));
     output.chartMeters = chart;
-    output.heatingPatchMeters = float2(dot(position, uniforms.heatingPatchEast.xyz) + uniforms.heatingPatchEast.w,
-        dot(position, uniforms.heatingPatchSouth.xyz) + uniforms.heatingPatchSouth.w);
-    output.clipPosition = mul(uniforms.viewProjection, float4(position - uniforms.eyeMetersAndRadius.xyz, 1.0));
+    output.heatingCoordinates = float3(dot(position, uniforms.heatingPatchEast.xyz) + uniforms.heatingPatchEast.w,
+        dot(position, uniforms.heatingPatchSouth.xyz) + uniforms.heatingPatchSouth.w,
+        uniforms.heatingPatchUp.y + dot(position / radius, uniforms.heatingPatchUp.xyz));
+    output.materialRegion = 0.0;
+    output.wallGrain = 0u;
     return output;
 }

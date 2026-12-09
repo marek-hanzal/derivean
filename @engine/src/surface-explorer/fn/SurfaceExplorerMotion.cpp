@@ -3,6 +3,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -48,13 +49,22 @@ glm::dvec3 surfaceDirectionToWorld(const SurfaceExplorer& explorer, glm::dvec3 d
     return explorer.east * direction.x + explorer.up * direction.y + explorer.south * direction.z;
 }
 
-SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, double radiusMeters) noexcept {
+double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
+    const SurfaceRelief* relief) noexcept {
+    if (!relief) return 0.0;
+    return sampleSurfaceReliefElevationMeters(*relief,
+        surfaceDirectionToWorld(explorer, chartUp(explorer.chartMeters, radiusMeters)), radiusMeters);
+}
+
+SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, double radiusMeters,
+    const SurfaceRelief* relief) noexcept {
     const auto up = chartUp(explorer.chartMeters, radiusMeters);
     const auto east = chartEast(up);
     const auto south = glm::cross(east, up);
     const auto forward = east * std::sin(explorer.yawRadians) - south * std::cos(explorer.yawRadians);
     return {
-        projectSurfaceChart(explorer.chartMeters, radiusMeters) + up * (eyeHeightMeters + explorer.altitudeMeters),
+        projectSurfaceChart(explorer.chartMeters, radiusMeters) +
+            up * (readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + eyeHeightMeters + explorer.altitudeMeters),
         forward * std::cos(explorer.pitchRadians) + up * std::sin(explorer.pitchRadians),
         east * std::cos(explorer.yawRadians) + south * std::sin(explorer.yawRadians), up,
     };
@@ -75,7 +85,8 @@ void toggleSurfaceFlight(SurfaceExplorer& explorer) noexcept {
 }
 
 void advanceSurfaceExplorer(SurfaceExplorer& explorer, SurfaceMotion motion, double radiusMeters,
-    double surfaceGravityMetersPerSecondSquared, double maximumAltitudeMeters, double seconds) noexcept {
+    double surfaceGravityMetersPerSecondSquared, double maximumAltitudeMeters, double seconds, const SurfaceRelief* relief) noexcept {
+    const double groundElevation = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
     const auto view = readSurfaceExplorerView(explorer, radiusMeters);
     const auto forward = explorer.flying ? view.look : glm::normalize(glm::cross(view.radialUp, view.right));
     const auto direction = (motion.forward * forward + motion.lateral * view.right) /
@@ -86,17 +97,28 @@ void advanceSurfaceExplorer(SurfaceExplorer& explorer, SurfaceMotion motion, dou
         : (motion.accelerated ? sprintMetersPerSecond : walkMetersPerSecond);
     const double radialMotion = glm::dot(direction, view.radialUp) * speed;
     const auto tangent = (direction * speed - radialMotion * view.radialUp) * seconds;
-    const auto advanced = view.radialUp + tangent / (radiusMeters + explorer.altitudeMeters);
+    const auto advanced = view.radialUp + tangent / (radiusMeters + groundElevation + explorer.altitudeMeters);
+    const auto previousChart = explorer.chartMeters;
     explorer.chartMeters = radiusMeters * glm::dvec2{advanced.x, advanced.z} / advanced.y;
-
+    double heightChange = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) - groundElevation;
     if (explorer.flying) {
-        explorer.altitudeMeters = std::clamp(explorer.altitudeMeters + radialMotion * seconds, 0.0, maximumAltitudeMeters);
+        explorer.altitudeMeters = std::clamp(explorer.altitudeMeters + radialMotion * seconds - heightChange,
+            0.0, maximumAltitudeMeters);
     } else {
         if (motion.jump && explorer.altitudeMeters == 0.0) {
             explorer.radialVelocityMetersPerSecond = jumpMetersPerSecond;
         }
-        explorer.altitudeMeters = std::max(0.0, explorer.altitudeMeters +
-            (explorer.radialVelocityMetersPerSecond - 0.5 * surfaceGravityMetersPerSecondSquared * seconds) * seconds);
+        double feetElevation = explorer.altitudeMeters;
+        if (explorer.altitudeMeters > 0.0 || heightChange < 0.0 || explorer.radialVelocityMetersPerSecond > 0.0) {
+            feetElevation += (explorer.radialVelocityMetersPerSecond -
+                0.5 * surfaceGravityMetersPerSecondSquared * seconds) * seconds;
+        }
+        // A single voxel layer is a step. Higher exposed faces block horizontal walking.
+        if (heightChange > std::max(0.0, feetElevation) + surfaceVoxelHeightMeters) {
+            explorer.chartMeters = previousChart;
+            heightChange = 0.0;
+        }
+        explorer.altitudeMeters = std::max(0.0, feetElevation - heightChange);
         explorer.radialVelocityMetersPerSecond = explorer.altitudeMeters > 0.0
             ? explorer.radialVelocityMetersPerSecond - surfaceGravityMetersPerSecondSquared * seconds : 0.0;
     }

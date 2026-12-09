@@ -40,6 +40,7 @@
         <div class="diagnostic-card">
             <div class="panel-heading">Planet surface</div>
             <div class="metric-row"><span class="metric-label">Reference temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Altitude</span><span id="surface-altitude" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Visible chunks</span><span id="surface-visible-chunks" class="metric-value"></span></div>

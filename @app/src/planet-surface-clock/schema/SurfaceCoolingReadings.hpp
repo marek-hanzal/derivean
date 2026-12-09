@@ -8,6 +8,7 @@ struct SurfaceCoolingReadings {
     double referenceTemperatureKelvin;
     simulation::postImpact::PostImpactColumnPairReadings columns;
     simulation::postImpact::MantleConvection eastConvection;
+    double referenceVolumeChangeCubicMetersPerSquareMeter;
 };
 
 } // namespace derivean::application

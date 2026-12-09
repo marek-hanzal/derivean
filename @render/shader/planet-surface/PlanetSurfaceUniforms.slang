@@ -2,23 +2,34 @@
 
 #include "space-sky/SpaceSkyLayout.slang"
 
+struct SurfaceVoxelFace {
+    float4 footprintMeters;
+    float4 elevationsAndMaterial;
+};
+
 struct PlanetSurfaceUniforms {
     float4x4 viewProjection;
     float4 eyeMetersAndRadius;
     float4 localSunAndCellsPerSide;
     float4 emissionRadiance;
-    uint4 surfaceGrid; // xy: origin in cells, z: cells per metre.
+    uint4 surfaceGrid; // xy: origin in cells, z: cells per metre, w: voxel face pass.
     float4 heatingPatchEast;
     float4 heatingPatchSouth;
     float4 westEmissionAndColumnWidth;
     float4 eastEmission;
+    float4 voxelColumnElevations;
+    float4 heatingPatchUp;
+    float4 heatingPatchOrigin;
+    SurfaceVoxelFace voxelFaces[9];
 };
 
 struct PlanetSurfaceVertexOutput {
     float4 clipPosition : SV_Position;
     float3 radialNormal : TEXCOORD0;
     float2 chartMeters : TEXCOORD1;
-    float2 heatingPatchMeters : TEXCOORD2;
+    float3 heatingCoordinates : TEXCOORD2; // East and south numerators and gnomonic denominator.
+    nointerpolation float materialRegion : TEXCOORD3;
+    nointerpolation uint wallGrain : TEXCOORD4;
 };
 
 struct PlanetSurfaceSkyUniforms {

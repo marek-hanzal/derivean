@@ -82,7 +82,7 @@ public:
     bool initializeSurfaceHeatingControls();
     std::optional<simulation::postImpact::MantleConvection> takeSurfaceHeatingSelection() noexcept;
     void publishSurfaceHeating(const SurfaceCoolingReadings& readings);
-    void publishPlanetSurfaceReadings(double temperatureKelvin, double altitudeMeters, bool flying,
+    void publishPlanetSurfaceReadings(double temperatureKelvin, double altitudeMeters, double groundElevationMeters, bool flying,
         bool running, bool computing, bool failed, std::size_t visibleChunks, bool navigationOpen);
     std::optional<double> publishPostImpactCooling(double elapsedSeconds);
     bool initializeElasticSamplePreview(ElasticSampleMode mode = ElasticSampleMode::Compression);

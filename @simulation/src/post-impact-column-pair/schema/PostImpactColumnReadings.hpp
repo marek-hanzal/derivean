@@ -7,6 +7,7 @@ struct PostImpactColumnReadings {
     double solidDepthMeters;
     double storedEnergyLossJoulesPerSquareMeter;
     double radiatedEnergyJoulesPerSquareMeter;
+    double volumeChangeCubicMetersPerSquareMeter;
 };
 
 } // namespace derivean::simulation::postImpact

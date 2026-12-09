@@ -1,5 +1,7 @@
 #include "post-impact-column-pair/constant/PostImpactColumnWidth.hpp"
 #include "post-impact-column-pair/fn/EvaluatePostImpactColumnPair.hpp"
+#include "post-impact-relief/constant/PostImpactPhaseDensity.hpp"
+#include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -40,7 +42,20 @@ int runPostImpactColumnPairTests() {
             0.05 * refined->east.solidDepthMeters &&
         std::abs(asymmetric->west.surfaceTemperatureKelvin - refined->west.surfaceTemperatureKelvin) <
             0.02 * refined->west.surfaceTemperatureKelvin;
-    const bool passed = sameStart && symmetry && phaseContrast && closes && converges;
+    constexpr double massKilograms = mantleDensityKilogramsPerCubicMeter;
+    const double halfSolidChange = volumeChangeFromSolidificationCubicMeters(
+        massKilograms, 0.5, mantleDensityKilogramsPerCubicMeter, mantleSolidDensityKilogramsPerCubicMeter);
+    const double solidVolume = 0.5 + halfSolidChange;
+    const bool volumeConservesMass = std::abs(0.5 * mantleDensityKilogramsPerCubicMeter +
+        solidVolume * mantleSolidDensityKilogramsPerCubicMeter - massKilograms) < 1e-10;
+    const bool reliefFromPhase = start->west.volumeChangeCubicMetersPerSquareMeter == 0.0 &&
+        start->east.volumeChangeCubicMetersPerSquareMeter == 0.0 &&
+        symmetric->east.volumeChangeCubicMetersPerSquareMeter == radial->volumeChangeCubicMetersPerSquareMeter &&
+        asymmetric->east.volumeChangeCubicMetersPerSquareMeter < asymmetric->west.volumeChangeCubicMetersPerSquareMeter &&
+        thousandYears->east.volumeChangeCubicMetersPerSquareMeter < thousandYears->west.volumeChangeCubicMetersPerSquareMeter &&
+        std::abs(asymmetric->east.volumeChangeCubicMetersPerSquareMeter - refined->east.volumeChangeCubicMetersPerSquareMeter) <
+            0.05 * std::abs(refined->east.volumeChangeCubicMetersPerSquareMeter);
+    const bool passed = sameStart && symmetry && phaseContrast && closes && converges && volumeConservesMass && reliefFromPhase;
     std::printf("[post-impact-columns] %s | start %d, symmetry %d, phase %d, energy %d, refinement %d\n",
         passed ? "PASS" : "FAIL", sameStart, symmetry, phaseContrast, closes, converges);
     std::printf("[post-impact-columns] %.1f m columns, 100 d west/east %.2f/%.2f K, %.5f/%.5f m solid, lateral %.4e J/m^2, "
@@ -48,6 +63,10 @@ int runPostImpactColumnPairTests() {
         asymmetric->west.surfaceTemperatureKelvin, asymmetric->east.surfaceTemperatureKelvin,
         asymmetric->west.solidDepthMeters, asymmetric->east.solidDepthMeters, asymmetric->westToEastJoulesPerSquareMeter,
         westResidual, eastResidual, refined->east.solidDepthMeters, measuredMilliseconds);
+    std::printf("[post-impact-columns] Volume brings no mass drift %d, contraction %d | west/east %.5f/%.5f m at 100 d, %.5f/%.5f m at 1000 yr.\n",
+        volumeConservesMass, reliefFromPhase, asymmetric->west.volumeChangeCubicMetersPerSquareMeter,
+        asymmetric->east.volumeChangeCubicMetersPerSquareMeter, thousandYears->west.volumeChangeCubicMetersPerSquareMeter,
+        thousandYears->east.volumeChangeCubicMetersPerSquareMeter);
     return passed ? 0 : 1;
 }
 

@@ -1,14 +1,13 @@
 #pragma once
 
+#include "surface-relief/schema/SurfaceRelief.hpp"
+
 #include <glm/vec3.hpp>
 
 namespace derivean::render::world {
 
 struct SurfaceHeatingPatch {
-    glm::dvec3 east;
-    glm::dvec3 up;
-    glm::dvec3 south;
-    double columnWidthMeters;
+    engine::surfaceExplorer::SurfaceRelief relief;
     glm::vec3 westEmission;
     glm::vec3 eastEmission;
 };

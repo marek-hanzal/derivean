@@ -73,6 +73,7 @@ constexpr GpuContractSuite suites[]{
     {"orbital-jump", {}, runDeviceContract<verifyOrbitalWarpWorkBudget>},
     {"hud-clock", {}, runDeviceContract<verifyHudSnapshotClock>},
     {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
+    {"surface-relief", "surfaceRelief", [](const GpuContractContext&) { return verifySurfaceRelief(); }},
     {"surface-heating", "surfaceHeating", runDeviceContract<verifySurfaceHeatingControls>},
     {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
     {"thermal-globe-time", {}, runDeviceContract<verifyThermalGlobeTime>},

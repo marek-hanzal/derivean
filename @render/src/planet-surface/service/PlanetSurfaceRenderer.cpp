@@ -10,6 +10,7 @@
 #include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-voxel-mesh/fn/ConfigureSurfaceVoxelMesh.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 
 #include <array>
@@ -112,8 +113,9 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const SurfaceHeatingPatch* heatingPatch) {
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
-    const auto view = readSurfaceExplorerView(explorer, radiusMeters);
-    selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_);
+    const auto* relief = heatingPatch != nullptr ? &heatingPatch->relief : nullptr;
+    const auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
+    selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief);
     if (!uploadVisibleChunks(commands)) {
         return false;
     }
@@ -132,16 +134,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)}, {localSun, static_cast<float>(cellsPerSurfaceChunkSide)}, {emissionRadiance_, 0.0f},
         {explorer.surfaceGridOriginCells, surfaceCellsPerMeter, 0U},
     };
-    if (heatingPatch != nullptr && glm::dot(explorer.up, heatingPatch->up) > 0.0) {
-        const auto axisInChart = [&explorer, radiusMeters](glm::dvec3 axis) {
-            return glm::vec4(glm::dvec4{glm::dot(axis, explorer.east), glm::dot(axis, explorer.up),
-                glm::dot(axis, explorer.south), glm::dot(axis, explorer.up) * radiusMeters});
-        };
-        surface.heatingPatchEast = axisInChart(heatingPatch->east);
-        surface.heatingPatchSouth = axisInChart(heatingPatch->south);
-        surface.westEmissionAndColumnWidth = {heatingPatch->westEmission, static_cast<float>(heatingPatch->columnWidthMeters)};
-        surface.eastEmission = {heatingPatch->eastEmission, 0.0f};
-    }
+    const auto voxelFaceCount = heatingPatch != nullptr ?
+        configureSurfaceVoxelMesh(surface, explorer, radiusMeters, *heatingPatch) : 0U;
     const PlanetSurfaceSkyUniforms sky{
         {glm::vec3(surfaceDirectionToWorld(explorer, view.look)), 0.0f},
         {glm::vec3(surfaceDirectionToWorld(explorer, view.right)) * tangentHalfAngle * aspectRatio, 0.0f},
@@ -165,6 +159,12 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         SDL_PushGPUVertexUniformData(commands, 0U, &surface, sizeof(surface));
         SDL_PushGPUFragmentUniformData(commands, 0U, &surface, sizeof(surface));
         SDL_DrawGPUIndexedPrimitives(pass, surfaceIndicesCount, static_cast<std::uint32_t>(visibleChunks_.size()), 0U, 0, 0U);
+        if (voxelFaceCount != 0U) {
+            surface.surfaceGrid.w = 1U;
+            SDL_PushGPUVertexUniformData(commands, 0U, &surface, sizeof(surface));
+            SDL_PushGPUFragmentUniformData(commands, 0U, &surface, sizeof(surface));
+            SDL_DrawGPUIndexedPrimitives(pass, surfaceIndicesCount, voxelFaceCount, 0U, 0, 0U);
+        }
     }
     SDL_BindGPUGraphicsPipeline(pass, skyPipeline_);
     sky_.bind(pass);
