@@ -141,6 +141,12 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 - **Fourier, J. (1822)** and **Patankar, S. V. (1980).** [Conduction and control-volume references](#magma-ocean-physics--material-properties). The stratified bench uses paired conductive fluxes between adjacent enthalpy volumes in `@simulation/src/conductive-layer-column/fn/AdvanceConductiveLayerColumn.cpp`. The top couples the half-cell conductive resistance with the existing blackbody boundary. The [crack fill test](architecture.md#filling-and-freezing-the-captured-cuts) reuses the half-cell resistance for frozen-temperature crack walls. Both use the Table 1 silicate conductivity from Monteux, Qaddah, & Andrault (2023).
 
+### Pressure-fed crack
+
+- **Witherspoon, P. A., Wang, J. S. Y., Iwai, K., & Gale, J. E. (1980).** *Validity of Cubic Law for Fluid Flow in a Deformable Rock Fracture.* Water Resources Research, 16(6), 1016–1024. [DOI](https://doi.org/10.1029/WR016i006p01016).
+  - **Informs:** The planar laminar cubic-law flow between parallel no-slip walls in `@simulation/src/crack-feed/fn/EvaluateCrackFeed.cpp`. The lab uses the instantaneous gap left by the cooling inlet.
+- **Giordano, D., Russell, J. K., & Dingwell, D. B. (2008).** [Silicate melt viscosity model and catalog calibration](#magma-ocean-physics--material-properties). The inlet uses the existing dry peridotite melt viscosity evaluated at the liquidus.
+
 ### Elastic skin bending
 
 - **Smith, B. R. (2005).** *Three-dimensional Deformation and Stress Models: Exploring One-Thousand Years of Earthquake History Along the San Andreas Fault System.* PhD dissertation, Scripps Institution of Oceanography, University of California, San Diego. [§3.3.2.3, equations 3.12–3.14](https://www.soest.hawaii.edu/earthsciences_archive/FACULTY/smithkonter/research/BSmith_PhD_Thesis.pdf#page=83).

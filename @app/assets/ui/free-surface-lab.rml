@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Crack fill</title>
+    <title>DeRivean · Crack feed</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -65,6 +65,14 @@
         <div class="metric-row"><span class="metric-label">New faces / excess</span><span id="thermal-transfer-energy" class="metric-value"></span></div>
     </div>
     <div class="diagnostic-card free-surface-bending">
+        <div class="panel-heading simulation-time-heading">
+            <span>Crack feed</span><span id="crack-feed-status" class="metric-value"></span>
+        </div>
+        <div class="metric-row"><span class="metric-label">Age / inlet freeze</span><span id="crack-feed-time" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Clear inlet aperture</span><span id="crack-feed-aperture" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Reached / slot length</span><span id="crack-feed-reach" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Delivered / remaining</span><span id="crack-feed-mass" class="metric-value"></span></div>
+        <div class="section-divider"></div>
         <div class="panel-heading simulation-time-heading">
             <span>Crack contact</span><span id="crack-contact-status" class="metric-value"></span>
         </div>

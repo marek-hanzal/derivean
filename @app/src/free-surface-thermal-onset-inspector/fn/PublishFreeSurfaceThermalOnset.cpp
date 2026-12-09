@@ -1,6 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "free-surface-crack-bridge-inspector/fn/PublishFreeSurfaceCrackBridge.hpp"
+#include "free-surface-crack-feed-inspector/fn/PublishFreeSurfaceCrackFeed.hpp"
 #include "free-surface-crack-fill-inspector/fn/PublishFreeSurfaceCrackFill.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-thermal-load-transfer-inspector/fn/PublishFreeSurfaceThermalLoadTransfer.hpp"
@@ -105,6 +106,7 @@ void DiagnosticHud::publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset
     publishFreeSurfaceThermalLoadTransfer(document, history.connectedStripTransfer);
     publishFreeSurfaceCrackBridge(document, history.connectedStripTransfer);
     publishFreeSurfaceCrackFill(document, history.connectedStripTransfer, elapsedSeconds);
+    publishFreeSurfaceCrackFeed(document, history.connectedStripTransfer, elapsedSeconds);
     if (freeSurfaceCrackContactControls_) {
         const auto& transfer = history.connectedStripTransfer;
         freeSurfaceCrackContactControls_->setReference(transfer ? &transfer->transfer : nullptr);
