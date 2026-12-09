@@ -93,7 +93,7 @@ int runPostImpactLidNeighborTests() {
         laterLid.edgeIndices.front(), laterLid.edgeIndices.back(), laterLid.sharedRegionIndex,
         *firstFailure / yearSeconds, neighbor.bands.front().fractureAgeSeconds.value_or(0.0) / yearSeconds,
         neighbor.bands.back().fractureAgeSeconds.value_or(0.0) / yearSeconds);
-    std::printf("[post-impact-lid-neighbor] first event transfer %+.9g Pa, neighbor at primary event %.9g Pa held versus %.9g Pa released; neighbor slip at 100 kyr %+.9g m\n",
+    std::printf("[post-impact-lid-neighbor] first event transfer %+.9g Pa, neighbor stress before own fracture %.9g Pa held versus %.9g Pa released; neighbor slip at 100 kyr %+.9g m\n",
         releasedLid.shear.neighborShallowStressChangeAtPrimaryFracturePascals,
         heldBand.stressBeforeFracturePascals, releasedBand.stressBeforeFracturePascals, neighbor.bands.front().slipMeters);
     std::printf("[post-impact-lid-neighbor] available work %.9g J/m held versus %.9g J/m released, threshold %.9g J/m\n",
