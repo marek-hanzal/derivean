@@ -4,6 +4,7 @@
 
 // Matches PostImpactPlanetResolution.hpp and ThermalGlobeUniforms.hpp.
 static const int postImpactPlanetRegionCount = 42;
+static const int regionNeighborGroupsPerCell = 2;
 
 struct ThermalGlobeUniforms {
     float4x4 inverseViewProjection;
@@ -15,6 +16,7 @@ struct ThermalGlobeUniforms {
     float4 regionalMapOptions;
     float4 regionalDirections[postImpactPlanetRegionCount];
     float4 regionalColors[postImpactPlanetRegionCount];
+    uint4 regionalNeighborGroups[regionNeighborGroupsPerCell * postImpactPlanetRegionCount];
 };
 
 struct ThermalGlobeVertexOutput {

@@ -1,0 +1,88 @@
+#pragma once
+
+#include "camera/fn/CameraOperations.hpp"
+#include "planet-temperature-map/fn/BuildPlanetTemperatureMap.hpp"
+#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <glm/geometric.hpp>
+
+namespace derivean::application::test {
+
+template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>
+bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, float aspectRatio,
+    const RenderFrame& renderFrame, const ReadPixel& readPixel, const UnmapPixels& unmapPixels) {
+    using namespace simulation::postImpact;
+    const auto direction = glm::normalize(engine::camera::computeActiveCameraPosition(camera));
+    const auto regionalCooling = evaluatePostImpactPlanetCooling(0.0);
+    if (!regionalCooling) return false;
+    const auto map = render::world::buildPlanetTemperatureMap(*regionalCooling);
+    const auto readsLandingRegion = [&](const engine::camera::CameraState& view) {
+        const auto landing = engine::surfaceExplorer::pickSurfaceDestination(view, {0.5f, 0.5f}, aspectRatio);
+        if (!landing || !renderFrame(view, 100.0f, &map, false)) return false;
+        const auto region = locatePostImpactPlanetRegion({landing->x, landing->y, landing->z});
+        const auto expected = map.temperatureColors[region] * 255.0f;
+        const auto pixel = readPixel(0, 0);
+        unmapPixels();
+        return std::abs(pixel[0] - expected.r) < 2.0f && std::abs(pixel[1] - expected.g) < 2.0f &&
+            std::abs(pixel[2] - expected.b) < 2.0f;
+    };
+    auto flatCamera = camera;
+    flatCamera.orbitalFlatMapEnabled = true;
+    flatCamera.orbitalFlatCenterLonRadians = std::atan2(-direction.z, direction.x);
+    flatCamera.orbitalFlatCenterLatRadians = std::asin(direction.y);
+    const bool regionMatches = readsLandingRegion(camera) && readsLandingRegion(flatCamera);
+    std::printf("[thermal-globe-legend] CPU region matches sphere and flat temperature layer: %s\n", regionMatches ? "PASS" : "FAIL");
+
+    // Center both projections on a real cell edge. A uniform fill isolates the stroke from temperature contrast.
+    const auto& edges = postImpactPlanetGrid().edges;
+    const auto& midpoint = std::ranges::min_element(edges, {}, [](const auto& edge) {
+        return std::abs(edge.midpointDirection.coordinateY);
+    })->midpointDirection;
+    PostImpactPlanetCooling uniformCooling{};
+    uniformCooling.surfaceTemperaturesKelvin.fill(100.0);
+    const auto uniformMap = render::world::buildPlanetTemperatureMap(uniformCooling);
+    const auto strokeWidth = [&](const engine::camera::CameraState& view) {
+        if (!renderFrame(view, 100.0f, &uniformMap, false)) return 0;
+        const auto baseline = readPixel(0, 0);
+        unmapPixels();
+        if (!renderFrame(view, 100.0f, &uniformMap, true)) return 0;
+        const auto touchesStroke = [&](int column, int row) {
+            const auto pixel = readPixel(column, row);
+            return std::abs(pixel[0] - baseline[0]) + std::abs(pixel[1] - baseline[1]) +
+                std::abs(pixel[2] - baseline[2]) > 16;
+        };
+        int horizontal = 0;
+        int vertical = 0;
+        for (int offset = -5; offset <= 5; ++offset) {
+            horizontal += touchesStroke(offset, 0);
+            vertical += touchesStroke(0, offset);
+        }
+        unmapPixels();
+        return std::min(horizontal, vertical);
+    };
+    auto edgeCamera = camera;
+    edgeCamera.orbitalAzimuthRadians = std::atan2(midpoint.coordinateZ, midpoint.coordinateX);
+    edgeCamera.orbitalElevationRadians = std::asin(midpoint.coordinateY);
+    const int sphereWidth = strokeWidth(edgeCamera);
+    edgeCamera.orbitalDistanceUnits = 12.0f;
+    const int sphereZoomedWidth = strokeWidth(edgeCamera);
+    flatCamera.orbitalFlatCenterLonRadians = -edgeCamera.orbitalAzimuthRadians;
+    flatCamera.orbitalFlatCenterLatRadians = edgeCamera.orbitalElevationRadians;
+    const int flatWidth = strokeWidth(flatCamera);
+    flatCamera.orbitalFlatZoom = 3.0f;
+    const int flatZoomedWidth = strokeWidth(flatCamera);
+    const auto stable = [](int first, int second) {
+        return first > 0 && first <= 5 && second > 0 && second <= 5 && std::abs(first - second) <= 1;
+    };
+    const bool grid = stable(sphereWidth, sphereZoomedWidth) && stable(flatWidth, flatZoomedWidth);
+    std::printf("[thermal-globe-grid] sphere %d/%d px, flat %d/%d px across zoom levels (%s)\n",
+        sphereWidth, sphereZoomedWidth, flatWidth, flatZoomedWidth, grid ? "PASS" : "FAIL");
+    return regionMatches && grid;
+}
+
+} // namespace derivean::application::test

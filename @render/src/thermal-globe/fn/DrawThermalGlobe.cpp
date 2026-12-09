@@ -83,7 +83,8 @@ bool drawThermalGlobe(
     float viewportAspectRatio,
     float temperatureKelvin,
     float emissivity,
-    std::optional<glm::dvec3> playerDirection, const PlanetTemperatureMap* regionalMap, bool showSurfaceTemperature
+    std::optional<glm::dvec3> playerDirection, const PlanetTemperatureMap* regionalMap,
+    bool showSurfaceTemperature, bool showRegionGrid
 ) {
     const auto projection = engine::camera::computeReversedZProjectionMatrix(
         camera.verticalFieldOfViewRadians, viewportAspectRatio, 0.08f, 100.0f
@@ -101,12 +102,13 @@ bool drawThermalGlobe(
         .mapScaleAndVisibility = {mapScale.x, mapScale.y, camera.orbitalFlatMapEnabled ? 1.0f : 0.0f, camera.orbitalUnlitEnabled ? 1.0f : 0.0f},
         .spaceSky = spaceSky,
         .surfaceLocationArrow = projectSurfaceLocation(camera, observer, viewProjection, mapScale, playerDirection),
-        .regionalMapOptions = {}, .regionalDirections = {}, .regionalColors = {},
+        .regionalMapOptions = {}, .regionalDirections = {}, .regionalColors = {}, .regionalNeighborGroups = {},
     };
     if (regionalMap != nullptr) {
-        uniforms.regionalMapOptions = {1.0f, showSurfaceTemperature ? 1.0f : 0.0f, 0.0f, 0.0f};
+        uniforms.regionalMapOptions = {1.0f, showSurfaceTemperature ? 1.0f : 0.0f, showRegionGrid ? 1.0f : 0.0f, 0.0f};
         uniforms.regionalDirections = regionalMap->directions;
         uniforms.regionalColors = showSurfaceTemperature ? regionalMap->temperatureColors : regionalMap->emissionColors;
+        if (showRegionGrid) uniforms.regionalNeighborGroups = regionalMap->neighborGroups;
     }
     SDL_GPUColorTargetInfo target{};
     target.texture = colorTarget;

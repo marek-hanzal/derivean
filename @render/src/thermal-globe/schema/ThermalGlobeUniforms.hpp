@@ -1,7 +1,7 @@
 #pragma once
 
 #include "space-sky/schema/SpaceSkyLayout.hpp"
-#include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
+#include "planet-temperature-map/schema/PlanetTemperatureMap.hpp"
 
 #include <array>
 #include <glm/mat4x4.hpp>
@@ -19,7 +19,9 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 regionalMapOptions;
     std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> regionalDirections;
     std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> regionalColors;
+    std::array<glm::uvec4, regionNeighborGroupsPerCell * ::derivean::simulation::postImpact::postImpactPlanetRegionCount> regionalNeighborGroups;
 };
-static_assert(sizeof(ThermalGlobeUniforms) == 224U + 32U * ::derivean::simulation::postImpact::postImpactPlanetRegionCount);
+static_assert(sizeof(ThermalGlobeUniforms) == 224U +
+    (32U + 16U * regionNeighborGroupsPerCell) * ::derivean::simulation::postImpact::postImpactPlanetRegionCount);
 
 } // namespace derivean::render::world

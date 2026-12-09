@@ -53,6 +53,10 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             navigation.camera.orbitalFlatMapEnabled = !navigation.camera.orbitalFlatMapEnabled;
             return true;
         }
+        if (navigation.opened && event.key.key == SDLK_G) {
+            navigation.showRegionGrid = !navigation.showRegionGrid;
+            return true;
+        }
     }
 
     if (!navigation.opened) return false;

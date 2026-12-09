@@ -34,7 +34,8 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
         if (navigation.opened) {
             drawn = renderer.drawNavigationGlobe(commands, screen, navigation.camera, aspectRatio, temperatureKelvin,
                 static_cast<float>(simulation::postImpact::bareSurfaceEmissivity), surfaceExplorerDirection(explorer, radiusMeters),
-                temperatureMap, navigation.mapMode == engine::camera::OrbitalDiagnosticOverlayMode::ThermalState);
+                temperatureMap, navigation.mapMode == engine::camera::OrbitalDiagnosticOverlayMode::ThermalState,
+                navigation.showRegionGrid);
         } else {
             auto* depth = graphicsDevice.prepareDepthTarget(width, height);
             drawn = depth != nullptr && renderer.draw(commands, screen, depth, explorer, stream,

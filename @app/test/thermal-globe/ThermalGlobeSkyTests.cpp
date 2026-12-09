@@ -1,11 +1,8 @@
 #include "GpuContractTests.hpp"
+#include "ThermalGlobeMapChecks.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
-#include "planet-temperature-map/fn/BuildPlanetTemperatureMap.hpp"
-#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
-#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
-#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
@@ -52,13 +49,13 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     double elapsedMilliseconds = 0.0;
     const std::uint8_t* pixels = nullptr;
     const auto renderFrame = [&](const engine::camera::CameraState& camera, float temperatureKelvin = 181.0f,
-        const render::world::PlanetTemperatureMap* map = nullptr) {
+        const render::world::PlanetTemperatureMap* map = nullptr, bool showGrid = false) {
         auto* drawCommands = SDL_AcquireGPUCommandBuffer(device);
         if (drawCommands == nullptr) {
             return false;
         }
         if (!render::world::drawThermalGlobe(drawCommands, color.get(), pipeline, textures, camera,
-                static_cast<float>(width) / height, temperatureKelvin, 1.0f, std::nullopt, map, map != nullptr)) {
+                static_cast<float>(width) / height, temperatureKelvin, 1.0f, std::nullopt, map, map != nullptr, showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
             return false;
         }
@@ -202,28 +199,14 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     const auto convectingSurface = surfaceColor(2340.0f);
     const auto bareSurfaceAfterOneDay = surfaceColor(862.0f);
     const auto coldSurface = surfaceColor(181.0f);
-    using namespace simulation::postImpact;
-    const auto direction = glm::normalize(engine::camera::computeActiveCameraPosition(camera));
-    const auto regionalCooling = evaluatePostImpactPlanetCooling(0.0);
-    if (!regionalCooling) return false;
-    const auto map = render::world::buildPlanetTemperatureMap(*regionalCooling);
-    const auto readsLandingRegion = [&](const engine::camera::CameraState& view) {
-        const auto landing = engine::surfaceExplorer::pickSurfaceDestination(view, {0.5f, 0.5f}, static_cast<float>(width) / height);
-        if (!landing) return false;
-        if (!renderFrame(view, 100.0f, &map)) return false;
-        const auto region = locatePostImpactPlanetRegion({landing->x, landing->y, landing->z});
-        const auto expected = map.temperatureColors[region] * 255.0f;
-        const auto* center = pixels + ((height / 2U) * width + width / 2U) * 4U;
-        const bool matches = std::abs(center[blueFirst ? 2 : 0] - expected.r) < 2.0f &&
-            std::abs(center[1] - expected.g) < 2.0f && std::abs(center[blueFirst ? 0 : 2] - expected.b) < 2.0f;
-        SDL_UnmapGPUTransferBuffer(device, download.get());
-        return matches;
+    const auto readCenterPixel = [&](int horizontalOffset, int verticalOffset) -> std::array<int, 3> {
+        const int column = static_cast<int>(width / 2U) + horizontalOffset;
+        const int row = static_cast<int>(height / 2U) + verticalOffset;
+        const auto* pixel = pixels + (row * width + column) * 4U;
+        return {pixel[blueFirst ? 2 : 0], pixel[1], pixel[blueFirst ? 0 : 2]};
     };
-    auto flatCamera = camera;
-    flatCamera.orbitalFlatMapEnabled = true;
-    flatCamera.orbitalFlatCenterLonRadians = std::atan2(-direction.z, direction.x);
-    flatCamera.orbitalFlatCenterLatRadians = std::asin(direction.y);
-    const bool regionalMap = readsLandingRegion(camera) && readsLandingRegion(flatCamera);
+    const bool regionalMap = verifyThermalGlobeMapLayers(camera, static_cast<float>(width) / height,
+        renderFrame, readCenterPixel, [&] { SDL_UnmapGPUTransferBuffer(device, download.get()); });
     const bool hotSurfaceKeepsColor = yearZero[0] > 180 && yearZero[0] < 252 && yearZero[0] > yearZero[1] + 8 &&
         yearZero[1] > yearZero[2] + 8 && convectingSurface[0] > convectingSurface[1] + 25 &&
         convectingSurface[1] > convectingSurface[2] + 25;
@@ -243,7 +226,6 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         "limb Sun %.1f/%.1f and Moon %.1f/%.1f | 1440x900 submit-to-fence %.2f ms (%s).\n",
         litRim, nightSide, sun, zoomedSun, moon, zoomedMoon, ribbon, darkSky, coveredSun, visibleSun, coveredMoon, visibleMoon,
         initialFrameMilliseconds, passed ? "PASS" : "FAIL");
-    std::printf("[thermal-globe-legend] CPU region matches sphere and flat temperature layer: %s\n", regionalMap ? "PASS" : "FAIL");
     return passed && hotSurfaceKeepsColor && surfaceGlowFades && regionalMap;
 }
 

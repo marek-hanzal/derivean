@@ -7,7 +7,7 @@ float3 directionFromThermalMapCoordinates(float2 latitudeLongitudeDegrees) {
     return float3(cos(angle.y) * cos(angle.x), sin(angle.y), -cos(angle.y) * sin(angle.x));
 }
 
-float3 sampleThermalGlobeRegion(float3 direction, ConstantBuffer<ThermalGlobeUniforms> uniforms) {
+int locateThermalGlobeRegion(float3 direction, ConstantBuffer<ThermalGlobeUniforms> uniforms) {
     int closestRegion = 0;
     float closestDot = -2.0;
     // The same nearest Voronoi center defines the CPU region at the landing point.
@@ -18,5 +18,5 @@ float3 sampleThermalGlobeRegion(float3 direction, ConstantBuffer<ThermalGlobeUni
             closestRegion = region;
         }
     }
-    return uniforms.regionalColors[closestRegion].xyz;
+    return closestRegion;
 }

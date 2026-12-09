@@ -13,6 +13,7 @@ struct SurfaceNavigation {
     std::optional<glm::vec2> pressedAt;
     bool opened = false;
     bool dragged = false;
+    bool showRegionGrid = true;
 };
 
 } // namespace derivean::application

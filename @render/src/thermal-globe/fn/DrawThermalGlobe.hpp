@@ -23,7 +23,7 @@ bool drawThermalGlobe(
     float temperatureKelvin,
     float emissivity,
     std::optional<glm::dvec3> playerDirection = std::nullopt,
-    const PlanetTemperatureMap* regionalMap = nullptr, bool showSurfaceTemperature = false
+    const PlanetTemperatureMap* regionalMap = nullptr, bool showSurfaceTemperature = false, bool showRegionGrid = false
 );
 
 } // namespace derivean::render::world
