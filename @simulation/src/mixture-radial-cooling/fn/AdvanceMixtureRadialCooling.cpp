@@ -49,7 +49,9 @@ template <typename Shell>
         const double inwardResponseFactor = 1.0 + inwardConductance * inwardResponse;
         const double effectiveConductance = inwardConductance / inwardResponseFactor;
         // An adiabatically rising parcel expands. The same convective flux must leave the donor and enter the receiver.
-        const double adiabaticConductance = (convectiveConductance / inwardResponseFactor) * shell.inwardAdiabaticTemperatureRiseRatio;
+        // Pure conduction has no adiabatic correction (docs/credits.md, Magma Ocean Physics).
+        const double adiabaticConductance = trial.inwardConvectionActive
+            ? (convectiveConductance / inwardResponseFactor) * shell.inwardAdiabaticTemperatureRiseRatio : 0.0;
         trial.inwardHeatingAtReferenceWattsPerSquareMeter = effectiveConductance *
             (inwardUnforcedTemperatureKelvin - unforcedLocal) - adiabaticConductance * unforcedLocal;
         trial.uncoupledFraction = 1.0 / (1.0 + stepResponse * (effectiveConductance + adiabaticConductance));
