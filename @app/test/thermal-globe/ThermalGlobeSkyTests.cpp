@@ -13,6 +13,7 @@
 #include <glm/geometric.hpp>
 #include <cstdio>
 #include <memory>
+#include <optional>
 
 namespace derivean::application::test {
 
@@ -49,13 +50,14 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     double elapsedMilliseconds = 0.0;
     const std::uint8_t* pixels = nullptr;
     const auto renderFrame = [&](const engine::camera::CameraState& camera, float temperatureKelvin = 181.0f,
-        const render::world::PlanetTemperatureMap* map = nullptr, bool showGrid = false) {
+        const render::world::PlanetTemperatureMap* map = nullptr, bool showGrid = false,
+        std::optional<glm::dvec3> playerDirection = std::nullopt) {
         auto* drawCommands = SDL_AcquireGPUCommandBuffer(device);
         if (drawCommands == nullptr) {
             return false;
         }
         if (!render::world::drawThermalGlobe(drawCommands, color.get(), pipeline, textures, camera,
-                static_cast<float>(width) / height, temperatureKelvin, 1.0f, std::nullopt, map, map != nullptr, showGrid)) {
+                static_cast<float>(width) / height, temperatureKelvin, 1.0f, playerDirection, map, map != nullptr, showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
             return false;
         }
@@ -205,8 +207,10 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         const auto* pixel = pixels + (row * width + column) * 4U;
         return {pixel[blueFirst ? 2 : 0], pixel[1], pixel[blueFirst ? 0 : 2]};
     };
+    const auto unmapPixels = [&] { SDL_UnmapGPUTransferBuffer(device, download.get()); };
     const bool regionalMap = verifyThermalGlobeMapLayers(camera, static_cast<float>(width) / height,
-        renderFrame, readCenterPixel, [&] { SDL_UnmapGPUTransferBuffer(device, download.get()); });
+        renderFrame, readCenterPixel, unmapPixels);
+    const bool playerMarker = verifyThermalGlobePlayerMarker(renderFrame, readCenterPixel, unmapPixels);
     const bool hotSurfaceKeepsColor = yearZero[0] > 180 && yearZero[0] < 252 && yearZero[0] > yearZero[1] + 8 &&
         yearZero[1] > yearZero[2] + 8 && convectingSurface[0] > convectingSurface[1] + 25 &&
         convectingSurface[1] > convectingSurface[2] + 25;
@@ -226,7 +230,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         "limb Sun %.1f/%.1f and Moon %.1f/%.1f | 1440x900 submit-to-fence %.2f ms (%s).\n",
         litRim, nightSide, sun, zoomedSun, moon, zoomedMoon, ribbon, darkSky, coveredSun, visibleSun, coveredMoon, visibleMoon,
         initialFrameMilliseconds, passed ? "PASS" : "FAIL");
-    return passed && hotSurfaceKeepsColor && surfaceGlowFades && regionalMap;
+    return passed && hotSurfaceKeepsColor && surfaceGlowFades && regionalMap && playerMarker;
 }
 
 } // namespace derivean::application::test

@@ -25,6 +25,8 @@ Tab opens the navigation globe centered on the current position. Dragging rotate
 
 G toggles the navigation grid in both projections and both map layers. It starts visible. Use the same cell centers and neighbors as the regional simulation. The shader measures each neighboring bisector in screen pixels using derivatives of the projected direction, so the antialiased stroke keeps its width as the view zooms.
 
+The compass marker anchors its tip to the projected player location. Its red and black faces share a black outline and a notched rear. The marker is 46 drawable pixels high at the default zoom. It follows the flat projection scale, or scales inversely with the camera's distance to the nearest point on the globe. Antialiasing keeps a one-pixel transition at the edge.
+
 ### Year zero after the Theia impact
 
 The planetary clock starts immediately after the Theia impact. Use a fully molten, hot condensed Earth. The radial model supplies the depth-dependent reference and [the regional model](#planetary-surface-temperatures) redistributes part of that heat across the mantle. The initial condition collapses the impact shock, rapid deformation and metal redistribution into the starting state. Its inventory includes the condensed planet. The disk, ejecta and silicate vapor are outside that inventory. The initial pressure is measured from the outer boundary of the condensed mantle.

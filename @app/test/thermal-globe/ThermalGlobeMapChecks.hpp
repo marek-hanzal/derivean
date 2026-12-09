@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/fn/CameraOperations.hpp"
+#include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "planet-temperature-map/fn/BuildPlanetTemperatureMap.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
@@ -83,6 +84,50 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     std::printf("[thermal-globe-grid] sphere %d/%d px, flat %d/%d px across zoom levels (%s)\n",
         sphereWidth, sphereZoomedWidth, flatWidth, flatZoomedWidth, grid ? "PASS" : "FAIL");
     return regionMatches && grid;
+}
+
+template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>
+bool verifyThermalGlobePlayerMarker(const RenderFrame& renderFrame, const ReadPixel& readPixel, const UnmapPixels& unmapPixels) {
+    engine::camera::CameraState camera{};
+    camera.orbitalAzimuthRadians = 0.0f;
+    camera.orbitalElevationRadians = 0.0f;
+    const glm::dvec3 playerDirection{1.0, 0.0, 0.0};
+    const auto isRed = [](const auto& pixel) { return pixel[0] > 170 && pixel[1] < 75 && pixel[2] < 90; };
+    const auto isBlack = [](const auto& pixel) { return std::ranges::max(pixel) < 45; };
+    const auto redHeight = [&](const engine::camera::CameraState& view) {
+        if (!renderFrame(view, 4000.0f, nullptr, false, playerDirection)) return 0;
+        int height = 0;
+        for (int row = 1; row < 100; ++row) {
+            for (int column = 1; column < 40; ++column) {
+                if (isRed(readPixel(column, -row))) height = row;
+            }
+        }
+        unmapPixels();
+        return height;
+    };
+    if (!renderFrame(camera, 4000.0f)) return false;
+    const auto uncoveredNotch = readPixel(0, -39);
+    unmapPixels();
+    if (!renderFrame(camera, 4000.0f, nullptr, false, playerDirection)) return false;
+    const bool shape = isRed(readPixel(5, -26)) && isBlack(readPixel(-5, -26)) && isBlack(readPixel(9, -26)) &&
+        readPixel(0, -39) == uncoveredNotch && isRed(readPixel(12, -39));
+    unmapPixels();
+
+    const int normalSphere = redHeight(camera);
+    auto zoomedSphere = camera;
+    zoomedSphere.orbitalDistanceUnits = (camera.orbitalDistanceUnits + engine::globe::orbitalGlobeRenderRadius) / 2.0f;
+    const int enlargedSphere = redHeight(zoomedSphere);
+    camera.orbitalFlatMapEnabled = true;
+    const int normalMap = redHeight(camera);
+    camera.orbitalFlatZoom = 2.0f;
+    const int enlargedMap = redHeight(camera);
+    const auto doubles = [](int normal, int enlarged) {
+        return normal >= 39 && normal <= 46 && std::abs(enlarged - 2 * normal) <= 3;
+    };
+    const bool passed = shape && doubles(normalSphere, enlargedSphere) && doubles(normalMap, enlargedMap);
+    std::printf("[thermal-globe-marker] compass shape=%d, globe %d/%d px, flat %d/%d px (%s)\n",
+        shape, normalSphere, enlargedSphere, normalMap, enlargedMap, passed ? "PASS" : "FAIL");
+    return passed;
 }
 
 } // namespace derivean::application::test

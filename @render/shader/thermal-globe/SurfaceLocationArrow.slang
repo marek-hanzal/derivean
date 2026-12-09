@@ -1,13 +1,32 @@
 #pragma once
 
-// The arrow tip marks the player location. Its size is fixed in drawable pixels.
+float distanceToArrowEdge(float2 point, float2 start, float2 end) {
+    const float2 edge = end - start;
+    const float alongEdge = saturate(dot(point - start, edge) / dot(edge, edge));
+    return length(point - (start + alongEdge * edge));
+}
+
+// Position and visibility come from the globe projection. Only antialiasing stays one pixel wide.
 float3 drawSurfaceLocationArrow(float3 displayColor, float2 clipCoordinates, float2 pixelSize, float4 arrow) {
-    const float2 offset = (clipCoordinates - arrow.xy) / pixelSize;
-    const float height = offset.y;
-    const float tipHalfWidth = clamp(height * 0.8, 0.0, 9.0);
-    const float interior = max(min(min(height, 11.0 - height), tipHalfWidth - abs(offset.x)),
-        min(min(height - 10.0, 23.0 - height), 3.0 - abs(offset.x)));
-    const float outline = smoothstep(-1.75, -0.75, interior) * arrow.z;
-    const float fill = smoothstep(-0.5, 0.5, interior) * arrow.z;
-    return lerp(lerp(displayColor, float3(0.025, 0.042, 0.06), outline), float3(0.32, 0.93, 1.0), fill);
+    if (arrow.z <= 0.0) return displayColor;
+    const float2 tip = float2(0.0, 0.0);
+    const float2 rearCorner = float2(18.0, 46.0);
+    const float2 rearNotch = float2(0.0, 32.0);
+    const float2 pixelOffset = (clipCoordinates - arrow.xy) / pixelSize;
+    const float2 mirroredPixels = float2(abs(pixelOffset.x), pixelOffset.y);
+    if (any(mirroredPixels > rearCorner * arrow.w + 0.5) || mirroredPixels.y < -0.5) return displayColor;
+
+    const float2 point = mirroredPixels / arrow.w;
+    const float halfWidth = point.y * (rearCorner.x / rearCorner.y);
+    const float rearEdge = lerp(rearNotch.y, rearCorner.y, point.x / rearCorner.x);
+    const bool inside = point.x <= halfWidth && point.y <= rearEdge;
+    const float edgeDistance = min(distanceToArrowEdge(point, tip, rearCorner), distanceToArrowEdge(point, rearCorner, rearNotch));
+    const float signedDistancePixels = (inside ? edgeDistance : -edgeDistance) * arrow.w;
+    const float coverage = saturate(signedDistancePixels + 0.5);
+    const float fill = saturate(signedDistancePixels - 2.0 * arrow.w + 0.5);
+    const float3 blackOutline = float3(0.01, 0.01, 0.015);
+    const float3 blackFace = float3(0.075, 0.075, 0.085);
+    const float3 redFace = float3(0.89, 0.085, 0.14);
+    const float3 face = lerp(blackFace, redFace, saturate(pixelOffset.x + 0.5));
+    return lerp(displayColor, blackOutline, coverage) + (face - blackOutline) * fill;
 }
