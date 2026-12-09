@@ -36,9 +36,7 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
     const float3 position = projectChart(chart, radius);
     PlanetSurfaceVertexOutput output;
     output.radialNormal = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
-    output.grainRelativeMeters = position.x * uniforms.worldEastAndGrainOffsetX.xyz +
-        position.y * uniforms.worldUpAndGrainOffsetY.xyz + position.z * uniforms.worldSouthAndGrainOffsetZ.xyz +
-        float3(uniforms.worldEastAndGrainOffsetX.w, uniforms.worldUpAndGrainOffsetY.w, uniforms.worldSouthAndGrainOffsetZ.w);
+    output.chartMeters = chart;
     output.clipPosition = mul(uniforms.viewProjection, float4(position - uniforms.eyeMetersAndRadius.xyz, 1.0));
     return output;
 }

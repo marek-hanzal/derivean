@@ -1,5 +1,6 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 
@@ -24,7 +25,10 @@ void reanchorSurfaceExplorer(SurfaceExplorer& explorer, double radiusMeters) noe
     if (glm::length(explorer.chartMeters) < reanchorDistanceMeters) {
         return;
     }
-    const auto newUp = chartUp(explorer.chartMeters, radiusMeters);
+    const auto positionUp = chartUp(explorer.chartMeters, radiusMeters);
+    const auto anchorCells = glm::ivec2(glm::round(explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter)));
+    const auto anchorMeters = glm::dvec2(anchorCells) / static_cast<double>(surfaceCellsPerMeter);
+    const auto newUp = chartUp(anchorMeters, radiusMeters);
     const auto newEast = chartEast(newUp);
     const auto newSouth = glm::cross(newEast, newUp);
     const auto worldUp = surfaceDirectionToWorld(explorer, newUp);
@@ -32,7 +36,10 @@ void reanchorSurfaceExplorer(SurfaceExplorer& explorer, double radiusMeters) noe
     explorer.south = surfaceDirectionToWorld(explorer, newSouth);
     explorer.up = worldUp;
     explorer.east = worldEast;
-    explorer.chartMeters = {};
+    // Rebase on a cell boundary and keep the player's physical position within that grid.
+    explorer.surfaceGridOriginCells += glm::uvec2(anchorCells);
+    explorer.chartMeters = radiusMeters * glm::dvec2{glm::dot(positionUp, newEast), glm::dot(positionUp, newSouth)} /
+        glm::dot(positionUp, newUp);
 }
 
 } // namespace

@@ -6,6 +6,8 @@ namespace derivean::engine::surfaceExplorer {
 
 inline constexpr std::uint32_t cellsPerSurfaceChunkSide = 16U;
 inline constexpr int smallestSurfaceChunkMeters = 2;
+static_assert(cellsPerSurfaceChunkSide % smallestSurfaceChunkMeters == 0U);
+inline constexpr int surfaceCellsPerMeter = cellsPerSurfaceChunkSide / smallestSurfaceChunkMeters;
 inline constexpr int surfaceStreamAnchorStepMeters = 8;
 inline constexpr int outerSurfaceChartExtentMeters = 1 << 21;
 inline constexpr int surfaceRefinementRangeInChunks = 4;

@@ -19,7 +19,6 @@
 #include <memory>
 
 namespace derivean::application::test {
-
 namespace {
 
 using namespace engine::surfaceExplorer;
@@ -55,14 +54,18 @@ constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
     advance({.forward = 1.0}, 1.0);
     toggleSurfaceFlight(explorer);
     const bool exitedAboveGround = !explorer.flying && explorer.altitudeMeters == 0.0;
-    explorer.chartMeters = {reanchorDistanceMeters, reanchorDistanceMeters * 0.1};
+    explorer.chartMeters = {reanchorDistanceMeters + 0.02, reanchorDistanceMeters * 0.1};
     const auto worldEye = [&] {
         const auto view = readSurfaceExplorerView(explorer, radius);
         return surfaceDirectionToWorld(explorer, view.eyeMeters + glm::dvec3(0, radius, 0));
     };
     const auto previousEye = worldEye();
+    const auto previousGridCells = glm::ivec2(glm::floor(explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter)));
     advance({}, 0.0);
-    const bool reanchored = explorer.chartMeters == glm::dvec2{} && glm::length(worldEye() - previousEye) < 1e-8 &&
+    const auto currentGridCells = explorer.surfaceGridOriginCells +
+        glm::uvec2(glm::ivec2(glm::floor(explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter))));
+    const bool reanchored = currentGridCells == glm::uvec2(previousGridCells) &&
+        glm::length(explorer.chartMeters) < 1.0 / surfaceCellsPerMeter && glm::length(worldEye() - previousEye) < 1e-8 &&
         std::abs(glm::length(worldEye()) - (radius + eyeHeightMeters)) < 1e-8;
     std::printf("[planet-surface] walk=%d jump=%d land=%d flight=%d idle boost=%d level boost=%d clamp=%d flight-exit=%d reanchor=%d\n",
         walking, jumped, landed, flightClimbed, boostAloneDidNotMove, levelBoostDidNotClimb,
@@ -243,5 +246,4 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     }
     return true;
 }
-
 } // namespace derivean::application::test

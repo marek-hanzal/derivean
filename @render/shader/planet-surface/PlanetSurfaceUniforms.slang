@@ -7,16 +7,13 @@ struct PlanetSurfaceUniforms {
     float4 eyeMetersAndRadius;
     float4 localSunAndCellsPerSide;
     float4 emissionRadiance;
-    float4 worldEastAndGrainOffsetX;
-    float4 worldUpAndGrainOffsetY;
-    float4 worldSouthAndGrainOffsetZ;
-    int4 voxelGrainAnchor; // xyz: whole world metres, w: voxels per metre.
+    uint4 surfaceGrid; // xy: origin in cells, z: cells per metre.
 };
 
 struct PlanetSurfaceVertexOutput {
     float4 clipPosition : SV_Position;
     float3 radialNormal : TEXCOORD0;
-    float3 grainRelativeMeters : TEXCOORD1;
+    float2 chartMeters : TEXCOORD1;
 };
 
 struct PlanetSurfaceSkyUniforms {

@@ -10,6 +10,7 @@ struct SurfaceExplorer {
     glm::dvec3 up{0.0, 1.0, 0.0};
     glm::dvec3 south{0.0, 0.0, 1.0};
     glm::dvec2 chartMeters{0.0, 0.0};
+    glm::uvec2 surfaceGridOriginCells{0U, 0U};
     double yawRadians = 0.45;
     double pitchRadians = -0.035;
     double altitudeMeters = 0.0;
