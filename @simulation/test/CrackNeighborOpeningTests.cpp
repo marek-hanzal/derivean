@@ -1,5 +1,6 @@
 #include "crack-bridge-rupture/fn/EvaluateCrackBridgeRupture.hpp"
 #include "crack-neighbor-opening/fn/EvaluateCrackNeighborOpening.hpp"
+#include "crack-neighbor-opening/fn/EvaluatePrestressedCrackNeighborOpening.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -12,6 +13,47 @@ using crackNeighborOpening::evaluateCrackNeighborOpening;
 
 [[nodiscard]] bool near(double actual, double expected) {
     return std::abs(actual - expected) < 1.0e-12;
+}
+
+[[nodiscard]] bool prestressAndInitiation(
+    const crackBridgeRupture::CrackBridgeRuptureEvent& rupture) {
+    using crackNeighborOpening::CrackNeighborPreload;
+    using crackNeighborOpening::evaluatePrestressedCrackNeighborOpening;
+    CrackNeighborPreload preload{
+        .stiffnessNewtonsPerMeter = 50.0,
+        .placementForceNewtons = 2.0,
+        .freePeakTensionPascals = 1.0,
+        .tensileLimitPascals = 8.0,
+        .cutAreaSquareMeters = 0.5,
+        .singleFaceEnergyJoulesPerSquareMeter = 0.05,
+    };
+    const auto triggered = evaluatePrestressedCrackNeighborOpening(rupture, 100.0, 100.0, preload);
+    preload.tensileLimitPascals = 9.0;
+    const auto belowTension = evaluatePrestressedCrackNeighborOpening(rupture, 100.0, 100.0, preload);
+    preload.tensileLimitPascals = 7.0;
+    const auto prior = evaluatePrestressedCrackNeighborOpening(rupture, 100.0, 100.0, preload);
+    preload.tensileLimitPascals = 8.0;
+    preload.singleFaceEnergyJoulesPerSquareMeter = 1.0;
+    const auto belowEnergy = evaluatePrestressedCrackNeighborOpening(rupture, 100.0, 100.0, preload);
+    if (!triggered || !belowTension || !prior || !belowEnergy) return false;
+
+    // Absolute forces just before rupture are 5, 3 and 2 N in the driver, neighbor and bridge.
+    // With only the neighbor cut, the constrained driver and bridge each retain 3.5 N.
+    // With only the bridge cut, the driver and neighbor each hold 11/3 N.
+    constexpr double energyBefore = 25.0 / 200.0 + 9.0 / 100.0 + 4.0 / 200.0;
+    constexpr double neighborRemoved = 2.0 * 12.25 / 200.0;
+    constexpr double bridgeRemoved = (121.0 / 9.0) * (1.0 / 200.0 + 1.0 / 100.0);
+    const auto& opening = triggered->opening;
+    return near(triggered->placementForceNewtons, 2.0) && near(triggered->peakTensionBeforePascals, 7.0) &&
+        near(triggered->peakTensionIncreasePascals, 4.0 / 3.0) &&
+        near(opening.availableBeforeJoules, energyBefore - neighborRemoved) &&
+        near(opening.availableAfterJoules, bridgeRemoved) && near(opening.separationWorkJoules, 0.05) &&
+        opening.outcome == CrackNeighborOutcome::OpenedAtBridgeRupture &&
+        near(energyBefore, rupture.separationWorkJoules + rupture.excessReleaseJoules +
+            opening.separationWorkJoules + opening.excessReleaseJoules) &&
+        belowTension->opening.outcome == CrackNeighborOutcome::Held && belowTension->opening.separationWorkJoules == 0.0 &&
+        prior->opening.outcome == CrackNeighborOutcome::AlreadyCritical && prior->opening.separationWorkJoules == 0.0 &&
+        belowEnergy->opening.outcome == CrackNeighborOutcome::Held && belowEnergy->opening.separationWorkJoules == 0.0;
 }
 
 } // namespace
@@ -44,9 +86,10 @@ int runCrackNeighborOpeningTests() {
         std::nextafter(held->maximumLigamentAreaSquareMeters, 1.0), 1.0);
     const bool boundary = exactCost && exactCost->outcome == CrackNeighborOutcome::OpenedAtBridgeRupture &&
         exactCost->excessReleaseJoules == 0.0 && aboveLimit && aboveLimit->outcome == CrackNeighborOutcome::Held;
-    std::printf("[crack neighbor] stable and prior critical=%d, triggered cut and combined ledger=%d, equality=%d\n",
-        screen, spent, boundary);
-    return !(screen && spent && boundary);
+    const bool preload = prestressAndInitiation(rupture);
+    std::printf("[crack neighbor] stable and prior critical=%d, triggered cut and combined ledger=%d, equality=%d, cooling load=%d\n",
+        screen, spent, boundary, preload);
+    return !(screen && spent && boundary && preload);
 }
 
 } // namespace derivean::simulation::test

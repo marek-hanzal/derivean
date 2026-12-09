@@ -1,14 +1,12 @@
 #pragma once
 
-#include "crack-neighbor-opening/schema/CrackNeighborOpening.hpp"
-
-#include <optional>
+#include "free-surface-crack-neighbor/schema/FreeSurfaceCrackNeighbor.hpp"
 
 namespace Rml { class ElementDocument; }
 
 namespace derivean::application::ui {
 
 void publishFreeSurfaceCrackNeighbor(Rml::ElementDocument& document,
-    const std::optional<simulation::crackNeighborOpening::CrackNeighborOpening>& reading, bool bridgeRuptured);
+    const freeSurfaceCrackNeighbor::FreeSurfaceCrackNeighbor& reading, bool bridgeRuptured);
 
 } // namespace derivean::application::ui

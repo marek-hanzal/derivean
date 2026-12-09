@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Neighbor crack check</title>
+    <title>DeRivean · Crack under cooling load</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -64,11 +64,18 @@
         <div class="metric-row"><span class="metric-label">Elastic energy retained</span><span id="thermal-transfer-stored-energy" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">New faces / excess</span><span id="thermal-transfer-energy" class="metric-value"></span></div>
         <div class="panel-heading simulation-time-heading thermal-transfer-heading">
-            <span>Neighbor at bridge break</span><span id="crack-neighbor-status" class="metric-value"></span>
+            <span>Unloaded · energy only</span><span id="crack-neighbor-status" class="metric-value"></span>
         </div>
         <div class="metric-row"><span class="metric-label">Available before / after</span><span id="crack-neighbor-available" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Full cut requires</span><span id="crack-neighbor-required" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Max. ligament at same stiffness</span><span id="crack-neighbor-ligament" class="metric-value"></span></div>
+        <div class="panel-heading simulation-time-heading thermal-transfer-heading">
+            <span>Neighbor with cooling load</span><span id="crack-neighbor-prestress-status" class="metric-value"></span>
+        </div>
+        <div class="metric-row"><span class="metric-label">Axial preload at fill</span><span id="crack-neighbor-prestress-force" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Peak tension / jump</span><span id="crack-neighbor-prestress-tension" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Initiation limit · basalt proxy</span><span id="crack-neighbor-prestress-limit" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Available before / after</span><span id="crack-neighbor-prestress-energy" class="metric-value"></span></div>
     </div>
     <div class="diagnostic-card free-surface-bending">
         <div class="panel-heading simulation-time-heading">
@@ -82,7 +89,7 @@
         <div class="metric-row"><span class="metric-label">Local pull · glass proxy</span><span id="crack-feed-local-pull" class="metric-value"></span></div>
         <div class="section-divider"></div>
         <div class="panel-heading simulation-time-heading">
-            <span>Rupture trial · glass proxy</span><span id="crack-rupture-status" class="metric-value"></span>
+            <span>Unloaded rupture · glass proxy</span><span id="crack-rupture-status" class="metric-value"></span>
         </div>
         <div class="metric-row"><span class="metric-label">Bridge force</span><span id="crack-rupture-bridge-force" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Intact path force</span><span id="crack-rupture-intact-force" class="metric-value"></span></div>

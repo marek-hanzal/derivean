@@ -24,6 +24,7 @@ std::optional<FreeSurfaceCrackFill> prepareFreeSurfaceCrackFill(
     // The series solve determines total opening. Equal gaps prescribe the positions of free fragments.
     trial.apertureMeters = placement->totalGapMeters / static_cast<double>(cutSections.size());
     trial.proofDisplacementMeters = restraint.restrainedContractionMeters - placementDisplacementMeters;
+    trial.placementNeighborForceNewtons = placement->neighborAxialForceNewtons;
     trial.faces.reserve(cutSections.size());
     for (const std::size_t section : cutSections) {
         if (section >= strip.size()) return std::nullopt;
@@ -32,6 +33,8 @@ std::optional<FreeSurfaceCrackFill> prepareFreeSurfaceCrackFill(
             simulation::silicateElasticity::forsteriteLinearThermalExpansionPerKelvinAt1200Kelvin;
         trial.faces.push_back({sample.thicknessMeters * (channelGeometry.widthMeters / 2.0), wallTemperatureKelvin});
     }
+    // The sister strip shares this section's unloaded thermal stress profile.
+    trial.firstCutFreePeakTensionPascals = strip[cutSections.front()].freePeakTensionPascals;
     trial.capacityKilograms = simulation::crackFillCooling::crackFillCapacityKilograms(
         trial.faces, trial.apertureMeters, channelGeometry.densityKilogramsPerCubicMeter);
     if (!std::isfinite(trial.capacityKilograms) || trial.capacityKilograms <= 0.0) return std::nullopt;

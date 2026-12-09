@@ -523,6 +523,14 @@ Evaluate both sides of primary bridge rupture at the same actuator displacement 
 
 If the pre-rupture energy already pays for the cut, the assumed sequence is already critical on arrival. If only the post-rupture energy pays, the secondary cut can open on redistribution. Spend the cleavage work once and account for the remainder as secondary mechanical release. Otherwise the neighboring path holds. The maximum remaining ligament area shown in the lab divides the post-rupture energy by $2\Gamma$ with the captured frame stiffness held fixed. This is a sensitivity bound for the energy budget. A geometry with a different ligament also needs its own stiffness and crack-tip model. The lab tests one potential cut of the parallel path at the instant of bridge rupture. [Fracture and cleavage references](credits.md#brittle-fracture)
 
+#### Neighbor cut with retained cooling load
+
+For the second comparison, reuse the intact neighbor's axial force at fill placement from the dry contact equilibrium. This is the halfway actuator position used to place the fill. The driver balances that force, and the deposited bridge forms unloaded in this held geometry. Adding the same initial tension $F_0$ to the driver and neighbor leaves the incremental elastic balance, primary rupture displacement and force jump unchanged. The local neighbor keeps the unloaded thermal peak tension of the captured sister section.
+
+Immediately before and after the bridge event, use the absolute neighbor force $F=F_0+F_{\text{incremental}}$ in the energy calculation. Removing the neighbor releases its own spring energy $F^2/(2k_n)$ and the relaxation work $F^2/(2k_r)$ of the remaining springs. The remaining stiffness is $k_r=k_d+k_b$ before rupture (bridge held elastic for the same virtual comparison) and $k_r=k_d$ afterwards. This gives the release at fixed actuator position and uses the stored preload energy without adding the separate energy already released by the primary fracture.
+
+The candidate plane is an unbroken section of the neighboring strip. Require both the full-cut cleavage work and the existing upper tensile-initiation proxy of 18 MPa. The peak tensile stress is the captured free peak plus $F/A$ at that cross section, as in the cooling strip. Evaluate the strength and energy conditions immediately on either side of the event. There is no tuned flaw, new strength coefficient, or evolution of the captured thermal profile during this test. [Thermoelastic and thermal-fracture references](credits.md#solid-elasticity) · [Fracture and cleavage references](credits.md#brittle-fracture)
+
 #### Well-mixed reference
 
 The prior comparison uses one enthalpy per well-mixed 2 m column, the same latent heat and top radiation, and no vertical conduction. It remains a simulation reference and is covered by the fixed-depth analytical cooling test. The layered bench uses the same mass inventory and initial relief to isolate the effect of resolving depth.

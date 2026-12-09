@@ -38,7 +38,7 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
     char area[64] = "—";
     char pull[64] = "—";
     std::optional<simulation::crackBridgeRupture::CrackBridgeRupture> rupture;
-    std::optional<simulation::crackNeighborOpening::CrackNeighborOpening> neighbor;
+    freeSurfaceCrackNeighbor::FreeSurfaceCrackNeighbor neighbor;
     bool hasSolidBridge = false;
     if (captured && captured->fillTrial) {
         const double age = std::max(0.0, elapsedSeconds - captured->onset.elapsedSeconds);
