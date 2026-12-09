@@ -1,4 +1,4 @@
-// 325 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 327 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -169,7 +169,8 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         .readingsDescription =
             "The planet reports failed if the cooling worker rejects a step. Planet radiated and absorbed joules are cumulative since impact. "
             "The temperature extremes cover the planet's regions. Player ground elevation is measured from the reference sphere, "
-            "and player altitude from the local ground.",
+            "and player altitude from the local ground. Lid contact reports shallow and deep shear bands and the signed "
+            "voxel step from the first to the second bank. Mechanical work and energy are per square meter of the whole seam.",
         .readState = [&] {
             return nlohmann::json{
                 {"scene", "planet_surface"},
@@ -178,7 +179,8 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                 {"elapsedSeconds", confirmedSeconds},
                 {"targetSeconds", computing ? requestedSeconds : confirmedSeconds},
                 {"physics", readPlanetSurfaceMcp(*coolingReadings.planet, activeImpactSeed, currentRegion(),
-                    readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.altitudeMeters)},
+                    readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.altitudeMeters,
+                    *heatingPatch.relief.regions, radiusMeters)},
             };
         },
         .step = [&](double seconds) -> const char* {

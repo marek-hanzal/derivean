@@ -23,7 +23,7 @@ namespace derivean::engine::surfaceExplorer {
     const auto across = vector(grid.cellDirections[edge.secondCellIndex]) - vector(grid.cellDirections[edge.firstCellIndex]);
     const auto east = glm::normalize(across - glm::dot(across, up) * up);
     const double correction = deformation.sharedSolidDepthMeters > 0.0 ?
-        0.5 * (deformation.freeVerticalOffsetMeters - deformation.contact.slipMeters) : 0.0;
+        0.5 * (deformation.freeVerticalOffsetMeters - deformation.contact.bands.front().slipMeters) : 0.0;
     return RegionalLidDeformation{east, up, glm::cross(east, up), edge.firstCellIndex, edge.secondCellIndex, correction};
 }
 

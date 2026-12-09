@@ -1,6 +1,6 @@
 #pragma once
 
-#include "shear-fracture/schema/ShearFractureReading.hpp"
+#include "shear-fracture/schema/CoupledShearReading.hpp"
 
 #include <cstddef>
 
@@ -10,7 +10,7 @@ struct PostImpactLidDeformation {
     std::size_t edgeIndex;
     double sharedSolidDepthMeters = 0.0;
     double freeVerticalOffsetMeters = 0.0;
-    shearFracture::ShearFractureReading contact{};
+    shearFracture::CoupledShearReading contact{};
 
     bool operator==(const PostImpactLidDeformation&) const = default;
 };

@@ -6,6 +6,6 @@
 namespace derivean::simulation::postImpact {
 
 [[nodiscard]] PostImpactLidDeformation advancePostImpactLidDeformation(PostImpactLidDeformation previous,
-    PostImpactSurfaceContraction first, PostImpactSurfaceContraction second, double ageSeconds) noexcept;
+    PostImpactSurfaceContraction first, PostImpactSurfaceContraction second, std::optional<double> fractureAgeSeconds) noexcept;
 
 } // namespace derivean::simulation::postImpact

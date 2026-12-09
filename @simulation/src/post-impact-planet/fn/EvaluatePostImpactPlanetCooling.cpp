@@ -76,11 +76,12 @@ namespace {
         trial.transferredHeatFromWarmRegionsJoules += *transferredHeat[region];
     }
     trial.lidDeformation = current.lidDeformation;
-    if (trial.lidDeformation && !sampling) {
+    if (trial.lidDeformation) {
         const auto& edge = grid.edges[trial.lidDeformation->edgeIndex];
         trial.lidDeformation = advancePostImpactLidDeformation(*trial.lidDeformation,
             measureRegionalContraction(session, trial, edge.firstCellIndex),
-            measureRegionalContraction(session, trial, edge.secondCellIndex), resultingAgeSeconds);
+            measureRegionalContraction(session, trial, edge.secondCellIndex),
+            sampling ? std::nullopt : std::optional{resultingAgeSeconds});
     }
     return true;
 }

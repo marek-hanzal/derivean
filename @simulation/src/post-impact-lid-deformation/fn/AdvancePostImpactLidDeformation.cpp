@@ -2,7 +2,7 @@
 
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "post-impact-lid-deformation/constant/PostImpactLidDeformationGeometry.hpp"
-#include "shear-fracture/fn/AdvanceShearFracture.hpp"
+#include "shear-fracture/fn/AdvanceCoupledShear.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
 #include "ultramafic-fracture/constant/UltramaficShearFractureReference.hpp"
 
@@ -10,22 +10,36 @@
 
 namespace derivean::simulation::postImpact {
 
+namespace {
+
+[[nodiscard]] double dryFrictionPascals(double depthMeters) noexcept {
+    const double normalStressPascals = mantleDensityKilogramsPerCubicMeter *
+        surfaceGravityMetersPerSecondSquared * depthMeters;
+    // Byerlee (1978), Fig. 7. Mean lithostatic pressure is the dry normal-stress proxy.
+    return std::min(0.85 * normalStressPascals, 50e6 + 0.60 * normalStressPascals);
+}
+
+} // namespace
+
 PostImpactLidDeformation advancePostImpactLidDeformation(PostImpactLidDeformation previous,
-    PostImpactSurfaceContraction first, PostImpactSurfaceContraction second, double ageSeconds) noexcept {
+    PostImpactSurfaceContraction first, PostImpactSurfaceContraction second,
+    std::optional<double> fractureAgeSeconds) noexcept {
     previous.sharedSolidDepthMeters = std::min(first.solidDepthMeters, second.solidDepthMeters);
     // Volume per reference area is radial displacement to first order in displacement / planet radius.
     previous.freeVerticalOffsetMeters = second.volumeChangeCubicMetersPerSquareMeter - first.volumeChangeCubicMetersPerSquareMeter;
-    if (previous.sharedSolidDepthMeters <= 0.0) return previous;
+    if (previous.sharedSolidDepthMeters <= 0.0) {
+        previous.contact = shearFracture::unloadCoupledShear(previous.contact);
+        return previous;
+    }
 
+    // Half the old combined gauge deforms in the common support and half in each branch.
     const double stiffnessPascalsPerMeter = silicateElasticity::forsteriteShearModulusPascalsAt1200Kelvin /
-        (2.0 * lidDeformationBankWidthMeters);
-    const double normalStressPascals = 0.5 * mantleDensityKilogramsPerCubicMeter *
-        surfaceGravityMetersPerSecondSquared * previous.sharedSolidDepthMeters;
-    // Byerlee (1978), Fig. 7. Use mean lithostatic pressure as a dry compressive normal-stress proxy.
-    const double frictionStressPascals = std::min(0.85 * normalStressPascals, 50e6 + 0.60 * normalStressPascals);
-    previous.contact = shearFracture::advanceShearFracture(previous.contact, previous.freeVerticalOffsetMeters,
-        stiffnessPascalsPerMeter, frictionStressPascals,
-        ultramaficFracture::untreatedShearFractureEnergyJoulesPerSquareMeter, ageSeconds);
+        lidDeformationBankWidthMeters;
+    const std::array frictionLimits{dryFrictionPascals(0.25 * previous.sharedSolidDepthMeters),
+        dryFrictionPascals(0.75 * previous.sharedSolidDepthMeters)};
+    previous.contact = shearFracture::advanceCoupledShear(previous.contact, previous.freeVerticalOffsetMeters,
+        stiffnessPascalsPerMeter, frictionLimits, ultramaficFracture::untreatedShearFractureEnergyJoulesPerSquareMeter,
+        fractureAgeSeconds);
     return previous;
 }
 

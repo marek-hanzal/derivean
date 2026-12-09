@@ -17,7 +17,7 @@ namespace derivean::application::test {
     using namespace engine::surfaceExplorer;
     using namespace render::world;
     constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
-    if (!cooling.lidDeformation || !cooling.lidDeformation->contact.fractureAgeSeconds) return false;
+    if (!cooling.lidDeformation || !cooling.lidDeformation->contact.bands.front().fractureAgeSeconds) return false;
     const auto regionalRelief = buildRegionalSurfaceRelief(cooling, radiusMeters);
     if (!regionalRelief.lidDeformation) return false;
     const auto& site = *regionalRelief.lidDeformation;

@@ -1,6 +1,7 @@
 """Exercise the released game through its MCP stdio entry point."""
 
 import json
+import math
 from pathlib import Path
 import queue
 import subprocess
@@ -182,6 +183,44 @@ def verify_planet(binary):
         print("Planet surface MCP passed")
 
 
+def verify_planet_lid(binary):
+    year = 365.25 * 86400
+    with open_game(binary) as client:
+        discover(client)
+
+        def advance(years):
+            client.call("game_step", {"seconds": years * year})
+            state = client.await_step()
+            assert state["status"] == "ready", state
+            return state["physics"]["lidContact"]
+
+        origin = client.call("game_get_state")["physics"]["lidContact"]
+        assert origin["sharedSolidDepthMeters"] == origin["voxelStepMeters"] == 0
+        intact = advance(5000)
+        assert intact["shallow"]["failedAtSeconds"] is None and intact["deep"]["failedAtSeconds"] is None, intact
+        assert intact["shallow"]["shearStressPascals"] == intact["deep"]["shearStressPascals"] != 0, intact
+
+        fractured = advance(5000)
+        shallow, deep = fractured["shallow"], fractured["deep"]
+        assert 5000 * year < shallow["failedAtSeconds"] <= deep["failedAtSeconds"] <= 10000 * year, fractured
+        assert fractured["deeperStressChangeAtShallowFracturePascals"] * deep["shearStressPascals"] > 0, fractured
+        assert abs(deep["shearStressPascals"]) > abs(shallow["shearStressPascals"]) > 0, fractured
+
+        later = advance(90000)
+        assert later["shallow"]["failedAtSeconds"] == shallow["failedAtSeconds"], later
+        assert later["deep"]["failedAtSeconds"] == deep["failedAtSeconds"], later
+        voxel_step = later["voxelStepMeters"]
+        assert voxel_step * 16 == round(voxel_step * 16) and abs(voxel_step) > abs(fractured["voxelStepMeters"]), later
+        assert abs(voxel_step - later["shallow"]["slipMeters"]) < 1 / 16, later
+        energies = ("elasticEnergy", "fractureWork", "frictionHeat", "releasedMechanicalEnergy")
+        total = sum(later[energy + "JoulesPerSquareMeter"] for energy in energies)
+        assert math.isclose(total, later["drivingWorkJoulesPerSquareMeter"], rel_tol=1e-12), later
+
+        assert client.call("game_reset")["physics"]["lidContact"] == origin
+        assert advance(100000) == later
+        print("Planet lid MCP load transfer, voxel relief, energy and replay passed")
+
+
 def verify_backpressure_shutdown(binary, *, close_input):
     # Keep stdout open and unread after initializing. Verify shutdown on input
     # disconnect and also when both streams stay open and the client stops reading.
@@ -211,5 +250,6 @@ if __name__ == "__main__":
     verify_lab(executable)
     verify_live_lid(executable)
     verify_planet(executable)
+    verify_planet_lid(executable)
     verify_backpressure_shutdown(executable, close_input=True)
     verify_backpressure_shutdown(executable, close_input=False)
