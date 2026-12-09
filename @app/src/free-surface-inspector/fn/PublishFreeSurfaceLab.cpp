@@ -58,7 +58,11 @@ void DiagnosticHud::publishFreeSurfaceLab(const FreeSurfaceLabReading& reading) 
     setDocumentElementText(*document_, "free-surface-start",
         reading.covered ? (reading.flatStart ? "Still liquid" : "Local flow") : (reading.flatStart ? "Flat level" : "Raised band"));
     setDocumentElementText(*document_, "free-surface-status",
-        reading.solid ? "Solid" : reading.jumping ? "Advancing…" : reading.covered ? "Mechanical trial" : "Cooling");
+        reading.solid ? "Solid" : reading.complete ? "Trial complete" : reading.jumping ? "Advancing…" :
+        reading.covered ? "Mechanical trial" : "Cooling");
+    if (auto* timeCard = document_->GetElementById("free-surface-time-card")) {
+        timeCard->SetClass("covered-trial-active", reading.covered);
+    }
     if (auto* cooling = document_->GetElementById("free-surface-cooling-diagnostics")) {
         cooling->SetProperty("display", reading.covered ? "none" : "block");
     }

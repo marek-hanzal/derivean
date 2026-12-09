@@ -14,6 +14,7 @@ struct FreeSurfaceLabReading {
     bool covered = false;
     bool jumping = false;
     bool solid = false;
+    bool complete = false;
     double elapsedSeconds = 0.0;
     double initialReliefMeters = 0.0;
     double centerDepthMeters = 0.0;

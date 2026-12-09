@@ -1,3 +1,7 @@
+.covered-trial-active .cooling-time-jump {
+    display: none;
+}
+
 .live-cooling-lid {
     margin-bottom: 8dp;
     padding-bottom: 8dp;

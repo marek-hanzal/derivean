@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (441 lines).
+"""Exercise the released game through its MCP stdio entry point (456 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -265,7 +265,22 @@ def verify_hydroelastic_channel(binary):
         assert abs(hydroelastic["mechanicalEnergyResidualJoules"]) < 1e-11 * before["initialMechanicalEnergyJoules"]
         assert client.call("game_reset") == initial
         assert advance(3) == later
-        print("Hydroelastic pressure and momentum, rest, mass, energy and replay passed")
+        queued = client.call("game_step", {"seconds": 600})
+        assert queued["targetSeconds"] == 4
+        end = client.await_step()
+        assert end["status"] == "complete" and end["elapsedSeconds"] == 4 and not end["running"]
+        client.call("game_step", {"seconds": step}, expect_error=True)
+        client.call("game_set_running", {"running": True}, expect_error=True)
+        assert client.call("game_get_state") == end
+        assert client.call("game_reset") == initial
+
+        advance(4 - 2 * step)
+        client.call("game_set_running", {"running": True})
+        deadline = time.monotonic() + 3
+        while client.call("game_get_state")["running"] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert client.call("game_get_state") == end
+        print("Hydroelastic pressure and momentum, rest, mass, energy, replay and trial limit passed")
 
 def verify_planet(binary):
     with open_game(binary) as client:

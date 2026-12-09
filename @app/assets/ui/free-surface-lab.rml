@@ -7,7 +7,7 @@
     <link type="text/rcss" href="free-surface-lab.rcss"/>
 </head>
 <body>
-    <div class="diagnostic-card simulation-time-card">
+    <div class="diagnostic-card simulation-time-card" id="free-surface-time-card">
         <div class="panel-heading simulation-time-heading">
             <span id="free-surface-mode">Free surface cooling</span><span id="free-surface-clock" class="metric-value"></span>
         </div>
@@ -15,9 +15,9 @@
             <button id="reset-time" class="time-jump-button">Reset</button>
             <button id="jump-tenth-second" class="time-jump-button">+0.1 s</button>
             <button id="jump-one-second" class="time-jump-button">+1 s</button>
-            <button id="jump-ten-seconds" class="time-jump-button">+10 s</button>
-            <button id="jump-one-minute" class="time-jump-button">+1 min</button>
-            <button id="jump-ten-minutes" class="time-jump-button">+10 min</button>
+            <button id="jump-ten-seconds" class="time-jump-button cooling-time-jump">+10 s</button>
+            <button id="jump-one-minute" class="time-jump-button cooling-time-jump">+1 min</button>
+            <button id="jump-ten-minutes" class="time-jump-button cooling-time-jump">+10 min</button>
         </div>
         <div class="time-jump-group simulation-time-actions">
             <button id="live-time" class="time-jump-button">Run</button>

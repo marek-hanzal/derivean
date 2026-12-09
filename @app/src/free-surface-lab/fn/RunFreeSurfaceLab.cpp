@@ -1,6 +1,7 @@
-// 328 lines. The scene loop runs one channel and publishes its accepted state to all clients.
+// 337 lines. The scene loop runs one channel and publishes its accepted state to all clients.
 #include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
 
+#include "free-surface-hydroelastic/constant/FreeSurfaceHydroelasticFixture.hpp"
 #include "free-surface-hydroelastic/fn/AdvanceFreeSurfaceHydroelasticLab.hpp"
 #include "free-surface-lab-mcp/fn/ReadFreeSurfaceLabMcp.hpp"
 #include "mcp/service/McpSession.hpp"
@@ -91,6 +92,9 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
     std::vector<render::world::SurfaceVoxelFace> faces;
     std::array<glm::vec3, channelCellCount> cellEmissions{};
     std::uint64_t steps = 0;
+    constexpr auto coveredTrialSteps = static_cast<std::uint64_t>(coveredTrialDurationSeconds / simulationStepSeconds + 0.5);
+    static_assert(coveredTrialSteps * simulationStepSeconds == coveredTrialDurationSeconds);
+    const auto coveredTrialComplete = [&] { return hydroelastic && steps == coveredTrialSteps; };
     double pendingLiveSeconds = 0.0;
     std::uint64_t pendingJumpSteps = 0;
     bool playing = false;
@@ -129,7 +133,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
                 if (!reset()) std::fprintf(stderr, "[free surface] Could not reset the lab profile.\n");
                 break;
             case TimeAction::Live:
-                playing = !solid && pendingJumpSteps == 0;
+                playing = !solid && !coveredTrialComplete() && pendingJumpSteps == 0;
                 if (playing) bending = {};
                 break;
             case TimeAction::Pause:
@@ -143,6 +147,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
                 pendingLiveSeconds = 0.0;
                 if (!solid) {
                     pendingJumpSteps += static_cast<std::uint64_t>(std::llround(action.durationSeconds / simulationStepSeconds));
+                    if (hydroelastic) pendingJumpSteps = std::min(pendingJumpSteps, coveredTrialSteps - steps);
                     bending = {};
                 }
                 break;
@@ -159,13 +164,14 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
             "Relative energy drift divides the change in stored plus emitted energy by initial energy. "
             "The liveLid bonds and mechanical ledger advance each tick. Crack bridge readings describe frozen-snapshot trials. "
             "Local pressure compares an intact face and a prepared open face under the same captured pressure. "
-            "In covered profiles hydroelastic pressure comes from the live liquid and lid solve, reported at the last step midpoint.",
+            "In covered profiles hydroelastic pressure comes from the live liquid and lid solve, reported at the last step midpoint. "
+            "The covered trial reaches status complete at four seconds.",
         .readState = [&] {
             const double elapsedSeconds = static_cast<double>(steps) * simulationStepSeconds;
             return nlohmann::json{
                 {"scene", "free_surface_lab"},
                 {"profile", hydroelastic ? (flatStart ? "covered_flat" : "covered") : (flatStart ? "flat" : "raised")},
-                {"status", solid ? "solid" : pendingJumpSteps > 0 ? "computing" : "ready"},
+                {"status", solid ? "solid" : coveredTrialComplete() ? "complete" : pendingJumpSteps > 0 ? "computing" : "ready"},
                 {"running", playing},
                 {"elapsedSeconds", elapsedSeconds},
                 {"targetSeconds", static_cast<double>(steps + pendingJumpSteps) * simulationStepSeconds},
@@ -176,12 +182,14 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
         },
         .step = [&](double seconds) -> const char* {
             if (solid) return "The lab is fully solid. Reset it before stepping again.";
+            if (coveredTrialComplete()) return "The covered trial is complete. Reset it before stepping again.";
             if (pendingJumpSteps > 0) return "A step is already computing. Poll game_get_state.";
             applyTimeControl({TimeAction::Jump, seconds});
             return nullptr;
         },
         .setRunning = [&](bool running) -> const char* {
             if (running && solid) return "The lab is fully solid. Reset it before running again.";
+            if (running && coveredTrialComplete()) return "The covered trial is complete. Reset it before running again.";
             if (running && pendingJumpSteps > 0) return "A step is already computing. Poll game_get_state.";
             applyTimeControl({running ? TimeAction::Live : TimeAction::Pause});
             return nullptr;
@@ -281,7 +289,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
             solid = std::ranges::all_of(state.columns, [](const auto& column) {
                 return std::ranges::all_of(column, [](const auto& layer) { return layer.enthalpyJoules <= 0.0; });
             });
-            if (solid) {
+            if (solid || coveredTrialComplete()) {
                 playing = false;
                 pendingLiveSeconds = 0.0;
                 pendingJumpSteps = 0;
@@ -294,6 +302,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
                 .covered = hydroelastic.has_value(),
                 .jumping = pendingJumpSteps > 0,
                 .solid = solid,
+                .complete = coveredTrialComplete(),
                 .elapsedSeconds = elapsedSeconds,
                 .initialReliefMeters = initialRelief,
                 .radiatedJoules = state.radiatedJoules,
