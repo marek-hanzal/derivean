@@ -3,6 +3,7 @@
 #include "hydraulic-startup/fn/EvaluateHydraulicStartup.hpp"
 #include "hydrostatic-head/fn/ComputeHydrostaticHeadPressure.hpp"
 #include "plane-poiseuille-flow/fn/EvaluatePlanePoiseuilleFlow.hpp"
+#include "thermal-circulation-advection/fn/EvaluateThermalCirculationThroughLegs.hpp"
 
 #include <cmath>
 
@@ -44,8 +45,11 @@ std::optional<ThermalCirculationReadings> evaluateThermalCirculation(
     }
     const double travel = motion->transportedVolumeCubicMeters / channelArea;
     const double speed = motion->volumeFlowCubicMetersPerSecond / channelArea;
-    if (std::abs(travel) > 0.5 * loop.returnLengthMeters || !std::isfinite(speed)) {
+    if (!std::isfinite(speed)) {
         return std::nullopt;
+    }
+    if (std::abs(travel) > 0.5 * loop.returnLengthMeters) {
+        return evaluateThermalCirculationThroughLegs(loop, {channelArea, mass, pressure, inertance, resistance}, elapsedSeconds);
     }
 
     // One plug's center of mass rises by travel × height / half length, while the other falls by the same amount.
@@ -54,7 +58,7 @@ std::optional<ThermalCirculationReadings> evaluateThermalCirculation(
     if (!std::isfinite(releasedEnergy)) {
         return std::nullopt;
     }
-    return ThermalCirculationReadings{pressure, speed, travel, mass, releasedEnergy, motion->kineticEnergyJoules, motion->viscousHeatJoules};
+    return ThermalCirculationReadings{pressure, speed, travel, 0.0, mass, releasedEnergy, motion->kineticEnergyJoules, motion->viscousHeatJoules};
 }
 
 } // namespace derivean::simulation::thermalCirculation

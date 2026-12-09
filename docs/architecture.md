@@ -71,7 +71,15 @@ The hydrostatic driving pressure is $(\rho_R-\rho_L)gH$. One signed volume flow 
 
 Kinetic energy is $IQ^2/2$. Integrate $RQ^2$ independently as viscous heat. The gravitational loss follows from the equal and opposite motion of the two plug centers of mass. Interface travel $s$ raises the left plug's center of mass by $sH/(H+L)$ and lowers the other's, where $L$ is the length of one horizontal return. The difference between lost potential energy and the sum of kinetic energy and generated heat measures balance error. The heat ledger retains dissipated energy during this fixed-property comparison.
 
-The solution is valid while both interfaces remain in the horizontal returns. The checkpoint at ten days is within that limit (3.07 m of travel in returns with 3.63 m from midpoint to corner). The prescribed initial temperatures set the driving head for startup. Redistribution of enthalpy through the vertical legs and its feedback on the flow require an evolving thermal state. [Circulation references](credits.md#thermal-circulation)
+The constant-head solution applies while both interfaces remain in the horizontal returns. The checkpoint at ten days is within that interval (3.07 m of travel in returns with 3.63 m from midpoint to corner). [Circulation references](credits.md#thermal-circulation)
+
+### Advected heat in the circulation loop
+
+The moving interfaces carry the two original thermal states around the loop. Both legs exchange the same volume. Once the interfaces enter the legs, warm liquid enters the cooler leg from above and cold liquid enters the warmer leg from below. Each plug keeps its own density and specific enthalpy. The displayed leg temperature is mass-weighted for the common liquid heat capacity, and the density is volume-weighted. The leg averages evolve with transport while the material inventories and their sensible enthalpy are conserved.
+
+The analytic startup identifies when an interface first travels half the horizontal return. Beyond that point, if each leg has received a fraction $f$ of the other plug by volume, its integrated hydrostatic head differs from the other's by $\Delta p_0(1-2f)$. The displaced volume remaining before equal column weights obeys the same linear damped oscillator as the connected-column experiment, initialized with the flow at the corner. The continuation covers overdamped flow that approaches equal column weights and a stable warm-over-cold profile.
+
+The heat ledger carries the startup heat across the corner and accumulates the subsequent pressure work minus the change in kinetic energy, as required by $\mathrm{d}Q_{\mathrm{heat}}/\mathrm{d}t=RQ^2$. The potential-energy check independently integrates the plug elevations along the path. The full dissipation in the reference loop would change its bulk temperature by less than 0.0001 K, so the two density states are held fixed and the heat is tracked separately. The 20- and 40-day checkpoints illustrate advection alone. Axial diffusion and interfacial mixing are omitted in this comparison. With the reference diffusivity the 40-day diffusion length is about 2.4 m, so the sharp fronts and late-time flow are an idealized control. [Circulation references](credits.md#thermal-circulation)
 
 ### Radial convection
 

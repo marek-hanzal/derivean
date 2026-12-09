@@ -16,9 +16,11 @@ namespace {
 constexpr std::array caseIdentifiers{"circulation-equal", "circulation-left-warmer", "circulation-right-warmer"};
 constexpr std::array temperatureIndices{std::pair{0, 0}, std::pair{1, 2}, std::pair{2, 1}};
 constexpr std::array checkpointIdentifiers{
-    "circulation-release", "circulation-startup", "circulation-one-hour", "circulation-one-day", "circulation-ten-days"};
+    "circulation-release", "circulation-startup", "circulation-one-hour", "circulation-one-day",
+    "circulation-ten-days", "circulation-twenty-days", "circulation-forty-days"};
 // The submillisecond checkpoint samples the relaxation of the reference slit.
-constexpr std::array checkpointSeconds{0.0, 0.00025, orbit::secondsPerDay / 24.0, orbit::secondsPerDay, 10.0 * orbit::secondsPerDay};
+constexpr std::array checkpointSeconds{0.0, 0.00025, orbit::secondsPerDay / 24.0, orbit::secondsPerDay,
+    10.0 * orbit::secondsPerDay, 20.0 * orbit::secondsPerDay, 40.0 * orbit::secondsPerDay};
 
 bool attachButtons(Rml::ElementDocument& document, Rml::EventListener& listener, auto& buttons, const auto& identifiers) {
     for (std::size_t index = 0; index < buttons.size(); ++index) {

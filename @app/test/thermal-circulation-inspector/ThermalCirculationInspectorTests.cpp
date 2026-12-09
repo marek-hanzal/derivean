@@ -25,7 +25,8 @@ bool verifyThermalCirculationInspector(const render::device::GraphicsDevice& gra
     auto* document = context == nullptr ? nullptr : context->GetDocument(0);
     auto* upperInterface = document == nullptr ? nullptr : document->GetElementById("circulation-upper-interface");
     auto* lowerInterface = document == nullptr ? nullptr : document->GetElementById("circulation-lower-interface");
-    if (upperInterface == nullptr || lowerInterface == nullptr) {
+    auto* diagram = document == nullptr ? nullptr : document->GetElementById("circulation-diagram");
+    if (upperInterface == nullptr || lowerInterface == nullptr || diagram == nullptr) {
         return false;
     }
 
@@ -63,7 +64,7 @@ bool verifyThermalCirculationInspector(const render::device::GraphicsDevice& gra
     context->Update();
     const float midpoint = upperInterface->GetAbsoluteOffset(Rml::BoxArea::Border).x;
     const auto mass = content("circulation-mass");
-    const bool equal = click("circulation-ten-days") && number("circulation-head") == 0.0 && number("circulation-travel") == 0.0 &&
+    const bool equal = click("circulation-forty-days") && number("circulation-head") == 0.0 && number("circulation-travel") == 0.0 &&
         number("circulation-speed") == 0.0 && content("circulation-direction") == "At rest";
     const bool release = click("circulation-release") && click("circulation-left-warmer") &&
         number("circulation-head") > 1200.0 && number("circulation-speed") == 0.0;
@@ -75,15 +76,41 @@ bool verifyThermalCirculationInspector(const render::device::GraphicsDevice& gra
         content("circulation-direction") == "Left rises";
     const auto travel = content("circulation-travel");
     const auto heat = content("circulation-viscous-heat");
+    const double startupLeftTemperature = number("circulation-left-temperature");
+    const double startupRightTemperature = number("circulation-right-temperature");
+    const double startupSpeed = number("circulation-speed");
     const bool reversed = click("circulation-right-warmer") && content("circulation-direction") == "Right rises" &&
         travel == content("circulation-travel") && heat == content("circulation-viscous-heat") && mass == content("circulation-mass") &&
         upperInterface->GetAbsoluteOffset(Rml::BoxArea::Border).x < midpoint && lowerInterface->GetAbsoluteOffset(Rml::BoxArea::Border).x > midpoint;
+    const bool advected = click("circulation-left-warmer") && click("circulation-twenty-days") &&
+        diagram->IsClassSet("circulation-interfaces-in-legs") &&
+        number("circulation-left-temperature") < startupLeftTemperature &&
+        number("circulation-right-temperature") > startupRightTemperature &&
+        number("circulation-speed") > 0.0 && number("circulation-speed") < startupSpeed &&
+        number("circulation-travel") > 543.0 && number("circulation-travel") < 546.0 &&
+        std::abs(number("circulation-energy-residual")) < 1e-12 && mass == content("circulation-mass");
+    const double earlierSpeed = number("circulation-speed");
+    const auto earlierTravel = content("circulation-travel");
+    const double earlierTemperatureGap = number("circulation-left-temperature") - number("circulation-right-temperature");
+    const bool later = click("circulation-forty-days") &&
+        number("circulation-left-temperature") - number("circulation-right-temperature") < earlierTemperatureGap &&
+        number("circulation-speed") < earlierSpeed && number("circulation-speed") > 0.0 && mass == content("circulation-mass") &&
+        std::abs(number("circulation-energy-residual")) < 1e-12;
+    const auto leftAtFortyDays = content("circulation-left-temperature");
+    const auto rightAtFortyDays = content("circulation-right-temperature");
+    const auto speedAtFortyDays = content("circulation-speed");
+    const bool advectedReversed = click("circulation-right-warmer") && content("circulation-direction") == "Right rises" &&
+        leftAtFortyDays == content("circulation-right-temperature") && rightAtFortyDays == content("circulation-left-temperature") &&
+        speedAtFortyDays == content("circulation-speed");
     const bool restored = click("circulation-release") && number("circulation-speed") == 0.0 && number("circulation-travel") == 0.0 &&
-        upperInterface->GetAbsoluteOffset(Rml::BoxArea::Border).x == midpoint;
+        !diagram->IsClassSet("circulation-interfaces-in-legs") && upperInterface->GetAbsoluteOffset(Rml::BoxArea::Border).x == midpoint;
     std::printf("[thermal-circulation] Equal %s, release %s, startup %s, one day %s, ten days %s (%s), reversed %s, reset %s.\n",
         equal ? "PASS" : "FAIL", release ? "PASS" : "FAIL", startup ? "PASS" : "FAIL", afterDay ? "PASS" : "FAIL",
         afterTenDays ? "PASS" : "FAIL", travel.c_str(), reversed ? "PASS" : "FAIL", restored ? "PASS" : "FAIL");
-    return equal && release && startup && afterDay && afterTenDays && reversed && restored;
+    std::printf("[thermal-circulation] 20 days %s (%.3f µm/s, %s), 40 days %s (%s, %s at %s), advection reversed %s.\n",
+        advected ? "PASS" : "FAIL", earlierSpeed, earlierTravel.c_str(), later ? "PASS" : "FAIL", leftAtFortyDays.c_str(), rightAtFortyDays.c_str(),
+        speedAtFortyDays.c_str(), advectedReversed ? "PASS" : "FAIL");
+    return equal && release && startup && afterDay && afterTenDays && reversed && restored && advected && later && advectedReversed;
 }
 
 } // namespace derivean::application::test

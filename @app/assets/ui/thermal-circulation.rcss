@@ -78,6 +78,47 @@
     border-color: #739cbd;
 }
 
+.circulation-incoming {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+}
+
+.circulation-interfaces-in-legs .circulation-incoming {
+    display: block;
+}
+
+.circulation-left-warmer .circulation-left-leg .circulation-incoming,
+.circulation-right-warmer .circulation-right-leg .circulation-incoming {
+    bottom: 0;
+    background-color: #355a83;
+    border-top: 1dp #d3def0;
+}
+
+.circulation-left-warmer .circulation-right-leg .circulation-incoming,
+.circulation-right-warmer .circulation-left-leg .circulation-incoming {
+    top: 0;
+    background-color: #9f552d;
+    border-bottom: 1dp #d3def0;
+}
+
+.circulation-interfaces-in-legs .circulation-interface {
+    display: none;
+}
+
+.circulation-interfaces-in-legs .circulation-top {
+    background-color: #9f552d;
+}
+
+.circulation-interfaces-in-legs .circulation-bottom {
+    background-color: #355a83;
+}
+
+.circulation-leg-arrow {
+    position: relative;
+}
+
 .circulation-direction {
     position: absolute;
     left: 38dp;

@@ -42,6 +42,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 - **Abdellatif, H. H., Young, J., Arcilesi, D., & Christensen, R. (2025).** *Preliminary Experimental Validation of Single-Phase Natural Circulation Loop Based on RELAP5-3D Code: Part I.* Journal of Nuclear Engineering, 6(3), 38. [DOI](https://doi.org/10.3390/jne6030038).
   - **Informs:** The closed-loop hydrostatic driving head (§3, Eq. 5) and balance with hydraulic resistance in `@simulation/src/thermal-circulation/fn/EvaluateThermalCirculation.cpp`. The DeRivean loop reuses its [plane Poiseuille law](#viscous-loading) for laminar slit resistance and the [thermal buoyancy](#thermal-buoyancy) material reference.
+- **Welander, P. (1967).** *On the oscillatory instability of a differentially heated fluid loop.* Journal of Fluid Mechanics, 29(1), 17–30. [DOI](https://doi.org/10.1017/S0022112067000606).
+  - **Informs:** The one-dimensional representation of thermal states advected around a closed loop and their contribution to the integrated buoyancy head in `@simulation/src/thermal-circulation-advection/fn/EvaluateThermalCirculationThroughLegs.cpp`. The DeRivean comparison uses an insulated loop and two pre-existing thermal states.
 
 ## Viscous loading
 

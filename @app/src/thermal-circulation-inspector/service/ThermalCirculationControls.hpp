@@ -29,7 +29,7 @@ private:
     Rml::ElementDocument& document_;
     ThermalBuoyancyReference reference_;
     std::array<Rml::Element*, 3> caseButtons_{};
-    std::array<Rml::Element*, 5> checkpointButtons_{};
+    std::array<Rml::Element*, 7> checkpointButtons_{};
     std::size_t caseIndex_ = 0;
     std::size_t checkpointIndex_ = 0;
 };
