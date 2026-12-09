@@ -1,10 +1,7 @@
 .live-cooling-lid {
-    position: fixed;
-    top: 14dp;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 295dp;
-    max-width: 90%;
+    margin-bottom: 8dp;
+    padding-bottom: 8dp;
+    border-bottom: 1dp #34435a;
 }
 
 .free-surface-relief {

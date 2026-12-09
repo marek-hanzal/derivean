@@ -21,7 +21,7 @@ void publishBond(Rml::ElementDocument& document, const char* elementIdentifier,
 void publishLiveCoolingLid(Rml::ElementDocument& document, const simulation::liveCoolingLid::LiveCoolingLidState& state) {
     const auto& bonds = state.bonds;
     setDocumentElementText(document, "live-lid-status",
-        state.connected ? "Connected skin" : state.cutSection ? "Unloaded skin" : "Waiting for solid skin");
+        state.connected ? "Solid skin present" : state.cutSection ? "Unloaded skin" : "Waiting for solid skin");
     publishBond(document, "live-lid-flawed-bond", bonds.failureAgeSeconds[0], bonds.supportForceNewtons[0], state.connected);
     publishBond(document, "live-lid-neighbor-bond", bonds.failureAgeSeconds[1], bonds.supportForceNewtons[1], state.connected);
     char heldControl[32] = "—";
