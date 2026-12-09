@@ -461,6 +461,14 @@ An accepted cut gives every remaining segment at least one force-free axial end.
 
 This is a quasistatic through-cut trial of a single load path. It leaves out crack-tip propagation, elastic wave travel, bypass paths, fragment displacements and feedback to the thermal and liquid states. Simultaneous cutting in the flat control tests the symmetry and the shared energy budget at the chosen step resolution. [Fracture and cleavage references](credits.md#brittle-fracture)
 
+#### Load transfer between connected strips during cooling
+
+Use the outermost 3 m section on each end of the channel as a full-width shared connector. Between them the same thermal profile supplies two identical half-width elastic strips with separate tensile strength proxies of 12 and 18 MPa. This intentional difference lets the test isolate one opening at a time. The two strips share end displacement and the connectors lie in series with the strip pair. The intact pair recovers the earlier single-span force and energy because the two strip areas sum to the original area at every section.
+
+Use the same per-section compliance and free thermal extension as the held comparison. For width $b$, the connectors have stiffness $k_c=b/\sum_{\mathrm{ends}} L/(Eh_i)$, and each strip has stiffness $k_s=(b/2)/\sum_{\mathrm{strip}} L/(Eh_i)$. The total restrained contraction $d$ is minus the sum of free extensions along the ends and one strip. The shared extension $x$ of the strips satisfies $k_c(d-x)=n k_s x$, with $n=2$ intact and $n=1$ after the weak strip opens. Each surviving strip carries $k_s x$. The peak stress again adds this axial force divided by the local solid area to the section's free peak.
+
+At the first accepted step reaching 12 MPa in the split span, trial all tied cuts on that strip using its actual half-width. The full-width connectors stay intact by construction. The settled stored energy is $n k_s x d/2$. Spend the drop in that energy on new faces and record the excess separately. The same geometry and temperature apply before and after the cuts, with no external work during the event. The card displays the snapshot and flags whether the reinforced load reaches the neighbor's own limit. The trial stops at the first event and leaves any further failure, closure, motion and thermal feedback outside this comparison. [Fracture and cleavage references](credits.md#brittle-fracture)
+
 #### Well-mixed reference
 
 The prior comparison uses one enthalpy per well-mixed 2 m column, the same latent heat and top radiation, and no vertical conduction. It remains a simulation reference and is covered by the fixed-depth analytical cooling test. The layered bench uses the same mass inventory and initial relief to isolate the effect of resolving depth.

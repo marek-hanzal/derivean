@@ -22,7 +22,8 @@ std::optional<ThermoelasticRestraint> evaluateThermoelasticRestraint(
     const double energyJoulesPerMeter = -0.5 * forceNewtonsPerMeter * freeExtensionMeters;
     if (!std::isfinite(forceNewtonsPerMeter) || !std::isfinite(energyJoulesPerMeter) ||
         !std::isfinite(complianceSquareMetersPerNewton)) return std::nullopt;
-    return ThermoelasticRestraint{forceNewtonsPerMeter, energyJoulesPerMeter};
+    return ThermoelasticRestraint{forceNewtonsPerMeter, energyJoulesPerMeter, freeExtensionMeters,
+        complianceSquareMetersPerNewton};
 }
 
 } // namespace derivean::simulation::thermoelasticRestraint

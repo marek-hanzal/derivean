@@ -40,6 +40,18 @@
     background-color: #fb706e;
 }
 
+.thermal-transfer-connector {
+    background-color: #718499;
+}
+
+.thermal-transfer-neighbor {
+    background-color: #65bcd9;
+}
+
+.thermal-transfer-heading {
+    margin-top: 11dp;
+}
+
 .free-surface-plot {
     position: relative;
     height: 39dp;

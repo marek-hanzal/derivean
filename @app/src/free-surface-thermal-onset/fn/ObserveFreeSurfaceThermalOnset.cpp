@@ -2,6 +2,7 @@
 
 #include "conductive-layer-column/fn/ReadConductiveLayer.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
+#include "free-surface-thermal-load-transfer/fn/ReadFreeSurfaceThermalLoadTransfer.hpp"
 #include "free-surface-thermal-onset/constant/FreeSurfaceThermalStrength.hpp"
 #include "layered-skin-thermoelasticity/fn/ReadLayeredSkinThermoelasticSection.hpp"
 #include "post-impact-lid-bond/constant/OlivineCleavage.hpp"
@@ -21,7 +22,7 @@ void observeFreeSurfaceThermalOnset(FreeSurfaceThermalOnsetHistory& history,
     using namespace freeSurfaceLab;
     using namespace simulation::thermoelasticRestraint;
     using namespace simulation::silicateElasticity;
-    if (history.lowerStrengthFailure && history.upperStrengthFailure) return;
+    if (history.lowerStrengthFailure && history.upperStrengthFailure && history.connectedStripTransfer) return;
     if (state.columns.size() != channelCellCount) return;
 
     constexpr double youngModulus = forsteriteYoungModulusPascalsAt1200Kelvin;
@@ -52,6 +53,10 @@ void observeFreeSurfaceThermalOnset(FreeSurfaceThermalOnsetHistory& history,
     };
     recordFirstFailure(history.lowerStrengthFailure, lowerCoolingTensileStrengthPascals);
     recordFirstFailure(history.upperStrengthFailure, upperCoolingTensileStrengthPascals);
+    if (history.lowerStrengthFailure && !history.connectedStripTransfer) {
+        history.connectedStripTransfer = freeSurfaceThermalLoadTransfer::readFreeSurfaceThermalLoadTransfer(
+            sections, *restraint, youngModulus, elapsedSeconds);
+    }
 }
 
 } // namespace derivean::application::freeSurfaceThermalOnset

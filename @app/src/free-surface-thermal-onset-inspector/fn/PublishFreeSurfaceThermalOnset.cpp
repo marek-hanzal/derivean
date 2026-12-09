@@ -1,6 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
+#include "free-surface-thermal-load-transfer-inspector/fn/PublishFreeSurfaceThermalLoadTransfer.hpp"
 #include "free-surface-thermal-onset/constant/FreeSurfaceThermalStrength.hpp"
 #include "free-surface-thermal-onset/schema/FreeSurfaceThermalOnsetHistory.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
@@ -98,6 +99,7 @@ void DiagnosticHud::publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset
         "free-surface-thermal-onset-lower-energy", "free-surface-thermal-onset-lower-strip", lower);
     publishFailureRow(document, "free-surface-thermal-onset-upper", "free-surface-thermal-onset-upper-tension",
         "free-surface-thermal-onset-upper-energy", "free-surface-thermal-onset-upper-strip", upper);
+    publishFreeSurfaceThermalLoadTransfer(document, history.connectedStripTransfer);
 }
 
 } // namespace derivean::application::ui

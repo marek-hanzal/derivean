@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Thermal crack release</title>
+    <title>DeRivean · Thermal load transfer</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -49,6 +49,19 @@
         <div class="metric-row surface-map-labels">
             <span class="metric-label">West · 0 m</span><span class="metric-label">East</span>
         </div>
+        <div class="panel-heading simulation-time-heading thermal-transfer-heading">
+            <span>Connected strips</span><span class="metric-label">Shared ends</span>
+        </div>
+        <div class="metric-row"><span id="thermal-transfer-status" class="metric-label"></span></div>
+        <div class="metric-row thermal-onset-case"><span id="thermal-transfer-weak-limit" class="metric-label"></span></div>
+        <div id="thermal-transfer-weak-strip" class="thermal-onset-strip"></div>
+        <div class="metric-row">
+            <span id="thermal-transfer-neighbor-limit" class="metric-label"></span>
+            <span id="thermal-transfer-neighbor-tension" class="metric-value"></span>
+        </div>
+        <div id="thermal-transfer-neighbor-strip" class="thermal-onset-strip"></div>
+        <div class="metric-row"><span class="metric-label">Elastic energy retained</span><span id="thermal-transfer-stored-energy" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">New faces / excess</span><span id="thermal-transfer-energy" class="metric-value"></span></div>
     </div>
     <div class="diagnostic-card free-surface-bending">
         <div class="panel-heading">Elastic skin test</div>

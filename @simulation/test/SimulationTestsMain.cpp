@@ -79,6 +79,7 @@ int runFloatingCrackGrowthTests();
 int runFloatingCrackTransferTests();
 int runThermalFractureOnsetTests();
 int runThermalFractureReleaseTests();
+int runThermalLoadTransferTests();
 int runDampedOscillatorTests();
 int runPlanetaryAstronomyAndCoriolisTests();
 int runPlanetContinuousSampleTests();
@@ -828,6 +829,7 @@ int main() {
     failureCount += derivean::simulation::test::runFloatingCrackTransferTests();
     failureCount += derivean::simulation::test::runThermalFractureOnsetTests();
     failureCount += derivean::simulation::test::runThermalFractureReleaseTests();
+    failureCount += derivean::simulation::test::runThermalLoadTransferTests();
     failureCount += derivean::simulation::test::runDampedOscillatorTests();
     testInteriorPropertiesAndInitialPlanetState();
     failureCount += derivean::simulation::test::runPlanetContinuousSampleTests();
