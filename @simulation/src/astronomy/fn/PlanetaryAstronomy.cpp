@@ -147,7 +147,7 @@ PlanetSkyAstronomyState evaluatePlanetSkyAstronomy(const PlanetaryOrbitConfigura
     LunarTidalTrajectory trajectory{};
     const auto planet = evaluatePlanetaryGeometry(configuration, elapsedSimulationClock, &trajectory);
     return {planet, evaluateLunarOrbit(trajectory, planet.earthMoonDistanceMeters, configuration.axialObliquityRadians,
-        planet.wrappedSpinPhaseRadians)};
+        planet.wrappedSpinPhaseRadians), math::scaleVector(planet.sunDirectionUnit, astronomicalUnitMeters)};
 }
 
 PlanetaryAstronomyState evaluatePlanetaryAstronomy(
