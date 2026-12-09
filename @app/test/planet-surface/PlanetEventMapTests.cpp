@@ -98,11 +98,10 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         context->Update();
     };
     const auto publish = [&] { publishReading(events); };
-    const auto click = [&](const char* identifier) {
-        auto* button = document->GetElementById(identifier);
-        if (!button) return false;
-        const auto center = (button->GetAbsoluteOffset(Rml::BoxArea::Border) + 0.5f * button->GetBox().GetSize(Rml::BoxArea::Border)) /
-            density;
+    const auto clickElement = [&](Rml::Element* element) {
+        if (!element) return false;
+        const auto center = (element->GetAbsoluteOffset(Rml::BoxArea::Border) +
+            0.5f * element->GetBox().GetSize(Rml::BoxArea::Border)) / density;
         SDL_Event down{.type = SDL_EVENT_MOUSE_BUTTON_DOWN};
         down.button.button = SDL_BUTTON_LEFT;
         down.button.x = center.x;
@@ -111,7 +110,10 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         return consumed && !navigation.pressedAt && inspector.processMouseButtonUp(center.x, center.y, 0);
     };
 
+    const auto click = [&](const char* identifier) { return clickElement(document->GetElementById(identifier)); };
+
     publish();
+    const bool panelInterceptsClicks = clickElement(document->GetElementById("planet-event-panel")->GetChild(0));
     if (!click("planet-event-fractures") || !click("planet-event-movement")) return false;
     publish();
     if (document->GetElementById("planet-event-pin-0") || !click("planet-event-focus")) return false;
@@ -125,7 +127,10 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     publish();
     if (!click("planet-event-detail-1")) return false;
     publish();
-    const auto details = document->GetElementById("planet-event-popup")->GetInnerRML();
+    auto* popup = document->GetElementById("planet-event-popup");
+    const auto details = popup->GetInnerRML();
+    const bool popupInterceptsClicks = clickElement(popup->GetChild(0)) && !inspector.takePlanetEventMapAction();
+    const bool panelInput = panelInterceptsClicks && popupInterceptsClicks;
     const bool selection = details.find("Deep crust fracture") != std::string::npos &&
         details.find("below the surface") != std::string::npos && details.find("8.312") != std::string::npos;
     const bool independent = document->GetElementById("overlay-thermal-state")->IsClassSet("is-active") &&
@@ -157,9 +162,9 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
             events.front().surfaceDirection) < 7.0;
     publish();
     const bool zoom = verifiesZoomAndProjection();
-    const bool passed = focused && selection && reselection && threshold && independent && traveled && zoom;
-    std::printf("[planet-event-map] %s | focus=%d details=%d reselect=%d threshold=%d independent=%d visit=%d zoom and projections=%d\n",
-        passed ? "PASS" : "FAIL", focused, selection, reselection, threshold, independent, traveled, zoom);
+    const bool passed = focused && selection && reselection && threshold && independent && panelInput && traveled && zoom;
+    std::printf("[planet-event-map] %s | focus=%d details=%d reselect=%d threshold=%d independent=%d panel input=%d visit=%d zoom and projections=%d\n",
+        passed ? "PASS" : "FAIL", focused, selection, reselection, threshold, independent, panelInput, traveled, zoom);
     return passed;
 }
 

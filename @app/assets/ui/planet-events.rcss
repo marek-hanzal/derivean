@@ -1,5 +1,6 @@
 #planet-event-panel {
     margin-top: 8dp;
+    pointer-events: auto;
 }
 
 .planet-event-minimum-label {
@@ -45,6 +46,7 @@
     left: 14dp;
     width: 260dp;
     max-width: 90%;
+    pointer-events: auto;
     z-index: 3;
 }
 
