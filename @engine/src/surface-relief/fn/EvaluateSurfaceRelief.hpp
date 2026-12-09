@@ -1,6 +1,6 @@
 #pragma once
 
-#include "regional-surface-relief/fn/ReadRegionalSurfaceColumn.hpp"
+#include "regional-surface-relief/fn/ReadRegionalSurfaceElevation.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-drop-fixture/fn/BuildSurfaceDropBoxes.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -66,8 +66,8 @@ namespace derivean::engine::surfaceExplorer {
     std::optional<glm::dvec3> regionalVoxelDirection = std::nullopt) noexcept {
     const double up = glm::dot(surfaceDirection, relief.up);
     const auto regionalElevation = [&] {
-        return surfaceVoxelColumnElevationMeters(relief.regions ?
-            readRegionalSurfaceColumn(*relief.regions, regionalVoxelDirection.value_or(surfaceDirection)) : relief.reference);
+        return relief.regions ? readRegionalSurfaceElevationMeters(*relief.regions,
+            regionalVoxelDirection.value_or(surfaceDirection), radiusMeters) : surfaceVoxelColumnElevationMeters(relief.reference);
     };
     if (up <= 0.0) return regionalElevation();
     const glm::dvec2 footprintMeters = radiusMeters / up *

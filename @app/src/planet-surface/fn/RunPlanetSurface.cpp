@@ -1,4 +1,4 @@
-// 268 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 273 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -11,6 +11,7 @@
 #include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
+#include "planet-surface-lid-site/fn/PlaceExplorerAtLidDeformation.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
 #include "planet-surface-strip/fn/PlaceSurfaceStrip.hpp"
@@ -160,6 +161,10 @@ int runPlanetSurface(SDL_Window* window) {
                     viewport = resized;
                     inspector.resizeViewport(resized->pixelWidth, resized->pixelHeight, input::computeWindowPixelDensity(*resized));
                 }
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_J && !event.key.repeat && !navigation.opened) {
+                if (placeExplorerAtLidDeformation(explorer, heatingPatch.relief, radiusMeters)) teleport.cancel();
+                continue;
             }
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_C && !event.key.repeat && !navigation.opened) {
                 requestedCenterConvection = requestedCenterConvection == MantleConvection::Enabled ?

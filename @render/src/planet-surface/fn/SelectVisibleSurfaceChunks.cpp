@@ -5,6 +5,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <numbers>
@@ -38,7 +39,23 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
             }
         };
         includeColumns(relief->columns);
-        if (relief->regions) includeColumns(relief->regions->columns);
+        if (relief->regions) {
+            includeColumns(relief->regions->columns);
+            if (const auto& deformation = relief->regions->lidDeformation) {
+                const double margin = std::abs(deformation->firstVolumeCorrectionCubicMetersPerSquareMeter);
+                const std::array corrected{
+                    engine::surfaceExplorer::makeSurfaceVoxelColumn(
+                        relief->regions->columns[deformation->firstRegion].volumeChangeCubicMetersPerSquareMeter + margin, planetRadiusMeters),
+                    engine::surfaceExplorer::makeSurfaceVoxelColumn(
+                        relief->regions->columns[deformation->firstRegion].volumeChangeCubicMetersPerSquareMeter - margin, planetRadiusMeters),
+                    engine::surfaceExplorer::makeSurfaceVoxelColumn(
+                        relief->regions->columns[deformation->secondRegion].volumeChangeCubicMetersPerSquareMeter + margin, planetRadiusMeters),
+                    engine::surfaceExplorer::makeSurfaceVoxelColumn(
+                        relief->regions->columns[deformation->secondRegion].volumeChangeCubicMetersPerSquareMeter - margin, planetRadiusMeters),
+                };
+                includeColumns(corrected);
+            }
+        }
         if (relief->shearPlacement || relief->dropPlacement || relief->stripPlacement) {
             maximumElevation += 2.0 * engine::surfaceExplorer::surfaceVoxelHeightMeters;
         }

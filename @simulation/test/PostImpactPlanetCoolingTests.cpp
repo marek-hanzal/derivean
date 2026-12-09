@@ -1,3 +1,4 @@
+// 257 lines. The recorded planetary checkpoints cover cooling, contraction and regional lid mechanics.
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
 #include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
@@ -5,6 +6,7 @@
 #include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 #include "post-impact-lid-load/fn/MeasurePostImpactLidBoundaryLoad.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
+#include "shear-fracture/fn/AdvanceShearFracture.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "post-impact-planet-initial-state/fn/SeedPostImpactPlanetTemperature.hpp"
@@ -118,6 +120,23 @@ namespace {
     return passed;
 }
 
+[[nodiscard]] bool verifiesShearFractureWork() {
+    using shearFracture::advanceShearFracture;
+    constexpr double stiffness = 100.0;
+    constexpr double friction = 10.0;
+    constexpr double fractureWork = 2.0;
+    const auto intact = advanceShearFracture({}, 0.2, stiffness, friction, fractureWork, 1.0);
+    const auto slipped = advanceShearFracture(intact, 0.4, stiffness, friction, fractureWork, 2.0);
+    const auto reversed = advanceShearFracture(slipped, -0.3, stiffness, friction, fractureWork, 3.0);
+    const double accountedWork = slipped.elasticEnergyJoulesPerSquareMeter + slipped.fractureWorkJoulesPerSquareMeter +
+        slipped.frictionHeatJoulesPerSquareMeter + slipped.releasedMechanicalEnergyJoulesPerSquareMeter;
+    return !intact.fractureAgeSeconds && intact.slipMeters == 0.0 &&
+        slipped.fractureAgeSeconds == 2.0 && std::abs(slipped.slipMeters - 0.3) < 1e-14 &&
+        std::abs(accountedWork - 8.0) < 1e-14 && reversed.fractureAgeSeconds == slipped.fractureAgeSeconds &&
+        std::abs(reversed.slipMeters + 0.2) < 1e-14 &&
+        std::abs(reversed.frictionHeatJoulesPerSquareMeter - 8.0) < 1e-14;
+}
+
 } // namespace
 
 int runPostImpactPlanetCoolingTests() {
@@ -185,7 +204,12 @@ int runPostImpactPlanetCoolingTests() {
     });
     const auto measureContractionAtYears = [](double years, bool expectRegionalRelief) {
         const auto cooling = evaluatePostImpactPlanetCooling(years * julianYearSeconds);
-        if (!cooling) return false;
+        if (!cooling || !cooling->lidDeformation) return false;
+        const auto& fault = *cooling->lidDeformation;
+        std::printf("[post-impact-lid-slip] %.0f yr: edge %zu, free %+.6f m, slip %+.6f m, fracture %.2f yr\n",
+            years, fault.edgeIndex, fault.freeVerticalOffsetMeters, fault.contact.slipMeters,
+            fault.contact.fractureAgeSeconds.value_or(0.0) / julianYearSeconds);
+        if (years == 100000.0 && (!fault.contact.fractureAgeSeconds || fault.contact.slipMeters == 0.0)) return false;
         const auto [low, high] = std::ranges::minmax(cooling->surfaceContraction, {},
             &PostImpactSurfaceContraction::volumeChangeCubicMetersPerSquareMeter);
         const auto& grid = postImpactPlanetGrid();
@@ -225,7 +249,9 @@ int runPostImpactPlanetCoolingTests() {
     std::printf("[post-impact-lid-load] %s | compared with force balance and loading work\n", load ? "PASS" : "FAIL");
     std::printf("[post-impact-origin] %s | stable initial inventory readings and physical diagnostics at zero\n",
         origin ? "PASS" : "FAIL");
-    return uniformControl && sunlight && regions && impact && origin && relief && load ? 0 : 1;
+    const bool shearWork = verifiesShearFractureWork();
+    std::printf("[post-impact-lid-slip] analytic fracture and reverse sliding work: %s\n", shearWork ? "PASS" : "FAIL");
+    return uniformControl && sunlight && regions && impact && origin && relief && load && shearWork ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

@@ -1,3 +1,4 @@
+#include "post-impact-lid-deformation/fn/AdvancePostImpactLidDeformation.hpp"
 #include "post-impact-lid-load/fn/MeasurePostImpactLidBoundaryLoad.hpp"
 #include "post-impact-lid-strain/fn/BuildPostImpactLidStrainProfile.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
@@ -15,6 +16,7 @@
 #include "post-impact-planet-insolation/fn/ComputePostImpactInsolation.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -22,8 +24,22 @@ namespace derivean::simulation::postImpact {
 
 namespace {
 
+[[nodiscard]] PostImpactSurfaceContraction measureRegionalContraction(
+    PostImpactPlanetSession& session, const RegionalCoolingFrame& frame, std::size_t region) {
+    auto& shells = session.readingShells;
+    const auto& column = frame.columns[region];
+    for (std::size_t depth = 0; depth < shells.size(); ++depth) {
+        shells[depth].equilibrium = column.shells[depth].equilibrium;
+    }
+    const double solidDepth = measurePostImpactSolidDepthMeters(shells, column.surfaceTemperatureKelvin);
+    const auto volumeChange = measurePostImpactLidVolumeChange(shells, column.surfaceTemperatureKelvin, solidDepth);
+    return {solidDepth, volumeChange.totalCubicMetersPerSquareMeter -
+        session.initialLidVolumeChangeCubicMetersPerSquareMeter[region]};
+}
+
 [[nodiscard]] bool advancePlanetTrial(PostImpactPlanetSession& session, const RegionalCoolingFrame& current,
-    RegionalCoolingFrame& trial, double stepSeconds, ParallelExecutor executor, std::stop_token stop) {
+    RegionalCoolingFrame& trial, double stepSeconds, double resultingAgeSeconds, bool sampling,
+    ParallelExecutor executor, std::stop_token stop) {
     const auto& grid = postImpactPlanetGrid();
     std::array<std::optional<double>, postImpactPlanetRegionCount> transferredHeat{};
     auto advanceRegion = [&](std::size_t region, std::size_t workerSlot) noexcept {
@@ -59,6 +75,13 @@ namespace {
         trial.radiatedEnergyJoules += radiation * grid.cellAreasSquareMeters[region] * stepSeconds;
         trial.transferredHeatFromWarmRegionsJoules += *transferredHeat[region];
     }
+    trial.lidDeformation = current.lidDeformation;
+    if (trial.lidDeformation && !sampling) {
+        const auto& edge = grid.edges[trial.lidDeformation->edgeIndex];
+        trial.lidDeformation = advancePostImpactLidDeformation(*trial.lidDeformation,
+            measureRegionalContraction(session, trial, edge.firstCellIndex),
+            measureRegionalContraction(session, trial, edge.secondCellIndex), resultingAgeSeconds);
+    }
     return true;
 }
 
@@ -69,6 +92,7 @@ namespace {
     PostImpactPlanetCooling result{};
     std::array<std::vector<thermoelasticStrip::ThermalStrainSample>, postImpactPlanetRegionCount> lidStrainProfiles;
     result.origin = session.origin;
+    result.lidDeformation = frame.lidDeformation;
     result.radiatedEnergyJoules = frame.radiatedEnergyJoules;
     result.transferredHeatFromWarmRegionsJoules = frame.transferredHeatFromWarmRegionsJoules;
     for (std::size_t region = 0; region < frame.columns.size(); ++region) {
@@ -76,22 +100,27 @@ namespace {
         const auto& column = frame.columns[region];
         result.surfaceTemperaturesKelvin[region] = column.surfaceTemperatureKelvin;
         result.absorbedEnergyJoules += session.insolation[region] * area * ageSeconds;
-        for (std::size_t depth = 0; depth < column.shells.size(); ++depth) {
-            shells[depth].equilibrium = column.shells[depth].equilibrium;
-            result.storedEnergyLossJoules -= column.shells[depth].enthalpyChangeJoulesPerSquareMeter * area;
+        const auto contraction = measureRegionalContraction(session, frame, region);
+        result.surfaceContraction[region] = contraction;
+        result.solidLidVolumeChangeCubicMeters += contraction.volumeChangeCubicMetersPerSquareMeter * area;
+        lidStrainProfiles[region] = buildPostImpactLidStrainProfile(shells, column.surfaceTemperatureKelvin,
+            contraction.solidDepthMeters);
+        for (const auto& shell : column.shells) {
+            result.storedEnergyLossJoules -= shell.enthalpyChangeJoulesPerSquareMeter * area;
         }
-        const double solidDepth = measurePostImpactSolidDepthMeters(shells, column.surfaceTemperatureKelvin);
-        const auto volumeChange = measurePostImpactLidVolumeChange(shells, column.surfaceTemperatureKelvin, solidDepth);
-        lidStrainProfiles[region] = buildPostImpactLidStrainProfile(shells, column.surfaceTemperatureKelvin, solidDepth);
-        const double changeSinceStart = volumeChange.totalCubicMetersPerSquareMeter -
-            session.initialLidVolumeChangeCubicMetersPerSquareMeter[region];
-        result.surfaceContraction[region] = {solidDepth, changeSinceStart};
-        result.solidLidVolumeChangeCubicMeters += changeSinceStart * area;
     }
     for (std::size_t edgeIndex = 0; edgeIndex < grid.edges.size(); ++edgeIndex) {
         const auto& edge = grid.edges[edgeIndex];
         result.lidBoundaryLoads[edgeIndex] = measurePostImpactLidBoundaryLoad(
             lidStrainProfiles[edge.firstCellIndex], lidStrainProfiles[edge.secondCellIndex]);
+    }
+    if (auto& deformation = result.lidDeformation) {
+        const auto& edge = grid.edges[deformation->edgeIndex];
+        const auto& first = result.surfaceContraction[edge.firstCellIndex];
+        const auto& second = result.surfaceContraction[edge.secondCellIndex];
+        deformation->sharedSolidDepthMeters = std::min(first.solidDepthMeters, second.solidDepthMeters);
+        deformation->freeVerticalOffsetMeters = second.volumeChangeCubicMetersPerSquareMeter -
+            first.volumeChangeCubicMetersPerSquareMeter;
     }
     return result;
 }
@@ -108,9 +137,22 @@ std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool include
     initializeMantleAdiabat(setup->shells);
     auto initial = buildPostImpactPlanetInitialState(*setup, grid, impactSeed);
     if (!initial) return std::nullopt;
+    const auto insolation = includeSunlight ? computePostImpactInsolation(grid) : std::array<double, postImpactPlanetRegionCount>{};
+    if (impactSeed) {
+        const auto forcingContrast = [&](const auto& edge) {
+            const double persistent = std::abs(insolation[edge.secondCellIndex] - insolation[edge.firstCellIndex]);
+            const double initialTemperature = std::abs(initial->frame.columns[edge.secondCellIndex].surfaceTemperatureKelvin -
+                initial->frame.columns[edge.firstCellIndex].surfaceTemperatureKelvin);
+            return std::pair{persistent, initialTemperature};
+        };
+        // Choose the strongest sustained contrast, using the seeded impact temperature as the tie-break.
+        const auto edge = std::ranges::max_element(grid.edges, {}, forcingContrast);
+        if (forcingContrast(*edge) != std::pair{0.0, 0.0}) {
+            initial->frame.lidDeformation = PostImpactLidDeformation{static_cast<std::size_t>(edge - grid.edges.begin())};
+        }
+    }
     auto adjacency = buildPlanetHeatAdjacency(grid, *setup);
-    PostImpactPlanetSession session{std::move(*setup), std::move(adjacency),
-        includeSunlight ? computePostImpactInsolation(grid) : std::array<double, postImpactPlanetRegionCount>{},
+    PostImpactPlanetSession session{std::move(*setup), std::move(adjacency), insolation,
         std::move(initial->initialEnthalpy), {}, std::move(initial->frame), {}, {}, {},
         initial->initialLidVolumeChangeCubicMetersPerSquareMeter, initial->origin};
     session.cursor.nextStepLimitSeconds = session.setup.firstStepSeconds;
@@ -126,7 +168,9 @@ std::optional<PostImpactPlanetCooling> samplePostImpactPlanetCooling(PostImpactP
     for (auto& slot : session.scratch) slot.resize(session.setup.shells.size());
     return sampleCoolingSchedule(session.cursor, session.confirmed, session.trial, elapsedSeconds,
         session.setup.firstStepSeconds, session.setup.stepGrowth,
-        [&](const auto& current, auto& trial, double step, double, double, bool) { return advancePlanetTrial(session, current, trial, step, executor, stop); },
+        [&](const auto& current, auto& trial, double step, double age, double, bool sampling) {
+            return advancePlanetTrial(session, current, trial, step, age + step, sampling, executor, stop);
+        },
         [&](const auto& frame, double age) { return measurePlanetCooling(session, frame, age); }, stop);
 }
 

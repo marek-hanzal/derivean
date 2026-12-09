@@ -2,6 +2,7 @@
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "regional-lid-visibility/fn/ProjectRegionalLidBounds.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/schema/RegionalSurfaceCell.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
@@ -59,9 +60,9 @@ using RoofElevations = std::array<float, cellsPerSide * cellsPerSide>;
     return selection.first(count);
 }
 
-[[nodiscard]] float sampleElevation(const RegionalCells& regions, std::span<const std::size_t> candidates, glm::dvec3 worldDirection) {
+[[nodiscard]] std::size_t sampleRegion(const RegionalCells& regions, std::span<const std::size_t> candidates, glm::dvec3 worldDirection) {
     double nearestScore = -std::numeric_limits<double>::infinity();
-    float elevation = 0.0f;
+    std::size_t selection = candidates.front();
     for (const auto index : candidates) {
         const auto& region = regions[index];
         // Match the simulation's tie-breaking even for a cell center exactly on a bisector.
@@ -70,10 +71,10 @@ using RoofElevations = std::array<float, cellsPerSide * cellsPerSide>;
             {worldDirection.x, worldDirection.y, worldDirection.z});
         if (score > nearestScore) {
             nearestScore = score;
-            elevation = region.elevationMeters;
+            selection = index;
         }
     }
-    return elevation;
+    return selection;
 }
 
 void appendUniformRoof(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, float elevation) {
@@ -149,7 +150,8 @@ void appendBorderRisers(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, cons
 }
 
 void appendRegionalChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const RegionalCells& regions,
-    const SurfaceExplorer& explorer, double radiusMeters) {
+    const SurfaceExplorer& explorer, double radiusMeters, const RegionalSurfaceRelief& relief,
+    const std::optional<glm::dvec4>& deformationBounds) {
     const double halfEdge = 0.5 * chunk.z;
     const double spacing = static_cast<double>(chunk.z) / cellsPerSide;
     const auto origin = glm::dvec2(chunk.x, chunk.y);
@@ -157,8 +159,11 @@ void appendRegionalChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, con
     // Include the neighboring cell centers used for exposed faces on tile boundaries.
     const auto candidates = findNearbyRegions(candidateStorage, regions,
         chartDirection(explorer, origin + glm::dvec2(halfEdge), radiusMeters), halfEdge + spacing);
+    const bool overlapsDeformation = deformationBounds &&
+        origin.x - spacing <= deformationBounds->z && origin.x + chunk.z + spacing >= deformationBounds->x &&
+        origin.y - spacing <= deformationBounds->w && origin.y + chunk.z + spacing >= deformationBounds->y;
     const float firstElevation = regions[candidates.front()].elevationMeters;
-    if (std::ranges::all_of(candidates, [&](auto index) { return regions[index].elevationMeters == firstElevation; })) {
+    if (!overlapsDeformation && std::ranges::all_of(candidates, [&](auto index) { return regions[index].elevationMeters == firstElevation; })) {
         appendUniformRoof(geometry, chunk, firstElevation);
         return;
     }
@@ -167,7 +172,10 @@ void appendRegionalChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, con
         const double neighborSpacing = scale * spacing;
         const auto meters = origin + cellCoordinate * spacing;
         const auto center = (glm::floor(meters / neighborSpacing) + 0.5) * neighborSpacing;
-        return sampleElevation(regions, candidates, chartDirection(explorer, center, radiusMeters));
+        const auto direction = chartDirection(explorer, center, radiusMeters);
+        const auto region = sampleRegion(regions, candidates, direction);
+        return overlapsDeformation ? static_cast<float>(readRegionalSurfaceElevationMeters(relief, region, direction, radiusMeters)) :
+            regions[region].elevationMeters;
     };
     RoofElevations elevations{};
     for (std::size_t index = 0; index < elevations.size(); ++index) {
@@ -189,15 +197,19 @@ void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfa
     geometry.drawWords.reserve(chunks.size() * surfaceChunkDrawWords);
     geometry.chunkCount = geometry.transitionChunkCount = geometry.mixedChunkCount = geometry.wallCount = 0U;
     const auto* elevations = relief && relief->regions ? &relief->regions->columns : nullptr;
-    if (!elevations || std::ranges::all_of(*elevations, [&](const auto& column) {
+    const auto deformationBounds = elevations && relief->regions->lidDeformation ?
+        projectRegionalLidBounds(*relief->regions->lidDeformation, explorer, radiusMeters) : std::nullopt;
+    if (!elevations || (!deformationBounds && std::ranges::all_of(*elevations, [&](const auto& column) {
         return column.topLayer == elevations->front().topLayer;
-    })) {
+    }))) {
         const float elevation = elevations ? static_cast<float>(surfaceVoxelColumnElevationMeters(elevations->front())) :
             relief ? static_cast<float>(surfaceVoxelColumnElevationMeters(relief->reference)) : 0.0f;
         for (const auto chunk : chunks) appendUniformRoof(geometry, chunk, elevation);
     } else {
         const auto regions = describeRegions(*relief->regions, explorer, radiusMeters);
-        for (const auto chunk : chunks) appendRegionalChunk(geometry, chunk, regions, explorer, radiusMeters);
+        for (const auto chunk : chunks) {
+            appendRegionalChunk(geometry, chunk, regions, explorer, radiusMeters, *relief->regions, deformationBounds);
+        }
     }
 
     uniforms.regionalGeometry.w = static_cast<std::uint32_t>(geometry.drawWords.size());

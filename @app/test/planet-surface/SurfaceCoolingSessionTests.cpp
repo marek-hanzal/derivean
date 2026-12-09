@@ -22,6 +22,7 @@ namespace {
         first.planet->surfaceTemperaturesKelvin != second.planet->surfaceTemperaturesKelvin ||
         first.planet->radiatedEnergyJoules != second.planet->radiatedEnergyJoules ||
         first.planet->transferredHeatFromWarmRegionsJoules != second.planet->transferredHeatFromWarmRegionsJoules ||
+        first.planet->lidDeformation != second.planet->lidDeformation ||
         first.patch.centerLidBond.fractureAgeSeconds != second.patch.centerLidBond.fractureAgeSeconds) return false;
     for (std::size_t region = 0; region < first.planet->surfaceContraction.size(); ++region) {
         const auto& left = first.planet->surfaceContraction[region];
@@ -133,11 +134,16 @@ bool verifySurfaceCoolingSession() {
         std::ranges::any_of(late->planet->lidBoundaryLoads, [](const auto& boundary) {
             return boundary.firstForcePerWidthNewtonsPerMeter != 0.0;
         });
+    const auto fractured = sampleSurfaceCooling(session, {100.0 * thousandYearsSeconds, MantleConvection::Enabled, true}, {}, executor);
+    const auto fracturedReplay = evaluateSurfaceCooling({100.0 * thousandYearsSeconds, MantleConvection::Enabled, true});
+    const bool faultReplay = fractured && fracturedReplay && sameThermalSample(*fractured, *fracturedReplay) &&
+        fractured->planet->lidDeformation && fractured->planet->lidDeformation->contact.fractureAgeSeconds;
     const bool cancelled = verifySupersededRequest();
     const bool seedReplay = verifySeededReplay();
-    const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled && loadedReplay;
-    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded lid replay=%d seed replay=%d\n",
-        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled, loadedReplay, seedReplay);
+    const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled && loadedReplay && faultReplay;
+    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded lid replay=%d seed replay=%d fault replay=%d\n",
+        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled, loadedReplay,
+        seedReplay, faultReplay);
     return passed;
 }
 

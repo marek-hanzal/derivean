@@ -26,6 +26,9 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 ## Brittle fracture
 
+- **Byerlee, J. (1978).** *Friction of rocks.* Pure and Applied Geophysics, 116, 615–626. [DOI](https://doi.org/10.1007/BF00876528). [USGS copy, Fig. 7](https://landslides.usgs.gov/static/lfs/research/rockphysics/Friction_of_rocks.pdf#page=9).
+  - **Informs:** The dry sliding-stress envelope in `AdvancePostImpactLidDeformation.cpp`, with mean lithostatic normal stress as the local experiment's proxy.
+
 - **Swain, M. V., & Atkinson, B. K. (1978).** *Fracture surface energy of olivine.* Pure and Applied Geophysics, 116, 866–872. [DOI](https://doi.org/10.1007/BF00876542).
   - **Informs:** The measured single-surface fracture energy of 1.26 J/m² for the {001} cleavage plane of single-crystal olivine, Fo₈₈Fa₁₂, used for the test contact.
 - **Jagota, A., & Bennison, S. J. (1995).** *Element breaking rules in computational models for brittle fracture.* Modelling and Simulation in Materials Science and Engineering, 3(4), 485–501. [DOI](https://doi.org/10.1088/0965-0393/3/4/005).

@@ -6,7 +6,7 @@
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-voxel-box/fn/MakeSurfaceVoxelBox.hpp"
-#include "surface-voxel-traversal/fn/AnyCrossedSurfaceVoxel.hpp"
+#include "surface-voxel-traversal/fn/FindSurfaceVoxelMovementLimit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -105,35 +105,42 @@ void advanceSurfaceExplorer(SurfaceExplorer& explorer, SurfaceMotion motion, dou
     const auto tangent = (direction * speed - radialMotion * view.radialUp) * seconds;
     const auto advanced = view.radialUp + tangent / (radiusMeters + groundElevation + explorer.altitudeMeters);
     const auto previousChart = explorer.chartMeters;
-    explorer.chartMeters = radiusMeters * glm::dvec2{advanced.x, advanced.z} / advanced.y;
-    double heightChange = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) - groundElevation;
+    const auto proposedChart = radiusMeters * glm::dvec2{advanced.x, advanced.z} / advanced.y;
+    if (!explorer.flying && motion.jump && explorer.altitudeMeters == 0.0) {
+        explorer.radialVelocityMetersPerSecond = jumpMetersPerSecond;
+    }
+    const bool groundedWalking = !explorer.flying && explorer.altitudeMeters == 0.0 &&
+        explorer.radialVelocityMetersPerSecond == 0.0;
+    const double stepHeight = groundedWalking ? maximumWalkingStepLayers * surfaceVoxelHeightMeters : 0.0;
+    const double commandedVerticalSpeed = motion.vertical *
+        std::min(motion.cruiseMetersPerSecond, maximumVerticalFlightMetersPerSecond);
+    const auto feetAbovePreviousGround = [&](double elapsed) {
+        if (explorer.flying) {
+            return std::clamp(explorer.altitudeMeters + (radialMotion + commandedVerticalSpeed) * elapsed, 0.0, maximumAltitudeMeters);
+        }
+        return explorer.altitudeMeters + (explorer.radialVelocityMetersPerSecond -
+            0.5 * surfaceGravityMetersPerSecondSquared * elapsed) * elapsed;
+    };
+
+    double allowedFraction = 1.0;
+    if (relief) {
+        const auto blocksMovement = [&](glm::dvec2 position, double fraction) {
+            auto sample = explorer;
+            sample.chartMeters = position;
+            const double heightChange = readSurfaceExplorerGroundElevationMeters(sample, radiusMeters, relief) - groundElevation;
+            // Flat ground supports the feet during a descent. Higher cells require actual clearance.
+            return heightChange > std::max(0.0, feetAbovePreviousGround(seconds * fraction)) + stepHeight;
+        };
+        allowedFraction = findSurfaceVoxelMovementLimit(previousChart, proposedChart, blocksMovement);
+    }
+    explorer.chartMeters = previousChart + (proposedChart - previousChart) * allowedFraction;
+    const double heightChange = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) - groundElevation;
     if (explorer.flying) {
-        const double verticalSpeed = motion.vertical * std::min(motion.cruiseMetersPerSecond, maximumVerticalFlightMetersPerSecond);
-        explorer.altitudeMeters = std::clamp(explorer.altitudeMeters + (radialMotion + verticalSpeed) * seconds - heightChange,
-            0.0, maximumAltitudeMeters);
+        // The rejected part of forward flight cannot carry the player upward. Space and Ctrl still act on their own.
+        const double verticalTravel = seconds * (allowedFraction * radialMotion + commandedVerticalSpeed);
+        explorer.altitudeMeters = std::clamp(explorer.altitudeMeters + verticalTravel - heightChange, 0.0, maximumAltitudeMeters);
     } else {
-        if (motion.jump && explorer.altitudeMeters == 0.0) {
-            explorer.radialVelocityMetersPerSecond = jumpMetersPerSecond;
-        }
-        double feetElevation = explorer.altitudeMeters;
-        if (explorer.altitudeMeters > 0.0 || heightChange < 0.0 || explorer.radialVelocityMetersPerSecond > 0.0) {
-            feetElevation += (explorer.radialVelocityMetersPerSecond -
-                0.5 * surfaceGravityMetersPerSecondSquared * seconds) * seconds;
-        }
-        // A single voxel layer is a step. Higher exposed faces block horizontal walking.
-        const double stepLimit = std::max(0.0, feetElevation) + surfaceVoxelHeightMeters;
-        const bool walkingAcrossRegionalVoxels = relief && relief->regions && explorer.altitudeMeters == 0.0 &&
-            explorer.radialVelocityMetersPerSecond == 0.0;
-        const bool crossedWall = walkingAcrossRegionalVoxels && heightChange <= stepLimit &&
-            anyCrossedSurfaceVoxel(previousChart, explorer.chartMeters, [&](glm::dvec2 position) {
-                auto sample = explorer;
-                sample.chartMeters = position;
-                return readSurfaceExplorerGroundElevationMeters(sample, radiusMeters, relief) - groundElevation > stepLimit;
-            });
-        if (heightChange > stepLimit || crossedWall) {
-            explorer.chartMeters = previousChart;
-            heightChange = 0.0;
-        }
+        const double feetElevation = groundedWalking && heightChange >= 0.0 ? 0.0 : feetAbovePreviousGround(seconds);
         explorer.altitudeMeters = std::max(0.0, feetElevation - heightChange);
         explorer.radialVelocityMetersPerSecond = explorer.altitudeMeters > 0.0
             ? explorer.radialVelocityMetersPerSecond - surfaceGravityMetersPerSecondSquared * seconds : 0.0;

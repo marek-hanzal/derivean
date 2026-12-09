@@ -1,6 +1,7 @@
 #pragma once
 
 #include "post-impact-planet/schema/PostImpactPlanetCooling.hpp"
+#include "regional-lid-deformation/fn/BuildRegionalLidDeformation.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 namespace derivean::engine::surfaceExplorer {
@@ -12,6 +13,7 @@ namespace derivean::engine::surfaceExplorer {
         result.columns[region] = makeSurfaceVoxelColumn(
             cooling.surfaceContraction[region].volumeChangeCubicMetersPerSquareMeter, radiusMeters);
     }
+    result.lidDeformation = buildRegionalLidDeformation(cooling);
     return result;
 }
 

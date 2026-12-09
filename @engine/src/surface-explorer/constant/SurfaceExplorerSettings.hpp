@@ -10,6 +10,8 @@ inline constexpr double boostedFlightMetersPerSecond = 75.0;
 inline constexpr double flightBoostHeightMeters = 1000.0;
 inline constexpr double maximumFlightBoostScale = 3.5;
 inline constexpr double eyeHeightMeters = 1.65;
+// Four vertical voxel layers are a 25 cm walking step.
+inline constexpr int maximumWalkingStepLayers = 4;
 inline constexpr double jumpMetersPerSecond = 5.0;
 inline constexpr double reanchorDistanceMeters = 4096.0;
 
