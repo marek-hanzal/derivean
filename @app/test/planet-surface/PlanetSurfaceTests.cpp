@@ -1,4 +1,4 @@
-// Offscreen surface and streaming acceptance suite, 294 lines. Shared readback keeps motion and mesh checks on one renderer.
+// Offscreen surface and streaming acceptance suite, 307 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
 #include "VerifySurfaceWallTexels.hpp"
 
@@ -97,8 +97,21 @@ constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
     const bool aboveDestination = !landed.flying && landed.altitudeMeters == 0.0 &&
         glm::length(surfaceExplorerDirection(landed, radius) - *center) < 1e-10;
     const bool poleBasis = std::abs(glm::length(pole.east) - 1.0) < 1e-10 && glm::dot(pole.east, pole.up) == 0.0;
-    std::printf("[planet-surface] globe and flat picks agree with their projection, landed=%d pole=%d\n", aboveDestination, poleBasis);
-    return aboveDestination && poleBasis;
+    auto moved = landed;
+    moved.chartMeters = {-1.25, 2.5};
+    moved.surfaceGridOriginCells = {9U, 15U};
+    moved.altitudeMeters = 3.0;
+    moved.flying = true;
+    const auto target = surfaceExplorerDirection(moved, radius);
+    const auto nearby = relocateSurfaceExplorer(moved, target, radius);
+    const bool preservesLocalLattice = nearby.surfaceGridOriginCells == moved.surfaceGridOriginCells &&
+        nearby.up == moved.up && nearby.east == moved.east && nearby.south == moved.south &&
+        glm::distance(nearby.chartMeters, moved.chartMeters) < 1e-8 && nearby.altitudeMeters == 0.0 && !nearby.flying;
+    const auto far = relocateSurfaceExplorer(moved, -target, radius);
+    const bool distantChart = far.chartMeters == glm::dvec2{} && glm::distance(far.up, -target) < 1e-14;
+    std::printf("[planet-surface] globe and flat picks landed=%d pole=%d nearby lattice=%d distant chart=%d\n",
+        aboveDestination, poleBasis, preservesLocalLattice, distantChart);
+    return aboveDestination && poleBasis && preservesLocalLattice && distantChart;
 }
 
 [[nodiscard]] bool verifyChunkTransitions() {

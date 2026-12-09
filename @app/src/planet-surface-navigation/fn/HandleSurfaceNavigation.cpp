@@ -88,7 +88,7 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             const auto destination = pickSurfaceDestination(navigation.camera,
                 {event.button.x / windowWidth, event.button.y / windowHeight}, aspectRatio);
             if (destination) {
-                explorer = placeSurfaceExplorer(*destination);
+                explorer = relocateSurfaceExplorer(explorer, *destination, radiusMeters);
                 navigation.opened = false;
                 controls.lookCaptured = SDL_SetWindowRelativeMouseMode(window, true);
             }

@@ -1,10 +1,16 @@
 #pragma once
 
-// Integer lattice hash from ancient/original's Common.slang. See rendering credits.
-float surfaceGrainHash(uint3 cell) {
-    uint hash = cell.x * 374761393u + cell.y * 668265263u + cell.z * 2147483647u;
-    hash = (hash ^ (hash >> 13u)) * 1274126177u;
-    return float(hash ^ (hash >> 16u)) * (1.0 / 4294967296.0);
+// Three-dimensional permuted congruential hash from Jarzynski and Olano (2020). See rendering credits.
+float surfaceGrainHash(uint3 address) {
+    uint3 value = address * 1664525u + 1013904223u;
+    value.x += value.y * value.z;
+    value.y += value.z * value.x;
+    value.z += value.x * value.y;
+    value ^= value >> 16u;
+    value.x += value.y * value.z;
+    value.y += value.z * value.x;
+    value.z += value.x * value.y;
+    return float(value.z >> 8u) * (1.0 / 16777216.0);
 }
 
 float surfaceVoxelGain(float3 voxelCoordinates, uint2 originCells, uint faceAxis) {
@@ -19,7 +25,6 @@ float surfaceVoxelGain(float3 voxelCoordinates, uint2 originCells, uint faceAxis
 
     const uint3 cell = asuint(int3(floor(voxelCoordinates))) + uint3(originCells.x, 0u, originCells.y);
     const uint2 texel = uint2(frac(faceCoordinates) * float(texelsPerAxis));
-    const uint3 faceTexel = faceAxis == 0u ? uint3(0u, texel.y, texel.x) :
-        faceAxis == 1u ? uint3(texel.x, 1u, texel.y) : uint3(texel.x, texel.y, 2u);
-    return 1.0 + 0.18 * (surfaceGrainHash(cell * texelsPerAxis + faceTexel) - 0.5) * weight;
+    const uint3 address = cell * texelsPerAxis + uint3(texel, faceAxis);
+    return 1.0 + 0.18 * (surfaceGrainHash(address) - 0.5) * weight;
 }

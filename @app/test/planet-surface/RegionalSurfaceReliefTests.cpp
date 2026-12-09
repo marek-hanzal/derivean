@@ -8,6 +8,7 @@
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
 #include <algorithm>
@@ -125,6 +126,27 @@ using namespace render::world;
         walker.altitudeMeters <= 0.0 || walker.radialVelocityMetersPerSecond >= 0.0) return false;
 
     const auto tangent = glm::normalize(glm::cross(towardHigher, direction));
+    // A diagonal step can clip a raised voxel even though both endpoints are below the cliff.
+    auto acrossCorner = placeSurfaceExplorer(direction - 0.2 * towardHigher / (std::sqrt(2.0) * surfaceRadiusMeters));
+    const auto chartNormal = glm::normalize(towardHigher - glm::dot(towardHigher, acrossCorner.up) * acrossCorner.up);
+    acrossCorner.east = glm::normalize(chartNormal - tangent);
+    acrossCorner.south = glm::cross(acrossCorner.east, acrossCorner.up);
+    constexpr glm::dvec2 start{-0.060, 0.200};
+    constexpr glm::dvec2 end{0.180, -0.035};
+    const auto groundAt = [&](glm::dvec2 position) {
+        auto sample = acrossCorner;
+        sample.chartMeters = position;
+        return readSurfaceExplorerGroundElevationMeters(sample, surfaceRadiusMeters, &relief);
+    };
+    if (groundAt(start) != lowerGround || groundAt(end) != lowerGround ||
+        groundAt(glm::mix(start, end, 0.28)) != upperGround) return false;
+    acrossCorner.chartMeters = start;
+    const auto travel = end - start;
+    acrossCorner.yawRadians = std::atan2(travel.x, -travel.y);
+    advanceSurfaceExplorer(acrossCorner, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared,
+        1000.0, glm::length(travel) / walkMetersPerSecond, &relief);
+    if (acrossCorner.chartMeters != start || acrossCorner.altitudeMeters != 0.0) return false;
+
     player.east = glm::normalize(towardHigher + tangent);
     player.south = glm::cross(player.east, player.up);
     const std::array<glm::vec4, 4> chunks{{{-2.0f, -2.0f, 2.0f, 0.0f}, {0.0f, -2.0f, 2.0f, 0.0f},

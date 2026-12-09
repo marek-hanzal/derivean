@@ -5,6 +5,7 @@
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-voxel-box/fn/MakeSurfaceVoxelBox.hpp"
+#include "surface-voxel-traversal/fn/AnyCrossedSurfaceVoxel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -119,7 +120,16 @@ void advanceSurfaceExplorer(SurfaceExplorer& explorer, SurfaceMotion motion, dou
                 0.5 * surfaceGravityMetersPerSecondSquared * seconds) * seconds;
         }
         // A single voxel layer is a step. Higher exposed faces block horizontal walking.
-        if (heightChange > std::max(0.0, feetElevation) + surfaceVoxelHeightMeters) {
+        const double stepLimit = std::max(0.0, feetElevation) + surfaceVoxelHeightMeters;
+        const bool walkingAcrossRegionalVoxels = relief && relief->regions && explorer.altitudeMeters == 0.0 &&
+            explorer.radialVelocityMetersPerSecond == 0.0;
+        const bool crossedWall = walkingAcrossRegionalVoxels && heightChange <= stepLimit &&
+            anyCrossedSurfaceVoxel(previousChart, explorer.chartMeters, [&](glm::dvec2 position) {
+                auto sample = explorer;
+                sample.chartMeters = position;
+                return readSurfaceExplorerGroundElevationMeters(sample, radiusMeters, relief) - groundElevation > stepLimit;
+            });
+        if (heightChange > stepLimit || crossedWall) {
             explorer.chartMeters = previousChart;
             heightChange = 0.0;
         }

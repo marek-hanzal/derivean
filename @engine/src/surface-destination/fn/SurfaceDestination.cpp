@@ -4,6 +4,7 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 
 #include <cmath>
 #include <glm/geometric.hpp>
@@ -18,6 +19,25 @@ SurfaceExplorer placeSurfaceExplorer(glm::dvec3 unitDirection) noexcept {
     explorer.east = {east.coordinateX, east.coordinateY, east.coordinateZ};
     explorer.south = {-north.coordinateX, -north.coordinateY, -north.coordinateZ};
     return explorer;
+}
+
+SurfaceExplorer relocateSurfaceExplorer(const SurfaceExplorer& current, glm::dvec3 unitDirection, double radiusMeters) noexcept {
+    const double up = glm::dot(unitDirection, current.up);
+    if (up > 0.0) {
+        const auto chartMeters = (radiusMeters / up) * glm::dvec2(
+            glm::dot(unitDirection, current.east), glm::dot(unitDirection, current.south));
+        if (glm::dot(chartMeters, chartMeters) < reanchorDistanceMeters * reanchorDistanceMeters) {
+            // A nearby destination uses the already streamed lattice and its occupied columns.
+            SurfaceExplorer explorer;
+            explorer.east = current.east;
+            explorer.up = current.up;
+            explorer.south = current.south;
+            explorer.chartMeters = chartMeters;
+            explorer.surfaceGridOriginCells = current.surfaceGridOriginCells;
+            return explorer;
+        }
+    }
+    return placeSurfaceExplorer(unitDirection);
 }
 
 glm::dvec3 surfaceExplorerDirection(const SurfaceExplorer& explorer, double radiusMeters) noexcept {
