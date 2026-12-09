@@ -101,6 +101,11 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
         !element("surface-planet-size")->IsVisible(true) && element("surface-crosshair")->IsVisible(true) &&
         element("surface-clock-state")->GetInnerRML() == "Paused" && element("simulation-time")->GetInnerRML() == "100.00 ky";
 
+    if (!click("finish-planet-generation")) return false;
+    const auto finishControl = inspector.consumePendingTimeControl();
+    if (!finishControl || finishControl->action != orbit::DesktopTimeControl::Action::Jump ||
+        finishControl->durationSeconds != simulation::chronology::planetGenerationEnd.epochSeconds) return false;
+
     const simulation::astronomy::PlanetaryAstronomyState sun{};
     inspector.publishSurfaceSolarClock({}, 0.0, sun);
     const bool calendarHidden = element("surface-geological-date")->GetInnerRML().empty() &&
@@ -112,6 +117,7 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
         element("surface-solar-calendar")->GetInnerRML() == "00:00:00" &&
         element("jump-one-year")->IsVisible(true) && !element("finish-planet-generation")->IsVisible(true);
     if (!calendarHidden || !calendarAtSolstice) return false;
+    inspector.publishSurfaceSolarClock({}, 0.0, sun);
     inspector.publishPlanetSurfaceOverlay(false, true, false, false, false);
 
     engine::surfaceExplorer::SurfaceExplorer explorer;
@@ -147,7 +153,7 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     inspector.publishPlanetSurfaceOverlay(true, false, false, true, false);
     context->Update();
     const bool global = element("planet-event-panel")->IsVisible(true) && element("surface-map-scale")->IsVisible(true) &&
-        !element("surface-crosshair")->IsVisible(true) && element("surface-clock-state")->GetInnerRML() == "Computing";
+        !element("surface-crosshair")->IsVisible(true) && element("surface-clock-state")->GetInnerRML() == "Generating";
     if (!click("surface-inspect-experiments")) return false;
     const bool raised = click("melt-transfer-raised") && meltTrial.raised && meltTrial.accepted.elapsedSeconds == 0.0 &&
         meltTrial.accepted.pressureDropPascals > 0.0 && element("melt-transfer-profile")->GetNumChildren() == 2;

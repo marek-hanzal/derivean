@@ -16,6 +16,9 @@ void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCa
             button->SetProperty("display", livePlay ? "none" : "inline-block");
         }
     }
+    if (auto* liveJump = document_->GetElementById("jump-one-year")) {
+        liveJump->SetProperty("display", livePlay ? "inline-block" : "none");
+    }
     if (auto* status = document_->GetElementById("surface-clock-state")) {
         status->SetClass("is-warning", failed || computing);
         const std::string label = failed ? "Step failed" : fastForwardRemainingSeconds > 0.0

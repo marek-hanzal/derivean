@@ -25,11 +25,10 @@
                     <button id="jump-one-day" class="time-jump-button">+24 h</button>
                     <button id="jump-ten-days" class="time-jump-button">+240 h</button>
                     <button id="jump-hundred-days" class="time-jump-button">+2400 h</button>
-                    <button id="jump-one-year" class="time-jump-button">+1 yr</button>
+                    <button id="jump-one-year" class="time-jump-button" style="display: none">+1 yr</button>
                     <button id="jump-ten-years" class="time-jump-button">+10 yr</button>
                     <button id="jump-thousand-years" class="time-jump-button">+1000 yr</button>
                     <button id="jump-hundred-thousand-years" class="time-jump-button">+100k yr</button>
-                    <button id="finish-planet-generation" class="time-jump-button">Finish generation</button>
                 </div>
                 <div class="surface-time-playback">
                     <button id="live-time" class="time-jump-button">Run</button>
@@ -49,6 +48,7 @@
                 </div>
                 <div id="surface-lunar-phase" class="surface-clock-status"></div>
                 <div id="surface-clock-state" class="surface-clock-status"></div>
+                <button id="finish-planet-generation" class="time-jump-button">Finish generation</button>
             </div>
         </div>
         <div class="surface-hud-panels">

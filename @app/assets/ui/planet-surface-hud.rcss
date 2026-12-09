@@ -85,6 +85,11 @@
     font-size: 10dp;
 }
 
+#finish-planet-generation {
+    pointer-events: auto;
+    margin: 0;
+}
+
 #surface-clock-state.is-warning {
     color: #ffba80;
 }
