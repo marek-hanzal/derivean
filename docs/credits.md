@@ -129,7 +129,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 ## Free-surface flow
 
 - **Peixoto, P. S. (2026).** *Staggered grids in 2D: rotation, conservation and tides*, §§2–3. Atmosphere and Ocean Dynamics, Lecture 6. [Course notes](https://users.ime.usp.br/~pedrosp/courses/polimi-cgfd/lectures/06-finite-volumes/notes.html).
-  - **Informs:** Linear shallow-water continuity and momentum, cell depth and face velocity staggering, and the cancelling shared face fluxes in `@simulation/src/free-surface-channel/fn/AdvanceFreeSurfaceChannel.cpp`.
+  - **Informs:** Linear shallow-water continuity and momentum, cell depth and face velocity staggering, and the cancelling shared face fluxes in `@simulation/src/free-surface-channel/fn/AdvanceFreeSurfaceChannel.cpp` and the [live covered channel](architecture.md#live-pressure-under-an-elastic-lid).
 - **Ascher, U. M., & Reich, S. (1999).** *The Midpoint Scheme and Variants for Hamiltonian Systems: Advantages and Pitfalls.* SIAM Journal on Scientific Computing, 21(3), 1045–1065. [DOI](https://doi.org/10.1137/S1064827597316059).
   - **Informs:** The implicit midpoint integration and preservation of quadratic energy for the discrete linear system in `@simulation/src/free-surface-channel/fn/AdvanceFreeSurfaceChannel.cpp`. The tridiagonal reduction follows from the one-dimensional grid.
 
@@ -152,7 +152,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Smith, B. R. (2005).** *Three-dimensional Deformation and Stress Models: Exploring One-Thousand Years of Earthquake History Along the San Andreas Fault System.* PhD dissertation, Scripps Institution of Oceanography, University of California, San Diego. [§3.3.2.3, equations 3.12–3.14](https://www.soest.hawaii.edu/earthsciences_archive/FACULTY/smithkonter/research/BSmith_PhD_Thesis.pdf#page=83).
   - **Informs:** The static thin-plate pressure balance and hydrostatic restoring term in `@simulation/src/floating-elastic-strip/fn/EvaluateFloatingElasticStrip.cpp`.
 - **Papathanasiou, T. K., Karperaki, A. E., Theotokoglou, E. E., & Belibassakis, K. A. (2015).** *Hydroelastic analysis of ice shelves under long wave excitation.* Natural Hazards and Earth System Sciences, 15, 1851–1857. [DOI](https://doi.org/10.5194/nhess-15-1851-2015).
-  - **Informs:** Position-dependent rigidity $D=Eh^3/[12(1-\nu^2)]$, cylindrical bending, and through-thickness normal stress in the strip (§2.1, Eq. 4). Their free-edge condition of zero bending moment and transverse shear (§2.1, Eq. 6) is used on both lips of the [open face comparison](architecture.md#local-pressure-across-an-open-face). The lab uses a static captured pressure and the existing [forsterite moduli](#solid-elasticity).
+  - **Informs:** Position-dependent rigidity $D=Eh^3/[12(1-\nu^2)]$, cylindrical bending, and through-thickness normal stress in the strip (§2.1, Eq. 4). Their free-edge condition of zero bending moment and transverse shear (§2.1, Eq. 6) is used on both lips of the [open face comparison](architecture.md#local-pressure-across-an-open-face). The [live covered channel](architecture.md#live-pressure-under-an-elastic-lid) uses the linear pressure, lid inertia and shallow-water interface balance from Eqs. 1–2 and the free-end condition from Eq. 6. Both laboratory scenes use the existing [forsterite moduli](#solid-elasticity).
 
 ### Edge crack opening in bending
 

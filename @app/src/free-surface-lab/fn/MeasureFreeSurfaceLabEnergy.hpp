@@ -6,17 +6,21 @@
 
 namespace derivean::application::freeSurfaceLab {
 
+[[nodiscard]] inline double measureFreeSurfaceLabThermalEnergyJoules(
+    const simulation::layeredCoolingChannel::LayeredCoolingChannelState& state) noexcept {
+    double heat = state.radiatedJoules;
+    for (const auto& column : state.columns) {
+        for (const auto& layer : column) heat += layer.enthalpyJoules;
+    }
+    return heat;
+}
+
 [[nodiscard]] inline double measureFreeSurfaceLabEnergyJoules(
     const simulation::layeredCoolingChannel::LayeredCoolingChannelState& state) {
     const auto surface = simulation::layeredCoolingChannel::readLayeredChannelSurface(
         state, channelMassPerMeter, channelGeometry.referenceDepthMeters);
     const auto balance = measureFreeSurfaceChannel(channelGeometry, surface);
-    double heat = state.radiatedJoules;
-    for (const auto& column : state.columns) {
-        for (const auto& layer : column) heat += layer.enthalpyJoules;
-    }
-    return heat + balance.kineticEnergyJoules + balance.potentialEnergyJoules;
+    return measureFreeSurfaceLabThermalEnergyJoules(state) + balance.kineticEnergyJoules + balance.potentialEnergyJoules;
 }
-
 
 } // namespace derivean::application::freeSurfaceLab

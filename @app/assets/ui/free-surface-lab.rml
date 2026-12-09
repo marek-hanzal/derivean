@@ -1,4 +1,4 @@
-<!-- 274 lines. The lab document hosts the channel controls and readouts for the same accepted scene. -->
+<!-- 278 lines. The lab document hosts the channel controls and readouts for the same accepted scene. -->
 <rml>
 <head>
     <title>DeRivean · Neighbor edge flaw</title>
@@ -9,7 +9,7 @@
 <body>
     <div class="diagnostic-card simulation-time-card">
         <div class="panel-heading simulation-time-heading">
-            <span>Free surface cooling</span><span id="free-surface-clock" class="metric-value"></span>
+            <span id="free-surface-mode">Free surface cooling</span><span id="free-surface-clock" class="metric-value"></span>
         </div>
         <div class="time-jump-group simulation-time-actions">
             <button id="reset-time" class="time-jump-button">Reset</button>
@@ -24,8 +24,12 @@
             <button id="pause-time" class="time-jump-button">Pause</button>
             <span id="free-surface-status" class="metric-label"></span>
         </div>
+        <div class="metric-row" id="free-surface-lid-pressure-row" style="display: none;">
+            <span class="metric-label">Lid pressure anomaly</span><span id="free-surface-lid-pressure" class="metric-value"></span>
+        </div>
+        <div class="metric-label">H changes channel · F changes initial flow</div>
     </div>
-    <div class="diagnostic-card free-surface-thermal-onset">
+    <div class="diagnostic-card free-surface-thermal-onset" id="free-surface-cooling-diagnostics">
         <div class="live-cooling-lid">
             <div class="panel-heading simulation-time-heading">
                 <span>Live cooling lid</span><span id="live-lid-status" class="metric-label"></span>

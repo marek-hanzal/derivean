@@ -11,6 +11,7 @@ struct FreeSurfaceLabReading {
     std::span<const simulation::conductiveLayerColumn::ConductiveLayer> centerLayers;
     const simulation::conductiveLayerColumn::ConductiveColumnProperties* columnProperties = nullptr;
     bool flatStart = false;
+    bool covered = false;
     bool jumping = false;
     bool solid = false;
     double elapsedSeconds = 0.0;
@@ -20,6 +21,7 @@ struct FreeSurfaceLabReading {
     double peakFlowMetersPerSecond = 0.0;
     double radiatedJoules = 0.0;
     double relativeEnergyDrift = 0.0;
+    std::span<const double> lidPressureAnomaliesPascals;
 };
 
 } // namespace derivean::application

@@ -62,8 +62,8 @@ json listTools(const McpTools& tools) {
     if (tools.setLabProfile) {
         definitions.push_back(toolDefinition("game_set_lab_profile",
             "Select the initial surface profile and reset the free-surface lab to zero, paused. "
-            "Use raised to release a wave and flat as the control.",
-            {{"profile", {{"type", "string"}, {"enum", {"raised", "flat"}}}}}, {"profile"}));
+            "Raised and flat use the cooling channel. Covered starts flow below a prepared elastic lid, and covered_flat starts at rest.",
+            {{"profile", {{"type", "string"}, {"enum", {"raised", "flat", "covered", "covered_flat"}}}}}, {"profile"}));
     }
     if (tools.findPlanetEvents) {
         definitions.push_back(toolDefinition("game_find_planet_events",
@@ -121,11 +121,17 @@ json callTool(const json& parameters, const McpTools& tools) {
         }
         if (const char* error = tools.setRunning(arguments["running"].get<bool>())) return toolError(error);
     } else if (name == "game_set_lab_profile" && tools.setLabProfile) {
-        if (arguments.size() != 1 || !arguments.contains("profile") ||
-            (arguments["profile"] != "flat" && arguments["profile"] != "raised")) {
-            return toolError("Supply profile with the value raised or flat.");
+        if (arguments.size() != 1 || !arguments.contains("profile") || !arguments["profile"].is_string()) {
+            return toolError("Supply one string argument named profile.");
         }
-        tools.setLabProfile(arguments["profile"] == "flat");
+        const auto& requestedProfile = arguments["profile"].get_ref<const std::string&>();
+        std::optional<FreeSurfaceLabProfile> profile;
+        if (requestedProfile == "raised") profile = FreeSurfaceLabProfile::Raised;
+        else if (requestedProfile == "flat") profile = FreeSurfaceLabProfile::Flat;
+        else if (requestedProfile == "covered") profile = FreeSurfaceLabProfile::Covered;
+        else if (requestedProfile == "covered_flat") profile = FreeSurfaceLabProfile::CoveredFlat;
+        if (!profile) return toolError("Profile must be raised, flat, covered, or covered_flat.");
+        if (!tools.setLabProfile(*profile)) return toolError("Could not prepare that free-surface profile.");
     } else {
         return nullptr;
     }

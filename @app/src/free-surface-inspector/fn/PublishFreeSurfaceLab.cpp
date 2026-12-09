@@ -17,7 +17,8 @@ void publishThermalLayers(Rml::ElementDocument& document, const FreeSurfaceLabRe
     using namespace simulation::layeredCoolingChannel;
     const auto& properties = *reading.columnProperties;
     const auto layers = reading.centerLayers;
-    const double skin = readSolidSkinMeters(layers, properties, reading.surfaceTemperatureKelvin);
+    const double skin = reading.covered ? layerThicknessMeters(layers.front(), properties) :
+        readSolidSkinMeters(layers, properties, reading.surfaceTemperatureKelvin);
     double liquidMass = 0.0;
     for (const auto& layer : layers) liquidMass += layerLiquidMassKilograms(layer, properties);
     setDocumentElementNumber(document, "free-surface-temperature", "%.1f K", reading.surfaceTemperatureKelvin);
@@ -53,8 +54,23 @@ void DiagnosticHud::publishFreeSurfaceLab(const FreeSurfaceLabReading& reading) 
     } else {
         setDocumentElementNumber(*document_, "free-surface-clock", "%.2f h", elapsed / 3600.0);
     }
-    setDocumentElementText(*document_, "free-surface-start", reading.flatStart ? "Flat level" : "Raised band");
-    setDocumentElementText(*document_, "free-surface-status", reading.solid ? "Solid" : reading.jumping ? "Advancing…" : "Cooling");
+    setDocumentElementText(*document_, "free-surface-mode", reading.covered ? "Flow below the elastic lid" : "Free surface cooling");
+    setDocumentElementText(*document_, "free-surface-start",
+        reading.covered ? (reading.flatStart ? "Still liquid" : "Local flow") : (reading.flatStart ? "Flat level" : "Raised band"));
+    setDocumentElementText(*document_, "free-surface-status",
+        reading.solid ? "Solid" : reading.jumping ? "Advancing…" : reading.covered ? "Mechanical trial" : "Cooling");
+    if (auto* cooling = document_->GetElementById("free-surface-cooling-diagnostics")) {
+        cooling->SetProperty("display", reading.covered ? "none" : "block");
+    }
+    if (auto* pressure = document_->GetElementById("free-surface-lid-pressure-row")) {
+        pressure->SetProperty("display", reading.covered ? "flex" : "none");
+    }
+    if (!reading.lidPressureAnomaliesPascals.empty()) {
+        const auto pressures = std::ranges::minmax(reading.lidPressureAnomaliesPascals);
+        char value[48];
+        std::snprintf(value, sizeof(value), "%+.2f / %+.2f Pa", pressures.min, pressures.max);
+        setDocumentElementText(*document_, "free-surface-lid-pressure", value);
+    }
     setDocumentElementNumber(*document_, "free-surface-center", "%.3f m", reading.centerDepthMeters);
     setDocumentElementNumber(*document_, "free-surface-speed", "%.3f m/s", reading.peakFlowMetersPerSecond);
     publishThermalLayers(*document_, reading);

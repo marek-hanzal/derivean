@@ -1,6 +1,7 @@
-// 296 lines. The scene loop runs one channel and publishes its accepted state to all clients.
+// 328 lines. The scene loop runs one channel and publishes its accepted state to all clients.
 #include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
 
+#include "free-surface-hydroelastic/fn/AdvanceFreeSurfaceHydroelasticLab.hpp"
 #include "free-surface-lab-mcp/fn/ReadFreeSurfaceLabMcp.hpp"
 #include "mcp/service/McpSession.hpp"
 #include "mcp/type/McpTools.hpp"
@@ -72,6 +73,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
     patch.relief.south = camera.south;
 
     bool flatStart = false;
+    std::optional<FreeSurfaceHydroelasticLab> hydroelastic;
     auto state = initializeLayeredChannel(makeFreeSurfaceLabState(flatStart), channelGeometry.referenceDepthMeters, columnProperties);
     LayeredCoolingChannelState trial;
     LayeredCoolingChannelWorkspace workspace;
@@ -80,7 +82,11 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
         const auto limits = std::ranges::minmax(surface.cellSurfaceOffsetsMeters);
         return limits.max - limits.min;
     };
-    double initialEnergy = measureFreeSurfaceLabEnergyJoules(state);
+    const auto measureEnergy = [&] {
+        return hydroelastic ? measureFreeSurfaceLabThermalEnergyJoules(state) + measureHydroelasticMechanicalEnergyJoules(*hydroelastic) :
+            measureFreeSurfaceLabEnergyJoules(state);
+    };
+    double initialEnergy = measureEnergy();
     double initialRelief = relief();
     std::vector<render::world::SurfaceVoxelFace> faces;
     std::array<glm::vec3, channelCellCount> cellEmissions{};
@@ -95,9 +101,14 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
     FreeSurfaceThermalOnsetHistory thermalOnset;
     simulation::liveCoolingLid::LiveCoolingLidState liveLid;
     auto lastTick = SDL_GetTicksNS();
-    const auto reset = [&] {
-        state = initializeLayeredChannel(makeFreeSurfaceLabState(flatStart), channelGeometry.referenceDepthMeters, columnProperties);
-        initialEnergy = measureFreeSurfaceLabEnergyJoules(state);
+    const auto resetProfile = [&](bool covered, bool flat) {
+        auto prepared = covered ? prepareFreeSurfaceHydroelasticLab(flat) : std::nullopt;
+        if (covered && !prepared) return false;
+        hydroelastic = std::move(prepared);
+        flatStart = flat;
+        if (hydroelastic) projectFreeSurfaceHydroelasticLayers(*hydroelastic, state);
+        else state = initializeLayeredChannel(makeFreeSurfaceLabState(flatStart), channelGeometry.referenceDepthMeters, columnProperties);
+        initialEnergy = measureEnergy();
         initialRelief = relief();
         steps = 0;
         pendingLiveSeconds = 0.0;
@@ -108,11 +119,15 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
         thermalOnset = {};
         liveLid = {};
         updated = true;
+        return true;
     };
+    const auto reset = [&] { return resetProfile(hydroelastic.has_value(), flatStart); };
 
     const auto applyTimeControl = [&](const TimeControl& action) {
         switch (action.action) {
-            case TimeAction::Reset: reset(); break;
+            case TimeAction::Reset:
+                if (!reset()) std::fprintf(stderr, "[free surface] Could not reset the lab profile.\n");
+                break;
             case TimeAction::Live:
                 playing = !solid && pendingJumpSteps == 0;
                 if (playing) bending = {};
@@ -143,18 +158,20 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
             "Each cell spans cellLengthMeters. Peak mobile speed is the instantaneous maximum on interior faces. "
             "Relative energy drift divides the change in stored plus emitted energy by initial energy. "
             "The liveLid bonds and mechanical ledger advance each tick. Crack bridge readings describe frozen-snapshot trials. "
-            "Local pressure compares an intact face and a prepared open face under the same captured pressure.",
+            "Local pressure compares an intact face and a prepared open face under the same captured pressure. "
+            "In covered profiles hydroelastic pressure comes from the live liquid and lid solve, reported at the last step midpoint.",
         .readState = [&] {
             const double elapsedSeconds = static_cast<double>(steps) * simulationStepSeconds;
             return nlohmann::json{
                 {"scene", "free_surface_lab"},
-                {"profile", flatStart ? "flat" : "raised"},
+                {"profile", hydroelastic ? (flatStart ? "covered_flat" : "covered") : (flatStart ? "flat" : "raised")},
                 {"status", solid ? "solid" : pendingJumpSteps > 0 ? "computing" : "ready"},
                 {"running", playing},
                 {"elapsedSeconds", elapsedSeconds},
                 {"targetSeconds", static_cast<double>(steps + pendingJumpSteps) * simulationStepSeconds},
                 {"fixedStepSeconds", simulationStepSeconds},
-                {"physics", readFreeSurfaceLabMcp(state, thermalOnset, liveLid, elapsedSeconds, initialRelief, initialEnergy)},
+                {"physics", readFreeSurfaceLabMcp(state, thermalOnset, liveLid, elapsedSeconds, initialRelief, initialEnergy,
+                    hydroelastic ? &*hydroelastic : nullptr)},
             };
         },
         .step = [&](double seconds) -> const char* {
@@ -170,10 +187,14 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
             return nullptr;
         },
         .reset = [&] { applyTimeControl({TimeAction::Reset}); },
-        .setLabProfile = [&](bool flat) { flatStart = flat; reset(); },
+        .setLabProfile = [&](FreeSurfaceLabProfile profile) {
+            return resetProfile(profile == FreeSurfaceLabProfile::Covered || profile == FreeSurfaceLabProfile::CoveredFlat,
+                profile == FreeSurfaceLabProfile::Flat || profile == FreeSurfaceLabProfile::CoveredFlat);
+        },
     };
 
     const auto evaluateBending = [&](FreeSurfaceBendingAction action) {
+        if (hydroelastic) return;
         applyTimeControl({TimeAction::Pause});
         bending = evaluateFreeSurfaceBendingTrial(state, action);
     };
@@ -208,7 +229,12 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
                 case SDL_EVENT_KEY_DOWN:
                     if (event.key.repeat || inspector.handleFreeSurfaceCrackContactKey(event.key.key)) break;
                     switch (event.key.key) {
-                        case SDLK_F: flatStart = !flatStart; reset(); break;
+                        case SDLK_F:
+                            if (!resetProfile(hydroelastic.has_value(), !flatStart)) return 1;
+                            break;
+                        case SDLK_H:
+                            if (!resetProfile(!hydroelastic.has_value(), flatStart)) return 1;
+                            break;
                         case SDLK_R: applyTimeControl({TimeAction::Reset}); break;
                         case SDLK_B: evaluateBending(FreeSurfaceBendingAction::ApplyWaveLoad); break;
                         case SDLK_N: evaluateBending(FreeSurfaceBendingAction::RemoveWaveLoad); break;
@@ -238,10 +264,13 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
         while ((pendingJumpSteps > 0 || pendingLiveSeconds >= simulationStepSeconds) &&
             SDL_GetTicksNS() - simulationStart < jumpBudgetNanoseconds) {
             const double nextTime = static_cast<double>(steps + 1U) * simulationStepSeconds;
-            if (!advanceFreeSurfaceLabStep(state, trial, workspace, thermalOnset, liveLid, nextTime)) {
-                std::fprintf(stderr, "[free surface] The cooling step could not be completed.\n");
+            const bool advanced = hydroelastic ? advanceFreeSurfaceHydroelasticLab(*hydroelastic) :
+                advanceFreeSurfaceLabStep(state, trial, workspace, thermalOnset, liveLid, nextTime);
+            if (!advanced) {
+                std::fprintf(stderr, "[free surface] The channel step could not be completed.\n");
                 return 1;
             }
+            if (hydroelastic) projectFreeSurfaceHydroelasticLayers(*hydroelastic, state);
             if (pendingJumpSteps > 0) {
                 --pendingJumpSteps;
             } else {
@@ -262,12 +291,15 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
             const double elapsedSeconds = static_cast<double>(steps) * simulationStepSeconds;
             if (!publishFreeSurfaceLabFrame(inspector, state, {
                 .flatStart = flatStart,
+                .covered = hydroelastic.has_value(),
                 .jumping = pendingJumpSteps > 0,
                 .solid = solid,
                 .elapsedSeconds = elapsedSeconds,
                 .initialReliefMeters = initialRelief,
                 .radiatedJoules = state.radiatedJoules,
-                .relativeEnergyDrift = (measureFreeSurfaceLabEnergyJoules(state) - initialEnergy) / initialEnergy,
+                .relativeEnergyDrift = (measureEnergy() - initialEnergy) / initialEnergy,
+                .lidPressureAnomaliesPascals = hydroelastic ?
+                    std::span<const double>(hydroelastic->current.lidPressureAnomaliesPascals) : std::span<const double>{},
             }, thermalOnset, liveLid, faces, cellEmissions)) {
                 std::fprintf(stderr, "[free surface] Could not publish the thermal view.\n");
                 return 1;

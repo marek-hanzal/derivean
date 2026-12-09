@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (390 lines).
+"""Exercise the released game through its MCP stdio entry point (438 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -217,6 +217,53 @@ def verify_local_pressure(binary):
         assert all(abs(offset) < 1e-12 for key in ("intact", "open") for offset in flat[key]["deflectionsMeters"])
         print("Free-surface local pressure, open cut, balanced volume and work, flat control and replay passed")
 
+def verify_hydroelastic_channel(binary):
+    with open_game(binary, "--free-surface-lab") as client:
+        tools = discover(client)
+        profiles = tools["game_set_lab_profile"]["properties"]["profile"]["enum"]
+        assert {"covered", "covered_flat"} <= set(profiles)
+
+        def advance(seconds):
+            client.call("game_step", {"seconds": seconds})
+            state = client.await_step()
+            assert state["status"] == "ready", state
+            return state
+
+        quiet = client.call("game_set_lab_profile", {"profile": "covered_flat"})
+        after_quiet = advance(2)
+        assert after_quiet["physics"]["surfaceOffsetsMeters"] == quiet["physics"]["surfaceOffsetsMeters"]
+        assert all(value == 0 for value in after_quiet["physics"]["hydroelastic"]["lidPressureAnomaliesPascals"])
+        assert after_quiet["physics"]["hydroelastic"]["mechanicalEnergyResidualJoules"] == 0
+
+        initial = client.call("game_set_lab_profile", {"profile": "covered"})
+        before = initial["physics"]["hydroelastic"]
+        assert max(before["faceVelocitiesMetersPerSecond"]) > 0
+        assert all(value == 0 for value in before["lidPressureAnomaliesPascals"])
+        step = initial["fixedStepSeconds"]
+        first = advance(step)
+        after = first["physics"]["hydroelastic"]
+        assert after["pressureElapsedSeconds"] == step / 2 and max(map(abs, after["lidPressureAnomaliesPascals"])) > 1
+
+        length = first["physics"]["cellLengthMeters"]
+        density = after["liquidDensityKilogramsPerCubicMeter"]
+        driving = after["drivingPressureAnomaliesPascals"]
+        for index, (previous, current) in enumerate(zip(before["faceVelocitiesMetersPerSecond"],
+                                                        after["faceVelocitiesMetersPerSecond"])):
+            pressure_change = (previous - current) * density * length / step
+            assert math.isclose(pressure_change, driving[index + 1] - driving[index], rel_tol=1e-10, abs_tol=1e-8)
+
+        later = advance(3 - step)
+        physics = later["physics"]
+        hydroelastic = physics["hydroelastic"]
+        assert physics["reliefMeters"] > 0.02 and physics["radiatedJoules"] == 0
+        assert abs(math.fsum(physics["surfaceOffsetsMeters"])) < 1e-12
+        assert math.isclose(hydroelastic["liquidMassKilograms"], before["liquidMassKilograms"], rel_tol=1e-12)
+        assert hydroelastic["lidBendingEnergyJoules"] > 0 and hydroelastic["lidKineticEnergyJoules"] > 0
+        assert abs(hydroelastic["mechanicalEnergyResidualJoules"]) < 1e-11 * before["initialMechanicalEnergyJoules"]
+        assert client.call("game_reset") == initial
+        assert advance(3) == later
+        print("Hydroelastic pressure and momentum, rest, mass, energy and replay passed")
+
 def verify_planet(binary):
     with open_game(binary) as client:
         assert "game_set_lab_profile" not in discover(client)
@@ -383,6 +430,7 @@ if __name__ == "__main__":
     verify_lab(executable)
     verify_live_lid(executable)
     verify_local_pressure(executable)
+    verify_hydroelastic_channel(executable)
     verify_planet(executable)
     verify_planet_lid(executable)
     verify_planet_events(executable)

@@ -2,6 +2,9 @@
 
 #include "free-surface-bending/fn/EvaluateFreeSurfaceBendingTrial.hpp"
 #include "free-surface-crack-feed/fn/EvaluateFreeSurfaceCrackFeed.hpp"
+#include "free-surface-hydroelastic/constant/FreeSurfaceHydroelasticFixture.hpp"
+#include "free-surface-hydroelastic/fn/AdvanceFreeSurfaceHydroelasticLab.hpp"
+#include "hydroelastic-channel/fn/AdvanceHydroelasticChannel.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-lab/fn/MeasureFreeSurfaceLabEnergy.hpp"
 #include "free-surface-neighbor-edge-crack/fn/EvaluateFreeSurfaceNeighborEdgeCracks.hpp"
@@ -115,19 +118,45 @@ json readLocalPressure(const simulation::layeredCoolingChannel::LayeredCoolingCh
     };
 }
 
+json readHydroelastic(const freeSurfaceLab::FreeSurfaceHydroelasticLab& lab, double elapsedSeconds) {
+    const auto balance = simulation::hydroelasticChannel::measureHydroelasticChannel(lab.model, lab.current.surface);
+    const double currentEnergy = balance.liquid.potentialEnergyJoules + balance.liquid.kineticEnergyJoules +
+        balance.bendingEnergyJoules + balance.lidKineticEnergyJoules;
+    return {
+        {"pressureElapsedSeconds", std::max(0.0, elapsedSeconds - 0.5 * lab.model.stepSeconds)},
+        {"lidPressureAnomaliesPascals", lab.current.lidPressureAnomaliesPascals},
+        {"drivingPressureAnomaliesPascals", lab.current.drivingPressureAnomaliesPascals},
+        {"liquidMassKilograms", balance.liquid.massKilograms},
+        {"faceVelocitiesMetersPerSecond", lab.current.surface.faceVelocitiesMetersPerSecond},
+        {"liquidPotentialEnergyJoules", balance.liquid.potentialEnergyJoules},
+        {"liquidKineticEnergyJoules", balance.liquid.kineticEnergyJoules},
+        {"lidBendingEnergyJoules", balance.bendingEnergyJoules},
+        {"lidKineticEnergyJoules", balance.lidKineticEnergyJoules},
+        {"initialMechanicalEnergyJoules", lab.initialMechanicalEnergyJoules},
+        {"mechanicalEnergyResidualJoules", currentEnergy - lab.initialMechanicalEnergyJoules},
+        {"liquidDepthMeters", lab.model.liquidGeometry.referenceDepthMeters},
+        {"cellAreaSquareMeters", freeSurfaceLab::columnProperties.areaSquareMeters},
+        {"liquidDensityKilogramsPerCubicMeter", lab.model.liquidGeometry.densityKilogramsPerCubicMeter},
+    };
+}
+
 } // namespace
 
 nlohmann::json readFreeSurfaceLabMcp(const simulation::layeredCoolingChannel::LayeredCoolingChannelState& state,
     const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& thermalOnset,
     const simulation::liveCoolingLid::LiveCoolingLidState& liveLid,
-    double elapsedSeconds, double initialReliefMeters, double initialEnergyJoules) {
+    double elapsedSeconds, double initialReliefMeters, double initialEnergyJoules,
+    const freeSurfaceLab::FreeSurfaceHydroelasticLab* hydroelastic) {
     using namespace freeSurfaceLab;
     using namespace simulation::conductiveLayerColumn;
     using namespace simulation::layeredCoolingChannel;
     const auto surface = readLayeredChannelSurface(state, channelMassPerMeter, channelGeometry.referenceDepthMeters);
     const auto limits = std::ranges::minmax(surface.cellSurfaceOffsetsMeters);
     const auto& centerLayers = state.columns[channelCellCount / 2];
-    const auto temperature = readRadiatingBoundaryKelvin(centerLayers.front(), columnProperties);
+    const auto temperature = hydroelastic ? std::optional{preparedLidTemperatureKelvin} :
+        readRadiatingBoundaryKelvin(centerLayers.front(), columnProperties);
+    const double energy = hydroelastic ? measureFreeSurfaceLabThermalEnergyJoules(state) +
+        measureHydroelasticMechanicalEnergyJoules(*hydroelastic) : measureFreeSurfaceLabEnergyJoules(state);
     return {
         {"initialReliefMeters", initialReliefMeters},
         {"reliefMeters", limits.max - limits.min},
@@ -136,12 +165,14 @@ nlohmann::json readFreeSurfaceLabMcp(const simulation::layeredCoolingChannel::La
         {"referenceDepthMeters", channelGeometry.referenceDepthMeters},
         {"peakMobileSpeedMetersPerSecond", measurePeakMobileSpeedMetersPerSecond(state)},
         {"centerSurfaceTemperatureKelvin", temperature ? json(*temperature) : json(nullptr)},
-        {"centerSolidSkinMeters", temperature ? json(readSolidSkinMeters(centerLayers, columnProperties, *temperature)) : json(nullptr)},
+        {"centerSolidSkinMeters", hydroelastic ? json(preparedLidThicknessMeters) :
+            temperature ? json(readSolidSkinMeters(centerLayers, columnProperties, *temperature)) : json(nullptr)},
         {"radiatedJoules", state.radiatedJoules},
-        {"relativeEnergyDrift", (measureFreeSurfaceLabEnergyJoules(state) - initialEnergyJoules) / initialEnergyJoules},
+        {"relativeEnergyDrift", (energy - initialEnergyJoules) / initialEnergyJoules},
         {"connectedSkin", thermalOnset.hasConnectedSkin},
         {"liveLid", readLiveLid(liveLid)},
-        {"localPressure", readLocalPressure(state)},
+        {"localPressure", hydroelastic ? json(nullptr) : readLocalPressure(state)},
+        {"hydroelastic", hydroelastic ? readHydroelastic(*hydroelastic, elapsedSeconds) : json(nullptr)},
         {"crackBridge", readCrackTransfer(thermalOnset, elapsedSeconds)},
     };
 }

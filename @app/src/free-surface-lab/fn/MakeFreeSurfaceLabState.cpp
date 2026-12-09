@@ -1,6 +1,6 @@
 #include "free-surface-lab/fn/MakeFreeSurfaceLabState.hpp"
 
-#include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
+#include "free-surface-lab/fn/SampleFreeSurfaceLabDisturbance.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -14,9 +14,7 @@ simulation::freeSurfaceChannel::FreeSurfaceChannelState makeFreeSurfaceLabState(
     std::vector<double> profile(channelCellCount);
     for (std::size_t cell = 0; cell < profile.size(); ++cell) {
         const double centerMeters = (static_cast<double>(cell) + 0.5) * channelGeometry.cellLengthMeters - channelHalfLengthMeters;
-        const double relativeDistance = centerMeters / crestHalfWidthMeters;
-        const double shape = std::max(0.0, 1.0 - relativeDistance * relativeDistance);
-        profile[cell] = shape * shape;
+        profile[cell] = sampleFreeSurfaceLabDisturbance(centerMeters);
     }
     // Redistribute the same initial inventory and release from rest.
     const double mean = std::accumulate(profile.begin(), profile.end(), 0.0) / static_cast<double>(profile.size());

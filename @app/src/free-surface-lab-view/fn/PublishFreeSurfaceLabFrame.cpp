@@ -1,6 +1,7 @@
 #include "free-surface-lab-view/fn/PublishFreeSurfaceLabFrame.hpp"
 
 #include "free-surface-lab-view/fn/BuildFreeSurfaceLabFaces.hpp"
+#include "free-surface-hydroelastic/constant/FreeSurfaceHydroelasticFixture.hpp"
 #include "layered-cooling-channel/fn/ReadLayeredChannel.hpp"
 #include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -18,7 +19,8 @@ bool publishFreeSurfaceLabFrame(ui::DiagnosticHud& inspector,
     faces = buildFreeSurfaceLabFaces(surface);
     constexpr std::size_t centerCell = channelCellCount / 2;
     for (std::size_t cell = 0; cell < cellEmissions.size(); ++cell) {
-        const auto temperature = readRadiatingBoundaryKelvin(state.columns[cell].front(), columnProperties);
+        const auto temperature = reading.covered ? std::optional{preparedLidTemperatureKelvin} :
+            readRadiatingBoundaryKelvin(state.columns[cell].front(), columnProperties);
         if (!temperature) return false;
         cellEmissions[cell] = render::world::computeSurfaceEmissionRadiance(*temperature);
         if (cell == centerCell) reading.surfaceTemperatureKelvin = *temperature;
