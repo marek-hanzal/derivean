@@ -7,6 +7,11 @@
 
 namespace derivean::simulation::conductiveLayerColumn {
 
+[[nodiscard]] inline double layerTemperatureKelvin(
+    const ConductiveLayer& layer, const coolingChannel::CoolingChannelEnthalpyCurve& curve) noexcept {
+    return coolingChannel::temperatureFromSpecificEnthalpy(layer.enthalpyJoules / layer.massKilograms, curve);
+}
+
 [[nodiscard]] inline double layerTemperatureKelvin(const ConductiveLayer& layer, const ConductiveColumnProperties& properties) noexcept {
     return coolingChannel::temperatureFromSpecificEnthalpy(layer.enthalpyJoules / layer.massKilograms, properties.material);
 }
@@ -15,14 +20,24 @@ namespace derivean::simulation::conductiveLayerColumn {
     return layer.massKilograms / (properties.densityKilogramsPerCubicMeter * properties.areaSquareMeters);
 }
 
+[[nodiscard]] inline double layerLiquidMassKilograms(
+    const ConductiveLayer& layer, double temperatureKelvin, const ConductiveColumnProperties& properties) noexcept {
+    return layer.massKilograms * phaseChange::computeMeltFraction(temperatureKelvin, properties.material.phase);
+}
+
 [[nodiscard]] inline double layerLiquidMassKilograms(const ConductiveLayer& layer, const ConductiveColumnProperties& properties) noexcept {
-    return layer.massKilograms * phaseChange::computeMeltFraction(layerTemperatureKelvin(layer, properties), properties.material.phase);
+    return layerLiquidMassKilograms(layer, layerTemperatureKelvin(layer, properties), properties);
+}
+
+[[nodiscard]] inline std::optional<double> readRadiatingBoundaryKelvin(
+    double temperatureKelvin, double thicknessMeters, const ConductiveColumnProperties& properties) noexcept {
+    return radiatingSurface::solveRadiatingSurfaceTemperature(temperatureKelvin,
+        0.5 * thicknessMeters / properties.conductivityWattsPerMeterKelvin, properties.material.emissivity);
 }
 
 [[nodiscard]] inline std::optional<double> readRadiatingBoundaryKelvin(
     const ConductiveLayer& topLayer, const ConductiveColumnProperties& properties) noexcept {
-    return radiatingSurface::solveRadiatingSurfaceTemperature(layerTemperatureKelvin(topLayer, properties),
-        0.5 * layerThicknessMeters(topLayer, properties) / properties.conductivityWattsPerMeterKelvin, properties.material.emissivity);
+    return readRadiatingBoundaryKelvin(layerTemperatureKelvin(topLayer, properties), layerThicknessMeters(topLayer, properties), properties);
 }
 
 } // namespace derivean::simulation::conductiveLayerColumn

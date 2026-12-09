@@ -14,15 +14,6 @@ namespace {
 
 using namespace conductiveLayerColumn;
 
-void readLayerLiquidMasses(const LayeredCoolingChannelState& state, const ConductiveColumnProperties& properties,
-    std::vector<double>& mobile) {
-    mobile.clear();
-    mobile.reserve(state.columns.size() * state.columns.front().size());
-    for (const auto& column : state.columns) {
-        for (const auto& layer : column) mobile.push_back(layerLiquidMassKilograms(layer, properties));
-    }
-}
-
 void readPreviousLayers(const LayeredCoolingChannelState& state, const ConductiveColumnProperties& properties,
     double massPerMeter, double referenceDepthMeters, LayeredCoolingChannelWorkspace& workspace) {
     const std::size_t layerCount = state.columns.size() * state.columns.front().size();
@@ -31,14 +22,14 @@ void readPreviousLayers(const LayeredCoolingChannelState& state, const Conductiv
     workspace.previousColumnMasses.resize(state.columns.size());
     workspace.surface.cellSurfaceOffsetsMeters.resize(state.columns.size());
     workspace.surface.faceVelocitiesMetersPerSecond = state.faceWeightedVelocitiesMetersPerSecond;
+    const auto curve = coolingChannel::prepareCoolingChannelEnthalpyCurve(properties.material);
     std::size_t layerIndex = 0;
     for (std::size_t columnIndex = 0; columnIndex < state.columns.size(); ++columnIndex) {
         double mass = 0.0;
         for (const auto& layer : state.columns[columnIndex]) {
-            const double temperature = layerTemperatureKelvin(layer, properties);
+            const double temperature = layerTemperatureKelvin(layer, curve);
             workspace.previousTemperatures[layerIndex] = temperature;
-            workspace.previousLiquidMasses[layerIndex] =
-                layer.massKilograms * phaseChange::computeMeltFraction(temperature, properties.material.phase);
+            workspace.previousLiquidMasses[layerIndex] = layerLiquidMassKilograms(layer, temperature, properties);
             ++layerIndex;
             mass += layer.massKilograms;
         }
@@ -101,10 +92,9 @@ void readPreviousLayers(const LayeredCoolingChannelState& state, const Conductiv
     return true;
 }
 
-[[nodiscard]] bool updateFaceWeights(const ConductiveColumnProperties& properties,
+[[nodiscard]] bool updateFaceWeights(
     LayeredCoolingChannelState& next, double faceMass, LayeredCoolingChannelWorkspace& workspace) {
     // All face weights read the same post-conduction state before frictional heating.
-    readLayerLiquidMasses(next, properties, workspace.cooledLiquidMasses);
     const auto& liquid = workspace.cooledLiquidMasses;
     auto& shares = workspace.shares;
     const std::size_t count = shares.size();
@@ -160,12 +150,15 @@ bool advanceLayeredChannel(
     const double faceMass = massPerMeter * geometry.referenceDepthMeters;
     workspace.shares.resize(layerCount);
     if (!transferLiquid(properties, state, trial, faceMass * (stepSeconds / geometry.cellLengthMeters), workspace)) return false;
-    for (auto& column : trial.columns) {
-        const auto emitted = advanceConductiveLayerColumn(column, properties, stepSeconds);
+    workspace.cooledLiquidMasses.resize(stepSeconds > 0.0 ? trial.columns.size() * layerCount : 0U);
+    for (std::size_t columnIndex = 0; columnIndex < trial.columns.size(); ++columnIndex) {
+        const auto cooledLiquidMasses = stepSeconds > 0.0 ?
+            std::span{workspace.cooledLiquidMasses}.subspan(columnIndex * layerCount, layerCount) : std::span<double>{};
+        const auto emitted = advanceConductiveLayerColumn(trial.columns[columnIndex], properties, stepSeconds, cooledLiquidMasses);
         if (!emitted) return false;
         trial.radiatedJoules += *emitted;
     }
-    if (stepSeconds > 0.0 && !updateFaceWeights(properties, trial, faceMass, workspace)) return false;
+    if (stepSeconds > 0.0 && !updateFaceWeights(trial, faceMass, workspace)) return false;
     return std::isfinite(trial.radiatedJoules);
 }
 

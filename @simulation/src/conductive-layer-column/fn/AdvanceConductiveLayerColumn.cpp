@@ -9,10 +9,13 @@
 namespace derivean::simulation::conductiveLayerColumn {
 
 std::optional<double> advanceConductiveLayerColumn(
-    std::span<ConductiveLayer> layers, const ConductiveColumnProperties& properties, double stepSeconds) noexcept {
+    std::span<ConductiveLayer> layers, const ConductiveColumnProperties& properties, double stepSeconds,
+    std::span<double> cooledLiquidMassesKilograms) noexcept {
     const auto& material = properties.material;
     const auto positiveFinite = [](double value) { return value > 0.0 && std::isfinite(value); };
-    if (layers.empty() || !(stepSeconds >= 0.0 && std::isfinite(stepSeconds)) ||
+    const bool readCooledLiquid = !cooledLiquidMassesKilograms.empty();
+    if (layers.empty() || (readCooledLiquid && cooledLiquidMassesKilograms.size() != layers.size()) ||
+        !(stepSeconds >= 0.0 && std::isfinite(stepSeconds)) ||
         !positiveFinite(properties.conductivityWattsPerMeterKelvin) || !positiveFinite(properties.densityKilogramsPerCubicMeter) ||
         !positiveFinite(properties.areaSquareMeters) || !positiveFinite(material.specificHeatCapacityJoulesPerKilogramKelvin) ||
         !(material.emissivity >= 0.0 && material.emissivity <= 1.0) ||
@@ -21,12 +24,13 @@ std::optional<double> advanceConductiveLayerColumn(
         !(material.phase.fusionEnthalpyJoulesPerKilogram >= 0.0 && std::isfinite(material.phase.fusionEnthalpyJoulesPerKilogram))) {
         return std::nullopt;
     }
-    const auto boundary = readRadiatingBoundaryKelvin(layers.front(), properties);
+    const auto curve = coolingChannel::prepareCoolingChannelEnthalpyCurve(material);
+    double temperature = layerTemperatureKelvin(layers.front(), curve);
+    double thickness = layerThicknessMeters(layers.front(), properties);
+    const auto boundary = readRadiatingBoundaryKelvin(temperature, thickness, properties);
     if (!boundary) return std::nullopt;
     const double area = properties.areaSquareMeters;
     const double radiatedWatts = area * material::computeRadiativeHeatFluxWattsPerSquareMeter(material.emissivity, *boundary, 0.0);
-    double temperature = layerTemperatureKelvin(layers.front(), properties);
-    double thickness = layerThicknessMeters(layers.front(), properties);
     double incomingWatts = -radiatedWatts;
     // The true boundary derivative includes the series thermal resistance. Its radiation-only
     // value bounds the contribution to the explicit diffusion limit.
@@ -42,7 +46,7 @@ std::optional<double> advanceConductiveLayerColumn(
         double lowerTemperature = temperature;
         double lowerThickness = thickness;
         if (layer + 1 < layers.size()) {
-            lowerTemperature = layerTemperatureKelvin(layers[layer + 1], properties);
+            lowerTemperature = layerTemperatureKelvin(layers[layer + 1], curve);
             lowerThickness = layerThicknessMeters(layers[layer + 1], properties);
             lowerConductance = 2.0 * properties.conductivityWattsPerMeterKelvin * area / (thickness + lowerThickness);
         }
@@ -50,6 +54,10 @@ std::optional<double> advanceConductiveLayerColumn(
         const double outgoingWatts = lowerConductance * (temperature - lowerTemperature);
         layers[layer].enthalpyJoules += (incomingWatts - outgoingWatts) * stepSeconds;
         if (!std::isfinite(layers[layer].enthalpyJoules)) return std::nullopt;
+        if (readCooledLiquid) {
+            const double cooledTemperature = layerTemperatureKelvin(layers[layer], curve);
+            cooledLiquidMassesKilograms[layer] = layerLiquidMassKilograms(layers[layer], cooledTemperature, properties);
+        }
         incomingWatts = outgoingWatts;
         upperConductance = lowerConductance;
         temperature = lowerTemperature;

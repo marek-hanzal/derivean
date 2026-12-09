@@ -37,12 +37,22 @@ constexpr double stepSeconds = 1.0 / 120.0;
     const double coolerEnergy = mass * coolingChannel::specificLiquidEnthalpy(cooler, insulated.material);
     const double warmerEnergy = mass * coolingChannel::specificLiquidEnthalpy(warmer, insulated.material);
     std::array<ConductiveLayer, 2> layers{{{mass, coolerEnergy}, {mass, warmerEnergy}}};
-    const auto radiated = advanceConductiveLayerColumn(layers, insulated, stepSeconds);
+    std::array<double, 2> cooledLiquidMasses{};
+    auto wrongOutputSize = layers;
+    const bool rejectsPartialOutput = !advanceConductiveLayerColumn(wrongOutputSize, insulated, stepSeconds,
+        std::span{cooledLiquidMasses}.first(1)) && wrongOutputSize.front().enthalpyJoules == coolerEnergy;
+    const auto radiated = advanceConductiveLayerColumn(layers, insulated, stepSeconds, cooledLiquidMasses);
     const double expected = insulated.conductivityWattsPerMeterKelvin * insulated.areaSquareMeters *
         (warmer - cooler) * stepSeconds / thickness;
     const double actual = layers.front().enthalpyJoules - coolerEnergy;
     auto unstable = layers;
-    return radiated == 0.0 && std::abs(actual - expected) < 1.0e-8 &&
+    // A one-sided radiative step moves the surface cell across the liquidus.
+    auto radiating = wrongOutputSize;
+    const auto emitted = advanceConductiveLayerColumn(radiating, properties, stepSeconds, cooledLiquidMasses);
+    const bool readsCooledLayers = emitted && *emitted > 0.0 && cooledLiquidMasses.front() < mass &&
+        cooledLiquidMasses.front() == layerLiquidMassKilograms(radiating.front(), properties) &&
+        cooledLiquidMasses.back() == layerLiquidMassKilograms(radiating.back(), properties);
+    return rejectsPartialOutput && readsCooledLayers && radiated == 0.0 && std::abs(actual - expected) < 1.0e-8 &&
         std::abs((layers.back().enthalpyJoules - warmerEnergy) + actual) < 1.0e-8 &&
         !advanceConductiveLayerColumn(unstable, insulated, 100.0);
 }
