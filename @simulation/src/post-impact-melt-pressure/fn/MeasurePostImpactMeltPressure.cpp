@@ -32,10 +32,11 @@ std::optional<PostImpactMeltPressure> measurePostImpactMeltPressure(
             first.constituentsPerSquareMeter.back().massKilograms != 0.0 ||
             second.constituentsPerSquareMeter.back().massKilograms != 0.0) return std::nullopt;
 
-        const std::array densities{first.constituentsPerSquareMeter.front().massKilograms / referenceVolume,
-            second.constituentsPerSquareMeter.front().massKilograms / referenceVolume};
+        const double firstMassPerSquareMeter = first.constituentsPerSquareMeter.front().massKilograms;
+        const double secondMassPerSquareMeter = second.constituentsPerSquareMeter.front().massKilograms;
+        const std::array densities{firstMassPerSquareMeter / referenceVolume, secondMassPerSquareMeter / referenceVolume};
         if (!std::isfinite(densities[0]) || !std::isfinite(densities[1]) || densities[0] < 0.0 || densities[1] < 0.0) return std::nullopt;
-        const double densityDifference = densities[0] - densities[1];
+        const double densityDifference = (firstMassPerSquareMeter - secondMassPerSquareMeter) / referenceVolume;
 
         if (topDepthMeters >= passage.shallowDepthMeters) {
             const double midpointMeters = std::midpoint(topDepthMeters, bottomDepthMeters);

@@ -1,4 +1,4 @@
-// First planetary melt edge acceptance suite, 253 lines. The controls share the edge geometry and phase history.
+// First planetary melt edge acceptance suite, 270 lines. The controls share the edge geometry and phase history.
 #include "post-impact-melt-transfer/fn/BuildPostImpactMeltTransferGeometry.hpp"
 #include "post-impact-melt-transfer/fn/SamplePostImpactMeltTransfer.hpp"
 #include "post-impact-melt-connection/fn/MeasurePostImpactMeltConnection.hpp"
@@ -178,6 +178,23 @@ bool verifyPressureLiquidus() {
         !computePostImpactPressureLiquidEnthalpyJoulesPerKilogram(-1.0);
 }
 
+bool verifyResolvablePressureDifference() {
+    using namespace postImpact;
+    using mixtureRadialCooling::MixtureCoolingShell;
+    constexpr double layerDepthMeters = 0.007;
+    constexpr double edgeLengthMeters = 100.0;
+    std::array<MixtureCoolingShell, 1> first{};
+    first[0].inwardBoundaryDepthMeters = layerDepthMeters;
+    first[0].volumePerSquareMeter = layerDepthMeters;
+    first[0].constituentsPerSquareMeter.front().massKilograms = 31.5;
+    auto second = first;
+    second[0].constituentsPerSquareMeter.front().massKilograms = std::nextafter(31.5, 32.0);
+    // Both densities round to 4500 kg/m³. The difference of the masses still resolves the smaller load.
+    const PostImpactMeltPassage passage{0.0, layerDepthMeters, edgeLengthMeters * layerDepthMeters, 500.0};
+    const auto reading = measurePostImpactMeltPressure({first, second}, passage, edgeLengthMeters);
+    return reading && reading->layers.size() == 1 && reading->layers.front().firstMinusSecondPascals < 0.0;
+}
+
 bool verifyEvolvingPhase() {
     using namespace postImpact;
     constexpr double julianYearSeconds = 365.25 * 86400.0;
@@ -237,7 +254,7 @@ int runPostImpactMeltTransferTests() {
     const bool balance = verifyBalance(unequal) && verifyBalance(*planet);
     const bool amplitudeGuard = !samplePostImpactMeltTransfer(unequal, 20.0, 0.0);
     const bool phasePassage = verifyPhasePassage();
-    const bool hydrostaticOverburden = verifyHydrostaticOverburden();
+    const bool hydrostaticOverburden = verifyHydrostaticOverburden() && verifyResolvablePressureDifference();
     const bool seededPassage = verifySeededPassage();
     const bool pressureLiquidus = verifyPressureLiquidus();
     const bool evolvingPhase = verifySameEnthalpyAtDifferentPressures() && verifyEvolvingPhase();
