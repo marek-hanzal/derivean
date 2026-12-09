@@ -2,13 +2,15 @@
 
 #include "cooling-schedule/fn/SampleCoolingSchedule.hpp"
 #include "post-impact-cooling/schema/PostImpactRadialSession.hpp"
+#include "post-impact-pressure-phase/schema/PostImpactPhaseLaw.hpp"
 
 #include <cmath>
 
 namespace derivean::simulation::postImpact {
 
 [[nodiscard]] std::optional<PostImpactRadialSession> buildPostImpactRadialSession(std::uint32_t samplesPerDoubling,
-    double emissivity, MantleConvection convection, std::optional<LidBondGeometry> bondGeometry = std::nullopt);
+    double emissivity, MantleConvection convection, std::optional<LidBondGeometry> bondGeometry = std::nullopt,
+    PostImpactPhaseLaw phaseLaw = PostImpactPhaseLaw::ShallowReference);
 
 [[nodiscard]] bool advancePostImpactRadialTrial(PostImpactRadialSession& session, const PostImpactRadialFrame& current,
     PostImpactRadialFrame& trial, double stepSeconds, double ageSeconds);

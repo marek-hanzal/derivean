@@ -2,6 +2,7 @@
 
 #include "mixture-radial-cooling/fn/SampleMixtureRadialTemperature.hpp"
 #include "post-impact-lid-strain/fn/BuildPostImpactLidStrainProfile.hpp"
+#include "post-impact-pressure-phase/fn/SamplePostImpactSolidus.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
 #include "thermoelastic-strip/fn/EvaluateThermoelasticStrip.hpp"
 
@@ -24,19 +25,21 @@ double measurePostImpactLidLayerStressPascals(
     double integratedFreeStrain = 0.0;
     double previousDepth = outerDepthMeters;
     double previousStrain = computePostImpactLidFreeStrain(mixtureRadialCooling::sampleMixtureRadialTemperature(
-        shells, surfaceTemperatureKelvin, outerDepthMeters));
+        shells, surfaceTemperatureKelvin, outerDepthMeters), samplePostImpactSolidusKelvin(shells, outerDepthMeters));
     for (const auto& shell : shells) {
         if (shell.midpointDepthMeters >= innerDepthMeters) break;
         if (shell.midpointDepthMeters <= outerDepthMeters) continue;
-        const double strain = computePostImpactLidFreeStrain(shell.equilibrium.temperatureKelvin);
+        const double strain = computePostImpactLidFreeStrain(shell.equilibrium.temperatureKelvin,
+            readPostImpactSilicatePhase(shell).solidusKelvin);
         integratedFreeStrain += std::midpoint(previousStrain, strain) * (shell.midpointDepthMeters - previousDepth);
         previousDepth = shell.midpointDepthMeters;
         previousStrain = strain;
     }
     const double faceBoundaryTemperature = mixtureRadialCooling::sampleMixtureRadialTemperature(
         shells, surfaceTemperatureKelvin, innerDepthMeters);
-    integratedFreeStrain += std::midpoint(previousStrain, computePostImpactLidFreeStrain(faceBoundaryTemperature)) *
-        (innerDepthMeters - previousDepth);
+    const double faceBoundaryStrain = computePostImpactLidFreeStrain(faceBoundaryTemperature,
+        samplePostImpactSolidusKelvin(shells, innerDepthMeters));
+    integratedFreeStrain += std::midpoint(previousStrain, faceBoundaryStrain) * (innerDepthMeters - previousDepth);
     const double meanCompatibleStrain = strip.freeMeanStrain +
         strip.strainGradientPerMeter * (std::midpoint(outerDepthMeters, innerDepthMeters) - 0.5 * solidDepthMeters);
     return silicateElasticity::forsteriteYoungModulusPascalsAt1200Kelvin *

@@ -4,6 +4,7 @@
 #include "phase-change/fn/PhaseThermodynamics.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "post-impact-initial-state/fn/SamplePostImpactState.hpp"
+#include "post-impact-pressure-phase/fn/ReadPostImpactSilicatePhase.hpp"
 #include "thermal-convection/constant/ReferenceSilicateConvection.hpp"
 #include "thermal-convection/fn/ComputeConvectiveDiffusivity.hpp"
 #include "thermal-convection/fn/SuperadiabaticTemperatureDifference.hpp"
@@ -50,14 +51,27 @@ namespace {
 template <typename Shell>
 void prepareConvection(std::span<const MixtureCoolingShell> geometry, std::span<Shell> shells,
     double surfaceTemperatureKelvin) noexcept {
+    if (geometry.empty()) return;
     constexpr auto convection = thermalConvection::referenceSilicateConvection;
     constexpr auto phase = phaseChange::dryPeridotitePhaseChange;
     constexpr double rigidBoundaryKelvin = std::lerp(phase.liquidusKelvin, phase.solidusKelvin,
         convection.maximumMobileSolidFraction);
-    const double lidDepth = thermalProfile::findSurfaceConnectedThresholdDepthMeters(
-        geometry, -surfaceTemperatureKelvin, -rigidBoundaryKelvin, mantleDepthMeters,
-        &MixtureCoolingShell::midpointDepthMeters,
-        [&](const MixtureCoolingShell& shell) { return -shells[&shell - geometry.data()].equilibrium.temperatureKelvin; });
+    const bool usesLocalPhase = static_cast<bool>(geometry.front().localEnthalpyTable);
+    const auto rigidTemperature = [](const MixtureCoolingShell& shell) {
+        const auto& materialPhase = readPostImpactSilicatePhase(shell);
+        return std::lerp(materialPhase.liquidusKelvin, materialPhase.solidusKelvin,
+            convection.maximumMobileSolidFraction);
+    };
+    const auto temperature = [&](const MixtureCoolingShell& shell) { return shells[&shell - geometry.data()].equilibrium.temperatureKelvin; };
+    const auto mantleEnd = std::ranges::lower_bound(geometry, mantleDepthMeters, {}, &MixtureCoolingShell::midpointDepthMeters);
+    const double lidDepth = usesLocalPhase ?
+        thermalProfile::findSurfaceConnectedThresholdDepthMeters(std::span(geometry.begin(), mantleEnd),
+            rigidTemperature(geometry.front()) - surfaceTemperatureKelvin, 0.0, mantleDepthMeters,
+            &MixtureCoolingShell::midpointDepthMeters,
+            [&](const MixtureCoolingShell& shell) { return rigidTemperature(shell) - temperature(shell); }) :
+        thermalProfile::findSurfaceConnectedThresholdDepthMeters(geometry, -surfaceTemperatureKelvin,
+            -rigidBoundaryKelvin, mantleDepthMeters, &MixtureCoolingShell::midpointDepthMeters,
+            [&](const MixtureCoolingShell& shell) { return -temperature(shell); });
 
     for (std::size_t shellIndex = 0; shellIndex + 1U < shells.size(); ++shellIndex) {
         auto& outer = shells[shellIndex];
@@ -79,7 +93,11 @@ void prepareConvection(std::span<const MixtureCoolingShell> geometry, std::span<
             continue;
         }
         const double mixingLength = std::min(depth - lidDepth, mantleDepthMeters - depth);
-        const double solidFraction = 1.0 - phaseChange::computeMeltFraction(std::min(outerTemperature, innerTemperature), phase);
+        const double liquidFraction = usesLocalPhase ?
+            std::min(phaseChange::computeMeltFraction(outerTemperature, readPostImpactSilicatePhase(face)),
+                phaseChange::computeMeltFraction(innerTemperature, readPostImpactSilicatePhase(geometry[shellIndex + 1U]))) :
+            phaseChange::computeMeltFraction(std::min(outerTemperature, innerTemperature), phase);
+        const double solidFraction = 1.0 - liquidFraction;
         const double diffusivity = thermalConvection::computeBuoyantDiffusivitySquareMetersPerSecond(
             face.inwardThermalExpansionTimesGravity * (excess / face.inwardFaceSpacingMeters),
             mixingLength, mantleDensityKilogramsPerCubicMeter, solidFraction, convection);

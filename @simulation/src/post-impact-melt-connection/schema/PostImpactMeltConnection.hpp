@@ -15,9 +15,10 @@ struct PostImpactMeltConnection {
     std::array<double, 2> solidSurfaceDepthsMeters;
     std::array<std::optional<double>, 2> firstFullyLiquidDepthsMeters{};
     std::optional<PostImpactMeltPassage> passage{};
-    // Same stored enthalpy reclassified with a high-pressure liquidus. The thermal history remains the reference history.
-    bool pressureComparisonAvailable = false;
-    std::optional<PostImpactMeltPassage> pressureComparisonPassage{};
+    bool pressureDependentPhaseLaw = false;
+    // Same stored enthalpy reclassified with the other phase law, without rerunning the cooling history.
+    bool comparisonAvailable = false;
+    std::optional<PostImpactMeltPassage> comparisonPassage{};
 };
 
 } // namespace derivean::simulation::postImpact

@@ -181,15 +181,17 @@ void advancePatchHistory(PostImpactPatchSession& session, PostImpactPatchFrame& 
 } // namespace
 
 std::optional<PostImpactPatchSession> buildPostImpactPatchSession(
-    MantleConvection centerConvection, std::uint32_t samplesPerDoubling, std::optional<LidBondGeometry> geometry) {
+    MantleConvection centerConvection, std::uint32_t samplesPerDoubling, std::optional<LidBondGeometry> geometry,
+    PostImpactPhaseLaw phaseLaw) {
     if (geometry && !validLidBondGeometry(*geometry)) return std::nullopt;
     PostImpactPatchSession session{};
+    session.phaseLaw = phaseLaw;
     session.bondGeometry = geometry;
     if (centerConvection == MantleConvection::Enabled) {
-        session.uniform = buildPostImpactRadialSession(samplesPerDoubling, bareSurfaceEmissivity, centerConvection, geometry);
+        session.uniform = buildPostImpactRadialSession(samplesPerDoubling, bareSurfaceEmissivity, centerConvection, geometry, phaseLaw);
         return session.uniform ? std::optional{std::move(session)} : std::nullopt;
     }
-    auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
+    auto setup = buildPostImpactCoolingSetup(samplesPerDoubling, phaseLaw);
     if (!setup) return std::nullopt;
     initializeMantleAdiabat(setup->shells);
     PostImpactPatchColumn initial{{}, mantlePotentialTemperatureKelvin};

@@ -2,6 +2,7 @@
 
 #include "mixture-radial-cooling/fn/SampleMixtureRadialTemperature.hpp"
 #include "post-impact-lid-strain/fn/ComputePostImpactLidFreeStrain.hpp"
+#include "post-impact-pressure-phase/fn/SamplePostImpactSolidus.hpp"
 #include "thermoelastic-strip/schema/ThermalStrainSample.hpp"
 
 #include <algorithm>
@@ -17,13 +18,15 @@ namespace derivean::simulation::postImpact {
         &mixtureRadialCooling::MixtureCoolingShell::midpointDepthMeters);
     std::vector<thermoelasticStrip::ThermalStrainSample> samples;
     samples.reserve(static_cast<std::size_t>(solidEnd - shells.begin()) + 2U);
-    samples.push_back({0.0, computePostImpactLidFreeStrain(surfaceTemperatureKelvin)});
+    samples.push_back({0.0, computePostImpactLidFreeStrain(surfaceTemperatureKelvin, samplePostImpactSolidusKelvin(shells, 0.0))});
     for (auto shell = shells.begin(); shell != solidEnd; ++shell) {
-        samples.push_back({shell->midpointDepthMeters, computePostImpactLidFreeStrain(shell->equilibrium.temperatureKelvin)});
+        samples.push_back({shell->midpointDepthMeters, computePostImpactLidFreeStrain(shell->equilibrium.temperatureKelvin,
+            readPostImpactSilicatePhase(*shell).solidusKelvin)});
     }
     const double bottomTemperature = mixtureRadialCooling::sampleMixtureRadialTemperature(
         shells, surfaceTemperatureKelvin, solidDepthMeters);
-    samples.push_back({solidDepthMeters, computePostImpactLidFreeStrain(bottomTemperature)});
+    samples.push_back({solidDepthMeters, computePostImpactLidFreeStrain(bottomTemperature,
+        samplePostImpactSolidusKelvin(shells, solidDepthMeters))});
     return samples;
 }
 

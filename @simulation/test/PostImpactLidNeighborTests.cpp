@@ -49,16 +49,17 @@ namespace {
 
 } // namespace
 
-int runPostImpactLidNeighborTests() {
+int verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw phaseLaw) {
     using namespace postImpact;
     constexpr double yearSeconds = 365.25 * 86400.0;
     constexpr double laterAge = 100000 * yearSeconds;
-    auto releasedSession = buildPostImpactPlanetSession(true, 42U);
-    auto heldSession = buildPostImpactPlanetSession(true, 42U);
-    if (!releasedSession || !heldSession) return 1;
+    auto releasedSession = buildPostImpactPlanetSession(true, 42U, phaseLaw);
+    auto heldSession = buildPostImpactPlanetSession(true, 42U, phaseLaw);
+    auto directSession = buildPostImpactPlanetSession(true, 42U, phaseLaw);
+    if (!releasedSession || !heldSession || !directSession) return 1;
     heldSession->holdPrimaryLidContact = true;
 
-    const auto later = evaluatePostImpactPlanetCooling(laterAge, true, 42U);
+    const auto later = samplePostImpactPlanetCooling(*directSession, laterAge);
     if (!later || !later->lidDeformation) return 1;
     const auto& laterLid = *later->lidDeformation;
     const auto& primary = laterLid.shear.contacts.front();
@@ -95,12 +96,18 @@ int runPostImpactLidNeighborTests() {
         releasedNeighbor.loading == heldNeighbor.loading;
     const auto& releasedBand = releasedNeighbor.bands.front();
     const auto& heldBand = heldNeighbor.bands.front();
-    const bool transfer = !before->lidDeformation->shear.contacts.front().bands.front().fractureAgeSeconds &&
-        !heldLid.shear.contacts.front().bands.front().fractureAgeSeconds &&
+    const bool primaryRelease = !before->lidDeformation->shear.contacts.front().bands.front().fractureAgeSeconds &&
+        !heldLid.shear.contacts.front().bands.front().fractureAgeSeconds;
+    const bool neighborResponse = phaseLaw == PostImpactPhaseLaw::PressureDependent ?
+        releasedBand.fractureAgeSeconds && *releasedBand.fractureAgeSeconds < *firstFailure &&
+            releasedBand.fractureAgeSeconds == heldBand.fractureAgeSeconds &&
+            releasedBand.stressBeforeFracturePascals == heldBand.stressBeforeFracturePascals &&
+            releasedLid.shear.neighborShallowStressChangeAtPrimaryFracturePascals == 0.0 :
         releasedLid.shear.neighborShallowStressChangeAtPrimaryFracturePascals > 0.0 &&
-        releasedBand.stressBeforeFracturePascals > heldBand.stressBeforeFracturePascals &&
-        releasedBand.availableFractureWorkJoules > heldBand.availableFractureWorkJoules &&
-        std::abs(releasedBand.stressBeforeFracturePascals) > releasedNeighbor.loading.frictionLimitsPascals.front();
+            releasedBand.stressBeforeFracturePascals > heldBand.stressBeforeFracturePascals &&
+            releasedBand.availableFractureWorkJoules > heldBand.availableFractureWorkJoules &&
+            std::abs(releasedBand.stressBeforeFracturePascals) > releasedNeighbor.loading.frictionLimitsPascals.front();
+    const bool transfer = primaryRelease && neighborResponse;
     const auto verifiesFracture = [](const auto& contact) {
         for (std::size_t bandIndex = 0; bandIndex < contact.bands.size(); ++bandIndex) {
             const auto& band = contact.bands[bandIndex];
@@ -191,6 +198,12 @@ int runPostImpactLidNeighborTests() {
         adjacent, completePerimeter, closedAndMoved, controlRemainsJoined, identicalCooling, transfer, fracture, history, replayMatches, balanced, transport);
     return adjacent && completePerimeter && closedAndMoved && controlRemainsJoined && identicalCooling && transfer && fracture &&
         history && replayMatches && balanced && transport ? 0 : 1;
+}
+
+int runPostImpactLidNeighborTests() {
+    const int reference = verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw::ShallowReference);
+    const int pressure = verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw::PressureDependent);
+    return reference + pressure;
 }
 
 } // namespace derivean::simulation::test

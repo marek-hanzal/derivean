@@ -1,13 +1,16 @@
 #include "post-impact-cooling/fn/BuildPostImpactCoolingShells.hpp"
 
+#include "mixture-cooling/fn/BuildMixtureEnthalpyTable.hpp"
 #include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
 #include "mixture-cooling/fn/EquilibrateMixtureEnthalpy.hpp"
 #include "mixture-cooling/fn/MixtureConstituentMasses.hpp"
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "post-impact-initial-state/fn/SamplePostImpactState.hpp"
+#include "post-impact-pressure-phase/fn/ComputePostImpactPressurePhase.hpp"
 
 #include <algorithm>
 #include <numeric>
+#include <utility>
 
 namespace derivean::simulation::postImpact {
 
@@ -30,7 +33,8 @@ namespace {
 } // namespace
 
 std::vector<mixtureRadialCooling::MixtureCoolingShell> buildPostImpactCoolingShells(
-    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, double firstThicknessMeters, double growth
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, double firstThicknessMeters, double growth,
+    PostImpactPhaseLaw phaseLaw
 ) {
     constexpr double mantleDepthMeters = surfaceRadiusMeters - coreRadiusMeters;
     std::vector<mixtureRadialCooling::MixtureCoolingShell> shells;
@@ -53,14 +57,29 @@ std::vector<mixtureRadialCooling::MixtureCoolingShell> buildPostImpactCoolingShe
             (outerRadiusRatio * outerRadiusRatio + outerRadiusRatio * innerRadiusRatio + innerRadiusRatio * innerRadiusRatio);
         const double massPerSquareMeter = volumePerSquareMeter * initial->densityKilogramsPerCubicMeter;
         const double coreMassPerSquareMeter = massPerSquareMeter * initial->metallicIronMassFraction;
+        auto materials = coolingMaterials;
+        std::shared_ptr<const mixtureCooling::MixtureEnthalpyTable> localTable;
+        if (phaseLaw == PostImpactPhaseLaw::PressureDependent && midpointDepthMeters < mantleDepthMeters) {
+            const auto phase = computePostImpactPressurePhase(initial->pressurePascals);
+            if (!phase) return {};
+            materials.front().fusion = *phase;
+            auto table = mixtureCooling::buildMixtureEnthalpyTable(materials, enthalpyTable.referenceTemperatureKelvin);
+            if (!table) return {};
+            localTable = std::make_shared<const mixtureCooling::MixtureEnthalpyTable>(std::move(*table));
+        }
         const std::array constituents{
-            mixtureCooling::MixtureConstituent{massPerSquareMeter - coreMassPerSquareMeter, coolingMaterials[0]},
+            mixtureCooling::MixtureConstituent{massPerSquareMeter - coreMassPerSquareMeter, materials[0]},
+            mixtureCooling::MixtureConstituent{coreMassPerSquareMeter, materials[1]},
+        };
+        // Initialize both phase laws with the same post-impact inventory of sensible and latent energy.
+        const std::array referenceConstituents{
+            mixtureCooling::MixtureConstituent{constituents[0].massKilograms, coolingMaterials[0]},
             mixtureCooling::MixtureConstituent{coreMassPerSquareMeter, coolingMaterials[1]},
         };
-        const double enthalpy = mixtureCooling::computeMixtureEnthalpyJoules(constituents,
+        const double enthalpy = mixtureCooling::computeMixtureEnthalpyJoules(referenceConstituents,
             {initial->temperatureKelvin, initial->liquidVolumeFraction}, enthalpyTable.referenceTemperatureKelvin);
         const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(
-            enthalpyTable, mixtureCooling::mixtureConstituentMasses(constituents), enthalpy);
+            localTable ? *localTable : enthalpyTable, mixtureCooling::mixtureConstituentMasses(constituents), enthalpy);
         if (!equilibrium) {
             return {};
         }
@@ -75,6 +94,7 @@ std::vector<mixtureRadialCooling::MixtureCoolingShell> buildPostImpactCoolingShe
         }
         shells.push_back({midpointDepthMeters, enthalpy, constituents, 0.0, 0.0, *equilibrium,
             innerDepthMeters, volumePerSquareMeter});
+        shells.back().localEnthalpyTable = std::move(localTable);
         outerDepthMeters = innerDepthMeters;
     }
     return shells;

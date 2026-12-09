@@ -9,9 +9,10 @@
 namespace derivean::simulation::mixtureRadialCooling {
 
 [[nodiscard]] inline std::optional<mixtureCooling::MixtureEquilibrium> equilibrateCoolingShell(
-    const mixtureCooling::MixtureEnthalpyTable& table, const MixtureCoolingShell& geometry,
+    const mixtureCooling::MixtureEnthalpyTable& referenceTable, const MixtureCoolingShell& geometry,
     double enthalpyJoulesPerSquareMeter, std::size_t hint) noexcept {
     const auto& liquid = geometry.liquidEquilibriumReference;
+    const auto& table = geometry.localEnthalpyTable ? *geometry.localEnthalpyTable : referenceTable;
     if (liquid.heatCapacityJoulesPerSquareMeterKelvin > 0.0 &&
         enthalpyJoulesPerSquareMeter > liquid.enthalpyJoulesPerSquareMeter &&
         std::isfinite(enthalpyJoulesPerSquareMeter)) {

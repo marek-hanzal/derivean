@@ -20,7 +20,7 @@ namespace {
 [[nodiscard]] bool keepsInitialInventory(const sphere::VoronoiSphereGrid& grid) {
     using namespace postImpact;
     const auto offsets = seedPostImpactPlanetTemperature(grid, referenceImpactThermalSeed);
-    const auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling);
+    const auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling, PostImpactPhaseLaw::PressureDependent);
     if (!setup) return false;
     double inventoryChange = 0.0;
     double totalRedistributedHeat = 0.0;
@@ -46,7 +46,7 @@ namespace {
     auto session = buildPostImpactPlanetSession(false, std::nullopt);
     if (!session) return false;
     // Controlled alternate boundary condition: begin with a shallow solid skin in one region.
-    const double surfaceTemperature = phaseChange::dryPeridotitePhaseChange.solidusKelvin - 100.0;
+    const double surfaceTemperature = session->setup.shells.front().constituentsPerSquareMeter.front().enthalpy.fusion.solidusKelvin - 100.0;
     session->confirmed.columns.front().surfaceTemperatureKelvin = surfaceTemperature;
     const auto& shells = session->setup.shells;
     const double depth = measurePostImpactSolidDepthMeters(shells, surfaceTemperature);
@@ -127,14 +127,16 @@ int runPostImpactPlanetCoolingTests() {
     constexpr double solidControlAgeSeconds = 1000.0 * julianYearSeconds;
     const auto start = evaluatePostImpactPlanetCooling(0.0, false, std::nullopt);
     const auto uniform = evaluatePostImpactPlanetCooling(tenDays, false, std::nullopt);
-    const auto radial = evaluatePostImpactCooling(tenDays);
+    const auto radial = evaluatePostImpactCooling(tenDays, coolingSamplesPerDoubling, bareSurfaceEmissivity,
+        MantleConvection::Enabled, PostImpactPhaseLaw::PressureDependent);
     const auto sunlit = evaluatePostImpactPlanetCooling(tenDays, true, std::nullopt);
     const auto seeded = evaluatePostImpactPlanetCooling(0.0);
     const auto replayed = evaluatePostImpactPlanetCooling(0.0);
     const auto anotherSeed = evaluatePostImpactPlanetCooling(0.0, true, referenceImpactThermalSeed + 1U);
     const auto cooledSeed = evaluatePostImpactPlanetCooling(tenDays);
     const auto solidUniform = evaluatePostImpactPlanetCooling(solidControlAgeSeconds, false, std::nullopt);
-    const auto solidRadial = evaluatePostImpactCooling(solidControlAgeSeconds);
+    const auto solidRadial = evaluatePostImpactCooling(solidControlAgeSeconds, coolingSamplesPerDoubling, bareSurfaceEmissivity,
+        MantleConvection::Enabled, PostImpactPhaseLaw::PressureDependent);
     if (!start || !uniform || !radial || !sunlit || !seeded || !replayed || !anotherSeed || !cooledSeed ||
         !solidUniform || !solidRadial) return 1;
 

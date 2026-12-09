@@ -38,7 +38,8 @@ bool applyPostImpactColumnTemperatureOffset(PostImpactPlanetColumn& column,
         const double offset = surfaceOffsetKelvin * (1.0 - shell.midpointDepthMeters / mantleDepth);
         // The entire range is liquid. The shared silicate heat capacity is constant in this phase.
         const double enthalpy = shell.initialEnthalpyJoulesPerSquareMeter + masses[0] * mantleSpecificHeatJoulesPerKilogramKelvin * offset;
-        const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(table, masses, enthalpy, shell.equilibrium.upperEnthalpyKnotIndex);
+        const auto& localTable = shell.localEnthalpyTable ? *shell.localEnthalpyTable : table;
+        const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(localTable, masses, enthalpy, shell.equilibrium.upperEnthalpyKnotIndex);
         if (!equilibrium) return false;
         shell.initialEnthalpyJoulesPerSquareMeter = enthalpy;
         shell.equilibrium = *equilibrium;

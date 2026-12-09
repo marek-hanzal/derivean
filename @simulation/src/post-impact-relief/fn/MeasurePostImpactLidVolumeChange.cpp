@@ -1,7 +1,7 @@
 #include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 
 #include "mixture-radial-cooling/fn/SampleMixtureRadialTemperature.hpp"
-#include "phase-change/constant/DryPeridotitePhaseChange.hpp"
+#include "post-impact-pressure-phase/fn/SamplePostImpactSolidus.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
 #include "silicate-elasticity/constant/ForsteriteThermalExpansion.hpp"
 
@@ -12,9 +12,9 @@ namespace derivean::simulation::postImpact {
 
 namespace {
 
-[[nodiscard]] double weightedTemperatureChange(double depthMeters, double temperatureKelvin) noexcept {
+[[nodiscard]] double weightedTemperatureChange(double depthMeters, double temperatureChangeKelvin) noexcept {
     const double radiusRatio = 1.0 - depthMeters / surfaceRadiusMeters;
-    return radiusRatio * radiusRatio * (temperatureKelvin - phaseChange::dryPeridotitePhaseChange.solidusKelvin);
+    return radiusRatio * radiusRatio * temperatureChangeKelvin;
 }
 
 [[nodiscard]] double integrateSolidTemperatureChange(double outerDepthMeters, double outerTemperatureKelvin,
@@ -36,17 +36,18 @@ PostImpactLidVolumeChange measurePostImpactLidVolumeChange(
     const double phaseChange = measurePostImpactVolumeChangeCubicMetersPerSquareMeter(depth);
     if (depth == 0.0 || shells.empty()) return {phaseChange, 0.0};
     double outerDepth = 0.0;
-    double outerTemperature = surfaceTemperatureKelvin;
+    double outerTemperature = surfaceTemperatureKelvin - samplePostImpactSolidusKelvin(shells, 0.0);
     double integratedTemperatureChange = 0.0;
     for (const auto& shell : shells) {
         if (shell.midpointDepthMeters >= depth) break;
-        const double innerTemperature = shell.equilibrium.temperatureKelvin;
+        const double innerTemperature = shell.equilibrium.temperatureKelvin - readPostImpactSilicatePhase(shell).solidusKelvin;
         integratedTemperatureChange += integrateSolidTemperatureChange(outerDepth, outerTemperature,
             shell.midpointDepthMeters, innerTemperature);
         outerDepth = shell.midpointDepthMeters;
         outerTemperature = innerTemperature;
     }
-    const double bottomTemperature = mixtureRadialCooling::sampleMixtureRadialTemperature(shells, surfaceTemperatureKelvin, depth);
+    const double bottomTemperature = mixtureRadialCooling::sampleMixtureRadialTemperature(shells, surfaceTemperatureKelvin, depth) -
+        samplePostImpactSolidusKelvin(shells, depth);
     integratedTemperatureChange += integrateSolidTemperatureChange(outerDepth, outerTemperature, depth, bottomTemperature);
 
     constexpr double solidVolumeRatio = mantleDensityKilogramsPerCubicMeter / mantleSolidDensityKilogramsPerCubicMeter;

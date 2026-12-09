@@ -16,9 +16,10 @@ namespace {
 using namespace simulation::postImpact;
 
 [[nodiscard]] std::optional<PostImpactPatchReadings> samplePatch(std::optional<PostImpactPatchSession>& session,
-    MantleConvection convection, double ageSeconds, std::stop_token stop, simulation::ParallelExecutor executor = {}) {
-    if (!session) {
-        session = buildPostImpactPatchSession(convection, coolingSamplesPerDoubling, surfaceLidBondGeometry);
+    MantleConvection convection, PostImpactPhaseLaw phaseLaw, double ageSeconds, std::stop_token stop,
+    simulation::ParallelExecutor executor = {}) {
+    if (!session || session->phaseLaw != phaseLaw) {
+        session = buildPostImpactPatchSession(convection, coolingSamplesPerDoubling, surfaceLidBondGeometry, phaseLaw);
     }
     return session ? samplePostImpactPatch(*session, ageSeconds, stop, executor) : std::nullopt;
 }
@@ -68,15 +69,16 @@ std::optional<SurfaceCoolingReadings> sampleSurfaceCooling(SurfaceCoolingSession
         (!session.planetReadings || session.planetReadingAgeSeconds != request.seconds ||
             session.planetReadings->origin.impactSeed != request.impactSeed);
     const bool conduction = request.centerConvection == MantleConvection::Disabled;
+    const auto phaseLaw = request.includePlanetCooling ? PostImpactPhaseLaw::PressureDependent : PostImpactPhaseLaw::ShallowReference;
     std::optional<PostImpactPatchReadings> patch;
     std::optional<PostImpactPatchReadings> reference;
 
     const auto evaluateLocal = [&] {
         patch = samplePatch(conduction ? session.centerConduction : session.uniform, request.centerConvection,
-            request.seconds, stop, needsPlanet ? simulation::ParallelExecutor{} : executor);
+            phaseLaw, request.seconds, stop, needsPlanet ? simulation::ParallelExecutor{} : executor);
     };
     const auto evaluateReference = [&] {
-        reference = samplePatch(session.uniform, MantleConvection::Enabled, request.seconds, stop);
+        reference = samplePatch(session.uniform, MantleConvection::Enabled, phaseLaw, request.seconds, stop);
     };
     bool planetReady = !needsPlanet;
     if (independentWorkers && (needsPlanet || conduction)) {

@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (539 lines).
+"""Exercise the released game through its MCP stdio entry point (540 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -323,7 +323,8 @@ def verify_planet_melt_transfer(binary):
         origin = client.call("game_get_state")["physics"]["meltConnection"]
         assert origin["edgeIndex"] == control["edgeIndex"] and origin["regions"] == control["regions"]
         assert origin["solidSurfaceDepthsMeters"] == [0, 0] and origin["passage"]["shallowDepthMeters"] == 0
-        assert origin["pressureComparison"]["available"] and origin["pressureComparison"]["passage"]["shallowDepthMeters"] == 0
+        assert origin["phaseLaw"] == "pressure_dependent"
+        assert origin["phaseComparison"]["available"] and origin["phaseComparison"]["phaseLaw"] == "shallow_reference"
         period = control["periodSeconds"]
         rested = advance(period / 4)
         assert rested == {**control, "elapsedSeconds": period / 4}
@@ -365,23 +366,22 @@ def verify_planet_melt_transfer(binary):
         advance(period / 8)
         assert advance(period / 8) == quarter
         year = 365.25 * 86400
-        client.call("game_step", {"seconds": 1000 * year})
+        client.call("game_step", {"seconds": 700 * year})
         age = client.await_step()
-        assert age["status"] == "ready" and age["elapsedSeconds"] == 1000 * year
+        assert age["status"] == "ready" and age["elapsedSeconds"] == 700 * year
         covered = age["physics"]["meltConnection"]
-        assert covered["regions"] == origin["regions"] and all(0 < depth < 0.005 for depth in covered["solidSurfaceDepthsMeters"])
-        passage = covered["passage"]
-        assert 140_000 < passage["shallowDepthMeters"] < 150_000 and passage["deepDepthMeters"] == 2_891_000
-        assert passage["deepDepthMeters"] - passage["shallowDepthMeters"] > passage["centerDistanceAtMidDepthMeters"]
-        assert covered["pressureComparison"] == {"available": True, "passage": None}
+        assert covered["regions"] == origin["regions"] and all(depth > 0 for depth in covered["solidSurfaceDepthsMeters"])
+        assert covered["passage"] is None and covered["phaseComparison"]["passage"]["shallowDepthMeters"] > 200_000
         assert client.call("game_reset")["physics"]["meltConnection"] == origin
-        client.call("game_step", {"seconds": 915 * year})
+        client.call("game_step", {"seconds": 650 * year})
         early = client.await_step()["physics"]["meltConnection"]
-        assert early["solidSurfaceDepthsMeters"][0] == 0 < early["solidSurfaceDepthsMeters"][1]
-        assert 4_000 < early["pressureComparison"]["passage"]["deepDepthMeters"] < 5_000
-        client.call("game_step", {"seconds": 85 * year})
+        assert all(0.001 < depth < 0.01 for depth in early["solidSurfaceDepthsMeters"])
+        passage = early["passage"]
+        assert max(early["solidSurfaceDepthsMeters"]) < passage["shallowDepthMeters"] < 1
+        assert 100_000 < passage["deepDepthMeters"] < 130_000
+        client.call("game_step", {"seconds": 50 * year})
         replay = client.await_step()
-        assert replay["elapsedSeconds"] == 1000 * year and replay["physics"]["meltConnection"] == covered
+        assert replay["elapsedSeconds"] == 700 * year and replay["physics"]["meltConnection"] == covered
         print("Planetary melt geometry follows the regional phase profiles and the planet clock")
         print("Planetary melt through one real edge, rest, mass, enthalpy, pressure impulse, energy and replay passed")
 
@@ -413,29 +413,30 @@ def verify_planet_lid(binary):
             assert contact["sharedSolidDepthMeters"] == contact["voxelStepMeters"] == 0
             assert contact["strikeLengthMeters"] > 0
 
-        intact, intact_support, intact_transport = advance(5000)
+        intact, intact_support, intact_transport = advance(700)
         assert intact_transport is None
         assert intact_support["throughCutContactCount"] == 0
         for contact in intact:
             assert contact["shallow"]["failedAtSeconds"] is None and contact["deep"]["failedAtSeconds"] is None, contact
             assert contact["shallow"]["shearStressPascals"] == contact["deep"]["shearStressPascals"], contact
 
-        _, opened_support, opened_transport = advance(2500)
+        _, opened_support, opened_transport = advance(50)
         assert opened_support["throughCutContactCount"] == 4 and opened_support["throughCutAgeSeconds"] is None
         assert opened_transport is None
-        fractured, fractured_support, fractured_transport = advance(2500)
+        fractured, fractured_support, fractured_transport = advance(50)
         assert fractured_transport is not None
         assert fractured_support["throughCutContactCount"] == fractured_support["contactCount"]
-        assert fractured_support["neighborShallowStressChangeAtPrimaryFracturePascals"] > 0, fractured_support
-        assert 7500 * year < fractured_support["throughCutAgeSeconds"] <= 10000 * year
+        assert fractured_support["neighborShallowStressChangeAtPrimaryFracturePascals"] == 0, fractured_support
+        assert 750 * year < fractured_support["throughCutAgeSeconds"] <= 800 * year
+        assert fractured[1]["shallow"]["failedAtSeconds"] < fractured[0]["shallow"]["failedAtSeconds"]
         assert fractured_support["throughCutAgeSeconds"] == max(contact["deep"]["failedAtSeconds"] for contact in fractured)
         for contact in fractured:
             shallow, deep = contact["shallow"], contact["deep"]
-            assert 5000 * year < shallow["failedAtSeconds"] <= deep["failedAtSeconds"] <= 10000 * year, contact
+            assert 700 * year < shallow["failedAtSeconds"] <= deep["failedAtSeconds"] <= 800 * year, contact
             for band in (shallow, deep):
                 assert band["availableFractureWorkJoules"] >= band["requiredFractureWorkJoules"] > 0, band
 
-        later, work, transport = advance(90000)
+        later, work, transport = advance(99200)
         for previous, contact in zip(fractured, later):
             for band in ("shallow", "deep"):
                 assert contact[band]["failedAtSeconds"] == previous[band]["failedAtSeconds"], contact
@@ -492,9 +493,9 @@ def verify_planet_events(binary):
             assert 0 < shallow["depthMeters"] < deep["depthMeters"] and surface["depthMeters"] == 0
             assert 0 < shallow["occurredAtSeconds"] <= deep["occurredAtSeconds"] <= result["observedAtSeconds"]
             assert surface["occurredAtSeconds"] is None
-        subset = client.call("game_find_planet_events", {"kind": "terrain_movement", "minimumDisplacementMeters": 7})
+        subset = client.call("game_find_planet_events", {"kind": "terrain_movement", "minimumDisplacementMeters": 10})
         assert subset["events"] == events[2::3], subset
-        upper = client.call("game_find_planet_events", {"minimumDisplacementMeters": 9})
+        upper = client.call("game_find_planet_events", {"minimumDisplacementMeters": 16})
         assert upper["events"] == [], upper
         client.call("game_reset")
         assert client.call("game_find_planet_events") == origin

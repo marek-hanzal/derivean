@@ -11,11 +11,11 @@
 namespace derivean::simulation::postImpact {
 
 std::optional<PostImpactRadialSession> buildPostImpactRadialSession(std::uint32_t samplesPerDoubling,
-    double emissivity, MantleConvection convection, std::optional<LidBondGeometry> bondGeometry) {
+    double emissivity, MantleConvection convection, std::optional<LidBondGeometry> bondGeometry, PostImpactPhaseLaw phaseLaw) {
     if (!(emissivity >= 0.0 && emissivity <= 1.0) || (bondGeometry && !validLidBondGeometry(*bondGeometry))) {
         return std::nullopt;
     }
-    auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
+    auto setup = buildPostImpactCoolingSetup(samplesPerDoubling, phaseLaw);
     if (!setup) return std::nullopt;
     if (convection == MantleConvection::Enabled) initializeMantleAdiabat(setup->shells);
     const auto firstStep = setup->firstStepSeconds;

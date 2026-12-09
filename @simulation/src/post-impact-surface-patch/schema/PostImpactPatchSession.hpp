@@ -1,11 +1,14 @@
 #pragma once
 
+#include "post-impact-pressure-phase/schema/PostImpactPhaseLaw.hpp"
+
 #include "post-impact-cooling/schema/PostImpactRadialSession.hpp"
 #include "post-impact-surface-patch/schema/PostImpactPatchFrame.hpp"
 
 namespace derivean::simulation::postImpact {
 
 struct PostImpactPatchSession {
+    PostImpactPhaseLaw phaseLaw = PostImpactPhaseLaw::ShallowReference;
     std::optional<PostImpactRadialSession> uniform;
     PostImpactCoolingSetup setup;
     std::vector<double> initialEnthalpy;

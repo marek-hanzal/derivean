@@ -142,12 +142,13 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
 
 } // namespace
 
-std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool includeSunlight, std::optional<std::uint64_t> impactSeed) {
+std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool includeSunlight, std::optional<std::uint64_t> impactSeed,
+    PostImpactPhaseLaw phaseLaw) {
     const auto& grid = postImpactPlanetGrid();
     if (grid.cellDirections.size() != postImpactPlanetRegionCount || grid.edges.size() != postImpactPlanetEdgeCount) {
         return std::nullopt;
     }
-    auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling);
+    auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling, phaseLaw);
     if (!setup) return std::nullopt;
     initializeMantleAdiabat(setup->shells);
     auto initial = buildPostImpactPlanetInitialState(*setup, grid, impactSeed);

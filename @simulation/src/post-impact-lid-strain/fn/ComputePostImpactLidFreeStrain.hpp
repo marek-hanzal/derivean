@@ -5,10 +5,11 @@
 
 namespace derivean::simulation::postImpact {
 
-[[nodiscard]] constexpr double computePostImpactLidFreeStrain(double temperatureKelvin) noexcept {
+[[nodiscard]] constexpr double computePostImpactLidFreeStrain(double temperatureKelvin,
+    double solidusKelvin = phaseChange::dryPeridotitePhaseChange.solidusKelvin) noexcept {
     // The solidus is the stress-free reference of the existing elastic lid.
     return silicateElasticity::forsteriteLinearThermalExpansionPerKelvinAt1200Kelvin *
-        (temperatureKelvin - phaseChange::dryPeridotitePhaseChange.solidusKelvin);
+        (temperatureKelvin - solidusKelvin);
 }
 
 } // namespace derivean::simulation::postImpact

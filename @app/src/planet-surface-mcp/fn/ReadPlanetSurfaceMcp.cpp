@@ -110,10 +110,12 @@ namespace {
         {"regions", connection.regions},
         {"solidSurfaceDepthsMeters", connection.solidSurfaceDepthsMeters},
         {"firstFullyLiquidDepthsMeters", std::move(liquidDepths)},
+        {"phaseLaw", connection.pressureDependentPhaseLaw ? "pressure_dependent" : "shallow_reference"},
         {"passage", readMeltPassage(connection.passage)},
-        {"pressureComparison", {
-            {"available", connection.pressureComparisonAvailable},
-            {"passage", readMeltPassage(connection.pressureComparisonPassage)},
+        {"phaseComparison", {
+            {"phaseLaw", connection.pressureDependentPhaseLaw ? "shallow_reference" : "pressure_dependent"},
+            {"available", connection.comparisonAvailable},
+            {"passage", readMeltPassage(connection.comparisonPassage)},
         }},
     };
 }

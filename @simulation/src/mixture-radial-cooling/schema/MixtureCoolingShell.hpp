@@ -1,10 +1,12 @@
 #pragma once
 
 #include "mixture-cooling/schema/MixtureConstituent.hpp"
+#include "mixture-cooling/schema/MixtureEnthalpyTable.hpp"
 #include "mixture-cooling/schema/MixtureEquilibrium.hpp"
 #include "mixture-radial-cooling/schema/LiquidEquilibriumReference.hpp"
 
 #include <array>
+#include <memory>
 
 namespace derivean::simulation::mixtureRadialCooling {
 
@@ -23,6 +25,7 @@ struct MixtureCoolingShell {
     double inwardThermalExpansionTimesGravity = 0.0;
     double inwardConvectionFluxPerDiffusivity = 0.0;
     LiquidEquilibriumReference liquidEquilibriumReference{};
+    std::shared_ptr<const mixtureCooling::MixtureEnthalpyTable> localEnthalpyTable{};
 };
 
 } // namespace derivean::simulation::mixtureRadialCooling

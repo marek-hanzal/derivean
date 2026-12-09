@@ -10,7 +10,8 @@
 namespace derivean::simulation::postImpact {
 
 [[nodiscard]] std::optional<PostImpactPatchSession> buildPostImpactPatchSession(
-    MantleConvection centerConvection, std::uint32_t samplesPerDoubling, std::optional<LidBondGeometry> bondGeometry);
+    MantleConvection centerConvection, std::uint32_t samplesPerDoubling, std::optional<LidBondGeometry> bondGeometry,
+    PostImpactPhaseLaw phaseLaw = PostImpactPhaseLaw::ShallowReference);
 
 [[nodiscard]] std::optional<PostImpactPatchReadings> samplePostImpactPatch(
     PostImpactPatchSession& session, double elapsedSeconds, std::stop_token stop = {}, ParallelExecutor executor = {});

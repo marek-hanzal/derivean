@@ -1,9 +1,10 @@
 #include "post-impact-melt-connection/fn/MeasurePostImpactMeltConnection.hpp"
 
-#include "material-enthalpy/fn/ComputeMaterialEnthalpy.hpp"
+#include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "post-impact-initial-state/fn/SamplePostImpactState.hpp"
 #include "post-impact-melt-connection/fn/ComputePostImpactPressureLiquidEnthalpy.hpp"
+#include "post-impact-pressure-phase/fn/ReadPostImpactSilicatePhase.hpp"
 
 #include <numeric>
 
@@ -35,6 +36,16 @@ std::optional<PostImpactMeltPassage> describePassage(const LiquidInterval& inter
         edge.edgeLengthMeters * radiusRatio * (interval.bottom - *interval.top), edge.centerDistanceMeters * radiusRatio};
 }
 
+std::optional<double> comparisonSpecificLiquidEnthalpy(bool pressureDependent, double depthMeters) noexcept {
+    if (pressureDependent) {
+        const auto& shallow = coolingMaterials.front();
+        return mixtureCooling::computeConstituentSpecificEnthalpyJoulesPerKilogram(shallow,
+            {shallow.fusion.liquidusKelvin, 1.0}, enthalpyReferenceTemperatureKelvin);
+    }
+    const auto background = samplePostImpactState(depthMeters);
+    return background ? computePostImpactPressureLiquidEnthalpyJoulesPerKilogram(background->pressurePascals) : std::nullopt;
+}
+
 } // namespace
 
 PostImpactMeltConnection measurePostImpactMeltConnection(
@@ -48,40 +59,38 @@ PostImpactMeltConnection measurePostImpactMeltConnection(
         .regions = {edge.firstCellIndex, edge.secondCellIndex},
         .solidSurfaceDepthsMeters = solidSurfaceDepthsMeters,
     };
-    if (columns[0].size() != geometry.size() || columns[1].size() != geometry.size()) return result;
-    result.pressureComparisonAvailable = initialEnthalpy[0].size() == geometry.size() && initialEnthalpy[1].size() == geometry.size();
+    if (geometry.empty() || columns[0].size() != geometry.size() || columns[1].size() != geometry.size()) return result;
+    result.pressureDependentPhaseLaw = static_cast<bool>(geometry.front().localEnthalpyTable);
+    result.comparisonAvailable = initialEnthalpy[0].size() == geometry.size() && initialEnthalpy[1].size() == geometry.size();
     double shallowDepth = 0.0;
-    LiquidInterval reference;
-    LiquidInterval pressureComparison;
+    LiquidInterval actual;
+    LiquidInterval comparison;
     for (std::size_t index = 0; index < geometry.size(); ++index) {
         const auto& shell = geometry[index];
         if (shell.constituentsPerSquareMeter[1].massKilograms > 0.0) break;
         std::array<bool, 2> liquid{};
         for (std::size_t side = 0; side < columns.size(); ++side) {
             const auto& phase = columns[side][index].equilibrium;
-            liquid[side] = materialEnthalpy::equilibriumMeltFraction(coolingMaterials.front(),
-                phase.temperatureKelvin, phase.isothermalMeltFraction) == 1.0;
+            liquid[side] = phase.temperatureKelvin >= readPostImpactSilicatePhase(shell).liquidusKelvin;
             if (liquid[side] && !result.firstFullyLiquidDepthsMeters[side]) result.firstFullyLiquidDepthsMeters[side] = shallowDepth;
         }
-        extendLiquidInterval(reference, liquid[0] && liquid[1], shallowDepth, shell.inwardBoundaryDepthMeters);
-        if (result.pressureComparisonAvailable && !pressureComparison.finished) {
-            const auto background = samplePostImpactState(shell.midpointDepthMeters);
-            const auto specificThreshold = background ?
-                computePostImpactPressureLiquidEnthalpyJoulesPerKilogram(background->pressurePascals) : std::nullopt;
+        extendLiquidInterval(actual, liquid[0] && liquid[1], shallowDepth, shell.inwardBoundaryDepthMeters);
+        if (result.comparisonAvailable && !comparison.finished) {
+            const auto specificThreshold = comparisonSpecificLiquidEnthalpy(result.pressureDependentPhaseLaw, shell.midpointDepthMeters);
             if (!specificThreshold) {
-                result.pressureComparisonAvailable = false;
+                result.comparisonAvailable = false;
             } else {
                 const double threshold = *specificThreshold * shell.constituentsPerSquareMeter[0].massKilograms;
                 const bool sharedLiquid = columns[0][index].enthalpyChangeJoulesPerSquareMeter >= threshold - initialEnthalpy[0][index] &&
                     columns[1][index].enthalpyChangeJoulesPerSquareMeter >= threshold - initialEnthalpy[1][index];
-                extendLiquidInterval(pressureComparison, sharedLiquid, shallowDepth, shell.inwardBoundaryDepthMeters);
+                extendLiquidInterval(comparison, sharedLiquid, shallowDepth, shell.inwardBoundaryDepthMeters);
             }
         }
-        if (reference.finished && (pressureComparison.finished || !result.pressureComparisonAvailable)) break;
+        if (actual.finished && (comparison.finished || !result.comparisonAvailable)) break;
         shallowDepth = shell.inwardBoundaryDepthMeters;
     }
-    result.passage = describePassage(reference, edge, radiusMeters);
-    if (result.pressureComparisonAvailable) result.pressureComparisonPassage = describePassage(pressureComparison, edge, radiusMeters);
+    result.passage = describePassage(actual, edge, radiusMeters);
+    if (result.comparisonAvailable) result.comparisonPassage = describePassage(comparison, edge, radiusMeters);
     return result;
 }
 

@@ -2,6 +2,9 @@
 #include "post-impact-melt-transfer/fn/SamplePostImpactMeltTransfer.hpp"
 #include "post-impact-melt-connection/fn/MeasurePostImpactMeltConnection.hpp"
 #include "post-impact-melt-connection/fn/ComputePostImpactPressureLiquidEnthalpy.hpp"
+#include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
+#include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
+#include "mixture-radial-cooling/fn/EquilibrateCoolingShell.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 
@@ -96,7 +99,8 @@ bool verifyPhasePassage() {
 
 bool verifySeededPassage() {
     constexpr double julianYearSeconds = 365.25 * 86400.0;
-    auto session = postImpact::buildPostImpactPlanetSession();
+    auto session = postImpact::buildPostImpactPlanetSession(true, postImpact::referenceImpactThermalSeed,
+        postImpact::PostImpactPhaseLaw::ShallowReference);
     if (!session) return false;
     const auto initial = postImpact::samplePostImpactPlanetCooling(*session, 0.0);
     const auto onset = postImpact::samplePostImpactPlanetCooling(*session, 915.0 * julianYearSeconds);
@@ -109,12 +113,11 @@ bool verifySeededPassage() {
     const auto& wet = *connection.passage;
     return origin.regions == std::array<std::uint32_t, 2>{2, 4} &&
         origin.solidSurfaceDepthsMeters == std::array{0.0, 0.0} && origin.passage->shallowDepthMeters == 0.0 &&
-        origin.pressureComparisonAvailable && origin.pressureComparisonPassage &&
-        origin.pressureComparisonPassage->shallowDepthMeters == 0.0 &&
+        origin.comparisonAvailable && origin.comparisonPassage && origin.comparisonPassage->shallowDepthMeters == 0.0 &&
         early.solidSurfaceDepthsMeters[0] == 0.0 && early.solidSurfaceDepthsMeters[1] > 0.0 &&
-        early.pressureComparisonAvailable && early.pressureComparisonPassage &&
-        early.pressureComparisonPassage->deepDepthMeters > 4000.0 && early.pressureComparisonPassage->deepDepthMeters < 5000.0 &&
-        connection.pressureComparisonAvailable && !connection.pressureComparisonPassage &&
+        early.comparisonAvailable && early.comparisonPassage &&
+        early.comparisonPassage->deepDepthMeters > 4000.0 && early.comparisonPassage->deepDepthMeters < 5000.0 &&
+        connection.comparisonAvailable && !connection.comparisonPassage &&
         std::ranges::all_of(connection.solidSurfaceDepthsMeters, [](double depth) { return depth > 0.0 && depth < 0.005; }) &&
         wet.shallowDepthMeters > 140'000.0 && wet.shallowDepthMeters < 150'000.0 &&
         wet.deepDepthMeters == 2'891'000.0 &&
@@ -131,6 +134,45 @@ bool verifyPressureLiquidus() {
         *upperMantle > 2.74e6 && *upperMantle < 2.77e6 && *lowerMantle > 5.34e6 && *lowerMantle < 5.38e6 &&
         !computePostImpactPressureLiquidEnthalpyJoulesPerKilogram(141e9) &&
         !computePostImpactPressureLiquidEnthalpyJoulesPerKilogram(-1.0);
+}
+
+bool verifyEvolvingPhase() {
+    using namespace postImpact;
+    constexpr double julianYearSeconds = 365.25 * 86400.0;
+    auto session = buildPostImpactPlanetSession();
+    if (!session) return false;
+    const auto seeded = samplePostImpactPlanetCooling(*session, 0.0);
+    const auto active = samplePostImpactPlanetCooling(*session, 650.0 * julianYearSeconds);
+    const auto frozen = samplePostImpactPlanetCooling(*session, 700.0 * julianYearSeconds);
+    if (!seeded || !active || !frozen || !active->meltConnection || !frozen->meltConnection) return false;
+    const auto& connection = *active->meltConnection;
+    if (!connection.pressureDependentPhaseLaw || !connection.passage || frozen->meltConnection->passage) return false;
+    const auto& wet = *connection.passage;
+    const double residual = active->storedEnergyLossJoules + active->absorbedEnergyJoules - active->radiatedEnergyJoules;
+    return std::ranges::all_of(connection.solidSurfaceDepthsMeters, [](double depth) { return depth > 0.001 && depth < 0.01; }) &&
+        wet.shallowDepthMeters > std::max(connection.solidSurfaceDepthsMeters[0], connection.solidSurfaceDepthsMeters[1]) &&
+        wet.deepDepthMeters > 100'000 && wet.deepDepthMeters < 130'000 &&
+        std::abs(residual) < 1e-10 * active->radiatedEnergyJoules;
+}
+
+bool verifySameEnthalpyAtDifferentPressures() {
+    using namespace postImpact;
+    const auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling, PostImpactPhaseLaw::PressureDependent);
+    if (!setup) return false;
+    const auto& shallow = setup->shells.front();
+    const auto deep = std::ranges::lower_bound(setup->shells, 2'000'000.0, {},
+        &mixtureRadialCooling::MixtureCoolingShell::midpointDepthMeters);
+    if (deep == setup->shells.end() || !deep->localEnthalpyTable || !shallow.localEnthalpyTable) return false;
+    constexpr double testSpecificEnthalpy = 3'400'000.0;
+    const auto read = [&](const auto& shell) {
+        return mixtureRadialCooling::equilibrateCoolingShell(setup->enthalpyTable, shell,
+            testSpecificEnthalpy * shell.constituentsPerSquareMeter.front().massKilograms, 0);
+    };
+    const auto warm = read(shallow);
+    const auto compressed = read(*deep);
+    return warm && compressed && matches(warm->temperatureKelvin, 3000.0) &&
+        warm->temperatureKelvin > shallow.constituentsPerSquareMeter.front().enthalpy.fusion.liquidusKelvin &&
+        compressed->temperatureKelvin < deep->constituentsPerSquareMeter.front().enthalpy.fusion.liquidusKelvin;
 }
 
 } // namespace
@@ -155,11 +197,12 @@ int runPostImpactMeltTransferTests() {
     const bool phasePassage = verifyPhasePassage();
     const bool seededPassage = verifySeededPassage();
     const bool pressureLiquidus = verifyPressureLiquidus();
+    const bool evolvingPhase = verifySameEnthalpyAtDifferentPressures() && verifyEvolvingPhase();
     std::printf("[planet melt transfer] actual face=%d balance and reversal=%d amplitude guard=%d\n",
         realFace, balance, amplitudeGuard);
-    std::printf("[planet melt connection] phase interruption and core exclusion=%d seeded profiles=%d pressure liquidus=%d\n",
-        phasePassage, seededPassage, pressureLiquidus);
-    return realFace && balance && amplitudeGuard && phasePassage && seededPassage && pressureLiquidus ? 0 : 1;
+    std::printf("[planet melt connection] phase interruption and core exclusion=%d seeded profiles=%d pressure liquidus=%d evolving phase=%d\n",
+        phasePassage, seededPassage, pressureLiquidus, evolvingPhase);
+    return realFace && balance && amplitudeGuard && phasePassage && seededPassage && pressureLiquidus && evolvingPhase ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test
