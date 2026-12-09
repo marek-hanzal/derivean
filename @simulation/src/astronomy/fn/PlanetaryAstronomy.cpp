@@ -76,10 +76,13 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
     const DoubleDoubleValue orbitRevolutionsDoubleDouble =
         divideDoubleDouble(elapsedSecondsDoubleDouble, makeDoubleDouble(clampedOrbitalPeriodSeconds));
     // The mean Sun advances with the uniform orbit (USNO, The Equation of Time).
-    // Both angles are relative to the start, preserving calendar noon at elapsed time zero.
-    state.elapsedMeanSolarDays = subtractDoubleDouble(
-        divideDoubleDouble(integratedSpinAngleDoubleDouble, kTwoPiDoubleDouble), orbitRevolutionsDoubleDouble
+    const auto meanSolarOriginRevolutions = divideDoubleDouble(
+        makeDoubleDouble(configuration.initialSpinPhaseRadians - configuration.initialOrbitalLongitudeRadians),
+        kTwoPiDoubleDouble
     );
+    state.elapsedMeanSolarDays = addDoubleDouble(meanSolarOriginRevolutions,
+        subtractDoubleDouble(divideDoubleDouble(integratedSpinAngleDoubleDouble, kTwoPiDoubleDouble),
+            orbitRevolutionsDoubleDouble));
 
     const DoubleDoubleValue initialOrbitalLongitudeDoubleDouble =
         makeDoubleDouble(configuration.initialOrbitalLongitudeRadians);

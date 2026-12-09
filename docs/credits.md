@@ -435,17 +435,21 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The mean-Earth zero longitude of the LROC map. The model approximates the lunar pole with the orbit normal and the prime meridian with the mean Earth direction.
 
 - **DeRivean, original implementation.** [CalendarFormat.cpp, revision `8dcee47`](https://github.com/marek-hanzal/derivean/blob/8dcee47fee082bc1de42b677c0bea2ba1dd38419/@app/src/calendar/fn/CalendarFormat.cpp)
-  - **Informs:** The noon origin at Greenwich and the local mean solar clock on the surface HUD. The post-impact calendar counts days from the impact epoch, with time offset continuously by longitude.
+  - **Informs:** The noon origin at Greenwich and the local mean solar clock on the surface HUD. The local solar readout is offset continuously by longitude.
 - **DeRivean, original implementation.** [Galactic conversion in the sky shader, revision `8dcee47`](https://github.com/marek-hanzal/derivean/blob/8dcee47fee082bc1de42b677c0bea2ba1dd38419/@render/shader/sky/Sky.frag.slang#L13)
   - **Informs:** The IAU Galactic basis in J2000 equatorial coordinates, used to orient the panorama and the sidereal starfield in `BuildPlanetSpaceSkyLayout.cpp`.
 - **U.S. Naval Observatory, Astronomical Applications Department.** *The Equation of Time.* https://aa.usno.navy.mil/faq/eqtime
   - **Informs:** The mean solar calendar in `@simulation/src/astronomy/fn/PlanetaryAstronomy.cpp`, where the uniform orbit offsets the integrated sidereal rotation.
 - **U.S. Naval Observatory, Astronomical Applications Department.** *Terrestrial Time (TT).* https://aa.usno.navy.mil/faq/TT
   - **Informs:** J2000 noon on 1 January 2000 TT as the historical reference frame epoch.
-- **Hinnant, H. (2021).** *`chrono`-Compatible Low-Level Date Algorithms.* https://howardhinnant.github.io/date_algorithms.html#civil_from_days
-  - **Informs:** The Gregorian date arithmetic used to label seasons in a common-year reference calendar.
+- **U.S. Naval Observatory, Astronomical Applications Department.** *Leap Years.* https://aa.usno.navy.mil/faq/leap_years
+  - **Informs:** Gregorian month and leap-year arithmetic used by the post-generation civil calendar, including its 400-year cycle.
 - **U.S. Naval Observatory, Astronomical Applications Department.** *Earth's Seasons.* https://aa.usno.navy.mil/data/Earth_Seasons
-  - **Informs:** The familiar civil dates adopted as the four equinox and solstice anchors in the post-impact calendar. The HUD uses fixed dates as a display convention.
+  - **Informs:** The northern winter solstice as the astronomical anchor assigned to 21 December 0000 in the game scenario.
+- **Parker, B. B. (2007).** *Tidal Analysis and Prediction*, NOAA Special Publication NOS CO-OPS 3. https://tidesandcurrents.noaa.gov/publications/Tidal_Analysis_and_Predictions.pdf#page=39
+  - **Informs:** The 365.2422-day tropical period used for the fixed-equinox seasonal orbit in `MakePostImpactOrbitConfiguration.hpp`.
+- **Schneider, J. M., & Kleine, T. (2025).** *The age and early evolution of the Moon revealed by the Rb-Sr systematics of lunar ferroan anorthosites.* Earth and Planetary Science Letters 669, 119592. https://doi.org/10.1016/j.epsl.2025.119592
+  - **Informs:** One model-dependent estimate near 4.50 Ga for lunar formation. The exact 4.5 billion Julian year duration is a DeRivean scenario choice.
 
 - **Darwin, G. H. (1879).** *On the precession of a viscous spheroid, and on the remote history of the Earth.* Philosophical Transactions of the Royal Society of London, 170, 447–538. https://doi.org/10.1098/rstl.1879.0073
   - **Informs:** Continuous Earth–Moon tidal recession ODE ($da/dt \propto a^{-11/2}$) and spin–orbit angular momentum exchange driving smooth planetary spin-down in `@simulation/src/astronomy/fn/TidalSpin.cpp`.

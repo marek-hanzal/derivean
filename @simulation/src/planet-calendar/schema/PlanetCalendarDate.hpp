@@ -4,10 +4,11 @@
 
 namespace derivean::simulation::chronology {
 
-struct GeologicalCalendarDate {
-    std::int64_t yearSinceImpact;
+struct PlanetCalendarDate {
+    std::int64_t year;
     unsigned month;
     unsigned dayOfMonth;
+    int secondOfDay;
 };
 
 } // namespace derivean::simulation::chronology

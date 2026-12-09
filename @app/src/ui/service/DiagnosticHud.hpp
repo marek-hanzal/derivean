@@ -117,7 +117,8 @@ public:
     void publishSurfaceSolarClock(const simulation::time::SimulationClock& ageSinceImpact,
         double longitudeDegrees, const simulation::astronomy::PlanetaryAstronomyState& astronomy);
     void publishSurfaceMoon(const simulation::astronomy::LunarObservation& moon);
-    void publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed);
+    void publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed,
+        bool livePlay = false, double fastForwardRemainingSeconds = 0.0);
     bool initializeImpactSeedControls();
     std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;
     void publishPostImpactPlanetOrigin(const simulation::postImpact::PostImpactPlanetOrigin& origin);

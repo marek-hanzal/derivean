@@ -1,9 +1,12 @@
 // Cohesive astronomy, exact jump schedule, clock precision, and solar geometry fixtures (1602 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
-#include "geological-calendar/fn/ComputeGeologicalCalendarDate.hpp"
+#include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
+#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
+#include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "astronomy/type/PlanetaryAstronomyState.hpp"
 #include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
@@ -66,27 +69,53 @@ int runPlanetaryAstronomyAndCoriolisTests() {
     }
 
     {
-        constexpr double quarterOrbitRadians = std::numbers::pi / 2.0;
-        constexpr double deepAgeYears = 4'500'000'000.0;
-        constexpr double deepAgeSeconds = deepAgeYears * chronology::secondsPerJulianYear;
-        const auto march = chronology::computeGeologicalCalendarDate({0.0, 0.0}, 0.0);
-        const auto june = chronology::computeGeologicalCalendarDate({deepAgeSeconds, 0.0}, quarterOrbitRadians);
-        const auto september = chronology::computeGeologicalCalendarDate({deepAgeSeconds, 0.0}, std::numbers::pi);
-        const auto septemberWrapped = chronology::computeGeologicalCalendarDate({deepAgeSeconds, 0.0}, -std::numbers::pi);
-        const auto december = chronology::computeGeologicalCalendarDate({deepAgeSeconds, 0.0}, -quarterOrbitRadians);
-        const auto justBeforeAgeBoundary = chronology::computeGeologicalCalendarDate({deepAgeSeconds, -0.01}, 0.0);
-        // 11 of the 89 calendar dates between December 21 and March 20 precede January 1.
-        const auto january = chronology::computeGeologicalCalendarDate({3'530'000.0 * chronology::secondsPerJulianYear, 0.0},
-            -quarterOrbitRadians + 11.5 / 89.0 * quarterOrbitRadians);
-        failureCount += checkAstronomyCondition(march.month == 3 && march.dayOfMonth == 20 && march.yearSinceImpact == 0 &&
-            june.month == 6 && june.dayOfMonth == 21 && june.yearSinceImpact == 4'500'000'000 &&
-            september.month == 9 && september.dayOfMonth == 22 &&
-            septemberWrapped.month == september.month && septemberWrapped.dayOfMonth == september.dayOfMonth &&
-            december.month == 12 && december.dayOfMonth == 21 &&
-            january.month == 1 && january.dayOfMonth == 1 && january.yearSinceImpact == 3'530'000 &&
-            justBeforeAgeBoundary.yearSinceImpact == 4'499'999'999 && justBeforeAgeBoundary.month == 3 &&
-            justBeforeAgeBoundary.dayOfMonth == 20,
-            "The orbital calendar follows the seasons and retains the Julian age across a split-clock year boundary");
+        const auto boundary = chronology::planetGenerationEnd;
+        const auto before = time::advanceSimulationClock(boundary, -0.125);
+        const auto overshoot = chronology::planPlanetAdvance(before, 10.0e9 * chronology::secondsPerJulianYear);
+        const auto exactlyRemaining = chronology::planPlanetAdvance(before, 0.125);
+        const auto firstDate = chronology::readPlanetCalendarDate(boundary);
+        const auto justBeforeMidnight = chronology::readPlanetCalendarDate(
+            time::advanceSimulationClock(boundary, chronology::secondsPerJulianDay - 0.001));
+        const auto leapDay = chronology::readPlanetCalendarDate(
+            time::advanceSimulationClock(boundary, 1165 * chronology::secondsPerJulianDay));
+        const auto secondYear = chronology::readPlanetCalendarDate(
+            time::advanceSimulationClock(boundary, 11 * chronology::secondsPerJulianDay));
+        const auto fullCycle = chronology::readPlanetCalendarDate(
+            time::advanceSimulationClock(boundary, 146097 * chronology::secondsPerJulianDay));
+        failureCount += checkAstronomyCondition(overshoot && time::areSimulationClocksEqual(*overshoot, boundary) &&
+            exactlyRemaining && time::areSimulationClocksEqual(*exactlyRemaining, boundary) &&
+            !chronology::readPlanetCalendarDate(before) &&
+            firstDate && firstDate->year == 0 && firstDate->month == 12 && firstDate->dayOfMonth == 21 && firstDate->secondOfDay == 0 &&
+            justBeforeMidnight && justBeforeMidnight->dayOfMonth == 21 && justBeforeMidnight->secondOfDay == 86399 &&
+            leapDay && leapDay->year == 4 && leapDay->month == 2 && leapDay->dayOfMonth == 29 &&
+            secondYear && secondYear->year == 1 && secondYear->month == 1 && secondYear->dayOfMonth == 1 &&
+            fullCycle && fullCycle->year == 400 && fullCycle->month == 12 && fullCycle->dayOfMonth == 21 &&
+            chronology::planPlanetAdvance(boundary, chronology::maximumLiveAdvanceSeconds) &&
+            !chronology::planPlanetAdvance(boundary, chronology::maximumLiveAdvanceSeconds + 1.0),
+            "Planet generation clamps to the exact split-clock boundary and enables a Gregorian calendar in year 0000");
+        const auto gameOrbit = astronomy::makePostImpactOrbitConfiguration();
+        const auto lateGeneration = time::makeSimulationClock(4.4e9 * chronology::secondsPerJulianYear);
+        const auto generationGoal = chronology::planPlanetAdvance(lateGeneration, 10.0e9 * chronology::secondsPerJulianYear);
+        const auto liveGoal = chronology::planPlanetAdvance(boundary, 64.125);
+        const auto intermediate = chronology::nextPlanetAdvancePublication(boundary, *liveGoal);
+        const auto final = chronology::nextPlanetAdvancePublication(intermediate, *liveGoal);
+        failureCount += checkAstronomyCondition(generationGoal &&
+            time::areSimulationClocksEqual(chronology::nextPlanetAdvancePublication(lateGeneration, *generationGoal), boundary) &&
+            time::computeSimulationClockDifferenceSeconds(intermediate, boundary) == 60.0 &&
+            time::computeSimulationClockDifferenceSeconds(final, intermediate) == 4.125,
+            "Fast-forward publishes a regular intermediate sky and stops at the exact fractional endpoint");
+        const auto boundarySky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, boundary);
+        const auto priorSky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, before);
+        const auto nextSky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, time::advanceSimulationClock(boundary, 0.125));
+        failureCount += checkAstronomyCondition(
+            std::abs(boundarySky.planet.earthMoonDistanceMeters - 384'400'000.0) < 0.01 &&
+            std::abs(boundarySky.planet.solarDeclinationRadians + gameOrbit.axialObliquityRadians) < 1.0e-12 &&
+            astronomy::evaluatePlanetaryAstronomy(gameOrbit,
+                time::advanceSimulationClock(boundary, 182.0 * chronology::secondsPerJulianDay)).solarDeclinationRadians > 0.40 &&
+            math::computeDotProduct(priorSky.planet.sunDirectionUnit, nextSky.planet.sunDirectionUnit) > 0.999999999 &&
+            math::computeDotProduct(math::normalizeVector(priorSky.moon.earthCenteredPositionMeters),
+                math::normalizeVector(nextSky.moon.earthCenteredPositionMeters)) > 0.999999999,
+            "The generation boundary has solstice sunlight and continuous lunar and solar directions");
     }
 
     // #185: Constant rotation and zero obliquity give a signed, linear solar hour-angle sweep.
