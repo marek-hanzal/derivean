@@ -114,6 +114,7 @@ target("derivean-gpu-tests")
         "src/elastic-sample-inspector/**.cpp", "src/flow-driven-shear-inspector/**.cpp",
         "src/pressure-driven-shear-inspector/**.cpp", "src/viscous-momentum-inspector/**.cpp",
         "src/connected-column-inspector/**.cpp", "src/plastic-shear-inspector/**.cpp",
+        "src/free-surface-bending-inspector/service/**.cpp",
         "src/inclined-shear-inspector/**.cpp", "src/granular-slope-inspector/**.cpp",
         "src/granular-pile-inspector/**.cpp",
         "src/granular-surface-inspector/**.cpp", "src/granular-surface-view/**.cpp",
