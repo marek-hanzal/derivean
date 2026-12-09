@@ -3,6 +3,7 @@
 #include "parallel-brittle-bonds/fn/EvaluateParallelBondLoading.hpp"
 #include "thermal-fracture-release/fn/MeasureThermalCutSurfaceWork.hpp"
 #include "thermoelastic-restraint/fn/EvaluateThermoelasticRestraint.hpp"
+#include "unilateral-strip-contact/fn/EvaluateUnilateralStripContact.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,15 +33,14 @@ std::optional<ThermalLoadTransfer> evaluateThermalLoadTransfer(
 
     const auto intact = sampleIntactParallelBondLoading(
         ParallelBondLoading{driverStiffness, {stripStiffness, stripStiffness}, {}}, imposedOpening, 0.0);
-    const auto cut = sampleIntactParallelBondLoading(
-        ParallelBondLoading{driverStiffness, {0.0, stripStiffness}, {}}, imposedOpening, 0.0);
-    if (!std::isfinite(intact.elasticEnergyJoules) || !std::isfinite(cut.elasticEnergyJoules)) return std::nullopt;
-    const double energyRelease = intact.elasticEnergyJoules - cut.elasticEnergyJoules;
+    const auto cut = unilateralStripContact::evaluateUnilateralStripContact(driverStiffness, stripStiffness, imposedOpening);
+    if (!cut || !std::isfinite(intact.elasticEnergyJoules)) return std::nullopt;
+    const double energyRelease = intact.elasticEnergyJoules - cut->elasticEnergyJoules;
     const bool opens = energyRelease >= *surfaceWork;
-    const auto& after = opens ? cut : intact;
+    const double neighborForceAfter = opens ? cut->neighborAxialForceNewtons : intact.supportForceNewtons[1];
 
     const ThermoelasticRestraint neighborBefore{.axialForceNewtonsPerMeter = intact.supportForceNewtons[1] / stripWidthMeters};
-    const ThermoelasticRestraint neighborAfter{.axialForceNewtonsPerMeter = after.supportForceNewtons[1] / stripWidthMeters};
+    const ThermoelasticRestraint neighborAfter{.axialForceNewtonsPerMeter = neighborForceAfter / stripWidthMeters};
     double peakBeforePascals = 0.0;
     double peakAfterPascals = 0.0;
     for (const auto& section : strip) {
@@ -51,15 +51,16 @@ std::optional<ThermalLoadTransfer> evaluateThermalLoadTransfer(
 
     return ThermalLoadTransfer{
         .weakStripOpens = opens,
-        .weakAxialForceAfterNewtons = after.supportForceNewtons[0],
+        .weakAxialForceAfterNewtons = opens ? 0.0 : intact.supportForceNewtons[0],
         .neighborAxialForceBeforeNewtons = intact.supportForceNewtons[1],
-        .neighborAxialForceAfterNewtons = after.supportForceNewtons[1],
+        .neighborAxialForceAfterNewtons = neighborForceAfter,
         .neighborPeakTensionBeforePascals = peakBeforePascals,
         .neighborPeakTensionAfterPascals = peakAfterPascals,
         .elasticEnergyBeforeJoules = intact.elasticEnergyJoules,
-        .elasticEnergyAfterJoules = after.elasticEnergyJoules,
+        .elasticEnergyAfterJoules = opens ? cut->elasticEnergyJoules : intact.elasticEnergyJoules,
         .newSurfaceEnergyJoules = opens ? *surfaceWork : 0.0,
         .unallocatedReleaseJoules = opens ? energyRelease - *surfaceWork : 0.0,
+        .restraint = {driverStiffness, stripStiffness, imposedOpening},
     };
 }
 

@@ -36,6 +36,11 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Griffith, A. A. (1921).** *The Phenomena of Rupture and Flow in Solids.* Philosophical Transactions of the Royal Society A, 221, 163–198. [DOI](https://doi.org/10.1098/rsta.1921.0006).
   - **Informs:** Balancing the loss of elastic energy against the work of creating two fracture surfaces, including after load redistribution in `@simulation/src/parallel-brittle-bonds/fn/EvaluateParallelBondLoading.cpp` and in the [cooled skin through-cut trial](architecture.md#unloading-the-cooled-skin-after-a-full-cut).
 
+## Unilateral contact
+
+- **Ager, C., Seitz, A., & Wall, W. A. (2021).** *A consistent and versatile computational approach for general fluid-structure-contact interaction problems.* International Journal for Numerical Methods in Engineering, 122(19), 5279–5312. [DOI](https://doi.org/10.1002/nme.6556).
+  - **Informs:** Equations 10–12 state the nonadhesive normal-contact conditions used by the [cut strip test](architecture.md#closing-and-reopening-the-cut-strip). The test uses an axial quasistatic specialization.
+
 ## Shear bond fracture
 
 - **Kolawole, O., Ngoma, M. C., & Olorode, O. (2025).** *Experimental and Computational Insights into the Nanomechanical Characterization of Ultramafic Rocks for Geologic Hydrogen Production and Storage.* Rock Mechanics and Rock Engineering, 58, 10595–10612. [DOI](https://doi.org/10.1007/s00603-025-04654-x).

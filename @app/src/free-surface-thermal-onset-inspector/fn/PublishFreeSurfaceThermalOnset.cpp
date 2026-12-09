@@ -100,6 +100,10 @@ void DiagnosticHud::publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset
     publishFailureRow(document, "free-surface-thermal-onset-upper", "free-surface-thermal-onset-upper-tension",
         "free-surface-thermal-onset-upper-energy", "free-surface-thermal-onset-upper-strip", upper);
     publishFreeSurfaceThermalLoadTransfer(document, history.connectedStripTransfer);
+    if (freeSurfaceCrackContactControls_) {
+        const auto& transfer = history.connectedStripTransfer;
+        freeSurfaceCrackContactControls_->setReference(transfer ? &transfer->transfer : nullptr);
+    }
 }
 
 } // namespace derivean::application::ui

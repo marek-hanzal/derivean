@@ -111,6 +111,7 @@ void DiagnosticHud::shutdown() noexcept {
     plasticShearControls_.reset();
     connectedColumnControls_.reset();
     freeSurfaceBendingControls_.reset();
+    freeSurfaceCrackContactControls_.reset();
     viscousMomentumControls_.reset();
     elasticSampleControls_.reset();
     if (document_ != nullptr) {

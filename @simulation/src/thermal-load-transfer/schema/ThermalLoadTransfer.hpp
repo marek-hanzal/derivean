@@ -1,5 +1,7 @@
 #pragma once
 
+#include "thermal-load-transfer/schema/ThermalStripRestraint.hpp"
+
 namespace derivean::simulation::thermalLoadTransfer {
 
 struct ThermalLoadTransfer {
@@ -13,6 +15,7 @@ struct ThermalLoadTransfer {
     double elasticEnergyAfterJoules = 0.0;
     double newSurfaceEnergyJoules = 0.0;
     double unallocatedReleaseJoules = 0.0;
+    ThermalStripRestraint restraint;
 };
 
 } // namespace derivean::simulation::thermalLoadTransfer

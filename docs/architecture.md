@@ -469,6 +469,14 @@ Use the same per-section compliance and free thermal extension as the held compa
 
 At the first accepted step reaching 12 MPa in the split span, trial all tied cuts on that strip using its actual half-width. The full-width connectors stay intact by construction. The settled stored energy is $n k_s x d/2$. Spend the drop in that energy on new faces and record the excess separately. The same geometry and temperature apply before and after the cuts, with no external work during the event. The card displays the snapshot and flags whether the reinforced load reaches the neighbor's own limit. The trial stops at the first event and leaves any further failure, closure, motion and thermal feedback outside this comparison. [Fracture and cleavage references](credits.md#brittle-fracture)
 
+#### Closing and reopening the cut strip
+
+**Crack contact** takes the same frozen geometry, thermal strain and stiffnesses from the first accepted cut of the connected strips. The controls set the global end displacement relative to the stress-free span of the sample. **Pull apart** uses the original displacement $d_0$ caused by restraining its measured free contraction. **Just touch** sets the displacement to zero, and **Compress** uses $-d_0$ as the symmetric control. These are imposed displacements in the laboratory comparison. They reuse the measured deformation scale of the captured sample.
+
+The existing elastic equilibrium has one active strip for $d>0$ and two for $d<0$. In tension the total gap over all cuts is the shared positive extension $x$ and the cut path carries zero normal force. In compression the gap is zero and every closed cut transmits the same positive compressive magnitude $-k_s x$ along its series path. At $d=0$ the cut faces meet at zero force. This is frictionless unilateral contact. The one-dimensional equilibrium determines the sum of open gaps. Individual gap lengths depend on the displacements of the free pieces between cuts.
+
+The actuator work since the open reference equals $U(d)-U(d_0)$, where $U(d)=n k_s x d/2$ is the energy of the active strips and connectors. This is the integral of the signed end reaction, piecewise linear through zero. The normal-contact cycle is reversible with zero net work and preserves the first event's fracture ledger. It resolves static equilibria at imposed displacements and omits sliding, buckling, dynamics, stiffness recovery and thermal feedback. A subsequent tensile load opens the same cut path. [Unilateral contact reference](credits.md#unilateral-contact)
+
 #### Well-mixed reference
 
 The prior comparison uses one enthalpy per well-mixed 2 m column, the same latent heat and top radiation, and no vertical conduction. It remains a simulation reference and is covered by the fixed-depth analytical cooling test. The layered bench uses the same mass inventory and initial relief to isolate the effect of resolving depth.

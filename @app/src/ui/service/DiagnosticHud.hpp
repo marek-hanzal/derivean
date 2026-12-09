@@ -6,6 +6,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "elastic-sample-inspector/service/ElasticSampleControls.hpp"
 #include "free-surface-bending-inspector/service/FreeSurfaceBendingControls.hpp"
+#include "free-surface-crack-contact-inspector/service/FreeSurfaceCrackContactControls.hpp"
 #include "granular-pile-inspector/service/GranularPileControls.hpp"
 #include "granular-slope-inspector/service/GranularSlopeControls.hpp"
 #include "granular-surface-inspector/service/GranularSurfaceControls.hpp"
@@ -108,6 +109,8 @@ public:
     bool initializeConnectedColumnPreview();
     void publishFreeSurfaceLab(const FreeSurfaceLabReading& reading);
     bool initializeFreeSurfaceBendingControls();
+    bool initializeFreeSurfaceCrackContactControls();
+    bool handleFreeSurfaceCrackContactKey(SDL_Keycode key);
     std::optional<FreeSurfaceBendingAction> takeFreeSurfaceBendingAction() noexcept;
     void publishFreeSurfaceBending(const FreeSurfaceBendingTrial& trial);
     void publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& history);
@@ -180,6 +183,7 @@ private:
     std::unique_ptr<ViscousMomentumControls> viscousMomentumControls_;
     std::unique_ptr<ConnectedColumnControls> connectedColumnControls_;
     std::unique_ptr<FreeSurfaceBendingControls> freeSurfaceBendingControls_;
+    std::unique_ptr<FreeSurfaceCrackContactControls> freeSurfaceCrackContactControls_;
     std::unique_ptr<PlasticShearControls> plasticShearControls_;
     std::unique_ptr<InclinedShearControls> inclinedShearControls_;
     std::unique_ptr<GranularSlopeControls> granularSlopeControls_;

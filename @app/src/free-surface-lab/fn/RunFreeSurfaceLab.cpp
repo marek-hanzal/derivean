@@ -49,7 +49,8 @@ int runFreeSurfaceLab(SDL_Window* window) {
     ui::DiagnosticHud inspector;
     if (!viewport || !events.initialize(window) || !graphics.initialize(window) || !renderer.initialize(graphics) ||
         !inspector.initialize(graphics, viewport->pixelWidth, viewport->pixelHeight,
-            input::computeWindowPixelDensity(*viewport), "ui/free-surface-lab.rml") || !inspector.initializeFreeSurfaceBendingControls()) {
+            input::computeWindowPixelDensity(*viewport), "ui/free-surface-lab.rml") ||
+        !inspector.initializeFreeSurfaceBendingControls() || !inspector.initializeFreeSurfaceCrackContactControls()) {
         std::fprintf(stderr, "[free surface] Could not initialize the scene: %s\n", SDL_GetError());
         return 1;
     }
@@ -161,7 +162,7 @@ int runFreeSurfaceLab(SDL_Window* window) {
                     }
                     break;
                 case SDL_EVENT_KEY_DOWN:
-                    if (event.key.repeat) break;
+                    if (event.key.repeat || inspector.handleFreeSurfaceCrackContactKey(event.key.key)) break;
                     switch (event.key.key) {
                         case SDLK_F: flatStart = !flatStart; reset(); break;
                         case SDLK_R: applyTimeControl({TimeAction::Reset}); break;
@@ -185,9 +186,8 @@ int runFreeSurfaceLab(SDL_Window* window) {
             if (const auto action = inspector.takeFreeSurfaceBendingAction()) evaluateBending(*action);
         }
         if (!visible) break;
-        // Bound catch-up after a stall. Only fixed simulation steps change the liquid state.
+        // Bound catch-up after a stall and budget fixed steps per frame, even during a jump.
         if (playing) pendingLiveSeconds += std::min(realSeconds, 0.1);
-        // A time jump uses the same fixed steps within a short compute budget per frame.
         constexpr std::uint64_t jumpBudgetNanoseconds = 4 * SDL_NS_PER_MS;
         const auto simulationStart = SDL_GetTicksNS();
         while ((pendingJumpSteps > 0 || pendingLiveSeconds >= simulationStepSeconds) &&
