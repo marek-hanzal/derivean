@@ -1,15 +1,17 @@
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 
 #include "material/fn/BlackbodyRadiation.hpp"
-#include "math/fn/DeterministicHash.hpp"
 #include "mixture-radial-cooling/fn/EquilibrateCoolingShell.hpp"
+#include "mixture-radial-cooling/schema/MixtureCoolingBranch.hpp"
 #include "radiating-surface/fn/SolveRadiatingSurfaceTemperature.hpp"
 #include "thermal-convection/fn/SuperadiabaticTemperatureDifference.hpp"
 
 #include <algorithm>
-#include <bit>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <new>
 
 namespace derivean::simulation::mixtureRadialCooling {
 
@@ -95,8 +97,10 @@ template <typename Shell>
         const double netHeating = (trial.inwardHeatingAtReferenceWattsPerSquareMeter - outwardFlux) * trial.uncoupledFraction;
         trial.trialChangeJoulesPerSquareMeter = stepSeconds * netHeating;
         outwardFlux += netHeating;
-        const double enthalpy = initialEnthalpy(shells, regionalEnthalpy, shellIndex) +
-            (shell.enthalpyChangeJoulesPerSquareMeter + trial.trialChangeJoulesPerSquareMeter);
+        // Add both changes relative to the reference before recovering the absolute enthalpy.
+        const double totalChangeJoulesPerSquareMeter =
+            shell.enthalpyChangeJoulesPerSquareMeter + trial.trialChangeJoulesPerSquareMeter;
+        const double enthalpy = initialEnthalpy(shells, regionalEnthalpy, shellIndex) + totalChangeJoulesPerSquareMeter;
         if (enthalpy != trial.evaluatedEnthalpyJoulesPerSquareMeter) {
             const auto equilibrium = equilibrateCoolingShell(enthalpyTable, geometry[shellIndex],
                 enthalpy, trial.equilibrium.upperEnthalpyKnotIndex);
@@ -146,8 +150,8 @@ std::optional<double> advanceRadialCooling(
             initialEnthalpy(shells, regionalEnthalpy, shellIndex) + shell.enthalpyChangeJoulesPerSquareMeter;
         trial.equilibrium = shell.equilibrium;
     }
-    std::optional<std::uint64_t> lastBranch;
-    std::optional<std::uint64_t> earlierBranch;
+    using BranchHistory = std::array<MixtureCoolingBranch, 2>;
+    std::unique_ptr<BranchHistory[]> branchHistory;
     for (int attempt = 0; attempt < maximumIterations; ++attempt) {
         const auto surfaceTemperature = prepareTemperatureResponse(
             geometry, shells, iteration, surfaceResistanceSquareMeterKelvinsPerWatt, emissivity, stepSeconds, absorbedPowerWattsPerSquareMeter);
@@ -169,21 +173,33 @@ std::optional<double> advanceRadialCooling(
             }
             return surfaceTemperature;
         }
-        // A repeated set of affine phase and convection branches gives the
-        // same invalid trial. Retry a shorter time step instead of cycling.
-        if (attempt < 2) continue;
-        std::uint64_t branchSignature = 0;
+        // Repeating the affine phase and convection branches can trap the linear solve.
+        // Compare both previous branch sets exactly before requesting a shorter step.
+        constexpr int firstHistoryAttempt = 2;
+        if (attempt < firstHistoryAttempt) continue;
+        if (attempt == firstHistoryAttempt) {
+            branchHistory.reset(new (std::nothrow) BranchHistory[shells.size()]);
+        }
+        // The iteration budget still bounds a trial if the optional history is unavailable.
+        if (!branchHistory) continue;
+
+        const std::size_t recordSlot = static_cast<std::size_t>(attempt) % 2U;
+        bool repeatsPrevious = attempt > firstHistoryAttempt;
+        bool repeatsTwoBack = attempt > firstHistoryAttempt + 1;
         for (std::size_t index = 0; index < shells.size(); ++index) {
             const auto& equilibrium = iteration[index].equilibrium;
-            const bool convectionActive = hasOutwardConvection(geometry[index],
-                shells[index].inwardConvectiveConductanceWattsPerSquareMeterKelvin, iteration, index);
-            branchSignature ^= std::bit_cast<std::uint64_t>(equilibrium.temperatureSlopeKelvinPerJoule) ^
-                (2U * equilibrium.upperEnthalpyKnotIndex + convectionActive);
-            branchSignature = math::advanceSplitMix64(branchSignature);
+            const MixtureCoolingBranch branch{
+                equilibrium.temperatureSlopeKelvinPerJoule,
+                equilibrium.upperEnthalpyKnotIndex,
+                hasOutwardConvection(geometry[index], shells[index].inwardConvectiveConductanceWattsPerSquareMeterKelvin,
+                    iteration, index)
+            };
+            auto& history = branchHistory[index];
+            repeatsPrevious = repeatsPrevious && branch == history[1U - recordSlot];
+            repeatsTwoBack = repeatsTwoBack && branch == history[recordSlot];
+            history[recordSlot] = branch;
         }
-        if (branchSignature == lastBranch || branchSignature == earlierBranch) return std::nullopt;
-        earlierBranch = lastBranch;
-        lastBranch = branchSignature;
+        if (repeatsPrevious || repeatsTwoBack) return std::nullopt;
     }
     return std::nullopt;
 }
