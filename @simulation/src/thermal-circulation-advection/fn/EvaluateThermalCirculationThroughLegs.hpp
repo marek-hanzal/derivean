@@ -8,7 +8,7 @@
 
 namespace derivean::simulation::thermalCirculation {
 
-// Evaluate the overdamped continuation after the density interfaces enter the vertical legs.
+// Evaluate the critically damped or overdamped continuation after the interfaces enter the vertical legs.
 [[nodiscard]] std::optional<ThermalCirculationReadings> evaluateThermalCirculationThroughLegs(
     const ThermalCirculationLoop& loop, const ThermalCirculationHydraulics& hydraulics, double elapsedSeconds
 ) noexcept;

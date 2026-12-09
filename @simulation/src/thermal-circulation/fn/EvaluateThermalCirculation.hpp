@@ -7,7 +7,7 @@
 
 namespace derivean::simulation::thermalCirculation {
 
-// Positive flow rises in the left leg. After startup, supports overdamped flow toward stable stratification.
+// Positive flow rises in the left leg. After startup, supports critical damping or stronger.
 [[nodiscard]] std::optional<ThermalCirculationReadings> evaluateThermalCirculation(
     const ThermalCirculationLoop& loop, double elapsedSeconds
 ) noexcept;

@@ -1,8 +1,11 @@
 #include "conductive-heat-exchange/fn/ExchangeConductiveHeat.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
+#include "thermal-column/fn/AdvanceThermalColumn.hpp"
 #include "thermal-column-pair/fn/EvaluateThermalColumnPair.hpp"
 #include "thermal-sphere/constant/ReferenceThermalSphere.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -22,6 +25,32 @@ int runThermalColumnPairTests() {
     const auto near = [](double actual, double expected, double tolerance) {
         return std::abs(actual - expected) <= tolerance;
     };
+
+    // A radiating cell starting just above the liquidus must accept a step into the melting interval.
+    for (double slope : std::array{0.8, 0.9, 12.0}) {
+        auto material = reference;
+        const auto meltingRange = material.phaseChange.liquidusKelvin - material.phaseChange.solidusKelvin;
+        material.phaseChange.fusionEnthalpyJoulesPerKilogram = slope * material.specificHeatCapacityJoulesPerKilogramKelvin * meltingRange;
+        constexpr double cellThicknessMeters = 10.0;
+        constexpr double stepSeconds = 30000.0;
+        const double startingTemperature = material.phaseChange.liquidusKelvin + 0.01;
+        const double arealCapacity = material.densityKilogramsPerCubicMeter *
+            material.specificHeatCapacityJoulesPerKilogramKelvin * cellThicknessMeters;
+        const double resistance = 0.5 * cellThicknessMeters / material.thermalConductivityWattsPerMeterKelvin;
+        std::array shells{radialCooling::RadialThermalShell{
+            .midpointDepthMeters = 0.5 * cellThicknessMeters,
+            .heatCapacityJoulesPerSquareMeterKelvin = arealCapacity,
+            .temperatureDropKelvin = material.initialTemperatureKelvin - startingTemperature,
+        }};
+        const auto surfaceTemperature = thermalColumn::advanceThermalColumn(shells, material, resistance, stepSeconds);
+        const double finalTemperature = material.initialTemperatureKelvin - shells.front().temperatureDropKelvin;
+        const double measuredLoss = arealCapacity *
+            (startingTemperature - finalTemperature + slope * (material.phaseChange.liquidusKelvin - finalTemperature));
+        check(surfaceTemperature && finalTemperature > material.phaseChange.solidusKelvin &&
+            finalTemperature < material.phaseChange.liquidusKelvin && near(measuredLoss,
+                stepSeconds * material::computeRadiativeHeatFluxWattsPerSquareMeter(material.emissivity, *surfaceTemperature, 0.0), 0.02),
+            "radiating phase crossings converge and conserve sensible and latent energy at stronger latent slopes");
+    }
 
     // Both cells are above the liquidus. The implicit Fourier step divides the 1000 K gap by three.
     const auto sensible = exchangeConductiveHeat(reference, 0.0, 1000.0, 10.0, 2.0, 5.0);

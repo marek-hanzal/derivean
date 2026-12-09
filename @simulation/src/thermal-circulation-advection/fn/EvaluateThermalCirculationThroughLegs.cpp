@@ -26,6 +26,8 @@ std::optional<ThermalCirculationReadings> evaluateThermalCirculationThroughLegs(
     const double stiffness = pressure / legHalfVolume;
     const double naturalFrequency = std::sqrt(stiffness / inertia);
     const double dampingRate = resistance / inertia;
+    // Critical damping and stronger keep this release on the approach to equal column weights.
+    // Weaker damping would need a continuation for flow reversal across a corner.
     if (!atCorner || !std::isfinite(stiffness) || 0.5 * dampingRate < naturalFrequency) {
         return std::nullopt;
     }
@@ -38,9 +40,10 @@ std::optional<ThermalCirculationReadings> evaluateThermalCirculationThroughLegs(
     if (!remaining) {
         return std::nullopt;
     }
-    const double volumeIntoLeg = std::clamp(legHalfVolume - remaining->displacement, 0.0, legHalfVolume);
+    const double remainingVolume = std::clamp(remaining->displacement, 0.0, legHalfVolume);
+    const double volumeIntoLeg = legHalfVolume - remainingVolume;
     const double flow = -remaining->displacementRatePerSecond;
-    const double remainingPressure = stiffness * remaining->displacement;
+    const double remainingPressure = stiffness * remainingVolume;
     const double kineticEnergy = 0.5 * (inertia * flow) * flow;
     // The pressure head is linear over this interval, so trapezoidal work in volume is exact.
     const double mechanicalWork = (0.5 * pressure + 0.5 * remainingPressure) * volumeIntoLeg;

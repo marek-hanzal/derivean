@@ -87,6 +87,7 @@ struct WorkingColumn {
 
 std::optional<ThermalColumnPairReadings> evaluateThermalColumnPair(
     const ThermalColumnPairConfiguration& configuration, double elapsedSeconds) noexcept {
+    // Replaying the laboratory from release has a fixed work budget of at most 65,535 substeps.
     if (!isValidConfiguration(configuration) || !isNonnegativeFinite(elapsedSeconds) ||
         elapsedSeconds / configuration.maximumStepSeconds >= std::numeric_limits<std::uint16_t>::max()) {
         return std::nullopt;

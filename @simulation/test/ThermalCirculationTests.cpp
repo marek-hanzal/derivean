@@ -91,14 +91,16 @@ int runThermalCirculationTests() {
         const double fraction = advected->incomingPlugLegVolumeFraction;
         const auto left = measureThermalCirculationLeg(3000.0, 2000.0, 1000.0, 1010.0, fraction);
         const auto right = measureThermalCirculationLeg(2000.0, 3000.0, 1010.0, 1000.0, fraction);
-        const double enthalpyPerVolumeOverSpecificHeat = left.meanDensityKilogramsPerCubicMeter * left.meanTemperatureKelvin +
-            right.meanDensityKilogramsPerCubicMeter * right.meanTemperatureKelvin;
+        const double enthalpyPerVolumeOverSpecificHeat = left && right
+            ? left->meanDensityKilogramsPerCubicMeter * left->meanTemperatureKelvin +
+                right->meanDensityKilogramsPerCubicMeter * right->meanTemperatureKelvin
+            : 0.0;
         check(near(fraction, 0.5 * (1.0 - exponential), 3e-6) &&
             near(advected->drivingPressurePascals, inletPressurePascals * exponential, 3e-6) &&
             near(advected->upwardSpeedInLeftLegMetersPerSecond, terminalVolumeFlow * exponential / channelAreaSquareMeters, 3e-6),
             "an independent high-friction limit predicts the transported volume and the feedback on head and speed");
-        check(near(enthalpyPerVolumeOverSpecificHeat, 1000.0 * 3000.0 + 1010.0 * 2000.0) &&
-            left.meanTemperatureKelvin < 3000.0 && right.meanTemperatureKelvin > 2000.0 && near(advected->massKilograms, massKilograms) &&
+        check(left && right && near(enthalpyPerVolumeOverSpecificHeat, 1000.0 * 3000.0 + 1010.0 * 2000.0) &&
+            left->meanTemperatureKelvin < 3000.0 && right->meanTemperatureKelvin > 2000.0 && near(advected->massKilograms, massKilograms) &&
             near(advected->kineticEnergyJoules + advected->viscousHeatJoules, advected->releasedGravitationalEnergyJoules),
             "equal volume exchange transports sensible enthalpy, and viscous work and kinetic energy balance potential loss");
         check(mirrored->signedInterfaceTravelMeters == -advected->signedInterfaceTravelMeters &&
@@ -114,6 +116,9 @@ int runThermalCirculationTests() {
         settled->upwardSpeedInLeftLegMetersPerSecond < 1e-15 && std::abs(settled->drivingPressurePascals) < 1e-12 &&
         near(settled->viscousHeatJoules, inletPressurePascals * channelAreaSquareMeters * (cornerTravelMeters + 0.25 * loop.legHeightMeters)),
         "the isolated loop approaches equal heads and retains the dissipated gravitational energy");
+    check(!measureThermalCirculationLeg(3000.0, 2000.0, 0.0, 1000.0, 0.0) &&
+        !measureThermalCirculationLeg(3000.0, 2000.0, 1000.0, 1000.0, 1.01),
+        "leg averages reject invalid density and volume fractions");
     return failures;
 }
 

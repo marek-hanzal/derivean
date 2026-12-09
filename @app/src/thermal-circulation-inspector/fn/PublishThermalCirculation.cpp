@@ -50,10 +50,13 @@ bool publishThermalCirculation(Rml::ElementDocument& document,
         loop.leftDensityKilogramsPerCubicMeter, loop.rightDensityKilogramsPerCubicMeter, incomingFraction);
     const auto right = simulation::thermalCirculation::measureThermalCirculationLeg(rightTemperatureKelvin, leftTemperatureKelvin,
         loop.rightDensityKilogramsPerCubicMeter, loop.leftDensityKilogramsPerCubicMeter, incomingFraction);
-    setDocumentElementNumber(document, "circulation-left-temperature", "%.1f K", left.meanTemperatureKelvin);
-    setDocumentElementNumber(document, "circulation-right-temperature", "%.1f K", right.meanTemperatureKelvin);
-    setDocumentElementNumber(document, "circulation-left-density", "%.2f kg/m³", left.meanDensityKilogramsPerCubicMeter);
-    setDocumentElementNumber(document, "circulation-right-density", "%.2f kg/m³", right.meanDensityKilogramsPerCubicMeter);
+    if (!left || !right) {
+        return false;
+    }
+    setDocumentElementNumber(document, "circulation-left-temperature", "%.1f K", left->meanTemperatureKelvin);
+    setDocumentElementNumber(document, "circulation-right-temperature", "%.1f K", right->meanTemperatureKelvin);
+    setDocumentElementNumber(document, "circulation-left-density", "%.2f kg/m³", left->meanDensityKilogramsPerCubicMeter);
+    setDocumentElementNumber(document, "circulation-right-density", "%.2f kg/m³", right->meanDensityKilogramsPerCubicMeter);
     setDocumentElementNumber(document, "circulation-head", "%+.1f Pa", readings.drivingPressurePascals);
     setDocumentElementNumber(document, "circulation-speed", "%.3f µm/s", std::abs(speed) * 1e6);
     setDocumentElementNumber(document, "circulation-travel", "%.2f cm", std::abs(readings.signedInterfaceTravelMeters) * 100.0);

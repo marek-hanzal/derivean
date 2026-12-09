@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace derivean::simulation::thermalColumn {
 
@@ -48,6 +49,20 @@ std::optional<double> advanceThermalColumn(
     const double latentSlope = phaseChange::computeLatentEnthalpySlopeRatio(
         sphere.specificHeatCapacityJoulesPerKilogramKelvin, sphere.phaseChange
     );
+    if (!std::isfinite(latentSlope) || latentSlope < 0.0) {
+        return std::nullopt;
+    }
+    constexpr int significandBits = std::numeric_limits<double>::digits;
+    // The phase tangent contracts by at most the latent slope. In twice the significand width,
+    // a contraction of sqrt(1/2) reduces error by one full significand.
+    const bool usePhaseTangent = latentSlope <= std::sqrt(0.5);
+    // The midpoint tangent contracts by at most slope / (2 + slope), including at phase crossings.
+    const double estimatedIterations = usePhaseTangent ? 0.0 :
+        std::ceil((significandBits * std::numbers::ln2) / std::log1p(2.0 / latentSlope));
+    if (!(estimatedIterations < static_cast<double>(std::numeric_limits<int>::max()))) {
+        return std::nullopt;
+    }
+    const int maximumIterations = std::max(2 * significandBits, static_cast<int>(estimatedIterations));
     const auto latentLoss = [&](double temperatureDropKelvin) {
         return phaseChange::computeLatentEnthalpyLossEquivalentKelvin(
             sphere.initialTemperatureKelvin, temperatureDropKelvin, latentSlope, sphere.phaseChange
@@ -59,21 +74,17 @@ std::optional<double> advanceThermalColumn(
         shell.previousTemperatureDropKelvin = shell.temperatureDropKelvin;
         shell.previousLatentLossEquivalentKelvin = latentLoss(shell.temperatureDropKelvin);
         shell.laggedCorrectionKelvin = 0.0;
-        // For the reference material, a fixed tangent is exact within the current phase and
-        // contracts even across phase boundaries. Larger latent slopes use the midpoint slope.
         const bool partiallyMolten = shell.temperatureDropKelvin > dropAtLiquidus &&
             shell.temperatureDropKelvin < dropAtSolidus;
-        shell.latentCapacityRatio = latentSlope < 1.0 ? (partiallyMolten ? latentSlope : 0.0) : latentSlope / 2.0;
+        shell.latentCapacityRatio = usePhaseTangent ? (partiallyMolten ? latentSlope : 0.0) : latentSlope / 2.0;
     }
     prepareHeatTransferFactors(shells, stepSeconds);
     auto& surfaceShell = shells.front();
     const double surfaceResponse = stepSeconds / surfaceShell.heatCapacityJoulesPerSquareMeterKelvin *
         surfaceShell.inverseDiagonal;
 
-    // Numerical roundoff allowance and a failure bound. The reference material contracts by at most
-    // 0.577 per iteration, so twice the significand width comfortably brackets convergence.
+    // Allow numerical roundoff in the iterated enthalpy correction.
     constexpr double updateTolerance = 32.0 * std::numeric_limits<double>::epsilon();
-    constexpr int maximumIterations = 2 * std::numeric_limits<double>::digits;
     for (int iteration = 0; iteration < maximumIterations; ++iteration) {
         double inwardDropKelvin = 0.0;
         for (auto shell = shells.rbegin(); shell != shells.rend(); ++shell) {
