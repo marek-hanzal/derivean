@@ -38,8 +38,11 @@ PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint i
         float4(point + outward * elevation - uniforms.eyeMetersAndRadius.xyz, 1.0));
     const float3 radialNormal = layers.z == -2.0 ? -outward : outward;
     output.radialNormal = eastFacing ? siteEast * layers.z : southFacing ? siteSouth * layers.z : radialNormal;
-    output.chartMeters = eastFacing ? float2(coordinate.y, 2.0 * elevation) :
-        southFacing ? float2(coordinate.x, 2.0 * elevation) : point.xz / (1.0 + point.y / radius);
+    const float3 faceNormal = eastFacing ? float3(layers.z, 0.0, 0.0) :
+        southFacing ? float3(0.0, 0.0, layers.z) : float3(0.0, layers.z == -2.0 ? -1.0 : 1.0, 0.0);
+    const float3 voxelSizeMeters = 1.0 / float3(uniforms.surfaceGrid.z, uniforms.regionalGeometry.y, uniforms.surfaceGrid.z);
+    // Use this fixture's original lattice. Sample the occupied voxel at an exact face boundary.
+    output.materialCoordinatesMeters = float3(coordinate.x, elevation, coordinate.y) - faceNormal * (0.5 * voxelSizeMeters);
     output.heatingCoordinates = float3(coordinate, 1.0);
     output.materialRegion = layers.w;
     output.wallGrain = wall ? 1u : 0u;
@@ -48,7 +51,7 @@ PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint i
     return output;
 }
 
-PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceIdentifier) {
+PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceIdentifier, float radius) {
     const uint record = uniforms.regionalGeometry.x + 4u * instanceIdentifier;
     const uint corner[6] = {0u, 1u, 2u, 2u, 1u, 3u};
     const float4 vertex = surfaceGeometry[record + corner[vertexIdentifier]];
@@ -59,7 +62,11 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     PlanetSurfaceVertexOutput output;
     output.clipPosition = mul(uniforms.viewProjection, float4(vertex.xyz - uniforms.eyeMetersAndRadius.xyz, 1.0));
     output.radialNormal = normalize(cross(alongWall, upperStart - lowerStart));
-    output.chartMeters = float2(dot(vertex.xyz, normalize(alongWall)), 2.0 * vertex.w);
+    // Undo the radial projection. The wall cuts the same X/Z lattice as the roofs,
+    // with an independent layer coordinate that follows the occupied height grid.
+    const float2 chart = vertex.xz / (1.0 + vertex.y / radius);
+    const float2 insideMaterial = chart - output.radialNormal.xz / (256.0 * float(uniforms.surfaceGrid.z));
+    output.materialCoordinatesMeters = float3(insideMaterial.x, vertex.w, insideMaterial.y);
     output.heatingCoordinates = 0.0;
     output.materialRegion = 0.0;
     output.wallGrain = 1u;
@@ -73,7 +80,7 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
     const int cellsPerChunkSide = int(uniforms.localSunAndCellsPerSide.w);
     int2 grid = int2(vertexIdentifier % (cellsPerChunkSide + 1), vertexIdentifier / (cellsPerChunkSide + 1));
     const float radius = uniforms.eyeMetersAndRadius.w;
-    if (uniforms.surfaceGrid.w == 2u) return drawRegionalWall(vertexIdentifier, instanceIdentifier);
+    if (uniforms.surfaceGrid.w == 2u) return drawRegionalWall(vertexIdentifier, instanceIdentifier, radius);
     if (uniforms.surfaceGrid.w != 0u) {
         return drawVoxelFace(grid, cellsPerChunkSide, instanceIdentifier, radius);
     }
@@ -96,7 +103,8 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
     output.radialNormal = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
     const float3 elevatedPosition = position + output.radialNormal * terrain.x;
     output.clipPosition = mul(uniforms.viewProjection, float4(elevatedPosition - uniforms.eyeMetersAndRadius.xyz, 1.0));
-    output.chartMeters = chart;
+    output.materialCoordinatesMeters = float3(chart.x,
+        terrain.x - 0.5 / float(uniforms.regionalGeometry.y), chart.y);
     output.heatingCoordinates = float3(dot(position, uniforms.heatingPatchEast.xyz) + uniforms.heatingPatchEast.w,
         dot(position, uniforms.heatingPatchSouth.xyz) + uniforms.heatingPatchSouth.w,
         uniforms.heatingPatchUp.y + dot(position / radius, uniforms.heatingPatchUp.xyz));

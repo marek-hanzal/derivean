@@ -25,7 +25,7 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 shearCarrierEmission{};
     std::array<SurfaceVoxelFace, maximumSurfaceVoxelFaces + maximumSurfaceShearFaces + maximumSurfaceDropFaces +
         maximumSurfaceStripFaces> voxelFaces{};
-    glm::uvec4 regionalGeometry{}; // Start of wall records in the shared storage buffer.
+    glm::uvec4 regionalGeometry{}; // x: wall array offset in float4 words, y: vertical voxel layers per metre.
     std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPlanetRegionCount * regionalSurfacePlanesPerCell> regionalBoundaries{};
 };
 

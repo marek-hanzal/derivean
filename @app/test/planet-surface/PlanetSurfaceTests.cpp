@@ -1,4 +1,6 @@
+// Offscreen surface and streaming acceptance suite, 291 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
+#include "VerifySurfaceWallTexels.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
@@ -19,6 +21,7 @@
 #include <cstdio>
 #include <glm/geometric.hpp>
 #include <memory>
+#include <optional>
 
 namespace derivean::application::test {
 namespace {
@@ -170,7 +173,8 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     int nearSurfaceContrast = 0;
     int distantSurfaceContrast = 0;
     const auto sampleFrame = [&](double temperature, bool readback, double& elapsedMilliseconds, std::array<int, 2>& brightness,
-                                 const render::world::SurfaceHeatingPatch* terrain = nullptr) {
+                                 const render::world::SurfaceHeatingPatch* terrain = nullptr,
+                                 std::optional<double> probeWallEastMeters = std::nullopt) {
         const auto start = std::chrono::steady_clock::now();
         auto* commands = SDL_AcquireGPUCommandBuffer(device);
         if (!commands) return false;
@@ -221,8 +225,10 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
             const auto* color = pixels + pixel * 4U;
             surfaceCovered = surfaceCovered && color[0] + color[1] + color[2] > 45;
         }
+        const bool voxelTexels = !probeWallEastMeters || verifySurfaceWallTexels(luminance,
+            readSurfaceExplorerView(explorer, radius, &terrain->relief), *probeWallEastMeters, width, height);
         SDL_UnmapGPUTransferBuffer(device, download.get());
-        return surfaceCovered;
+        return surfaceCovered && voxelTexels;
     };
     std::array<int, 2> hot{}, cold{};
     double elapsedMilliseconds = 0.0;
@@ -273,6 +279,13 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
             altitude, renderer.visibleChunkCount(), timings[timings.size() / 2], covered);
         if (!covered) return false;
     }
-    return true;
+    // Face a wall at a fixed distance and axis so one physical voxel spans measurable texels.
+    explorer = placeSurfaceExplorer(edgeCenter - 0.4 * towardHigher / radius);
+    explorer.east = glm::normalize(towardHigher - glm::dot(towardHigher, explorer.up) * explorer.up);
+    explorer.south = glm::cross(explorer.east, explorer.up);
+    explorer.chartMeters.y = 0.5 / surfaceCellsPerMeter;
+    explorer.yawRadians = 0.5 * std::numbers::pi;
+    const double wallEastMeters = -radius * glm::dot(towardHigher, explorer.up) / glm::dot(towardHigher, explorer.east);
+    return sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, wallEastMeters);
 }
 } // namespace derivean::application::test

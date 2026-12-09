@@ -21,14 +21,14 @@ struct PlanetSurfaceUniforms {
     float4 patchColumns[9]; // Emission and occupied top.
     float4 shearCarrierEmission;
     SurfaceVoxelFace voxelFaces[75];
-    uint4 regionalGeometry; // Wall array offset in storage-buffer float4 words.
+    uint4 regionalGeometry; // x: wall array offset in float4 words, y: vertical voxel layers per metre.
     float4 regionalBoundaries[252]; // Six affine bisectors for each of the 42 regional columns.
 };
 
 struct PlanetSurfaceVertexOutput {
     float4 clipPosition : SV_Position;
     float3 radialNormal : TEXCOORD0;
-    float2 chartMeters : TEXCOORD1;
+    float3 materialCoordinatesMeters : TEXCOORD1;
     float3 heatingCoordinates : TEXCOORD2; // East and south numerators and gnomonic denominator.
     nointerpolation float materialRegion : TEXCOORD3;
     nointerpolation uint wallGrain : TEXCOORD4;

@@ -16,7 +16,7 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
         for (uint edge = 0u; edge < 6u; ++edge) {
             const float4 plane = uniforms.regionalBoundaries[firstPlane + edge];
             if (plane.w == 0.0) break;
-            const float distance = dot(plane.xy, input.chartMeters) + plane.z;
+            const float distance = dot(plane.xy, input.materialCoordinatesMeters.xz) + plane.z;
             // Match the stable regional tie break on an exact shared edge.
             if (distance > 0.0 || (distance == 0.0 && uint(plane.w) < input.terrainRegion)) discard;
         }
@@ -44,7 +44,8 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
     }
     const float3 emission = compressThermalGlobeHighlights(thermalRadiance);
     const float3 displayLinear = applyAgxToneMapping(reflected + emission, 0.94);
-    const float grain = surfaceCellGain(input.chartMeters, input.wallGrain != 0u ?
-        uint3(0u, 0u, uniforms.surfaceGrid.z) : uniforms.surfaceGrid.xyz);
+    const float3 voxelsPerMeter = float3(uniforms.surfaceGrid.z, uniforms.regionalGeometry.y, uniforms.surfaceGrid.z);
+    const uint2 originCells = uniforms.surfaceGrid.w == 1u ? uint2(0u) : uniforms.surfaceGrid.xy;
+    const float grain = surfaceVoxelGain(input.materialCoordinatesMeters * voxelsPerMeter, originCells, input.wallGrain != 0u);
     return float4(encodeLinearToSrgb(saturate(displayLinear * grain)), 1.0);
 }
