@@ -235,6 +235,10 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 ## Magma Ocean Physics & Material Properties
 
+- **Sakamaki, T., Ohtani, E., Urakawa, S., Suzuki, A., & Katayama, Y. (2010).** *Density of dry peridotite magma at high pressure using an X-ray absorption method.* American Mineralogist, 95(1), 144–147. [DOI](https://doi.org/10.2138/am.2010.3143).
+  - **Informs:** The 24 GPa isothermal bulk modulus at 2100 K, its dimensionless pressure derivative 7.3, and the 2.5 GPa measurement limit in `@simulation/src/post-impact-covered-melt/constant/PostImpactCoveredMeltLimits.hpp`. The [covered release](architecture.md#pressure-release-under-solid-cover) uses the linear pressure dependence as a stiffness proxy.
+- **Ketcheson, D. I., LeVeque, R. J., & del Razo, M. J. (2020).** *Riemann Problems and Jupyter Solutions.* SIAM. [Acoustics chapter](https://www.clawpack.org/riemann_book/html/Acoustics.html).
+  - **Informs:** Linearized continuity and momentum with pressure proportional to the density perturbation in `@simulation/src/post-impact-covered-melt/fn/ControlPostImpactCoveredMeltFlow.cpp`.
 - **Fourier, J. (1822).** *Théorie analytique de la chaleur.* Firmin Didot, Paris. https://digitalcollections.hkust.edu.hk/Detail/objects/b458351
   - **Informs:** Conductive heat flow down a temperature gradient in the radial shell builders for the [silicate and settled mixture cooling comparisons](architecture.md#radial-conduction) and the shared faces in `@simulation/src/conductive-heat-exchange/fn/ExchangeConductiveHeat.cpp`.
 - **Patankar, S. V. (1980).** *Numerical Heat Transfer and Fluid Flow.* Hemisphere Publishing. https://www.routledge.com/Numerical-Heat-Transfer-and-Fluid-Flow/Patankar/p/book/9780891165224

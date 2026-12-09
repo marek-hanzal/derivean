@@ -91,6 +91,16 @@
                             <div class="metric-row"><span class="metric-label">Hydrostatic difference (first − second)</span><span id="planet-melt-pressure-difference" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label" id="planet-melt-comparison-label">Shallow phase check</span><span id="planet-melt-comparison" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Solid layer (first / second)</span><span id="planet-melt-solid-depths" class="metric-value"></span></div>
+                            <div class="panel-heading">Release under solid cover</div>
+                            <div id="covered-melt-layer" class="metric-label"></div>
+                            <div class="time-jump-group">
+                                <button id="covered-melt-equal" class="time-jump-button">At rest</button>
+                                <button id="covered-melt-load" class="time-jump-button">Load first</button>
+                                <button id="covered-melt-advance" class="time-jump-button">Advance</button>
+                            </div>
+                            <div class="metric-row"><span class="metric-label">Release pressure difference</span><span id="covered-melt-pressure" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Mass to second</span><span id="covered-melt-mass" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Enthalpy to second</span><span id="covered-melt-enthalpy" class="metric-value"></span></div>
                             <div class="metric-label">Closed two-region trial at year zero · own clock</div>
                             <div class="time-jump-group">
                                 <button id="melt-transfer-equal" class="time-jump-button">Equal levels</button>

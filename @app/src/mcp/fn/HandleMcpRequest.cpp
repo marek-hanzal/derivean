@@ -1,4 +1,5 @@
 #include "mcp/fn/HandleMcpRequest.hpp"
+#include "post-impact-covered-melt/constant/PostImpactCoveredMeltLimits.hpp"
 
 #include "planet-event/fn/QueryPlanetEvents.hpp"
 
@@ -84,6 +85,15 @@ json listTools(const McpTools& tools) {
             "Advance the one-edge melt trial by the requested duration, up to one period from release.",
             {{"seconds", {{"type", "number"}, {"exclusiveMinimum", 0.0}}}}, {"seconds"}));
     }
+    if (tools.resetCoveredMelt && tools.advanceCoveredMelt) {
+        definitions.push_back(toolDefinition("game_set_covered_melt_profile",
+            "Capture the eligible liquid layer under solid cover from the last published planet. The load profiles "
+            "redistribute a small amount of its existing liquid before the release.",
+            {{"profile", {{"type", "string"}, {"enum", {"equal", "load_first", "load_second"}}}}}, {"profile"}));
+        definitions.push_back(toolDefinition("game_step_covered_melt",
+            "Advance the captured pressure-driven release up to the first point of equal pressure.",
+            {{"seconds", {{"type", "number"}, {"exclusiveMinimum", 0.0}}}}, {"seconds"}));
+    }
     return {{"tools", std::move(definitions)}};
 }
 
@@ -147,13 +157,28 @@ json callTool(const json& parameters, const McpTools& tools) {
             return toolError("Supply one profile named equal or raised.");
         }
         if (!tools.resetMeltTransfer(arguments["profile"] == "raised")) return toolError("Could not reset the melt transfer trial.");
-    } else if (name == "game_step_melt_transfer" && tools.advanceMeltTransfer) {
+    } else if ((name == "game_step_melt_transfer" && tools.advanceMeltTransfer) ||
+        (name == "game_step_covered_melt" && tools.advanceCoveredMelt)) {
         if (arguments.size() != 1 || !arguments.contains("seconds") || !arguments["seconds"].is_number()) {
             return toolError("Supply one numeric argument named seconds.");
         }
         const double seconds = arguments["seconds"].get<double>();
         if (!std::isfinite(seconds) || seconds <= 0.0) return toolError("seconds must be finite and positive.");
-        if (!tools.advanceMeltTransfer(seconds)) return toolError("The trial cannot advance. Reset it if it reached one period.");
+        if (name == "game_step_melt_transfer" && !tools.advanceMeltTransfer(seconds))
+            return toolError("The trial cannot advance. Reset it if it reached one period.");
+        if (name == "game_step_covered_melt" && !tools.advanceCoveredMelt(seconds))
+            return toolError("The covered melt release is unavailable or has reached pressure balance.");
+    } else if (name == "game_set_covered_melt_profile" && tools.resetCoveredMelt) {
+        if (arguments.size() != 1 || !arguments.contains("profile") || !arguments["profile"].is_string()) {
+            return toolError("Supply one profile named equal, load_first, or load_second.");
+        }
+        const auto& profile = arguments["profile"];
+        constexpr double fraction = simulation::postImpact::coveredMeltControlMassFraction;
+        double load = 0.0;
+        if (profile == "load_first") load = fraction;
+        else if (profile == "load_second") load = -fraction;
+        else if (profile != "equal") return toolError("Profile must be equal, load_first, or load_second.");
+        if (!tools.resetCoveredMelt(load)) return toolError("The current planet snapshot has no eligible covered melt release.");
     } else {
         return nullptr;
     }

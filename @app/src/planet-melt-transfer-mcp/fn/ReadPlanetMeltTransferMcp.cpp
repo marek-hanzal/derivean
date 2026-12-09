@@ -36,4 +36,29 @@ nlohmann::json readPlanetMeltTransferMcp(const simulation::postImpact::PostImpac
     };
 }
 
+nlohmann::json readPlanetCoveredMeltMcp(const simulation::postImpact::PostImpactCoveredMeltFlow& flow) {
+    const auto& layer = flow.layer;
+    const auto& reading = flow.accepted;
+    return {
+        {"edgeIndex", layer.edgeIndex},
+        {"regions", layer.regions},
+        {"shallowDepthMeters", layer.shallowDepthMeters},
+        {"deepDepthMeters", layer.deepDepthMeters},
+        {"crossSectionSquareMeters", layer.crossSectionSquareMeters},
+        {"centerDistanceMeters", layer.centerDistanceMeters},
+        {"referenceDensityKilogramsPerCubicMeter", layer.referenceDensityKilogramsPerCubicMeter},
+        {"referencePressurePascals", layer.referencePressurePascals},
+        {"elapsedSeconds", reading.elapsedSeconds},
+        {"durationSeconds", flow.durationSeconds},
+        {"massesKilograms", reading.massesKilograms},
+        {"enthalpiesJoules", reading.enthalpiesJoules},
+        {"pressureDifferencePascals", reading.pressureDifferencePascals},
+        {"faceVelocityMetersPerSecond", reading.faceVelocityMetersPerSecond},
+        {"transferredMassKilograms", reading.transferredMassKilograms},
+        {"transferredEnthalpyJoules", reading.transferredEnthalpyJoules},
+        {"compressionEnergyJoules", reading.compressionEnergyJoules},
+        {"kineticEnergyJoules", reading.kineticEnergyJoules},
+    };
+}
+
 } // namespace derivean::application

@@ -1,4 +1,5 @@
 #include "post-impact-lid-deformation/fn/AdvancePostImpactLidDeformation.hpp"
+#include "post-impact-covered-melt/fn/CapturePostImpactCoveredMeltLayer.hpp"
 #include "post-impact-lid-deformation/fn/SelectPostImpactLidDeformation.hpp"
 #include "post-impact-lid-transport/fn/ReadPostImpactLidTransport.hpp"
 #include "post-impact-lid-load/fn/MeasurePostImpactLidBoundaryLoad.hpp"
@@ -142,6 +143,7 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
         // The accepted thermal columns share their fixed reference mass and radial geometry.
         connection.pressure = measurePostImpactMeltPressure({session.setup.shells, session.setup.shells},
             *connection.passage, meltEdge.edgeLengthMeters);
+        result.coveredMeltLayer = capturePostImpactCoveredMeltLayer(session, frame, connection, grid);
     }
     return result;
 }

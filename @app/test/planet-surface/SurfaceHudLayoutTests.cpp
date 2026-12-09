@@ -40,9 +40,11 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     const auto meltGeometry = simulation::postImpact::buildPostImpactMeltTransferGeometry();
     if (!meltGeometry) return false;
     simulation::postImpact::PostImpactMeltTransferTrial meltTrial{*meltGeometry};
+    std::optional<simulation::postImpact::PostImpactCoveredMeltFlow> coveredMeltFlow;
     ui::DiagnosticHud inspector;
     if (!inspector.initialize(graphicsDevice, 2880, 1800, pixelDensity, "ui/planet-surface.rml") ||
-        !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetMeltTransferControls(meltTrial)) return false;
+        !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetMeltTransferControls(meltTrial) ||
+        !inspector.initializePlanetCoveredMeltControls(coveredMeltFlow)) return false;
 
     auto* context = Rml::GetContext("derivean-diagnostics-overlay");
     auto* document = context ? context->GetDocument(0) : nullptr;
@@ -134,6 +136,16 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     const bool global = element("planet-event-panel")->IsVisible(true) && element("surface-map-scale")->IsVisible(true) &&
         !element("surface-crosshair")->IsVisible(true) && element("surface-clock-state")->GetInnerRML() == "Computing";
     if (!click("surface-inspect-experiments")) return false;
+    const bool coveredUnavailable = element("covered-melt-load")->HasAttribute("disabled");
+    inspector.planetCoveredMeltControls().setLayer(simulation::postImpact::PostImpactCoveredMeltLayer{
+        .edgeIndex = 5, .regions = {2, 4}, .shallowDepthMeters = 200, .deepDepthMeters = 210, .crossSectionSquareMeters = 20,
+        .centerDistanceMeters = 100, .referenceDensityKilogramsPerCubicMeter = 4000, .referencePressurePascals = 1e9,
+        .massesKilograms = {1e7, 2e7}, .enthalpiesJoules = {2e13, 6e13}});
+    const bool coveredMelt = coveredUnavailable && click("covered-melt-load") && coveredMeltFlow &&
+        coveredMeltFlow->accepted.pressureDifferencePascals > 0.0 && click("covered-melt-advance") &&
+        coveredMeltFlow->accepted.transferredEnthalpyJoules > 0.0 && !element("covered-melt-enthalpy")->GetInnerRML().empty();
+    auto* scroll = element("surface-inspector-scroll");
+    scroll->SetScrollTop(topLeft(*element("melt-transfer-raised")).y - topLeft(*scroll).y - 24.0f);
     const bool raised = click("melt-transfer-raised") && meltTrial.raised && meltTrial.accepted.elapsedSeconds == 0.0 &&
         meltTrial.accepted.pressureDropPascals > 0.0 && element("melt-transfer-profile")->GetNumChildren() == 2;
     const bool flowed = click("melt-transfer-advance") && meltTrial.accepted.faceVelocityMetersPerSecond > 0.0 &&
@@ -141,7 +153,8 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     const bool meltTransfer = raised && flowed && click("melt-transfer-equal") && !meltTrial.raised &&
         meltTrial.accepted.elapsedSeconds == 0.0 && meltTrial.accepted.pressureDropPascals == 0.0;
     context->Update();
-    auto* scroll = element("surface-inspector-scroll");
+    scroll->SetScrollTop(0.0f);
+    context->Update();
     const auto cursor = center(*scroll) / pixelDensity;
     SDL_Event wheel{};
     wheel.wheel = {.type = SDL_EVENT_MOUSE_WHEEL, .y = -2.0f, .mouse_x = cursor.x, .mouse_y = cursor.y};
@@ -158,10 +171,10 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     context->Update();
     const bool closeKeepsMap = !element("surface-inspector")->IsVisible(true) && element("surface-map-layers")->IsVisible(true);
     const bool passed = wide && compact && quiet && keyboard && repeatIgnored && location && global && scrolling && meltTransfer &&
-        closed && closeKeepsMap;
-    std::printf("[surface-hud-layout] %s | wide=%d compact=%d quiet=%d keyboard=%d location=%d map=%d scroll=%d close=%d melt=%d\n",
+        coveredMelt && closed && closeKeepsMap;
+    std::printf("[surface-hud-layout] %s | wide=%d compact=%d quiet=%d keyboard=%d location=%d map=%d scroll=%d close=%d melt=%d covered=%d\n",
         passed ? "PASS" : "FAIL", wide, compact, quiet, keyboard && repeatIgnored, location, global, scrolling, closed && closeKeepsMap,
-        meltTransfer);
+        meltTransfer, coveredMelt);
     return passed;
 }
 

@@ -1,4 +1,4 @@
-// 257 lines. Owns the RmlUi context and resource lifetimes shared by every diagnostic view.
+// 258 lines. Owns the RmlUi context and resource lifetimes shared by every diagnostic view.
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
@@ -101,6 +101,7 @@ bool DiagnosticHud::initialize(
 void DiagnosticHud::shutdown() noexcept {
     surfaceHeatingControls_.reset();
     planetMeltTransferControls_.reset();
+    planetCoveredMeltControls_.reset();
     surfaceShearControls_.reset();
     impactSeedControls_.reset();
     thermalCirculationControls_.reset();

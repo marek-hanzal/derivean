@@ -33,6 +33,7 @@
 
 #include "planet-surface-heating/service/SurfaceHeatingControls.hpp"
 #include "planet-melt-transfer-inspector/service/PlanetMeltTransferControls.hpp"
+#include "planet-covered-melt-inspector/service/PlanetCoveredMeltControls.hpp"
 #include "planet-surface-inspector/service/PlanetSurfaceInspectorControls.hpp"
 #include "post-impact-ledge/schema/PostImpactLedgeReading.hpp"
 #include "planet-surface-shear/service/SurfaceShearControls.hpp"
@@ -108,6 +109,8 @@ public:
     bool initializePlanetSurfaceInspector();
     bool initializePlanetMeltTransferControls(simulation::postImpact::PostImpactMeltTransferTrial& trial);
     PlanetMeltTransferControls& planetMeltTransferControls() noexcept { return *planetMeltTransferControls_; }
+    bool initializePlanetCoveredMeltControls(std::optional<simulation::postImpact::PostImpactCoveredMeltFlow>& flow);
+    PlanetCoveredMeltControls& planetCoveredMeltControls() noexcept { return *planetCoveredMeltControls_; }
     void togglePlanetSurfaceInspector();
     [[nodiscard]] bool planetSurfaceInspectorVisible() const noexcept;
     [[nodiscard]] std::optional<bool> takePlanetSurfaceInspectorVisibilityChange() noexcept;
@@ -211,6 +214,7 @@ private:
     std::unique_ptr<SurfaceHeatingControls> surfaceHeatingControls_;
     std::unique_ptr<PlanetSurfaceInspectorControls> planetSurfaceInspector_;
     std::unique_ptr<PlanetMeltTransferControls> planetMeltTransferControls_;
+    std::unique_ptr<PlanetCoveredMeltControls> planetCoveredMeltControls_;
     std::unique_ptr<PlanetEventMapControls> planetEventControls_;
     std::unique_ptr<SurfaceShearControls> surfaceShearControls_;
     std::unique_ptr<ImpactSeedControls> impactSeedControls_;

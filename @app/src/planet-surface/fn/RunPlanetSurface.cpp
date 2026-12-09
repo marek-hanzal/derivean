@@ -1,4 +1,4 @@
-// 381 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 387 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -71,6 +71,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         return 1;
     }
     simulation::postImpact::PostImpactMeltTransferTrial meltTrial{*meltGeometry};
+    std::optional<simulation::postImpact::PostImpactCoveredMeltFlow> coveredMeltFlow;
     ui::DiagnosticHud inspector;
     SurfaceTeleport teleport;
     if (!graphicsDevice.initialize(window) || !renderer.initialize(graphicsDevice) || !teleport.initialize(graphicsDevice) ||
@@ -78,7 +79,8 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                                input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
         !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls() ||
         !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls() ||
-        !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetMeltTransferControls(meltTrial)) {
+        !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetMeltTransferControls(meltTrial) ||
+        !inspector.initializePlanetCoveredMeltControls(coveredMeltFlow)) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
@@ -116,6 +118,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         inspector.publishPlanetMeltConnection(*readings.planet);
         heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
         if (refreshPlanet) {
+            inspector.planetCoveredMeltControls().setLayer(readings.planet->coveredMeltLayer);
             surfaceMap = render::world::buildPlanetSurfaceMap(*readings.planet, *heatingPatch.relief.regions);
             inspector.publishPlanetSize(*readings.planet);
         }
@@ -190,12 +193,13 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             "Lid support work and energy are in joules across the whole rim. Lid transport reports the balanced substrate "
             "volume and mass exchange and the translated occupied columns after the rim closes. Melt transfer reports the controlled "
             "year-zero comparison with its independent clock. Melt connection reads the planet's active phase law and compares "
-            "the alternative law at the same stored enthalpy.",
+            "the alternative law at the same stored enthalpy. Covered melt flow reports seconds since release on the captured layer.",
         .readState = [&] {
             auto physics = readPlanetSurfaceMcp(*coolingReadings.planet, activeImpactSeed, currentRegion(),
                 readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.altitudeMeters,
                 *heatingPatch.relief.regions, radiusMeters);
             physics["meltTransfer"] = readPlanetMeltTransferMcp(meltTrial);
+            physics["coveredMeltFlow"] = coveredMeltFlow ? readPlanetCoveredMeltMcp(*coveredMeltFlow) : nlohmann::json(nullptr);
             return nlohmann::json{
                 {"scene", "planet_surface"},
                 {"status", failed ? "failed" : computing ? "computing" : "ready"},
@@ -223,6 +227,8 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         },
         .resetMeltTransfer = [&](bool raised) { return inspector.planetMeltTransferControls().reset(raised); },
         .advanceMeltTransfer = [&](double seconds) { return inspector.planetMeltTransferControls().advance(seconds); },
+        .resetCoveredMelt = [&](double fraction) { return inspector.planetCoveredMeltControls().reset(fraction); },
+        .advanceCoveredMelt = [&](double seconds) { return inspector.planetCoveredMeltControls().advance(seconds); },
     };
     const auto switchImpactSeed = [&](ImpactSeedStep step) {
         const auto nextSeed = step == ImpactSeedStep::Next ? activeImpactSeed + std::uint64_t{1} : activeImpactSeed - std::uint64_t{1};

@@ -307,7 +307,9 @@ def verify_planet(binary):
 def verify_planet_melt_transfer(binary):
     with open_game(binary, "--surface") as client:
         tools = discover(client)
-        assert {"game_set_melt_transfer_profile", "game_step_melt_transfer"} <= set(tools)
+        assert {"game_set_melt_transfer_profile", "game_step_melt_transfer",
+                "game_set_covered_melt_profile", "game_step_covered_melt"} <= set(tools)
+        client.call("game_set_covered_melt_profile", {"profile": "equal"}, expect_error=True)
 
         def trial(state):
             assert state["elapsedSeconds"] == 0 and state["status"] == "ready"
@@ -398,9 +400,13 @@ def verify_planet_melt_transfer(binary):
         assert max(early["solidSurfaceDepthsMeters"]) < passage["shallowDepthMeters"] < 1
         assert 100_000 < passage["deepDepthMeters"] < 130_000
         verify_pressure(early)
+        verify_covered_melt_release(client, early, 650 * year)
         client.call("game_step", {"seconds": 50 * year})
         replay = client.await_step()
         assert replay["elapsedSeconds"] == 700 * year and replay["physics"]["meltConnection"] == covered
+        assert replay["physics"]["coveredMeltFlow"] is None
+        client.call("game_set_covered_melt_profile", {"profile": "load_first"}, expect_error=True)
+        client.call("game_step_covered_melt", {"seconds": 1}, expect_error=True)
         client.call("game_reset")
         client.call("game_step", {"seconds": 600 * year})
         client.await_step()
@@ -410,6 +416,60 @@ def verify_planet_melt_transfer(binary):
         print("Planetary melt geometry follows the regional phase profiles and the planet clock")
         print("Planetary hydrostatic pressure follows the wet layers, fixed overburden and replay")
         print("Planetary melt through one real edge, rest, mass, enthalpy, pressure impulse, energy and replay passed")
+
+
+def verify_covered_melt_release(client, connection, age_seconds):
+    def flow(state):
+        assert state["elapsedSeconds"] == age_seconds and state["physics"]["meltConnection"] == connection
+        return state["physics"]["coveredMeltFlow"]
+
+    def reset(profile):
+        return flow(client.call("game_set_covered_melt_profile", {"profile": profile}))
+
+    def advance(seconds):
+        return flow(client.call("game_step_covered_melt", {"seconds": seconds}))
+
+    base = reset("equal")
+    assert base["edgeIndex"] == connection["edgeIndex"] and base["regions"] == connection["regions"]
+    layers = connection["hydrostaticPressure"]["layers"]
+    layer = next(layer for layer in layers if layer["shallowDepthMeters"] == base["shallowDepthMeters"])
+    for field in ("deepDepthMeters", "crossSectionSquareMeters"):
+        assert base[field] == layer[field]
+    assert base["referencePressurePascals"] == layer["overburdenPressuresPascals"][0] <= 2.5e9
+    duration = base["durationSeconds"]
+    assert advance(duration) == {**base, "elapsedSeconds": duration}
+    client.call("game_set_covered_melt_profile", {"profile": "unavailable"}, expect_error=True)
+
+    for profile, direction in (("load_first", 1), ("load_second", -1)):
+        loaded = reset(profile)
+        assert loaded["pressureDifferencePascals"] * direction > 0 and loaded["faceVelocityMetersPerSecond"] == 0
+        assert loaded["transferredMassKilograms"] == loaded["transferredEnthalpyJoules"] == 0
+        moved_mass = 1e-5 * min(base["massesKilograms"])
+        prepared_receiver = 0 if direction == 1 else 1
+        assert math.isclose(loaded["massesKilograms"][prepared_receiver] - base["massesKilograms"][prepared_receiver],
+                            moved_mass, rel_tol=1e-10)
+        client.call("game_step_covered_melt", {"seconds": 0}, expect_error=True)
+        middle = advance(duration / 2)
+        assert 0 < middle["pressureDifferencePascals"] * direction < loaded["pressureDifferencePascals"] * direction
+        assert middle["faceVelocityMetersPerSecond"] * direction > 0 and middle["transferredMassKilograms"] * direction > 0
+        end = advance(duration / 2)
+        assert end["pressureDifferencePascals"] == 0 and end["elapsedSeconds"] == duration
+        assert math.isclose(end["transferredMassKilograms"], direction * moved_mass, rel_tol=1e-12)
+        donor = 0 if direction == 1 else 1
+        donor_specific_enthalpy = loaded["enthalpiesJoules"][donor] / loaded["massesKilograms"][donor]
+        assert math.isclose(end["transferredEnthalpyJoules"], direction * moved_mass * donor_specific_enthalpy, rel_tol=1e-12)
+        for sample in (loaded, middle, end):
+            for inventory in ("massesKilograms", "enthalpiesJoules"):
+                assert math.isclose(math.fsum(sample[inventory]), math.fsum(base[inventory]), rel_tol=1e-15)
+            for side, sign in ((0, -1), (1, 1)):
+                for inventory, transfer in (("massesKilograms", "transferredMassKilograms"),
+                                            ("enthalpiesJoules", "transferredEnthalpyJoules")):
+                    assert math.isclose(sample[inventory][side], loaded[inventory][side] + sign * sample[transfer], rel_tol=1e-15)
+            assert math.isclose(sample["kineticEnergyJoules"] + sample["compressionEnergyJoules"],
+                                loaded["compressionEnergyJoules"], rel_tol=1e-12)
+        client.call("game_step_covered_melt", {"seconds": 1}, expect_error=True)
+        assert reset(profile) == loaded and advance(duration) == end
+    print("Covered planetary melt passed direction, paired mass and enthalpy, mechanical energy and replay")
 
 
 def verify_planet_lid(binary):

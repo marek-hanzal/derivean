@@ -23,6 +23,8 @@ struct McpTools {
     std::function<nlohmann::json(double minimumMeters, std::optional<engine::planetEvent::PlanetEventKind>)> findPlanetEvents{};
     std::function<bool(bool raised)> resetMeltTransfer{};
     std::function<bool(double seconds)> advanceMeltTransfer{};
+    std::function<bool(double preparedFirstCellMassFraction)> resetCoveredMelt{};
+    std::function<bool(double seconds)> advanceCoveredMelt{};
 };
 
 } // namespace derivean::application
