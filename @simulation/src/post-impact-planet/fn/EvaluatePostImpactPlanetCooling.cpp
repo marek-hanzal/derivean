@@ -3,6 +3,8 @@
 #include "post-impact-lid-transport/fn/ReadPostImpactLidTransport.hpp"
 #include "post-impact-lid-load/fn/MeasurePostImpactLidBoundaryLoad.hpp"
 #include "post-impact-lid-strain/fn/BuildPostImpactLidStrainProfile.hpp"
+#include "post-impact-melt-connection/fn/MeasurePostImpactMeltConnection.hpp"
+#include "post-impact-melt-connection/fn/PostImpactMeltEdgeIndex.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 
 #include "cooling-schedule/fn/SampleCoolingSchedule.hpp"
@@ -126,6 +128,15 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
         result.lidBoundaryLoads[edgeIndex] = measurePostImpactLidBoundaryLoad(
             lidStrainProfiles[edge.firstCellIndex], lidStrainProfiles[edge.secondCellIndex]);
     }
+    const auto meltEdgeIndex = postImpactMeltEdgeIndex(grid);
+    const auto& meltEdge = grid.edges[meltEdgeIndex];
+    const auto firstRegion = meltEdge.firstCellIndex;
+    const auto secondRegion = meltEdge.secondCellIndex;
+    result.meltConnection = measurePostImpactMeltConnection(session.setup.shells,
+        {frame.columns[firstRegion].shells, frame.columns[secondRegion].shells},
+        {session.initialEnthalpy[firstRegion], session.initialEnthalpy[secondRegion]},
+        {result.surfaceContraction[firstRegion].solidDepthMeters, result.surfaceContraction[secondRegion].solidDepthMeters},
+        meltEdgeIndex, meltEdge, grid.planetRadiusMeters);
     return result;
 }
 

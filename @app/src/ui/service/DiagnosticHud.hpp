@@ -117,6 +117,7 @@ public:
     std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;
     void publishPostImpactPlanetOrigin(const simulation::postImpact::PostImpactPlanetOrigin& origin);
     void publishPlanetSize(const simulation::postImpact::PostImpactPlanetCooling& cooling);
+    void publishPlanetMeltConnection(const simulation::postImpact::PostImpactPlanetCooling& cooling);
     void publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
         const render::world::PlanetSurfaceMap& map, std::size_t localRegion);
     std::optional<double> publishPostImpactCooling(double elapsedSeconds);

@@ -1,4 +1,4 @@
-// 378 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 380 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -108,10 +108,12 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     explorer.yawRadians = 0.0;
     inspector.publishSurfaceHeating(coolingReadings, heatingPatch.relief);
     inspector.publishPlanetSize(*coolingReadings.planet);
+    inspector.publishPlanetMeltConnection(*coolingReadings.planet);
     inspector.publishPostImpactPlanetOrigin(coolingReadings.planet->origin);
     const auto publishCooling = [&](const SurfaceCoolingReadings& readings, bool refreshPlanet) {
         const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
         coolingReadings = readings;
+        inspector.publishPlanetMeltConnection(*readings.planet);
         heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
         if (refreshPlanet) {
             surfaceMap = render::world::buildPlanetSurfaceMap(*readings.planet, *heatingPatch.relief.regions);
@@ -187,7 +189,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             "and player altitude from the local ground. Each lid contact reports its shear bands and the signed voxel step. "
             "Lid support work and energy are in joules across the whole rim. Lid transport reports the balanced substrate "
             "volume and mass exchange and the translated occupied columns after the rim closes. Melt transfer reports the controlled "
-            "year-zero comparison with its independent clock.",
+            "year-zero comparison with its independent clock. Melt connection reads the shallow reference phase law at the planet age.",
         .readState = [&] {
             auto physics = readPlanetSurfaceMcp(*coolingReadings.planet, activeImpactSeed, currentRegion(),
                 readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.altitudeMeters,

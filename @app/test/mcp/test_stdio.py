@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (516 lines).
+"""Exercise the released game through its MCP stdio entry point (539 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -320,6 +320,10 @@ def verify_planet_melt_transfer(binary):
             return trial(client.call("game_step_melt_transfer", {"seconds": seconds}))
 
         control = reset("equal")
+        origin = client.call("game_get_state")["physics"]["meltConnection"]
+        assert origin["edgeIndex"] == control["edgeIndex"] and origin["regions"] == control["regions"]
+        assert origin["solidSurfaceDepthsMeters"] == [0, 0] and origin["passage"]["shallowDepthMeters"] == 0
+        assert origin["pressureComparison"]["available"] and origin["pressureComparison"]["passage"]["shallowDepthMeters"] == 0
         period = control["periodSeconds"]
         rested = advance(period / 4)
         assert rested == {**control, "elapsedSeconds": period / 4}
@@ -360,6 +364,25 @@ def verify_planet_melt_transfer(binary):
         assert reset("raised") == raised
         advance(period / 8)
         assert advance(period / 8) == quarter
+        year = 365.25 * 86400
+        client.call("game_step", {"seconds": 1000 * year})
+        age = client.await_step()
+        assert age["status"] == "ready" and age["elapsedSeconds"] == 1000 * year
+        covered = age["physics"]["meltConnection"]
+        assert covered["regions"] == origin["regions"] and all(0 < depth < 0.005 for depth in covered["solidSurfaceDepthsMeters"])
+        passage = covered["passage"]
+        assert 140_000 < passage["shallowDepthMeters"] < 150_000 and passage["deepDepthMeters"] == 2_891_000
+        assert passage["deepDepthMeters"] - passage["shallowDepthMeters"] > passage["centerDistanceAtMidDepthMeters"]
+        assert covered["pressureComparison"] == {"available": True, "passage": None}
+        assert client.call("game_reset")["physics"]["meltConnection"] == origin
+        client.call("game_step", {"seconds": 915 * year})
+        early = client.await_step()["physics"]["meltConnection"]
+        assert early["solidSurfaceDepthsMeters"][0] == 0 < early["solidSurfaceDepthsMeters"][1]
+        assert 4_000 < early["pressureComparison"]["passage"]["deepDepthMeters"] < 5_000
+        client.call("game_step", {"seconds": 85 * year})
+        replay = client.await_step()
+        assert replay["elapsedSeconds"] == 1000 * year and replay["physics"]["meltConnection"] == covered
+        print("Planetary melt geometry follows the regional phase profiles and the planet clock")
         print("Planetary melt through one real edge, rest, mass, enthalpy, pressure impulse, energy and replay passed")
 
 

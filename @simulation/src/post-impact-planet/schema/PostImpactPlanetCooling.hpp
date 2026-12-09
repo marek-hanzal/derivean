@@ -4,6 +4,7 @@
 #include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
 #include "post-impact-lid-deformation/schema/PostImpactLidDeformation.hpp"
 #include "post-impact-lid-transport/schema/PostImpactLidTransport.hpp"
+#include "post-impact-melt-connection/schema/PostImpactMeltConnection.hpp"
 #include "post-impact-planet-initial-state/schema/PostImpactPlanetOrigin.hpp"
 #include "post-impact-relief/schema/PostImpactSurfaceContraction.hpp"
 
@@ -25,6 +26,7 @@ struct PostImpactPlanetCooling {
     PostImpactPlanetOrigin origin{};
     std::optional<PostImpactLidDeformation> lidDeformation;
     std::optional<PostImpactLidTransport> lidTransport;
+    std::optional<PostImpactMeltConnection> meltConnection;
 };
 
 } // namespace derivean::simulation::postImpact
