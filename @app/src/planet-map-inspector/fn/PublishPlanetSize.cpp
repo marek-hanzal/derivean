@@ -5,6 +5,7 @@
 #include "surface-relief/fn/ComputeRadialSurfaceElevation.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 
+#include <cmath>
 #include <numbers>
 
 namespace derivean::application::ui {
@@ -15,6 +16,7 @@ void DiagnosticHud::publishPlanetSize(const simulation::postImpact::PostImpactPl
     constexpr double referenceAreaSquareMeters = 4.0 * std::numbers::pi * referenceRadiusMeters * referenceRadiusMeters;
     constexpr double circumferencePerRadius = 2.0 * std::numbers::pi;
     constexpr double metersPerKilometer = 1000.0;
+    constexpr double millimetersPerMeter = 1000.0;
 
     // Project the summed lid-volume change onto a sphere with the same volume.
     const double radiusChangeMeters = engine::surfaceExplorer::computeRadialSurfaceElevationMeters(
@@ -24,7 +26,10 @@ void DiagnosticHud::publishPlanetSize(const simulation::postImpact::PostImpactPl
     setDocumentElementNumber(*document_, "planet-equivalent-radius", "%.3f km", equivalentRadiusMeters / metersPerKilometer);
     setDocumentElementNumber(*document_, "planet-equivalent-circumference", "%.3f km",
         circumferencePerRadius * equivalentRadiusMeters / metersPerKilometer);
-    setDocumentElementNumber(*document_, "planet-circumference-change", "%+.2f m", circumferencePerRadius * radiusChangeMeters);
+    const double circumferenceChangeMeters = circumferencePerRadius * radiusChangeMeters;
+    const bool showMillimeters = circumferenceChangeMeters != 0.0 && std::abs(circumferenceChangeMeters) < 1.0;
+    setDocumentElementNumber(*document_, "planet-circumference-change", showMillimeters ? "%+.3g mm" : "%+.2f m",
+        showMillimeters ? circumferenceChangeMeters * millimetersPerMeter : circumferenceChangeMeters);
 }
 
 } // namespace derivean::application::ui

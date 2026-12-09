@@ -129,15 +129,21 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         document->GetElementById("planet-equivalent-circumference")->GetInnerRML() == "40030.174 km" &&
         document->GetElementById("planet-circumference-change")->GetInnerRML() == "+0.00 m";
     constexpr double referenceRadius = surfaceRadiusMeters;
-    constexpr double cooledRadius = referenceRadius - 100.0;
+    const auto volumeChangeForRadius = [](double radiusChangeMeters) {
+        const double cooledRadius = referenceRadius + radiusChangeMeters;
+        return (4.0 * std::numbers::pi / 3.0) * radiusChangeMeters *
+            (cooledRadius * cooledRadius + cooledRadius * referenceRadius + referenceRadius * referenceRadius);
+    };
     PostImpactPlanetCooling cooled{};
-    cooled.solidLidVolumeChangeCubicMeters = (4.0 * std::numbers::pi / 3.0) * (cooledRadius - referenceRadius) *
-        (cooledRadius * cooledRadius + cooledRadius * referenceRadius + referenceRadius * referenceRadius);
+    cooled.solidLidVolumeChangeCubicMeters = volumeChangeForRadius(-100.0);
     inspector.publishPlanetSize(cooled);
     const bool sizeAfterCooling = document->GetElementById("planet-equivalent-radius")->GetInnerRML() == "6370.900 km" &&
         document->GetElementById("planet-equivalent-circumference")->GetInnerRML() == "40029.545 km" &&
         document->GetElementById("planet-circumference-change")->GetInnerRML() == "-628.32 m";
 
+    cooled.solidLidVolumeChangeCubicMeters = volumeChangeForRadius(-0.0001);
+    inspector.publishPlanetSize(cooled);
+    const bool smallSizeChange = document->GetElementById("planet-circumference-change")->GetInnerRML() == "-0.628 mm";
     const bool thermalSelect = click("overlay-thermal-state") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == ThermalState;
     const bool shearHiddenOnSurfaceMap = !shearCard->IsVisible();
     inspector.publishPlanetMap(true, ThermalState, legend, 0);
@@ -157,7 +163,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     inspector.publishPlanetMap(false, NaturalSurface, legend, 0);
     context->Update();
     const bool shearCardVisibility = shearHiddenOnSurfaceMap && shearHiddenOnThermalMap && shearCard->IsVisible();
-    const bool planetSize = sizeAtImpact && sizeAfterCooling && !sizeCard->IsVisible();
+    const bool planetSize = sizeAtImpact && sizeAfterCooling && smallSizeChange && !sizeCard->IsVisible();
     const bool passed = planetSize && hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
         dropReadout && contractionReadout && propagationReadout && mapReadout && reliefReadout && shearCardVisibility && longJump;
     std::printf("[surface-heating] Clicks and distinct surface readouts: %s "
