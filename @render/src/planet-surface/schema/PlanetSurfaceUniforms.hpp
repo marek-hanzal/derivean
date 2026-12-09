@@ -1,5 +1,7 @@
 #pragma once
 
+#include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "surface-voxel-mesh/schema/SurfaceVoxelFace.hpp"
 
 #include <array>
@@ -18,13 +20,15 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 heatingPatchSouth{};
     glm::vec4 heatingPatchUp{};
     glm::vec4 heatingPatchOrigin{};
-    glm::vec4 patchGeometry{}; // Width, half extent, reference elevation, columns per side.
+    glm::vec4 patchGeometry{}; // Width, half extent, reserved, columns per side.
     std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPatchColumnCount> patchColumns{}; // Emission and occupied top.
     glm::vec4 shearCarrierEmission{};
     std::array<SurfaceVoxelFace, maximumSurfaceVoxelFaces + maximumSurfaceShearFaces + maximumSurfaceDropFaces +
         maximumSurfaceStripFaces> voxelFaces{};
+    glm::uvec4 regionalGeometry{}; // Start of wall records in the shared storage buffer.
+    std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPlanetRegionCount * regionalSurfacePlanesPerCell> regionalBoundaries{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 2768U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 6816U);
 
 } // namespace derivean::render::world

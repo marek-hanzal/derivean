@@ -1,5 +1,6 @@
 #pragma once
 
+#include "regional-surface-relief/fn/ReadRegionalSurfaceColumn.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-drop-fixture/fn/BuildSurfaceDropBoxes.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -35,18 +36,24 @@ namespace derivean::engine::surfaceExplorer {
     return column.topLayer * surfaceVoxelHeightMeters;
 }
 
-[[nodiscard]] inline const SurfaceVoxelColumn& readSurfaceVoxelColumn(const SurfaceRelief& relief,
+[[nodiscard]] inline const SurfaceVoxelColumn* findLocalSurfaceVoxelColumn(const SurfaceRelief& relief,
     glm::dvec2 footprintMeters) noexcept {
     using ::derivean::simulation::postImpact::postImpactPatchColumnsPerSide;
     const int width = relief.columnWidthCells;
-    if (width <= 0) return relief.reference;
+    if (width <= 0) return nullptr;
     const int halfExtent = postImpactPatchColumnsPerSide * width / 2;
     const glm::dvec2 cells = glm::floor(footprintMeters * static_cast<double>(surfaceCellsPerMeter));
     if (cells.x < -halfExtent || cells.x >= halfExtent || cells.y < -halfExtent || cells.y >= halfExtent) {
-        return relief.reference;
+        return nullptr;
     }
     const auto column = (glm::ivec2(cells) + halfExtent) / width;
-    return relief.columns[static_cast<std::size_t>(column.y * postImpactPatchColumnsPerSide + column.x)];
+    return &relief.columns[static_cast<std::size_t>(column.y * postImpactPatchColumnsPerSide + column.x)];
+}
+
+[[nodiscard]] inline const SurfaceVoxelColumn& readSurfaceVoxelColumn(const SurfaceRelief& relief,
+    glm::dvec2 footprintMeters) noexcept {
+    const auto* local = findLocalSurfaceVoxelColumn(relief, footprintMeters);
+    return local ? *local : relief.reference;
 }
 
 [[nodiscard]] inline double readSurfaceVoxelBaseElevationMeters(const SurfaceRelief& relief, glm::ivec2 cell) noexcept {
@@ -56,10 +63,14 @@ namespace derivean::engine::surfaceExplorer {
 [[nodiscard]] inline double sampleSurfaceReliefElevationMeters(const SurfaceRelief& relief,
     glm::dvec3 surfaceDirection, double radiusMeters) noexcept {
     const double up = glm::dot(surfaceDirection, relief.up);
-    if (up <= 0.0) return surfaceVoxelColumnElevationMeters(relief.reference);
+    const auto regionalElevation = [&] {
+        return surfaceVoxelColumnElevationMeters(relief.regions ? readRegionalSurfaceColumn(*relief.regions, surfaceDirection) : relief.reference);
+    };
+    if (up <= 0.0) return regionalElevation();
     const glm::dvec2 footprintMeters = radiusMeters / up *
         glm::dvec2{glm::dot(surfaceDirection, relief.east), glm::dot(surfaceDirection, relief.south)};
-    double ground = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, footprintMeters));
+    const auto* local = findLocalSurfaceVoxelColumn(relief, footprintMeters);
+    double ground = local ? surfaceVoxelColumnElevationMeters(*local) : regionalElevation();
     if (relief.shearPlacement) {
         const auto& placement = *relief.shearPlacement;
         const auto [carrier, driven, follower] = buildSurfaceShearBoxes(placement,

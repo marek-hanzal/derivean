@@ -2,10 +2,10 @@
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space1);
-StructuredBuffer<float4> surfaceChunks : register(t0, space0);
+StructuredBuffer<float4> surfaceGeometry : register(t0, space0);
 #else
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-StructuredBuffer<float4> surfaceChunks;
+StructuredBuffer<float4> surfaceGeometry;
 #endif
 
 float3 projectChart(float2 chartMeters, float radiusMeters) {
@@ -43,6 +43,31 @@ PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint i
     output.heatingCoordinates = float3(coordinate, 1.0);
     output.materialRegion = layers.w;
     output.wallGrain = wall ? 1u : 0u;
+    output.terrainRegion = 0u;
+    output.terrainElevation = elevation;
+    return output;
+}
+
+PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceIdentifier, float radius) {
+    const uint record = uniforms.regionalGeometry.x + 4u * instanceIdentifier;
+    const float3 lowerStart = surfaceGeometry[record].xyz;
+    const float3 lowerEnd = surfaceGeometry[record + 1u].xyz;
+    const float3 upperStart = surfaceGeometry[record + 2u].xyz;
+    const float3 upperEnd = surfaceGeometry[record + 3u].xyz;
+    const float3 points[4] = {lowerStart, lowerEnd, upperStart, upperEnd};
+    const uint corner[6] = {0u, 1u, 2u, 2u, 1u, 3u};
+    const float3 position = points[corner[vertexIdentifier]];
+    PlanetSurfaceVertexOutput output;
+    output.clipPosition = mul(uniforms.viewProjection, float4(position - uniforms.eyeMetersAndRadius.xyz, 1.0));
+    output.radialNormal = normalize(cross(upperEnd - upperStart, upperStart - lowerStart));
+    const float3 fromCenter = position + float3(0.0, radius, 0.0);
+    output.chartMeters = float2(dot(position, normalize(upperEnd - upperStart)),
+        2.0 * (length(fromCenter) - radius));
+    output.heatingCoordinates = 0.0;
+    output.materialRegion = 0.0;
+    output.wallGrain = 1u;
+    output.terrainRegion = 0u;
+    output.terrainElevation = 0.0;
     return output;
 }
 
@@ -51,11 +76,13 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
     const int cellsPerChunkSide = int(uniforms.localSunAndCellsPerSide.w);
     int2 grid = int2(vertexIdentifier % (cellsPerChunkSide + 1), vertexIdentifier / (cellsPerChunkSide + 1));
     const float radius = uniforms.eyeMetersAndRadius.w;
+    if (uniforms.surfaceGrid.w == 2u) return drawRegionalWall(vertexIdentifier, instanceIdentifier, radius);
     if (uniforms.surfaceGrid.w != 0u) {
         return drawVoxelFace(grid, cellsPerChunkSide, instanceIdentifier, radius);
     }
 
-    const float4 chunk = surfaceChunks[instanceIdentifier];
+    const float4 chunk = surfaceGeometry[2u * instanceIdentifier];
+    const float4 terrain = surfaceGeometry[2u * instanceIdentifier + 1u];
     const uint coarseEdges = uint(chunk.w);
     // Collapse odd boundary vertices onto the preceding even vertex. The resulting edges are
     // whole coarse segments, so the rasterizer sees exactly the same endpoints on both sides.
@@ -70,7 +97,7 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
     const float3 position = projectChart(chart, radius);
     PlanetSurfaceVertexOutput output;
     output.radialNormal = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
-    const float3 elevatedPosition = position + output.radialNormal * uniforms.patchGeometry.z;
+    const float3 elevatedPosition = position + output.radialNormal * terrain.x;
     output.clipPosition = mul(uniforms.viewProjection, float4(elevatedPosition - uniforms.eyeMetersAndRadius.xyz, 1.0));
     output.chartMeters = chart;
     output.heatingCoordinates = float3(dot(position, uniforms.heatingPatchEast.xyz) + uniforms.heatingPatchEast.w,
@@ -78,5 +105,7 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
         uniforms.heatingPatchUp.y + dot(position / radius, uniforms.heatingPatchUp.xyz));
     output.materialRegion = 0.0;
     output.wallGrain = 0u;
+    output.terrainRegion = uint(terrain.y);
+    output.terrainElevation = terrain.x;
     return output;
 }

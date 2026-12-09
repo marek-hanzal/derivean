@@ -11,6 +11,7 @@ bool verifyLivePhaseOptics(const render::device::GraphicsDevice& graphicsDevice)
 bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceRelief();
 bool verifySurfaceContraction();
+bool verifyRegionalSurfaceRelief();
 bool verifySurfaceDrop();
 bool verifySurfaceStrip();
 bool verifySurfaceCoolingSession();

@@ -17,10 +17,12 @@ struct PlanetSurfaceUniforms {
     float4 heatingPatchSouth;
     float4 heatingPatchUp;
     float4 heatingPatchOrigin;
-    float4 patchGeometry; // Width, half extent, reference elevation, columns per side.
+    float4 patchGeometry; // Width, half extent, reserved, columns per side.
     float4 patchColumns[9]; // Emission and occupied top.
     float4 shearCarrierEmission;
     SurfaceVoxelFace voxelFaces[75];
+    uint4 regionalGeometry; // Wall array offset in storage-buffer float4 words.
+    float4 regionalBoundaries[252]; // Six affine bisectors for each of the 42 regional columns.
 };
 
 struct PlanetSurfaceVertexOutput {
@@ -30,6 +32,8 @@ struct PlanetSurfaceVertexOutput {
     float3 heatingCoordinates : TEXCOORD2; // East and south numerators and gnomonic denominator.
     nointerpolation float materialRegion : TEXCOORD3;
     nointerpolation uint wallGrain : TEXCOORD4;
+    nointerpolation uint terrainRegion : TEXCOORD5;
+    nointerpolation float terrainElevation : TEXCOORD6;
 };
 
 struct PlanetSurfaceSkyUniforms {

@@ -11,6 +11,16 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 
 [shader("fragment")]
 float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
+    if (input.terrainRegion != 0u) {
+        const uint firstPlane = (input.terrainRegion - 1u) * 6u;
+        for (uint edge = 0u; edge < 6u; ++edge) {
+            const float4 plane = uniforms.regionalBoundaries[firstPlane + edge];
+            if (plane.w == 0.0) break;
+            const float distance = dot(plane.xy, input.chartMeters) + plane.z;
+            // Match the stable regional tie break on an exact shared edge.
+            if (distance > 0.0 || (distance == 0.0 && uint(plane.w) < input.terrainRegion)) discard;
+        }
+    }
     const float sunlight = saturate(dot(normalize(input.radialNormal), uniforms.localSunAndCellsPerSide.xyz));
     const float3 reflected = float3(0.88, 0.89, 0.92) * (0.034 + 0.33 * sunlight);
     uint region = uint(input.materialRegion);
@@ -23,7 +33,7 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
             const int2 cell = min(int2(side - 1), int2(floor((coordinate + halfExtent) / width)));
             region = uint(1 + cell.y * side + cell.x);
             // Faces drawn from the voxel mesh replace this part of the reference shell.
-            if (uniforms.patchColumns[region - 1u].w != uniforms.patchGeometry.z) discard;
+            if (uniforms.patchColumns[region - 1u].w != input.terrainElevation) discard;
         }
     }
     float3 thermalRadiance = uniforms.emissionRadiance.xyz;

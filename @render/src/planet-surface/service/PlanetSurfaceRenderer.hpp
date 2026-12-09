@@ -2,6 +2,7 @@
 
 #include "camera/type/CameraState.hpp"
 #include "planet-surface-heating/schema/SurfaceHeatingPatch.hpp"
+#include "regional-surface-geometry/schema/RegionalSurfaceGeometry.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -33,7 +34,7 @@ public:
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept { return visibleChunks_.size(); }
 
 private:
-    [[nodiscard]] bool uploadVisibleChunks(SDL_GPUCommandBuffer* commands);
+    [[nodiscard]] bool uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands);
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUGraphicsPipeline* surfacePipeline_ = nullptr;
@@ -45,6 +46,7 @@ private:
     std::uint32_t chunkCapacityBytes_ = 0U;
     SpaceSkyTextures sky_;
     std::vector<glm::vec4> visibleChunks_;
+    RegionalSurfaceGeometry regionalGeometry_;
     float previousSurfaceTemperatureKelvin_ = -1.0f;
     glm::vec3 emissionRadiance_{0.0f};
 };

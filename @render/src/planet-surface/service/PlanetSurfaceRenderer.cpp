@@ -11,6 +11,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-voxel-mesh/fn/ConfigureSurfaceVoxelMesh.hpp"
+#include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 
 #include <array>
@@ -69,11 +70,11 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     return surfacePipeline_ != nullptr && skyPipeline_ != nullptr && globePipeline_ != nullptr && indices_ != nullptr && sky_.initialize(graphicsDevice);
 }
 
-bool PlanetSurfaceRenderer::uploadVisibleChunks(SDL_GPUCommandBuffer* commands) {
-    if (visibleChunks_.empty()) {
+bool PlanetSurfaceRenderer::uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands) {
+    if (regionalGeometry_.drawWords.empty()) {
         return true;
     }
-    const auto byteCount = static_cast<std::uint32_t>(visibleChunks_.size() * sizeof(glm::vec4));
+    const auto byteCount = static_cast<std::uint32_t>(regionalGeometry_.drawWords.size() * sizeof(glm::vec4));
     if (chunkCapacityBytes_ < byteCount) {
         const auto capacity = std::bit_ceil(byteCount);
         const SDL_GPUBufferCreateInfo storageInformation{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, capacity, 0U};
@@ -95,7 +96,7 @@ bool PlanetSurfaceRenderer::uploadVisibleChunks(SDL_GPUCommandBuffer* commands) 
     if (memory == nullptr) {
         return false;
     }
-    std::memcpy(memory, visibleChunks_.data(), byteCount);
+    std::memcpy(memory, regionalGeometry_.drawWords.data(), byteCount);
     SDL_UnmapGPUTransferBuffer(device_, transfer_);
     auto* copyPass = SDL_BeginGPUCopyPass(commands);
     if (copyPass == nullptr) {
@@ -116,9 +117,6 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const auto* relief = heatingPatch != nullptr ? &heatingPatch->relief : nullptr;
     const auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
     selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief);
-    if (!uploadVisibleChunks(commands)) {
-        return false;
-    }
     static const auto skyLayout = buildPreviewSpaceSkyLayout();
     const auto viewUp = glm::cross(view.right, view.look);
     const glm::dvec3 sun(skyLayout.sunDirection);
@@ -136,6 +134,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     };
     const auto voxelFaceCount = heatingPatch != nullptr ?
         configureSurfaceVoxelMesh(surface, explorer, radiusMeters, *heatingPatch) : 0U;
+    buildRegionalSurfaceGeometry(regionalGeometry_, surface, visibleChunks_, explorer, radiusMeters, relief);
+    if (!uploadSurfaceGeometry(commands)) return false;
     const PlanetSurfaceSkyUniforms sky{
         {glm::vec3(surfaceDirectionToWorld(explorer, view.look)), 0.0f},
         {glm::vec3(surfaceDirectionToWorld(explorer, view.right)) * tangentHalfAngle * aspectRatio, 0.0f},
@@ -151,14 +151,20 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     if (pass == nullptr) {
         return false;
     }
-    if (!visibleChunks_.empty()) {
+    if (regionalGeometry_.chunkCount != 0U) {
         SDL_BindGPUGraphicsPipeline(pass, surfacePipeline_);
         SDL_BindGPUVertexStorageBuffers(pass, 0U, &chunks_, 1U);
         const SDL_GPUBufferBinding indexBinding{indices_, 0U};
         SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
         SDL_PushGPUVertexUniformData(commands, 0U, &surface, sizeof(surface));
         SDL_PushGPUFragmentUniformData(commands, 0U, &surface, sizeof(surface));
-        SDL_DrawGPUIndexedPrimitives(pass, surfaceIndicesCount, static_cast<std::uint32_t>(visibleChunks_.size()), 0U, 0, 0U);
+        SDL_DrawGPUIndexedPrimitives(pass, surfaceIndicesCount, regionalGeometry_.chunkCount, 0U, 0, 0U);
+        if (regionalGeometry_.wallCount != 0U) {
+            surface.surfaceGrid.w = 2U;
+            SDL_PushGPUVertexUniformData(commands, 0U, &surface, sizeof(surface));
+            SDL_PushGPUFragmentUniformData(commands, 0U, &surface, sizeof(surface));
+            SDL_DrawGPUPrimitives(pass, 6U, regionalGeometry_.wallCount, 0U, 0U);
+        }
         if (voxelFaceCount != 0U) {
             surface.surfaceGrid.w = 1U;
             SDL_PushGPUVertexUniformData(commands, 0U, &surface, sizeof(surface));

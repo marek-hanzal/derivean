@@ -1,6 +1,7 @@
 #pragma once
 
 #include "post-impact-surface-patch/constant/PostImpactPatchLayout.hpp"
+#include "regional-surface-relief/schema/RegionalSurfaceRelief.hpp"
 #include "surface-drop-fixture/schema/SurfaceDropPlacement.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 #include "surface-shear-fixture/schema/SurfaceShearPlacement.hpp"
@@ -23,6 +24,7 @@ struct SurfaceRelief {
     std::optional<SurfaceShearPlacement> shearPlacement{};
     std::optional<SurfaceDropPlacement> dropPlacement{};
     std::optional<SurfaceStripPlacement> stripPlacement{};
+    std::optional<RegionalSurfaceRelief> regions{};
 };
 
 } // namespace derivean::engine::surfaceExplorer

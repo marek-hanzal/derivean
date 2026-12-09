@@ -1,4 +1,5 @@
 #include "planet-surface/fn/RunPlanetSurface.hpp"
+#include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "input/service/DesktopEventQueue.hpp"
@@ -36,11 +37,6 @@ using namespace engine::surfaceExplorer;
 using TimeAction = orbit::DesktopTimeControl::Action;
 using simulation::postImpact::MantleConvection;
 constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
-
-[[nodiscard]] SurfaceExplorer buildSurfaceSpawn() noexcept {
-    // Start in direct sunlight under the reference sky.
-    return placeSurfaceExplorer({-std::sqrt(3.0) / 2.0, 0.5, 0.0});
-}
 
 } // namespace
 

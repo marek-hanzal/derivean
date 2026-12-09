@@ -17,7 +17,6 @@ namespace derivean::render::world {
     const SurfaceHeatingPatch& patch) noexcept {
     using namespace engine::surfaceExplorer;
     const auto& relief = patch.relief;
-    uniforms.patchGeometry.z = static_cast<float>(surfaceVoxelColumnElevationMeters(relief.reference));
     const auto axisInChart = [&explorer](glm::dvec3 axis) {
         return glm::dvec3{glm::dot(axis, explorer.east), glm::dot(axis, explorer.up), glm::dot(axis, explorer.south)};
     };

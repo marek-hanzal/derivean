@@ -4,11 +4,13 @@
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
 #include <array>
@@ -167,12 +169,13 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     updateSurfaceChunkStream(stream, explorer.chartMeters);
     int nearSurfaceContrast = 0;
     int distantSurfaceContrast = 0;
-    const auto sampleFrame = [&](double temperature, bool readback, double& elapsedMilliseconds, std::array<int, 2>& brightness) {
+    const auto sampleFrame = [&](double temperature, bool readback, double& elapsedMilliseconds, std::array<int, 2>& brightness,
+                                 const render::world::SurfaceHeatingPatch* terrain = nullptr) {
         const auto start = std::chrono::steady_clock::now();
         auto* commands = SDL_AcquireGPUCommandBuffer(device);
         if (!commands) return false;
         if (!renderer.draw(commands, color.get(), depth, explorer, stream, radius, static_cast<float>(temperature),
-                static_cast<float>(width) / height)) {
+                static_cast<float>(width) / height, terrain)) {
             SDL_CancelGPUCommandBuffer(commands);
             return false;
         }
@@ -243,6 +246,32 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         std::printf("[planet-surface] %.0f m altitude: %zu visible chunks, median %.2f ms (1280x720, frame submit and fence)\n",
             altitude, renderer.visibleChunkCount(), timings[timings.size() / 2]);
         if (renderer.visibleChunkCount() == 0U) return false;
+    }
+    const auto& grid = simulation::postImpact::postImpactPlanetGrid();
+    const auto& boundary = grid.edges.front();
+    const auto vector = [](auto direction) {
+        return glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
+    };
+    const auto edgeCenter = glm::normalize(vector(boundary.voronoiStartDirection) + vector(boundary.voronoiEndDirection));
+    const auto towardHigher = glm::normalize(vector(grid.cellDirections[boundary.secondCellIndex]) -
+        vector(grid.cellDirections[boundary.firstCellIndex]));
+    explorer = placeSurfaceExplorer(edgeCenter - 6.0 * towardHigher / radius);
+    explorer.yawRadians = std::atan2(glm::dot(towardHigher, explorer.east), -glm::dot(towardHigher, explorer.south));
+    render::world::SurfaceHeatingPatch terrain{{explorer.east, explorer.up, explorer.south, 0, {}, {}}, {}};
+    terrain.relief.regions.emplace();
+    terrain.relief.regions->columns[boundary.firstCellIndex] = makeSurfaceVoxelColumn(-32.0, radius);
+    for (double altitude : {24.0, 100'000.0}) {
+        explorer.altitudeMeters = altitude;
+        explorer.pitchRadians = altitude < 100.0 ? -0.5 : -0.3;
+        const bool covered = sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain);
+        std::array<double, 9> timings{};
+        for (auto& frameTime : timings) {
+            if (!sampleFrame(cooled->surfaceTemperatureKelvin, false, frameTime, cold, &terrain)) return false;
+        }
+        std::sort(timings.begin(), timings.end());
+        std::printf("[planet-surface] across a 32 m regional step at %.0f m: %zu visible chunks, median %.2f ms, roof and wall cover=%d\n",
+            altitude, renderer.visibleChunkCount(), timings[timings.size() / 2], covered);
+        if (!covered) return false;
     }
     return true;
 }
