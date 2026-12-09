@@ -11,4 +11,9 @@ namespace derivean::simulation::postImpact {
     std::span<const mixtureRadialCooling::MixtureCoolingShell> shells,
     double surfaceTemperatureKelvin, double solidDepthMeters);
 
+// Signed horizontal stress averaged over a fully solid top face.
+[[nodiscard]] double measurePostImpactSurfaceLayerStressPascals(
+    std::span<const mixtureRadialCooling::MixtureCoolingShell> shells,
+    double surfaceTemperatureKelvin, double solidDepthMeters, double faceHeightMeters);
+
 } // namespace derivean::simulation::postImpact

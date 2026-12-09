@@ -6,6 +6,7 @@
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
 #include "post-impact-cooling/fn/IntegratePostImpactRadialCooling.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
+#include "post-impact-lid-bond/fn/EvaluatePostImpactLidBond.hpp"
 #include "post-impact-lid-stress/fn/MeasurePostImpactLidStress.hpp"
 #include "post-impact-patch-heat/fn/ExchangePostImpactPatchHeat.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
@@ -27,10 +28,12 @@ namespace {
         measurePostImpactVolumeChangeCubicMetersPerSquareMeter(solidDepth)};
 }
 
-[[nodiscard]] std::optional<PostImpactPatchReadings> evaluateUniformPatch(double elapsedSeconds, std::uint32_t samplesPerDoubling) {
+[[nodiscard]] std::optional<PostImpactPatchReadings> evaluateUniformPatch(double elapsedSeconds,
+    std::uint32_t samplesPerDoubling, const mixtureRadialCooling::ObserveCoolingStep& observeStep) {
     auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
     if (!setup) return std::nullopt;
-    const auto boundary = integratePostImpactRadialCooling(*setup, elapsedSeconds, bareSurfaceEmissivity, MantleConvection::Enabled);
+    const auto boundary = integratePostImpactRadialCooling(
+        *setup, elapsedSeconds, bareSurfaceEmissivity, MantleConvection::Enabled, observeStep);
     if (!boundary) return std::nullopt;
     const PostImpactPatchColumn profile{std::move(setup->shells), {}, boundary->temperatureKelvin, boundary->emittedJoulesPerSquareMeter};
     const auto column = measureColumn(profile);
@@ -45,10 +48,25 @@ namespace {
 } // namespace
 
 std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSeconds,
-    MantleConvection centerConvection, std::uint32_t samplesPerDoubling) {
+    MantleConvection centerConvection, std::uint32_t samplesPerDoubling, std::optional<LidBondGeometry> bondGeometry) {
     if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
+    LidBondReading bond;
+    mixtureRadialCooling::ObserveCoolingStep observeStep;
+    if (bondGeometry) {
+        if (!std::isfinite(bondGeometry->centerSpacingMeters) || bondGeometry->centerSpacingMeters <= 0.0 ||
+            !std::isfinite(bondGeometry->faceHeightMeters) || bondGeometry->faceHeightMeters <= 0.0) {
+            return std::nullopt;
+        }
+        observeStep = [&](auto shells, double surfaceTemperatureKelvin, double ageSeconds) {
+            if (!bond.fractureAgeSeconds) {
+                bond = evaluatePostImpactLidBond(bond, *bondGeometry, shells, surfaceTemperatureKelvin, ageSeconds);
+            }
+        };
+    }
     if (centerConvection == MantleConvection::Enabled || elapsedSeconds == 0.0) {
-        return evaluateUniformPatch(elapsedSeconds, samplesPerDoubling);
+        auto result = evaluateUniformPatch(elapsedSeconds, samplesPerDoubling, observeStep);
+        if (result) result->centerLidBond = bond;
+        return result;
     }
     const auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
     if (!setup) return std::nullopt;
@@ -97,6 +115,7 @@ std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSec
                     integratedHeat.centerToSideJoulesPerSquareMeter += exchanged->centerToSideJoulesPerSquareMeter;
                     integratedHeat.sideToCornerJoulesPerSquareMeter += exchanged->sideToCornerJoulesPerSquareMeter;
                     currentSeconds += step;
+                    if (observeStep) observeStep(center.shells, center.surfaceTemperatureKelvin, currentSeconds);
                     // If the previous solve forced a smaller step, grow back on the
                     // same logarithmic cadence instead of repeating the failed trial.
                     nextStepLimitSeconds = step * (1.0 + setup->stepGrowth);
@@ -114,7 +133,7 @@ std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSec
     PostImpactPatchReadings readings{{cornerReadings, sideReadings, cornerReadings,
         sideReadings, centerReadings, sideReadings, cornerReadings, sideReadings, cornerReadings},
         4.0 * integratedHeat.centerToSideJoulesPerSquareMeter, 8.0 * integratedHeat.sideToCornerJoulesPerSquareMeter, 0.0,
-        measurePostImpactLidStress(center.shells, center.surfaceTemperatureKelvin, centerReadings.solidDepthMeters)};
+        measurePostImpactLidStress(center.shells, center.surfaceTemperatureKelvin, centerReadings.solidDepthMeters), bond};
     for (const auto& column : readings.columns) {
         readings.energyResidualJoulesPerSquareMeter += column.radiatedEnergyJoulesPerSquareMeter -
             column.storedEnergyLossJoulesPerSquareMeter;

@@ -1,10 +1,15 @@
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+
 namespace derivean::application {
 
 std::optional<SurfaceCoolingReadings> evaluateSurfaceCooling(SurfaceCoolingRequest request) {
     using namespace simulation::postImpact;
-    const auto patch = evaluatePostImpactPatch(request.seconds, request.centerConvection);
+    using namespace engine::surfaceExplorer;
+    constexpr LidBondGeometry bond{1.0 / surfaceCellsPerMeter, surfaceVoxelHeightMeters};
+    const auto patch = evaluatePostImpactPatch(request.seconds, request.centerConvection, coolingSamplesPerDoubling, bond);
     if (!patch) return std::nullopt;
     const auto& center = patch->columns[postImpactPatchCenterIndex];
     double referenceTemperature = center.surfaceTemperatureKelvin;

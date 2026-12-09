@@ -1,6 +1,6 @@
 #include "GpuContractTests.hpp"
 
-#include "planet-surface-clock/schema/SurfaceCoolingReadings.hpp"
+#include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
@@ -29,23 +29,31 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         return pressed && released;
     };
     constexpr double hundredDays = 100.0 * 86400.0;
-    const auto patch = evaluatePostImpactPatch(hundredDays, MantleConvection::Disabled);
-    if (!patch || !click("surface-center-conduction") || inspector.takeSurfaceHeatingSelection() != MantleConvection::Disabled) {
+    const auto cooling = evaluateSurfaceCooling({hundredDays, MantleConvection::Disabled});
+    if (!cooling || !click("surface-center-conduction") || inspector.takeSurfaceHeatingSelection() != MantleConvection::Disabled) {
         std::fprintf(stderr, "[surface-heating] Center supply button failed.\n");
         return false;
     }
-    inspector.publishSurfaceHeating({patch->columns[postImpactPatchCornerIndex].surfaceTemperatureKelvin,
-        *patch, MantleConvection::Disabled, 0.0});
+    inspector.publishSurfaceHeating(*cooling);
     const bool hotAndCold = document->GetElementById("surface-center-temperature")->GetInnerRML() !=
         document->GetElementById("surface-side-temperature")->GetInnerRML();
     const auto* freeTension = document->GetElementById("center-lid-free-tension");
     const auto* heldTension = document->GetElementById("center-lid-held-tension");
     const bool tensionReadout = freeTension && heldTension && !freeTension->GetInnerRML().empty() &&
         !heldTension->GetInnerRML().empty() && freeTension->GetInnerRML() != heldTension->GetInnerRML();
+    const auto* bondState = document->GetElementById("center-bond-state");
+    const auto* bondFractureWork = document->GetElementById("center-bond-surface");
+    const auto* bondElasticBefore = document->GetElementById("center-bond-before");
+    const auto* bondElasticAfter = document->GetElementById("center-bond-after");
+    const auto* bondReleased = document->GetElementById("center-bond-release");
+    const bool bondReadout = bondState && bondFractureWork && bondElasticBefore && bondElasticAfter && bondReleased &&
+        bondState->GetInnerRML().starts_with("Broken at ") && bondFractureWork->GetInnerRML().starts_with("19.") &&
+        bondFractureWork->GetInnerRML() == bondElasticBefore->GetInnerRML() &&
+        bondElasticAfter->GetInnerRML() == "0.000 mJ" && bondReleased->GetInnerRML() == "0.000 mJ";
     const bool resetSelection = click("surface-same-supply") &&
         inspector.takeSurfaceHeatingSelection() == MantleConvection::Enabled && !inspector.takeSurfaceHeatingSelection();
-    std::printf("[surface-heating] Clicks and distinct surface readouts: %s\n", hotAndCold && tensionReadout && resetSelection ? "PASS" : "FAIL");
-    return hotAndCold && tensionReadout && resetSelection;
+    std::printf("[surface-heating] Clicks and distinct surface readouts: %s\n", hotAndCold && tensionReadout && bondReadout && resetSelection ? "PASS" : "FAIL");
+    return hotAndCold && tensionReadout && bondReadout && resetSelection;
 }
 
 } // namespace derivean::application::test

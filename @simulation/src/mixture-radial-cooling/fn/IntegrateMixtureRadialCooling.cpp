@@ -12,7 +12,7 @@ std::optional<MixtureCoolingBoundary> integrateMixtureRadialCooling(
     const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, std::span<MixtureCoolingShell> shells,
     double initialSurfaceTemperatureKelvin, double surfaceResistance, double emissivity,
     double firstStepSeconds, double stepGrowth, double elapsedSeconds,
-    PrepareCoolingStep prepareStep
+    PrepareCoolingStep prepareStep, const ObserveCoolingStep& observeStep
 ) {
     MixtureCoolingBoundary boundary{initialSurfaceTemperatureKelvin,
         material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, initialSurfaceTemperatureKelvin, 0.0)};
@@ -40,6 +40,7 @@ std::optional<MixtureCoolingBoundary> integrateMixtureRadialCooling(
             material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, *nextSurface, 0.0);
         boundary.emittedJoulesPerSquareMeter += step * boundary.radiativeFluxWattsPerSquareMeter;
         currentSeconds += step;
+        if (observeStep) observeStep(shells, boundary.temperatureKelvin, currentSeconds);
     }
     return boundary;
 }

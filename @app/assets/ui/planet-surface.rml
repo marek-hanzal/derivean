@@ -52,6 +52,14 @@
             <div class="metric-row"><span class="metric-label">Free peak tension</span><span id="center-lid-free-tension" class="metric-warm"></span></div>
             <div class="metric-row"><span class="metric-label">Mean tension if held</span><span id="center-lid-held-tension" class="metric-value"></span></div>
         </div>
+        <div class="diagnostic-card">
+            <div class="panel-heading">Surface bond</div>
+            <div class="metric-row"><span class="metric-label">Contact</span><span id="center-bond-state" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Elastic energy before</span><span id="center-bond-before" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Elastic energy after</span><span id="center-bond-after" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">New surfaces</span><span id="center-bond-surface" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Released energy</span><span id="center-bond-release" class="metric-value"></span></div>
+        </div>
     </div>
 </body>
 </rml>

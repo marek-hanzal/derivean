@@ -48,20 +48,24 @@ using namespace postImpact;
 
 int runPostImpactSurfacePatchTests() {
     using namespace postImpact;
+    constexpr LidBondGeometry geometry{0.125, 0.0625};
     constexpr double hundredDays = 100.0 * 86400.0;
     constexpr double thousandYears = 1000.0 * 365.25 * 86400.0;
-    const auto start = evaluatePostImpactPatch(0.0, MantleConvection::Disabled);
-    const auto symmetric = evaluatePostImpactPatch(hundredDays, MantleConvection::Enabled);
+    const auto start = evaluatePostImpactPatch(0.0, MantleConvection::Disabled, coolingSamplesPerDoubling, geometry);
+    constexpr double oneDay = 86400.0;
+    const auto early = evaluatePostImpactPatch(oneDay, MantleConvection::Disabled, coolingSamplesPerDoubling, geometry);
+    const auto checkpoint = evaluatePostImpactPatch(10.0 * oneDay, MantleConvection::Disabled, coolingSamplesPerDoubling, geometry);
+    const auto symmetric = evaluatePostImpactPatch(hundredDays, MantleConvection::Enabled, coolingSamplesPerDoubling, geometry);
     const auto radial = evaluatePostImpactCooling(hundredDays);
     const auto began = std::chrono::steady_clock::now();
-    const auto asymmetric = evaluatePostImpactPatch(hundredDays, MantleConvection::Disabled);
+    const auto asymmetric = evaluatePostImpactPatch(hundredDays, MantleConvection::Disabled, coolingSamplesPerDoubling, geometry);
     const double measuredMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
-    const auto refined = evaluatePostImpactPatch(hundredDays, MantleConvection::Disabled, 2U * coolingSamplesPerDoubling);
-    const auto oldPatch = evaluatePostImpactPatch(thousandYears, MantleConvection::Disabled);
+    const auto refined = evaluatePostImpactPatch(hundredDays, MantleConvection::Disabled, 2U * coolingSamplesPerDoubling, geometry);
+    const auto oldPatch = evaluatePostImpactPatch(thousandYears, MantleConvection::Disabled, coolingSamplesPerDoubling, geometry);
     const auto refinedOldPatch = evaluatePostImpactPatch(thousandYears, MantleConvection::Disabled, 2U * coolingSamplesPerDoubling);
-    if (!start || !symmetric || !radial || !asymmetric || !refined || !oldPatch || !refinedOldPatch) {
-        std::fprintf(stderr, "[post-impact-patch] Checkpoints evaluated: %d %d %d %d %d %d %d\n",
-            bool(start), bool(symmetric), bool(radial), bool(asymmetric), bool(refined), bool(oldPatch), bool(refinedOldPatch));
+    if (!start || !early || !checkpoint || !symmetric || !radial || !asymmetric || !refined || !oldPatch || !refinedOldPatch) {
+        std::fprintf(stderr, "[post-impact-patch] Checkpoints evaluated: %d %d %d %d %d %d %d %d %d\n",
+            bool(start), bool(early), bool(checkpoint), bool(symmetric), bool(radial), bool(asymmetric), bool(refined), bool(oldPatch), bool(refinedOldPatch));
         return 1;
     }
     const bool sameStart = std::all_of(start->columns.begin(), start->columns.end(), [](const auto& column) {
@@ -133,7 +137,30 @@ int runPostImpactSurfacePatchTests() {
         -lid.freeMeanStrain * postImpactColumnWidthMeters, lid.freePeakTensionPascals / 1e6, lid.heldMeanTensionPascals / 1e6,
         lid.freeElasticEnergyJoulesPerSquareMeter, fineLid.freePeakTensionPascals / 1e6, fineLid.heldMeanTensionPascals / 1e6,
         rimOverlapMeters);
-    return passed && lidStress ? 0 : 1;
+    const auto& bond = asymmetric->centerLidBond;
+    const auto& olderBond = oldPatch->centerLidBond;
+    const auto& fineBond = refined->centerLidBond;
+    const bool brokenBond = !start->centerLidBond.contact && !symmetric->centerLidBond.contact &&
+        early->centerLidBond.contact && !early->centerLidBond.contact->broken && !early->centerLidBond.fractureAgeSeconds &&
+        bond.fractureAgeSeconds && checkpoint->centerLidBond.fractureAgeSeconds == bond.fractureAgeSeconds &&
+        olderBond.fractureAgeSeconds == bond.fractureAgeSeconds &&
+        fineBond.fractureAgeSeconds &&
+        std::abs(*bond.fractureAgeSeconds - *fineBond.fractureAgeSeconds) < 0.03 * *fineBond.fractureAgeSeconds &&
+        bond.contact && bond.contact->broken && bond.contact->releasedMechanicalEnergyJoules == 0.0 &&
+        bond.contact->remainingElasticEnergyJoules == 0.0 && olderBond.contact &&
+        olderBond.contact->releasedMechanicalEnergyJoules == bond.contact->releasedMechanicalEnergyJoules &&
+        std::abs(bond.contact->initialElasticEnergyJoules - bond.contact->remainingElasticEnergyJoules -
+            bond.contact->newSurfaceEnergyJoules - bond.contact->releasedMechanicalEnergyJoules) < 1e-14;
+    if (bond.contact) {
+        std::printf("[post-impact-patch] bond %s | age %.8f days, refined %.8f days, stress %.3f MPa, energy %.6f mJ, "
+            "surfaces %.6f mJ, released %.6f mJ.\n", brokenBond ? "PASS" : "FAIL",
+            bond.fractureAgeSeconds.value_or(0.0) / 86400.0, fineBond.fractureAgeSeconds.value_or(0.0) / 86400.0,
+            bond.contact->normalStressPascals / 1e6, bond.contact->initialElasticEnergyJoules * 1000.0,
+            bond.contact->newSurfaceEnergyJoules * 1000.0, bond.contact->releasedMechanicalEnergyJoules * 1000.0);
+    } else {
+        std::printf("[post-impact-patch] bond missing after 100 d.\n");
+    }
+    return passed && lidStress && brokenBond ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

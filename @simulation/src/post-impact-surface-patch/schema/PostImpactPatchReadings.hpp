@@ -1,5 +1,6 @@
 #pragma once
 
+#include "post-impact-lid-bond/schema/LidBondReading.hpp"
 #include "post-impact-surface-patch/constant/PostImpactPatchLayout.hpp"
 #include "post-impact-surface-patch/schema/PostImpactColumnReadings.hpp"
 #include "thermoelastic-strip/schema/ThermoelasticStripResponse.hpp"
@@ -14,6 +15,7 @@ struct PostImpactPatchReadings {
     double sidesToCornersJoulesPerSquareMeter;
     double energyResidualJoulesPerSquareMeter;
     thermoelasticStrip::ThermoelasticStripResponse centerLidStress;
+    LidBondReading centerLidBond;
 };
 
 } // namespace derivean::simulation::postImpact
