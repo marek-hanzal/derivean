@@ -30,8 +30,19 @@ namespace {
         volumeChange.totalCubicMetersPerSquareMeter, volumeChange.solidCoolingCubicMetersPerSquareMeter};
 }
 
+[[nodiscard]] LidBondReading sampleLidBond(LidBondReading bond, std::optional<LidBondGeometry> geometry,
+    const PostImpactPatchColumn& profile, double solidDepthMeters) {
+    if (!geometry || solidDepthMeters < geometry->faceHeightMeters) return bond;
+    const bool fractured = bond.fractureAgeSeconds.has_value();
+    const double intactTraction = fractured ? measurePostImpactSurfaceLayerStressPascals(
+        profile.shells, profile.surfaceTemperatureKelvin, solidDepthMeters, geometry->faceHeightMeters) : 0.0;
+    bond.openingMeters = measurePostImpactLidBondOpeningMeters(fractured, *geometry, intactTraction);
+    return bond;
+}
+
 [[nodiscard]] std::optional<PostImpactPatchReadings> evaluateUniformPatch(double elapsedSeconds,
-    std::uint32_t samplesPerDoubling, const mixtureRadialCooling::ObserveCoolingStep& observeStep) {
+    std::uint32_t samplesPerDoubling, const mixtureRadialCooling::ObserveCoolingStep& observeStep,
+    const LidBondReading& bond, std::optional<LidBondGeometry> bondGeometry) {
     auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
     if (!setup) return std::nullopt;
     const auto boundary = integratePostImpactRadialCooling(
@@ -44,6 +55,7 @@ namespace {
     readings.energyResidualJoulesPerSquareMeter = readings.columns.size() *
         (column.radiatedEnergyJoulesPerSquareMeter - column.storedEnergyLossJoulesPerSquareMeter);
     readings.centerLidStress = measurePostImpactLidStress(profile.shells, profile.surfaceTemperatureKelvin, column.solidDepthMeters);
+    readings.centerLidBond = sampleLidBond(bond, bondGeometry, profile, column.solidDepthMeters);
     return readings;
 }
 
@@ -75,11 +87,7 @@ std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSec
         };
     }
     if (centerConvection == MantleConvection::Enabled || elapsedSeconds == 0.0) {
-        auto result = evaluateUniformPatch(elapsedSeconds, samplesPerDoubling, observeStep);
-        if (result) {
-            result->centerLidBond = bond;
-        }
-        return result;
+        return evaluateUniformPatch(elapsedSeconds, samplesPerDoubling, observeStep, bond, bondGeometry);
     }
     const auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
     if (!setup) return std::nullopt;
@@ -168,7 +176,8 @@ std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSec
     PostImpactPatchReadings readings{{cornerReadings, sideReadings, cornerReadings,
         sideReadings, centerReadings, sideReadings, cornerReadings, sideReadings, cornerReadings},
         4.0 * integratedHeat.centerToSideJoulesPerSquareMeter, 8.0 * integratedHeat.sideToCornerJoulesPerSquareMeter, 0.0,
-        measurePostImpactLidStress(center.shells, center.surfaceTemperatureKelvin, centerReadings.solidDepthMeters), bond, strip};
+        measurePostImpactLidStress(center.shells, center.surfaceTemperatureKelvin, centerReadings.solidDepthMeters),
+        sampleLidBond(bond, bondGeometry, center, centerReadings.solidDepthMeters), strip};
     for (const auto& column : readings.columns) {
         readings.energyResidualJoulesPerSquareMeter += column.radiatedEnergyJoulesPerSquareMeter -
             column.storedEnergyLossJoulesPerSquareMeter;

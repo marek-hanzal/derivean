@@ -1,10 +1,12 @@
 #include "post-impact-patch-heat/fn/SolvePatchFaceHeat.hpp"
 #include "phase-change/constant/DryPeridotitePhaseChange.hpp"
+#include "post-impact-lid-bond/fn/EvaluatePostImpactLidBond.hpp"
 #include "post-impact-relief/constant/PostImpactPhaseDensity.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
 #include "post-impact-surface-patch/constant/PostImpactColumnWidth.hpp"
 #include "post-impact-surface-patch/fn/EvaluatePostImpactPatch.hpp"
+#include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
 #include "silicate-elasticity/constant/ForsteriteThermalExpansion.hpp"
 
 #include <algorithm>
@@ -70,6 +72,15 @@ using namespace postImpact;
     return std::abs(volume.totalCubicMetersPerSquareMeter - (remainingVolume - referenceVolume)) < 1e-9 &&
         volume.solidCoolingCubicMetersPerSquareMeter < 0.0 &&
         molten.totalCubicMetersPerSquareMeter == 0.0 && molten.solidCoolingCubicMetersPerSquareMeter == 0.0;
+}
+
+[[nodiscard]] bool verifiesLidBondOpening(LidBondGeometry geometry) noexcept {
+    constexpr double strain = 0.001;
+    constexpr double traction = strain * silicateElasticity::forsteriteYoungModulusPascalsAt1200Kelvin;
+    const double opening = measurePostImpactLidBondOpeningMeters(true, geometry, traction);
+    return std::abs(opening - strain * geometry.centerSpacingMeters) < 1e-15 &&
+        measurePostImpactLidBondOpeningMeters(true, geometry, -traction) == 0.0 &&
+        measurePostImpactLidBondOpeningMeters(false, geometry, traction) == 0.0;
 }
 
 } // namespace
@@ -192,7 +203,18 @@ int runPostImpactSurfacePatchTests() {
     } else {
         std::printf("[post-impact-patch] bond missing after 100 d.\n");
     }
-    return passed && lidStress && brokenBond ? 0 : 1;
+    const auto& checkpointOpening = checkpoint->centerLidBond.openingMeters;
+    const bool opening = verifiesLidBondOpening(geometry) &&
+        !start->centerLidBond.openingMeters && !symmetric->centerLidBond.openingMeters &&
+        early->centerLidBond.openingMeters == 0.0 && checkpointOpening && bond.openingMeters && fineBond.openingMeters &&
+        olderBond.openingMeters && *checkpointOpening > 0.0 && *bond.openingMeters > *checkpointOpening &&
+        *olderBond.openingMeters < geometry.centerSpacingMeters &&
+        *bond.openingMeters < geometry.centerSpacingMeters &&
+        std::abs(*bond.openingMeters - *fineBond.openingMeters) < 0.05 * *fineBond.openingMeters;
+    std::printf("[post-impact-patch] local opening %s | %.6f mm at 10 d, %.6f mm at 100 d (refined %.6f mm), %.6f mm at 1000 yr.\n",
+        opening ? "PASS" : "FAIL", 1000.0 * checkpointOpening.value_or(0.0), 1000.0 * bond.openingMeters.value_or(0.0),
+        1000.0 * fineBond.openingMeters.value_or(0.0), 1000.0 * olderBond.openingMeters.value_or(0.0));
+    return passed && lidStress && brokenBond && opening ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

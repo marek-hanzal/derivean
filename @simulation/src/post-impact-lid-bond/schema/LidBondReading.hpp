@@ -10,6 +10,7 @@ struct LidBondReading {
     std::optional<brittleBond::BrittleBondResponse> contact;
     std::optional<double> fractureAgeSeconds;
     double sampleAgeSeconds = 0.0;
+    std::optional<double> openingMeters;
 };
 
 } // namespace derivean::simulation::postImpact

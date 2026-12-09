@@ -1,9 +1,12 @@
 #pragma once
 
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
+#include "planet-surface-bond/constant/SurfaceLidBondGeometry.hpp"
 #include "post-impact-lid-bond/schema/LidBondReading.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
+
+#include <cstdio>
 
 namespace derivean::application::ui {
 
@@ -12,6 +15,14 @@ inline void publishLidBondReadings(Rml::ElementDocument& document, const simulat
         setDocumentElementNumber(document, "center-bond-state", "Broken at %.3f d", *bond.fractureAgeSeconds / orbit::secondsPerDay);
     } else {
         setDocumentElementText(document, "center-bond-state", bond.contact ? "Intact" : "Waiting for solid layer");
+    }
+    if (bond.openingMeters) {
+        char opening[64];
+        std::snprintf(opening, sizeof(opening), "%.3f mm / %.0f mm cell",
+            1000.0 * *bond.openingMeters, 1000.0 * surfaceLidBondGeometry.centerSpacingMeters);
+        setDocumentElementText(document, "center-bond-opening", opening);
+    } else {
+        setDocumentElementText(document, "center-bond-opening", "—");
     }
     const auto publishEnergy = [&](const char* identifier, double millijoules) {
         if (bond.contact) {

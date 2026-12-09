@@ -1,5 +1,6 @@
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 
+#include "planet-surface-bond/constant/SurfaceLidBondGeometry.hpp"
 #include "planet-surface-drop/constant/SurfaceDropFixture.hpp"
 #include "post-impact-ledge/fn/EvaluatePostImpactLedge.hpp"
 #include "surface-strip-fixture/constant/SurfaceStripFixtureDimensions.hpp"
@@ -10,7 +11,7 @@ namespace derivean::application {
 
 std::optional<SurfaceCoolingReadings> evaluateSurfaceCooling(SurfaceCoolingRequest request) {
     using namespace simulation::postImpact;
-    const auto patch = evaluatePostImpactPatch(request.seconds, request.centerConvection, coolingSamplesPerDoubling, surfaceLedgeBondGeometry);
+    const auto patch = evaluatePostImpactPatch(request.seconds, request.centerConvection, coolingSamplesPerDoubling, surfaceLidBondGeometry);
     if (!patch) return std::nullopt;
     const auto& singleBond = patch->centerLidBond;
     const auto ledge = evaluatePostImpactLedge(singleBond.contact.has_value(), singleBond.fractureAgeSeconds, request.seconds,

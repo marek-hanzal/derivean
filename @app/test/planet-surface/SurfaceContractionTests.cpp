@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 
+#include "planet-surface-bond/constant/SurfaceLidBondGeometry.hpp"
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -10,6 +11,25 @@
 #include <cstdio>
 
 namespace derivean::application::test {
+
+namespace {
+
+[[nodiscard]] bool verifiesSubvoxelOpening() {
+    using namespace engine::surfaceExplorer;
+    using namespace simulation::postImpact;
+    const auto cooling = evaluateSurfaceCooling({10.0 * 86400.0, MantleConvection::Disabled});
+    if (!cooling) return false;
+    const auto& bond = cooling->patch.centerLidBond;
+    if (!bond.fractureAgeSeconds || !bond.openingMeters || *bond.openingMeters <= 0.0 ||
+        *bond.openingMeters >= surfaceLidBondGeometry.centerSpacingMeters) return false;
+    constexpr SurfaceExplorer site{};
+    const auto patch = buildSurfaceHeatingPatch(site, *cooling);
+    std::array<render::world::SurfaceVoxelFace, render::world::maximumSurfaceVoxelFaces> storage{};
+    const auto faces = render::world::buildSurfaceVoxelFaces(patch.relief, storage);
+    return faces.empty() && readSurfaceExplorerGroundElevationMeters(site, surfaceRadiusMeters, &patch.relief) == 0.0;
+}
+
+} // namespace
 
 bool verifySurfaceContraction() {
     using namespace engine::surfaceExplorer;
@@ -54,9 +74,10 @@ bool verifySurfaceContraction() {
     const bool fallsAtRim = ground() == centerElevation && explorer.altitudeMeters > 0.0 && explorer.radialVelocityMetersPerSecond < 0.0;
     advanceSurfaceExplorer(explorer, {}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared, 100000.0, 0.2, &relief);
     const bool landsOnCenter = ground() == centerElevation && explorer.altitudeMeters == 0.0;
-    std::printf("[surface-contraction] extra shrinkage=%d mesh=%d walking=%d | center %.4f m, rim %.4f m\n",
-        changesTerrain, exposedRim, startsOnRim && fallsAtRim && landsOnCenter, centerElevation, rimElevation);
-    return changesTerrain && exposedRim && startsOnRim && fallsAtRim && landsOnCenter;
+    const bool subvoxelOpening = verifiesSubvoxelOpening();
+    std::printf("[surface-contraction] extra shrinkage=%d mesh=%d walking=%d subvoxel opening=%d | center %.4f m, rim %.4f m\n",
+        changesTerrain, exposedRim, startsOnRim && fallsAtRim && landsOnCenter, subvoxelOpening, centerElevation, rimElevation);
+    return changesTerrain && exposedRim && startsOnRim && fallsAtRim && landsOnCenter && subvoxelOpening;
 }
 
 } // namespace derivean::application::test

@@ -47,11 +47,13 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     const bool tensionReadout = freeTension && heldTension && !freeTension->GetInnerRML().empty() &&
         !heldTension->GetInnerRML().empty() && freeTension->GetInnerRML() != heldTension->GetInnerRML();
     const auto* bondState = document->GetElementById("center-bond-state");
+    const auto* bondOpening = document->GetElementById("center-bond-opening");
     const auto* bondFractureWork = document->GetElementById("center-bond-surface");
     const auto* bondElasticBefore = document->GetElementById("center-bond-before");
     const auto* bondElasticAfter = document->GetElementById("center-bond-after");
     const auto* bondReleased = document->GetElementById("center-bond-release");
-    const bool bondReadout = bondState && bondFractureWork && bondElasticBefore && bondElasticAfter && bondReleased &&
+    const bool bondReadout = bondState && bondOpening && bondFractureWork && bondElasticBefore && bondElasticAfter && bondReleased &&
+        bondOpening->GetInnerRML() == "0.005 mm / 125 mm cell" &&
         bondState->GetInnerRML().starts_with("Broken at ") && bondFractureWork->GetInnerRML().starts_with("19.") &&
         bondFractureWork->GetInnerRML() == bondElasticBefore->GetInnerRML() &&
         bondElasticAfter->GetInnerRML() == "0.000 mJ" && bondReleased->GetInnerRML() == "0.000 mJ";
