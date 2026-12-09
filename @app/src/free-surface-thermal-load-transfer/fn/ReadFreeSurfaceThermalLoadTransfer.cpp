@@ -1,5 +1,7 @@
 #include "free-surface-thermal-load-transfer/fn/ReadFreeSurfaceThermalLoadTransfer.hpp"
 
+#include "crack-bridge-tension/constant/AnnealedGlassBridgeReference.hpp"
+#include "crack-bridge-tension/fn/EvaluateCrackBridgeTension.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-thermal-onset/constant/FreeSurfaceThermalStrength.hpp"
 #include "post-impact-lid-bond/constant/OlivineCleavage.hpp"
@@ -8,6 +10,7 @@
 
 #include <array>
 #include <utility>
+#include <vector>
 
 namespace derivean::application::freeSurfaceThermalLoadTransfer {
 
@@ -28,7 +31,22 @@ std::optional<FreeSurfaceThermalLoadTransfer> readFreeSurfaceThermalLoadTransfer
         connectors, strip, onset->sectionsAtThreshold, channelGeometry.cellLengthMeters, channelGeometry.widthMeters,
         youngModulusPascals, simulation::postImpact::olivineSingleCleavageSurfaceEnergyJoulesPerSquareMeter);
     if (!transfer) return std::nullopt;
-    return FreeSurfaceThermalLoadTransfer{std::move(*onset), *transfer};
+    using namespace simulation::crackBridgeTension;
+    std::optional<CrackBridgeTension> annealedBridgeTrial;
+    if (transfer->weakStripOpens) {
+        std::vector<double> bondedAreasSquareMeters;
+        bondedAreasSquareMeters.reserve(onset->sectionsAtThreshold.size());
+        for (const std::size_t section : onset->sectionsAtThreshold) {
+            bondedAreasSquareMeters.push_back(strip[section].thicknessMeters * (channelGeometry.widthMeters / 2.0));
+        }
+        const auto& restraint = transfer->restraint;
+        annealedBridgeTrial = evaluateCrackBridgeTension(
+            restraint.connectorStiffnessNewtonsPerMeter, restraint.stripStiffnessNewtonsPerMeter,
+            bondedAreasSquareMeters,
+            annealedGlassBridgeStiffnessPerAreaNewtonsPerCubicMeter, annealedGlassBridgeTensileStrengthPascals,
+            restraint.restrainedContractionMeters);
+    }
+    return FreeSurfaceThermalLoadTransfer{std::move(*onset), *transfer, annealedBridgeTrial};
 }
 
 } // namespace derivean::application::freeSurfaceThermalLoadTransfer

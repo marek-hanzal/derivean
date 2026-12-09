@@ -41,6 +41,11 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Ager, C., Seitz, A., & Wall, W. A. (2021).** *A consistent and versatile computational approach for general fluid-structure-contact interaction problems.* International Journal for Numerical Methods in Engineering, 122(19), 5279–5312. [DOI](https://doi.org/10.1002/nme.6556).
   - **Informs:** Equations 10–12 state the nonadhesive normal-contact conditions used by the [cut strip test](architecture.md#closing-and-reopening-the-cut-strip). The test uses an axial quasistatic specialization.
 
+## Annealed crack bridges
+
+- **Doquet, V., Ben Ali, N., Chabert, E., & Bouyer, F. (2015).** *Experimental and numerical study of crack healing in a nuclear glass.* Mechanics of Materials, 80, 145–162. [DOI](https://doi.org/10.1016/j.mechmat.2014.09.003). [Accepted manuscript](https://hal.science/hal-01082803).
+  - **Informs:** The normal spring law for solid bridges, the fitted stiffness per area in Fig. 15 and the lower endpoint of the estimated 27–39 MPa tensile strength after vacuum annealing. The [prepared bridge test](architecture.md#tensile-proof-of-a-prepared-annealed-bridge) uses these as a borosilicate mechanical analog.
+
 ## Shear bond fracture
 
 - **Kolawole, O., Ngoma, M. C., & Olorode, O. (2025).** *Experimental and Computational Insights into the Nanomechanical Characterization of Ultramafic Rocks for Geologic Hydrogen Production and Storage.* Rock Mechanics and Rock Engineering, 58, 10595–10612. [DOI](https://doi.org/10.1007/s00603-025-04654-x).

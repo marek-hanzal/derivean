@@ -477,6 +477,14 @@ The existing elastic equilibrium has one active strip for $d>0$ and two for $d<0
 
 The actuator work since the open reference equals $U(d)-U(d_0)$, where $U(d)=n k_s x d/2$ is the energy of the active strips and connectors. This is the integral of the signed end reaction, piecewise linear through zero. The normal-contact cycle is reversible with zero net work and preserves the first event's fracture ledger. It resolves static equilibria at imposed displacements and omits sliding, buckling, dynamics, stiffness recovery and thermal feedback. A subsequent tensile load opens the same cut path. [Unilateral contact reference](credits.md#unilateral-contact)
 
+#### Tensile proof of a prepared annealed bridge
+
+Freeze the same first-cut geometry and compare unloaded, unbonded contact with a specimen prepared with a solid bridge across the full nominal area of every cut. Both start stress-free with their faces in contact. Pull to the same end displacement used by **Pull apart** in the contact test. The dry strip carries zero tension. For the prepared comparison each bridge of area $A_i$ adds compliance $1/(\kappa A_i)$ in series with the strip. Use the bridge stiffness per area $\kappa=10^{15}$ N/m³ and a tensile limit of 27 MPa from the lower end of the inferred range for the vacuum-annealed borosilicate specimen in Doquet et al. (2015), Fig. 15. The glass reference is a prescribed mechanical analog in the captured strip geometry.
+
+The original connectors and intact strip retain their stiffnesses. Every bridge in the cut strip carries the same axial force $F$, and the total extension across its bridges is $F\sum_i 1/(\kappa A_i)$. The smallest bonded area limits the tensile force to $\sigma_{\mathrm{limit}}\min_i A_i$. If the pull reaches the limit, stop the comparison at that displacement and evaluate the dry control there as well. A linear ramp from zero has work equal to half the final end force times the tested displacement. Independently sum the elastic energy of the connector and both strips, including bridge compliance, for the ledger.
+
+The prepared case prescribes the cooled bonded area and its constitutive law. It resolves the mechanical proof pull without evolving heat, allocating fill material or predicting bond coverage and annealing time for dry peridotite. The proof leaves the earlier fracture event and liquid inventory as the captured reference. [Annealed crack bridge reference](credits.md#annealed-crack-bridges)
+
 #### Well-mixed reference
 
 The prior comparison uses one enthalpy per well-mixed 2 m column, the same latent heat and top radiation, and no vertical conduction. It remains a simulation reference and is covered by the fixed-depth analytical cooling test. The layered bench uses the same mass inventory and initial relief to isolate the effect of resolving depth.

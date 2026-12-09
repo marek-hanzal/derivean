@@ -55,7 +55,8 @@ void publishFreeSurfaceThermalLoadTransfer(Rml::ElementDocument& document,
     char storedEnergy[32] = "—";
     char energy[64] = "—";
     if (reading) {
-        const auto& [onset, transfer] = *reading;
+        const auto& onset = reading->onset;
+        const auto& transfer = reading->transfer;
         const char* outcome = "Section held · insufficient release";
         if (transfer.weakStripOpens) {
             outcome = transfer.neighborPeakTensionAfterPascals >= upperCoolingTensileStrengthPascals

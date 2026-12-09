@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Crack contact</title>
+    <title>DeRivean · Cooled crack bridge</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -75,6 +75,14 @@
         <div class="metric-row"><span class="metric-label">Total gap</span><span id="crack-contact-gap" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Compression per cut</span><span id="crack-contact-force" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">End work from open</span><span id="crack-contact-work" class="metric-value"></span></div>
+        <div class="section-divider"></div>
+        <div class="panel-heading simulation-time-heading">
+            <span>Proof pull after cooling</span><span id="crack-bridge-status" class="metric-value"></span>
+        </div>
+        <div class="metric-row"><span class="metric-label">Dry force / gap</span><span id="crack-bridge-dry" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Glass bridge force / stretch</span><span id="crack-bridge-annealed" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Peak stress / limit</span><span id="crack-bridge-stress" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Work / stored</span><span id="crack-bridge-work" class="metric-value"></span></div>
         <div class="section-divider"></div>
         <div class="panel-heading">Elastic skin test</div>
         <div class="time-jump-group">
