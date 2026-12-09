@@ -35,6 +35,9 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
             minimumElevation = std::min(minimumElevation, elevation);
             maximumElevation = std::max(maximumElevation, elevation);
         }
+        if (relief->shearPlacement) {
+            maximumElevation += 2.0 * engine::surfaceExplorer::shearSpecimenHeightMeters;
+        }
     }
     const double occluderRadius = planetRadiusMeters + minimumElevation;
     const double maximumSurfaceRadius = planetRadiusMeters + maximumElevation;

@@ -1,8 +1,11 @@
 #pragma once
 
+#include "phase-change/constant/DryPeridotitePhaseChange.hpp"
+#include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface-heating/schema/SurfaceHeatingPatch.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-shear-mesh/fn/BuildSurfaceShearFaces.hpp"
 #include "surface-voxel-mesh/fn/BuildSurfaceVoxelFaces.hpp"
 
 namespace derivean::render::world {
@@ -35,7 +38,14 @@ namespace derivean::render::world {
         uniforms.patchColumns[column] = {patch.emission[column],
             static_cast<float>(surfaceVoxelColumnElevationMeters(relief.columns[column]))};
     }
-    return static_cast<std::uint32_t>(buildSurfaceVoxelFaces(relief, uniforms.voxelFaces).size());
+    const auto faces = std::span{uniforms.voxelFaces};
+    const auto terrainCount = buildSurfaceVoxelFaces(relief, faces.first<maximumSurfaceVoxelFaces>()).size();
+    if (!relief.shearPlacement) return static_cast<std::uint32_t>(terrainCount);
+    static const auto carrierEmission = computeSurfaceEmissionRadiance(
+        ::derivean::simulation::phaseChange::dryPeridotitePhaseChange.liquidusKelvin);
+    uniforms.shearCarrierEmission = {carrierEmission, 0.0f};
+    const auto shearFaces = std::span<SurfaceVoxelFace, maximumSurfaceShearFaces>{faces.data() + terrainCount, maximumSurfaceShearFaces};
+    return static_cast<std::uint32_t>(terrainCount + buildSurfaceShearFaces(relief, shearFaces));
 }
 
 } // namespace derivean::render::world

@@ -1,11 +1,14 @@
 #include "GpuContractTests.hpp"
 
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
+#include "planet-surface-shear/constant/SurfaceShearFixture.hpp"
+#include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-shear-mesh/fn/BuildSurfaceShearFaces.hpp"
 #include "surface-voxel-mesh/fn/BuildSurfaceVoxelFaces.hpp"
 
 #include <array>
@@ -13,6 +16,51 @@
 #include <cstdio>
 
 namespace derivean::application::test {
+
+namespace {
+
+bool verifySurfaceShearMotion(double radius, engine::surfaceExplorer::SurfaceRelief relief) {
+    using namespace engine::surfaceExplorer;
+    relief.columns.fill(relief.reference);
+    auto trial = makeSurfaceShearTrial(10.0 * 86400.0);
+    placeSurfaceShearTrial(trial, relief);
+    if (!relief.shearPlacement) return false;
+    const glm::dvec2 origin = relief.shearPlacement->originMeters;
+    const auto sampleElevation = [&](glm::dvec2 footprint) {
+        return sampleSurfaceReliefElevationMeters(relief, {footprint.x / radius, 1.0, footprint.y / radius}, radius);
+    };
+    const double startingElevation = sampleElevation(origin);
+    trial.running = true;
+    if (!advanceSurfaceShearTrial(trial, 10.0) || trial.running) return false;
+    placeSurfaceShearTrial(trial, relief);
+    const glm::dvec2 destination = origin + glm::dvec2{trial.travel.secondDisplacementMeters, 0.0};
+    const auto [carrier, specimen] = buildSurfaceShearBoxes(*relief.shearPlacement, 0.0);
+    const glm::dvec2 exposedLiquid{(specimen.maximumMeters.x + carrier.maximumMeters.x) / 2.0, destination.y};
+    std::array<render::world::SurfaceVoxelFace, render::world::maximumSurfaceShearFaces> faces{};
+    const auto faceCount = render::world::buildSurfaceShearFaces(relief, faces);
+    const bool followsSolid = startingElevation == 0.125 && sampleElevation(origin) == 0.0 &&
+        sampleElevation(destination) == startingElevation && sampleElevation(exposedLiquid) == 0.0 &&
+        carrier.minimumMeters.x < specimen.minimumMeters.x && carrier.maximumMeters.x > specimen.maximumMeters.x &&
+        faceCount == faces.size() && faces[5].elevationsAndMaterial.x == startingElevation &&
+        faces[5].footprintMeters.x == static_cast<float>(specimen.minimumMeters.x);
+    const auto& momentum = trial.travel.momentum;
+    const double liquidMomentum = momentum.firstMomentumKilogramMetersPerSecond;
+    const double solidMomentum = momentum.secondMomentumKilogramMetersPerSecond;
+    const double initialMomentum = surfaceShearInitialMomentum.firstMomentumKilogramMetersPerSecond;
+    const double liquidMass = surfaceShearFace.firstMassKilograms;
+    const double solidMass = surfaceShearFace.secondMassKilograms;
+    const double initialEnergy = initialMomentum * initialMomentum / (2.0 * liquidMass);
+    const double remainingEnergy = liquidMomentum * liquidMomentum / (2.0 * liquidMass) +
+        solidMomentum * solidMomentum / (2.0 * solidMass);
+    constexpr double roundoffTolerance = 1e-12;
+    const bool balanceCloses = solidMomentum > 0.0 && momentum.accumulatedHeatJoules > 0.0 &&
+        std::abs(liquidMomentum + solidMomentum - initialMomentum) < roundoffTolerance &&
+        std::abs(initialEnergy - remainingEnergy - momentum.accumulatedHeatJoules) < roundoffTolerance;
+    std::printf("[surface-relief] moving solid mesh and support=%d momentum and energy=%d\n", followsSolid, balanceCloses);
+    return followsSolid && balanceCloses;
+}
+
+} // namespace
 
 bool verifySurfaceRelief() {
     using namespace engine::surfaceExplorer;
@@ -85,7 +133,7 @@ bool verifySurfaceRelief() {
         voxelOccupancy, exposedFaces, fitsAllFaces, followsGround, rendersBelowReference, wallStopsWalking, dropsWithGravity,
         landsOnRelief, levelFlight);
     return voxelOccupancy && exposedFaces && fitsAllFaces && followsGround && rendersBelowReference && wallStopsWalking &&
-        dropsWithGravity && landsOnRelief && levelFlight;
+        dropsWithGravity && landsOnRelief && levelFlight && verifySurfaceShearMotion(radius, relief);
 }
 
 } // namespace derivean::application::test

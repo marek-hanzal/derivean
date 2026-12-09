@@ -2,8 +2,10 @@
 
 #include "post-impact-surface-patch/constant/PostImpactPatchLayout.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
+#include "surface-shear-fixture/schema/SurfaceShearPlacement.hpp"
 
 #include <array>
+#include <optional>
 
 #include <glm/vec3.hpp>
 
@@ -16,6 +18,7 @@ struct SurfaceRelief {
     int columnWidthCells;
     SurfaceVoxelColumn reference;
     std::array<SurfaceVoxelColumn, ::derivean::simulation::postImpact::postImpactPatchColumnCount> columns;
+    std::optional<SurfaceShearPlacement> shearPlacement{};
 };
 
 } // namespace derivean::engine::surfaceExplorer

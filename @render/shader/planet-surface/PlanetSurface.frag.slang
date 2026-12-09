@@ -26,7 +26,12 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
             if (uniforms.patchColumns[region - 1u].w != uniforms.patchGeometry.z) discard;
         }
     }
-    const float3 thermalRadiance = region == 0u ? uniforms.emissionRadiance.xyz : uniforms.patchColumns[max(1u, region) - 1u].xyz;
+    float3 thermalRadiance = uniforms.emissionRadiance.xyz;
+    if (region == 10u) {
+        thermalRadiance = uniforms.shearCarrierEmission.xyz;
+    } else if (region != 0u) {
+        thermalRadiance = uniforms.patchColumns[region - 1u].xyz;
+    }
     const float3 emission = compressThermalGlobeHighlights(thermalRadiance);
     const float3 displayLinear = applyAgxToneMapping(reflected + emission, 0.94);
     const float grain = surfaceCellGain(input.chartMeters, input.wallGrain != 0u ?

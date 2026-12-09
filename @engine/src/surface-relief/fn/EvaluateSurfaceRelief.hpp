@@ -3,7 +3,9 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-shear-fixture/fn/BuildSurfaceShearBoxes.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
@@ -52,7 +54,13 @@ namespace derivean::engine::surfaceExplorer {
     if (up <= 0.0) return surfaceVoxelColumnElevationMeters(relief.reference);
     const glm::dvec2 footprintMeters = radiusMeters / up *
         glm::dvec2{glm::dot(surfaceDirection, relief.east), glm::dot(surfaceDirection, relief.south)};
-    return surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, footprintMeters));
+    const double ground = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, footprintMeters));
+    if (!relief.shearPlacement) return ground;
+    const auto& placement = *relief.shearPlacement;
+    const double fixtureBase = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, placement.originMeters));
+    const auto boxes = buildSurfaceShearBoxes(placement, fixtureBase);
+    const auto& solid = boxes[1];
+    return footprintContains(solid, footprintMeters) ? std::max(ground, solid.upperElevationMeters) : ground;
 }
 
 } // namespace derivean::engine::surfaceExplorer

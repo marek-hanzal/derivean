@@ -1,4 +1,5 @@
 #include "viscous-momentum-exchange/fn/AdvanceViscousMomentum.hpp"
+#include "viscous-shear-travel/fn/EvaluateViscousShearTravel.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -70,6 +71,22 @@ int runViscousMomentumExchangeTests() {
         !advanceViscousMomentum(face, initial, invalid) &&
         !advanceViscousMomentum(face, {invalid, -12.0, 3.0}, 1.0),
         "absent matter and invalid state or time are rejected");
+
+    using viscousShearTravel::evaluateViscousShearTravel;
+    constexpr ViscousMomentumFace travelFace{2.0, 2.0, 1.0, 1.0, 1.0};
+    constexpr ViscousMomentumState travelInitial{2.0, 0.0, 0.0};
+    const auto travel = evaluateViscousShearTravel(travelFace, travelInitial, 1.0);
+    const double expectedSecondTravel = 0.5 * std::exp(-1.0);
+    check(travel && near(travel->secondDisplacementMeters, expectedSecondTravel) &&
+        near(travel->firstDisplacementMeters, 1.0 - expectedSecondTravel),
+        "integrating the exponential velocity over one relaxation time gives the signed travel of both masses");
+    const auto ballistic = evaluateViscousShearTravel(inviscidFace, initial, 1.0);
+    check(ballistic && near(ballistic->firstDisplacementMeters, 4.0) && near(ballistic->secondDisplacementMeters, -2.0),
+        "both bodies keep their initial velocity without viscosity");
+    constexpr double shortSeconds = 1e-8;
+    const auto shortTravel = evaluateViscousShearTravel(travelFace, travelInitial, shortSeconds);
+    check(shortTravel && std::abs(shortTravel->secondDisplacementMeters / (0.25 * shortSeconds * shortSeconds) - 1.0) < 1e-8,
+        "short steps preserve the quadratic displacement of the initially stationary mass");
     return failures;
 }
 

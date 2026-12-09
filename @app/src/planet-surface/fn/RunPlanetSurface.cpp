@@ -6,9 +6,11 @@
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
+#include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
+#include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -37,42 +39,6 @@ constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
     return placeSurfaceExplorer({-std::sqrt(3.0) / 2.0, 0.5, 0.0});
 }
 
-[[nodiscard]] bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& graphicsDevice,
-    render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector, const SurfaceExplorer& explorer,
-    const SurfaceChunkStream& stream, const SurfaceNavigation& navigation, float temperatureKelvin,
-    const render::world::SurfaceHeatingPatch& heatingPatch) {
-    auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-    if (commands == nullptr) return false;
-    SDL_GPUTexture* screen = nullptr;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &screen, &width, &height)) {
-        SDL_CancelGPUCommandBuffer(commands);
-        return false;
-    }
-    bool drawn = true;
-    if (screen != nullptr) {
-        const float aspectRatio = input::computeDrawableAspectRatio(width, height);
-        if (navigation.opened) {
-            drawn = renderer.drawNavigationGlobe(commands, screen, navigation.camera, aspectRatio, temperatureKelvin,
-                static_cast<float>(simulation::postImpact::bareSurfaceEmissivity), surfaceExplorerDirection(explorer, radiusMeters));
-        } else {
-            auto* depth = graphicsDevice.prepareDepthTarget(width, height);
-            drawn = depth != nullptr && renderer.draw(commands, screen, depth, explorer, stream,
-                radiusMeters, temperatureKelvin, aspectRatio, &heatingPatch);
-        }
-        if (drawn) {
-            inspector.renderOverlay(commands, screen);
-        }
-    } else {
-        SDL_Delay(16U);
-    }
-    // A command buffer with a swapchain attachment must be submitted even on draw failure.
-    const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
-    inspector.finishFrameSubmission(submitted);
-    return drawn && submitted;
-}
-
 } // namespace
 
 int runPlanetSurface(SDL_Window* window) {
@@ -87,7 +53,8 @@ int runPlanetSurface(SDL_Window* window) {
     ui::DiagnosticHud inspector;
     if (!graphicsDevice.initialize(window) || !renderer.initialize(graphicsDevice) ||
         !inspector.initialize(graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
-                               input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") || !inspector.initializeSurfaceHeatingControls()) {
+                               input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
+        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls()) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
@@ -105,6 +72,14 @@ int runPlanetSurface(SDL_Window* window) {
     SurfaceCoolingWorker coolingWorker;
     auto coolingReadings = *initialPlanet;
     auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+    auto shearTrial = makeSurfaceShearTrial(coolingReadings.patch.centerLidBond.fractureAgeSeconds);
+    inspector.publishSurfaceShear(shearTrial);
+    const auto startShear = [&] {
+        if (shearTrial.fractureAgeSeconds && !shearTrial.running) {
+            shearTrial = makeSurfaceShearTrial(shearTrial.fractureAgeSeconds);
+            shearTrial.running = true;
+        }
+    };
     // Stand just south of the interior rim, looking into the center footprint.
     explorer.chartMeters.y = 0.5 * readSurfaceFootprintWidthMeters(heatingPatch.relief) + 4.0;
     explorer.yawRadians = 0.0;
@@ -113,6 +88,11 @@ int runPlanetSurface(SDL_Window* window) {
         const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
         coolingReadings = readings;
         heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+        if (shearTrial.fractureAgeSeconds != readings.patch.centerLidBond.fractureAgeSeconds) {
+            shearTrial = makeSurfaceShearTrial(readings.patch.centerLidBond.fractureAgeSeconds);
+            inspector.publishSurfaceShear(shearTrial);
+        }
+        placeSurfaceShearTrial(shearTrial, heatingPatch.relief);
         if (explorer.flying || explorer.altitudeMeters > 0.0) {
             const double ground = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
             explorer.altitudeMeters = std::max(0.0, explorer.altitudeMeters + previousGround - ground);
@@ -161,8 +141,13 @@ int runPlanetSurface(SDL_Window* window) {
                 runningClock = !runningClock;
                 continue;
             }
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_B && !event.key.repeat && !navigation.opened) {
+                startShear();
+                continue;
+            }
             if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) continue;
             const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
+            if (inspector.takeSurfaceShearRunRequest()) startShear();
             if (const auto selection = inspector.takeSurfaceHeatingSelection(); selection && *selection != requestedCenterConvection) {
                 requestedCenterConvection = *selection;
                 requestCooling(targetSeconds);
@@ -214,6 +199,10 @@ int runPlanetSurface(SDL_Window* window) {
             }
         }
 
+        if (advanceSurfaceShearTrial(shearTrial, realSeconds)) {
+            placeSurfaceShearTrial(shearTrial, heatingPatch.relief);
+            inspector.publishSurfaceShear(shearTrial);
+        }
         if (!navigation.opened) {
             advanceSurfaceExplorer(explorer, readPlanetSurfaceMotion(controls), radiusMeters, surfaceGravity,
                                    maximumAltitudeMeters, std::min(realSeconds, 0.1), &heatingPatch.relief);

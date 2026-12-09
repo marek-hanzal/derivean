@@ -1,6 +1,7 @@
 #include "GpuContractTests.hpp"
 
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
+#include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
@@ -13,7 +14,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     constexpr float pixelDensity = 2.0f;
     ui::DiagnosticHud inspector;
     if (!inspector.initialize(graphicsDevice, 2880U, 1800U, pixelDensity, "ui/planet-surface.rml") ||
-        !inspector.initializeSurfaceHeatingControls()) return false;
+        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls()) return false;
     auto* context = Rml::GetContext("derivean-diagnostics-overlay");
     auto* document = context == nullptr ? nullptr : context->GetDocument(0);
     if (!document) return false;
@@ -52,8 +53,22 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         bondElasticAfter->GetInnerRML() == "0.000 mJ" && bondReleased->GetInnerRML() == "0.000 mJ";
     const bool resetSelection = click("surface-same-supply") &&
         inspector.takeSurfaceHeatingSelection() == MantleConvection::Enabled && !inspector.takeSurfaceHeatingSelection();
-    std::printf("[surface-heating] Clicks and distinct surface readouts: %s\n", hotAndCold && tensionReadout && bondReadout && resetSelection ? "PASS" : "FAIL");
-    return hotAndCold && tensionReadout && bondReadout && resetSelection;
+    inspector.publishSurfaceShear(makeSurfaceShearTrial(std::nullopt));
+    const auto* shearButton = document->GetElementById("run-surface-shear");
+    const bool disabledBeforeBreak = shearButton && shearButton->HasAttribute("disabled");
+    auto shear = makeSurfaceShearTrial(cooling->patch.centerLidBond.fractureAgeSeconds);
+    inspector.publishSurfaceShear(shear);
+    const bool startsAfterBreak = click("run-surface-shear") && inspector.takeSurfaceShearRunRequest() &&
+        !inspector.takeSurfaceShearRunRequest();
+    shear.running = true;
+    const bool advances = advanceSurfaceShearTrial(shear, 10.0);
+    inspector.publishSurfaceShear(shear);
+    const bool shearReadout = disabledBeforeBreak && startsAfterBreak && advances && !shear.running &&
+        document->GetElementById("surface-shear-status")->GetInnerRML() == "Complete" &&
+        document->GetElementById("surface-shear-travel")->GetInnerRML() == "+0.344 m";
+    const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout;
+    std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d)\n", passed ? "PASS" : "FAIL", shearReadout);
+    return passed;
 }
 
 } // namespace derivean::application::test
