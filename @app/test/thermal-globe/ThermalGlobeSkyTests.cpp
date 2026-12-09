@@ -6,6 +6,7 @@
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <glm/geometric.hpp>
@@ -46,13 +47,13 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
 
     double elapsedMilliseconds = 0.0;
     const std::uint8_t* pixels = nullptr;
-    const auto renderFrame = [&](const engine::camera::CameraState& camera) {
+    const auto renderFrame = [&](const engine::camera::CameraState& camera, float temperatureKelvin = 181.0f) {
         auto* drawCommands = SDL_AcquireGPUCommandBuffer(device);
         if (drawCommands == nullptr) {
             return false;
         }
         if (!render::world::drawThermalGlobe(drawCommands, color.get(), pipeline, textures, camera,
-                static_cast<float>(width) / height, 181.0f, 1.0f)) {
+                static_cast<float>(width) / height, temperatureKelvin, 1.0f)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
             return false;
         }
@@ -181,6 +182,31 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     const bool solarOcclusion = testLimb(solarDirection, solarTangent, 0.0032f, coveredSun, visibleSun);
     const bool lunarOcclusion = testLimb(lunarDirection, illuminatedMoonDirection, 0.020f, coveredMoon, visibleMoon);
 
+    const bool blueFirst = graphicsDevice.swapchainFormat() == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
+        graphicsDevice.swapchainFormat() == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
+    const auto surfaceColor = [&](float temperatureKelvin) -> std::array<int, 3> {
+        if (!renderFrame(camera, temperatureKelvin)) {
+            return {};
+        }
+        const auto* center = pixels + ((height / 2U) * width + width / 2U) * 4U;
+        const std::array<int, 3> rgb{center[blueFirst ? 2 : 0], center[1], center[blueFirst ? 0 : 2]};
+        SDL_UnmapGPUTransferBuffer(device, download.get());
+        return rgb;
+    };
+    const auto yearZero = surfaceColor(4000.0f);
+    const auto convectingSurface = surfaceColor(2340.0f);
+    const auto bareSurfaceAfterOneDay = surfaceColor(862.0f);
+    const auto coldSurface = surfaceColor(181.0f);
+    const bool hotSurfaceKeepsColor = yearZero[0] > 180 && yearZero[0] < 252 && yearZero[0] > yearZero[1] + 8 &&
+        yearZero[1] > yearZero[2] + 8 && convectingSurface[0] > convectingSurface[1] + 25 &&
+        convectingSurface[1] > convectingSurface[2] + 25;
+    const bool surfaceGlowFades = coldSurface[0] > 20 && std::abs(bareSurfaceAfterOneDay[0] - coldSurface[0]) <= 2 &&
+        std::abs(bareSurfaceAfterOneDay[1] - coldSurface[1]) <= 2 && std::abs(bareSurfaceAfterOneDay[2] - coldSurface[2]) <= 2;
+    std::printf("[thermal-globe-exposure] 4000 K RGB %d/%d/%d, 2340 K RGB %d/%d/%d, 862 K RGB %d/%d/%d (%s).\n",
+        yearZero[0], yearZero[1], yearZero[2], convectingSurface[0], convectingSurface[1], convectingSurface[2],
+        bareSurfaceAfterOneDay[0], bareSurfaceAfterOneDay[1], bareSurfaceAfterOneDay[2],
+        hotSurfaceKeepsColor && surfaceGlowFades ? "PASS" : "FAIL");
+
     const bool passed = litRim > nightSide + 7.0 && nightSide > darkSky + 6.0 &&
         sun > 220.0 && moon > darkSky + 35.0 && ribbon > darkSky + 14.0 &&
         std::abs(sun - zoomedSun) <= 2.0 && std::abs(moon - zoomedMoon) <= 2.0 &&
@@ -190,7 +216,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         "limb Sun %.1f/%.1f and Moon %.1f/%.1f | 1440x900 submit-to-fence %.2f ms (%s).\n",
         litRim, nightSide, sun, zoomedSun, moon, zoomedMoon, ribbon, darkSky, coveredSun, visibleSun, coveredMoon, visibleMoon,
         initialFrameMilliseconds, passed ? "PASS" : "FAIL");
-    return passed;
+    return passed && hotSurfaceKeepsColor && surfaceGlowFades;
 }
 
 } // namespace derivean::application::test

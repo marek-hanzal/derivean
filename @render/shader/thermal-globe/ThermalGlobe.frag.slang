@@ -21,7 +21,7 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
             discard;
         }
         const float2 lineWeight = 1.0 - smoothstep(float2(0.0), graticuleWidth, graticuleDistance);
-        const float3 linearEmission = applyAgxToneMapping(input.linearEmissionRadiance, exposure);
+        const float3 linearEmission = applyAgxToneMapping(input.previewEmissionRadiance, exposure);
         const float3 mapColor = lerp(linearEmission, float3(0.45, 0.58, 0.72), max(lineWeight.x, lineWeight.y) * 0.14);
         return float4(encodeLinearToSrgb(mapColor), 1.0);
     }
@@ -45,7 +45,7 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
         const float sunlight = saturate(dot(normal, uniforms.spaceSky.sunDirection.xyz));
         const float previewFill = 0.017 + 0.020 * saturate(dot(normal, -ray));
         const float reflectedLight = previewFill + 0.44 * sunlight;
-        globeColor = applyAgxToneMapping(input.linearEmissionRadiance + float3(0.86, 0.91, 1.0) * reflectedLight, exposure);
+        globeColor = applyAgxToneMapping(input.previewEmissionRadiance + float3(0.86, 0.91, 1.0) * reflectedLight, exposure);
     }
     if (planetCoverage >= 1.0) {
         return float4(encodeLinearToSrgb(globeColor), 1.0);
