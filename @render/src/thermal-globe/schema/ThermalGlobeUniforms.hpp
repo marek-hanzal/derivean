@@ -1,5 +1,7 @@
 #pragma once
 
+#include "space-sky/schema/SpaceSkyLayout.hpp"
+
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
@@ -10,7 +12,8 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 cameraPositionAndRadius;
     glm::vec4 temperatureEmissivityAndMapCenter;
     glm::vec4 mapScaleAndVisibility;
+    SpaceSkyLayout spaceSky;
 };
-static_assert(sizeof(ThermalGlobeUniforms) == 112U);
+static_assert(sizeof(ThermalGlobeUniforms) == 192U);
 
 } // namespace derivean::render::world

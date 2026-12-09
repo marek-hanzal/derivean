@@ -14,6 +14,7 @@
 #include "radial-cooling/constant/ReferenceRadialProbe.hpp"
 #include "radial-cooling/fn/EvaluateRadialCooling.hpp"
 #include "settled-cooling-inspector/fn/PublishSettledCooling.hpp"
+#include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 #include "thermal-sphere/constant/ReferenceThermalSphere.hpp"
 #include "thermal-sphere/fn/BuildSphericalThermalReservoir.hpp"
@@ -57,7 +58,8 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
     const bool useShortJumps = preview == Preview::SettlingInterface || useCoolingWorker;
     const bool drawGlobe = preview == Preview::Globe || preview == Preview::SettledCooling || preview == Preview::PostImpactCooling;
     auto* thermalPipeline = drawGlobe ? render::world::acquireThermalGlobePipeline(graphicsDevice) : nullptr;
-    if (drawGlobe && thermalPipeline == nullptr) {
+    render::world::SpaceSkyTextures spaceSkyTextures;
+    if (drawGlobe && (thermalPipeline == nullptr || !spaceSkyTextures.initialize(graphicsDevice))) {
         std::fprintf(stderr, "[application] Could not initialize the thermal globe pipeline: %s\n", SDL_GetError());
         return 1;
     }
@@ -208,7 +210,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         }
         if (swapchainTexture != nullptr) {
             const bool drewPreview = drawGlobe ? render::world::drawThermalGlobe(
-                commandBuffer, swapchainTexture, thermalPipeline, worldState.cameraState,
+                commandBuffer, swapchainTexture, thermalPipeline, spaceSkyTextures, worldState.cameraState,
                 application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight),
                 static_cast<float>(surfaceTemperatureKelvin), static_cast<float>(surfaceEmissivity)
             ) : application::ui::clearInspectorBackground(commandBuffer, swapchainTexture);

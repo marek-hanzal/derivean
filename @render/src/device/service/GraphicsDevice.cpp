@@ -377,7 +377,15 @@ SDL_GPUTexture* GraphicsDevice::createTextureRgba8(
     SDL_UnmapGPUTransferBuffer(gpuDevice_, stagingBuffer);
 
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    SDL_GPUCopyPass* copyPass = commandBuffer == nullptr ? nullptr : SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        if (commandBuffer != nullptr) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+        }
+        SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
+        SDL_ReleaseGPUTexture(gpuDevice_, textureHandle);
+        return nullptr;
+    }
     SDL_GPUTextureTransferInfo transferSource{};
     transferSource.transfer_buffer = stagingBuffer;
     transferSource.pixels_per_row = widthPixels;
@@ -389,8 +397,12 @@ SDL_GPUTexture* GraphicsDevice::createTextureRgba8(
     textureRegion.d = 1;
     SDL_UploadToGPUTexture(copyPass, &transferSource, &textureRegion, false);
     SDL_EndGPUCopyPass(copyPass);
-    SDL_SubmitGPUCommandBuffer(commandBuffer);
+    const bool submitted = SDL_SubmitGPUCommandBuffer(commandBuffer);
     SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
+    if (!submitted) {
+        SDL_ReleaseGPUTexture(gpuDevice_, textureHandle);
+        return nullptr;
+    }
     return textureHandle;
 }
 

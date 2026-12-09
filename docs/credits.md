@@ -235,6 +235,11 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 ## Thermal Optics, Radiative Transfer & GPU-Driven Rendering
 
+- **Wright, E. / NASA Goddard Space Flight Center Scientific Visualization Studio (2020).** *Deep Star Maps 2020* (SVS 4851), from the ESA Gaia DR2 and related star catalogues. https://svs.gsfc.nasa.gov/4851/
+  - **Informs:** The original project’s Galactic-coordinate Milky Way WebP, restored unchanged from `ancient/original:@render/assets/milkyway.webp` and sampled in the thermal globe sky.
+- **Wright, E. / NASA Goddard Space Flight Center Scientific Visualization Studio and Lunar Reconnaissance Orbiter Camera (2019).** *CGI Moon Kit* (SVS 4720), Wide Angle Camera global color mosaic. https://svs.gsfc.nasa.gov/4720/
+  - **Informs:** The Moon’s display reflectance. The original project’s `ancient/original:@render/assets/moon.jpg` is re-encoded to lossless WebP to share the panorama’s decoder.
+
 - **Stefan, J. (1879).** *Über die Beziehung zwischen der Wärmestrahlung und der Temperatur.* Sitzungsberichte der Mathematisch-Naturwissenschaftlichen Classe der Kaiserlichen Akademie der Wissenschaften, 79, 391–428.
   - **Informs:** $T^4$ thermal radiation emission scaling law for planetary and surface cooling into deep space in `@simulation/src/material/fn/BlackbodyRadiation.cpp` and `@render/shader/simulation/radiation/BackgroundRadiativeExchange.slang`. The no-irradiation limit and its separated integral inform `@simulation/src/radiative-cooling/fn/EvaluateRadiativeCooling.cpp`.
 - **Boltzmann, L. (1884).** *Ableitung des Stefan'schen Gesetzes, betreffend die Abhängigkeit der Wärmestrahlung von der Temperatur aus der electromagnetischen Lichttheorie.* Annalen der Physik, 258(6), 291–294. https://doi.org/10.1002/andp.18842580616
@@ -410,6 +415,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Dekker (1971), Berger and Colella (1989), and Nishita et al. (1993).** The entries above credit split-product arithmetic, flux replacement on a common interface and exponential direct-beam transmittance. These methods inform the [paired ledger](world-authority.md#scale-and-ownership) and [carrier radiative contract](world-authority.md#volcanic-carriers-and-atmospheric-contract).
 
 ## Third-Party Libraries & Fonts
+
+- **Google and WebM Project contributors (2025).** [libwebp 1.6.0](https://chromium.googlesource.com/webm/libwebp/+/refs/tags/v1.6.0) ([BSD 3-Clause notice](../@render/packages/libwebp-COPYING.txt)). Static decoding of the embedded panorama and lunar reflectance textures in `@render/src/space-sky/fn/LoadEmbeddedSkyTexture.cpp`.
 
 - **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. https://libsdl.org/
   - SDL contributors, [Window display scale](https://wiki.libsdl.org/SDL3/SDL_GetWindowDisplayScale), SDL3 API reference (since SDL 3.2). The map marker uses the per-window content scale, which accounts for pixel density and desktop display preferences.

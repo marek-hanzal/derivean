@@ -5,12 +5,15 @@
 
 namespace derivean::render::world {
 
+class SpaceSkyTextures;
+
 SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevice& graphicsDevice);
 
 bool drawThermalGlobe(
     SDL_GPUCommandBuffer* commandBuffer,
     SDL_GPUTexture* colorTarget,
     SDL_GPUGraphicsPipeline* pipeline,
+    const SpaceSkyTextures& skyTextures,
     const engine::camera::CameraState& camera,
     float viewportAspectRatio,
     float temperatureKelvin,

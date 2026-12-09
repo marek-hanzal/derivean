@@ -72,6 +72,7 @@ constexpr GpuContractSuite suites[]{
     {"live-phase-optics", {}, runDeviceContract<verifyLivePhaseOptics>},
     {"orbital-jump", {}, runDeviceContract<verifyOrbitalWarpWorkBudget>},
     {"hud-clock", {}, runDeviceContract<verifyHudSnapshotClock>},
+    {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
     {"thermal-globe-time", {}, runDeviceContract<verifyThermalGlobeTime>},
     {"segregation-inspector", {}, runDeviceContract<verifySegregationInspector>},
     {"mixture-inspector", {}, runDeviceContract<verifyMixtureInspector>},

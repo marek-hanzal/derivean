@@ -1,5 +1,4 @@
 #include "thermal-globe/ThermalGlobeUniforms.slang"
-#include "world/CameraDisplayTransform.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -19,8 +18,6 @@ ThermalGlobeVertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.clipPosition = float4(clipCoordinates, 0.0, 1.0);
     output.worldRay = worldPoint.xyz / worldPoint.w - uniforms.cameraPositionAndRadius.xyz;
     output.clipCoordinates = clipCoordinates;
-    output.linearEmissionColor = applyAgxToneMapping(
-        emissivity * computePhysicalBlackbodyLinearColor(temperatureKelvin), 0.94
-    );
+    output.linearEmissionRadiance = emissivity * computePhysicalBlackbodyLinearColor(temperatureKelvin);
     return output;
 }
