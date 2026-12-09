@@ -16,8 +16,10 @@ bool verifyMeltCooling() {
     const PostImpactMeltCoolingPlan plan{start, coveredMeltControlMassFraction};
     auto sequence = buildPostImpactPlanetSession();
     auto direct = buildPostImpactPlanetSession();
-    if (!sequence || !direct) return false;
+    auto balanced = buildPostImpactPlanetSession();
+    if (!sequence || !direct || !balanced) return false;
     sequence->meltCoolingPlan = direct->meltCoolingPlan = plan;
+    balanced->meltCoolingPlan = PostImpactMeltCoolingPlan{start, 0.0};
 
     const auto prepared = samplePostImpactPlanetCooling(*sequence, start);
     if (!prepared || !prepared->meltCooling) return false;
@@ -29,9 +31,10 @@ bool verifyMeltCooling() {
     const auto finish = samplePostImpactPlanetCooling(*sequence, initial.finishAgeSeconds);
     const auto next = samplePostImpactPlanetCooling(*sequence, later);
     const auto replay = samplePostImpactPlanetCooling(*direct, later);
-    const auto control = evaluatePostImpactPlanetCooling(later);
+    const auto controlFinish = samplePostImpactPlanetCooling(*balanced, initial.finishAgeSeconds);
+    const auto control = samplePostImpactPlanetCooling(*balanced, later);
     if (!midway || !finish || !next || !replay || !control || !midway->meltCooling || !finish->meltCooling ||
-        !next->meltCooling || !replay->meltCooling) return false;
+        !next->meltCooling || !replay->meltCooling || !controlFinish || !controlFinish->meltCooling || !control->meltCooling) return false;
     const auto& half = *midway->meltCooling;
     const auto& end = *finish->meltCooling;
     const auto& cooled = *next->meltCooling;
@@ -46,7 +49,8 @@ bool verifyMeltCooling() {
         end.unresolvedMomentumTowardSecondKilogramMetersPerSecond > 0.0 &&
         cooled == *replay->meltCooling && next->surfaceTemperaturesKelvin == replay->surfaceTemperaturesKelvin &&
         next->storedEnergyLossJoules == replay->storedEnergyLossJoules && next->radiatedEnergyJoules == replay->radiatedEnergyJoules &&
-        next->storedEnergyLossJoules != control->storedEnergyLossJoules && std::abs(residual) < 1e-10 * next->radiatedEnergyJoules;
+        controlFinish->meltCooling->netEnthalpyTowardSecondJoules == 0.0 && end.enthalpiesJoules != controlFinish->meltCooling->enthalpiesJoules &&
+        cooled.enthalpiesJoules != control->meltCooling->enthalpiesJoules && std::abs(residual) < 1e-10 * next->radiatedEnergyJoules;
 }
 
 } // namespace
