@@ -112,6 +112,7 @@
     max-width: 90%;
 }
 
-#free-surface-crack-growth-readings {
+#free-surface-crack-growth-readings,
+#free-surface-crack-transfer-readings {
     margin-top: 6dp;
 }

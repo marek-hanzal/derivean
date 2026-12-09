@@ -29,13 +29,15 @@ void publishFreeSurfaceCrackGrowth(Rml::ElementDocument& document, const FreeSur
     auto* readings = document.GetElementById("free-surface-crack-growth-readings");
     if (!panel || !readings) return;
     panel->SetProperty("display", trial.stiffnessOffsetsMeters.empty() ? "none" : "block");
-    readings->SetProperty("display", trial.crackGrowth ? "block" : "none");
-    if (!trial.crackGrowth) {
+    const auto& reportedGrowth = trial.crackTransfer && trial.crackTransfer->firstGrowth
+        ? trial.crackTransfer->firstGrowth : trial.crackGrowth;
+    readings->SetProperty("display", reportedGrowth ? "block" : "none");
+    if (!reportedGrowth) {
         setDocumentElementText(document, "free-surface-crack-status", "Could not solve the crack trial");
         return;
     }
 
-    const auto& growth = *trial.crackGrowth;
+    const auto& growth = *reportedGrowth;
     constexpr std::size_t sample = freeSurfaceCrackSpecimen.cell - 1;
     static_assert(sample >= 2 && sample + 2 < freeSurfaceLab::channelCellCount - 2);
     constexpr double cellLengthMeters = freeSurfaceLab::channelGeometry.cellLengthMeters;

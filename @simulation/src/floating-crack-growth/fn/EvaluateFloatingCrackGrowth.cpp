@@ -39,17 +39,22 @@ void measureCrackGrowth(FloatingCrackGrowthResult& result, const FloatingElastic
 
 std::optional<FloatingCrackGrowthResult> evaluateFloatingCrackGrowth(
     const floatingElasticStrip::FloatingElasticStripGeometry& geometry, std::span<const double> thicknessesMeters,
-    std::span<const double> appliedPressuresPascals, const FloatingCrackSpecimen& specimen) {
+    std::span<const double> appliedPressuresPascals, const FloatingCrackSpecimen& specimen,
+    std::span<const double> fixedBendingStiffnessScales) {
     using namespace edgeCrackBending;
     using Status = FloatingCrackGrowthResult::Status;
     const std::size_t count = thicknessesMeters.size();
     if (count < 3 || specimen.cell == 0 || specimen.cell >= count - 1 ||
+        (!fixedBendingStiffnessScales.empty() && fixedBendingStiffnessScales.size() != count) ||
         !(specimen.startingDepthFraction > 0.0 && specimen.startingDepthFraction < maximumCalibratedCrackDepthFraction) ||
         !std::isfinite(specimen.toughnessPascalRootMeters) || specimen.toughnessPascalRootMeters <= 0.0) return std::nullopt;
 
     const double thicknessMeters = thicknessesMeters[specimen.cell];
     const std::size_t sample = specimen.cell - 1;
     std::vector<double> stiffnessScales(count, 1.0);
+    if (!fixedBendingStiffnessScales.empty()) {
+        std::ranges::copy(fixedBendingStiffnessScales, stiffnessScales.begin());
+    }
     const auto solveAtDepth = [&](double depthFraction) {
         stiffnessScales[specimen.cell] = crackedBendingStiffnessScale(depthFraction, thicknessMeters, geometry.cellLengthMeters);
         return evaluateFloatingElasticStrip(geometry, thicknessesMeters, appliedPressuresPascals, stiffnessScales);
@@ -73,14 +78,19 @@ std::optional<FloatingCrackGrowthResult> evaluateFloatingCrackGrowth(
     if (!std::isfinite(initialIntensity)) return std::nullopt;
     if (initialIntensity < specimen.toughnessPascalRootMeters) return result;
 
-    // Resolve the remaining calibrated interval in 32 bins, each under 1.9% of the intact thickness.
-    constexpr int depthIncrements = 32;
+    // Keep the 32-bin upper step bound and halve near threshold. Bound work for a stalled tip.
+    constexpr int maximumAttempts = 128;
+    const double maximumStep = (maximumCalibratedCrackDepthFraction - specimen.startingDepthFraction) / 32.0;
+    const double minimumStep = maximumStep / 1024.0;
+    double step = maximumStep;
     auto final = *initial;
     double acceptedDepthFraction = specimen.startingDepthFraction;
     result.status = Status::IncrementLimited;
-    for (int increment = 1; increment <= depthIncrements; ++increment) {
-        const double proposedDepthFraction = std::lerp(specimen.startingDepthFraction, maximumCalibratedCrackDepthFraction,
-            static_cast<double>(increment) / depthIncrements);
+    for (int attempt = 0; attempt < maximumAttempts; ++attempt) {
+        const double remaining = maximumCalibratedCrackDepthFraction - acceptedDepthFraction;
+        const double proposedDepthFraction = remaining <= step + 4.0 * std::numeric_limits<double>::epsilon()
+            ? maximumCalibratedCrackDepthFraction : acceptedDepthFraction + step;
+        if (proposedDepthFraction <= acceptedDepthFraction) break;
         auto proposed = solveAtDepth(proposedDepthFraction);
         if (!proposed) return std::nullopt;
 
@@ -88,14 +98,22 @@ std::optional<FloatingCrackGrowthResult> evaluateFloatingCrackGrowth(
         // The pure-bending intensity factor increases with depth. Use the smallest of each over this increment.
         const double finalTension = proposed->upperBendingStressPascals[sample];
         const double lowerIntensityBound = bendingStressIntensityPascalRootMeters(finalTension, thicknessMeters, acceptedDepthFraction);
-        if (lowerIntensityBound < specimen.toughnessPascalRootMeters) break;
+        if (lowerIntensityBound < specimen.toughnessPascalRootMeters) {
+            step = 0.5 * (proposedDepthFraction - acceptedDepthFraction);
+            if (step < minimumStep) break;
+            continue;
+        }
 
         acceptedDepthFraction = proposedDepthFraction;
         final = std::move(*proposed);
         result.finalDepthMeters = acceptedDepthFraction * thicknessMeters;
         result.finalStiffnessScale = stiffnessScales[specimen.cell];
         result.finalIntensityPascalRootMeters = bendingStressIntensityPascalRootMeters(finalTension, thicknessMeters, acceptedDepthFraction);
-        if (increment == depthIncrements) result.status = Status::AtFitLimit;
+        if (proposedDepthFraction == maximumCalibratedCrackDepthFraction) {
+            result.status = Status::AtFitLimit;
+            break;
+        }
+        step = std::min(maximumStep, 2.0 * step);
     }
 
     const double cylindricalModulus = geometry.youngModulusPascals / (1.0 - geometry.poissonRatio * geometry.poissonRatio);

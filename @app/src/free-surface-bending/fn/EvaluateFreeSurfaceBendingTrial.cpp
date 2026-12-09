@@ -1,8 +1,10 @@
 #include "free-surface-bending/fn/EvaluateFreeSurfaceBendingTrial.hpp"
 
 #include "floating-crack-growth/fn/EvaluateFloatingCrackGrowth.hpp"
+#include "floating-crack-transfer/fn/EvaluateFloatingCrackTransfer.hpp"
 #include "floating-elastic-strip/fn/EvaluateFloatingElasticStrip.hpp"
 #include "free-surface-crack-growth/constant/FreeSurfaceCrackSpecimen.hpp"
+#include "free-surface-crack-transfer/constant/FreeSurfaceTransferSpecimen.hpp"
 #include "free-surface-fracture/fn/EvaluateFreeSurfaceFractureScreening.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "layered-cooling-channel/fn/ReadLayeredChannel.hpp"
@@ -55,6 +57,11 @@ FreeSurfaceBendingTrial evaluateFreeSurfaceBendingTrial(
     const auto fractureScreening = evaluateFreeSurfaceFractureScreening(
         response->upperBendingStressPascals, skinThicknesses, stripGeometry.cellLengthMeters);
     if (!fractureScreening) return {.status = Status::Invalid};
+    auto crackTransfer = simulation::floatingCrackTransfer::evaluateFloatingCrackTransfer(
+        stripGeometry, skinThicknesses, pressures, freeSurfaceCrackSpecimen, freeSurfaceTransferSpecimen);
+    auto singleCrack = crackTransfer && !crackTransfer->firstGrowth
+        ? simulation::floatingCrackGrowth::evaluateFloatingCrackGrowth(stripGeometry, skinThicknesses, pressures, freeSurfaceCrackSpecimen)
+        : std::nullopt;
 
     const auto skinRange = std::ranges::minmax(skinThicknesses);
     FreeSurfaceBendingTrial trial{
@@ -62,8 +69,8 @@ FreeSurfaceBendingTrial evaluateFreeSurfaceBendingTrial(
         .stiffnessOffsetsMeters = std::vector<double>(offsets.size()),
         .upperBendingStressPascals = std::move(response->upperBendingStressPascals),
         .fractureScreening = *fractureScreening,
-        .crackGrowth = simulation::floatingCrackGrowth::evaluateFloatingCrackGrowth(
-            stripGeometry, skinThicknesses, pressures, freeSurfaceCrackSpecimen),
+        .crackGrowth = std::move(singleCrack),
+        .crackTransfer = std::move(crackTransfer),
         .minimumSkinMeters = skinRange.min,
         .maximumSkinMeters = skinRange.max,
         .bendingEnergyJoules = response->bendingEnergyJoules,

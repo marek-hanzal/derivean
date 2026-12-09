@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Crack growth test</title>
+    <title>DeRivean · Crack transfer test</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -79,7 +79,7 @@
     </div>
     <div id="free-surface-crack-growth" class="diagnostic-card free-surface-crack-growth">
         <div class="panel-heading simulation-time-heading">
-            <span>Single crack growth</span><span id="free-surface-crack-location" class="metric-value"></span>
+            <span>First flaw</span><span id="free-surface-crack-location" class="metric-value"></span>
         </div>
         <div id="free-surface-crack-status" class="metric-label"></div>
         <div id="free-surface-crack-growth-readings">
@@ -96,7 +96,19 @@
             <div class="metric-row"><span class="metric-label">Fracture work</span><span id="free-surface-crack-fracture-work" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Excess release</span><span id="free-surface-crack-excess-release" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Energy residual</span><span id="free-surface-crack-energy-residual" class="metric-value"></span></div>
-            <div class="metric-label crack-position-note">Fresh flaw for each load comparison</div>
+        </div>
+        <div class="section-divider"></div>
+        <div class="panel-heading simulation-time-heading">
+            <span>Second flaw</span><span id="free-surface-crack-transfer-location" class="metric-value"></span>
+        </div>
+        <div id="free-surface-crack-transfer-status" class="metric-label"></div>
+        <div id="free-surface-crack-transfer-readings">
+            <div class="metric-row"><span class="metric-label">Tip − threshold · first held</span><span id="free-surface-crack-transfer-held-margin" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Tip − threshold · first grown</span><span id="free-surface-crack-transfer-grown-margin" class="metric-value"></span></div>
+            <div class="metric-row"><span id="free-surface-crack-transfer-depth-label" class="metric-label"></span><span id="free-surface-crack-transfer-depth" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Second fracture work</span><span id="free-surface-crack-transfer-fracture-work" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Combined energy residual</span><span id="free-surface-crack-transfer-energy-residual" class="metric-value"></span></div>
+            <div class="metric-label crack-position-note">Fresh flaws for each load comparison</div>
         </div>
     </div>
     <div class="inspector-stack">

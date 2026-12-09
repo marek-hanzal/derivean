@@ -1,6 +1,7 @@
 #pragma once
 
 #include "floating-crack-growth/schema/FloatingCrackGrowthResult.hpp"
+#include "floating-crack-transfer/schema/FloatingCrackTransferResult.hpp"
 #include "free-surface-fracture/schema/FreeSurfaceFractureScreening.hpp"
 
 #include <optional>
@@ -16,6 +17,7 @@ struct FreeSurfaceBendingTrial {
     std::vector<double> upperBendingStressPascals;
     FreeSurfaceFractureScreening fractureScreening;
     std::optional<simulation::floatingCrackGrowth::FloatingCrackGrowthResult> crackGrowth;
+    std::optional<simulation::floatingCrackTransfer::FloatingCrackTransferResult> crackTransfer;
     double minimumSkinMeters = 0.0;
     double maximumSkinMeters = 0.0;
     double peakLoadPascals = 0.0;
