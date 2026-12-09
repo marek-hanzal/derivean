@@ -128,13 +128,35 @@ namespace {
     const auto intact = advanceShearFracture({}, 0.2, stiffness, friction, fractureWork, 1.0);
     const auto slipped = advanceShearFracture(intact, 0.4, stiffness, friction, fractureWork, 2.0);
     const auto reversed = advanceShearFracture(slipped, -0.3, stiffness, friction, fractureWork, 3.0);
+    const auto weakened = advanceShearFracture(slipped, 0.4, stiffness, 4.0, fractureWork, 3.0);
+    const auto driveBrokenContact = [&](int steps) {
+        auto state = slipped;
+        for (int step = 1; step <= steps; ++step) {
+            const double offset = 0.4 + static_cast<double>(step) / steps;
+            state = advanceShearFracture(state, offset, stiffness, friction, fractureWork, 2.0 + step);
+        }
+        return state;
+    };
+    const auto coarse = driveBrokenContact(1);
+    const auto fine = driveBrokenContact(160);
     const double accountedWork = slipped.elasticEnergyJoulesPerSquareMeter + slipped.fractureWorkJoulesPerSquareMeter +
         slipped.frictionHeatJoulesPerSquareMeter + slipped.releasedMechanicalEnergyJoulesPerSquareMeter;
     return !intact.fractureAgeSeconds && intact.slipMeters == 0.0 &&
         slipped.fractureAgeSeconds == 2.0 && std::abs(slipped.slipMeters - 0.3) < 1e-14 &&
         std::abs(accountedWork - 8.0) < 1e-14 && reversed.fractureAgeSeconds == slipped.fractureAgeSeconds &&
         std::abs(reversed.slipMeters + 0.2) < 1e-14 &&
-        std::abs(reversed.frictionHeatJoulesPerSquareMeter - 8.0) < 1e-14;
+        std::abs(reversed.frictionHeatJoulesPerSquareMeter - 8.0) < 1e-14 &&
+        reversed.releasedMechanicalEnergyJoulesPerSquareMeter == slipped.releasedMechanicalEnergyJoulesPerSquareMeter &&
+        std::abs(coarse.slipMeters - fine.slipMeters) < 1e-14 &&
+        std::abs(coarse.frictionHeatJoulesPerSquareMeter - slipped.frictionHeatJoulesPerSquareMeter - 10.0) < 1e-14 &&
+        std::abs(coarse.frictionHeatJoulesPerSquareMeter - fine.frictionHeatJoulesPerSquareMeter) < 1e-12 &&
+        coarse.releasedMechanicalEnergyJoulesPerSquareMeter == slipped.releasedMechanicalEnergyJoulesPerSquareMeter &&
+        fine.releasedMechanicalEnergyJoulesPerSquareMeter == slipped.releasedMechanicalEnergyJoulesPerSquareMeter &&
+        std::abs(weakened.slipMeters - 0.36) < 1e-14 &&
+        std::abs(weakened.frictionHeatJoulesPerSquareMeter - slipped.frictionHeatJoulesPerSquareMeter - 0.24) < 1e-14 &&
+        std::abs(weakened.releasedMechanicalEnergyJoulesPerSquareMeter -
+            slipped.releasedMechanicalEnergyJoulesPerSquareMeter - 0.18) < 1e-14 &&
+        std::abs(weakened.elasticEnergyJoulesPerSquareMeter - 0.08) < 1e-14;
 }
 
 } // namespace
