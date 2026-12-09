@@ -1,13 +1,14 @@
 #pragma once
 
+#include "chronology/constant/JulianTime.hpp"
 #include "orbit/time/type/DesktopTimeJumpPreset.hpp"
 
 #include <array>
 
 namespace derivean::application::orbit {
 
-inline constexpr double secondsPerDay = 86400.0;
-inline constexpr double secondsPerJulianYear = 365.25 * secondsPerDay;
+inline constexpr double secondsPerDay = simulation::chronology::secondsPerJulianDay;
+using simulation::chronology::secondsPerJulianYear;
 
 inline constexpr std::array<DesktopTimeJumpPreset, 10> desktopTimeJumpPresets = {{
     {"jump-one-day", SDLK_1, secondsPerDay},

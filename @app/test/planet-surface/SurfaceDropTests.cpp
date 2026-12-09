@@ -24,10 +24,10 @@ bool verifySurfaceDrop() {
     constexpr double radius = surfaceRadiusMeters;
     constexpr double gravity = surfaceGravityMetersPerSecondSquared;
     constexpr double daySeconds = 86400.0;
-    const auto warm = evaluateSurfaceCooling({10.0 * daySeconds, MantleConvection::Enabled});
-    const auto held = evaluateSurfaceCooling({daySeconds, MantleConvection::Disabled});
-    const auto jumped = evaluateSurfaceCooling({10.0 * daySeconds, MantleConvection::Disabled});
-    const auto later = evaluateSurfaceCooling({100.0 * daySeconds, MantleConvection::Disabled});
+    const auto warm = evaluateSurfaceCooling({{10.0 * daySeconds}, MantleConvection::Enabled});
+    const auto held = evaluateSurfaceCooling({{daySeconds}, MantleConvection::Disabled});
+    const auto jumped = evaluateSurfaceCooling({{10.0 * daySeconds}, MantleConvection::Disabled});
+    const auto later = evaluateSurfaceCooling({{100.0 * daySeconds}, MantleConvection::Disabled});
     if (!warm || !held || !jumped || !later) return false;
     const auto& bond = jumped->patch.centerLidBond;
     if (warm->ledge.solid || !held->ledge.solid || held->ledge.fall || held->patch.centerLidBond.fractureAgeSeconds ||

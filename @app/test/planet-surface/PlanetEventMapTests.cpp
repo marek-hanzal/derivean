@@ -102,7 +102,7 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     };
     const std::span primaryEvents{events.data(), std::size_t{3}};
     const auto publish = [&] { publishReading(primaryEvents); };
-    const auto clickElement = [&](Rml::Element* element) {
+    const auto clickElement = [&](Rml::Element* element, bool rotateBetweenPressAndRelease = false) {
         if (!element) return false;
         const auto center = (element->GetAbsoluteOffset(Rml::BoxArea::Border) +
             0.5f * element->GetBox().GetSize(Rml::BoxArea::Border)) / density;
@@ -111,6 +111,13 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         down.button.x = center.x;
         down.button.y = center.y;
         const bool consumed = handleSurfaceNavigation(down, nullptr, viewport, inspector, navigation, controls, explorer, surfaceRadiusMeters);
+        if (rotateBetweenPressAndRelease) {
+            const auto oldPosition = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+            navigation.camera.orbitalAzimuthRadians += 0.008f;
+            publish();
+            auto* movedPin = document->GetElementById("planet-event-pin-0");
+            if (movedPin != element || movedPin->GetAbsoluteOffset(Rml::BoxArea::Border) == oldPosition) return false;
+        }
         return consumed && !navigation.pressedAt && inspector.processMouseButtonUp(center.x, center.y, 0);
     };
 
@@ -126,8 +133,8 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     const bool focused = !applyPlanetEventMapAction(*focus, events, nullptr, navigation, controls, explorer, relief,
         surfaceRadiusMeters, aspectRatio) && navigation.opened;
     publish();
-    const auto* pin = document->GetElementById("planet-event-pin-0");
-    if (!pin || pin->GetInnerRML() != "3" || !click("planet-event-pin-0")) return false;
+    auto* pin = document->GetElementById("planet-event-pin-0");
+    if (!pin || pin->GetInnerRML() != "3" || !clickElement(pin, true)) return false;
     publish();
     if (!click("planet-event-detail-1")) return false;
     publish();

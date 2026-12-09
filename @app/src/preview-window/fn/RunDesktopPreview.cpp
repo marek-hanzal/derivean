@@ -15,6 +15,7 @@
 #include "radial-cooling/constant/ReferenceRadialProbe.hpp"
 #include "radial-cooling/fn/EvaluateRadialCooling.hpp"
 #include "settled-cooling-inspector/fn/PublishSettledCooling.hpp"
+#include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 #include "thermal-sphere/constant/ReferenceThermalSphere.hpp"
@@ -55,6 +56,7 @@ int runDesktopPreview(SDL_Window* mainWindow, const PreviewWindow& previewWindow
     const bool drawGlobe = preview == Preview::Globe || preview == Preview::SettledCooling || preview == Preview::PostImpactCooling;
     auto* thermalPipeline = drawGlobe ? render::world::acquireThermalGlobePipeline(graphicsDevice) : nullptr;
     render::world::SpaceSkyTextures spaceSkyTextures;
+    const auto skyLayout = render::world::buildPreviewSpaceSkyLayout();
     if (drawGlobe && (thermalPipeline == nullptr || !spaceSkyTextures.initialize(graphicsDevice))) {
         std::fprintf(stderr, "[application] Could not initialize the thermal globe pipeline: %s\n", SDL_GetError());
         return 1;
@@ -208,7 +210,7 @@ int runDesktopPreview(SDL_Window* mainWindow, const PreviewWindow& previewWindow
             const bool drewPreview = drawGlobe ? render::world::drawThermalGlobe(
                 commandBuffer, swapchainTexture, thermalPipeline, spaceSkyTextures, worldState.cameraState,
                 application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight),
-                static_cast<float>(surfaceTemperatureKelvin), static_cast<float>(surfaceEmissivity)
+                static_cast<float>(surfaceTemperatureKelvin), static_cast<float>(surfaceEmissivity), skyLayout
             ) : application::ui::clearInspectorBackground(commandBuffer, swapchainTexture);
             if (drewPreview) {
                 diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);

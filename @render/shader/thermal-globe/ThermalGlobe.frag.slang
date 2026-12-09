@@ -78,7 +78,8 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
         if (diagnosticMap) {
             globeColor = regionColor;
         } else {
-            const float sunlight = saturate(dot(normal, uniforms.spaceSky.sunDirection.xyz));
+            const float sunlight = saturate(dot(normal, uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz)) *
+                uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
             const float previewFill = 0.017 + 0.020 * saturate(dot(normal, -ray));
             const float reflectedLight = uniforms.mapScaleAndVisibility.w > 0.5 ? 0.20 : previewFill + 0.44 * sunlight;
             const float3 emission = regionalMap ? compressThermalGlobeHighlights(regionColor) : input.previewEmissionRadiance;
@@ -95,7 +96,7 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
     }
 
     // Only the uncovered fraction of a limb pixel can receive light from the distant sky.
-    const float3 skyRadiance = evaluatePreviewSpaceSky(input.worldRay, rightRayStep, downRayStep, uniforms.spaceSky);
+    const float3 skyRadiance = evaluateSpaceSky(input.worldRay, rightRayStep, downRayStep, uniforms.spaceSky);
     const float3 skyColor = applyAgxToneMapping(skyRadiance, exposure);
     const float3 shadedColor = diagnosticMap ? lerp(encodeLinearToSrgb(skyColor), globeColor, planetCoverage) :
         encodeLinearToSrgb(lerp(skyColor, globeColor, planetCoverage));

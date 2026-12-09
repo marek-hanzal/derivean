@@ -58,6 +58,10 @@ PlanetaryAstronomyState evaluatePlanetaryAstronomy(
         wrapAngleToMinusPiPiDoubleDouble(integratedSpinAngleDoubleDouble);
     state.wrappedIntegratedSpinAngleRadians =
         convertWrappedAngleToMinusPiPiDouble(wrappedIntegratedSpinAngleDoubleDouble);
+    const auto wrappedSpinPhase = wrapAngleToMinusPiPiDoubleDouble(
+        addDoubleDouble(makeDoubleDouble(configuration.initialSpinPhaseRadians), wrappedIntegratedSpinAngleDoubleDouble)
+    );
+    state.wrappedSpinPhaseRadians = convertWrappedAngleToMinusPiPiDouble(wrappedSpinPhase);
 
     const double clampedOrbitalPeriodSeconds = std::max(configuration.orbitalPeriodSeconds, 1.0);
     const double orbitalAngularRate = orbitalRevolutionRadians / clampedOrbitalPeriodSeconds;

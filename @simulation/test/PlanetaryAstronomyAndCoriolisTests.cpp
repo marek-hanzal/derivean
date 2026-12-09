@@ -1,9 +1,12 @@
-// Cohesive astronomy, exact jump schedule, clock precision, and solar geometry fixtures (1552 lines).
+// Cohesive astronomy, exact jump schedule, clock precision, and solar geometry fixtures (1602 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
+#include "chronology/constant/JulianTime.hpp"
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
+#include "geological-calendar/fn/ComputeGeologicalCalendarDate.hpp"
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
 #include "time/type/SimulationClock.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -38,6 +41,53 @@ int runPlanetaryAstronomyAndCoriolisTests() {
     constexpr double kSecondsPerSiderealYear = 365.25636 * 86400.0;
     constexpr double kGravitationalConstant = 6.67430e-11;
     constexpr double kTwoPi = 2.0 * std::numbers::pi;
+
+    {
+        const astronomy::PlanetaryOrbitConfiguration reference{};
+        const auto young = astronomy::evaluatePlanetaryAstronomy(reference, 0.0);
+        auto modernReference = reference;
+        modernReference.initialEpochAgeSeconds = reference.tidalCalibrationHorizonSeconds;
+        const auto modern = astronomy::evaluatePlanetaryAstronomy(modernReference, 0.0);
+        const auto noon = astronomy::computeMeanSolarCalendar(young.elapsedMeanSolarDays);
+        const auto easternTime = astronomy::computeMeanSolarCalendar(young.elapsedMeanSolarDays, 90.0);
+        const auto westernTime = astronomy::computeMeanSolarCalendar(young.elapsedMeanSolarDays, -90.0);
+        const auto midnight = astronomy::computeMeanSolarCalendar({0.5, 0.0});
+        const auto deepBeforeMidnight = astronomy::computeMeanSolarCalendar({1'000'000'000'000.5, -0.5 / 86400.0});
+        const auto deepAfterMidnight = astronomy::computeMeanSolarCalendar({1'000'000'000'000.5, 0.5 / 86400.0});
+        failureCount += checkAstronomyCondition(young.solarDaySeconds > 5.1 * 3600 && young.solarDaySeconds < 5.3 * 3600 &&
+            std::abs(modern.solarDaySeconds - 86400.0) < 1.0,
+            "The same spin model gives a roughly 5.2 hour day after Theia and a 24 hour day at modern age");
+        failureCount += checkAstronomyCondition(noon.dayNumber == 1 && noon.secondOfDay == 43200 &&
+            easternTime.secondOfDay == 64800 && westernTime.secondOfDay == 21600 &&
+            midnight.dayNumber == 2 && midnight.secondOfDay == 0 &&
+            deepBeforeMidnight.dayNumber == 1'000'000'000'001 && deepBeforeMidnight.secondOfDay == 86399 &&
+            deepAfterMidnight.dayNumber == 1'000'000'000'002 && deepAfterMidnight.secondOfDay == 0,
+            "Post-impact calendar keeps Greenwich noon, east-positive longitude and midnight at a trillion days");
+    }
+
+    {
+        constexpr double quarterOrbitRadians = std::numbers::pi / 2.0;
+        constexpr double deepAgeYears = 4'500'000'000.0;
+        constexpr double deepAgeSeconds = deepAgeYears * chronology::secondsPerJulianYear;
+        const auto march = chronology::computeGeologicalCalendarDate({0.0, 0.0}, 0.0);
+        const auto june = chronology::computeGeologicalCalendarDate({deepAgeSeconds, 0.0}, quarterOrbitRadians);
+        const auto september = chronology::computeGeologicalCalendarDate({deepAgeSeconds, 0.0}, std::numbers::pi);
+        const auto septemberWrapped = chronology::computeGeologicalCalendarDate({deepAgeSeconds, 0.0}, -std::numbers::pi);
+        const auto december = chronology::computeGeologicalCalendarDate({deepAgeSeconds, 0.0}, -quarterOrbitRadians);
+        const auto justBeforeAgeBoundary = chronology::computeGeologicalCalendarDate({deepAgeSeconds, -0.01}, 0.0);
+        // 11 of the 89 calendar dates between December 21 and March 20 precede January 1.
+        const auto january = chronology::computeGeologicalCalendarDate({3'530'000.0 * chronology::secondsPerJulianYear, 0.0},
+            -quarterOrbitRadians + 11.5 / 89.0 * quarterOrbitRadians);
+        failureCount += checkAstronomyCondition(march.month == 3 && march.dayOfMonth == 20 && march.yearSinceImpact == 0 &&
+            june.month == 6 && june.dayOfMonth == 21 && june.yearSinceImpact == 4'500'000'000 &&
+            september.month == 9 && september.dayOfMonth == 22 &&
+            septemberWrapped.month == september.month && septemberWrapped.dayOfMonth == september.dayOfMonth &&
+            december.month == 12 && december.dayOfMonth == 21 &&
+            january.month == 1 && january.dayOfMonth == 1 && january.yearSinceImpact == 3'530'000 &&
+            justBeforeAgeBoundary.yearSinceImpact == 4'499'999'999 && justBeforeAgeBoundary.month == 3 &&
+            justBeforeAgeBoundary.dayOfMonth == 20,
+            "The orbital calendar follows the seasons and retains the Julian age across a split-clock year boundary");
+    }
 
     // #185: Constant rotation and zero obliquity give a signed, linear solar hour-angle sweep.
     {

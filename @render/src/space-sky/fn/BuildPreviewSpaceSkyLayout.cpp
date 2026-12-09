@@ -20,7 +20,7 @@ SpaceSkyLayout buildPreviewSpaceSkyLayout() noexcept {
     const glm::vec3 galacticCenter = glm::normalize(
         towardGalacticCenter - galacticNorth * glm::dot(towardGalacticCenter, galacticNorth));
     const glm::vec3 galacticEast = glm::cross(galacticNorth, galacticCenter);
-    return {{sunDirection, 0.0f}, {moonDirection, 0.030f}, {galacticCenter, 0.0f}, {galacticEast, 0.0f}, {galacticNorth, 0.0f}};
+    return {{sunDirection, 1.0f}, {moonDirection, 0.030f}, {galacticCenter, 0.0f}, {galacticEast, 0.0f}, {galacticNorth, 0.0f}};
 }
 
 } // namespace derivean::render::world

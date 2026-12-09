@@ -5,7 +5,6 @@
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
-#include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
@@ -60,6 +59,7 @@ bool drawThermalGlobe(
     float viewportAspectRatio,
     float temperatureKelvin,
     float emissivity,
+    const SpaceSkyLayout& spaceSky,
     std::optional<SurfaceLocationMarker> playerMarker, const PlanetSurfaceMap* regionalMap,
     engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid
 ) {
@@ -67,7 +67,6 @@ bool drawThermalGlobe(
         camera.verticalFieldOfViewRadians, viewportAspectRatio, 0.08f, 100.0f
     );
     const auto mapScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
-    static const SpaceSkyLayout spaceSky = buildPreviewSpaceSkyLayout();
     const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(camera);
     const auto observer = engine::camera::computeActiveCameraPosition(camera);
     constexpr float globeRadius = engine::globe::orbitalGlobeRenderRadius;

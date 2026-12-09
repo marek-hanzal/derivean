@@ -1,4 +1,4 @@
-// 337 lines. The scene loop runs one channel and publishes its accepted state to all clients.
+// 339 lines. The scene loop runs one channel and publishes its accepted state to all clients.
 #include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
 
 #include "free-surface-hydroelastic/constant/FreeSurfaceHydroelasticFixture.hpp"
@@ -26,6 +26,7 @@
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -65,6 +66,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, camera.chartMeters);
     const SurfaceNavigation navigation{};
+    const auto skyLayout = render::world::buildPreviewSpaceSkyLayout();
     const render::world::PlanetSurfaceMap unusedMap{};
     const PlanetSurfaceInput controls{.showVoxelGrid = false};
     SurfaceTeleport unusedTeleport;
@@ -323,7 +325,7 @@ int runFreeSurfaceLab(SDL_Window* window, McpSession* mcp) try {
             updated = false;
         }
         if (!renderSurfaceFrame(window, graphics, renderer, inspector, camera, stream, navigation, 0.0f,
-            patch, unusedMap, controls, unusedTeleport)) {
+            patch, unusedMap, controls, unusedTeleport, skyLayout)) {
             std::fprintf(stderr, "[free surface] Could not draw the scene: %s\n", SDL_GetError());
             return 1;
         }

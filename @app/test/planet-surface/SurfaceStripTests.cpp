@@ -15,7 +15,7 @@ bool verifySurfaceStrip() {
     using namespace simulation::postImpact;
     using namespace engine::surfaceExplorer;
     constexpr double daySeconds = 86400.0;
-    const auto sample = [](double seconds) { return evaluateSurfaceCooling({seconds, MantleConvection::Disabled}); };
+    const auto sample = [](double seconds) { return evaluateSurfaceCooling({{seconds}, MantleConvection::Disabled}); };
     constexpr double secondsPerMinute = 60.0;
     for (double minutes : {1005.0, 1020.0}) {
         const auto firstSolid = sample(minutes * secondsPerMinute);

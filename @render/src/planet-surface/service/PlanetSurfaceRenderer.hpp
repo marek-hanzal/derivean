@@ -17,6 +17,7 @@ namespace derivean::render::world {
 struct SurfaceDepthProjection;
 
 struct PlanetSurfaceMap;
+struct SpaceSkyLayout;
 
 class PlanetSurfaceRenderer {
 public:
@@ -28,13 +29,13 @@ public:
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     [[nodiscard]] bool draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
         const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceChunkStream& stream,
-        double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio,
+        double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio, const SpaceSkyLayout& skyLayout,
         const SurfaceHeatingPatch* heatingPatch = nullptr, SurfaceDepthProjection* depthProjection = nullptr,
         bool showVoxelGrid = false);
     [[nodiscard]] bool drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
         const engine::camera::CameraState& camera, float aspectRatio, float temperatureKelvin,
         float emissivity, const SurfaceLocationMarker& playerMarker, const PlanetSurfaceMap& map,
-        engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid);
+        engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid, const SpaceSkyLayout& skyLayout);
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept { return visibleChunks_.size(); }
 
 private:

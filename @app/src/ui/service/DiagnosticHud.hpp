@@ -53,6 +53,8 @@ namespace derivean::render::world { struct PlanetSurfaceMap; }
 namespace derivean::simulation::liveCoolingLid { struct LiveCoolingLidState; }
 namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; struct PostImpactPlanetOrigin; }
 
+namespace derivean::simulation::astronomy { struct PlanetaryAstronomyState; }
+
 namespace derivean::application::ui {
 
 // RAII owner for the embedded RmlUi context and real-time scientific diagnostic HUD.
@@ -112,6 +114,8 @@ public:
     [[nodiscard]] bool planetSurfaceInspectorVisible() const noexcept;
     [[nodiscard]] std::optional<bool> takePlanetSurfaceInspectorVisibilityChange() noexcept;
     void publishPlanetSurfaceReadings(const PlanetSurfaceInspectorReading& reading);
+    void publishSurfaceSolarClock(const simulation::time::SimulationClock& ageSinceImpact,
+        double longitudeDegrees, const simulation::astronomy::PlanetaryAstronomyState& astronomy);
     void publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed);
     bool initializeImpactSeedControls();
     std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;

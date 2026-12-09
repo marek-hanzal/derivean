@@ -62,7 +62,6 @@ void PlanetEventMapControls::clearSelection() {
 
 void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraState& camera,
     glm::vec2 viewportSizePixels, float displayDensity, std::span<const engine::planetEvent::PlanetEvent> events) {
-    clusters_.clear();
     focusTargets_.clear();
     if (!opened) {
         clearSelection();
@@ -81,17 +80,37 @@ void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraSt
     const auto clusters = clusterPlanetEvents(matching, camera, viewportSizePixels.x / viewportSizePixels.y,
         viewportSizePixels, clusterDiameterDp * displayDensity);
     std::vector<const engine::planetEvent::PlanetEvent*> visible;
-    std::string markup;
+    auto previousPins = std::exchange(eventPins_, {});
+    eventPins_.reserve(clusters.size());
     for (const auto& cluster : clusters) {
-        const auto count = cluster.events.size();
-        markup += std::format(
-            "<button id='planet-event-pin-{}' class='planet-event-pin' style='left: {:.0f}px; top: {:.0f}px;'>{}</button>",
-            clusters_.size(), cluster.position.x, cluster.position.y, count > 1 ? std::to_string(count) : "&#9679;");
-        auto& identifiers = clusters_.emplace_back();
+        std::vector<std::string> identifiers;
+        identifiers.reserve(cluster.events.size());
         for (const auto* event : cluster.events) {
             identifiers.push_back(event->identifier);
             visible.push_back(event);
         }
+        // Keep the active RmlUi button alive as the globe moves. A group that changes
+        // membership gets a new button so releasing a stale press cannot open it.
+        const auto previous = std::ranges::find(previousPins, identifiers, &EventPin::eventIdentifiers);
+        Rml::Element* button;
+        if (previous != previousPins.end()) {
+            button = std::exchange(previous->button, nullptr);
+        } else {
+            auto element = pins_->GetOwnerDocument()->CreateElement("button");
+            if (!element) continue;
+            const auto count = identifiers.size();
+            element->SetClass("planet-event-pin", true);
+            element->SetInnerRML(count > 1 ? std::to_string(count) : "&#9679;");
+            button = pins_->AppendChild(std::move(element));
+        }
+        const auto identifier = std::format("planet-event-pin-{}", eventPins_.size());
+        if (button->GetId() != identifier) button->SetId(identifier);
+        button->SetProperty("left", std::format("{:.0f}px", cluster.position.x));
+        button->SetProperty("top", std::format("{:.0f}px", cluster.position.y));
+        eventPins_.push_back({button, std::move(identifiers)});
+    }
+    for (const auto& pin : previousPins) {
+        if (pin.button) pins_->RemoveChild(pin.button);
     }
     std::vector<glm::dvec3> directions;
     for (const auto* event : matching) {
@@ -100,7 +119,6 @@ void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraSt
         focusTargets_.push_back(event->identifier);
     }
     pins_->SetProperty("display", "block");
-    replaceMarkup(*pins_, pinMarkup_, std::move(markup));
 
     panel_->GetElementById("planet-event-fractures")->SetClass("is-active", showFractures_);
     panel_->GetElementById("planet-event-movement")->SetClass("is-active", showMovement_);
@@ -157,8 +175,8 @@ void PlanetEventMapControls::ProcessEvent(Rml::Event& event) {
         action_ = PlanetEventMapAction{PlanetEventMapAction::Kind::Focus, focusedIdentifier_};
     } else if (const auto choice = readButtonIndex(identifier, "planet-event-threshold-", minimumSurfaceSteps.size())) {
         minimumStepChoice_ = *choice;
-    } else if (const auto cluster = readButtonIndex(identifier, "planet-event-pin-", clusters_.size())) {
-        selectedGroup_ = clusters_[*cluster];
+    } else if (const auto cluster = readButtonIndex(identifier, "planet-event-pin-", eventPins_.size())) {
+        selectedGroup_ = eventPins_[*cluster].eventIdentifiers;
         selectedIdentifier_.clear();
     } else if (const auto detail = readButtonIndex(identifier, "planet-event-detail-", selectedGroup_.size())) {
         selectedIdentifier_ = selectedGroup_[*detail];

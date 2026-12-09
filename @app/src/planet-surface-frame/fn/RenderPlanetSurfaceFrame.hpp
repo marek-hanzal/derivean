@@ -4,7 +4,7 @@
 
 namespace derivean::engine::surfaceExplorer { struct SurfaceExplorer; struct SurfaceChunkStream; }
 namespace derivean::render::device { class GraphicsDevice; }
-namespace derivean::render::world { class PlanetSurfaceRenderer; struct SurfaceHeatingPatch; struct PlanetSurfaceMap; }
+namespace derivean::render::world { class PlanetSurfaceRenderer; struct SurfaceHeatingPatch; struct PlanetSurfaceMap; struct SpaceSkyLayout; }
 namespace derivean::application::ui { class DiagnosticHud; }
 
 namespace derivean::application {
@@ -17,6 +17,7 @@ class SurfaceTeleport;
     render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceChunkStream& stream,
     const SurfaceNavigation& navigation, float temperatureKelvin, const render::world::SurfaceHeatingPatch& heatingPatch,
-    const render::world::PlanetSurfaceMap& surfaceMap, const PlanetSurfaceInput& controls, SurfaceTeleport& teleport);
+    const render::world::PlanetSurfaceMap& surfaceMap, const PlanetSurfaceInput& controls, SurfaceTeleport& teleport,
+    const render::world::SpaceSkyLayout& skyLayout);
 
 } // namespace derivean::application
