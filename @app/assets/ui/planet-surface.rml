@@ -1,0 +1,36 @@
+<rml>
+<head>
+    <title>DeRivean · Planet surface</title>
+    <link type="text/rcss" href="hud.rcss"/>
+    <link type="text/rcss" href="thermal-globe.rcss"/>
+</head>
+<body>
+    <div class="diagnostic-card simulation-time-card">
+        <div class="panel-heading simulation-time-heading">
+            <span>Time after impact</span><span id="simulation-time" class="metric-value"></span>
+        </div>
+        <div class="time-jump-group simulation-time-actions">
+            <button id="reset-time" class="time-jump-button">Reset</button>
+            <button id="jump-one-day" class="time-jump-button">+1 d</button>
+            <button id="jump-ten-days" class="time-jump-button">+10 d</button>
+            <button id="jump-hundred-days" class="time-jump-button">+100 d</button>
+            <button id="jump-ten-years" class="time-jump-button">+10 yr</button>
+            <button id="jump-thousand-years" class="time-jump-button">+1000 yr</button>
+        </div>
+        <div class="time-jump-group">
+            <button id="live-time" class="time-jump-button">Run</button>
+            <button id="pause-time" class="time-jump-button">Pause</button>
+            <span id="surface-clock-state" class="metric-label"></span>
+        </div>
+    </div>
+    <div id="surface-inspector" class="inspector-stack">
+        <div class="diagnostic-card">
+            <div class="panel-heading">Planet surface</div>
+            <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Altitude</span><span id="surface-altitude" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Visible chunks</span><span id="surface-visible-chunks" class="metric-value"></span></div>
+        </div>
+    </div>
+</body>
+</rml>

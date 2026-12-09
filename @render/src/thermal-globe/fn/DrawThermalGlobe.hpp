@@ -3,6 +3,9 @@
 #include "camera/type/CameraState.hpp"
 #include "device/service/GraphicsDevice.hpp"
 
+#include <glm/vec3.hpp>
+#include <optional>
+
 namespace derivean::render::world {
 
 class SpaceSkyTextures;
@@ -17,7 +20,8 @@ bool drawThermalGlobe(
     const engine::camera::CameraState& camera,
     float viewportAspectRatio,
     float temperatureKelvin,
-    float emissivity
+    float emissivity,
+    std::optional<glm::dvec3> playerDirection = std::nullopt
 );
 
 } // namespace derivean::render::world

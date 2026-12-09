@@ -75,6 +75,8 @@ public:
     void updateCoolingSettlingComparison(const simulation::coolingSettlingSphere::CoupledSphereState& conductive,
         const simulation::coolingSettlingSphere::CoupledSphereState& convecting);
     bool publishPostImpactState();
+    void publishPlanetSurfaceReadings(double temperatureKelvin, double altitudeMeters, bool flying,
+        bool running, bool computing, bool failed, std::size_t visibleChunks, bool navigationOpen);
     std::optional<double> publishPostImpactCooling(double elapsedSeconds);
     bool initializeElasticSamplePreview(ElasticSampleMode mode = ElasticSampleMode::Compression);
     bool initializeViscousMomentumPreview();

@@ -1,0 +1,23 @@
+#pragma once
+
+#include "orbit/time/type/DesktopTimeControl.hpp"
+#include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-explorer/schema/SurfaceMotion.hpp"
+
+#include <SDL3/SDL_events.h>
+#include <optional>
+
+namespace derivean::application::ui {
+class DiagnosticHud;
+}
+
+namespace derivean::application {
+
+[[nodiscard]] std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(
+    const SDL_Event& event, SDL_Window* window, ui::DiagnosticHud& inspector,
+    engine::surfaceExplorer::SurfaceExplorer& explorer, PlanetSurfaceInput& input);
+
+[[nodiscard]] engine::surfaceExplorer::SurfaceMotion readPlanetSurfaceMotion(PlanetSurfaceInput& input) noexcept;
+
+} // namespace derivean::application

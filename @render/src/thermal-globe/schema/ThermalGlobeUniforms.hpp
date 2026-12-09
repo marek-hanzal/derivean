@@ -13,7 +13,8 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 temperatureEmissivityAndMapCenter;
     glm::vec4 mapScaleAndVisibility;
     SpaceSkyLayout spaceSky;
+    glm::vec4 surfaceLocationArrow;
 };
-static_assert(sizeof(ThermalGlobeUniforms) == 192U);
+static_assert(sizeof(ThermalGlobeUniforms) == 208U);
 
 } // namespace derivean::render::world

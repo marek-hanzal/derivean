@@ -1,0 +1,99 @@
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/ProjectSurfaceChart.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <glm/geometric.hpp>
+#include <numbers>
+
+namespace derivean::engine::surfaceExplorer {
+
+namespace {
+
+[[nodiscard]] glm::dvec3 chartUp(glm::dvec2 position, double radiusMeters) noexcept {
+    return glm::normalize(glm::dvec3{position.x / radiusMeters, 1.0, position.y / radiusMeters});
+}
+
+[[nodiscard]] glm::dvec3 chartEast(glm::dvec3 up) noexcept {
+    return glm::normalize(glm::dvec3{1.0, 0.0, 0.0} - up.x * up);
+}
+
+void reanchorSurfaceExplorer(SurfaceExplorer& explorer, double radiusMeters) noexcept {
+    if (glm::length(explorer.chartMeters) < reanchorDistanceMeters) {
+        return;
+    }
+    const auto newUp = chartUp(explorer.chartMeters, radiusMeters);
+    const auto newEast = chartEast(newUp);
+    const auto newSouth = glm::cross(newEast, newUp);
+    const auto worldUp = surfaceDirectionToWorld(explorer, newUp);
+    const auto worldEast = surfaceDirectionToWorld(explorer, newEast);
+    explorer.south = surfaceDirectionToWorld(explorer, newSouth);
+    explorer.up = worldUp;
+    explorer.east = worldEast;
+    explorer.chartMeters = {};
+}
+
+} // namespace
+
+glm::dvec3 surfaceDirectionToWorld(const SurfaceExplorer& explorer, glm::dvec3 direction) noexcept {
+    return explorer.east * direction.x + explorer.up * direction.y + explorer.south * direction.z;
+}
+
+SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, double radiusMeters) noexcept {
+    const auto up = chartUp(explorer.chartMeters, radiusMeters);
+    const auto east = chartEast(up);
+    const auto south = glm::cross(east, up);
+    const auto forward = east * std::sin(explorer.yawRadians) - south * std::cos(explorer.yawRadians);
+    return {
+        projectSurfaceChart(explorer.chartMeters, radiusMeters) + up * (eyeHeightMeters + explorer.altitudeMeters),
+        forward * std::cos(explorer.pitchRadians) + up * std::sin(explorer.pitchRadians),
+        east * std::cos(explorer.yawRadians) + south * std::sin(explorer.yawRadians), up,
+    };
+}
+
+void turnSurfaceExplorer(SurfaceExplorer& explorer, double yawRadians, double pitchRadians) noexcept {
+    explorer.yawRadians = std::remainder(explorer.yawRadians + yawRadians, 2.0 * std::numbers::pi);
+    constexpr double pitchLimitRadians = 89.0 * std::numbers::pi / 180.0;
+    explorer.pitchRadians = std::clamp(explorer.pitchRadians + pitchRadians, -pitchLimitRadians, pitchLimitRadians);
+}
+
+void toggleSurfaceFlight(SurfaceExplorer& explorer) noexcept {
+    explorer.flying = !explorer.flying;
+    explorer.radialVelocityMetersPerSecond = 0.0;
+    if (!explorer.flying) {
+        explorer.altitudeMeters = 0.0;
+    }
+}
+
+void advanceSurfaceExplorer(SurfaceExplorer& explorer, SurfaceMotion motion, double radiusMeters,
+    double surfaceGravityMetersPerSecondSquared, double maximumAltitudeMeters, double seconds) noexcept {
+    const auto view = readSurfaceExplorerView(explorer, radiusMeters);
+    const auto forward = explorer.flying ? view.look : glm::normalize(glm::cross(view.radialUp, view.right));
+    const auto direction = (motion.forward * forward + motion.lateral * view.right) /
+        std::max(1.0, std::hypot(motion.forward, motion.lateral));
+    const double speed = explorer.flying
+        ? (motion.accelerated ? boostedFlightMetersPerSecond * std::min(maximumFlightBoostScale,
+            1.0 + explorer.altitudeMeters / flightBoostHeightMeters) : flightMetersPerSecond)
+        : (motion.accelerated ? sprintMetersPerSecond : walkMetersPerSecond);
+    const double radialMotion = glm::dot(direction, view.radialUp) * speed;
+    const auto tangent = (direction * speed - radialMotion * view.radialUp) * seconds;
+    const auto advanced = view.radialUp + tangent / (radiusMeters + explorer.altitudeMeters);
+    explorer.chartMeters = radiusMeters * glm::dvec2{advanced.x, advanced.z} / advanced.y;
+
+    if (explorer.flying) {
+        explorer.altitudeMeters = std::clamp(explorer.altitudeMeters + radialMotion * seconds, 0.0, maximumAltitudeMeters);
+    } else {
+        if (motion.jump && explorer.altitudeMeters == 0.0) {
+            explorer.radialVelocityMetersPerSecond = jumpMetersPerSecond;
+        }
+        explorer.altitudeMeters = std::max(0.0, explorer.altitudeMeters +
+            (explorer.radialVelocityMetersPerSecond - 0.5 * surfaceGravityMetersPerSecondSquared * seconds) * seconds);
+        explorer.radialVelocityMetersPerSecond = explorer.altitudeMeters > 0.0
+            ? explorer.radialVelocityMetersPerSecond - surfaceGravityMetersPerSecondSquared * seconds : 0.0;
+    }
+    reanchorSurfaceExplorer(explorer, radiusMeters);
+}
+
+} // namespace derivean::engine::surfaceExplorer

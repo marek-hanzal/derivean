@@ -5,7 +5,8 @@ namespace derivean::application {
 namespace {
 
 constexpr PreviewWindow previewWindows[] = {
-    {Preview::Globe, "", "DeRivean", "ui/thermal-globe.rml"},
+    {Preview::Surface, "--surface", "DeRivean · Planet surface", "ui/planet-surface.rml"},
+    {Preview::Globe, "--thermal-globe", "DeRivean", "ui/thermal-globe.rml"},
     {Preview::Segregation, "--segregation", "DeRivean · Metal segregation", "ui/segregation.rml"},
     {Preview::Mixture, "--mixture", "DeRivean · Mixture cooling", "ui/mixture-cooling.rml", false},
     {Preview::CoupledSettling, "--coupled-settling", "DeRivean · Settling and heat", "ui/coupled-settling.rml"},

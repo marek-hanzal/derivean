@@ -1,0 +1,47 @@
+#pragma once
+
+#include "camera/type/CameraState.hpp"
+#include "space-sky/service/SpaceSkyTextures.hpp"
+#include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <glm/vec4.hpp>
+#include <vector>
+
+namespace derivean::render::world {
+
+class PlanetSurfaceRenderer {
+public:
+    PlanetSurfaceRenderer() = default;
+    ~PlanetSurfaceRenderer();
+    PlanetSurfaceRenderer(const PlanetSurfaceRenderer&) = delete;
+    PlanetSurfaceRenderer& operator=(const PlanetSurfaceRenderer&) = delete;
+
+    [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
+    [[nodiscard]] bool draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
+        const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceChunkStream& stream,
+        double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio);
+    [[nodiscard]] bool drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
+        const engine::camera::CameraState& camera, float aspectRatio, float temperatureKelvin,
+        float emissivity, glm::dvec3 playerDirection);
+    [[nodiscard]] std::size_t visibleChunkCount() const noexcept { return visibleChunks_.size(); }
+
+private:
+    [[nodiscard]] bool uploadVisibleChunks(SDL_GPUCommandBuffer* commands);
+
+    SDL_GPUDevice* device_ = nullptr;
+    SDL_GPUGraphicsPipeline* surfacePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* globePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* skyPipeline_ = nullptr;
+    SDL_GPUBuffer* indices_ = nullptr;
+    SDL_GPUBuffer* chunks_ = nullptr;
+    SDL_GPUTransferBuffer* transfer_ = nullptr;
+    std::uint32_t chunkCapacityBytes_ = 0U;
+    SpaceSkyTextures sky_;
+    std::vector<glm::vec4> visibleChunks_;
+    float previousSurfaceTemperatureKelvin_ = -1.0f;
+    glm::vec3 emissionRadiance_{0.0f};
+};
+
+} // namespace derivean::render::world

@@ -1,0 +1,228 @@
+#include "GpuContractTests.hpp"
+
+#include "camera/fn/CameraOperations.hpp"
+#include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
+#include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <glm/geometric.hpp>
+#include <memory>
+
+namespace derivean::application::test {
+
+namespace {
+
+using namespace engine::surfaceExplorer;
+constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
+
+[[nodiscard]] bool verifyMotion() {
+    SurfaceExplorer explorer;
+    explorer.pitchRadians = 0.7;
+    const auto advance = [&](SurfaceMotion motion, double seconds) {
+        advanceSurfaceExplorer(explorer, motion, radius, 9.81, 100000.0, seconds);
+    };
+    advance({.forward = 1.0}, 1.0);
+    const bool walking = explorer.altitudeMeters == 0.0 && std::abs(glm::length(explorer.chartMeters) - walkMetersPerSecond) < 1e-8;
+    advance({.jump = true}, 0.25);
+    const bool jumped = explorer.altitudeMeters > 0.9;
+    advance({}, 1.0);
+    const bool landed = explorer.altitudeMeters == 0.0;
+    toggleSurfaceFlight(explorer);
+    advance({.forward = 1.0, .accelerated = true}, 1.0);
+    const bool flightClimbed = std::abs(explorer.altitudeMeters - boostedFlightMetersPerSecond * std::sin(0.7)) < 1e-8;
+    const double heldAltitude = explorer.altitudeMeters;
+    const auto heldPosition = explorer.chartMeters;
+    advance({.accelerated = true}, 1.0);
+    const bool boostAloneDidNotMove = explorer.altitudeMeters == heldAltitude &&
+        glm::distance(heldPosition, explorer.chartMeters) < 1e-8;
+    explorer.pitchRadians = 0.0;
+    advance({.forward = 1.0, .accelerated = true}, 1.0);
+    const bool levelBoostDidNotClimb = std::abs(explorer.altitudeMeters - heldAltitude) < 1e-8 &&
+        glm::distance(heldPosition, explorer.chartMeters) > boostedFlightMetersPerSecond;
+    explorer.pitchRadians = 0.7;
+    advance({.forward = -1.0, .accelerated = true}, 10.0);
+    const bool flightStoppedAtGround = explorer.altitudeMeters == 0.0;
+    advance({.forward = 1.0}, 1.0);
+    toggleSurfaceFlight(explorer);
+    const bool exitedAboveGround = !explorer.flying && explorer.altitudeMeters == 0.0;
+    explorer.chartMeters = {reanchorDistanceMeters, reanchorDistanceMeters * 0.1};
+    const auto worldEye = [&] {
+        const auto view = readSurfaceExplorerView(explorer, radius);
+        return surfaceDirectionToWorld(explorer, view.eyeMeters + glm::dvec3(0, radius, 0));
+    };
+    const auto previousEye = worldEye();
+    advance({}, 0.0);
+    const bool reanchored = explorer.chartMeters == glm::dvec2{} && glm::length(worldEye() - previousEye) < 1e-8 &&
+        std::abs(glm::length(worldEye()) - (radius + eyeHeightMeters)) < 1e-8;
+    std::printf("[planet-surface] walk=%d jump=%d land=%d flight=%d idle boost=%d level boost=%d clamp=%d flight-exit=%d reanchor=%d\n",
+        walking, jumped, landed, flightClimbed, boostAloneDidNotMove, levelBoostDidNotClimb,
+        flightStoppedAtGround, exitedAboveGround, reanchored);
+    return walking && jumped && landed && flightClimbed && boostAloneDidNotMove && levelBoostDidNotClimb &&
+        flightStoppedAtGround && exitedAboveGround && reanchored;
+}
+
+[[nodiscard]] bool verifySurfaceDestination() {
+    engine::camera::CameraState camera;
+    constexpr float aspectRatio = 16.0f / 9.0f;
+    const auto center = pickSurfaceDestination(camera, {0.5f, 0.5f}, aspectRatio);
+    const auto sky = pickSurfaceDestination(camera, {0.0f, 0.0f}, aspectRatio);
+    const auto observer = glm::normalize(glm::dvec3(engine::camera::computeActiveCameraPosition(camera)));
+    if (!center || sky || glm::length(*center - observer) > 1e-6) return false;
+
+    camera.orbitalFlatMapEnabled = true;
+    const auto flatCenter = pickSurfaceDestination(camera, {0.5f, 0.5f}, aspectRatio);
+    const auto flatMargin = pickSurfaceDestination(camera, {0.0f, 0.0f}, aspectRatio);
+    if (!flatCenter || flatMargin || glm::length(*flatCenter - glm::dvec3(1, 0, 0)) > 1e-10) return false;
+
+    const auto landed = placeSurfaceExplorer(*center);
+    const auto pole = placeSurfaceExplorer({0.0, 1.0, 0.0});
+    const bool aboveDestination = !landed.flying && landed.altitudeMeters == 0.0 &&
+        glm::length(surfaceExplorerDirection(landed, radius) - *center) < 1e-10;
+    const bool poleBasis = std::abs(glm::length(pole.east) - 1.0) < 1e-10 && glm::dot(pole.east, pole.up) == 0.0;
+    std::printf("[planet-surface] globe and flat picks agree with their projection, landed=%d pole=%d\n", aboveDestination, poleBasis);
+    return aboveDestination && poleBasis;
+}
+
+[[nodiscard]] bool verifyChunkTransitions() {
+    SurfaceChunkStream stream{};
+    for (const glm::dvec2 center : {glm::dvec2{0, 0}, glm::dvec2{28, -80}, glm::dvec2{3636, -1465}}) {
+        const auto started = std::chrono::steady_clock::now();
+        updateSurfaceChunkStream(stream, center);
+        const double streamMilliseconds = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - started).count();
+        std::uint64_t totalArea = 0U;
+        std::size_t stitched = 0U;
+        for (const auto& chunk : stream.chunks) {
+            totalArea += std::uint64_t(chunk.edgeMeters) * chunk.edgeMeters;
+            std::uint8_t expectedEdges = 0U;
+            const int east = chunk.westMeters + chunk.edgeMeters;
+            const int south = chunk.northMeters + chunk.edgeMeters;
+            for (const auto& other : stream.chunks) {
+                if (&chunk == &other) continue;
+                const int otherEast = other.westMeters + other.edgeMeters;
+                const int otherSouth = other.northMeters + other.edgeMeters;
+                const bool rowsOverlap = south > other.northMeters && otherSouth > chunk.northMeters;
+                const bool columnsOverlap = east > other.westMeters && otherEast > chunk.westMeters;
+                if (rowsOverlap && columnsOverlap) return false;
+                const auto edge = (rowsOverlap && otherEast == chunk.westMeters ? westCoarseEdge : 0U) |
+                    (rowsOverlap && other.westMeters == east ? eastCoarseEdge : 0U) |
+                    (columnsOverlap && otherSouth == chunk.northMeters ? northCoarseEdge : 0U) |
+                    (columnsOverlap && other.northMeters == south ? southCoarseEdge : 0U);
+                if (edge == 0U) continue;
+                if (std::max(chunk.edgeMeters, other.edgeMeters) > 2 * std::min(chunk.edgeMeters, other.edgeMeters)) {
+                    return false;
+                }
+                if (other.edgeMeters > chunk.edgeMeters) expectedEdges |= static_cast<std::uint8_t>(edge);
+            }
+            if (chunk.coarseEdges != expectedEdges) return false;
+            if (expectedEdges != 0U) ++stitched;
+        }
+        constexpr std::uint64_t chartWidth = 2 * outerSurfaceChartExtentMeters;
+        if (totalArea != chartWidth * chartWidth || stitched == 0U || stream.chunks.size() > 7500U) return false;
+        std::printf("[planet-surface] stream at %.0f/%.0f m: %zu chunks (%zu stitched) in %.2f ms\n",
+            center.x, center.y, stream.chunks.size(), stitched, streamMilliseconds);
+    }
+    return true;
+}
+
+} // namespace
+
+bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyMotion() || !verifySurfaceDestination() || !verifyChunkTransitions()) return false;
+    constexpr std::uint32_t width = 1280U;
+    constexpr std::uint32_t height = 720U;
+    auto* const device = graphicsDevice.deviceHandle();
+    const SDL_GPUTextureCreateInfo textureInformation{
+        .type = SDL_GPU_TEXTURETYPE_2D, .format = graphicsDevice.swapchainFormat(), .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+        .width = width, .height = height, .layer_count_or_depth = 1U, .num_levels = 1U, .sample_count = SDL_GPU_SAMPLECOUNT_1,
+    };
+    const auto releaseTexture = [device](SDL_GPUTexture* texture) { if (texture != nullptr) SDL_ReleaseGPUTexture(device, texture); };
+    const std::unique_ptr<SDL_GPUTexture, decltype(releaseTexture)> color(SDL_CreateGPUTexture(device, &textureInformation), releaseTexture);
+    const SDL_GPUTransferBufferCreateInfo transferInformation{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, width * height * 4U, 0U};
+    const auto releaseTransfer = [device](SDL_GPUTransferBuffer* transfer) { if (transfer != nullptr) SDL_ReleaseGPUTransferBuffer(device, transfer); };
+    const std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransfer)> download(
+        SDL_CreateGPUTransferBuffer(device, &transferInformation), releaseTransfer);
+    auto* const depth = graphicsDevice.prepareDepthTarget(width, height);
+    render::world::PlanetSurfaceRenderer renderer;
+    if (!depth || !color || !download || !renderer.initialize(graphicsDevice)) return false;
+
+    const auto initial = simulation::postImpact::evaluatePostImpactCooling(0.0);
+    const auto cooled = simulation::postImpact::evaluatePostImpactCooling(86'400.0);
+    if (!initial || !cooled) return false;
+    SurfaceChunkStream stream{};
+    SurfaceExplorer explorer;
+    updateSurfaceChunkStream(stream, explorer.chartMeters);
+    const auto sampleFrame = [&](double temperature, bool readback, double& elapsedMilliseconds, std::array<int, 2>& brightness) {
+        const auto start = std::chrono::steady_clock::now();
+        auto* commands = SDL_AcquireGPUCommandBuffer(device);
+        if (!commands) return false;
+        if (!renderer.draw(commands, color.get(), depth, explorer, stream, radius, static_cast<float>(temperature),
+                static_cast<float>(width) / height)) {
+            SDL_CancelGPUCommandBuffer(commands);
+            return false;
+        }
+        if (readback) {
+            auto* copyPass = SDL_BeginGPUCopyPass(commands);
+            if (!copyPass) {
+                SDL_CancelGPUCommandBuffer(commands);
+                return false;
+            }
+            const SDL_GPUTextureRegion source{.texture = color.get(), .w = width, .h = height, .d = 1U};
+            const SDL_GPUTextureTransferInfo destination{.transfer_buffer = download.get(), .pixels_per_row = width, .rows_per_layer = height};
+            SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
+            SDL_EndGPUCopyPass(copyPass);
+        }
+        auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+        if (!fence) return false;
+        const bool finished = SDL_WaitForGPUFences(device, true, &fence, 1U);
+        SDL_ReleaseGPUFence(device, fence);
+        elapsedMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (!finished || !readback) return finished;
+        const auto* pixels = static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(device, download.get(), false));
+        if (!pixels) return false;
+        const auto luminance = [&](std::uint32_t row) {
+            const auto* pixel = pixels + (row * width + width / 2U) * 4U;
+            return (pixel[0] + pixel[1] + pixel[2]) / 3;
+        };
+        brightness = {luminance(height / 4U), luminance(3U * height / 4U)};
+        // Below the horizon the sphere covers every pixel. A sky pixel here exposes a seam.
+        bool surfaceCovered = true;
+        for (auto pixel = (height * 2U / 3U) * width; pixel < height * width; ++pixel) {
+            const auto* color = pixels + pixel * 4U;
+            surfaceCovered = surfaceCovered && color[0] + color[1] + color[2] > 45;
+        }
+        SDL_UnmapGPUTransferBuffer(device, download.get());
+        return surfaceCovered;
+    };
+    std::array<int, 2> hot{}, cold{};
+    double elapsedMilliseconds = 0.0;
+    if (!sampleFrame(initial->surfaceTemperatureKelvin, true, elapsedMilliseconds, hot) ||
+        !sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold)) return false;
+    std::printf("[planet-surface] sky %d/%d and ground %d/%d at %.1f/%.1f K\n", hot[0], cold[0], hot[1], cold[1],
+        initial->surfaceTemperatureKelvin, cooled->surfaceTemperatureKelvin);
+    if (hot[0] != cold[0] || hot[1] <= cold[1] + 12 || cold[1] <= cold[0] + 4) return false;
+    for (const double altitude : {0.0, 100'000.0}) {
+        explorer.altitudeMeters = altitude;
+        std::array<double, 9> timings{};
+        for (auto& frameTime : timings) {
+            if (!sampleFrame(cooled->surfaceTemperatureKelvin, false, frameTime, cold)) return false;
+        }
+        std::sort(timings.begin(), timings.end());
+        std::printf("[planet-surface] %.0f m altitude: %zu visible chunks, median %.2f ms (1280x720, frame submit and fence)\n",
+            altitude, renderer.visibleChunkCount(), timings[timings.size() / 2]);
+        if (renderer.visibleChunkCount() == 0U) return false;
+    }
+    return true;
+}
+
+} // namespace derivean::application::test

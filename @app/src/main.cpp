@@ -7,6 +7,7 @@
 #include "input/type/DesktopInputState.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mixture-inspector/fn/PublishMixtureCooling.hpp"
+#include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "preview-background/fn/ClearInspectorBackground.hpp"
 #include "preview-window/fn/PublishMaterialPreview.hpp"
@@ -256,7 +257,8 @@ int main(int argumentCount, char** argumentValues) {
         SDL_Quit();
         return 1;
     }
-    const int exitCode = runDesktopWindow(mainWindow, preview);
+    const int exitCode = preview.kind == Preview::Surface ? derivean::application::runPlanetSurface(mainWindow) :
+        runDesktopWindow(mainWindow, preview);
     SDL_DestroyWindow(mainWindow);
     SDL_Quit();
     return exitCode;

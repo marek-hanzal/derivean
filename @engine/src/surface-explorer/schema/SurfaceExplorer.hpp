@@ -1,0 +1,20 @@
+#pragma once
+
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+
+namespace derivean::engine::surfaceExplorer {
+
+struct SurfaceExplorer {
+    glm::dvec3 east{1.0, 0.0, 0.0};
+    glm::dvec3 up{0.0, 1.0, 0.0};
+    glm::dvec3 south{0.0, 0.0, 1.0};
+    glm::dvec2 chartMeters{0.0, 0.0};
+    double yawRadians = 0.45;
+    double pitchRadians = -0.035;
+    double altitudeMeters = 0.0;
+    double radialVelocityMetersPerSecond = 0.0;
+    bool flying = false;
+};
+
+} // namespace derivean::engine::surfaceExplorer

@@ -8,6 +8,7 @@ struct ThermalGlobeUniforms {
     float4 temperatureEmissivityAndMapCenter;
     float4 mapScaleAndVisibility;
     SpaceSkyLayout spaceSky;
+    float4 surfaceLocationArrow;
 };
 
 struct ThermalGlobeVertexOutput {

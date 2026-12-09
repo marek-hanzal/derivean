@@ -1,6 +1,7 @@
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
@@ -8,8 +9,33 @@
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
 
 #include <glm/matrix.hpp>
+#include <glm/geometric.hpp>
+#include <cmath>
+#include <numbers>
 
 namespace derivean::render::world {
+
+namespace {
+
+[[nodiscard]] glm::vec4 projectSurfaceLocation(const engine::camera::CameraState& camera, glm::vec3 observer,
+    const glm::mat4& viewProjection, glm::vec2 mapScale, const std::optional<glm::dvec3>& direction) noexcept {
+    if (!direction) return {};
+    if (camera.orbitalFlatMapEnabled) {
+        const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees({direction->x, direction->y, direction->z});
+        constexpr double radiansPerDegree = std::numbers::pi / 180.0;
+        const double longitude = std::remainder(geographic.longitudeDegrees * radiansPerDegree -
+            camera.orbitalFlatCenterLonRadians, 2.0 * std::numbers::pi);
+        const double latitude = geographic.latitudeDegrees * radiansPerDegree - camera.orbitalFlatCenterLatRadians;
+        return {static_cast<float>(longitude / std::numbers::pi) * mapScale.x,
+            static_cast<float>(latitude / (0.5 * std::numbers::pi)) * mapScale.y, 1.0f, 0.0f};
+    }
+    const auto normal = glm::vec3(*direction);
+    if (glm::dot(normal, observer) < engine::globe::orbitalGlobeRenderRadius) return {};
+    const auto clip = viewProjection * glm::vec4{normal * engine::globe::orbitalGlobeRenderRadius, 1.0f};
+    return {clip.x / clip.w, clip.y / clip.w, 1.0f, 0.0f};
+}
+
+} // namespace
 
 SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevice& graphicsDevice) {
     const auto colorFormat = graphicsDevice.swapchainFormat();
@@ -55,21 +81,25 @@ bool drawThermalGlobe(
     const engine::camera::CameraState& camera,
     float viewportAspectRatio,
     float temperatureKelvin,
-    float emissivity
+    float emissivity,
+    std::optional<glm::dvec3> playerDirection
 ) {
     const auto projection = engine::camera::computeReversedZProjectionMatrix(
         camera.verticalFieldOfViewRadians, viewportAspectRatio, 0.08f, 100.0f
     );
     const auto mapScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
     static const SpaceSkyLayout spaceSky = buildPreviewSpaceSkyLayout();
+    const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(camera);
+    const auto observer = engine::camera::computeActiveCameraPosition(camera);
     const ThermalGlobeUniforms uniforms{
-        .inverseViewProjection = glm::inverse(projection * engine::camera::computeCameraViewMatrix(camera)),
-        .cameraPositionAndRadius = {engine::camera::computeActiveCameraPosition(camera), engine::globe::orbitalGlobeRenderRadius},
+        .inverseViewProjection = glm::inverse(viewProjection),
+        .cameraPositionAndRadius = {observer, engine::globe::orbitalGlobeRenderRadius},
         .temperatureEmissivityAndMapCenter = {
             temperatureKelvin, emissivity, camera.orbitalFlatCenterLonRadians, camera.orbitalFlatCenterLatRadians,
         },
-        .mapScaleAndVisibility = {mapScale.x, mapScale.y, camera.orbitalFlatMapEnabled ? 1.0f : 0.0f, 0.0f},
+        .mapScaleAndVisibility = {mapScale.x, mapScale.y, camera.orbitalFlatMapEnabled ? 1.0f : 0.0f, camera.orbitalUnlitEnabled ? 1.0f : 0.0f},
         .spaceSky = spaceSky,
+        .surfaceLocationArrow = projectSurfaceLocation(camera, observer, viewProjection, mapScale, playerDirection),
     };
     SDL_GPUColorTargetInfo target{};
     target.texture = colorTarget;
