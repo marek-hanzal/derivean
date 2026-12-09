@@ -44,7 +44,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 ## Annealed crack bridges
 
 - **Doquet, V., Ben Ali, N., Chabert, E., & Bouyer, F. (2015).** *Experimental and numerical study of crack healing in a nuclear glass.* Mechanics of Materials, 80, 145–162. [DOI](https://doi.org/10.1016/j.mechmat.2014.09.003). [Accepted manuscript](https://hal.science/hal-01082803).
-  - **Informs:** The normal spring law for solid bridges, the fitted stiffness per area in Fig. 15 and the lower endpoint of the estimated 27–39 MPa tensile strength after vacuum annealing. The [prepared bridge test](architecture.md#tensile-proof-of-a-prepared-annealed-bridge) uses these as a borosilicate mechanical analog.
+  - **Informs:** The normal spring law for solid bridges, the fitted stiffness per area in Fig. 15 and the lower endpoint of the estimated 27–39 MPa tensile strength after vacuum annealing. The [prepared bridge](architecture.md#tensile-proof-of-a-prepared-annealed-bridge) and [pressure-fed rupture](architecture.md#rupture-and-load-redistribution-in-one-pressure-fed-cut) trials use these as a borosilicate mechanical analog.
 
 ## Shear bond fracture
 

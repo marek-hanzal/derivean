@@ -1,5 +1,6 @@
 #include "free-surface-crack-feed/fn/EvaluateFreeSurfaceCrackFeed.hpp"
 
+#include "crack-bridge-rupture/fn/EvaluateCrackBridgeRupture.hpp"
 #include "crack-bridge-tension/constant/AnnealedGlassBridgeReference.hpp"
 #include "crack-bridge-tension/fn/EvaluateCrackBridgeTension.hpp"
 #include "crack-feed/fn/EvaluateCrackFeed.hpp"
@@ -38,6 +39,16 @@ std::optional<simulation::crackBridgeTension::CrackBridgeTension> evaluateFreeSu
     // The dry opening of each cut doubles between the halfway placement and the old proof target.
     return evaluateLocalCrackBridgeTension(feed.bondedAreaSquareMeters, annealedGlassBridgeStiffnessPerAreaNewtonsPerCubicMeter,
         annealedGlassBridgeTensileStrengthPascals, trial.apertureMeters);
+}
+
+std::optional<simulation::crackBridgeRupture::CrackBridgeRupture> evaluateFreeSurfaceCrackFeedRupture(
+    const freeSurfaceCrackFill::FreeSurfaceCrackFill& trial, const simulation::crackFeed::CrackFeed& feed,
+    const simulation::thermalLoadTransfer::ThermalStripRestraint& restraint) noexcept {
+    using namespace simulation::crackBridgeTension;
+    return simulation::crackBridgeRupture::evaluateCrackBridgeRupture(
+        restraint.connectorStiffnessNewtonsPerMeter, restraint.stripStiffnessNewtonsPerMeter,
+        feed.bondedAreaSquareMeters, annealedGlassBridgeStiffnessPerAreaNewtonsPerCubicMeter,
+        annealedGlassBridgeTensileStrengthPascals, trial.proofDisplacementMeters);
 }
 
 } // namespace derivean::application::freeSurfaceCrackFeed

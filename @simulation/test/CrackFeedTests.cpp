@@ -1,4 +1,5 @@
 #include "crack-feed/fn/EvaluateCrackFeed.hpp"
+#include "crack-bridge-rupture/fn/EvaluateCrackBridgeRupture.hpp"
 #include "crack-bridge-tension/fn/EvaluateCrackBridgeTension.hpp"
 
 #include <cmath>
@@ -99,6 +100,10 @@ constexpr double liquidusEnthalpyJoulesPerKilogram = 200000.0;
     if (!unbonded || !partial || !complete) return false;
 
     const double deliveryArea = earlyDelivery->reachedMeters * geometry.slotWallHeightMeters;
+    const auto coldRupture = crackBridgeRupture::evaluateCrackBridgeRupture(100.0, 50.0,
+        cold->bondedAreaSquareMeters, 100.0, 4.0, 0.1);
+    const auto closedInletRupture = crackBridgeRupture::evaluateCrackBridgeRupture(100.0, 50.0,
+        atClosure->bondedAreaSquareMeters, 100.0, 4.0, 0.1);
     return atClosure->bondedAreaSquareMeters == 0.0 && atClosure->deliveredKilograms > 0.0 &&
         firstBond->bondedAreaSquareMeters > 0.0 && near(firstBond->bondedAreaSquareMeters, deliveryArea) &&
         firstBond->bondedAreaSquareMeters < cold->bondedAreaSquareMeters &&
@@ -109,7 +114,10 @@ constexpr double liquidusEnthalpyJoulesPerKilogram = 200000.0;
             liquidusEnthalpyJoulesPerKilogram * feedKilograms, 1.0e-8) &&
         unbonded->bridgeForceNewtons == 0.0 && near(partial->bridgeForceNewtons, 4.0 * deliveryArea) &&
         complete->bridgeForceNewtons > partial->bridgeForceNewtons &&
-        near(partial->externalWorkJoules, partial->elasticEnergyJoules);
+        near(partial->externalWorkJoules, partial->elasticEnergyJoules) &&
+        closedInletRupture && !closedInletRupture->event && coldRupture && coldRupture->event &&
+        near(coldRupture->event->bridgeForceBeforeNewtons, complete->bridgeForceNewtons) &&
+        near(coldRupture->event->separationWorkJoules, complete->elasticEnergyJoules);
 }
 
 } // namespace

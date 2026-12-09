@@ -2,6 +2,7 @@
 
 #include "free-surface-crack-feed/constant/FreeSurfaceCrackFeedFixture.hpp"
 #include "free-surface-crack-feed/fn/EvaluateFreeSurfaceCrackFeed.hpp"
+#include "free-surface-crack-rupture-inspector/fn/PublishFreeSurfaceCrackRupture.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
 #include <algorithm>
@@ -34,6 +35,8 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
     char mass[64] = "—";
     char area[64] = "—";
     char pull[64] = "—";
+    std::optional<simulation::crackBridgeRupture::CrackBridgeRupture> rupture;
+    bool hasSolidBridge = false;
     if (captured && captured->fillTrial) {
         const double age = std::max(0.0, elapsedSeconds - captured->onset.elapsedSeconds);
         status = "Could not solve feed";
@@ -53,6 +56,9 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
             std::snprintf(reach, sizeof(reach), "%s / %g m", reached, slotLengthMeters);
             std::snprintf(mass, sizeof(mass), "%s / %s", delivered, remaining);
             const double bondedArea = feed->bondedAreaSquareMeters;
+            hasSolidBridge = bondedArea > 0.0;
+            if (hasSolidBridge) rupture = evaluateFreeSurfaceCrackFeedRupture(
+                *captured->fillTrial, *feed, captured->transfer.restraint);
             if (bondedArea > 0.0 && bondedArea < 1.0e-9) {
                 std::snprintf(area, sizeof(area), "%.3g µm²", bondedArea * 1.0e12);
             } else {
@@ -76,6 +82,7 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
     setDocumentElementText(document, "crack-feed-mass", mass);
     setDocumentElementText(document, "crack-feed-bonded-area", area);
     setDocumentElementText(document, "crack-feed-local-pull", pull);
+    publishFreeSurfaceCrackRupture(document, rupture, hasSolidBridge);
 }
 
 } // namespace derivean::application::ui
