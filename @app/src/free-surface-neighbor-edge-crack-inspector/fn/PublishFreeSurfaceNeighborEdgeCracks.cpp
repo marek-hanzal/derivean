@@ -33,10 +33,13 @@ void publishFreeSurfaceNeighborEdgeCracks(Rml::ElementDocument& document,
     char deep[64] = "—";
     char intensity[64] = "—";
     char critical[64] = "—";
+    char forceAndCap[48];
     char toughness[32];
     std::snprintf(toughness, sizeof(toughness), "%.3g MPa√m", toughnessPascalRootMeters / pascalsPerMegapascal);
     if (trials[0] && trials[1]) {
-        status = "Held axial force";
+        std::snprintf(forceAndCap, sizeof(forceAndCap), "Held force · %.0f%% fit cap",
+            100.0 * simulation::edgeCrackTension::maximumCalibratedCrackDepthFraction);
+        status = forceAndCap;
         printDepthResult(shallow, *trials[0]);
         printDepthResult(deep, *trials[1]);
         std::snprintf(intensity, sizeof(intensity), "%.5f → %.5f MPa√m",

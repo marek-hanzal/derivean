@@ -1,3 +1,4 @@
+#include "edge-crack-tension/constant/EdgeCrackTensionGeometry.hpp"
 #include "edge-crack-tension/fn/EvaluateTensileEdgeCrack.hpp"
 
 #include <cmath>
@@ -40,12 +41,19 @@ constexpr edgeCrackTension::TensileEdgeCrackSpecimen specimen{
 [[nodiscard]] bool advancesAndAccountsForWorkAtFixedForce() {
     const auto grown = evaluateTensileEdgeCrack(specimen, 2.0);
     if (!grown) return false;
+    auto cappedSpecimen = specimen;
+    cappedSpecimen.startingDepthFraction = edgeCrackTension::maximumCalibratedCrackDepthFraction;
+    const auto atCap = evaluateTensileEdgeCrack(cappedSpecimen, 2.0);
 
     // At 1 Pa remote tension the exact integral of x*Y(x)^2 over [0.3, 0.6]
     // is 1.0376058797622913. Multiply by pi*2/1e6 for the available release.
     constexpr double energyAvailable = 6.519470018365577e-6;
     constexpr double newSurfaceWork = 0.6e-6;
-    return near(grown->initialIntensityPascalRootMeters, 1.6136117083029557) &&
+    return atCap && atCap->initialDepthMeters == grown->finalDepthMeters &&
+        atCap->initialIntensityPascalRootMeters >= specimen.toughnessPascalRootMeters &&
+        atCap->finalDepthMeters == atCap->initialDepthMeters &&
+        atCap->externalWorkJoules == 0.0 && atCap->fractureWorkJoules == 0.0 &&
+        near(grown->initialIntensityPascalRootMeters, 1.6136117083029557) &&
         near(grown->initialDepthMeters, 0.3) && near(grown->finalDepthMeters, 0.6) &&
         grown->criticalDepthMeters && *grown->criticalDepthMeters < 0.3 &&
         near(grown->elasticEnergyIncreaseJoules, energyAvailable, 1.0e-16) &&

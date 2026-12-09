@@ -64,7 +64,7 @@ std::optional<TensileEdgeCrackResponse> evaluateTensileEdgeCrack(
     if (!positiveFinite(specimen.thicknessMeters) || !positiveFinite(specimen.frontWidthMeters) ||
         !positiveFinite(area) || !positiveFinite(specimen.toughnessPascalRootMeters) ||
         !positiveFinite(specimen.planeStrainModulusPascals) || !std::isfinite(axialForceNewtons) ||
-        !(specimen.startingDepthFraction > 0.0 && specimen.startingDepthFraction < maximumCalibratedCrackDepthFraction))
+        !(specimen.startingDepthFraction > 0.0 && specimen.startingDepthFraction <= maximumCalibratedCrackDepthFraction))
         return std::nullopt;
 
     const double tensileStress = std::max(0.0, axialForceNewtons) / area;
@@ -80,7 +80,8 @@ std::optional<TensileEdgeCrackResponse> evaluateTensileEdgeCrack(
     };
     if (const auto fraction = criticalFraction(intensityScale, specimen.toughnessPascalRootMeters))
         result.criticalDepthMeters = *fraction * specimen.thicknessMeters;
-    if (result.initialIntensityPascalRootMeters < specimen.toughnessPascalRootMeters) return result;
+    if (result.initialIntensityPascalRootMeters < specimen.toughnessPascalRootMeters ||
+        specimen.startingDepthFraction == maximumCalibratedCrackDepthFraction) return result;
 
     // Once the tip meets toughness at fixed tension, the increasing K keeps it driven up to the fit boundary.
     const double end = maximumCalibratedCrackDepthFraction;
