@@ -14,11 +14,12 @@ namespace derivean::simulation::postImpact {
 
 namespace {
 
+using mixtureRadialCooling::CompactMixtureCoolingShell;
 using mixtureRadialCooling::MixtureCoolingShell;
 using mixtureCooling::MixtureEquilibrium;
 
 [[nodiscard]] std::optional<PatchFaceHeat> exchangeShell(const mixtureCooling::MixtureEnthalpyTable& table,
-    std::array<MixtureCoolingShell*, 3> shells, double faceConductanceTimesSeconds) noexcept {
+    const MixtureCoolingShell& geometry, std::array<CompactMixtureCoolingShell*, 3> shells, double faceConductanceTimesSeconds) noexcept {
     std::array<MixtureEquilibrium, 3> trial{shells[0]->equilibrium, shells[1]->equilibrium, shells[2]->equilibrium};
     if (trial[0].temperatureKelvin == trial[1].temperatureKelvin &&
         trial[1].temperatureKelvin == trial[2].temperatureKelvin) return PatchFaceHeat{};
@@ -37,8 +38,8 @@ using mixtureCooling::MixtureEquilibrium;
             const auto& shell = *shells[column];
             const double predictedTemperature = trial[column].temperatureKelvin +
                 trial[column].temperatureSlopeKelvinPerJoule * (change[column] - previousChange[column]);
-            const auto equilibrium = mixtureRadialCooling::equilibrateCoolingShell(table, shell,
-                shell.initialEnthalpyJoulesPerSquareMeter + (shell.enthalpyChangeJoulesPerSquareMeter + change[column]),
+            const auto equilibrium = mixtureRadialCooling::equilibrateCoolingShell(table, geometry,
+                geometry.initialEnthalpyJoulesPerSquareMeter + (shell.enthalpyChangeJoulesPerSquareMeter + change[column]),
                 trial[column].upperEnthalpyKnotIndex);
             if (!equilibrium) return std::nullopt;
             trial[column] = *equilibrium;
@@ -68,18 +69,21 @@ using mixtureCooling::MixtureEquilibrium;
 } // namespace
 
 std::optional<PatchFaceHeat> exchangePostImpactPatchHeat(const mixtureCooling::MixtureEnthalpyTable& table,
-    std::span<MixtureCoolingShell> center, std::span<MixtureCoolingShell> sides, std::span<MixtureCoolingShell> corners,
+    std::span<const MixtureCoolingShell> geometry, std::array<std::span<CompactMixtureCoolingShell>, 3> columns,
     double stepSeconds) noexcept {
+    if (!std::ranges::all_of(columns, [&](auto column) { return column.size() == geometry.size(); })) {
+        return std::nullopt;
+    }
     constexpr double mantleDepthMeters = surfaceRadiusMeters - coreRadiusMeters;
     const double conductanceTimesSecondsPerDepth = mantleConductivityWattsPerMeterKelvin * stepSeconds /
         (postImpactColumnWidthMeters * postImpactColumnWidthMeters);
     PatchFaceHeat total;
     double previousDepth = 0.0;
-    for (std::size_t shell = 0; shell < center.size(); ++shell) {
-        const double depth = center[shell].inwardBoundaryDepthMeters;
+    for (std::size_t shell = 0; shell < geometry.size(); ++shell) {
+        const double depth = geometry[shell].inwardBoundaryDepthMeters;
         if (depth > mantleDepthMeters) break;
         // Face width and centroid spacing shrink by the same radius ratio.
-        const auto heat = exchangeShell(table, {&center[shell], &sides[shell], &corners[shell]},
+        const auto heat = exchangeShell(table, geometry[shell], {&columns[0][shell], &columns[1][shell], &columns[2][shell]},
             (depth - previousDepth) * conductanceTimesSecondsPerDepth);
         if (!heat) return std::nullopt;
         total.centerToSideJoulesPerSquareMeter += heat->centerToSideJoulesPerSquareMeter;

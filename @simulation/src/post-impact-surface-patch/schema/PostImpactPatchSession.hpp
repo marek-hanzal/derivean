@@ -8,6 +8,8 @@ namespace derivean::simulation::postImpact {
 struct PostImpactPatchSession {
     std::optional<PostImpactRadialSession> uniform;
     PostImpactCoolingSetup setup;
+    std::vector<double> initialEnthalpy;
+    std::vector<mixtureRadialCooling::MixtureCoolingShell> readingShells;
     std::optional<LidBondGeometry> bondGeometry;
     CoolingStepCursor cursor;
     PostImpactPatchFrame confirmed;
