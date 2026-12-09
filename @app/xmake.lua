@@ -119,7 +119,7 @@ target("derivean-gpu-tests")
         "src/granular-surface-inspector/**.cpp", "src/granular-surface-view/**.cpp",
         "src/thermal-column-pair-inspector/**.cpp", "src/thermal-buoyancy-inspector/**.cpp",
         "src/thermal-circulation-inspector/**.cpp",
-        "src/post-impact-inspector/**.cpp",
+        "src/post-impact-inspector/**.cpp", "src/post-impact-cooling-inspector/**.cpp",
         "tool/AblationExperimentRunner.cpp", "tool/ablation/**.cpp")
     remove_files("test/surface/geometry/**.cpp")
     add_includedirs("src", "test", "tool")

@@ -8,7 +8,7 @@ enum class Preview {
     Globe, Segregation, Mixture, CoupledSettling, ClosedSphere, SettledCooling,
     SettlingInterface, CoolingSettlingSphere, ElasticSample, ElasticShear, FlowDrivenShear, PressureDrivenShear,
     ViscousMomentum, ConnectedLiquidColumns, PlasticShear, InclinedShear, GranularSlope, GranularPile, GranularSurface,
-    ThermalColumnPair, ThermalBuoyancy, ThermalCirculation, CoolingSettlingConvection, PostImpactState,
+    ThermalColumnPair, ThermalBuoyancy, ThermalCirculation, CoolingSettlingConvection, PostImpactState, PostImpactCooling,
 };
 
 struct PreviewWindow {

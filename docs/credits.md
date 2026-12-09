@@ -40,7 +40,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Lebrun, T., et al. (2013).** [Thermal evolution of an early magma ocean in interaction with the atmosphere](https://doi.org/10.1002/jgre.20068).
   - **Informs:** The fully molten 4,000 K mantle potential-temperature endmember (§2.1), the heat capacity (Table 1) and the pressure-dependent liquid adiabat (Appendix B) in the post-impact sampler.
 - **Davies, C. J. (2015).** *Cooling history of Earth's core with high thermal conductivity.* Physics of the Earth and Planetary Interiors, 247, 65–79. [DOI](https://doi.org/10.1016/j.pepi.2015.03.007).
-  - **Informs:** The reference expansivity of liquid core material (Table 2) for the simplified core adiabat.
+  - **Informs:** The reference expansivity of liquid core material and this study’s reference conductivity at the top of the core (107 W/(m·K), Table 2) for the simplified core adiabat and conduction.
 - **Li, Q., Xian, J.-W., Zhang, Y., Sun, T., & Vočadlo, L. (2022).** *Thermal Properties of Liquid Iron at Conditions of Planetary Cores.* Journal of Geophysical Research: Planets, 127, e2021JE007015. [DOI](https://doi.org/10.1029/2021JE007015).
   - **Informs:** The representative 850 J/(kg·K) sensible heat capacity of liquid iron (§5).
 - **Anzellini, S., Dewaele, A., Mezouar, M., Loubeyre, P., & Morard, G. (2013).** *Melting of iron at Earth's inner core boundary based on fast X-ray diffraction.* Science, 340(6131), 464–466. [DOI](https://doi.org/10.1126/science.1233514).

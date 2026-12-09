@@ -7,6 +7,7 @@
 #include "input/type/DesktopInputState.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mixture-inspector/fn/PublishMixtureCooling.hpp"
+#include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "preview-background/fn/ClearInspectorBackground.hpp"
 #include "preview-window/fn/PublishMaterialPreview.hpp"
 #include "preview-window/fn/SelectPreview.hpp"
@@ -54,7 +55,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
     const bool compareSphereConvection = preview == Preview::CoolingSettlingConvection;
     const bool useCoolingWorker = preview == Preview::CoolingSettlingSphere || compareSphereConvection;
     const bool useShortJumps = preview == Preview::SettlingInterface || useCoolingWorker;
-    const bool drawGlobe = preview == Preview::Globe || preview == Preview::SettledCooling;
+    const bool drawGlobe = preview == Preview::Globe || preview == Preview::SettledCooling || preview == Preview::PostImpactCooling;
     auto* thermalPipeline = drawGlobe ? render::world::acquireThermalGlobePipeline(graphicsDevice) : nullptr;
     if (drawGlobe && thermalPipeline == nullptr) {
         std::fprintf(stderr, "[application] Could not initialize the thermal globe pipeline: %s\n", SDL_GetError());
@@ -65,7 +66,8 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
     worldState.isSimulationPaused = true;
     constexpr auto& sphereProperties = simulation::thermalSphere::referenceThermalSphere;
     const auto sphere = simulation::thermalSphere::buildSphericalThermalReservoir(sphereProperties);
-    const auto& reservoir = sphere.surfaceEnergyBudget;
+    const double surfaceEmissivity = preview == Preview::PostImpactCooling ?
+        simulation::postImpact::bareSurfaceEmissivity : sphere.surfaceEnergyBudget.emissivity;
 
     application::ui::DiagnosticHud diagnosticOverlay;
     if (!diagnosticOverlay.initialize(
@@ -94,6 +96,15 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         if (preview == Preview::SettledCooling) {
             diagnosticOverlay.updateTelemetry(report);
             const auto temperature = application::ui::publishSettledCooling(diagnosticOverlay, worldState.elapsedSimulationSeconds);
+            if (!temperature) {
+                return false;
+            }
+            surfaceTemperatureKelvin = *temperature;
+            return true;
+        }
+        if (preview == Preview::PostImpactCooling) {
+            diagnosticOverlay.updateTelemetry(report);
+            const auto temperature = diagnosticOverlay.publishPostImpactCooling(worldState.elapsedSimulationSeconds);
             if (!temperature) {
                 return false;
             }
@@ -199,7 +210,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
             const bool drewPreview = drawGlobe ? render::world::drawThermalGlobe(
                 commandBuffer, swapchainTexture, thermalPipeline, worldState.cameraState,
                 application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight),
-                static_cast<float>(surfaceTemperatureKelvin), static_cast<float>(reservoir.emissivity)
+                static_cast<float>(surfaceTemperatureKelvin), static_cast<float>(surfaceEmissivity)
             ) : application::ui::clearInspectorBackground(commandBuffer, swapchainTexture);
             if (drewPreview) {
                 diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);

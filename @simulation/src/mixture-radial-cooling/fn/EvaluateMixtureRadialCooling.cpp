@@ -1,8 +1,9 @@
 #include "mixture-radial-cooling/fn/EvaluateMixtureRadialCooling.hpp"
 
 #include "material/fn/BlackbodyRadiation.hpp"
-#include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "mixture-radial-cooling/fn/BuildMixtureCoolingShells.hpp"
+#include "mixture-radial-cooling/fn/IntegrateMixtureRadialCooling.hpp"
+#include "mixture-radial-cooling/fn/SampleMixtureRadialTemperature.hpp"
 #include "radiating-surface/fn/ComputeRadiationResistanceLength.hpp"
 #include "radiating-surface/fn/ComputeSphericalSurfaceResistance.hpp"
 #include "settling-enthalpy/fn/EquilibrateSettlingShell.hpp"
@@ -12,25 +13,6 @@
 #include <numbers>
 
 namespace derivean::simulation::mixtureRadialCooling {
-
-namespace {
-
-[[nodiscard]] double sampleTemperature(
-    std::span<const MixtureCoolingShell> shells, double surfaceTemperature, double depthMeters
-) noexcept {
-    const auto inner = std::ranges::upper_bound(shells, depthMeters, {}, &MixtureCoolingShell::midpointDepthMeters);
-    if (inner == shells.end()) {
-        return shells.back().equilibrium.temperatureKelvin;
-    }
-    if (inner == shells.begin()) {
-        return std::lerp(surfaceTemperature, inner->equilibrium.temperatureKelvin, depthMeters / inner->midpointDepthMeters);
-    }
-    const auto& outer = *(inner - 1);
-    return std::lerp(outer.equilibrium.temperatureKelvin, inner->equilibrium.temperatureKelvin,
-        (depthMeters - outer.midpointDepthMeters) / (inner->midpointDepthMeters - outer.midpointDepthMeters));
-}
-
-} // namespace
 
 std::optional<MixtureRadialCoolingState> evaluateMixtureRadialCooling(
     const settlingEnthalpy::CoupledSettlingConfiguration& configuration, const settlingEnthalpy::SettlingRegion& source,
@@ -71,30 +53,12 @@ std::optional<MixtureRadialCoolingState> evaluateMixtureRadialCooling(
         firstShellLiquidHeatCapacity += constituent.massKilograms * constituent.enthalpy.liquidSpecificHeatJoulesPerKilogramKelvin;
     }
     const double firstStep = firstThickness * firstShellLiquidHeatCapacity / conductivityWattsPerMeterKelvin;
-    double surfaceTemperature = initialSurfaceTemperature;
-    double radiativeFlux = emissivity * blackbodyFlux;
-    double emitted = 0.0;
-    double currentSeconds = 0.0;
-    std::vector<MixtureCoolingIteration> iteration(shells.size());
-    while (currentSeconds < elapsedSeconds) {
-        double step = std::min(elapsedSeconds - currentSeconds, std::max(firstStep, currentSeconds * (growth - 1.0)));
-        std::optional<double> nextSurface;
-        while (currentSeconds + step > currentSeconds) {
-            nextSurface = advanceMixtureRadialCooling(*enthalpyTable, shells, iteration, surfaceResistance, emissivity, step);
-            if (nextSurface) {
-                break;
-            }
-            // Shorten the step if the linear phase branches cannot resolve the nonlinear balance.
-            step *= 0.5;
-        }
-        if (!nextSurface) {
-            return std::nullopt;
-        }
-        surfaceTemperature = *nextSurface;
-        radiativeFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, surfaceTemperature, 0.0);
-        emitted += step * radiativeFlux;
-        currentSeconds += step;
+    const auto boundary = integrateMixtureRadialCooling(*enthalpyTable, shells, initialSurfaceTemperature,
+        surfaceResistance, emissivity, firstStep, growth - 1.0, elapsedSeconds);
+    if (!boundary) {
+        return std::nullopt;
     }
+    const double surfaceTemperature = boundary->temperatureKelvin;
 
     double bodyHeatLoss = 0.0;
     double dispersedMassPerSquareMeter = 0.0;
@@ -104,9 +68,10 @@ std::optional<MixtureRadialCoolingState> evaluateMixtureRadialCooling(
         dispersedMassPerSquareMeter += shell.constituentsPerSquareMeter[0].massKilograms;
         carrierMassPerSquareMeter += shell.constituentsPerSquareMeter[1].massKilograms;
     }
-    return MixtureRadialCoolingState{surfaceTemperature, sampleTemperature(shells, surfaceTemperature, 1.0),
-        sampleTemperature(shells, surfaceTemperature, 10.0), shells.back().equilibrium.temperatureKelvin,
-        bodyHeatLoss * area, emitted * area, radiativeFlux * area, dispersedMassPerSquareMeter * area, carrierMassPerSquareMeter * area};
+    return MixtureRadialCoolingState{surfaceTemperature, sampleMixtureRadialTemperature(shells, surfaceTemperature, 1.0),
+        sampleMixtureRadialTemperature(shells, surfaceTemperature, 10.0), shells.back().equilibrium.temperatureKelvin,
+        bodyHeatLoss * area, boundary->emittedJoulesPerSquareMeter * area, boundary->radiativeFluxWattsPerSquareMeter * area,
+        dispersedMassPerSquareMeter * area, carrierMassPerSquareMeter * area};
 }
 
 } // namespace derivean::simulation::mixtureRadialCooling
