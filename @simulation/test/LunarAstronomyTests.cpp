@@ -14,6 +14,8 @@
 
 namespace derivean::simulation::test {
 
+int runEclipseAstronomyTests();
+
 int runLunarAstronomyTests() {
     using namespace astronomy;
     using namespace math;
@@ -85,7 +87,7 @@ int runLunarAstronomyTests() {
         youngDiameter, modernDiameter, topocentricParallaxRadians * radiansToDiameterDegrees / 2.0,
         young.moon.siderealPeriodSeconds / 3600.0, modern.moon.siderealPeriodSeconds / chronology::secondsPerJulianDay,
         phases, precision, orientation, projection);
-    return passed ? 0 : 1;
+    return (passed ? 0 : 1) + runEclipseAstronomyTests();
 }
 
 } // namespace derivean::simulation::test

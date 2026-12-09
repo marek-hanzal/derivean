@@ -15,7 +15,7 @@ namespace derivean::simulation::astronomy {
 LunarObservation observeMoon(const PlanetSkyAstronomyState& sky, const math::Vector3Double& observerPositionMeters) noexcept {
     using namespace math;
     const auto toMoon = subtractVectors(sky.moon.earthCenteredPositionMeters, observerPositionMeters);
-    const auto moonToSun = subtractVectors(scaleVector(sky.planet.sunDirectionUnit, astronomicalUnitMeters),
+    const auto moonToSun = subtractVectors(sky.earthCenteredSunPositionMeters,
         sky.moon.earthCenteredPositionMeters);
     const double distanceMeters = computeVectorLength(toMoon);
     const auto direction = normalizeVector(toMoon);

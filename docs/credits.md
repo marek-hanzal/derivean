@@ -343,7 +343,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 ## Thermal Optics, Radiative Transfer & GPU-Driven Rendering
 
 - **Prša, A., et al. (2016).** *Nominal Values for Selected Solar and Planetary Quantities: IAU 2015 Resolution B3.* The Astronomical Journal, 152(2), 41. https://doi.org/10.3847/0004-6256/152/2/41
-  - **Informs:** The nominal solar radius and mean viewing distance of one astronomical unit give the solar disc's angular half-width of about 0.266 degrees in `@render/shader/space-sky/SolarAngularRadius.slang`.
+  - **Informs:** The nominal solar radius and mean viewing distance of one astronomical unit give the solar disc's angular half-width of about 0.266 degrees in `@render/shader/space-sky/SolarAngularRadius.slang`. The finite-disk eclipse geometry uses the same nominal 695,700 km photospheric radius in `NominalSolarRadius.hpp`.
 - **Wright, E. / NASA Goddard Space Flight Center Scientific Visualization Studio (2020).** *Deep Star Maps 2020* (SVS 4851), from the ESA Gaia DR2 and related star catalogues. https://svs.gsfc.nasa.gov/4851/
   - **Informs:** The original project’s Galactic-coordinate Milky Way WebP, restored unchanged from `ancient/original:@render/assets/milkyway.webp` and sampled in the thermal globe sky.
 - **Wright, E. / NASA Goddard Space Flight Center Scientific Visualization Studio and Lunar Reconnaissance Orbiter Camera (2019).** *CGI Moon Kit* (SVS 4720), Wide Angle Camera global color mosaic. https://svs.gsfc.nasa.gov/4720/
@@ -436,6 +436,12 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The lunar mean-longitude, mean-anomaly and argument-of-latitude reference phases, the inclined Kepler ellipse, and the nodal and apsidal reference periods.
 - **Murray, C. D., & Dermott, S. F. (1999).** *Solar System Dynamics.* Cambridge University Press. https://doi.org/10.1017/CBO9781139174817
   - **Informs:** Scaling the secular solar perturbation's nodal and apsidal rates as the inverse of lunar mean motion for a fixed solar orbit, integrated over the existing recession model in `EvaluateLunarTidalTrajectory.cpp`.
+- **NASA Science.** *Why Do Eclipses Happen?* https://science.nasa.gov/eclipses/geometry/
+  - **Informs:** Local total, annular and partial solar occultation and the finite solar disk geometry behind the umbra and penumbra.
+- **Espenak, F. (2009).** *Key to Visibility of Lunar Eclipses.* NASA Goddard Space Flight Center. https://eclipse.gsfc.nasa.gov/LEvis/LEviskey.html
+  - **Informs:** Penumbral, partial umbral and total umbral classes in `EvaluateLunarEclipse.cpp`, derived from the tangent cones of the modeled Sun and Earth spheres.
+- **Weisstein, E. W.** *Circle-Circle Intersection.* MathWorld, Wolfram Research. https://mathworld.wolfram.com/Circle-CircleIntersection.html
+  - **Informs:** The sum of the two circular segments used for apparent solar disk coverage in `ComputeSolarDiscOccultation.cpp`.
 - **U.S. Naval Observatory, Astronomical Applications Department.** *Phases of the Moon and Percent of the Moon Illuminated.* https://aa.usno.navy.mil/faq/moon_phases
   - **Informs:** Geocentric ecliptic elongation for the phase names and the geometrically illuminated fraction seen by a specified observer.
 - **International Astronomical Union (2012).** *Resolution B2. On the re-definition of the astronomical unit of length.* XXVIII General Assembly, Beijing. https://www.iau.org/static/resolutions/IAU2012_English.pdf#page=3
