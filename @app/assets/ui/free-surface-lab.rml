@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Crack bridge rupture</title>
+    <title>DeRivean · Neighbor crack check</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -63,6 +63,12 @@
         <div id="thermal-transfer-neighbor-strip" class="thermal-onset-strip"></div>
         <div class="metric-row"><span class="metric-label">Elastic energy retained</span><span id="thermal-transfer-stored-energy" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">New faces / excess</span><span id="thermal-transfer-energy" class="metric-value"></span></div>
+        <div class="panel-heading simulation-time-heading thermal-transfer-heading">
+            <span>Neighbor at bridge break</span><span id="crack-neighbor-status" class="metric-value"></span>
+        </div>
+        <div class="metric-row"><span class="metric-label">Available before / after</span><span id="crack-neighbor-available" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Full cut requires</span><span id="crack-neighbor-required" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Max. ligament at same stiffness</span><span id="crack-neighbor-ligament" class="metric-value"></span></div>
     </div>
     <div class="diagnostic-card free-surface-bending">
         <div class="panel-heading simulation-time-heading">

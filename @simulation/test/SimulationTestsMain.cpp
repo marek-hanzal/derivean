@@ -1,4 +1,4 @@
-// Shared pure CPU test runner and established regression cases (856 lines). Focused fixtures live in separate test files.
+// Shared pure CPU test runner and established regression cases (858 lines). Focused fixtures live in separate test files.
 #include "CoolingSettlingSphereTests.hpp"
 #include "CoupledSettlingTests.hpp"
 #include "MixtureCoolingTests.hpp"
@@ -83,6 +83,7 @@ int runThermalLoadTransferTests();
 int runUnilateralStripContactTests();
 int runCrackBridgeTensionTests();
 int runCrackBridgeRuptureTests();
+int runCrackNeighborOpeningTests();
 int runCrackFillCoolingTests();
 int runCrackFeedTests();
 int runDampedOscillatorTests();
@@ -838,6 +839,7 @@ int main() {
     failureCount += derivean::simulation::test::runUnilateralStripContactTests();
     failureCount += derivean::simulation::test::runCrackBridgeTensionTests();
     failureCount += derivean::simulation::test::runCrackBridgeRuptureTests();
+    failureCount += derivean::simulation::test::runCrackNeighborOpeningTests();
     failureCount += derivean::simulation::test::runCrackFillCoolingTests();
     failureCount += derivean::simulation::test::runCrackFeedTests();
     failureCount += derivean::simulation::test::runDampedOscillatorTests();
