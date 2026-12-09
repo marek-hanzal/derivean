@@ -128,11 +128,19 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     if (!click("planet-event-detail-1")) return false;
     publish();
     auto* popup = document->GetElementById("planet-event-popup");
+    const auto verticallySeparated = [](Rml::Element* upper, Rml::Element* lower) {
+        if (!upper || !lower) return false;
+        const float upperBottom = upper->GetAbsoluteOffset(Rml::BoxArea::Border).y +
+            upper->GetBox().GetSize(Rml::BoxArea::Border).y;
+        return lower->GetAbsoluteOffset(Rml::BoxArea::Border).y > upperBottom;
+    };
     const auto details = popup->GetInnerRML();
     const bool popupInterceptsClicks = clickElement(popup->GetChild(0)) && !inspector.takePlanetEventMapAction();
     const bool panelInput = panelInterceptsClicks && popupInterceptsClicks;
     const bool selection = details.find("Deep crust fracture") != std::string::npos &&
-        details.find("below the surface") != std::string::npos && details.find("8.312") != std::string::npos;
+        details.find("Depth at fracture") != std::string::npos && details.find("8.3125 m") != std::string::npos &&
+        verticallySeparated(popup->GetChild(0), popup->GetChild(1)) &&
+        verticallySeparated(popup->GetChild(3), document->GetElementById("planet-event-visit"));
     const bool independent = document->GetElementById("overlay-thermal-state")->IsClassSet("is-active") &&
         document->GetElementById("planet-event-fractures")->IsClassSet("is-active") &&
         document->GetElementById("planet-event-movement")->IsClassSet("is-active");
@@ -140,7 +148,11 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     publish();
     if (!click("planet-event-detail-2")) return false;
     publish();
-    const bool reselection = document->GetElementById("planet-event-popup")->GetInnerRML().find("Surface step") != std::string::npos;
+    const bool reselection = popup->GetChild(0)->GetInnerRML() == "Surface step" &&
+        popup->GetChild(1)->GetChild(0)->GetInnerRML() == "Height" &&
+        popup->GetChild(1)->GetChild(1)->GetInnerRML() == "8.3125 m" &&
+        verticallySeparated(popup->GetChild(0), popup->GetChild(1)) &&
+        verticallySeparated(popup->GetChild(1), document->GetElementById("planet-event-visit"));
     auto smallEvents = events;
     for (auto& event : smallEvents) event.surfaceVoxelStepMeters = 0.125;
     if (!click("planet-event-threshold-1")) return false;

@@ -50,8 +50,21 @@
     z-index: 3;
 }
 
-#planet-event-popup .time-jump-group {
-    margin-top: 8dp;
+#planet-event-popup .panel-heading {
+    display: block;
+}
+
+#planet-event-popup .metric-row {
+    align-items: baseline;
+    column-gap: 12dp;
+}
+
+.planet-event-actions {
+    margin-top: 10dp;
+}
+
+.planet-event-actions .time-jump-button {
+    padding: 4dp 7dp;
 }
 
 .surface-map-panels, .simulation-time-card, .surface-map-scale {

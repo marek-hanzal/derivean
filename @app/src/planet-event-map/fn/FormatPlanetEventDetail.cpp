@@ -9,14 +9,19 @@ namespace derivean::application {
 
 std::string formatPlanetEventDetail(const engine::planetEvent::PlanetEvent& event) {
     std::string details = std::format("<div class='panel-heading'>{}</div>", event.title);
+    const auto appendReading = [&](std::string_view label, const std::string& value) {
+        details += std::format("<div class='metric-row'><span class='metric-label'>{}</span>"
+            "<span class='metric-value'>{}</span></div>", label, value);
+    };
     if (event.occurredAtSeconds) {
-        details += std::format("<div>Fractured at {:.2f} yr</div>", *event.occurredAtSeconds / orbit::secondsPerJulianYear);
+        appendReading("Fractured at", std::format("{:.2f} yr", *event.occurredAtSeconds / orbit::secondsPerJulianYear));
     }
     if (event.depthMeters && *event.depthMeters > 0.0) {
-        details += std::format("<div>{:.2f} m below the surface at fracture</div>", *event.depthMeters);
+        appendReading("Depth at fracture", std::format("{:.2f} m", *event.depthMeters));
     }
-    details += std::format("<div>Surface step {:.4g} m</div>", std::abs(event.surfaceVoxelStepMeters));
-    details += "<div class='time-jump-group'>"
+    const auto stepLabel = event.kind == engine::planetEvent::PlanetEventKind::TerrainMovement ? "Height" : "Surface step";
+    appendReading(stepLabel, std::format("{:.4f} m", std::abs(event.surfaceVoxelStepMeters)));
+    details += "<div class='time-jump-group planet-event-actions'>"
         "<button id='planet-event-visit' class='time-jump-button'>Go to surface</button>"
         "<button id='planet-event-close' class='time-jump-button'>Close</button></div>";
     return details;
