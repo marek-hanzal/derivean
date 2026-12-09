@@ -10,11 +10,13 @@ namespace derivean::application {
 
 inline constexpr double surfaceShearContactAreaSquareMeters =
     engine::surfaceExplorer::shearSpecimenWidthMeters * engine::surfaceExplorer::shearSpecimenWidthMeters;
+inline constexpr double surfaceShearVoxelMassKilograms =
+    simulation::postImpact::mantleSolidDensityKilogramsPerCubicMeter * surfaceShearContactAreaSquareMeters *
+    engine::surfaceExplorer::shearSpecimenHeightMeters;
 inline constexpr simulation::viscousMomentumExchange::ViscousMomentumFace surfaceShearFace{
     simulation::postImpact::mantleDensityKilogramsPerCubicMeter * engine::surfaceExplorer::shearCarrierLengthMeters *
         engine::surfaceExplorer::shearSpecimenWidthMeters * engine::surfaceExplorer::shearSpecimenHeightMeters,
-    simulation::postImpact::mantleSolidDensityKilogramsPerCubicMeter * surfaceShearContactAreaSquareMeters *
-        engine::surfaceExplorer::shearSpecimenHeightMeters,
+    engine::surfaceExplorer::shearSpecimenCellCount * surfaceShearVoxelMassKilograms,
     surfaceShearContactAreaSquareMeters,
     0.5 * engine::surfaceExplorer::shearSpecimenHeightMeters,
     ui::elasticSampleFluidViscosityPascalSeconds,

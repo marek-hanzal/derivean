@@ -24,14 +24,14 @@
         </div>
     </div>
     <div class="diagnostic-card" style="position: fixed; bottom: 14dp; left: 14dp; width: 272dp; max-width: 90%;">
-        <div class="panel-heading">Rock shear</div>
+        <div class="panel-heading">Bonded voxel shear</div>
         <div class="time-jump-group">
             <button id="run-surface-shear" class="time-jump-button">Run shear</button>
             <span id="surface-shear-status" class="metric-label"></span>
         </div>
-        <div class="metric-row"><span class="metric-label">Rock displacement</span><span id="surface-shear-travel" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Rock cells moved</span><span id="surface-shear-travel" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Rock / melt speed</span><span id="surface-shear-speeds" class="metric-value"></span></div>
-        <div class="metric-row"><span class="metric-label">Rock impulse</span><span id="surface-shear-impulse" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Melt / bond force</span><span id="surface-shear-bond-force" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Shear heat</span><span id="surface-shear-heat" class="metric-value"></span></div>
     </div>
     <div id="surface-inspector" class="inspector-stack">

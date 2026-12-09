@@ -2,6 +2,7 @@
 
 #include "planet-surface-shear/constant/SurfaceShearFixture.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-shear-fixture/fn/CountSurfaceShearTravelCells.hpp"
 #include "viscous-momentum-exchange/fn/AdvanceViscousMomentum.hpp"
 #include "viscous-shear-travel/fn/EvaluateViscousShearTravel.hpp"
 
@@ -33,9 +34,10 @@ void placeSurfaceShearTrial(const SurfaceShearTrial& trial, engine::surfaceExplo
         relief.shearPlacement.reset();
         return;
     }
-    const double nearRim = 0.5 * (readSurfaceFootprintWidthMeters(relief) - shearSpecimenWidthMeters);
-    relief.shearPlacement = SurfaceShearPlacement{{0.0, nearRim},
-        trial.travel.firstDisplacementMeters, trial.travel.secondDisplacementMeters};
+    const int nearRimCell = relief.columnWidthCells / 2 - 1;
+    relief.shearPlacement = SurfaceShearPlacement{{0, nearRimCell},
+        countSurfaceShearTravelCells(trial.travel.firstDisplacementMeters),
+        countSurfaceShearTravelCells(trial.travel.secondDisplacementMeters)};
 }
 
 } // namespace derivean::application

@@ -25,24 +25,42 @@ bool verifySurfaceShearMotion(double radius, engine::surfaceExplorer::SurfaceRel
     auto trial = makeSurfaceShearTrial(10.0 * 86400.0);
     placeSurfaceShearTrial(trial, relief);
     if (!relief.shearPlacement) return false;
-    const glm::dvec2 origin = relief.shearPlacement->originMeters;
+    const glm::dvec2 origin = readShearFixtureCellCenterMeters(relief.shearPlacement->initialDrivenCell);
+    const glm::dvec2 north{0.0, -shearSpecimenWidthMeters};
     const auto sampleElevation = [&](glm::dvec2 footprint) {
         return sampleSurfaceReliefElevationMeters(relief, {footprint.x / radius, 1.0, footprint.y / radius}, radius);
     };
     const double startingElevation = sampleElevation(origin);
     trial.running = true;
-    if (!advanceSurfaceShearTrial(trial, 10.0) || trial.running) return false;
+    if (!advanceSurfaceShearTrial(trial, 0.5)) return false;
     placeSurfaceShearTrial(trial, relief);
-    const glm::dvec2 destination = origin + glm::dvec2{trial.travel.secondDisplacementMeters, 0.0};
+    const bool accumulatesOnGrid = trial.travel.secondDisplacementMeters > 0.0 &&
+        trial.travel.secondDisplacementMeters < shearSpecimenWidthMeters &&
+        relief.shearPlacement->carrierOffsetCells == 0 && relief.shearPlacement->specimenOffsetCells == 0 &&
+        sampleElevation(origin) == startingElevation && sampleElevation(origin + north) == startingElevation;
+    bool maintainsContact = true;
+    for (int step = 0; trial.running && step < 1000; ++step) {
+        if (!advanceSurfaceShearTrial(trial, 0.01)) return false;
+        placeSurfaceShearTrial(trial, relief);
+        const auto placement = *relief.shearPlacement;
+        maintainsContact = maintainsContact && std::abs(placement.carrierOffsetCells - placement.specimenOffsetCells) <= 1;
+    }
+    if (trial.running) return false;
+    const auto placement = *relief.shearPlacement;
+    const glm::dvec2 destination = origin + glm::dvec2{placement.specimenOffsetCells * shearSpecimenWidthMeters, 0.0};
     const auto [carrier, specimen] = buildSurfaceShearBoxes(*relief.shearPlacement, 0.0);
     const glm::dvec2 exposedLiquid{(specimen.maximumMeters.x + carrier.maximumMeters.x) / 2.0, destination.y};
     std::array<render::world::SurfaceVoxelFace, render::world::maximumSurfaceShearFaces> faces{};
     const auto faceCount = render::world::buildSurfaceShearFaces(relief, faces);
-    const bool followsSolid = startingElevation == 0.125 && sampleElevation(origin) == 0.0 &&
-        sampleElevation(destination) == startingElevation && sampleElevation(exposedLiquid) == 0.0 &&
-        carrier.minimumMeters.x < specimen.minimumMeters.x && carrier.maximumMeters.x > specimen.maximumMeters.x &&
+    const bool followsSolid = startingElevation == 0.125 && sampleElevation(origin) == 0.0 && sampleElevation(origin + north) == 0.0 &&
+        sampleElevation(destination) == startingElevation && sampleElevation(destination + north) == startingElevation &&
+        sampleElevation(exposedLiquid) == 0.0 && placement.specimenOffsetCells == 3 && placement.carrierOffsetCells == 4 &&
+        carrier.minimumMeters.x <= specimen.minimumMeters.x && carrier.maximumMeters.x >= specimen.maximumMeters.x &&
+        carrier.minimumMeters.y == specimen.maximumMeters.y - shearSpecimenWidthMeters &&
+        carrier.maximumMeters.y == specimen.maximumMeters.y &&
         faceCount == faces.size() && faces[5].elevationsAndMaterial.x == startingElevation &&
-        faces[5].footprintMeters.x == static_cast<float>(specimen.minimumMeters.x);
+        faces[5].footprintMeters.x == static_cast<float>(specimen.minimumMeters.x) &&
+        faces[5].footprintMeters.y == static_cast<float>(specimen.minimumMeters.y);
     const auto& momentum = trial.travel.momentum;
     const double liquidMomentum = momentum.firstMomentumKilogramMetersPerSecond;
     const double solidMomentum = momentum.secondMomentumKilogramMetersPerSecond;
@@ -56,8 +74,9 @@ bool verifySurfaceShearMotion(double radius, engine::surfaceExplorer::SurfaceRel
     const bool balanceCloses = solidMomentum > 0.0 && momentum.accumulatedHeatJoules > 0.0 &&
         std::abs(liquidMomentum + solidMomentum - initialMomentum) < roundoffTolerance &&
         std::abs(initialEnergy - remainingEnergy - momentum.accumulatedHeatJoules) < roundoffTolerance;
-    std::printf("[surface-relief] moving solid mesh and support=%d momentum and energy=%d\n", followsSolid, balanceCloses);
-    return followsSolid && balanceCloses;
+    std::printf("[surface-relief] whole-cell travel=%d contact=%d mesh and support=%d momentum and energy=%d\n",
+        accumulatesOnGrid, maintainsContact, followsSolid, balanceCloses);
+    return accumulatesOnGrid && maintainsContact && followsSolid && balanceCloses;
 }
 
 } // namespace

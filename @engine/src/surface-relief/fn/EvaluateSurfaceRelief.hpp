@@ -57,7 +57,8 @@ namespace derivean::engine::surfaceExplorer {
     const double ground = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, footprintMeters));
     if (!relief.shearPlacement) return ground;
     const auto& placement = *relief.shearPlacement;
-    const double fixtureBase = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, placement.originMeters));
+    const double fixtureBase = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief,
+        readShearFixtureCellCenterMeters(placement.initialDrivenCell)));
     const auto boxes = buildSurfaceShearBoxes(placement, fixtureBase);
     const auto& solid = boxes[1];
     return footprintContains(solid, footprintMeters) ? std::max(ground, solid.upperElevationMeters) : ground;

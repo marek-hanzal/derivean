@@ -5,9 +5,11 @@
 
 namespace derivean::engine::surfaceExplorer {
 
-// One solid voxel above a row of three liquid voxels, with an overhang at both ends.
+// One of the two bonded voxels sits above a row of three liquid voxels.
 inline constexpr double shearSpecimenWidthMeters = 1.0 / surfaceCellsPerMeter;
 inline constexpr double shearSpecimenHeightMeters = surfaceVoxelHeightMeters;
-inline constexpr double shearCarrierLengthMeters = 3.0 * shearSpecimenWidthMeters;
+inline constexpr int shearCarrierCellCount = 3;
+inline constexpr int shearSpecimenCellCount = 2;
+inline constexpr double shearCarrierLengthMeters = shearCarrierCellCount * shearSpecimenWidthMeters;
 
 } // namespace derivean::engine::surfaceExplorer

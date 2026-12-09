@@ -7,13 +7,14 @@
 
 namespace derivean::render::world {
 
-// Both bodies sit on a supporting surface. Their top and four side faces use the same boxes as the ground query.
+// The occupied rows use the same boxes as the ground query. Internal cell faces are excluded.
 [[nodiscard]] inline std::size_t buildSurfaceShearFaces(const engine::surfaceExplorer::SurfaceRelief& relief,
     std::span<SurfaceVoxelFace, maximumSurfaceShearFaces> faces) noexcept {
     using namespace engine::surfaceExplorer;
     if (!relief.shearPlacement) return 0;
     const auto& placement = *relief.shearPlacement;
-    const auto base = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, placement.originMeters));
+    const auto base = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief,
+        readShearFixtureCellCenterMeters(placement.initialDrivenCell)));
     const auto boxes = buildSurfaceShearBoxes(placement, base);
     std::size_t next = 0;
     const auto append = [&](const SurfaceShearBox& box, float material) {

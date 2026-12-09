@@ -5,9 +5,9 @@
 namespace derivean::engine::surfaceExplorer {
 
 struct SurfaceShearPlacement {
-    glm::dvec2 originMeters;
-    double carrierDisplacementMeters;
-    double specimenDisplacementMeters;
+    glm::ivec2 initialDrivenCell;
+    int carrierOffsetCells;
+    int specimenOffsetCells;
 };
 
 } // namespace derivean::engine::surfaceExplorer

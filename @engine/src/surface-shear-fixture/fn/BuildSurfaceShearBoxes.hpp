@@ -8,15 +8,25 @@
 
 namespace derivean::engine::surfaceExplorer {
 
+[[nodiscard]] inline glm::dvec2 readShearFixtureCellCenterMeters(glm::ivec2 cell) noexcept {
+    return (glm::dvec2{cell} + 0.5) * shearSpecimenWidthMeters;
+}
+
 [[nodiscard]] inline std::array<SurfaceShearBox, 2> buildSurfaceShearBoxes(
     const SurfaceShearPlacement& placement, double groundElevationMeters) noexcept {
-    const auto buildBox = [&](double position, double length, double lowerElevation) {
-        const glm::dvec2 center = placement.originMeters + glm::dvec2{position, 0.0};
-        const glm::dvec2 halfExtent{0.5 * length, 0.5 * shearSpecimenWidthMeters};
-        return SurfaceShearBox{center - halfExtent, center + halfExtent, lowerElevation, lowerElevation + shearSpecimenHeightMeters};
+    const auto makeBox = [](glm::ivec2 minimumCell, glm::ivec2 extentCells, double lowerElevation) {
+        return SurfaceShearBox{
+            glm::dvec2{minimumCell} * shearSpecimenWidthMeters,
+            glm::dvec2{minimumCell + extentCells} * shearSpecimenWidthMeters,
+            lowerElevation, lowerElevation + shearSpecimenHeightMeters};
     };
-    return {buildBox(placement.carrierDisplacementMeters, shearCarrierLengthMeters, groundElevationMeters),
-        buildBox(placement.specimenDisplacementMeters, shearSpecimenWidthMeters, groundElevationMeters + shearSpecimenHeightMeters)};
+    const auto drivenCell = placement.initialDrivenCell;
+    return {
+        makeBox(drivenCell + glm::ivec2{placement.carrierOffsetCells - shearCarrierCellCount / 2, 0},
+            {shearCarrierCellCount, 1}, groundElevationMeters),
+        makeBox(drivenCell + glm::ivec2{placement.specimenOffsetCells, 1 - shearSpecimenCellCount},
+            {1, shearSpecimenCellCount}, groundElevationMeters + shearSpecimenHeightMeters),
+    };
 }
 
 [[nodiscard]] inline bool footprintContains(const SurfaceShearBox& box, glm::dvec2 point) noexcept {

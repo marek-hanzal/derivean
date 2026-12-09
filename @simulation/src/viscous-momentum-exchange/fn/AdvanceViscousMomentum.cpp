@@ -1,4 +1,5 @@
 #include "viscous-momentum-exchange/fn/AdvanceViscousMomentum.hpp"
+#include "viscous-momentum-exchange/fn/ComputeViscousCoupling.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,9 +31,7 @@ std::optional<double> computeViscousMomentumRelaxationSeconds(ViscousMomentumFac
         return std::numeric_limits<double>::infinity();
     }
 
-    const double viscousCouplingKilogramsPerSecond =
-        face.dynamicViscosityPascalSeconds * (face.areaSquareMeters / face.centroidSeparationMeters);
-    const double relaxationSeconds = reducedMassKilograms(face) / viscousCouplingKilogramsPerSecond;
+    const double relaxationSeconds = reducedMassKilograms(face) / computeViscousCouplingKilogramsPerSecond(face);
     if (!isPositiveFinite(relaxationSeconds)) {
         return std::nullopt;
     }
