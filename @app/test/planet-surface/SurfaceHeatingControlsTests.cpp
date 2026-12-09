@@ -40,6 +40,10 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     inspector.publishSurfaceHeating(*cooling, patch.relief);
     const bool contractionReadout = document->GetElementById("surface-center-rim-elevation")->GetInnerRML() == "-0.0625 m" &&
         document->GetElementById("surface-center-solid-shrinkage")->GetInnerRML() == "0.0219 m³/m²";
+    const bool propagationReadout = document->GetElementById("crust-fracture-depth")->GetInnerRML() == "12.50 / 12.50 cm" &&
+        document->GetElementById("crust-fracture-ages")->GetInnerRML() == "6.19 d / 23.71 d" &&
+        document->GetElementById("crust-fracture-transfer")->GetInnerRML() == "+0.253 MPa" &&
+        document->GetElementById("crust-fracture-work")->GetInnerRML() == "39.375 mJ";
     const bool hotAndCold = document->GetElementById("surface-center-temperature")->GetInnerRML() !=
         document->GetElementById("surface-side-temperature")->GetInnerRML();
     const auto* freeTension = document->GetElementById("center-lid-free-tension");
@@ -48,15 +52,12 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         !heldTension->GetInnerRML().empty() && freeTension->GetInnerRML() != heldTension->GetInnerRML();
     const auto* bondState = document->GetElementById("center-bond-state");
     const auto* bondOpening = document->GetElementById("center-bond-opening");
-    const auto* bondFractureWork = document->GetElementById("center-bond-surface");
-    const auto* bondElasticBefore = document->GetElementById("center-bond-before");
-    const auto* bondElasticAfter = document->GetElementById("center-bond-after");
-    const auto* bondReleased = document->GetElementById("center-bond-release");
-    const bool bondReadout = bondState && bondOpening && bondFractureWork && bondElasticBefore && bondElasticAfter && bondReleased &&
+    const auto* bondFractureEnergy = document->GetElementById("center-bond-fracture-energy");
+    const auto* bondElasticEnergy = document->GetElementById("center-bond-elastic-energy");
+    const bool bondReadout = bondState && bondOpening && bondFractureEnergy && bondElasticEnergy &&
         bondOpening->GetInnerRML() == "0.005 mm / 125 mm cell" &&
-        bondState->GetInnerRML().starts_with("Broken at ") && bondFractureWork->GetInnerRML().starts_with("19.") &&
-        bondFractureWork->GetInnerRML() == bondElasticBefore->GetInnerRML() &&
-        bondElasticAfter->GetInnerRML() == "0.000 mJ" && bondReleased->GetInnerRML() == "0.000 mJ";
+        bondState->GetInnerRML().starts_with("Broken at ") && bondFractureEnergy->GetInnerRML() == "19.688 / 0.000 mJ" &&
+        bondFractureEnergy->GetInnerRML() == bondElasticEnergy->GetInnerRML();
     const bool resetSelection = click("surface-same-supply") &&
         inspector.takeSurfaceHeatingSelection() == MantleConvection::Enabled && !inspector.takeSurfaceHeatingSelection();
     inspector.publishSurfaceShear(makeSurfaceShearTrial(std::nullopt));
@@ -99,7 +100,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         document->GetElementById("surface-drop-layers")->GetInnerRML() == "1 (6.25 cm)" &&
         document->GetElementById("surface-drop-heat")->GetInnerRML() == "2.705 J";
     const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
-        dropReadout && contractionReadout;
+        dropReadout && contractionReadout && propagationReadout;
     std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d fracture=%d ledge=%d)\n",
         passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout);
     return passed;

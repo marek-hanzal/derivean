@@ -61,6 +61,7 @@ int runPostImpactInitialStateTests();
 int runPostImpactCoolingTests();
 int runPostImpactConvectionTests();
 int runPostImpactSurfacePatchTests();
+int runCoupledBrittleSectionTests();
 int runThermoelasticStripTests();
 int runBrittleBondTests();
 int runPlaneCouetteFlowTests();
@@ -799,6 +800,7 @@ int main() {
     failureCount += derivean::simulation::test::runPostImpactCoolingTests();
     failureCount += derivean::simulation::test::runPostImpactConvectionTests();
     failureCount += derivean::simulation::test::runPostImpactSurfacePatchTests();
+    failureCount += derivean::simulation::test::runCoupledBrittleSectionTests();
     failureCount += derivean::simulation::test::runThermoelasticStripTests();
     failureCount += derivean::simulation::test::runBrittleBondTests();
     failureCount += derivean::simulation::test::runPlaneCouetteFlowTests();

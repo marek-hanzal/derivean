@@ -2,6 +2,7 @@
 
 #include "planet-surface-bond/fn/PublishLidBondReadings.hpp"
 #include "planet-surface-clock/schema/SurfaceCoolingReadings.hpp"
+#include "planet-surface-fracture/fn/PublishCrustFracture.hpp"
 #include "planet-surface-strip/fn/PublishSurfaceStrip.hpp"
 #include "post-impact-surface-patch/constant/PostImpactColumnWidth.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -63,6 +64,7 @@ void DiagnosticHud::publishSurfaceHeating(const SurfaceCoolingReadings& readings
     publishDepth(document, "center-lid-shortening", std::max(0.0, -lid.freeMeanStrain * postImpactColumnWidthMeters));
     setDocumentElementNumber(document, "center-lid-free-tension", "%.2f MPa", lid.freePeakTensionPascals * 1.0e-6);
     setDocumentElementNumber(document, "center-lid-held-tension", "%.2f MPa", lid.heldMeanTensionPascals * 1.0e-6);
+    publishCrustFracture(document, patch.centerLidFracture);
     publishLidBondReadings(document, patch.centerLidBond);
     publishSurfaceStrip(document, readings);
     const double centerHeat = patch.centerToNeighborsJoulesPerSquareMeter;

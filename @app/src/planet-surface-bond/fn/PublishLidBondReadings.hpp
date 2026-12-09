@@ -24,18 +24,18 @@ inline void publishLidBondReadings(Rml::ElementDocument& document, const simulat
     } else {
         setDocumentElementText(document, "center-bond-opening", "—");
     }
-    const auto publishEnergy = [&](const char* identifier, double millijoules) {
+    const auto publishEnergy = [&](const char* identifier, double firstJoules, double secondJoules) {
         if (bond.contact) {
-            setDocumentElementNumber(document, identifier, "%.3f mJ", millijoules);
+            char energies[64];
+            std::snprintf(energies, sizeof(energies), "%.3f / %.3f mJ", 1000.0 * firstJoules, 1000.0 * secondJoules);
+            setDocumentElementText(document, identifier, energies);
         } else {
             setDocumentElementText(document, identifier, "—");
         }
     };
     const auto contact = bond.contact.value_or(simulation::brittleBond::BrittleBondResponse{});
-    publishEnergy("center-bond-before", 1000.0 * contact.initialElasticEnergyJoules);
-    publishEnergy("center-bond-after", 1000.0 * contact.remainingElasticEnergyJoules);
-    publishEnergy("center-bond-surface", 1000.0 * contact.newSurfaceEnergyJoules);
-    publishEnergy("center-bond-release", 1000.0 * contact.releasedMechanicalEnergyJoules);
+    publishEnergy("center-bond-elastic-energy", contact.initialElasticEnergyJoules, contact.remainingElasticEnergyJoules);
+    publishEnergy("center-bond-fracture-energy", contact.newSurfaceEnergyJoules, contact.releasedMechanicalEnergyJoules);
 }
 
 } // namespace derivean::application::ui
