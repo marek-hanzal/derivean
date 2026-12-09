@@ -48,7 +48,7 @@ double crackFillSpecificEnthalpy(const CrackFillCoolingProfile& profile, double 
 }
 
 double crackFillLiquidFraction(const CrackFillCoolingProfile& profile, double specificEnthalpyJoulesPerKilogram) noexcept {
-    return std::clamp(specificEnthalpyJoulesPerKilogram / profile.liquidusEnthalpyJoulesPerKilogram, 0.0, 1.0);
+    return std::max(0.0, std::min(specificEnthalpyJoulesPerKilogram / profile.liquidusEnthalpyJoulesPerKilogram, 1.0));
 }
 
 } // namespace derivean::simulation::crackFillCooling

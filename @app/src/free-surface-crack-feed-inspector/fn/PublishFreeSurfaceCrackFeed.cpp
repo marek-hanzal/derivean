@@ -8,6 +8,20 @@
 #include <cstdio>
 
 namespace derivean::application::ui {
+namespace {
+
+void printCrackFeedLength(char (&output)[24], double meters) {
+    if (meters > 0.0 && meters < 1.0e-6) std::snprintf(output, sizeof(output), "%.3g µm", meters * 1.0e6);
+    else std::snprintf(output, sizeof(output), "%.3f mm", meters * 1000.0);
+}
+
+void printCrackFeedMass(char (&output)[24], double kilograms) {
+    if (kilograms >= 0.001) std::snprintf(output, sizeof(output), "%.3f g", kilograms * 1000.0);
+    else if (kilograms > 0.0 && kilograms < 1.0e-9) std::snprintf(output, sizeof(output), "%.3g ng", kilograms * 1.0e12);
+    else std::snprintf(output, sizeof(output), "%.3f mg", kilograms * 1.0e6);
+}
+
+} // namespace
 
 void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
     const std::optional<freeSurfaceThermalLoadTransfer::FreeSurfaceThermalLoadTransfer>& captured,
@@ -15,7 +29,7 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
     using namespace freeSurfaceCrackFeed;
     const char* status = "Waiting for first cut";
     char time[64] = "—";
-    char aperture[64] = "—";
+    char aperture[24] = "—";
     char reach[64] = "—";
     char mass[64] = "—";
     if (captured && captured->fillTrial) {
@@ -27,10 +41,15 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
             else if (feed->remainingFeedKilograms <= 0.0) status = "Feed spent";
             else status = "Feeding";
             std::snprintf(time, sizeof(time), "%.3f / %.3f s", age, feed->inletFreezeSeconds);
-            std::snprintf(aperture, sizeof(aperture), "%.3f mm", feed->clearInletApertureMeters * 1000.0);
-            std::snprintf(reach, sizeof(reach), "%.3f mm / %g m", feed->reachedMeters * 1000.0, slotLengthMeters);
-            std::snprintf(mass, sizeof(mass), "%.3f / %.1f mg",
-                feed->deliveredKilograms * 1.0e6, feed->remainingFeedKilograms * 1.0e6);
+            char reached[24];
+            char delivered[24];
+            char remaining[24];
+            printCrackFeedLength(aperture, feed->clearInletApertureMeters);
+            printCrackFeedLength(reached, feed->reachedMeters);
+            printCrackFeedMass(delivered, feed->deliveredKilograms);
+            printCrackFeedMass(remaining, feed->remainingFeedKilograms);
+            std::snprintf(reach, sizeof(reach), "%s / %g m", reached, slotLengthMeters);
+            std::snprintf(mass, sizeof(mass), "%s / %s", delivered, remaining);
         }
     }
     setDocumentElementText(document, "crack-feed-status", status);

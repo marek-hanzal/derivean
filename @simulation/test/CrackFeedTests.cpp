@@ -33,15 +33,17 @@ constexpr double liquidusEnthalpyJoulesPerKilogram = 200000.0;
     const double freezeSeconds = 100.0 * std::log(2.0);
     const auto start = evaluateCrackFeed(geometry, feedKilograms, 0.0, properties);
     const auto moving = evaluateCrackFeed(geometry, feedKilograms, freezeSeconds / 2.0, properties);
-    const auto frozen = evaluateCrackFeed(geometry, feedKilograms, freezeSeconds, properties);
+    if (!start) return false;
+    const auto frozen = evaluateCrackFeed(geometry, feedKilograms, start->inletFreezeSeconds, properties);
     const auto cold = evaluateCrackFeed(geometry, feedKilograms, 2.0 * freezeSeconds, properties);
-    if (!start || !moving || !frozen || !cold) return false;
+    if (!moving || !frozen || !cold) return false;
 
     // Aperture fraction = 2 exp(-t / 100) - 1. Its cube integrates to 100 (5/6 - ln 2) s.
     // The full-opening mean velocity from planar Poiseuille flow is 1/60 m/s.
     const double expectedMeters = (100.0 / 60.0) * (5.0 / 6.0 - std::log(2.0));
     return start->reachedMeters == 0.0 && near(start->clearInletApertureMeters, 0.02) &&
-        near(frozen->inletFreezeSeconds, freezeSeconds) && frozen->clearInletApertureMeters < 1.0e-12 &&
+        near(frozen->inletFreezeSeconds, freezeSeconds) && frozen->clearInletApertureMeters == 0.0 &&
+        !std::signbit(frozen->clearInletApertureMeters) &&
         moving->reachedMeters > 0.0 && moving->reachedMeters < frozen->reachedMeters &&
         moving->clearInletApertureMeters < start->clearInletApertureMeters &&
         near(frozen->reachedMeters, expectedMeters, 0.001 * expectedMeters) &&
