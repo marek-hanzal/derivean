@@ -1,4 +1,4 @@
-// 365 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 378 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -8,6 +8,7 @@
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "planet-event-mcp/fn/ReadPlanetEventsMcp.hpp"
 #include "planet-event-navigation/fn/ApplyPlanetEventMapAction.hpp"
+#include "planet-melt-transfer-mcp/fn/ReadPlanetMeltTransferMcp.hpp"
 #include "planet-surface-mcp/fn/ReadPlanetSurfaceMcp.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
@@ -26,6 +27,7 @@
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "post-impact-melt-transfer/fn/BuildPostImpactMeltTransferGeometry.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -63,6 +65,12 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     }
     render::device::GraphicsDevice graphicsDevice;
     render::world::PlanetSurfaceRenderer renderer;
+    const auto meltGeometry = simulation::postImpact::buildPostImpactMeltTransferGeometry();
+    if (!meltGeometry) {
+        std::fprintf(stderr, "[surface] Could not initialize the year-zero melt transfer geometry.\n");
+        return 1;
+    }
+    simulation::postImpact::PostImpactMeltTransferTrial meltTrial{*meltGeometry};
     ui::DiagnosticHud inspector;
     SurfaceTeleport teleport;
     if (!graphicsDevice.initialize(window) || !renderer.initialize(graphicsDevice) || !teleport.initialize(graphicsDevice) ||
@@ -70,7 +78,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                                input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
         !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls() ||
         !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls() ||
-        !inspector.initializePlanetSurfaceInspector()) {
+        !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetMeltTransferControls(meltTrial)) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
@@ -178,17 +186,20 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             "The temperature extremes cover the planet's regions. Player ground elevation is measured from the reference sphere, "
             "and player altitude from the local ground. Each lid contact reports its shear bands and the signed voxel step. "
             "Lid support work and energy are in joules across the whole rim. Lid transport reports the balanced substrate "
-            "volume and mass exchange and the translated occupied columns after the rim closes.",
+            "volume and mass exchange and the translated occupied columns after the rim closes. Melt transfer reports the controlled "
+            "year-zero comparison with its independent clock.",
         .readState = [&] {
+            auto physics = readPlanetSurfaceMcp(*coolingReadings.planet, activeImpactSeed, currentRegion(),
+                readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.altitudeMeters,
+                *heatingPatch.relief.regions, radiusMeters);
+            physics["meltTransfer"] = readPlanetMeltTransferMcp(meltTrial);
             return nlohmann::json{
                 {"scene", "planet_surface"},
                 {"status", failed ? "failed" : computing ? "computing" : "ready"},
                 {"running", runningClock},
                 {"elapsedSeconds", confirmedSeconds},
                 {"targetSeconds", computing ? requestedSeconds : confirmedSeconds},
-                {"physics", readPlanetSurfaceMcp(*coolingReadings.planet, activeImpactSeed, currentRegion(),
-                    readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.altitudeMeters,
-                    *heatingPatch.relief.regions, radiusMeters)},
+                {"physics", std::move(physics)},
             };
         },
         .step = [&](double seconds) -> const char* {
@@ -207,6 +218,8 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         .findPlanetEvents = [&](double minimumMeters, auto kind) {
             return readPlanetEventsMcp(planetEvents, activeImpactSeed, confirmedSeconds, minimumMeters, kind);
         },
+        .resetMeltTransfer = [&](bool raised) { return inspector.planetMeltTransferControls().reset(raised); },
+        .advanceMeltTransfer = [&](double seconds) { return inspector.planetMeltTransferControls().advance(seconds); },
     };
     const auto switchImpactSeed = [&](ImpactSeedStep step) {
         const auto nextSeed = step == ImpactSeedStep::Next ? activeImpactSeed + std::uint64_t{1} : activeImpactSeed - std::uint64_t{1};

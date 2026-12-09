@@ -180,6 +180,43 @@
     display: block;
 }
 
+.melt-transfer-plot {
+    position: relative;
+    height: 34dp;
+    background-color: #121926;
+}
+
+.melt-transfer-datum {
+    position: absolute;
+    top: 50%;
+    width: 100%;
+    height: 1dp;
+    background-color: #425675;
+}
+
+#melt-transfer-profile {
+    display: flex;
+    width: 100%;
+    height: 100%;
+}
+
+#melt-transfer-profile .profile-cell {
+    position: relative;
+    flex: 1;
+    margin: 0 2dp;
+}
+
+#melt-transfer-profile .profile-level {
+    position: absolute;
+    width: 100%;
+    height: 2dp;
+    background-color: #eba969;
+}
+
+#melt-transfer-advance:disabled {
+    opacity: 0.45;
+}
+
 .surface-inspector-scroll scrollbarvertical,
 #surface-map-panels scrollbarvertical {
     width: 8dp;

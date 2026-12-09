@@ -14,6 +14,7 @@ inline constexpr double mantleConductivityWattsPerMeterKelvin =
 // Davies (2015), Table 2, this study's reference conductivity at the top of the core.
 inline constexpr double coreConductivityWattsPerMeterKelvin = 107.0;
 inline constexpr double bareSurfaceEmissivity = thermalSphere::referenceThermalSphere.emissivity;
+inline constexpr double enthalpyReferenceTemperatureKelvin = 0.0;
 inline constexpr std::uint32_t coolingSamplesPerDoubling = 16U;
 
 inline constexpr std::array coolingMaterials{

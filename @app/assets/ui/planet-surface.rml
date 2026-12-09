@@ -86,6 +86,27 @@
                     </div>
                     <div id="surface-inspector-experiments" class="surface-inspector-page" style="display: none;">
                         <div class="surface-inspector-section">
+                            <div class="panel-heading">Melt across one planetary edge</div>
+                            <div class="metric-label">Closed two-region trial at year zero · own clock</div>
+                            <div class="time-jump-group">
+                                <button id="melt-transfer-equal" class="time-jump-button">Equal levels</button>
+                                <button id="melt-transfer-raised" class="time-jump-button">Raise first</button>
+                                <button id="melt-transfer-advance" class="time-jump-button">+¼ period</button>
+                            </div>
+                            <div class="metric-row"><span class="metric-label">Regions (first / second)</span><span id="melt-transfer-regions" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Trial time</span><span id="melt-transfer-clock" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Surface offsets</span><span id="melt-transfer-levels" class="metric-value"></span></div>
+                            <div class="melt-transfer-plot">
+                                <div class="melt-transfer-datum"></div>
+                                <div id="melt-transfer-profile"></div>
+                            </div>
+                            <div class="metric-row"><span class="metric-label">Pressure difference</span><span id="melt-transfer-pressure" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Speed toward second</span><span id="melt-transfer-speed" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Net mass to second</span><span id="melt-transfer-mass" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Relative mechanical energy drift</span><span id="melt-transfer-energy-drift" class="metric-value"></span></div>
+                            <div id="melt-transfer-status" class="metric-label"></div>
+                        </div>
+                        <div class="surface-inspector-section">
                             <div class="panel-heading">Mantle heat experiment</div>
                             <div class="time-jump-group">
                                 <button id="surface-same-supply" class="time-jump-button">Same supply</button>

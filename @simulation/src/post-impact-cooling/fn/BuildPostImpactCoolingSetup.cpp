@@ -21,7 +21,7 @@ std::optional<PostImpactCoolingSetup> buildPostImpactCoolingSetup(std::uint32_t 
     const double firstThickness = radiatingSurface::computeRadiationResistanceLengthMeters(
         conductivity, mantlePotentialTemperatureKelvin, blackbodyFlux) / samplesPerDoubling;
     const double stepGrowth = std::expm1(std::numbers::ln2 / samplesPerDoubling);
-    auto enthalpyTable = mixtureCooling::buildMixtureEnthalpyTable(coolingMaterials, 0.0);
+    auto enthalpyTable = mixtureCooling::buildMixtureEnthalpyTable(coolingMaterials, enthalpyReferenceTemperatureKelvin);
     if (!enthalpyTable) return std::nullopt;
     auto shells = buildPostImpactCoolingShells(*enthalpyTable, firstThickness, 1.0 + stepGrowth);
     if (shells.empty()) return std::nullopt;

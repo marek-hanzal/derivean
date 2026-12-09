@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (456 lines).
+"""Exercise the released game through its MCP stdio entry point (516 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -304,6 +304,65 @@ def verify_planet(binary):
         print("Planet surface MCP passed")
 
 
+def verify_planet_melt_transfer(binary):
+    with open_game(binary, "--surface") as client:
+        tools = discover(client)
+        assert {"game_set_melt_transfer_profile", "game_step_melt_transfer"} <= set(tools)
+
+        def trial(state):
+            assert state["elapsedSeconds"] == 0 and state["status"] == "ready"
+            return state["physics"]["meltTransfer"]
+
+        def reset(profile):
+            return trial(client.call("game_set_melt_transfer_profile", {"profile": profile}))
+
+        def advance(seconds):
+            return trial(client.call("game_step_melt_transfer", {"seconds": seconds}))
+
+        control = reset("equal")
+        period = control["periodSeconds"]
+        rested = advance(period / 4)
+        assert rested == {**control, "elapsedSeconds": period / 4}
+        assert rested["pressureDropPascals"] == rested["faceVelocityMetersPerSecond"] == rested["transferredMassKilograms"] == 0
+
+        raised = reset("raised")
+        density = raised["densityKilogramsPerCubicMeter"]
+        cross_section = raised["edgeLengthMeters"] * raised["referenceDepthMeters"]
+        moving_mass = density * cross_section * raised["centerDistanceMeters"]
+        first, second = raised["surfaceOffsetsMeters"]
+        pressure = density * raised["gravityMetersPerSecondSquared"] * (first - second)
+        assert first > 0 > second and raised["faceVelocityMetersPerSecond"] == 0
+        assert math.isclose(raised["pressureDropPascals"], pressure, rel_tol=1e-12)
+        assert math.isclose(math.fsum(raised["liquidMassesKilograms"]), math.fsum(control["liquidMassesKilograms"]), rel_tol=1e-14)
+        assert len(set(raised["regions"])) == 2
+        client.call("game_step_melt_transfer", {"seconds": 0}, expect_error=True)
+        assert trial(client.call("game_get_state")) == raised
+
+        quarter = advance(period / 4)
+        expected_impulse = cross_section * pressure * period / (2 * math.pi)
+        assert all(abs(offset) < 1e-9 for offset in quarter["surfaceOffsetsMeters"])
+        assert quarter["faceVelocityMetersPerSecond"] > 0 and quarter["transferredMassKilograms"] > 0
+        assert math.isclose(quarter["pressureImpulseNewtonSeconds"], expected_impulse, rel_tol=1e-12)
+        assert math.isclose(quarter["faceMomentumKilogramMetersPerSecond"],
+                            moving_mass * quarter["faceVelocityMetersPerSecond"], rel_tol=1e-12)
+        assert math.isclose(quarter["faceMomentumKilogramMetersPerSecond"], expected_impulse, rel_tol=1e-12)
+        for index, direction in enumerate((-1, 1)):
+            transferred = direction * quarter["transferredMassKilograms"]
+            assert math.isclose(quarter["liquidMassesKilograms"][index] - raised["liquidMassesKilograms"][index],
+                                transferred, rel_tol=1e-11)
+            assert math.isclose(quarter["liquidEnthalpiesJoules"][index] - raised["liquidEnthalpiesJoules"][index],
+                                transferred * raised["specificEnthalpyJoulesPerKilogram"], rel_tol=1e-11)
+        assert math.isclose(quarter["gravitationalEnergyJoules"] + quarter["kineticEnergyJoules"],
+                            raised["initialGravitationalEnergyJoules"], rel_tol=1e-12)
+        assert advance(period / 2)["faceVelocityMetersPerSecond"] < 0
+        assert advance(period)["elapsedSeconds"] == period
+        client.call("game_step_melt_transfer", {"seconds": 1}, expect_error=True)
+        assert reset("raised") == raised
+        advance(period / 8)
+        assert advance(period / 8) == quarter
+        print("Planetary melt through one real edge, rest, mass, enthalpy, pressure impulse, energy and replay passed")
+
+
 def verify_planet_lid(binary):
     year = 365.25 * 86400
     with open_game(binary, "--surface") as client:
@@ -450,6 +509,7 @@ if __name__ == "__main__":
     verify_local_pressure(executable)
     verify_hydroelastic_channel(executable)
     verify_planet(executable)
+    verify_planet_melt_transfer(executable)
     verify_planet_lid(executable)
     verify_planet_events(executable)
     verify_backpressure_shutdown(executable, close_input=True)

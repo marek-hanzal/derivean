@@ -5,6 +5,7 @@
 #include "planet-surface-inspector/schema/PlanetSurfaceInspectorReading.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
+#include "post-impact-melt-transfer/fn/BuildPostImpactMeltTransferGeometry.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "post-impact-planet-initial-state/schema/PostImpactPlanetOrigin.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -36,9 +37,12 @@ namespace {
 
 bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice) {
     constexpr float pixelDensity = 2.0f;
+    const auto meltGeometry = simulation::postImpact::buildPostImpactMeltTransferGeometry();
+    if (!meltGeometry) return false;
+    simulation::postImpact::PostImpactMeltTransferTrial meltTrial{*meltGeometry};
     ui::DiagnosticHud inspector;
     if (!inspector.initialize(graphicsDevice, 2880, 1800, pixelDensity, "ui/planet-surface.rml") ||
-        !inspector.initializePlanetSurfaceInspector()) return false;
+        !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetMeltTransferControls(meltTrial)) return false;
 
     auto* context = Rml::GetContext("derivean-diagnostics-overlay");
     auto* document = context ? context->GetDocument(0) : nullptr;
@@ -130,6 +134,12 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     const bool global = element("planet-event-panel")->IsVisible(true) && element("surface-map-scale")->IsVisible(true) &&
         !element("surface-crosshair")->IsVisible(true) && element("surface-clock-state")->GetInnerRML() == "Computing";
     if (!click("surface-inspect-experiments")) return false;
+    const bool raised = click("melt-transfer-raised") && meltTrial.raised && meltTrial.accepted.elapsedSeconds == 0.0 &&
+        meltTrial.accepted.pressureDropPascals > 0.0 && element("melt-transfer-profile")->GetNumChildren() == 2;
+    const bool flowed = click("melt-transfer-advance") && meltTrial.accepted.faceVelocityMetersPerSecond > 0.0 &&
+        element("melt-transfer-levels")->GetInnerRML() == "+0.00 / +0.00 m";
+    const bool meltTransfer = raised && flowed && click("melt-transfer-equal") && !meltTrial.raised &&
+        meltTrial.accepted.elapsedSeconds == 0.0 && meltTrial.accepted.pressureDropPascals == 0.0;
     context->Update();
     auto* scroll = element("surface-inspector-scroll");
     const auto cursor = center(*scroll) / pixelDensity;
@@ -147,10 +157,11 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     const bool closed = click("surface-inspect-toggle") && inspector.takePlanetSurfaceInspectorVisibilityChange() == false;
     context->Update();
     const bool closeKeepsMap = !element("surface-inspector")->IsVisible(true) && element("surface-map-layers")->IsVisible(true);
-    const bool passed = wide && compact && quiet && keyboard && repeatIgnored && location && global && scrolling &&
+    const bool passed = wide && compact && quiet && keyboard && repeatIgnored && location && global && scrolling && meltTransfer &&
         closed && closeKeepsMap;
-    std::printf("[surface-hud-layout] %s | wide=%d compact=%d quiet=%d keyboard=%d location=%d map=%d scroll=%d close=%d\n",
-        passed ? "PASS" : "FAIL", wide, compact, quiet, keyboard && repeatIgnored, location, global, scrolling, closed && closeKeepsMap);
+    std::printf("[surface-hud-layout] %s | wide=%d compact=%d quiet=%d keyboard=%d location=%d map=%d scroll=%d close=%d melt=%d\n",
+        passed ? "PASS" : "FAIL", wide, compact, quiet, keyboard && repeatIgnored, location, global, scrolling, closed && closeKeepsMap,
+        meltTransfer);
     return passed;
 }
 

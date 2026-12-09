@@ -75,6 +75,15 @@ json listTools(const McpTools& tools) {
                 {"default", defaultEventMinimumDisplacementMeters}}},
              {"kind", {{"type", "string"}, {"enum", {"crust_fracture", "terrain_movement"}}}}}));
     }
+    if (tools.resetMeltTransfer && tools.advanceMeltTransfer) {
+        definitions.push_back(toolDefinition("game_set_melt_transfer_profile",
+            "Reset the closed year-zero trial on one planetary edge. Raised redistributes liquid toward the first region. "
+            "Equal releases both sides at the same level. The planet clock is independent.",
+            {{"profile", {{"type", "string"}, {"enum", {"equal", "raised"}}}}}, {"profile"}));
+        definitions.push_back(toolDefinition("game_step_melt_transfer",
+            "Advance the one-edge melt trial by the requested duration, up to one period from release.",
+            {{"seconds", {{"type", "number"}, {"exclusiveMinimum", 0.0}}}}, {"seconds"}));
+    }
     return {{"tools", std::move(definitions)}};
 }
 
@@ -132,6 +141,19 @@ json callTool(const json& parameters, const McpTools& tools) {
         else if (requestedProfile == "covered_flat") profile = FreeSurfaceLabProfile::CoveredFlat;
         if (!profile) return toolError("Profile must be raised, flat, covered, or covered_flat.");
         if (!tools.setLabProfile(*profile)) return toolError("Could not prepare that free-surface profile.");
+    } else if (name == "game_set_melt_transfer_profile" && tools.resetMeltTransfer) {
+        if (arguments.size() != 1 || !arguments.contains("profile") ||
+            (arguments["profile"] != "equal" && arguments["profile"] != "raised")) {
+            return toolError("Supply one profile named equal or raised.");
+        }
+        if (!tools.resetMeltTransfer(arguments["profile"] == "raised")) return toolError("Could not reset the melt transfer trial.");
+    } else if (name == "game_step_melt_transfer" && tools.advanceMeltTransfer) {
+        if (arguments.size() != 1 || !arguments.contains("seconds") || !arguments["seconds"].is_number()) {
+            return toolError("Supply one numeric argument named seconds.");
+        }
+        const double seconds = arguments["seconds"].get<double>();
+        if (!std::isfinite(seconds) || seconds <= 0.0) return toolError("seconds must be finite and positive.");
+        if (!tools.advanceMeltTransfer(seconds)) return toolError("The trial cannot advance. Reset it if it reached one period.");
     } else {
         return nullptr;
     }

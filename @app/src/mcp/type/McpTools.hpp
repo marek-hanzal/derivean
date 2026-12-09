@@ -21,6 +21,8 @@ struct McpTools {
     std::function<void()> reset;
     std::function<bool(FreeSurfaceLabProfile)> setLabProfile{};
     std::function<nlohmann::json(double minimumMeters, std::optional<engine::planetEvent::PlanetEventKind>)> findPlanetEvents{};
+    std::function<bool(bool raised)> resetMeltTransfer{};
+    std::function<bool(double seconds)> advanceMeltTransfer{};
 };
 
 } // namespace derivean::application
