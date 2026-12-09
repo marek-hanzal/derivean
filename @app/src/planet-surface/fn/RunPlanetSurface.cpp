@@ -79,7 +79,7 @@ int runPlanetSurface(SDL_Window* window) {
     // Stand just south of the interior rim, looking into the center footprint.
     explorer.chartMeters.y = 0.5 * readSurfaceFootprintWidthMeters(heatingPatch.relief) + 4.0;
     explorer.yawRadians = 0.0;
-    inspector.publishSurfaceHeating(coolingReadings);
+    inspector.publishSurfaceHeating(coolingReadings, heatingPatch.relief);
     const auto publishCooling = [&](const SurfaceCoolingReadings& readings) {
         const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
         coolingReadings = readings;
@@ -97,7 +97,7 @@ int runPlanetSurface(SDL_Window* window) {
             explorer.altitudeMeters = std::max(0.0, explorer.altitudeMeters + previousGround - ground);
             if (explorer.altitudeMeters == 0.0) explorer.radialVelocityMetersPerSecond = 0.0;
         }
-        inspector.publishSurfaceHeating(coolingReadings);
+        inspector.publishSurfaceHeating(coolingReadings, heatingPatch.relief);
     };
     auto requestedCenterConvection = MantleConvection::Enabled;
     double confirmedSeconds = 0.0;

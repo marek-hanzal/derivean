@@ -9,7 +9,7 @@
 #include "post-impact-lid-bond/fn/EvaluatePostImpactLidBond.hpp"
 #include "post-impact-lid-stress/fn/MeasurePostImpactLidStress.hpp"
 #include "post-impact-patch-heat/fn/ExchangePostImpactPatchHeat.hpp"
-#include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
+#include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 #include "post-impact-strip-supports/fn/EvaluatePostImpactStripSupports.hpp"
 #include "post-impact-surface-patch/schema/PostImpactPatchColumn.hpp"
 
@@ -25,8 +25,9 @@ namespace {
     double energyLoss = 0.0;
     for (const auto& shell : column.shells) energyLoss -= shell.enthalpyChangeJoulesPerSquareMeter;
     const double solidDepth = measurePostImpactSolidDepthMeters(column.shells, column.surfaceTemperatureKelvin);
+    const auto volumeChange = measurePostImpactLidVolumeChange(column.shells, column.surfaceTemperatureKelvin, solidDepth);
     return {column.surfaceTemperatureKelvin, solidDepth, energyLoss, column.radiatedJoulesPerSquareMeter,
-        measurePostImpactVolumeChangeCubicMetersPerSquareMeter(solidDepth)};
+        volumeChange.totalCubicMetersPerSquareMeter, volumeChange.solidCoolingCubicMetersPerSquareMeter};
 }
 
 [[nodiscard]] std::optional<PostImpactPatchReadings> evaluateUniformPatch(double elapsedSeconds,

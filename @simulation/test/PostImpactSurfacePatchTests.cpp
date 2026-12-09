@@ -1,8 +1,11 @@
 #include "post-impact-patch-heat/fn/SolvePatchFaceHeat.hpp"
+#include "phase-change/constant/DryPeridotitePhaseChange.hpp"
 #include "post-impact-relief/constant/PostImpactPhaseDensity.hpp"
+#include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
 #include "post-impact-surface-patch/constant/PostImpactColumnWidth.hpp"
 #include "post-impact-surface-patch/fn/EvaluatePostImpactPatch.hpp"
+#include "silicate-elasticity/constant/ForsteriteThermalExpansion.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -42,6 +45,31 @@ using namespace postImpact;
     for (const auto& column : patch.columns) radiated += column.radiatedEnergyJoulesPerSquareMeter;
     return std::abs(centerResidual) + 4.0 * (std::abs(sideResidual) + std::abs(cornerResidual)) < 1e-10 * radiated &&
         std::abs(patch.energyResidualJoulesPerSquareMeter) < 1e-10 * radiated;
+}
+
+[[nodiscard]] bool verifiesSolidCoolingVolume() noexcept {
+    // A linear 300 K surface deficit through a deliberately deep column exercises the radial weighting.
+    constexpr double depth = 500000.0;
+    constexpr double solidus = phaseChange::dryPeridotitePhaseChange.solidusKelvin;
+    std::array<mixtureRadialCooling::MixtureCoolingShell, 3> shells{};
+    shells[0].midpointDepthMeters = depth / 2.0;
+    shells[0].equilibrium.temperatureKelvin = solidus - 150.0;
+    shells[1].midpointDepthMeters = depth;
+    shells[1].equilibrium.temperatureKelvin = solidus;
+    shells[2].midpointDepthMeters = 1.5 * depth;
+    shells[2].equilibrium.temperatureKelvin = solidus + 150.0;
+    const auto volume = measurePostImpactLidVolumeChange(shells, solidus - 300.0, depth);
+    const auto molten = measurePostImpactLidVolumeChange(shells, solidus + 300.0, 0.0);
+    const double ratio = depth / surfaceRadiusMeters;
+    const double referenceVolume = depth * (1.0 - ratio + ratio * ratio / 3.0);
+    const double mass = mantleDensityKilogramsPerCubicMeter * referenceVolume;
+    const double weightedDeficit = 300.0 * depth * (0.5 - ratio / 3.0 + ratio * ratio / 12.0);
+    const double coefficient = silicateElasticity::forsteriteVolumetricThermalExpansionPerKelvinAt1200Kelvin;
+    const double remainingVolume = mass / mantleSolidDensityKilogramsPerCubicMeter *
+        (1.0 - coefficient * weightedDeficit / referenceVolume);
+    return std::abs(volume.totalCubicMetersPerSquareMeter - (remainingVolume - referenceVolume)) < 1e-9 &&
+        volume.solidCoolingCubicMetersPerSquareMeter < 0.0 &&
+        molten.totalCubicMetersPerSquareMeter == 0.0 && molten.solidCoolingCubicMetersPerSquareMeter == 0.0;
 }
 
 } // namespace
@@ -111,7 +139,11 @@ int runPostImpactSurfacePatchTests() {
     const bool energy = closesColumnLedgers(*asymmetric) && closesColumnLedgers(*oldPatch) &&
         closesColumnLedgers(*refinedOldPatch);
     const bool analytic = verifyImplicitFaceHeat();
-    const bool passed = sameStart && uniform && symmetry && neighborResponse && converges && conservedMass && relief && energy && analytic;
+    const bool solidCoolingVolume = verifiesSolidCoolingVolume() &&
+        center.solidCoolingVolumeChangeCubicMetersPerSquareMeter < 0.0 && oldCenter.solidCoolingVolumeChangeCubicMetersPerSquareMeter < 0.0;
+    const bool passed = sameStart && uniform && symmetry && neighborResponse && converges && conservedMass && relief && energy && analytic &&
+        solidCoolingVolume;
+    std::printf("[post-impact-patch] analytic solid cooling volume and fixed mass: %s\n", solidCoolingVolume ? "PASS" : "FAIL");
     std::printf("[post-impact-patch] %s | start %d, uniform %d, symmetry %d, neighbors %d, refinement %d, mass %d, relief %d, energy %d, Fourier %d\n",
         passed ? "PASS" : "FAIL", sameStart, uniform, symmetry, neighborResponse, converges, conservedMass, relief, energy, analytic);
     std::printf("[post-impact-patch] %.1f m columns, 100 d center %.2f K / %.5f m solid (%.1f ms), refined %.2f K / %.5f m solid.\n",

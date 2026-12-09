@@ -10,6 +10,7 @@ bool verifyIndependentSolarHeating(const render::device::GraphicsDevice& graphic
 bool verifyLivePhaseOptics(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceRelief();
+bool verifySurfaceContraction();
 bool verifySurfaceDrop();
 bool verifySurfaceStrip();
 bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphicsDevice);

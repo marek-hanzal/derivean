@@ -1,6 +1,7 @@
 #include "GpuContractTests.hpp"
 
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
+#include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -35,7 +36,10 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         std::fprintf(stderr, "[surface-heating] Center supply button failed.\n");
         return false;
     }
-    inspector.publishSurfaceHeating(*cooling);
+    const auto patch = buildSurfaceHeatingPatch(engine::surfaceExplorer::SurfaceExplorer{}, *cooling);
+    inspector.publishSurfaceHeating(*cooling, patch.relief);
+    const bool contractionReadout = document->GetElementById("surface-center-rim-elevation")->GetInnerRML() == "-0.0625 m" &&
+        document->GetElementById("surface-center-solid-shrinkage")->GetInnerRML() == "0.0219 m³/m²";
     const bool hotAndCold = document->GetElementById("surface-center-temperature")->GetInnerRML() !=
         document->GetElementById("surface-side-temperature")->GetInnerRML();
     const auto* freeTension = document->GetElementById("center-lid-free-tension");
@@ -92,7 +96,8 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         document->GetElementById("surface-drop-state")->GetInnerRML() == "Landed" &&
         document->GetElementById("surface-drop-layers")->GetInnerRML() == "1 (6.25 cm)" &&
         document->GetElementById("surface-drop-heat")->GetInnerRML() == "2.705 J";
-    const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout && dropReadout;
+    const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
+        dropReadout && contractionReadout;
     std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d fracture=%d ledge=%d)\n",
         passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout);
     return passed;

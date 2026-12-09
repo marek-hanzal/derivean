@@ -41,6 +41,7 @@
 #include <vector>
 
 namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceShearTrial; }
+namespace derivean::engine::surfaceExplorer { struct SurfaceRelief; }
 
 namespace derivean::application::ui {
 
@@ -83,7 +84,7 @@ public:
     bool publishPostImpactState();
     bool initializeSurfaceHeatingControls();
     std::optional<simulation::postImpact::MantleConvection> takeSurfaceHeatingSelection() noexcept;
-    void publishSurfaceHeating(const SurfaceCoolingReadings& readings);
+    void publishSurfaceHeating(const SurfaceCoolingReadings& readings, const engine::surfaceExplorer::SurfaceRelief& relief);
     bool initializeSurfaceShearControls();
     std::optional<SurfaceShearRun> takeSurfaceShearRunRequest() noexcept;
     void publishSurfaceShear(const SurfaceShearTrial& trial);

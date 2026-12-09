@@ -4,6 +4,7 @@
 #include "planet-surface-clock/schema/SurfaceCoolingReadings.hpp"
 #include "planet-surface-strip/fn/PublishSurfaceStrip.hpp"
 #include "post-impact-surface-patch/constant/PostImpactColumnWidth.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
@@ -37,7 +38,7 @@ std::optional<simulation::postImpact::MantleConvection> DiagnosticHud::takeSurfa
     return surfaceHeatingControls_ ? surfaceHeatingControls_->takeSelection() : std::nullopt;
 }
 
-void DiagnosticHud::publishSurfaceHeating(const SurfaceCoolingReadings& readings) {
+void DiagnosticHud::publishSurfaceHeating(const SurfaceCoolingReadings& readings, const engine::surfaceExplorer::SurfaceRelief& relief) {
     if (!document_) return;
     auto& document = *document_;
     using namespace simulation::postImpact;
@@ -51,6 +52,12 @@ void DiagnosticHud::publishSurfaceHeating(const SurfaceCoolingReadings& readings
     setDocumentElementNumber(document, "surface-side-temperature", "%.1f K", side.surfaceTemperatureKelvin);
     setDocumentElementNumber(document, "surface-corner-temperature", "%.1f K", patch.columns[postImpactPatchCornerIndex].surfaceTemperatureKelvin);
     publishDepth(document, "surface-center-solid", center.solidDepthMeters);
+    using engine::surfaceExplorer::surfaceVoxelColumnElevationMeters;
+    const double centerElevation = surfaceVoxelColumnElevationMeters(relief.columns[postImpactPatchCenterIndex]);
+    const double rimElevation = surfaceVoxelColumnElevationMeters(relief.columns[postImpactPatchSideIndex]);
+    setDocumentElementNumber(document, "surface-center-rim-elevation", "%+.4f m", centerElevation - rimElevation);
+    setDocumentElementNumber(document, "surface-center-solid-shrinkage", "%.4f m³/m²",
+        std::max(0.0, -center.solidCoolingVolumeChangeCubicMetersPerSquareMeter));
     publishDepth(document, "center-lid-overlap", std::min(center.solidDepthMeters, side.solidDepthMeters));
     const auto& lid = patch.centerLidStress;
     publishDepth(document, "center-lid-shortening", std::max(0.0, -lid.freeMeanStrain * postImpactColumnWidthMeters));

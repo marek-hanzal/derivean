@@ -14,7 +14,9 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The isotropic relation between Young's, bulk and shear moduli used to convert the measurements.
 
 - **Kajiyoshi, K., & Suzuki, I. (1996).** *Thermal Expansion of Forsterite, Mg₂SiO₄: 1. Measurements.* Okayama University Earth Science Report, 3(1), 25–32. [DOI](https://doi.org/10.18926/ESR/13930).
-  - **Informs:** Volumetric expansion of 40.5 × 10⁻⁶ K⁻¹ at 1200 K. One third is the isotropic linear coefficient used in the solid lid.
+  - **Informs:** Volumetric expansion of 40.5 × 10⁻⁶ K⁻¹ at 1200 K, used as the constant proxy for [solid lid volume](architecture.md#relief-from-solidification-and-cooling). One third is the isotropic linear coefficient used in the elastic strip.
+- **Olver, F. W. J., Lozier, D. W., Boisvert, R. F., & Clark, C. W. (eds., 2010).** *NIST Handbook of Mathematical Functions.* Chapter 3, §3.5(ii), [Simpson’s rule, equation 3.5.6](https://dlmf.nist.gov/3.5.E6).
+  - **Informs:** Integrating each temperature segment weighted by spherical area in `@simulation/src/post-impact-relief/fn/MeasurePostImpactLidVolumeChange.cpp`.
 - **Roylance, D. (2000).** *Stresses in Beams*. MIT 3.11, Mechanics of Materials. [Plane sections, axial force, and bending moment](https://ocw.mit.edu/courses/materials-science-and-engineering/3-11-mechanics-of-materials-fall-1999/96d839b02e4a6c63cf8031800e89cccd_MIT3_11F99_bstress.pdf).
   - **Informs:** Affine lengthwise strain across depth and stress resultants for the thermoelastic strip.
 - **Lamur, A., et al. (2018).** *Disclosing the temperature of columnar jointing in lavas.* Nature Communications, 9, 1432. [DOI](https://doi.org/10.1038/s41467-018-03842-4).

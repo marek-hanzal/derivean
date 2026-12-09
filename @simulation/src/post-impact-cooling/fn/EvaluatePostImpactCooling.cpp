@@ -6,7 +6,7 @@
 #include "post-impact-cooling/fn/IntegratePostImpactRadialCooling.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
 #include "post-impact-initial-state/fn/SamplePostImpactState.hpp"
-#include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
+#include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 
 #include <cmath>
 #include <numbers>
@@ -47,13 +47,14 @@ std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
     }
     constexpr double area = 4.0 * std::numbers::pi * surfaceRadiusMeters * surfaceRadiusMeters;
     const double solidDepth = measurePostImpactSolidDepthMeters(shells, boundary->temperatureKelvin);
+    const auto volumeChange = measurePostImpactLidVolumeChange(shells, boundary->temperatureKelvin, solidDepth);
     return PostImpactCoolingState{
         boundary->temperatureKelvin,
         mixtureRadialCooling::sampleMixtureRadialTemperature(shells, boundary->temperatureKelvin, 1.0),
         mixtureRadialCooling::sampleMixtureRadialTemperature(shells, boundary->temperatureKelvin, 10.0),
         centerTemperature, solidDepth,
         bodyHeatLoss * area, boundary->emittedJoulesPerSquareMeter * area, boundary->radiativeFluxWattsPerSquareMeter * area,
-        mantleMass * area, coreMass * area, peakMantleConvectivePower, measurePostImpactVolumeChangeCubicMetersPerSquareMeter(solidDepth),
+        mantleMass * area, coreMass * area, peakMantleConvectivePower, volumeChange.totalCubicMetersPerSquareMeter,
     };
 }
 
