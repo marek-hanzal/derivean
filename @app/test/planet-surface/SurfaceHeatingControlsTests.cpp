@@ -38,10 +38,14 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         *patch, MantleConvection::Disabled, 0.0});
     const bool hotAndCold = document->GetElementById("surface-center-temperature")->GetInnerRML() !=
         document->GetElementById("surface-side-temperature")->GetInnerRML();
+    const auto* freeTension = document->GetElementById("center-lid-free-tension");
+    const auto* heldTension = document->GetElementById("center-lid-held-tension");
+    const bool tensionReadout = freeTension && heldTension && !freeTension->GetInnerRML().empty() &&
+        !heldTension->GetInnerRML().empty() && freeTension->GetInnerRML() != heldTension->GetInnerRML();
     const bool resetSelection = click("surface-same-supply") &&
         inspector.takeSurfaceHeatingSelection() == MantleConvection::Enabled && !inspector.takeSurfaceHeatingSelection();
-    std::printf("[surface-heating] Clicks and distinct surface readouts: %s\n", hotAndCold && resetSelection ? "PASS" : "FAIL");
-    return hotAndCold && resetSelection;
+    std::printf("[surface-heating] Clicks and distinct surface readouts: %s\n", hotAndCold && tensionReadout && resetSelection ? "PASS" : "FAIL");
+    return hotAndCold && tensionReadout && resetSelection;
 }
 
 } // namespace derivean::application::test

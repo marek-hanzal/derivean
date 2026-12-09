@@ -4,14 +4,16 @@
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
+#include "post-impact-cooling/fn/IntegratePostImpactRadialCooling.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
+#include "post-impact-lid-stress/fn/MeasurePostImpactLidStress.hpp"
 #include "post-impact-patch-heat/fn/ExchangePostImpactPatchHeat.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
 #include "post-impact-surface-patch/schema/PostImpactPatchColumn.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
+#include <utility>
 
 namespace derivean::simulation::postImpact {
 
@@ -26,16 +28,17 @@ namespace {
 }
 
 [[nodiscard]] std::optional<PostImpactPatchReadings> evaluateUniformPatch(double elapsedSeconds, std::uint32_t samplesPerDoubling) {
-    const auto radial = evaluatePostImpactCooling(elapsedSeconds, samplesPerDoubling);
-    if (!radial) return std::nullopt;
-    constexpr double area = 4.0 * std::numbers::pi * surfaceRadiusMeters * surfaceRadiusMeters;
-    const PostImpactColumnReadings column{radial->surfaceTemperatureKelvin, radial->solidSurfaceDepthMeters,
-        radial->storedEnergyLossJoules / area, radial->radiatedEnergyJoules / area,
-        radial->volumeChangeCubicMetersPerSquareMeter};
+    auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
+    if (!setup) return std::nullopt;
+    const auto boundary = integratePostImpactRadialCooling(*setup, elapsedSeconds, bareSurfaceEmissivity, MantleConvection::Enabled);
+    if (!boundary) return std::nullopt;
+    const PostImpactPatchColumn profile{std::move(setup->shells), {}, boundary->temperatureKelvin, boundary->emittedJoulesPerSquareMeter};
+    const auto column = measureColumn(profile);
     PostImpactPatchReadings readings{};
     readings.columns.fill(column);
     readings.energyResidualJoulesPerSquareMeter = readings.columns.size() *
         (column.radiatedEnergyJoulesPerSquareMeter - column.storedEnergyLossJoulesPerSquareMeter);
+    readings.centerLidStress = measurePostImpactLidStress(profile.shells, profile.surfaceTemperatureKelvin, column.solidDepthMeters);
     return readings;
 }
 
@@ -110,7 +113,8 @@ std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSec
     const auto cornerReadings = measureColumn(corners);
     PostImpactPatchReadings readings{{cornerReadings, sideReadings, cornerReadings,
         sideReadings, centerReadings, sideReadings, cornerReadings, sideReadings, cornerReadings},
-        4.0 * integratedHeat.centerToSideJoulesPerSquareMeter, 8.0 * integratedHeat.sideToCornerJoulesPerSquareMeter, 0.0};
+        4.0 * integratedHeat.centerToSideJoulesPerSquareMeter, 8.0 * integratedHeat.sideToCornerJoulesPerSquareMeter, 0.0,
+        measurePostImpactLidStress(center.shells, center.surfaceTemperatureKelvin, centerReadings.solidDepthMeters)};
     for (const auto& column : readings.columns) {
         readings.energyResidualJoulesPerSquareMeter += column.radiatedEnergyJoulesPerSquareMeter -
             column.storedEnergyLossJoulesPerSquareMeter;

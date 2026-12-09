@@ -13,6 +13,13 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **COMSOL AB (2017).** *COMSOL Multiphysics Reference Manual, version 5.3a.* [Linear Elastic Material](https://doc.comsol.com/5.3a/doc/com.comsol.help.comsol/COMSOL_ReferenceManual.pdf#page=863).
   - **Informs:** The isotropic relation between Young's, bulk and shear moduli used to convert the measurements.
 
+- **Kajiyoshi, K., & Suzuki, I. (1996).** *Thermal Expansion of Forsterite, Mg₂SiO₄: 1. Measurements.* Okayama University Earth Science Report, 3(1), 25–32. [DOI](https://doi.org/10.18926/ESR/13930).
+  - **Informs:** Volumetric expansion of 40.5 × 10⁻⁶ K⁻¹ at 1200 K. One third is the isotropic linear coefficient used in the solid lid.
+- **Roylance, D. (2000).** *Stresses in Beams*. MIT 3.11, Mechanics of Materials. [Plane sections, axial force, and bending moment](https://ocw.mit.edu/courses/materials-science-and-engineering/3-11-mechanics-of-materials-fall-1999/96d839b02e4a6c63cf8031800e89cccd_MIT3_11F99_bstress.pdf).
+  - **Informs:** Affine lengthwise strain across depth and stress resultants for the thermoelastic strip.
+- **Lamur, A., et al. (2018).** *Disclosing the temperature of columnar jointing in lavas.* Nature Communications, 9, 1432. [DOI](https://doi.org/10.1038/s41467-018-03842-4).
+  - **Informs:** The controlled comparison of free cooling and tensile stress under end restraint, with cooling referenced to the solidus. Material constants for the lid come from the forsterite references.
+
 ## Solid plasticity
 
 - **Jönköping University.** *Applied Mechanics*, Chapter 9.18, [Plasticity](https://mechanics.ju.se/SolidMechanics/Plasticity.html).

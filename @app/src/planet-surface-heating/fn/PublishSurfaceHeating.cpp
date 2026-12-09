@@ -1,6 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "planet-surface-clock/schema/SurfaceCoolingReadings.hpp"
+#include "post-impact-surface-patch/constant/PostImpactColumnWidth.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
@@ -9,6 +10,18 @@
 #include <memory>
 
 namespace derivean::application::ui {
+
+namespace {
+
+void publishDepth(Rml::ElementDocument& document, const char* identifier, double meters) {
+    if (meters < 1.0) {
+        setDocumentElementNumber(document, identifier, "%.2f mm", 1000.0 * meters);
+    } else {
+        setDocumentElementNumber(document, identifier, "%.2f m", meters);
+    }
+}
+
+} // namespace
 
 bool DiagnosticHud::initializeSurfaceHeatingControls() {
     if (!document_) return false;
@@ -32,13 +45,15 @@ void DiagnosticHud::publishSurfaceHeating(const SurfaceCoolingReadings& readings
     document.GetElementById("surface-center-conduction")->SetClass("is-active", !sameSupply);
     const auto& center = patch.columns[postImpactPatchCenterIndex];
     setDocumentElementNumber(document, "surface-center-temperature", "%.1f K", center.surfaceTemperatureKelvin);
-    setDocumentElementNumber(document, "surface-side-temperature", "%.1f K", patch.columns[postImpactPatchSideIndex].surfaceTemperatureKelvin);
+    const auto& side = patch.columns[postImpactPatchSideIndex];
+    setDocumentElementNumber(document, "surface-side-temperature", "%.1f K", side.surfaceTemperatureKelvin);
     setDocumentElementNumber(document, "surface-corner-temperature", "%.1f K", patch.columns[postImpactPatchCornerIndex].surfaceTemperatureKelvin);
-    if (center.solidDepthMeters < 1.0) {
-        setDocumentElementNumber(document, "surface-center-solid", "%.2f mm", 1000.0 * center.solidDepthMeters);
-    } else {
-        setDocumentElementNumber(document, "surface-center-solid", "%.2f m", center.solidDepthMeters);
-    }
+    publishDepth(document, "surface-center-solid", center.solidDepthMeters);
+    publishDepth(document, "center-lid-overlap", std::min(center.solidDepthMeters, side.solidDepthMeters));
+    const auto& lid = patch.centerLidStress;
+    publishDepth(document, "center-lid-shortening", std::max(0.0, -lid.freeMeanStrain * postImpactColumnWidthMeters));
+    setDocumentElementNumber(document, "center-lid-free-tension", "%.2f MPa", lid.freePeakTensionPascals * 1.0e-6);
+    setDocumentElementNumber(document, "center-lid-held-tension", "%.2f MPa", lid.heldMeanTensionPascals * 1.0e-6);
     const double centerHeat = patch.centerToNeighborsJoulesPerSquareMeter;
     setDocumentElementText(document, "surface-lateral-direction", centerHeat < 0.0 ?
         "Heat into center" : (centerHeat > 0.0 ? "Heat out of center" : "Heat across center rim"));

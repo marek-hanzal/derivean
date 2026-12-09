@@ -1,14 +1,15 @@
 #include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
 
-#include "mixture-radial-cooling/fn/IntegrateMixtureRadialCooling.hpp"
 #include "mixture-radial-cooling/fn/SampleMixtureRadialTemperature.hpp"
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
+#include "post-impact-cooling/fn/IntegratePostImpactRadialCooling.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
 #include "post-impact-initial-state/fn/SamplePostImpactState.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
 
 #include <cmath>
+#include <numbers>
 
 namespace derivean::simulation::postImpact {
 
@@ -22,12 +23,7 @@ std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
     auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
     if (!setup) return std::nullopt;
     auto& shells = setup->shells;
-    const auto prepareStep = convection == MantleConvection::Enabled ? preparePostImpactConvection : nullptr;
-    if (prepareStep != nullptr) {
-        initializeMantleAdiabat(shells);
-    }
-    const auto boundary = mixtureRadialCooling::integrateMixtureRadialCooling(setup->enthalpyTable, shells, mantlePotentialTemperatureKelvin,
-        setup->surfaceResistance, emissivity, setup->firstStepSeconds, setup->stepGrowth, elapsedSeconds, prepareStep);
+    const auto boundary = integratePostImpactRadialCooling(*setup, elapsedSeconds, emissivity, convection);
     if (!boundary) {
         return std::nullopt;
     }
@@ -45,8 +41,8 @@ std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
     const double initialCentralShell = samplePostImpactState(centralShell.midpointDepthMeters)->temperatureKelvin;
     const double centerTemperature = initialCenter + (centralShell.equilibrium.temperatureKelvin - initialCentralShell);
     double peakMantleConvectivePower = 0.0;
-    if (prepareStep != nullptr) {
-        prepareStep(shells, boundary->temperatureKelvin);
+    if (convection == MantleConvection::Enabled) {
+        preparePostImpactConvection(shells, boundary->temperatureKelvin);
         peakMantleConvectivePower = measurePeakMantleConvectivePowerWatts(shells);
     }
     constexpr double area = 4.0 * std::numbers::pi * surfaceRadiusMeters * surfaceRadiusMeters;

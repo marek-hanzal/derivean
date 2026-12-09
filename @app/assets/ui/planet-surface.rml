@@ -45,6 +45,13 @@
             <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Visible chunks</span><span id="surface-visible-chunks" class="metric-value"></span></div>
         </div>
+        <div class="diagnostic-card">
+            <div class="panel-heading">Center lid stress</div>
+            <div class="metric-row"><span class="metric-label">Solid overlap at rim</span><span id="center-lid-overlap" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Free shortening</span><span id="center-lid-shortening" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Free peak tension</span><span id="center-lid-free-tension" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Mean tension if held</span><span id="center-lid-held-tension" class="metric-value"></span></div>
+        </div>
     </div>
 </body>
 </rml>

@@ -119,7 +119,21 @@ int runPostImpactSurfacePatchTests() {
         oldCenter.volumeChangeCubicMetersPerSquareMeter, oldSide.volumeChangeCubicMetersPerSquareMeter,
         oldCorner.volumeChangeCubicMetersPerSquareMeter, oldPatch->centerToNeighborsJoulesPerSquareMeter,
         oldPatch->sidesToCornersJoulesPerSquareMeter, oldPatch->energyResidualJoulesPerSquareMeter);
-    return passed ? 0 : 1;
+    const auto& lid = asymmetric->centerLidStress;
+    const auto& fineLid = refined->centerLidStress;
+    const double rimOverlapMeters = std::min(center.solidDepthMeters, asymmetric->columns[postImpactPatchSideIndex].solidDepthMeters);
+    const bool lidStress = rimOverlapMeters == 0.0 &&
+        start->centerLidStress.freeMeanStrain == 0.0 && start->centerLidStress.heldMeanTensionPascals == 0.0 &&
+        lid.freeMeanStrain < 0.0 && lid.freePeakTensionPascals > 0.0 && lid.heldMeanTensionPascals > lid.freePeakTensionPascals &&
+        lid.freeElasticEnergyJoulesPerSquareMeter > 0.0 &&
+        std::abs(lid.freePeakTensionPascals - fineLid.freePeakTensionPascals) < 0.05 * fineLid.freePeakTensionPascals &&
+        std::abs(lid.heldMeanTensionPascals - fineLid.heldMeanTensionPascals) < 0.05 * fineLid.heldMeanTensionPascals;
+    std::printf("[post-impact-patch] lid stress %s | at 100 d free shortening %.4f m, peak free tension %.2f MPa, held mean %.2f MPa, "
+        "free stored energy %.4e J/m²; refined %.2f / %.2f MPa, rim overlap %.4f m.\n", lidStress ? "PASS" : "FAIL",
+        -lid.freeMeanStrain * postImpactColumnWidthMeters, lid.freePeakTensionPascals / 1e6, lid.heldMeanTensionPascals / 1e6,
+        lid.freeElasticEnergyJoulesPerSquareMeter, fineLid.freePeakTensionPascals / 1e6, fineLid.heldMeanTensionPascals / 1e6,
+        rimOverlapMeters);
+    return passed && lidStress ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test
