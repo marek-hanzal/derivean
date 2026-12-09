@@ -94,11 +94,29 @@ bool verifySurfaceFlightControls() {
     handle(event);
     const bool gridToggle = gridStartsVisible && gridHidden && ignoresGridRepeat && controls.showVoxelGrid;
 
+    constexpr double releaseAltitudeMeters = 20.0;
+    constexpr double fallSeconds = 0.5;
+    constexpr double gravity = simulation::postImpact::surfaceGravityMetersPerSecondSquared;
+    explorer.flying = true;
+    explorer.altitudeMeters = releaseAltitudeMeters;
+    event.key = {.type = SDL_EVENT_KEY_DOWN, .timestamp = 1'000'000'000, .key = SDLK_SPACE};
+    handle(event);
+    event.key.timestamp += 100'000'000;
+    handle(event);
+    const bool releasesAtAltitude = !explorer.flying && !controls.jump && explorer.altitudeMeters == releaseAltitudeMeters;
+    advanceSurfaceExplorer(collision, explorer, readPlanetSurfaceMotion(controls), radiusMeters, gravity, 100000.0, fallSeconds);
+    const double expectedAltitudeMeters = releaseAltitudeMeters - 0.5 * gravity * fallSeconds * fallSeconds;
+    const bool falls = std::abs(explorer.altitudeMeters - expectedAltitudeMeters) < 1e-4 &&
+        std::abs(explorer.radialVelocityMetersPerSecond + gravity * fallSeconds) < 1e-8;
+    advanceSurfaceExplorer(collision, explorer, {}, radiusMeters, gravity, 100000.0, 3.0);
+    const bool lands = explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond == 0.0;
+    const bool release = releasesAtAltitude && falls && lands;
+
     const bool flight = climbsInPlace && descendsInPlace && stopsAtGround && verticalLimit && usesCruiseSpeed;
     const bool wheel = doubles && halves && maximum && minimum && wheelOnlyInFlight;
-    std::printf("[surface-flight] vertical/cruise=%d wheel/direction/limits=%d shift click=%d grid toggle=%d\n",
-        flight, wheel, shiftedClick && plainClickIgnored, gridToggle);
-    return flight && wheel && shiftedClick && plainClickIgnored && gridToggle;
+    std::printf("[surface-flight] vertical/cruise=%d wheel/direction/limits=%d shift click=%d grid toggle=%d double-space fall=%d\n",
+        flight, wheel, shiftedClick && plainClickIgnored, gridToggle, release);
+    return flight && wheel && shiftedClick && plainClickIgnored && gridToggle && release;
 }
 
 bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,

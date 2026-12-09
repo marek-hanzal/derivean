@@ -70,8 +70,11 @@ constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
     advance({.forward = -1.0, .accelerated = true}, 10.0);
     const bool flightStoppedAtGround = explorer.altitudeMeters == 0.0;
     advance({.forward = 1.0}, 1.0);
+    const double flightExitAltitude = explorer.altitudeMeters;
     toggleSurfaceFlight(explorer);
-    const bool exitedAboveGround = !explorer.flying && explorer.altitudeMeters == 0.0;
+    const bool exitedAboveGround = !explorer.flying && flightExitAltitude > 0.0 && explorer.altitudeMeters == flightExitAltitude;
+    advance({}, 3.0);
+    const bool landedAfterFlight = explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond == 0.0;
     explorer.chartMeters = {reanchorDistanceMeters + 0.02, reanchorDistanceMeters * 0.1};
     const auto worldEye = [&] {
         const auto view = readSurfaceExplorerView(explorer, radius);
@@ -87,9 +90,9 @@ constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
         std::abs(glm::length(worldEye()) - (radius + eyeHeightMeters)) < 1e-8;
     std::printf("[planet-surface] walk=%d jump=%d land=%d flight=%d idle boost=%d level boost=%d clamp=%d flight-exit=%d reanchor=%d\n",
         walking, jumped, landed, flightClimbed, boostAloneDidNotMove, levelBoostDidNotClimb,
-        flightStoppedAtGround, exitedAboveGround, reanchored);
+        flightStoppedAtGround, exitedAboveGround && landedAfterFlight, reanchored);
     return walking && jumped && landed && flightClimbed && boostAloneDidNotMove && levelBoostDidNotClimb &&
-        flightStoppedAtGround && exitedAboveGround && reanchored;
+        flightStoppedAtGround && exitedAboveGround && landedAfterFlight && reanchored;
 }
 
 [[nodiscard]] bool verifySurfaceDestination() {

@@ -87,9 +87,6 @@ void turnSurfaceExplorer(SurfaceExplorer& explorer, double yawRadians, double pi
 void toggleSurfaceFlight(SurfaceExplorer& explorer) noexcept {
     explorer.flying = !explorer.flying;
     explorer.radialVelocityMetersPerSecond = 0.0;
-    if (!explorer.flying) {
-        explorer.altitudeMeters = 0.0;
-    }
 }
 
 void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& explorer, SurfaceMotion motion,
