@@ -3,6 +3,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
+#include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -18,7 +19,8 @@ using namespace engine::surfaceExplorer;
 bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& graphicsDevice,
     render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector, const SurfaceExplorer& explorer,
     const SurfaceChunkStream& stream, const SurfaceNavigation& navigation, float temperatureKelvin,
-    const render::world::SurfaceHeatingPatch& heatingPatch, const render::world::PlanetSurfaceMap& surfaceMap) {
+    const render::world::SurfaceHeatingPatch& heatingPatch, const render::world::PlanetSurfaceMap& surfaceMap,
+    bool lookCaptured, SurfaceTeleport& teleport) {
     constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
     auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (commands == nullptr) return false;
@@ -30,6 +32,8 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
         return false;
     }
     bool drawn = true;
+    SDL_GPUTexture* pickableDepth = nullptr;
+    render::world::SurfaceDepthProjection depthProjection;
     if (screen != nullptr) {
         const float aspectRatio = input::computeDrawableAspectRatio(width, height);
         if (navigation.opened) {
@@ -44,7 +48,8 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
         } else {
             auto* depth = graphicsDevice.prepareDepthTarget(width, height);
             drawn = depth != nullptr && renderer.draw(commands, screen, depth, explorer, stream,
-                radiusMeters, temperatureKelvin, aspectRatio, &heatingPatch);
+                radiusMeters, temperatureKelvin, aspectRatio, &heatingPatch, lookCaptured ? &depthProjection : nullptr);
+            if (lookCaptured) pickableDepth = depth;
         }
         if (drawn) {
             inspector.renderOverlay(commands, screen);
@@ -55,6 +60,9 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
     // A command buffer with a swapchain attachment must be submitted even on draw failure.
     const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
     inspector.finishFrameSubmission(submitted);
+    if (drawn && submitted && pickableDepth) {
+        teleport.rememberPresentedDepth(pickableDepth, {width, height}, depthProjection, explorer, radiusMeters);
+    }
     return drawn && submitted;
 }
 

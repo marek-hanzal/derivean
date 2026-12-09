@@ -3,6 +3,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
+#include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-voxel-box/fn/MakeSurfaceVoxelBox.hpp"
 #include "surface-voxel-traversal/fn/AnyCrossedSurfaceVoxel.hpp"
@@ -98,8 +99,7 @@ void advanceSurfaceExplorer(SurfaceExplorer& explorer, SurfaceMotion motion, dou
     const auto direction = (motion.forward * forward + motion.lateral * view.right) /
         std::max(1.0, std::hypot(motion.forward, motion.lateral));
     const double speed = explorer.flying
-        ? (motion.accelerated ? boostedFlightMetersPerSecond * std::min(maximumFlightBoostScale,
-            1.0 + explorer.altitudeMeters / flightBoostHeightMeters) : flightMetersPerSecond)
+        ? computeSurfaceFlightSpeed(motion.cruiseMetersPerSecond, explorer.altitudeMeters, motion.accelerated)
         : (motion.accelerated ? sprintMetersPerSecond : walkMetersPerSecond);
     const double radialMotion = glm::dot(direction, view.radialUp) * speed;
     const auto tangent = (direction * speed - radialMotion * view.radialUp) * seconds;
@@ -108,7 +108,8 @@ void advanceSurfaceExplorer(SurfaceExplorer& explorer, SurfaceMotion motion, dou
     explorer.chartMeters = radiusMeters * glm::dvec2{advanced.x, advanced.z} / advanced.y;
     double heightChange = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) - groundElevation;
     if (explorer.flying) {
-        explorer.altitudeMeters = std::clamp(explorer.altitudeMeters + radialMotion * seconds - heightChange,
+        const double verticalSpeed = motion.vertical * std::min(motion.cruiseMetersPerSecond, maximumVerticalFlightMetersPerSecond);
+        explorer.altitudeMeters = std::clamp(explorer.altitudeMeters + (radialMotion + verticalSpeed) * seconds - heightChange,
             0.0, maximumAltitudeMeters);
     } else {
         if (motion.jump && explorer.altitudeMeters == 0.0) {

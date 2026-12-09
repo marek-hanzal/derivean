@@ -1,5 +1,6 @@
-// Offscreen surface and streaming acceptance suite, 307 lines. Shared readback keeps motion and mesh checks on one renderer.
+// Offscreen surface and streaming acceptance suite, 309 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
+#include "SurfaceFlightControlsTests.hpp"
 #include "VerifySurfaceWallTexels.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -161,7 +162,7 @@ constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
 } // namespace
 
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
-    if (!verifyMotion() || !verifySurfaceDestination() || !verifyChunkTransitions()) return false;
+    if (!verifyMotion() || !verifySurfaceFlightControls() || !verifySurfaceDestination() || !verifyChunkTransitions()) return false;
     constexpr std::uint32_t width = 1280U;
     constexpr std::uint32_t height = 720U;
     auto* const device = graphicsDevice.deviceHandle();
@@ -302,6 +303,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     explorer.yawRadians = 0.5 * std::numbers::pi;
     const double wallEastMeters = -radius * glm::dot(towardHigher, explorer.up) / glm::dot(towardHigher, explorer.east);
     const double snappedWall = std::round(wallEastMeters * surfaceCellsPerMeter) / surfaceCellsPerMeter;
-    return sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, snappedWall);
+    return sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, snappedWall) &&
+        verifySurfaceTeleport(graphicsDevice, renderer, color.get(), depth, {width, height});
 }
 } // namespace derivean::application::test

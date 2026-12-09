@@ -93,7 +93,7 @@ public:
     void publishSurfaceShear(const SurfaceShearTrial& trial);
     void publishSurfaceLedge(const simulation::postImpact::PostImpactLedgeReading& ledge);
     void publishPlanetSurfaceReadings(double temperatureKelvin, double altitudeMeters, double groundElevationMeters, bool flying,
-        bool running, bool computing, bool failed, std::size_t visibleChunks, bool navigationOpen);
+        bool running, bool computing, bool failed, std::size_t visibleChunks, bool navigationOpen, bool lookCaptured, double cruiseMetersPerSecond);
     bool initializeImpactSeedControls();
     std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;
     void publishPostImpactPlanetOrigin(const simulation::postImpact::PostImpactPlanetOrigin& origin);

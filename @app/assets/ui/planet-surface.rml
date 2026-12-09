@@ -3,8 +3,15 @@
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
+    <link type="text/rcss" href="surface-crosshair.rcss"/>
 </head>
 <body>
+    <div id="surface-crosshair" class="surface-crosshair">
+        <div class="surface-crosshair-horizontal-background"></div>
+        <div class="surface-crosshair-vertical-background"></div>
+        <div class="surface-crosshair-horizontal"></div>
+        <div class="surface-crosshair-vertical"></div>
+    </div>
     <div class="diagnostic-card simulation-time-card">
         <div class="panel-heading simulation-time-heading">
             <span>Time after impact</span><span id="simulation-time" class="metric-value"></span>
@@ -122,6 +129,7 @@
             <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Altitude</span><span id="surface-altitude" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
+            <div id="surface-cruise-speed-row" class="metric-row" style="display: none;"><span class="metric-label">Cruise speed</span><span id="surface-cruise-speed" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Visible chunks</span><span id="surface-visible-chunks" class="metric-value"></span></div>
         </div>
         <div class="diagnostic-card">

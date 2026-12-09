@@ -14,6 +14,8 @@
 
 namespace derivean::render::world {
 
+struct SurfaceDepthProjection;
+
 struct PlanetSurfaceMap;
 
 class PlanetSurfaceRenderer {
@@ -26,7 +28,8 @@ public:
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     [[nodiscard]] bool draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
         const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceChunkStream& stream,
-        double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio, const SurfaceHeatingPatch* heatingPatch = nullptr);
+        double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio,
+        const SurfaceHeatingPatch* heatingPatch = nullptr, SurfaceDepthProjection* depthProjection = nullptr);
     [[nodiscard]] bool drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
         const engine::camera::CameraState& camera, float aspectRatio, float temperatureKelvin,
         float emissivity, const SurfaceLocationMarker& playerMarker, const PlanetSurfaceMap& map,

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+
 namespace derivean::engine::surfaceExplorer {
 
 struct SurfaceMotion {
@@ -7,6 +9,8 @@ struct SurfaceMotion {
     double lateral = 0.0;
     bool accelerated = false;
     bool jump = false;
+    double vertical = 0.0;
+    double cruiseMetersPerSecond = flightMetersPerSecond;
 };
 
 } // namespace derivean::engine::surfaceExplorer

@@ -3,6 +3,7 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
+#include "planet-surface-picking/schema/SurfaceDepthProjection.hpp"
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
@@ -113,7 +114,7 @@ bool PlanetSurfaceRenderer::uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands
 
 bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
     const SurfaceExplorer& explorer, const SurfaceChunkStream& stream, double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio,
-    const SurfaceHeatingPatch* heatingPatch) {
+    const SurfaceHeatingPatch* heatingPatch, SurfaceDepthProjection* depthProjection) {
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
     const auto* relief = heatingPatch != nullptr ? &heatingPatch->relief : nullptr;
@@ -134,6 +135,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)}, {localSun, static_cast<float>(cellsPerSurfaceChunkSide)}, {emissionRadiance_, 0.0f},
         {explorer.surfaceGridOriginCells, surfaceCellsPerMeter, 0U},
     };
+    if (depthProjection) *depthProjection = {surface.viewProjection, view.eyeMeters};
     const auto voxelFaceCount = heatingPatch != nullptr ?
         configureSurfaceVoxelMesh(surface, explorer, radiusMeters, *heatingPatch) : 0U;
     surface.regionalGeometry.y = surfaceVoxelLayersPerMeter;
@@ -147,7 +149,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
 
     const SDL_GPUColorTargetInfo color{.texture = colorTarget, .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE};
     const SDL_GPUDepthStencilTargetInfo depth{
-        .texture = depthTarget, .clear_depth = 0.0f, .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_DONT_CARE,
+        .texture = depthTarget, .clear_depth = 0.0f, .load_op = SDL_GPU_LOADOP_CLEAR,
+        .store_op = depthProjection ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
         .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
     };
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1U, &depth);
