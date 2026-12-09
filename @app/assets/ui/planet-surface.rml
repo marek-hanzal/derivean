@@ -25,8 +25,21 @@
     </div>
     <div id="surface-inspector" class="inspector-stack">
         <div class="diagnostic-card">
+            <div class="panel-heading">Mantle heat supply</div>
+            <div class="time-jump-group">
+                <button id="surface-same-supply" class="time-jump-button">Same supply</button>
+                <button id="surface-east-conduction" class="time-jump-button">East conduction</button>
+            </div>
+            <div class="metric-row"><span class="metric-label">West surface</span><span id="surface-west-temperature" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">East surface</span><span id="surface-east-temperature" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">West solid layer</span><span id="surface-west-solid" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">East solid layer</span><span id="surface-east-solid" class="metric-value"></span></div>
+            <div class="metric-row"><span id="surface-lateral-direction" class="metric-label">Lateral heat</span><span id="surface-lateral-energy" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Relative energy drift</span><span id="surface-pair-energy-drift" class="metric-value"></span></div>
+        </div>
+        <div class="diagnostic-card">
             <div class="panel-heading">Planet surface</div>
-            <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Reference temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
             <div class="metric-row"><span class="metric-label">Altitude</span><span id="surface-altitude" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Visible chunks</span><span id="surface-visible-chunks" class="metric-value"></span></div>

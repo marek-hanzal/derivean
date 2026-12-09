@@ -37,6 +37,8 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
     PlanetSurfaceVertexOutput output;
     output.radialNormal = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
     output.chartMeters = chart;
+    output.heatingPatchMeters = float2(dot(position, uniforms.heatingPatchEast.xyz) + uniforms.heatingPatchEast.w,
+        dot(position, uniforms.heatingPatchSouth.xyz) + uniforms.heatingPatchSouth.w);
     output.clipPosition = mul(uniforms.viewProjection, float4(position - uniforms.eyeMetersAndRadius.xyz, 1.0));
     return output;
 }

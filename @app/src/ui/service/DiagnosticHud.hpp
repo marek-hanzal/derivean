@@ -27,6 +27,8 @@
 #include "viscous-momentum-inspector/service/ViscousMomentumControls.hpp"
 #include "world/type/FrameDiagnosticReport.hpp"
 
+#include "planet-surface-heating/service/SurfaceHeatingControls.hpp"
+
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
@@ -35,6 +37,8 @@
 #include <memory>
 #include <optional>
 #include <vector>
+
+namespace derivean::application { struct SurfaceCoolingReadings; }
 
 namespace derivean::application::ui {
 
@@ -75,6 +79,9 @@ public:
     void updateCoolingSettlingComparison(const simulation::coolingSettlingSphere::CoupledSphereState& conductive,
         const simulation::coolingSettlingSphere::CoupledSphereState& convecting);
     bool publishPostImpactState();
+    bool initializeSurfaceHeatingControls();
+    std::optional<simulation::postImpact::MantleConvection> takeSurfaceHeatingSelection() noexcept;
+    void publishSurfaceHeating(const SurfaceCoolingReadings& readings);
     void publishPlanetSurfaceReadings(double temperatureKelvin, double altitudeMeters, bool flying,
         bool running, bool computing, bool failed, std::size_t visibleChunks, bool navigationOpen);
     std::optional<double> publishPostImpactCooling(double elapsedSeconds);
@@ -155,6 +162,7 @@ private:
     std::unique_ptr<GranularPileControls> granularPileControls_;
     std::unique_ptr<GranularSurfaceControls> granularSurfaceControls_;
     std::unique_ptr<ThermalColumnPairControls> thermalColumnPairControls_;
+    std::unique_ptr<SurfaceHeatingControls> surfaceHeatingControls_;
     std::unique_ptr<ThermalBuoyancyControls> thermalBuoyancyControls_;
     std::unique_ptr<ThermalCirculationControls> thermalCirculationControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;

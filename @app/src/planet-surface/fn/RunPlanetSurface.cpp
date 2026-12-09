@@ -4,11 +4,13 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
+#include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
+#include "post-impact-column-pair/constant/PostImpactColumnWidth.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
@@ -28,6 +30,7 @@ namespace {
 
 using namespace engine::surfaceExplorer;
 using TimeAction = orbit::DesktopTimeControl::Action;
+using simulation::postImpact::MantleConvection;
 constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
 
 [[nodiscard]] SurfaceExplorer buildSurfaceSpawn() noexcept {
@@ -35,9 +38,17 @@ constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
     return placeSurfaceExplorer({-std::sqrt(3.0) / 2.0, 0.5, 0.0});
 }
 
+[[nodiscard]] render::world::SurfaceHeatingPatch buildSurfaceHeatingPatch(
+    const SurfaceExplorer& site, const SurfaceCoolingReadings& readings) {
+    return {site.east, site.up, site.south, simulation::postImpact::postImpactColumnWidthMeters,
+        render::world::computeSurfaceEmissionRadiance(readings.columns.west.surfaceTemperatureKelvin),
+        render::world::computeSurfaceEmissionRadiance(readings.columns.east.surfaceTemperatureKelvin)};
+}
+
 [[nodiscard]] bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& graphicsDevice,
     render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector, const SurfaceExplorer& explorer,
-    const SurfaceChunkStream& stream, const SurfaceNavigation& navigation, float temperatureKelvin) {
+    const SurfaceChunkStream& stream, const SurfaceNavigation& navigation, float temperatureKelvin,
+    const render::world::SurfaceHeatingPatch& heatingPatch) {
     auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (commands == nullptr) return false;
     SDL_GPUTexture* screen = nullptr;
@@ -56,7 +67,7 @@ constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
         } else {
             auto* depth = graphicsDevice.prepareDepthTarget(width, height);
             drawn = depth != nullptr && renderer.draw(commands, screen, depth, explorer, stream,
-                radiusMeters, temperatureKelvin, aspectRatio);
+                radiusMeters, temperatureKelvin, aspectRatio, &heatingPatch);
         }
         if (drawn) {
             inspector.renderOverlay(commands, screen);
@@ -84,22 +95,26 @@ int runPlanetSurface(SDL_Window* window) {
     ui::DiagnosticHud inspector;
     if (!graphicsDevice.initialize(window) || !renderer.initialize(graphicsDevice) ||
         !inspector.initialize(graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
-                               input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml")) {
+                               input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") || !inspector.initializeSurfaceHeatingControls()) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
 
-    const auto initialPlanet = simulation::postImpact::evaluatePostImpactCooling(0.0);
+    const auto initialPlanet = evaluateSurfaceCooling({0.0, MantleConvection::Enabled});
     if (!initialPlanet) {
         std::fprintf(stderr, "[surface] Could not initialize the post-impact planet.\n");
         return 1;
     }
-    auto explorer = buildSurfaceSpawn();
+    const auto heatingSite = buildSurfaceSpawn();
+    auto explorer = heatingSite;
     SurfaceChunkStream stream{};
     PlanetSurfaceInput controls;
     SurfaceNavigation navigation;
     SurfaceCoolingWorker coolingWorker;
-    double temperatureKelvin = initialPlanet->surfaceTemperatureKelvin;
+    auto coolingReadings = *initialPlanet;
+    auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+    inspector.publishSurfaceHeating(coolingReadings);
+    auto requestedEastConvection = MantleConvection::Enabled;
     double confirmedSeconds = 0.0;
     double targetSeconds = 0.0;
     constexpr double liveRefreshSeconds = 0.25;
@@ -109,7 +124,7 @@ int runPlanetSurface(SDL_Window* window) {
     const auto requestCooling = [&](double seconds) {
         computing = true;
         failed = false;
-        coolingWorker.request(seconds);
+        coolingWorker.request({seconds, requestedEastConvection});
     };
     constexpr double surfaceGravity = simulation::gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
         simulation::postImpact::totalMassKilograms / (radiusMeters * radiusMeters);
@@ -130,16 +145,29 @@ int runPlanetSurface(SDL_Window* window) {
                     inspector.resizeViewport(resized->pixelWidth, resized->pixelHeight, input::computeWindowPixelDensity(*resized));
                 }
             }
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_C && !event.key.repeat && !navigation.opened) {
+                requestedEastConvection = requestedEastConvection == MantleConvection::Enabled ?
+                    MantleConvection::Disabled : MantleConvection::Enabled;
+                requestCooling(targetSeconds);
+                continue;
+            }
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_0 && !event.key.repeat) {
                 runningClock = !runningClock;
                 continue;
             }
             if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) continue;
             const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
+            if (const auto selection = inspector.takeSurfaceHeatingSelection(); selection && *selection != requestedEastConvection) {
+                requestedEastConvection = *selection;
+                requestCooling(targetSeconds);
+            }
             if (!timeControl) continue;
             switch (timeControl->action) {
                 case TimeAction::Reset:
-                    temperatureKelvin = initialPlanet->surfaceTemperatureKelvin;
+                    coolingReadings = *initialPlanet;
+                    coolingReadings.eastConvection = requestedEastConvection;
+                    heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+                    inspector.publishSurfaceHeating(coolingReadings);
                     targetSeconds = confirmedSeconds = 0.0;
                     runningClock = false;
                     computing = failed = false;
@@ -164,11 +192,14 @@ int runPlanetSurface(SDL_Window* window) {
             computing = false;
             if (result->cooling) {
                 confirmedSeconds = result->seconds;
-                temperatureKelvin = result->cooling->surfaceTemperatureKelvin;
+                coolingReadings = *result->cooling;
+                heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+                inspector.publishSurfaceHeating(coolingReadings);
             } else {
                 failed = true;
                 runningClock = false;
                 targetSeconds = confirmedSeconds;
+                requestedEastConvection = coolingReadings.eastConvection;
                 std::fprintf(stderr, "[surface] Cooling failed at %.17g seconds.\n", result->seconds);
             }
         }
@@ -188,9 +219,10 @@ int runPlanetSurface(SDL_Window* window) {
             .isSimulationPaused = !runningClock,
             .worldElapsedSimulationClock = simulation::time::makeSimulationClock(confirmedSeconds),
         });
-        inspector.publishPlanetSurfaceReadings(temperatureKelvin, explorer.altitudeMeters, explorer.flying,
+        inspector.publishPlanetSurfaceReadings(coolingReadings.referenceTemperatureKelvin, explorer.altitudeMeters, explorer.flying,
             runningClock, computing, failed, renderer.visibleChunkCount(), navigation.opened);
-        if (!renderSurfaceFrame(window, graphicsDevice, renderer, inspector, explorer, stream, navigation, static_cast<float>(temperatureKelvin))) {
+        if (!renderSurfaceFrame(window, graphicsDevice, renderer, inspector, explorer, stream, navigation,
+                static_cast<float>(coolingReadings.referenceTemperatureKelvin), heatingPatch)) {
             std::fprintf(stderr, "[surface] Could not draw the frame: %s\n", SDL_GetError());
             return 1;
         }

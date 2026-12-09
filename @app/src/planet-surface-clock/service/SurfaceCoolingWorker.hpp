@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-surface-clock/schema/SurfaceCoolingRequest.hpp"
 #include "planet-surface-clock/schema/SurfaceCoolingSnapshot.hpp"
 
 #include <condition_variable>
@@ -14,7 +15,7 @@ class SurfaceCoolingWorker {
 public:
     SurfaceCoolingWorker();
     ~SurfaceCoolingWorker();
-    void request(double seconds);
+    void request(SurfaceCoolingRequest request);
     void discardPending();
     [[nodiscard]] std::optional<SurfaceCoolingSnapshot> takeReady();
 
@@ -24,7 +25,7 @@ private:
     std::mutex mutex_;
     std::condition_variable_any wake_;
     std::uint64_t revision_ = 0;
-    std::optional<double> requestedSeconds_;
+    std::optional<SurfaceCoolingRequest> pendingRequest_;
     std::optional<SurfaceCoolingSnapshot> ready_;
     std::jthread worker_;
 };

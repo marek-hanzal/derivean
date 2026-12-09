@@ -1,6 +1,6 @@
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
 
-#include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
+#include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 
 #include <utility>
@@ -14,11 +14,11 @@ SurfaceCoolingWorker::~SurfaceCoolingWorker() {
     worker_.request_stop();
 }
 
-void SurfaceCoolingWorker::request(double seconds) {
+void SurfaceCoolingWorker::request(SurfaceCoolingRequest request) {
     {
         const std::scoped_lock lock(mutex_);
         ++revision_;
-        requestedSeconds_ = seconds;
+        pendingRequest_ = request;
         ready_.reset();
     }
     wake_.notify_one();
@@ -27,7 +27,7 @@ void SurfaceCoolingWorker::request(double seconds) {
 void SurfaceCoolingWorker::discardPending() {
     const std::scoped_lock lock(mutex_);
     ++revision_;
-    requestedSeconds_.reset();
+    pendingRequest_.reset();
     ready_.reset();
 }
 
@@ -40,14 +40,14 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
     using namespace engine::threading;
     applyCurrentThreadQualityOfService(ThreadQualityOfService::EfficiencyCore);
     std::unique_lock lock(mutex_);
-    while (wake_.wait(lock, stop, [&] { return requestedSeconds_.has_value(); }) && !stop.stop_requested()) {
-        const double seconds = *std::exchange(requestedSeconds_, std::nullopt);
+    while (wake_.wait(lock, stop, [&] { return pendingRequest_.has_value(); }) && !stop.stop_requested()) {
+        const auto request = *std::exchange(pendingRequest_, std::nullopt);
         const auto revision = revision_;
         lock.unlock();
-        const auto result = simulation::postImpact::evaluatePostImpactCooling(seconds);
+        const auto result = evaluateSurfaceCooling(request);
         lock.lock();
         if (revision == revision_ && !stop.stop_requested()) {
-            ready_ = SurfaceCoolingSnapshot{seconds, result};
+            ready_ = SurfaceCoolingSnapshot{request.seconds, result};
         }
     }
 }

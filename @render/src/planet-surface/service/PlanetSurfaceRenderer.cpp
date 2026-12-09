@@ -2,7 +2,7 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "material/fn/BlackbodyRadiation.hpp"
+#include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
@@ -46,15 +46,6 @@ constexpr std::uint32_t surfaceIndicesCount = cellsPerSurfaceChunkSide * cellsPe
     return indices;
 }
 
-[[nodiscard]] glm::vec3 surfaceEmissionRadiance(double temperatureKelvin) noexcept {
-    // Match the thermal-globe reference exposure at 1800 K. See rendering credits.
-    static const double exposureScale = [] {
-        const auto reference = simulation::material::computeBlackbodyLinearRgb(1800.0);
-        return 0.54 / (0.2126 * reference.redChannel + 0.7152 * reference.greenChannel + 0.0722 * reference.blueChannel);
-    }();
-    const auto radiance = simulation::material::computeBlackbodyLinearRgb(temperatureKelvin);
-    return glm::vec3(glm::dvec3{radiance.redChannel, radiance.greenChannel, radiance.blueChannel} * exposureScale);
-}
 
 } // namespace
 
@@ -117,7 +108,8 @@ bool PlanetSurfaceRenderer::uploadVisibleChunks(SDL_GPUCommandBuffer* commands) 
 }
 
 bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
-    const SurfaceExplorer& explorer, const SurfaceChunkStream& stream, double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio) {
+    const SurfaceExplorer& explorer, const SurfaceChunkStream& stream, double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio,
+    const SurfaceHeatingPatch* heatingPatch) {
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
     const auto view = readSurfaceExplorerView(explorer, radiusMeters);
@@ -133,13 +125,23 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         verticalFieldOfView, aspectRatio, 0.06f, 4.0f * outerSurfaceChartExtentMeters);
     if (surfaceTemperatureKelvin != previousSurfaceTemperatureKelvin_) {
         previousSurfaceTemperatureKelvin_ = surfaceTemperatureKelvin;
-        emissionRadiance_ = surfaceEmissionRadiance(surfaceTemperatureKelvin);
+        emissionRadiance_ = computeSurfaceEmissionRadiance(surfaceTemperatureKelvin);
     }
-    const PlanetSurfaceUniforms surface{
+    PlanetSurfaceUniforms surface{
         projection * glm::lookAt(glm::vec3{0.0f}, glm::vec3(view.look), glm::vec3(viewUp)),
         {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)}, {localSun, static_cast<float>(cellsPerSurfaceChunkSide)}, {emissionRadiance_, 0.0f},
         {explorer.surfaceGridOriginCells, surfaceCellsPerMeter, 0U},
     };
+    if (heatingPatch != nullptr && glm::dot(explorer.up, heatingPatch->up) > 0.0) {
+        const auto axisInChart = [&explorer, radiusMeters](glm::dvec3 axis) {
+            return glm::vec4(glm::dvec4{glm::dot(axis, explorer.east), glm::dot(axis, explorer.up),
+                glm::dot(axis, explorer.south), glm::dot(axis, explorer.up) * radiusMeters});
+        };
+        surface.heatingPatchEast = axisInChart(heatingPatch->east);
+        surface.heatingPatchSouth = axisInChart(heatingPatch->south);
+        surface.westEmissionAndColumnWidth = {heatingPatch->westEmission, static_cast<float>(heatingPatch->columnWidthMeters)};
+        surface.eastEmission = {heatingPatch->eastEmission, 0.0f};
+    }
     const PlanetSurfaceSkyUniforms sky{
         {glm::vec3(surfaceDirectionToWorld(explorer, view.look)), 0.0f},
         {glm::vec3(surfaceDirectionToWorld(explorer, view.right)) * tangentHalfAngle * aspectRatio, 0.0f},
