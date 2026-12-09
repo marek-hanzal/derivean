@@ -14,9 +14,13 @@ std::optional<PlanetCalendarDate> readPlanetCalendarDate(const time::SimulationC
     constexpr sys_days origin = year{0} / December / 21;
     constexpr auto daysPerGregorianCycle = (sys_days{year{400} / December / 21} - origin).count();
 
-    // Remove the geological epoch first, then split the civil timestamp into Gregorian cycles.
-    const double elapsedSeconds = time::computeSimulationClockDifferenceSeconds(confirmed, planetGenerationEnd);
-    const double wholeSeconds = std::floor(elapsedSeconds);
+    // Keep both parts through floor so a rounded century-scale total cannot cross midnight early.
+    const auto age = time::normalizeSimulationClock(confirmed);
+    const auto relativeEpoch = time::computeErrorFreeSum(age.epochSeconds, -planetGenerationEnd.epochSeconds);
+    const auto elapsed = time::computeErrorFreeSum(relativeEpoch.epochSeconds, relativeEpoch.localSeconds + age.localSeconds);
+    const double integralPart = std::floor(elapsed.epochSeconds);
+    const double wholeSeconds = integralPart +
+        std::floor((elapsed.epochSeconds - integralPart) + elapsed.localSeconds);
     const double wholeDays = std::floor(wholeSeconds / secondsPerJulianDay);
     const double fullCycles = std::floor(wholeDays / static_cast<double>(daysPerGregorianCycle));
     if (fullCycles >= static_cast<double>(std::numeric_limits<std::int64_t>::max() / 400) || !std::isfinite(fullCycles)) return std::nullopt;

@@ -82,6 +82,8 @@ int runPlanetaryAstronomyAndCoriolisTests() {
             time::advanceSimulationClock(boundary, 11 * chronology::secondsPerJulianDay));
         const auto fullCycle = chronology::readPlanetCalendarDate(
             time::advanceSimulationClock(boundary, 146097 * chronology::secondsPerJulianDay));
+        const auto midnightCenturiesLater = time::advanceSimulationClock(boundary, 3 * 146097 * chronology::secondsPerJulianDay);
+        const auto justBeforeThatMidnight = chronology::readPlanetCalendarDate(time::advanceSimulationClock(midnightCenturiesLater, -1.0e-6));
         failureCount += checkAstronomyCondition(overshoot && time::areSimulationClocksEqual(*overshoot, boundary) &&
             exactlyRemaining && time::areSimulationClocksEqual(*exactlyRemaining, boundary) &&
             !chronology::readPlanetCalendarDate(before) &&
@@ -90,6 +92,8 @@ int runPlanetaryAstronomyAndCoriolisTests() {
             leapDay && leapDay->year == 4 && leapDay->month == 2 && leapDay->dayOfMonth == 29 &&
             secondYear && secondYear->year == 1 && secondYear->month == 1 && secondYear->dayOfMonth == 1 &&
             fullCycle && fullCycle->year == 400 && fullCycle->month == 12 && fullCycle->dayOfMonth == 21 &&
+            justBeforeThatMidnight && justBeforeThatMidnight->year == 1200 && justBeforeThatMidnight->month == 12 &&
+            justBeforeThatMidnight->dayOfMonth == 20 && justBeforeThatMidnight->secondOfDay == 86399 &&
             chronology::planPlanetAdvance(boundary, chronology::maximumLiveAdvanceSeconds) &&
             !chronology::planPlanetAdvance(boundary, chronology::maximumLiveAdvanceSeconds + 1.0),
             "Planet generation clamps to the exact split-clock boundary and enables a Gregorian calendar in year 0000");
