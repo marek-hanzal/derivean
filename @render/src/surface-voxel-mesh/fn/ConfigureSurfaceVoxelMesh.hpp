@@ -4,6 +4,7 @@
 #include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface-heating/schema/SurfaceHeatingPatch.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "surface-drop-mesh/fn/BuildSurfaceDropFaces.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-shear-mesh/fn/BuildSurfaceShearFaces.hpp"
 #include "surface-voxel-mesh/fn/BuildSurfaceVoxelFaces.hpp"
@@ -39,13 +40,19 @@ namespace derivean::render::world {
             static_cast<float>(surfaceVoxelColumnElevationMeters(relief.columns[column]))};
     }
     const auto faces = std::span{uniforms.voxelFaces};
-    const auto terrainCount = buildSurfaceVoxelFaces(relief, faces.first<maximumSurfaceVoxelFaces>()).size();
-    if (!relief.shearPlacement) return static_cast<std::uint32_t>(terrainCount);
-    static const auto carrierEmission = computeSurfaceEmissionRadiance(
-        ::derivean::simulation::phaseChange::dryPeridotitePhaseChange.liquidusKelvin);
-    uniforms.shearCarrierEmission = {carrierEmission, 0.0f};
-    const auto shearFaces = std::span<SurfaceVoxelFace, maximumSurfaceShearFaces>{faces.data() + terrainCount, maximumSurfaceShearFaces};
-    return static_cast<std::uint32_t>(terrainCount + buildSurfaceShearFaces(relief, shearFaces));
+    auto faceCount = buildSurfaceVoxelFaces(relief, faces.first<maximumSurfaceVoxelFaces>()).size();
+    if (relief.shearPlacement) {
+        static const auto carrierEmission = computeSurfaceEmissionRadiance(
+            ::derivean::simulation::phaseChange::dryPeridotitePhaseChange.liquidusKelvin);
+        uniforms.shearCarrierEmission = {carrierEmission, 0.0f};
+        const auto shearFaces = std::span<SurfaceVoxelFace, maximumSurfaceShearFaces>{faces.data() + faceCount, maximumSurfaceShearFaces};
+        faceCount += buildSurfaceShearFaces(relief, shearFaces);
+    }
+    if (relief.dropPlacement) {
+        const auto dropFaces = std::span<SurfaceVoxelFace, maximumSurfaceDropFaces>{faces.data() + faceCount, maximumSurfaceDropFaces};
+        faceCount += buildSurfaceDropFaces(relief, dropFaces);
+    }
+    return static_cast<std::uint32_t>(faceCount);
 }
 
 } // namespace derivean::render::world

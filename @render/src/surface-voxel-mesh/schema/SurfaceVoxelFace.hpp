@@ -11,10 +11,11 @@ inline constexpr std::size_t maximumSurfaceVoxelFaces = ::derivean::simulation::
     2 * ::derivean::simulation::postImpact::postImpactPatchColumnsPerSide * (::derivean::simulation::postImpact::postImpactPatchColumnsPerSide + 1);
 
 inline constexpr std::size_t maximumSurfaceShearFaces = 15;
+inline constexpr std::size_t maximumSurfaceDropFaces = 11;
 
 struct alignas(16) SurfaceVoxelFace {
     glm::vec4 footprintMeters; // Minimum east/south, then maximum east/south.
-    glm::vec4 elevationsAndMaterial; // Bottom, top, exposed normal sign, material region.
+    glm::vec4 elevationsAndMaterial; // Bottom, top, face direction (0 top, -2 underside, +/-1 wall), material region.
 };
 
 static_assert(sizeof(SurfaceVoxelFace) == 32U);

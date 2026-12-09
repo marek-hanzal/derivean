@@ -52,6 +52,15 @@
             <div class="metric-row"><span class="metric-label">Relative energy drift</span><span id="surface-patch-energy-drift" class="metric-value"></span></div>
         </div>
         <div class="diagnostic-card">
+            <div class="panel-heading">Rock ledge</div>
+            <div class="time-jump-group">
+                <button id="release-surface-ledge" class="time-jump-button">Release ledge</button>
+                <span id="surface-drop-state" class="metric-label"></span>
+            </div>
+            <div class="metric-row"><span class="metric-label">Layers fallen</span><span id="surface-drop-layers" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Impact heat</span><span id="surface-drop-heat" class="metric-value"></span></div>
+        </div>
+        <div class="diagnostic-card">
             <div class="panel-heading">Planet surface</div>
             <div class="metric-row"><span class="metric-label">Reference temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
             <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>

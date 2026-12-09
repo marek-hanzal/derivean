@@ -6,6 +6,7 @@
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
+#include "planet-surface-drop/fn/AdvanceSurfaceDropTrial.hpp"
 #include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
@@ -54,7 +55,8 @@ int runPlanetSurface(SDL_Window* window) {
     if (!graphicsDevice.initialize(window) || !renderer.initialize(graphicsDevice) ||
         !inspector.initialize(graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
                                input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
-        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls()) {
+        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls() ||
+        !inspector.initializeSurfaceDropControls()) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
@@ -74,6 +76,8 @@ int runPlanetSurface(SDL_Window* window) {
     auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
     auto shearTrial = makeSurfaceShearTrial(coolingReadings.patch.centerLidBond.fractureAgeSeconds);
     inspector.publishSurfaceShear(shearTrial);
+    SurfaceDropTrial dropTrial{coolingReadings.patch.centerLidBond.fractureAgeSeconds};
+    inspector.publishSurfaceDrop(dropTrial);
     // Stand just south of the interior rim, looking into the center footprint.
     explorer.chartMeters.y = 0.5 * readSurfaceFootprintWidthMeters(heatingPatch.relief) + 4.0;
     explorer.yawRadians = 0.0;
@@ -87,6 +91,11 @@ int runPlanetSurface(SDL_Window* window) {
             inspector.publishSurfaceShear(shearTrial);
         }
         placeSurfaceShearTrial(shearTrial, heatingPatch.relief);
+        if (dropTrial.siteFractureAgeSeconds != readings.patch.centerLidBond.fractureAgeSeconds) {
+            dropTrial = SurfaceDropTrial{readings.patch.centerLidBond.fractureAgeSeconds};
+            inspector.publishSurfaceDrop(dropTrial);
+        }
+        placeSurfaceDropTrial(dropTrial, heatingPatch.relief);
         if (explorer.flying || explorer.altitudeMeters > 0.0) {
             const double ground = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
             explorer.altitudeMeters = std::max(0.0, explorer.altitudeMeters + previousGround - ground);
@@ -143,6 +152,8 @@ int runPlanetSurface(SDL_Window* window) {
             if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) continue;
             const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
             if (const auto run = inspector.takeSurfaceShearRunRequest()) startSurfaceShearTrial(shearTrial, *run);
+            if (inspector.takeSurfaceDropRunRequest() || (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_V &&
+                !event.key.repeat && !navigation.opened)) startSurfaceDropTrial(dropTrial, surfaceGravity);
             if (const auto selection = inspector.takeSurfaceHeatingSelection(); selection && *selection != requestedCenterConvection) {
                 requestedCenterConvection = *selection;
                 requestCooling(targetSeconds);
@@ -197,6 +208,10 @@ int runPlanetSurface(SDL_Window* window) {
         if (advanceSurfaceShearTrial(shearTrial, realSeconds)) {
             placeSurfaceShearTrial(shearTrial, heatingPatch.relief);
             inspector.publishSurfaceShear(shearTrial);
+        }
+        if (advanceSurfaceDropTrial(dropTrial, realSeconds, surfaceGravity)) {
+            placeSurfaceDropTrial(dropTrial, heatingPatch.relief);
+            inspector.publishSurfaceDrop(dropTrial);
         }
         if (!navigation.opened) {
             advanceSurfaceExplorer(explorer, readPlanetSurfaceMotion(controls), radiusMeters, surfaceGravity,

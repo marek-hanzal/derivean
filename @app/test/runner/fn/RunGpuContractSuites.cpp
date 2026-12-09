@@ -74,6 +74,7 @@ constexpr GpuContractSuite suites[]{
     {"hud-clock", {}, runDeviceContract<verifyHudSnapshotClock>},
     {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
     {"surface-relief", "surfaceRelief", [](const GpuContractContext&) { return verifySurfaceRelief(); }},
+    {"surface-drop", "surfaceDrop", [](const GpuContractContext&) { return verifySurfaceDrop(); }},
     {"surface-heating", "surfaceHeating", runDeviceContract<verifySurfaceHeatingControls>},
     {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
     {"thermal-globe-time", {}, runDeviceContract<verifyThermalGlobeTime>},

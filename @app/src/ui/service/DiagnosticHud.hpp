@@ -28,6 +28,7 @@
 #include "world/type/FrameDiagnosticReport.hpp"
 
 #include "planet-surface-heating/service/SurfaceHeatingControls.hpp"
+#include "planet-surface-drop/service/SurfaceDropControls.hpp"
 #include "planet-surface-shear/service/SurfaceShearControls.hpp"
 
 #include <RmlUi/Core/Context.h>
@@ -39,7 +40,7 @@
 #include <optional>
 #include <vector>
 
-namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceShearTrial; }
+namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceDropTrial; struct SurfaceShearTrial; }
 
 namespace derivean::application::ui {
 
@@ -86,6 +87,9 @@ public:
     bool initializeSurfaceShearControls();
     std::optional<SurfaceShearRun> takeSurfaceShearRunRequest() noexcept;
     void publishSurfaceShear(const SurfaceShearTrial& trial);
+    bool initializeSurfaceDropControls();
+    bool takeSurfaceDropRunRequest() noexcept;
+    void publishSurfaceDrop(const SurfaceDropTrial& trial);
     void publishPlanetSurfaceReadings(double temperatureKelvin, double altitudeMeters, double groundElevationMeters, bool flying,
         bool running, bool computing, bool failed, std::size_t visibleChunks, bool navigationOpen);
     std::optional<double> publishPostImpactCooling(double elapsedSeconds);
@@ -168,6 +172,7 @@ private:
     std::unique_ptr<ThermalColumnPairControls> thermalColumnPairControls_;
     std::unique_ptr<SurfaceHeatingControls> surfaceHeatingControls_;
     std::unique_ptr<SurfaceShearControls> surfaceShearControls_;
+    std::unique_ptr<SurfaceDropControls> surfaceDropControls_;
     std::unique_ptr<ThermalBuoyancyControls> thermalBuoyancyControls_;
     std::unique_ptr<ThermalCirculationControls> thermalCirculationControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;

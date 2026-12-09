@@ -21,9 +21,9 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 patchGeometry{}; // Width, half extent, reference elevation, columns per side.
     std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPatchColumnCount> patchColumns{}; // Emission and occupied top.
     glm::vec4 shearCarrierEmission{};
-    std::array<SurfaceVoxelFace, maximumSurfaceVoxelFaces + maximumSurfaceShearFaces> voxelFaces{};
+    std::array<SurfaceVoxelFace, maximumSurfaceVoxelFaces + maximumSurfaceShearFaces + maximumSurfaceDropFaces> voxelFaces{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 1904U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 2256U);
 
 } // namespace derivean::render::world

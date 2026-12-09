@@ -31,7 +31,7 @@ bool verifySurfaceShearMotion(double radius, engine::surfaceExplorer::SurfaceRel
     auto trial = makeSurfaceShearTrial(10.0 * 86400.0);
     placeSurfaceShearTrial(trial, relief);
     if (!relief.shearPlacement) return false;
-    const glm::dvec2 origin = readShearFixtureCellCenterMeters(relief.shearPlacement->initialDrivenCell);
+    const glm::dvec2 origin = readSurfaceVoxelCellCenterMeters(relief.shearPlacement->initialDrivenCell);
     const glm::dvec2 north{0.0, -shearSpecimenWidthMeters};
     const auto sampleElevation = [&](glm::dvec2 footprint) {
         return sampleSurfaceReliefElevationMeters(relief, {footprint.x / radius, 1.0, footprint.y / radius}, radius);
@@ -144,7 +144,7 @@ bool verifySurfaceShearFracture(double radius, engine::surfaceExplorer::SurfaceR
     placeSurfaceShearTrial(loading, relief);
     const auto placement = *relief.shearPlacement;
     const auto [carrier, driven, follower] = buildSurfaceShearBoxes(placement, 0.0);
-    const glm::dvec2 followerCenter = readShearFixtureCellCenterMeters(
+    const glm::dvec2 followerCenter = readSurfaceVoxelCellCenterMeters(
         placement.initialDrivenCell + glm::ivec2{placement.followerOffsetCells, -1});
     const auto sampleElevation = [&](glm::dvec2 footprint) {
         return sampleSurfaceReliefElevationMeters(relief, {footprint.x / radius, 1.0, footprint.y / radius}, radius);

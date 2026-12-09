@@ -4,7 +4,7 @@
 
 namespace derivean::engine::surfaceExplorer {
 
-struct SurfaceShearBox {
+struct SurfaceVoxelBox {
     glm::dvec2 minimumMeters;
     glm::dvec2 maximumMeters;
     double lowerElevationMeters;

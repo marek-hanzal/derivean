@@ -36,6 +36,11 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Hug, L., Potten, M., Stockinger, G., Thuro, K., & Kollmannsberger, S. (2022).** *A three-field phase-field model for mixed-mode fracture in rock based on experimental determination of the mode II fracture toughness.* Engineering with Computers, 38, 5563–5581. [DOI](https://doi.org/10.1007/s00366-022-01684-9).
   - **Informs:** Equation 24 for the plane-stress conversion from shear fracture toughness to fracture energy in `@simulation/src/ultramafic-fracture/constant/UltramaficShearFractureReference.hpp`. The discrete contact uses linear elastic shear work and a one-event release.
 
+## Surface drop
+
+- **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1.* OpenStax. [§3.5 Free Fall](https://openstax.org/books/university-physics-volume-1/pages/3-5-free-fall) and [§9.4 Types of Collisions](https://openstax.org/books/university-physics-volume-1/pages/9-4-types-of-collisions).
+  - **Informs:** Constant-gravity kinematics and the perfectly inelastic impact limit in `@simulation/src/vertical-drop/fn/EvaluateVerticalDrop.cpp`.
+
 ## Solid plasticity
 
 - **Jönköping University.** *Applied Mechanics*, Chapter 9.18, [Plasticity](https://mechanics.ju.se/SolidMechanics/Plasticity.html).

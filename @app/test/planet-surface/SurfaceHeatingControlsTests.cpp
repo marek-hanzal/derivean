@@ -1,6 +1,7 @@
 #include "GpuContractTests.hpp"
 
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
+#include "planet-surface-drop/fn/AdvanceSurfaceDropTrial.hpp"
 #include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -14,7 +15,8 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     constexpr float pixelDensity = 2.0f;
     ui::DiagnosticHud inspector;
     if (!inspector.initialize(graphicsDevice, 2880U, 1800U, pixelDensity, "ui/planet-surface.rml") ||
-        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls()) return false;
+        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls() ||
+        !inspector.initializeSurfaceDropControls()) return false;
     auto* context = Rml::GetContext("derivean-diagnostics-overlay");
     auto* document = context == nullptr ? nullptr : context->GetDocument(0);
     if (!document) return false;
@@ -80,9 +82,23 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         document->GetElementById("surface-shear-travel")->GetInnerRML() == "+3 / +2" &&
         document->GetElementById("surface-shear-bond-state")->GetInnerRML() == "Broken" &&
         document->GetElementById("surface-shear-fracture-work")->GetInnerRML() == "9.233 J";
-    const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout;
-    std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d fracture=%d)\n",
-        passed ? "PASS" : "FAIL", shearReadout, fractureReadout);
+    inspector.publishSurfaceDrop({});
+    const auto* releaseButton = document->GetElementById("release-surface-ledge");
+    const bool ledgeUnavailable = releaseButton && releaseButton->HasAttribute("disabled");
+    SurfaceDropTrial drop{cooling->patch.centerLidBond.fractureAgeSeconds};
+    inspector.publishSurfaceDrop(drop);
+    const bool releasesLedge = click("release-surface-ledge") && inspector.takeSurfaceDropRunRequest() &&
+        !inspector.takeSurfaceDropRunRequest();
+    startSurfaceDropTrial(drop, 8.0);
+    const bool dropAdvances = advanceSurfaceDropTrial(drop, 1.0, 8.0);
+    inspector.publishSurfaceDrop(drop);
+    const bool dropReadout = ledgeUnavailable && releasesLedge && dropAdvances &&
+        document->GetElementById("surface-drop-state")->GetInnerRML() == "Landed" &&
+        document->GetElementById("surface-drop-layers")->GetInnerRML() == "1 (6.25 cm)" &&
+        document->GetElementById("surface-drop-heat")->GetInnerRML().starts_with("2.20");
+    const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout && dropReadout;
+    std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d fracture=%d ledge=%d)\n",
+        passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout);
     return passed;
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "post-impact-surface-patch/constant/PostImpactPatchLayout.hpp"
+#include "surface-drop-fixture/schema/SurfaceDropPlacement.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 #include "surface-shear-fixture/schema/SurfaceShearPlacement.hpp"
 
@@ -19,6 +20,7 @@ struct SurfaceRelief {
     SurfaceVoxelColumn reference;
     std::array<SurfaceVoxelColumn, ::derivean::simulation::postImpact::postImpactPatchColumnCount> columns;
     std::optional<SurfaceShearPlacement> shearPlacement{};
+    std::optional<SurfaceDropPlacement> dropPlacement{};
 };
 
 } // namespace derivean::engine::surfaceExplorer

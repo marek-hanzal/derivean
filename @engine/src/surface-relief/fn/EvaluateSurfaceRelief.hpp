@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-drop-fixture/fn/BuildSurfaceDropBoxes.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-shear-fixture/fn/BuildSurfaceShearBoxes.hpp"
@@ -48,20 +49,32 @@ namespace derivean::engine::surfaceExplorer {
     return relief.columns[static_cast<std::size_t>(column.y * postImpactPatchColumnsPerSide + column.x)];
 }
 
+[[nodiscard]] inline double readSurfaceVoxelBaseElevationMeters(const SurfaceRelief& relief, glm::ivec2 cell) noexcept {
+    return surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, readSurfaceVoxelCellCenterMeters(cell)));
+}
+
 [[nodiscard]] inline double sampleSurfaceReliefElevationMeters(const SurfaceRelief& relief,
     glm::dvec3 surfaceDirection, double radiusMeters) noexcept {
     const double up = glm::dot(surfaceDirection, relief.up);
     if (up <= 0.0) return surfaceVoxelColumnElevationMeters(relief.reference);
     const glm::dvec2 footprintMeters = radiusMeters / up *
         glm::dvec2{glm::dot(surfaceDirection, relief.east), glm::dot(surfaceDirection, relief.south)};
-    const double ground = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, footprintMeters));
-    if (!relief.shearPlacement) return ground;
-    const auto& placement = *relief.shearPlacement;
-    const double fixtureBase = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief,
-        readShearFixtureCellCenterMeters(placement.initialDrivenCell)));
-    const auto [carrier, driven, follower] = buildSurfaceShearBoxes(placement, fixtureBase);
-    return footprintContains(driven, footprintMeters) || footprintContains(follower, footprintMeters)
-        ? std::max(ground, driven.upperElevationMeters) : ground;
+    double ground = surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, footprintMeters));
+    if (relief.shearPlacement) {
+        const auto& placement = *relief.shearPlacement;
+        const auto [carrier, driven, follower] = buildSurfaceShearBoxes(placement,
+            readSurfaceVoxelBaseElevationMeters(relief, placement.initialDrivenCell));
+        if (footprintContains(driven, footprintMeters) || footprintContains(follower, footprintMeters)) {
+            ground = std::max(ground, driven.upperElevationMeters);
+        }
+    }
+    if (relief.dropPlacement) {
+        const auto& placement = *relief.dropPlacement;
+        for (const auto& box : buildSurfaceDropBoxes(placement, readSurfaceVoxelBaseElevationMeters(relief, placement.fallingCell))) {
+            if (footprintContains(box, footprintMeters)) ground = std::max(ground, box.upperElevationMeters);
+        }
+    }
+    return ground;
 }
 
 } // namespace derivean::engine::surfaceExplorer

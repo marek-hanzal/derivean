@@ -21,8 +21,9 @@ PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint i
     const float4 bounds = face.footprintMeters;
     const float4 layers = face.elevationsAndMaterial;
     const float2 fraction = float2(grid) / float(cellsPerChunkSide);
-    const bool eastFacing = layers.z != 0.0 && bounds.x == bounds.z;
-    const bool southFacing = layers.z != 0.0 && !eastFacing;
+    const bool wall = abs(layers.z) == 1.0;
+    const bool eastFacing = wall && bounds.x == bounds.z;
+    const bool southFacing = wall && !eastFacing;
     const float2 coordinate = lerp(bounds.xy, bounds.zw, fraction);
     const float elevation = lerp(layers.x, layers.y, eastFacing ? fraction.x : fraction.y);
     const float3 sitePoint = projectChart(coordinate, radius);
@@ -35,12 +36,13 @@ PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint i
     PlanetSurfaceVertexOutput output;
     output.clipPosition = mul(uniforms.viewProjection,
         float4(point + outward * elevation - uniforms.eyeMetersAndRadius.xyz, 1.0));
-    output.radialNormal = eastFacing ? siteEast * layers.z : southFacing ? siteSouth * layers.z : outward;
+    const float3 radialNormal = layers.z == -2.0 ? -outward : outward;
+    output.radialNormal = eastFacing ? siteEast * layers.z : southFacing ? siteSouth * layers.z : radialNormal;
     output.chartMeters = eastFacing ? float2(coordinate.y, 2.0 * elevation) :
         southFacing ? float2(coordinate.x, 2.0 * elevation) : point.xz / (1.0 + point.y / radius);
     output.heatingCoordinates = float3(coordinate, 1.0);
     output.materialRegion = layers.w;
-    output.wallGrain = layers.z != 0.0 ? 1u : 0u;
+    output.wallGrain = wall ? 1u : 0u;
     return output;
 }
 
