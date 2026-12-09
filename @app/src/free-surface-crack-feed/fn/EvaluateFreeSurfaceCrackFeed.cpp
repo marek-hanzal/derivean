@@ -1,5 +1,7 @@
 #include "free-surface-crack-feed/fn/EvaluateFreeSurfaceCrackFeed.hpp"
 
+#include "crack-bridge-tension/constant/AnnealedGlassBridgeReference.hpp"
+#include "crack-bridge-tension/fn/EvaluateCrackBridgeTension.hpp"
 #include "crack-feed/fn/EvaluateCrackFeed.hpp"
 #include "free-surface-crack-feed/constant/FreeSurfaceCrackFeedFixture.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -28,6 +30,14 @@ std::optional<simulation::crackFeed::CrackFeed> evaluateFreeSurfaceCrackFeed(
     const double feedKilograms = density * geometry.apertureMeters * geometry.slotWallHeightMeters *
         (geometry.inletLengthMeters + geometry.slotLengthMeters);
     return simulation::crackFeed::evaluateCrackFeed(geometry, feedKilograms, ageSeconds, columnProperties);
+}
+
+std::optional<simulation::crackBridgeTension::CrackBridgeTension> evaluateFreeSurfaceCrackFeedProof(
+    const freeSurfaceCrackFill::FreeSurfaceCrackFill& trial, const simulation::crackFeed::CrackFeed& feed) noexcept {
+    using namespace simulation::crackBridgeTension;
+    // The dry opening of each cut doubles between the halfway placement and the old proof target.
+    return evaluateLocalCrackBridgeTension(feed.bondedAreaSquareMeters, annealedGlassBridgeStiffnessPerAreaNewtonsPerCubicMeter,
+        annealedGlassBridgeTensileStrengthPascals, trial.apertureMeters);
 }
 
 } // namespace derivean::application::freeSurfaceCrackFeed

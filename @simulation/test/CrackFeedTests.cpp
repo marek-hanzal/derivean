@@ -1,4 +1,5 @@
 #include "crack-feed/fn/EvaluateCrackFeed.hpp"
+#include "crack-bridge-tension/fn/EvaluateCrackBridgeTension.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -78,13 +79,48 @@ constexpr double liquidusEnthalpyJoulesPerKilogram = 200000.0;
         !evaluateCrackFeed(geometry, 5.99, 18.0, properties);
 }
 
+[[nodiscard]] bool bondingFollowsDeliveryByOneCoolingTime() {
+    const auto start = evaluateCrackFeed(geometry, feedKilograms, 0.0, properties);
+    if (!start) return false;
+    const double freezeSeconds = start->inletFreezeSeconds;
+    // The outlet starts freezing within the first rate interval. Sample strictly inside it,
+    // before its mean arrival time, and then much later after the entire outlet has solidified.
+    const double delaySeconds = freezeSeconds / 256.0;
+    const auto atClosure = evaluateCrackFeed(geometry, feedKilograms, freezeSeconds, properties);
+    const auto earlyDelivery = evaluateCrackFeed(geometry, feedKilograms, delaySeconds, properties);
+    const auto firstBond = evaluateCrackFeed(geometry, feedKilograms, freezeSeconds + delaySeconds, properties);
+    const auto cold = evaluateCrackFeed(geometry, feedKilograms, 2.0 * freezeSeconds, properties);
+    if (!atClosure || !earlyDelivery || !firstBond || !cold) return false;
+
+    using crackBridgeTension::evaluateLocalCrackBridgeTension;
+    const auto unbonded = evaluateLocalCrackBridgeTension(atClosure->bondedAreaSquareMeters, 100.0, 4.0, 0.06);
+    const auto partial = evaluateLocalCrackBridgeTension(firstBond->bondedAreaSquareMeters, 100.0, 4.0, 0.06);
+    const auto complete = evaluateLocalCrackBridgeTension(cold->bondedAreaSquareMeters, 100.0, 4.0, 0.06);
+    if (!unbonded || !partial || !complete) return false;
+
+    const double deliveryArea = earlyDelivery->reachedMeters * geometry.slotWallHeightMeters;
+    return atClosure->bondedAreaSquareMeters == 0.0 && atClosure->deliveredKilograms > 0.0 &&
+        firstBond->bondedAreaSquareMeters > 0.0 && near(firstBond->bondedAreaSquareMeters, deliveryArea) &&
+        firstBond->bondedAreaSquareMeters < cold->bondedAreaSquareMeters &&
+        firstBond->deliveredLiquidKilograms > 0.0 && cold->deliveredLiquidKilograms == 0.0 &&
+        near(cold->bondedAreaSquareMeters, cold->reachedMeters * geometry.slotWallHeightMeters) &&
+        near(firstBond->retainedEnthalpyJoules + firstBond->heatToWallsJoules +
+            liquidusEnthalpyJoulesPerKilogram * firstBond->remainingFeedKilograms,
+            liquidusEnthalpyJoulesPerKilogram * feedKilograms, 1.0e-8) &&
+        unbonded->bridgeForceNewtons == 0.0 && near(partial->bridgeForceNewtons, 4.0 * deliveryArea) &&
+        complete->bridgeForceNewtons > partial->bridgeForceNewtons &&
+        near(partial->externalWorkJoules, partial->elasticEnergyJoules);
+}
+
 } // namespace
 
 int runCrackFeedTests() {
     const bool flow = approachesAnalyticFlowAndStopsAtFreeze();
     const bool accounting = conservationAndSupplyLimits();
-    std::printf("[crack feed] analytic cubic flow and freeze=%d, finite supply and ledger=%d\n", flow, accounting);
-    return !(flow && accounting);
+    const bool bonding = bondingFollowsDeliveryByOneCoolingTime();
+    std::printf("[crack feed] analytic flow and freeze=%d, finite supply and ledger=%d, growing bonded area and pull=%d\n",
+        flow, accounting, bonding);
+    return !(flow && accounting && bonding);
 }
 
 } // namespace derivean::simulation::test

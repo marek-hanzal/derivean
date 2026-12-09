@@ -54,15 +54,34 @@ constexpr double proofDisplacementMeters = 0.03;
         rested->bridgeExtensionMeters == 0.0 && rested->elasticEnergyJoules == 0.0;
 }
 
+[[nodiscard]] bool localPullDependsOnBondedArea() {
+    using crackBridgeTension::evaluateLocalCrackBridgeTension;
+    const auto wet = evaluateLocalCrackBridgeTension(0.0, 100.0, 4.0, 0.06);
+    const auto held = evaluateLocalCrackBridgeTension(0.5, 100.0, 4.0, 0.02);
+    const auto limit = evaluateLocalCrackBridgeTension(0.5, 100.0, 4.0, 0.06);
+    const auto halfArea = evaluateLocalCrackBridgeTension(0.25, 100.0, 4.0, 0.06);
+    if (!wet || !held || !limit || !halfArea) return false;
+
+    // For half a square meter, stiffness is 50 N/m. A 4 Pa limit caps the force at 2 N and the work at 0.04 J.
+    return !wet->reachedTensileLimit && wet->bridgeForceNewtons == 0.0 && wet->externalWorkJoules == 0.0 &&
+        !held->reachedTensileLimit && near(held->bridgeForceNewtons, 1.0) && near(held->elasticEnergyJoules, 0.01) &&
+        limit->reachedTensileLimit && near(limit->testedEndDisplacementMeters, 0.04) &&
+        near(limit->bridgeForceNewtons, 2.0) && near(limit->peakBridgeStressPascals, 4.0) &&
+        near(limit->externalWorkJoules, 0.04) && near(limit->elasticEnergyJoules, 0.04) &&
+        near(halfArea->bridgeForceNewtons, 1.0) && near(halfArea->elasticEnergyJoules, 0.02) &&
+        !evaluateLocalCrackBridgeTension(-0.5, 100.0, 4.0, 0.06);
+}
+
 } // namespace
 
 int runCrackBridgeTensionTests() {
     const bool transfers = holdsTensionAndBalancesWork();
     const bool limit = stopsAtTheSmallestBridge();
     const bool connected = requiresAConnectedBondedPathAndStartsStressFree();
-    std::printf("[crack bridge tension] tensile transfer and work=%d, limiting face=%d, connected unloaded reference=%d\n",
-        transfers, limit, connected);
-    return !(transfers && limit && connected);
+    const bool local = localPullDependsOnBondedArea();
+    std::printf("[crack bridge tension] tensile transfer and work=%d, limiting face=%d, connected reference=%d, local pull=%d\n",
+        transfers, limit, connected, local);
+    return !(transfers && limit && connected && local);
 }
 
 } // namespace derivean::simulation::test

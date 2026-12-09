@@ -14,4 +14,8 @@ namespace derivean::simulation::crackBridgeTension {
     std::span<const double> bondedAreasSquareMeters, double stiffnessPerAreaNewtonsPerCubicMeter,
     double tensileStrengthPascals, double requestedEndDisplacementMeters) noexcept;
 
+// Pull one isolated cut by imposing additional opening directly across the solid fill.
+[[nodiscard]] std::optional<CrackBridgeTension> evaluateLocalCrackBridgeTension(double bondedAreaSquareMeters,
+    double stiffnessPerAreaNewtonsPerCubicMeter, double tensileStrengthPascals, double requestedOpeningMeters) noexcept;
+
 } // namespace derivean::simulation::crackBridgeTension

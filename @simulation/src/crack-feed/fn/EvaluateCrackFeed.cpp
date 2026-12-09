@@ -40,6 +40,14 @@ std::optional<CrackFeed> evaluateCrackFeed(const CrackFeedGeometry& geometry, do
         .retainedEnthalpyJoules = inletMass * inletEnthalpy,
         .heatToWallsJoules = inletMass * (liquidusEnthalpy - inletEnthalpy),
     };
+    const auto coolDeposit = [&](double mass, double midpointSeconds) {
+        const double specificEnthalpy = crackFillCooling::crackFillSpecificEnthalpy(*profile, ageSeconds - midpointSeconds);
+        result.deliveredLiquidKilograms += mass * crackFillCooling::crackFillLiquidFraction(*profile, specificEnthalpy);
+        result.retainedEnthalpyJoules += mass * specificEnthalpy;
+        result.heatToWallsJoules += mass * (liquidusEnthalpy - specificEnthalpy);
+    };
+    double fullySolidKilograms = 0.0;
+    const double fullySolidArrivalCutoffSeconds = ageSeconds - profile->freezeSeconds;
     const double deliverable = std::min(result.remainingFeedKilograms, slotCapacity);
     // Canonical midpoint rates are independent of the requested age, including for a partial last interval.
     // 64 intervals keep the integrated cubic-law volume within 0.1% of the analytic fixture.
@@ -57,19 +65,25 @@ std::optional<CrackFeed> evaluateCrackFeed(const CrackFeedGeometry& geometry, do
         const double mass = std::min(deliverable - result.deliveredKilograms, rate * duration);
         if (mass <= 0.0) continue;
 
-        const double placementSeconds = startSeconds + (mass / rate) / 2.0;
-        const double specificEnthalpy = crackFillCooling::crackFillSpecificEnthalpy(*profile, ageSeconds - placementSeconds);
+        // Delivery within an interval is at a constant rate. Split at the arrival time whose fill
+        // has just reached solidus, so the load-bearing front advances within a rate interval.
+        const double solidSeconds = std::clamp(fullySolidArrivalCutoffSeconds - startSeconds, 0.0, duration);
+        const double solidMass = std::min(mass, rate * solidSeconds);
+        const double remainingMass = mass - solidMass;
+        if (solidMass > 0.0) coolDeposit(solidMass, startSeconds + (solidMass / rate) / 2.0);
+        if (remainingMass > 0.0) {
+            coolDeposit(remainingMass, startSeconds + solidMass / rate + (remainingMass / rate) / 2.0);
+        }
+        fullySolidKilograms += solidMass;
         result.deliveredKilograms += mass;
-        result.deliveredLiquidKilograms += mass * crackFillCooling::crackFillLiquidFraction(*profile, specificEnthalpy);
-        result.retainedEnthalpyJoules += mass * specificEnthalpy;
-        result.heatToWallsJoules += mass * (liquidusEnthalpy - specificEnthalpy);
     }
     result.remainingFeedKilograms -= result.deliveredKilograms;
     result.reachedMeters = result.deliveredKilograms / massPerMeter;
+    result.bondedAreaSquareMeters = (fullySolidKilograms / massPerMeter) * geometry.slotWallHeightMeters;
     // Constant-head pressure work is dissipated into the controlled bath in addition to the conducted heat.
     result.driveWorkJoules = result.deliveredKilograms / density * geometry.pressureDropPascals;
-    if (!std::isfinite(result.retainedEnthalpyJoules) || !std::isfinite(result.heatToWallsJoules) ||
-        !std::isfinite(result.driveWorkJoules)) return std::nullopt;
+    if (!std::isfinite(result.bondedAreaSquareMeters) || !std::isfinite(result.retainedEnthalpyJoules) ||
+        !std::isfinite(result.heatToWallsJoules) || !std::isfinite(result.driveWorkJoules)) return std::nullopt;
     return result;
 }
 

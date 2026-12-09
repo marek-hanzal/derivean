@@ -32,6 +32,8 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
     char aperture[24] = "—";
     char reach[64] = "—";
     char mass[64] = "—";
+    char area[64] = "—";
+    char pull[64] = "—";
     if (captured && captured->fillTrial) {
         const double age = std::max(0.0, elapsedSeconds - captured->onset.elapsedSeconds);
         status = "Could not solve feed";
@@ -50,6 +52,21 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
             printCrackFeedMass(remaining, feed->remainingFeedKilograms);
             std::snprintf(reach, sizeof(reach), "%s / %g m", reached, slotLengthMeters);
             std::snprintf(mass, sizeof(mass), "%s / %s", delivered, remaining);
+            const double bondedArea = feed->bondedAreaSquareMeters;
+            if (bondedArea > 0.0 && bondedArea < 1.0e-9) {
+                std::snprintf(area, sizeof(area), "%.3g µm²", bondedArea * 1.0e12);
+            } else {
+                std::snprintf(area, sizeof(area), "%.3f mm²", bondedArea * 1.0e6);
+            }
+            if (const auto proof = evaluateFreeSurfaceCrackFeedProof(*captured->fillTrial, *feed)) {
+                if (bondedArea == 0.0) std::snprintf(pull, sizeof(pull), "0 N · no solid bridge");
+                else {
+                    const double force = proof->bridgeForceNewtons;
+                    const char* outcome = proof->reachedTensileLimit ? "limit reached" : "held";
+                    if (force < 1.0) std::snprintf(pull, sizeof(pull), "%.3g mN · %s", force * 1000.0, outcome);
+                    else std::snprintf(pull, sizeof(pull), "%.3g N · %s", force, outcome);
+                }
+            } else std::snprintf(pull, sizeof(pull), "Could not solve pull");
         }
     }
     setDocumentElementText(document, "crack-feed-status", status);
@@ -57,6 +74,8 @@ void publishFreeSurfaceCrackFeed(Rml::ElementDocument& document,
     setDocumentElementText(document, "crack-feed-aperture", aperture);
     setDocumentElementText(document, "crack-feed-reach", reach);
     setDocumentElementText(document, "crack-feed-mass", mass);
+    setDocumentElementText(document, "crack-feed-bonded-area", area);
+    setDocumentElementText(document, "crack-feed-local-pull", pull);
 }
 
 } // namespace derivean::application::ui
