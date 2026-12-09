@@ -1,6 +1,7 @@
-// Offscreen surface and streaming acceptance suite, 344 lines. Shared readback keeps motion and mesh checks on one renderer.
+// Offscreen surface and streaming acceptance suite, 355 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
 #include "SurfaceFlightControlsTests.hpp"
+#include "SurfaceCollisionStreamingTests.hpp"
 #include "SurfaceVoxelGridProbe.hpp"
 #include "VerifySurfaceWallTexels.hpp"
 
@@ -14,6 +15,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
@@ -33,20 +35,28 @@ using namespace engine::surfaceExplorer;
 constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
 
 [[nodiscard]] bool verifyMotion() {
+    engine::surfaceExplorer::SurfacePlayerCollision collision;
     SurfaceExplorer explorer;
     explorer.pitchRadians = 0.7;
     const auto advance = [&](SurfaceMotion motion, double seconds) {
-        advanceSurfaceExplorer(explorer, motion, radius, 9.81, 100000.0, seconds);
+        advanceSurfaceExplorer(collision, explorer, motion, radius, 9.81, 100000.0, seconds);
     };
     advance({.forward = 1.0}, 1.0);
-    const bool walking = explorer.altitudeMeters == 0.0 && std::abs(glm::length(explorer.chartMeters) - walkMetersPerSecond) < 1e-8;
-    advance({.jump = true}, 0.25);
-    const bool jumped = explorer.altitudeMeters > 0.9;
+    constexpr double motionToleranceMeters = 1e-3;
+    const bool walking = explorer.altitudeMeters == 0.0 &&
+        std::abs(glm::length(explorer.chartMeters) - walkMetersPerSecond) < motionToleranceMeters;
+    constexpr double jumpSeconds = 0.25;
+    advance({.jump = true}, jumpSeconds);
+    const double jumpHeight = jumpMetersPerSecond * jumpSeconds - 0.5 * 9.81 * jumpSeconds * jumpSeconds;
+    const bool jumped = std::abs(explorer.altitudeMeters - jumpHeight) < motionToleranceMeters;
     advance({}, 1.0);
     const bool landed = explorer.altitudeMeters == 0.0;
     toggleSurfaceFlight(explorer);
     advance({.forward = 1.0, .accelerated = true}, 1.0);
-    const bool flightClimbed = std::abs(explorer.altitudeMeters - boostedFlightMetersPerSecond * std::sin(0.7)) < 1e-8;
+    const double linearClimb = boostedFlightMetersPerSecond * std::sin(0.7);
+    const double integratedClimb = flightBoostHeightMeters * std::expm1(linearClimb / flightBoostHeightMeters);
+    const bool flightClimbed = explorer.altitudeMeters >= linearClimb &&
+        explorer.altitudeMeters <= integratedClimb + motionToleranceMeters;
     const double heldAltitude = explorer.altitudeMeters;
     const auto heldPosition = explorer.chartMeters;
     advance({.accelerated = true}, 1.0);
@@ -54,7 +64,7 @@ constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
         glm::distance(heldPosition, explorer.chartMeters) < 1e-8;
     explorer.pitchRadians = 0.0;
     advance({.forward = 1.0, .accelerated = true}, 1.0);
-    const bool levelBoostDidNotClimb = std::abs(explorer.altitudeMeters - heldAltitude) < 1e-8 &&
+    const bool levelBoostDidNotClimb = std::abs(explorer.altitudeMeters - heldAltitude) < motionToleranceMeters &&
         glm::distance(heldPosition, explorer.chartMeters) > boostedFlightMetersPerSecond;
     explorer.pitchRadians = 0.7;
     advance({.forward = -1.0, .accelerated = true}, 10.0);
@@ -164,7 +174,8 @@ constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
 } // namespace
 
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
-    if (!verifyMotion() || !verifySurfaceFlightControls() || !verifySurfaceDestination() || !verifyChunkTransitions()) return false;
+    if (!verifyMotion() || !verifySurfaceFlightControls() || !verifySurfaceDestination() ||
+        !verifyChunkTransitions() || !verifySurfaceCollisionStreaming()) return false;
     constexpr std::uint32_t width = 1280U;
     constexpr std::uint32_t height = 720U;
     auto* const device = graphicsDevice.deviceHandle();

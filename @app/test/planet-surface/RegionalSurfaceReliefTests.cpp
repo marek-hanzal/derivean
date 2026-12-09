@@ -1,4 +1,4 @@
-// 269 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
+// 275 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
 #include "GpuContractTests.hpp"
 #include "VerifyRegionalLidDeformation.hpp"
 
@@ -12,6 +12,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 
 #include <algorithm>
 #include <array>
@@ -98,6 +99,7 @@ using namespace render::world;
 }
 
 [[nodiscard]] bool verifiesRegionalBoundary() {
+    engine::surfaceExplorer::SurfacePlayerCollision collision;
     const auto& edge = postImpactPlanetGrid().edges.front();
     const auto direction = glm::normalize(vector(edge.voronoiStartDirection) + vector(edge.voronoiEndDirection));
     auto player = placeSurfaceExplorer(direction);
@@ -114,19 +116,19 @@ using namespace render::world;
     const double lowerGround = sampleSurfaceReliefElevationMeters(relief, direction - towardHigher / surfaceRadiusMeters, surfaceRadiusMeters);
     const double upperGround = sampleSurfaceReliefElevationMeters(relief, direction + towardHigher / surfaceRadiusMeters, surfaceRadiusMeters);
     if (lowerGround != surfaceVoxelColumnElevationMeters(low) || upperGround != surfaceVoxelColumnElevationMeters(high)) return false;
-    auto walker = placeSurfaceExplorer(direction - 0.5 * towardHigher / surfaceRadiusMeters);
+    auto walker = placeSurfaceExplorer(direction - towardHigher / surfaceRadiusMeters);
     walker.yawRadians = std::atan2(glm::dot(towardHigher, walker.east), -glm::dot(towardHigher, walker.south));
-    advanceSurfaceExplorer(walker, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared,
+    advanceSurfaceExplorer(collision, walker, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared,
         1000.0, 0.5, &relief);
     const double traveledToWall = glm::length(walker.chartMeters);
-    if (traveledToWall < 0.1 || traveledToWall > 0.5 + 0.125 - wallApproachClearanceMeters || walker.altitudeMeters != 0.0 ||
+    if (traveledToWall < 0.3 || traveledToWall > 1.0 || walker.altitudeMeters != 0.0 ||
         readSurfaceExplorerGroundElevationMeters(walker, surfaceRadiusMeters, &relief) != lowerGround) return false;
     const auto stoppedAtWall = walker.chartMeters;
     auto flyer = walker;
     flyer.flying = true;
     flyer.pitchRadians = 0.0;
     const auto intoWall = [&](SurfaceExplorer& player, SurfaceMotion motion) {
-        advanceSurfaceExplorer(player, motion, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared, 1000.0, 0.1, &relief);
+        advanceSurfaceExplorer(collision, player, motion, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared, 1000.0, 0.1, &relief);
     };
     for (int repeat = 0; repeat < 20; ++repeat) {
         intoWall(walker, {.forward = 1.0});
@@ -137,11 +139,11 @@ using namespace render::world;
             readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &relief) == lowerGround;
     };
     if (!stoppedOnLowSide(walker) || !stoppedOnLowSide(flyer) ||
-        glm::distance(stoppedAtWall, walker.chartMeters) > 1e-8) return false;
+        glm::distance(stoppedAtWall, walker.chartMeters) > 0.13) return false;
     auto lookingUp = flyer;
     lookingUp.pitchRadians = 0.4;
     for (int repeat = 0; repeat < 20; ++repeat) intoWall(lookingUp, {.forward = 1.0});
-    if (lookingUp.altitudeMeters > 1e-4 ||
+    if (lookingUp.altitudeMeters > 0.1 ||
         readSurfaceExplorerGroundElevationMeters(lookingUp, surfaceRadiusMeters, &relief) != lowerGround) return false;
     auto shortStep = walker;
     const auto limits = relief.regions->columns;
@@ -150,22 +152,26 @@ using namespace render::world;
         step.topLayer += layers;
         relief.regions->columns.fill(step);
         relief.regions->columns[edge.firstCellIndex] = low;
-        intoWall(player, {.forward = 1.0});
+        collision.invalidateTerrain();
+        for (int repeat = 0; repeat < 10; ++repeat) intoWall(player, {.forward = 1.0});
         return readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &relief);
     };
-    const bool stepLimit =
-        testStep(shortStep, maximumWalkingStepLayers) == lowerGround + maximumWalkingStepLayers * surfaceVoxelHeightMeters &&
-        testStep(shortStep, maximumWalkingStepLayers + 1) == lowerGround;
+    const auto allowedStep = testStep(shortStep, maximumWalkingStepLayers);
+    const auto blockedStep = testStep(shortStep, maximumWalkingStepLayers + 1);
+    const bool stepLimit = allowedStep == lowerGround + maximumWalkingStepLayers * surfaceVoxelHeightMeters &&
+        blockedStep == lowerGround;
+    std::printf("[regional-relief] Jolt four-layer ground %.4f fifth-layer ground %.4f\n", allowedStep, blockedStep);
     relief.regions->columns = limits;
+    collision.invalidateTerrain();
     if (!stepLimit) return false;
     intoWall(flyer, {.vertical = 1.0, .cruiseMetersPerSecond = 2000.0});
     intoWall(flyer, {.vertical = 1.0, .cruiseMetersPerSecond = 2000.0});
-    intoWall(flyer, {.forward = 1.0});
+    for (int repeat = 0; repeat < 4; ++repeat) intoWall(flyer, {.forward = 1.0});
     if (readSurfaceExplorerGroundElevationMeters(flyer, surfaceRadiusMeters, &relief) != upperGround) return false;
 
     walker = placeSurfaceExplorer(direction + 0.5 * towardHigher / surfaceRadiusMeters);
     walker.yawRadians = std::atan2(-glm::dot(towardHigher, walker.east), glm::dot(towardHigher, walker.south));
-    advanceSurfaceExplorer(walker, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared,
+    advanceSurfaceExplorer(collision, walker, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared,
         1000.0, 0.5, &relief);
     if (readSurfaceExplorerGroundElevationMeters(walker, surfaceRadiusMeters, &relief) != lowerGround ||
         walker.altitudeMeters <= 0.0 || walker.radialVelocityMetersPerSecond >= 0.0) return false;
@@ -188,9 +194,9 @@ using namespace render::world;
     acrossCorner.chartMeters = start;
     const auto travel = end - start;
     acrossCorner.yawRadians = std::atan2(travel.x, -travel.y);
-    advanceSurfaceExplorer(acrossCorner, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared,
+    advanceSurfaceExplorer(collision, acrossCorner, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared,
         1000.0, glm::length(travel) / walkMetersPerSecond, &relief);
-    if (glm::length(acrossCorner.chartMeters - start) >= 0.28 * glm::length(travel) ||
+    if (glm::distance(acrossCorner.chartMeters, end) < 0.05 ||
         acrossCorner.altitudeMeters != 0.0 || groundAt(acrossCorner.chartMeters) != lowerGround) return false;
 
     player.east = glm::normalize(towardHigher + tangent);

@@ -6,7 +6,8 @@
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-voxel-box/fn/MakeSurfaceVoxelBox.hpp"
-#include "surface-voxel-traversal/fn/FindSurfaceVoxelMovementLimit.hpp"
+#include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -91,66 +92,41 @@ void toggleSurfaceFlight(SurfaceExplorer& explorer) noexcept {
     }
 }
 
-void advanceSurfaceExplorer(SurfaceExplorer& explorer, SurfaceMotion motion, double radiusMeters,
-    double surfaceGravityMetersPerSecondSquared, double maximumAltitudeMeters, double seconds, const SurfaceRelief* relief) noexcept {
-    const double groundElevation = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
-    const auto view = readSurfaceExplorerView(explorer, radiusMeters);
-    const auto forward = explorer.flying ? view.look : glm::normalize(glm::cross(view.radialUp, view.right));
-    const auto direction = (motion.forward * forward + motion.lateral * view.right) /
-        std::max(1.0, std::hypot(motion.forward, motion.lateral));
-    const double speed = explorer.flying
-        ? computeSurfaceFlightSpeed(motion.cruiseMetersPerSecond, explorer.altitudeMeters, motion.accelerated)
-        : (motion.accelerated ? sprintMetersPerSecond : walkMetersPerSecond);
-    const double radialMotion = glm::dot(direction, view.radialUp) * speed;
-    const auto tangent = (direction * speed - radialMotion * view.radialUp) * seconds;
-    const auto advanced = view.radialUp + tangent / (radiusMeters + groundElevation + explorer.altitudeMeters);
-    const auto previousChart = explorer.chartMeters;
-    const auto proposedChart = radiusMeters * glm::dvec2{advanced.x, advanced.z} / advanced.y;
-    if (!explorer.flying && motion.jump && explorer.altitudeMeters == 0.0) {
-        explorer.radialVelocityMetersPerSecond = jumpMetersPerSecond;
-    }
-    const bool groundedWalking = !explorer.flying && explorer.altitudeMeters == 0.0 &&
-        explorer.radialVelocityMetersPerSecond == 0.0;
-    const double stepHeight = groundedWalking ? maximumWalkingStepLayers * surfaceVoxelHeightMeters : 0.0;
-    const double commandedVerticalSpeed = motion.vertical *
-        std::min(motion.cruiseMetersPerSecond, maximumVerticalFlightMetersPerSecond);
-    const auto feetAbovePreviousGround = [&](double elapsed) {
-        if (explorer.flying) {
-            return std::clamp(explorer.altitudeMeters + (radialMotion + commandedVerticalSpeed) * elapsed, 0.0, maximumAltitudeMeters);
-        }
-        return explorer.altitudeMeters + (explorer.radialVelocityMetersPerSecond -
-            0.5 * surfaceGravityMetersPerSecondSquared * elapsed) * elapsed;
-    };
-
-    double allowedFraction = 1.0;
-    const auto displacement = proposedChart - previousChart;
-    const double distanceMeters = glm::length(displacement);
-    if (relief && distanceMeters > 0.0) {
-        const double sweepMeters = distanceMeters + wallApproachClearanceMeters;
-        const double sweepScale = sweepMeters / distanceMeters;
-        const auto blocksMovement = [&](glm::dvec2 position, double fraction) {
-            auto sample = explorer;
-            sample.chartMeters = position;
-            const double heightChange = readSurfaceExplorerGroundElevationMeters(sample, radiusMeters, relief) - groundElevation;
-            const double elapsed = seconds * std::min(1.0, fraction * sweepScale);
-            // Flat ground supports the feet during a descent. Higher cells require actual clearance.
-            return heightChange > std::max(0.0, feetAbovePreviousGround(elapsed)) + stepHeight;
-        };
-        const double limit = findSurfaceVoxelMovementLimit(previousChart, previousChart + displacement * sweepScale, blocksMovement);
-        const double distanceToContact = limit * sweepMeters;
-        allowedFraction = std::clamp((distanceToContact - wallApproachClearanceMeters) / distanceMeters, 0.0, 1.0);
-    }
-    explorer.chartMeters = previousChart + displacement * allowedFraction;
-    const double heightChange = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) - groundElevation;
-    if (explorer.flying) {
-        // The rejected part of forward flight cannot carry the player upward. Space and Ctrl still act on their own.
-        const double verticalTravel = seconds * (allowedFraction * radialMotion + commandedVerticalSpeed);
-        explorer.altitudeMeters = std::clamp(explorer.altitudeMeters + verticalTravel - heightChange, 0.0, maximumAltitudeMeters);
-    } else {
-        const double feetElevation = groundedWalking && heightChange >= 0.0 ? 0.0 : feetAbovePreviousGround(seconds);
-        explorer.altitudeMeters = std::max(0.0, feetElevation - heightChange);
-        explorer.radialVelocityMetersPerSecond = explorer.altitudeMeters > 0.0
-            ? explorer.radialVelocityMetersPerSecond - surfaceGravityMetersPerSecondSquared * seconds : 0.0;
+void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& explorer, SurfaceMotion motion,
+    double radiusMeters, double surfaceGravityMetersPerSecondSquared, double maximumAltitudeMeters, double seconds,
+    const SurfaceRelief* relief) {
+    // Drop floating-point remainders smaller than a nanosecond after subdividing a long input.
+    for (double remaining = seconds; remaining > 1e-9;) {
+        const double step = std::min(remaining, maximumSurfaceCollisionStepSeconds);
+        remaining -= step;
+        const double groundElevation = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
+        const auto view = readSurfaceExplorerView(explorer, radiusMeters);
+        const auto forward = explorer.flying ? view.look : glm::normalize(glm::cross(view.radialUp, view.right));
+        const auto direction = (motion.forward * forward + motion.lateral * view.right) /
+            std::max(1.0, std::hypot(motion.forward, motion.lateral));
+        const double speed = explorer.flying
+            ? computeSurfaceFlightSpeed(motion.cruiseMetersPerSecond, explorer.altitudeMeters, motion.accelerated)
+            : (motion.accelerated ? sprintMetersPerSecond : walkMetersPerSecond);
+        const double radialMotion = glm::dot(direction, view.radialUp) * speed;
+        const auto tangent = (direction * speed - radialMotion * view.radialUp) * step;
+        const auto advanced = view.radialUp + tangent / (radiusMeters + groundElevation + explorer.altitudeMeters);
+        const auto destination = radiusMeters * glm::dvec2{advanced.x, advanced.z} / advanced.y;
+        const auto chartVelocity = (destination - explorer.chartMeters) / step;
+        const auto feet = glm::dvec3{explorer.chartMeters.x, groundElevation + explorer.altitudeMeters, explorer.chartMeters.y};
+        const double verticalSpeed = explorer.flying
+            ? motion.vertical * std::min(motion.cruiseMetersPerSecond, maximumVerticalFlightMetersPerSecond)
+            : explorer.radialVelocityMetersPerSecond;
+        const auto resolved = collision.move(explorer, relief, radiusMeters, feet, {chartVelocity.x, 0.0, chartVelocity.y},
+            radialMotion, verticalSpeed, motion.jump, surfaceGravityMetersPerSecondSquared, step);
+        explorer.chartMeters = {resolved.feetMeters.x, resolved.feetMeters.z};
+        const double support = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
+        const double altitude = resolved.feetMeters.y - support;
+        // Jolt's contact tolerance can leave the feet millimetres above the occupied top.
+        explorer.altitudeMeters = resolved.verticalMetersPerSecond == 0.0 && std::abs(altitude) < surfacePlayerSkinMeters
+            ? 0.0 : std::clamp(altitude, 0.0, maximumAltitudeMeters);
+        explorer.radialVelocityMetersPerSecond = resolved.verticalMetersPerSecond;
+        motion.jump = false;
+        reanchorSurfaceExplorer(explorer, radiusMeters);
     }
     reanchorSurfaceExplorer(explorer, radiusMeters);
 }

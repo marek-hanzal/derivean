@@ -460,6 +460,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 ## Third-Party Libraries & Fonts
 
+- **Rouwe, J., and contributors.** [Jolt Physics 5.7.0](https://github.com/jrouwe/JoltPhysics/tree/v5.7.0) (MIT License). The surface player uses the library's [virtual character, swept contact and stair solver](https://jrouwe.github.io/JoltPhysicsDocs/5.7.0/class_character_virtual.html). The player dimensions and static Windows build configuration come from [DeRivean's archived Jolt integration](https://github.com/marek-hanzal/derivean/tree/8dcee47fee082bc1de42b677c0bea2ba1dd38419/@engine).
+
 - **Google and WebM Project contributors (2025).** [libwebp 1.6.0](https://chromium.googlesource.com/webm/libwebp/+/refs/tags/v1.6.0) ([BSD 3-Clause notice](../@render/packages/libwebp-COPYING.txt)). Static decoding of the embedded panorama and lunar reflectance textures in `@render/src/space-sky/fn/LoadEmbeddedSkyTexture.cpp`.
 
 - **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. https://libsdl.org/

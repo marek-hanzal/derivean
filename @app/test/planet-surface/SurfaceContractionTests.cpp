@@ -4,6 +4,7 @@
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-voxel-mesh/fn/BuildSurfaceVoxelFaces.hpp"
 
 #include <algorithm>
@@ -65,14 +66,15 @@ bool verifySurfaceContraction() {
     });
 
     SurfaceExplorer explorer = site;
-    explorer.chartMeters = {0.0, halfWidth + 0.02};
+    engine::surfaceExplorer::SurfacePlayerCollision collision;
+    explorer.chartMeters = {0.0, halfWidth + 0.1};
     explorer.yawRadians = 0.0;
     explorer.pitchRadians = 0.0;
     const auto ground = [&] { return readSurfaceExplorerGroundElevationMeters(explorer, surfaceRadiusMeters, &relief); };
     const bool startsOnRim = ground() == rimElevation;
-    advanceSurfaceExplorer(explorer, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared, 100000.0, 0.01, &relief);
+    advanceSurfaceExplorer(collision, explorer, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared, 100000.0, 0.12, &relief);
     const bool fallsAtRim = ground() == centerElevation && explorer.altitudeMeters > 0.0 && explorer.radialVelocityMetersPerSecond < 0.0;
-    advanceSurfaceExplorer(explorer, {}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared, 100000.0, 0.2, &relief);
+    advanceSurfaceExplorer(collision, explorer, {}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared, 100000.0, 0.2, &relief);
     const bool landsOnCenter = ground() == centerElevation && explorer.altitudeMeters == 0.0;
     const bool subvoxelOpening = verifiesSubvoxelOpening();
     std::printf("[surface-contraction] extra shrinkage=%d mesh=%d walking=%d subvoxel opening=%d | center %.4f m, rim %.4f m\n",

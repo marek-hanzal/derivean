@@ -1,4 +1,4 @@
-// 273 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 281 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -25,12 +25,14 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <utility>
 
 namespace derivean::application {
@@ -44,7 +46,7 @@ constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
 
 } // namespace
 
-int runPlanetSurface(SDL_Window* window) {
+int runPlanetSurface(SDL_Window* window) try {
     auto viewport = input::readDesktopViewport(window);
     input::DesktopEventQueue events;
     if (!viewport || !events.initialize(window)) {
@@ -72,6 +74,7 @@ int runPlanetSurface(SDL_Window* window) {
     }
     const auto heatingSite = buildSurfaceSpawn();
     auto explorer = heatingSite;
+    SurfacePlayerCollision collision;
     SurfaceChunkStream stream{};
     PlanetSurfaceInput controls;
     SurfaceNavigation navigation{.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState};
@@ -103,6 +106,7 @@ int runPlanetSurface(SDL_Window* window) {
         placeSurfaceShearTrial(shearTrial, heatingPatch.relief);
         placeSurfaceLedge(readings.ledge, heatingPatch.relief);
         placeSurfaceStrip(readings.strip, heatingPatch.relief);
+        collision.invalidateTerrain();
         inspector.publishSurfaceLedge(readings.ledge);
         if (explorer.flying || explorer.altitudeMeters > 0.0) {
             const double ground = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
@@ -240,11 +244,12 @@ int runPlanetSurface(SDL_Window* window) {
 
         if (advanceSurfaceShearTrial(shearTrial, realSeconds)) {
             placeSurfaceShearTrial(shearTrial, heatingPatch.relief);
+            collision.invalidateTerrain();
             inspector.publishSurfaceShear(shearTrial);
         }
         teleport.applyCompleted(explorer, radiusMeters);
         if (!navigation.opened) {
-            advanceSurfaceExplorer(explorer, readPlanetSurfaceMotion(controls), radiusMeters,
+            advanceSurfaceExplorer(collision, explorer, readPlanetSurfaceMotion(controls), radiusMeters,
                                    simulation::postImpact::surfaceGravityMetersPerSecondSquared,
                                    maximumAltitudeMeters, std::min(realSeconds, 0.1), &heatingPatch.relief);
             updateSurfaceChunkStream(stream, explorer.chartMeters);
@@ -268,6 +273,9 @@ int runPlanetSurface(SDL_Window* window) {
         }
     }
     return 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "[surface] Surface gameplay failed: %s\n", error.what());
+    return 1;
 }
 
 } // namespace derivean::application

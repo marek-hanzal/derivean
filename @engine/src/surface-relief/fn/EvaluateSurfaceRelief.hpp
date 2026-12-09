@@ -61,7 +61,7 @@ namespace derivean::engine::surfaceExplorer {
     return surfaceVoxelColumnElevationMeters(readSurfaceVoxelColumn(relief, readSurfaceVoxelCellCenterMeters(cell)));
 }
 
-[[nodiscard]] inline double sampleSurfaceReliefElevationMeters(const SurfaceRelief& relief,
+[[nodiscard]] inline double sampleBaseSurfaceReliefElevationMeters(const SurfaceRelief& relief,
     glm::dvec3 surfaceDirection, double radiusMeters,
     std::optional<glm::dvec3> regionalVoxelDirection = std::nullopt) noexcept {
     const double up = glm::dot(surfaceDirection, relief.up);
@@ -73,7 +73,18 @@ namespace derivean::engine::surfaceExplorer {
     const glm::dvec2 footprintMeters = radiusMeters / up *
         glm::dvec2{glm::dot(surfaceDirection, relief.east), glm::dot(surfaceDirection, relief.south)};
     const auto* local = findLocalSurfaceVoxelColumn(relief, footprintMeters);
-    double ground = local ? surfaceVoxelColumnElevationMeters(*local) : regionalElevation();
+    return local ? surfaceVoxelColumnElevationMeters(*local) : regionalElevation();
+}
+
+[[nodiscard]] inline double sampleSurfaceReliefElevationMeters(const SurfaceRelief& relief,
+    glm::dvec3 surfaceDirection, double radiusMeters,
+    std::optional<glm::dvec3> regionalVoxelDirection = std::nullopt) noexcept {
+    double ground = sampleBaseSurfaceReliefElevationMeters(relief, surfaceDirection, radiusMeters, regionalVoxelDirection);
+    if (!relief.shearPlacement && !relief.dropPlacement && !relief.stripPlacement) return ground;
+    const double up = glm::dot(surfaceDirection, relief.up);
+    if (up <= 0.0) return ground;
+    const glm::dvec2 footprintMeters = radiusMeters / up *
+        glm::dvec2{glm::dot(surfaceDirection, relief.east), glm::dot(surfaceDirection, relief.south)};
     if (relief.shearPlacement) {
         const auto& placement = *relief.shearPlacement;
         const auto [carrier, driven, follower] = buildSurfaceShearBoxes(placement,

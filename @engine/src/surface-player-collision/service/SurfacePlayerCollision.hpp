@@ -1,0 +1,31 @@
+#pragma once
+
+#include "surface-player-collision/schema/SurfacePlayerCollisionResult.hpp"
+
+#include <memory>
+
+namespace derivean::engine::surfaceExplorer {
+
+struct SurfaceExplorer;
+struct SurfaceRelief;
+
+// Owns the character and the queried patch of static voxel geometry.
+class SurfacePlayerCollision {
+public:
+    SurfacePlayerCollision();
+    ~SurfacePlayerCollision();
+    SurfacePlayerCollision(const SurfacePlayerCollision&) = delete;
+    SurfacePlayerCollision& operator=(const SurfacePlayerCollision&) = delete;
+
+    void invalidateTerrain() noexcept;
+    [[nodiscard]] SurfacePlayerCollisionResult move(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
+        double radiusMeters, glm::dvec3 feetMeters, glm::dvec3 horizontalMetersPerSecond,
+        double flightPitchMetersPerSecond, double verticalMetersPerSecond, bool jumping,
+        double gravityMetersPerSecondSquared, double seconds);
+
+private:
+    struct Resources;
+    std::unique_ptr<Resources> resources_;
+};
+
+} // namespace derivean::engine::surfaceExplorer

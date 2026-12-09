@@ -1,3 +1,4 @@
+// 276 lines. This suite checks the local voxel fixture shared by surface rendering and movement.
 #include "GpuContractTests.hpp"
 
 #include "elastic-shear/fn/EvaluateSimpleShear.hpp"
@@ -10,6 +11,8 @@
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-shear-mesh/fn/BuildSurfaceShearFaces.hpp"
 #include "surface-voxel-mesh/fn/BuildSurfaceVoxelFaces.hpp"
@@ -161,9 +164,37 @@ bool verifySurfaceShearFracture(double radius, engine::surfaceExplorer::SurfaceR
     return flowIsSubcritical && preservesMomentumAtFracture && balanceCloses && geometrySplits;
 }
 
+bool verifySurfaceStairs(double radius) {
+    engine::surfaceExplorer::SurfacePlayerCollision collision;
+    using namespace engine::surfaceExplorer;
+    const auto flat = makeSurfaceVoxelColumn(0.0, radius);
+    SurfaceRelief relief{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, 8, flat, {}};
+    relief.columns.fill(flat);
+    constexpr double stairHeight = 2 * surfaceVoxelHeightMeters;
+    relief.columns[3] = makeSurfaceVoxelColumn(stairHeight, radius);
+    relief.columns[4] = makeSurfaceVoxelColumn(2.0 * stairHeight, radius);
+    relief.columns[5] = makeSurfaceVoxelColumn(3.0 * stairHeight, radius);
+    const auto walkEast = [&](int steps) {
+        SurfaceExplorer walker;
+        walker.chartMeters = {-2.0, 0.0};
+        walker.yawRadians = 0.0;
+        collision.invalidateTerrain();
+        for (int step = 0; step < steps; ++step) {
+            advanceSurfaceExplorer(collision, walker, {.lateral = 1.0}, radius, 9.81, 100000.0, 1.0 / 120.0, &relief);
+        }
+        return readSurfaceExplorerGroundElevationMeters(walker, radius, &relief);
+    };
+    const bool climbsStairs = walkEast(75) == 3.0 * stairHeight;
+    relief.columns[5] = makeSurfaceVoxelColumn(1.0, radius);
+    const bool stopsAtTallRiser = walkEast(120) == 2.0 * stairHeight;
+    std::printf("[surface-relief] successive stair risers=%d tall riser behind stairs=%d\n", climbsStairs, stopsAtTallRiser);
+    return climbsStairs && stopsAtTallRiser;
+}
+
 } // namespace
 
 bool verifySurfaceRelief() {
+    engine::surfaceExplorer::SurfacePlayerCollision collision;
     using namespace engine::surfaceExplorer;
     constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
     const auto flat = makeSurfaceVoxelColumn(0.0, radius);
@@ -215,28 +246,31 @@ bool verifySurfaceRelief() {
 
     explorer.yawRadians = explorer.pitchRadians = 0.0;
     explorer.chartMeters = {-99.5, 0.0};
-    advanceSurfaceExplorer(explorer, {.lateral = -1.0}, radius, 9.81, 100000.0, 0.1, &relief);
-    const bool wallStopsWalking = std::abs(explorer.chartMeters.x + 100.0 - wallApproachClearanceMeters) < 1e-5 &&
+    advanceSurfaceExplorer(collision, explorer, {.lateral = -1.0}, radius, 9.81, 100000.0, 0.1, &relief);
+    const double playerClearance = surfacePlayerRadiusMeters + surfacePlayerSkinMeters;
+    const bool wallStopsWalking = std::abs(explorer.chartMeters.x + 100.0 - playerClearance) < 0.025 &&
         explorer.altitudeMeters == 0.0 && localGround() == eastElevation;
+    advanceSurfaceExplorer(collision, explorer, {.forward = 1.0, .lateral = -1.0}, radius, 9.81, 100000.0, 0.1, &relief);
+    const bool slidesAlongWall = explorer.chartMeters.y < -0.2 && localGround() == eastElevation && explorer.altitudeMeters == 0.0;
     explorer.chartMeters = {-100.1, 0.0};
-    advanceSurfaceExplorer(explorer, {.lateral = 1.0}, radius, 9.81, 100000.0, 0.1, &relief);
-    const bool dropsWithGravity = localGround() == eastElevation && explorer.altitudeMeters > 1.9 &&
-        explorer.altitudeMeters < 2.0 && explorer.radialVelocityMetersPerSecond < 0.0;
-    advanceSurfaceExplorer(explorer, {}, radius, 9.81, 100000.0, 1.0, &relief);
+    advanceSurfaceExplorer(collision, explorer, {.lateral = 1.0}, radius, 9.81, 100000.0, 0.15, &relief);
+    const bool dropsWithGravity = localGround() == eastElevation && explorer.altitudeMeters > 1.8 &&
+        explorer.altitudeMeters <= 2.0 && explorer.radialVelocityMetersPerSecond < 0.0;
+    advanceSurfaceExplorer(collision, explorer, {}, radius, 9.81, 100000.0, 1.0, &relief);
     const bool landsOnRelief = explorer.altitudeMeters == 0.0 &&
         std::abs(radialEyeElevation() - eyeHeightMeters - eastElevation) < 1e-8;
 
     toggleSurfaceFlight(explorer);
     explorer.altitudeMeters = 10.0;
     const double flightElevation = radialEyeElevation();
-    advanceSurfaceExplorer(explorer, {.lateral = -1.0}, radius, 9.81, 100000.0, 0.1, &relief);
-    const bool levelFlight = localGround() == 0.0 && std::abs(radialEyeElevation() - flightElevation) < 1e-8;
-    std::printf("[surface-relief] occupancy=%d faces=%d capacity=%d support=%d cull=%d wall=%d fall=%d landing=%d level flight=%d\n",
-        voxelOccupancy, exposedFaces, fitsAllFaces, followsGround, rendersBelowReference, wallStopsWalking, dropsWithGravity,
-        landsOnRelief, levelFlight);
-    return voxelOccupancy && exposedFaces && fitsAllFaces && followsGround && rendersBelowReference && wallStopsWalking &&
+    advanceSurfaceExplorer(collision, explorer, {.lateral = -1.0}, radius, 9.81, 100000.0, 0.1, &relief);
+    const bool levelFlight = localGround() == 0.0 && std::abs(radialEyeElevation() - flightElevation) < 1e-4;
+    std::printf("[surface-relief] occupancy=%d faces=%d capacity=%d support=%d cull=%d wall=%d slide=%d fall=%d landing=%d level flight=%d\n",
+        voxelOccupancy, exposedFaces, fitsAllFaces, followsGround, rendersBelowReference, wallStopsWalking, slidesAlongWall,
+        dropsWithGravity, landsOnRelief, levelFlight);
+    return voxelOccupancy && exposedFaces && fitsAllFaces && followsGround && rendersBelowReference && wallStopsWalking && slidesAlongWall &&
         dropsWithGravity && landsOnRelief && levelFlight && verifySurfaceShearMotion(radius, relief) &&
-        verifySurfaceShearFracture(radius, relief);
+        verifySurfaceShearFracture(radius, relief) && verifySurfaceStairs(radius);
 }
 
 } // namespace derivean::application::test

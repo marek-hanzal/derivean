@@ -8,6 +8,7 @@
 #include "surface-drop-mesh/fn/BuildSurfaceDropFaces.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <array>
@@ -17,6 +18,7 @@
 namespace derivean::application::test {
 
 bool verifySurfaceDrop() {
+    engine::surfaceExplorer::SurfacePlayerCollision collision;
     using namespace engine::surfaceExplorer;
     using namespace simulation::postImpact;
     constexpr double radius = surfaceRadiusMeters;
@@ -45,12 +47,15 @@ bool verifySurfaceDrop() {
         return sampleSurfaceReliefElevationMeters(relief, {footprint.x / radius, 1.0, footprint.y / radius}, radius);
     };
     const auto stepWest = [&]() {
+        collision.invalidateTerrain();
         SurfaceExplorer explorer;
-        explorer.chartMeters = blockCenter + glm::dvec2{surfaceDropVoxelWidthMeters, 0.0};
+        constexpr double initialDistanceMeters = 0.6;
+        explorer.chartMeters = blockCenter + glm::dvec2{initialDistanceMeters, 0.0};
         explorer.yawRadians = 0.0;
         explorer.pitchRadians = 0.0;
-        advanceSurfaceExplorer(explorer, {.lateral = -1.0}, radius, gravity, 100000.0,
-            surfaceDropVoxelWidthMeters / walkMetersPerSecond, &relief);
+        for (int step = 0; step < 20 && explorer.chartMeters.x > blockCenter.x; ++step) {
+            advanceSurfaceExplorer(collision, explorer, {.lateral = -1.0}, radius, gravity, 100000.0, 1.0 / 90.0, &relief);
+        }
         return readSurfaceExplorerGroundElevationMeters(explorer, radius, &relief);
     };
     std::array<render::world::SurfaceVoxelFace, render::world::maximumSurfaceDropFaces> faces{};

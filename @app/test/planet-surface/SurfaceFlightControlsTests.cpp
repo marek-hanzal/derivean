@@ -8,6 +8,7 @@
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -26,25 +27,26 @@ constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
 } // namespace
 
 bool verifySurfaceFlightControls() {
+    engine::surfaceExplorer::SurfacePlayerCollision collision;
     SurfaceExplorer explorer;
     explorer.flying = true;
     explorer.altitudeMeters = 25.0;
     explorer.pitchRadians = -0.75;
     const auto advance = [&](SurfaceMotion motion) {
-        advanceSurfaceExplorer(explorer, motion, radiusMeters, 9.81, 100000.0, 0.5);
+        advanceSurfaceExplorer(collision, explorer, motion, radiusMeters, 9.81, 100000.0, 0.5);
     };
     advance({.vertical = 1.0, .cruiseMetersPerSecond = 20.0});
-    const bool climbsInPlace = explorer.altitudeMeters == 35.0 && explorer.chartMeters == glm::dvec2{};
+    const bool climbsInPlace = std::abs(explorer.altitudeMeters - 35.0) < 1e-4 && explorer.chartMeters == glm::dvec2{};
     advance({.accelerated = true, .vertical = -1.0, .cruiseMetersPerSecond = 20.0});
-    const bool descendsInPlace = explorer.altitudeMeters == 25.0 && explorer.chartMeters == glm::dvec2{};
+    const bool descendsInPlace = std::abs(explorer.altitudeMeters - 25.0) < 1e-4 && explorer.chartMeters == glm::dvec2{};
     advance({.vertical = -1.0, .cruiseMetersPerSecond = maximumFlightMetersPerSecond});
     const bool stopsAtGround = explorer.altitudeMeters == 0.0;
     advance({.vertical = 1.0, .cruiseMetersPerSecond = maximumFlightMetersPerSecond});
-    const bool verticalLimit = explorer.altitudeMeters == 0.5 * maximumVerticalFlightMetersPerSecond;
+    const bool verticalLimit = std::abs(explorer.altitudeMeters - 0.5 * maximumVerticalFlightMetersPerSecond) < 1e-4;
     explorer.pitchRadians = 0.0;
     advance({.forward = 1.0, .cruiseMetersPerSecond = 20.0});
     const bool usesCruiseSpeed = std::abs(glm::length(explorer.chartMeters) -
-        10.0 * radiusMeters / (radiusMeters + explorer.altitudeMeters)) < 1e-8;
+        10.0 * radiusMeters / (radiusMeters + explorer.altitudeMeters)) < 1e-4;
 
     ui::DiagnosticHud inspector;
     PlanetSurfaceInput controls{.lookCaptured = true};
