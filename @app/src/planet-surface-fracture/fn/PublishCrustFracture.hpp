@@ -12,9 +12,9 @@
 namespace derivean::application::ui {
 
 inline void publishCrustFracture(Rml::ElementDocument& document,
-    const std::optional<simulation::coupledBrittleSection::CoupledBrittleReading>& reading) {
+    const std::optional<simulation::coupledBrittleSection::CoupledBrittleReading>& reading, bool fixtureEnabled) {
     if (!reading) {
-        setDocumentElementText(document, "crust-fracture-depth", "—");
+        setDocumentElementText(document, "crust-fracture-depth", fixtureEnabled ? "—" : "Center conduction only");
         setDocumentElementText(document, "crust-fracture-ages", "—");
         setDocumentElementText(document, "crust-fracture-transfer", "—");
         setDocumentElementText(document, "crust-fracture-work", "—");

@@ -6,6 +6,30 @@
 
 namespace derivean::simulation::parallelBrittleBonds {
 
+namespace {
+
+[[nodiscard]] ParallelBondReading measureBondLoading(ParallelBondReading reading, const ParallelBondLoading& loading,
+    double remainingStiffness, double imposedDisplacementMeters, double ageSeconds) noexcept {
+    const double driver = loading.driverStiffnessNewtonsPerMeter;
+    const double jointDisplacement = (driver / (driver + remainingStiffness)) * imposedDisplacementMeters;
+    for (std::size_t contact = 0; contact < loading.supportStiffnessNewtonsPerMeter.size(); ++contact) {
+        reading.supportForceNewtons[contact] = reading.failureAgeSeconds[contact] ? 0.0 : loading.supportStiffnessNewtonsPerMeter[contact] * jointDisplacement;
+    }
+    reading.elasticEnergyJoules = 0.5 * remainingStiffness * jointDisplacement * imposedDisplacementMeters;
+    reading.imposedDisplacementMeters = imposedDisplacementMeters;
+    reading.ageSeconds = ageSeconds;
+    return reading;
+}
+
+} // namespace
+
+ParallelBondReading sampleIntactParallelBondLoading(
+    const ParallelBondLoading& loading, double imposedDisplacementMeters, double ageSeconds) noexcept {
+    return measureBondLoading({}, loading,
+        loading.supportStiffnessNewtonsPerMeter[0] + loading.supportStiffnessNewtonsPerMeter[1],
+        imposedDisplacementMeters, ageSeconds);
+}
+
 ParallelBondReading evaluateParallelBondLoading(const std::optional<ParallelBondReading>& previous,
     const ParallelBondLoading& loading, double imposedDisplacementMeters, double ageSeconds) noexcept {
     auto reading = previous.value_or(ParallelBondReading{});
@@ -51,14 +75,7 @@ ParallelBondReading evaluateParallelBondLoading(const std::optional<ParallelBond
         if (reading.failureAgeSeconds[0] && reading.failureAgeSeconds[1]) remainingStiffness = 0.0;
     }
 
-    const double jointDisplacement = (driver / (driver + remainingStiffness)) * imposedDisplacementMeters;
-    for (std::size_t contact = 0; contact < supports.size(); ++contact) {
-        reading.supportForceNewtons[contact] = reading.failureAgeSeconds[contact] ? 0.0 : supports[contact] * jointDisplacement;
-    }
-    reading.elasticEnergyJoules = 0.5 * remainingStiffness * jointDisplacement * imposedDisplacementMeters;
-    reading.imposedDisplacementMeters = imposedDisplacementMeters;
-    reading.ageSeconds = ageSeconds;
-    return reading;
+    return measureBondLoading(reading, loading, remainingStiffness, imposedDisplacementMeters, ageSeconds);
 }
 
 } // namespace derivean::simulation::parallelBrittleBonds

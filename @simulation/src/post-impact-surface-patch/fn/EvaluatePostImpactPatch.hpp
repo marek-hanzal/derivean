@@ -6,6 +6,7 @@
 
 namespace derivean::simulation::postImpact {
 
+// The strip and two-layer fracture fixtures run in Center conduction mode.
 [[nodiscard]] std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(
     double elapsedSeconds, MantleConvection centerConvection,
     std::uint32_t samplesPerDoubling = coolingSamplesPerDoubling, std::optional<LidBondGeometry> bondGeometry = std::nullopt);

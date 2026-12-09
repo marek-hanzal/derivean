@@ -10,7 +10,8 @@ namespace derivean::application::ui {
 void publishSurfaceStrip(Rml::ElementDocument& document, const SurfaceCoolingReadings& readings) {
     const auto& supports = readings.patch.centerStripSupports;
     if (!supports) {
-        setDocumentElementText(document, "surface-strip-state", "Not solid");
+        setDocumentElementText(document, "surface-strip-state",
+            readings.centerConvection == simulation::postImpact::MantleConvection::Enabled ? "Center conduction only" : "Not solid");
         setDocumentElementText(document, "surface-strip-forces", "—");
         setDocumentElementText(document, "surface-strip-short-break", "—");
         setDocumentElementText(document, "surface-strip-long-break", "—");

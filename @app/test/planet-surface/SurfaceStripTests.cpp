@@ -16,6 +16,13 @@ bool verifySurfaceStrip() {
     using namespace engine::surfaceExplorer;
     constexpr double daySeconds = 86400.0;
     const auto sample = [](double seconds) { return evaluateSurfaceCooling({seconds, MantleConvection::Disabled}); };
+    constexpr double secondsPerMinute = 60.0;
+    for (double minutes : {1005.0, 1020.0}) {
+        const auto firstSolid = sample(minutes * secondsPerMinute);
+        if (!firstSolid || !firstSolid->patch.centerLidBond.contact || !firstSolid->patch.centerStripSupports ||
+            firstSolid->patch.centerStripSupports->failureAgeSeconds[0] ||
+            firstSolid->patch.centerStripSupports->failureAgeSeconds[1] || !firstSolid->strip.solid) return false;
+    }
     const auto intact = sample(13.0 * daySeconds);
     const auto oneSupport = sample(14.0 * daySeconds);
     const auto jumped = sample(24.0 * daySeconds);

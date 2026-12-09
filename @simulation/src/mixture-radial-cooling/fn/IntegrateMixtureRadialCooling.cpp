@@ -17,12 +17,14 @@ std::optional<MixtureCoolingBoundary> integrateMixtureRadialCooling(
     MixtureCoolingBoundary boundary{initialSurfaceTemperatureKelvin,
         material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, initialSurfaceTemperatureKelvin, 0.0)};
     double currentSeconds = 0.0;
+    double nextStepLimitSeconds = firstStepSeconds;
     std::vector<MixtureCoolingIteration> iteration(shells.size());
     while (currentSeconds < elapsedSeconds) {
         if (prepareStep != nullptr) {
             prepareStep(shells, boundary.temperatureKelvin);
         }
-        double step = std::min(elapsedSeconds - currentSeconds, std::max(firstStepSeconds, currentSeconds * stepGrowth));
+        double step = std::min({elapsedSeconds - currentSeconds, nextStepLimitSeconds,
+            std::max(firstStepSeconds, currentSeconds * stepGrowth)});
         std::optional<double> nextSurface;
         while (currentSeconds + step > currentSeconds) {
             nextSurface = advanceMixtureRadialCooling(enthalpyTable, shells, iteration, surfaceResistance, emissivity, step);
@@ -40,6 +42,7 @@ std::optional<MixtureCoolingBoundary> integrateMixtureRadialCooling(
             material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, *nextSurface, 0.0);
         boundary.emittedJoulesPerSquareMeter += step * boundary.radiativeFluxWattsPerSquareMeter;
         currentSeconds += step;
+        nextStepLimitSeconds = step * (1.0 + stepGrowth);
         if (observeStep) observeStep(shells, boundary.temperatureKelvin, currentSeconds);
     }
     return boundary;

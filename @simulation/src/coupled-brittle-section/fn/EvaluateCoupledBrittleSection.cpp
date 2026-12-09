@@ -10,25 +10,26 @@ namespace {
     const std::array<bool, 2>& separated, const std::array<double, 2>& intactForces) noexcept {
     const double shear = section.shearStiffnessNewtonsPerMeter;
     const double axial = section.axialStiffnessNewtonsPerMeter;
-    const double surfaceDiagonal = shear + (separated[0] ? axial : 2.0 * axial);
-    const double deeperDiagonal = shear + (separated[1] ? axial : 2.0 * axial);
-    const double surfaceLoad = separated[0] ? intactForces[0] : 0.0;
-    const double deeperLoad = separated[1] ? intactForces[1] : 0.0;
-    const double determinant = surfaceDiagonal * deeperDiagonal - shear * shear;
-    double surface = (deeperDiagonal * surfaceLoad + shear * deeperLoad) / determinant;
-    double deeper = (surfaceDiagonal * deeperLoad + shear * surfaceLoad) / determinant;
-
-    // A separated face can close and carry compression, without recovering cohesion.
-    if (separated[0] && surface < 0.0) {
-        surface = 0.0;
-        deeper = deeperLoad / deeperDiagonal;
+    std::array<double, 2> displacement{};
+    std::array<bool, 2> open{};
+    // Start at the intact equilibrium. Removing a tensile spring moves both
+    // displacements outward, so an open face cannot close during this solve.
+    while (true) {
+        const auto previous = open;
+        for (std::size_t contact = 0; contact < open.size(); ++contact) {
+            open[contact] |= separated[contact] && intactForces[contact] + axial * displacement[contact] > 0.0;
+        }
+        if (open == previous) return displacement;
+        const double surfaceAxial = open[0] ? axial : 2.0 * axial;
+        const double deeperAxial = open[1] ? axial : 2.0 * axial;
+        const double surfaceLoad = open[0] ? intactForces[0] : 0.0;
+        const double deeperLoad = open[1] ? intactForces[1] : 0.0;
+        const double determinant = surfaceAxial * deeperAxial + shear * (surfaceAxial + deeperAxial);
+        displacement = {
+            ((shear + deeperAxial) * surfaceLoad + shear * deeperLoad) / determinant,
+            ((shear + surfaceAxial) * deeperLoad + shear * surfaceLoad) / determinant,
+        };
     }
-    if (separated[1] && deeper < 0.0) {
-        deeper = 0.0;
-        surface = surfaceLoad / surfaceDiagonal;
-        if (separated[0]) surface = std::max(0.0, surface);
-    }
-    return {surface, deeper};
 }
 
 [[nodiscard]] double equilibrate(CoupledBrittleReading& reading, CoupledBrittleSection section,
@@ -43,15 +44,10 @@ namespace {
         const double pull = intactForces[contact] - axial * displacement[contact];
         elasticEnergy += 0.5 * pull * pull / axial;
         auto& response = reading.contacts[contact];
-        if (separated[contact]) {
-            response.openingMeters = displacement[contact];
-            const double netPull = pull - section.shearStiffnessNewtonsPerMeter *
-                (displacement[contact] - displacement[1 - contact]);
-            response.forceNewtons = displacement[contact] > 0.0 ? 0.0 : std::min(0.0, netPull);
-        } else {
-            response.forceNewtons = intactForces[contact] + axial * displacement[contact];
-            elasticEnergy += 0.5 * response.forceNewtons * response.forceNewtons / axial;
-        }
+        const double contactForce = intactForces[contact] + axial * displacement[contact];
+        response.openingMeters = separated[contact] ? std::max(0.0, contactForce / axial) : 0.0;
+        response.forceNewtons = separated[contact] ? std::min(0.0, contactForce) : contactForce;
+        elasticEnergy += 0.5 * response.forceNewtons * response.forceNewtons / axial;
     }
     return elasticEnergy;
 }

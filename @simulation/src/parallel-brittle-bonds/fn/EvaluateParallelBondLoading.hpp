@@ -9,4 +9,7 @@ namespace derivean::simulation::parallelBrittleBonds {
 [[nodiscard]] ParallelBondReading evaluateParallelBondLoading(const std::optional<ParallelBondReading>& previous,
     const ParallelBondLoading& loading, double imposedDisplacementMeters, double ageSeconds) noexcept;
 
+[[nodiscard]] ParallelBondReading sampleIntactParallelBondLoading(
+    const ParallelBondLoading& loading, double imposedDisplacementMeters, double ageSeconds) noexcept;
+
 } // namespace derivean::simulation::parallelBrittleBonds

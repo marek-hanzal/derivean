@@ -62,8 +62,10 @@ std::optional<PostImpactPlanetCooling> evaluatePostImpactPlanetCooling(double el
     std::vector<mixtureRadialCooling::MixtureCoolingIteration> scratch(setup->shells.size());
 
     double ageSeconds = 0.0;
+    double nextStepLimitSeconds = setup->firstStepSeconds;
     while (ageSeconds < elapsedSeconds) {
-        double step = std::min(elapsedSeconds - ageSeconds, std::max(setup->firstStepSeconds, ageSeconds * setup->stepGrowth));
+        double step = std::min({elapsedSeconds - ageSeconds, nextStepLimitSeconds,
+            std::max(setup->firstStepSeconds, ageSeconds * setup->stepGrowth)});
         while (true) {
             if (ageSeconds + step <= ageSeconds) return std::nullopt;
             trial = columns;
@@ -81,6 +83,7 @@ std::optional<PostImpactPlanetCooling> evaluatePostImpactPlanetCooling(double el
             result.radiatedEnergyJoules += radiation * grid.cellAreasSquareMeters[region] * step;
         }
         ageSeconds += step;
+        nextStepLimitSeconds = step * (1.0 + setup->stepGrowth);
     }
     for (std::size_t region = 0; region < columns.size(); ++region) {
         const double area = grid.cellAreasSquareMeters[region];

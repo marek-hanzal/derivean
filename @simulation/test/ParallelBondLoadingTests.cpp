@@ -35,8 +35,12 @@ int runParallelBondLoadingTests() {
     const bool immediateCascade = near(cascade.failureAgeSeconds[0].value_or(-1.0), std::sqrt(7.5)) &&
         cascade.failureAgeSeconds[1] == cascade.failureAgeSeconds[0] &&
         cascade.fractureWorkJoules == 2.0 && near(cascade.releasedMechanicalEnergyJoules, 0.25);
+    const auto sampled = sampleIntactParallelBondLoading(stableDriver, 3.0, 3.0);
+    const bool samplesWithoutFailure = !sampled.failureAgeSeconds[0] && !sampled.failureAgeSeconds[1] &&
+        near(sampled.supportForceNewtons[0], 2.0) && near(sampled.supportForceNewtons[1], 1.0) &&
+        sampled.fractureWorkJoules == 0.0 && near(sampled.elasticEnergyJoules, 4.5);
     std::printf("[parallel-bonds] redistribution=%d replay=%d cascade=%d\n", transfersLoad, replayMatches, immediateCascade);
-    return transfersLoad && replayMatches && immediateCascade ? 0 : 1;
+    return transfersLoad && replayMatches && immediateCascade && samplesWithoutFailure ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

@@ -75,6 +75,20 @@ int runPostImpactConvectionTests() {
             initial.has_value(), firstDay.has_value(), hundredDays.has_value(), thousandYears.has_value(), refined.has_value());
         return failures + 1;
     }
+    const auto insulatedStart = std::chrono::steady_clock::now();
+    const auto insulated = evaluatePostImpactCooling(thousandYearsSeconds, coolingSamplesPerDoubling,
+        0.0, MantleConvection::Enabled);
+    const double insulatedMilliseconds = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - insulatedStart).count();
+    require(insulated && insulated->radiatedEnergyJoules == 0.0 && insulated->peakMantleConvectivePowerWatts > 0.0 &&
+        insulated->mantleMassKilograms == initial->mantleMassKilograms &&
+        insulated->coreMassKilograms == initial->coreMassKilograms &&
+        std::abs(insulated->storedEnergyLossJoules) < hundredDays->radiatedEnergyJoules * 1.0e-10,
+        "An insulated mantle advances one thousand years with convection and without changing total energy");
+    if (insulated) {
+        std::printf("Insulated post-impact convection | 1000 yr in %.2f ms, net loss %.4e J\n",
+            insulatedMilliseconds, insulated->storedEnergyLossJoules);
+    }
     require(initial->peakMantleConvectivePowerWatts == 0.0, "The approved mantle adiabat is neutral at year zero");
     require(firstDay->peakMantleConvectivePowerWatts > 0.0 && hundredDays->peakMantleConvectivePowerWatts > 0.0 &&
         conductive->peakMantleConvectivePowerWatts == 0.0 && hundredDays->radiatedEnergyJoules > conductive->radiatedEnergyJoules,

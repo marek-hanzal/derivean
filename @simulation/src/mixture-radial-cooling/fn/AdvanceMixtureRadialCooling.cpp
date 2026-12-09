@@ -98,10 +98,15 @@ namespace {
     if (converged) {
         for (std::size_t shellIndex = 0; shellIndex + 1U < shells.size(); ++shellIndex) {
             const auto& shell = shells[shellIndex];
-            if (shell.inwardAdiabaticTemperatureRiseRatio != 0.0 &&
-                hasOutwardConvection(shell, iteration, shellIndex) != iteration[shellIndex].inwardConvectionActive) {
-                return false;
-            }
+            const double ratio = shell.inwardAdiabaticTemperatureRiseRatio;
+            if (ratio == 0.0 || shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin == 0.0) continue;
+            const double outerTemperature = iteration[shellIndex].equilibrium.temperatureKelvin;
+            const double innerTemperature = iteration[shellIndex + 1U].equilibrium.temperatureKelvin;
+            const double excess = thermalConvection::superadiabaticTemperatureDifferenceKelvin(outerTemperature, innerTemperature, ratio);
+            // The two branches coincide on the adiabat. A residual that cannot
+            // distinguish their signs should not force another linear solve.
+            const double tolerance = temperatureTolerance * (innerTemperature + (1.0 + ratio) * outerTemperature);
+            if (iteration[shellIndex].inwardConvectionActive ? excess < -tolerance : excess > tolerance) return false;
         }
     }
     return converged;
