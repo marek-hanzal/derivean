@@ -26,7 +26,9 @@ void publishFreeSurfaceCrackNeighbor(Rml::ElementDocument& document,
         } else {
             std::snprintf(required, sizeof(required), "%.3g nJ", reading->separationCostJoules * 1.0e9);
         }
-        std::snprintf(ligament, sizeof(ligament), "%.3g µm²", reading->maximumLigamentAreaSquareMeters * 1.0e12);
+        const double maximumArea = reading->maximumLigamentAreaSquareMeters;
+        if (maximumArea >= 1.0e-8) std::snprintf(ligament, sizeof(ligament), "%.3g mm²", maximumArea * 1.0e6);
+        else std::snprintf(ligament, sizeof(ligament), "%.3g µm²", maximumArea * 1.0e12);
     }
     setDocumentElementText(document, "crack-neighbor-status", status);
     setDocumentElementText(document, "crack-neighbor-available", available);
