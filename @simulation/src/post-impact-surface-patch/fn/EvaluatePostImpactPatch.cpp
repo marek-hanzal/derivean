@@ -3,8 +3,8 @@
 #include "cooling-schedule/fn/SampleCoolingSchedule.hpp"
 #include "coupled-brittle-section/fn/EvaluateCoupledBrittleSection.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
-#include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
+#include "post-impact-convective-step/fn/AdvancePostImpactColumnCooling.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
 #include "post-impact-cooling/fn/SamplePostImpactRadialFrame.hpp"
@@ -95,19 +95,21 @@ namespace {
 }
 
 [[nodiscard]] bool advanceThermalTrial(PostImpactPatchSession& session, const PostImpactPatchFrame& current,
-    PostImpactPatchFrame& trial, double step, ParallelExecutor executor) {
+    PostImpactPatchFrame& trial, double step, double startAgeSeconds, double convectionDecisionStepSeconds, ParallelExecutor executor) {
     trial = current;
     auto& columns = trial.columns;
     const auto exchanged = exchangePostImpactPatchHeat(session.setup.enthalpyTable, session.setup.shells,
         {columns[0].shells, columns[1].shells, columns[2].shells}, step);
     if (!exchanged) return false;
     std::array<bool, 3> advanced{};
+    std::array<bool, advanced.size()> usedSplit{};
+    const bool allowSplit = current.allowSplitConvection ||
+        maySplitPostImpactConvection(session.setup, startAgeSeconds, convectionDecisionStepSeconds);
     auto advanceColumn = [&](std::size_t index) noexcept {
         auto& column = columns[index];
         if (index != 0U) preparePostImpactConvection(session.setup.shells, column.shells, column.surfaceTemperatureKelvin);
-        const auto temperature = mixtureRadialCooling::advanceMixtureRadialCooling(session.setup.enthalpyTable,
-            session.setup.shells, column.shells, session.scratch[index], session.initialEnthalpy,
-            session.setup.surfaceResistance, bareSurfaceEmissivity, step);
+        const auto temperature = advancePostImpactColumnCooling(session.setup, session.setup.shells, column.shells,
+            session.scratch[index], session.initialEnthalpy, step, 0.0, allowSplit, usedSplit[index]);
         if (!temperature) return;
         column.surfaceTemperatureKelvin = *temperature;
         column.radiatedJoulesPerSquareMeter += step *
@@ -122,6 +124,7 @@ namespace {
         for (std::size_t index = 0; index < columns.size(); ++index) advanceColumn(index);
     }
     if (!advanced[0] || !advanced[1] || !advanced[2]) return false;
+    trial.allowSplitConvection = current.allowSplitConvection || std::ranges::any_of(usedSplit, [](bool used) { return used; });
     trial.integratedHeat.centerToSideJoulesPerSquareMeter += exchanged->centerToSideJoulesPerSquareMeter;
     trial.integratedHeat.sideToCornerJoulesPerSquareMeter += exchanged->sideToCornerJoulesPerSquareMeter;
     return true;
@@ -161,7 +164,7 @@ void advancePatchHistory(PostImpactPatchSession& session, PostImpactPatchFrame& 
         // Interpolate an existing support history against the next accepted thermal sample.
         // Leave the interpolated reading on the query path only.
         for (double lookahead = scheduledStep; lookahead > step && !stop.stop_requested(); lookahead *= 0.5) {
-            if (!advanceThermalTrial(session, current, trial, lookahead, executor)) continue;
+            if (!advanceThermalTrial(session, current, trial, lookahead, age, lookahead, executor)) continue;
             const auto& center = trial.columns[0];
             const auto centerShells = readPatchColumn(session, center);
             const double depth = measurePostImpactSolidDepthMeters(centerShells, center.surfaceTemperatureKelvin);
@@ -172,7 +175,7 @@ void advancePatchHistory(PostImpactPatchSession& session, PostImpactPatchFrame& 
             break;
         }
     }
-    if (stop.stop_requested() || !advanceThermalTrial(session, current, trial, step, executor)) return false;
+    if (stop.stop_requested() || !advanceThermalTrial(session, current, trial, step, age, sampling ? scheduledStep : step, executor)) return false;
     trial.strip = sampledStrip;
     if (session.bondGeometry) advancePatchHistory(session, trial, *session.bondGeometry, age + step, sampling);
     return true;

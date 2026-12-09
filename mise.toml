@@ -21,6 +21,7 @@ run = [
 description = "Full planetary endurance and offscreen visual verification suite"
 run = [
   "mise -C @simulation run test",
+  "mise -C @simulation run test-deep-cooling",
   "mise -C @app run test-sphere-geometry",
   "mise -C @app run smoke",
 ]

@@ -12,6 +12,7 @@ struct PostImpactRadialFrame {
     std::vector<mixtureRadialCooling::MixtureCoolingShell> shells;
     mixtureRadialCooling::MixtureCoolingBoundary boundary;
     LidBondReading bond{};
+    bool allowSplitConvection = false;
 };
 
 } // namespace derivean::simulation::postImpact

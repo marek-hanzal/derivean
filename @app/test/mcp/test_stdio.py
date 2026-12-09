@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (540 lines).
+"""Exercise the released game through its MCP stdio entry point (705 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -302,6 +302,28 @@ def verify_planet(binary):
         assert reset["physics"]["impactSeed"] == physics["impactSeed"]
         assert reset["physics"]["maximumSurfaceTemperatureKelvin"] == physics["maximumSurfaceTemperatureKelvin"]
         print("Planet surface MCP passed")
+
+
+def verify_planet_generation_boundary(binary):
+    with open_game(binary, "--surface") as client:
+        discover(client)
+        initial = client.call("game_get_state")
+        year_seconds = 365.25 * 86400
+        generation_end = 4.5e9 * year_seconds
+        assert initial["phase"] == "generation" and initial["calendar"] is None
+        assert initial["generationEndSeconds"] == generation_end
+
+        queued = client.call("game_step", {"seconds": generation_end + year_seconds})
+        assert queued["status"] == "computing" and queued["targetSeconds"] == generation_end
+        finished = client.await_step()
+        assert (finished["status"], finished["phase"], finished["elapsedSeconds"]) == ("ready", "live", generation_end)
+        assert finished["elapsedClock"] == finished["targetClock"] == {"epochSeconds": generation_end, "localSeconds": 0}
+        assert finished["calendar"] == {"year": 0, "month": 12, "day": 21, "secondOfDay": 0}
+        physics = finished["physics"]
+        radiated = physics["planetRadiatedJoules"]
+        residual = (physics["planetStoredEnergyLossJoules"] + physics["planetAbsorbedJoules"] - radiated) / radiated
+        assert abs(residual) < 1e-10, residual
+        print(f"Planet generation reached 4.5 billion years with thermal residual {residual:+.3e}")
 
 
 def verify_planet_melt_transfer(binary):
@@ -674,6 +696,7 @@ if __name__ == "__main__":
     verify_local_pressure(executable)
     verify_hydroelastic_channel(executable)
     verify_planet(executable)
+    verify_planet_generation_boundary(executable)
     verify_planet_melt_transfer(executable)
     verify_split_clock_melt_endpoint(executable)
     verify_planet_lid(executable)

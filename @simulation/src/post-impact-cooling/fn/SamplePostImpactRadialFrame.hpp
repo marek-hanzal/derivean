@@ -13,7 +13,7 @@ namespace derivean::simulation::postImpact {
     PostImpactPhaseLaw phaseLaw = PostImpactPhaseLaw::ShallowReference);
 
 [[nodiscard]] bool advancePostImpactRadialTrial(PostImpactRadialSession& session, const PostImpactRadialFrame& current,
-    PostImpactRadialFrame& trial, double stepSeconds, double ageSeconds);
+    PostImpactRadialFrame& trial, double stepSeconds, double startAgeSeconds, double convectionDecisionStepSeconds);
 
 template <typename ReadFrame>
 [[nodiscard]] auto samplePostImpactRadialFrame(PostImpactRadialSession& session, double ageSeconds,
@@ -21,8 +21,8 @@ template <typename ReadFrame>
     if (!std::isfinite(ageSeconds) || ageSeconds < 0.0) return std::nullopt;
     return sampleCoolingSchedule(session.cursor, session.confirmed, session.trial, ageSeconds,
         session.setup.firstStepSeconds, session.setup.stepGrowth,
-        [&](const auto& current, auto& trial, double step, double age, double, bool) {
-            return advancePostImpactRadialTrial(session, current, trial, step, age + step);
+        [&](const auto& current, auto& trial, double step, double age, double lookahead, bool sampling) {
+            return advancePostImpactRadialTrial(session, current, trial, step, age, sampling ? lookahead : step);
         }, std::forward<ReadFrame>(readFrame), stop);
 }
 

@@ -1,4 +1,4 @@
-// Shared pure CPU test runner and established regression cases (878 lines). Focused fixtures live in separate test files.
+// Shared pure CPU test runner and established regression cases (891 lines). Focused fixtures live in separate test files.
 #include "CoolingSettlingSphereTests.hpp"
 #include "CoupledSettlingTests.hpp"
 #include "MixtureCoolingTests.hpp"
@@ -43,6 +43,7 @@
 #include <cstdio>
 #include <numbers>
 #include <set>
+#include <string_view>
 #include <utility>
 
 namespace derivean::simulation::test {
@@ -62,6 +63,8 @@ int runPostImpactCoolingTests();
 int runPostImpactConvectionTests();
 int runPostImpactSurfacePatchTests();
 int runPostImpactPlanetCoolingTests();
+int runPostImpactConvectiveFaceTests();
+int runPostImpactDeepCoolingTests();
 int runPostImpactMeltTransferTests();
 int runPostImpactCoveredMeltFlowTests();
 int runPostImpactMeltCoolingTests();
@@ -800,7 +803,14 @@ void testInteriorPropertiesAndInitialPlanetState() {
 
 } // namespace
 
-int main() {
+int main(int argumentCount, char* arguments[]) {
+    if (argumentCount == 2 && std::string_view{arguments[1]} == "--deep-cooling") {
+        return derivean::simulation::test::runPostImpactDeepCoolingTests();
+    }
+    if (argumentCount != 1) {
+        std::puts("Usage: simulation-tests [--deep-cooling]");
+        return 2;
+    }
     testVoronoiSphereGeometryOrthogonalityAndLocator();
     failureCount += derivean::simulation::test::runSphereSurfaceTopologyTests();
     testGeographicLongitudeConventionAndRoundTrip();
@@ -829,6 +839,7 @@ int main() {
     failureCount += derivean::simulation::test::runPostImpactConvectionTests();
     failureCount += derivean::simulation::test::runPostImpactSurfacePatchTests();
     failureCount += derivean::simulation::test::runPostImpactPlanetCoolingTests();
+    failureCount += derivean::simulation::test::runPostImpactConvectiveFaceTests();
     failureCount += derivean::simulation::test::runPostImpactMeltTransferTests();
     failureCount += derivean::simulation::test::runPostImpactCoveredMeltFlowTests();
     failureCount += derivean::simulation::test::runPostImpactMeltCoolingTests();

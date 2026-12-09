@@ -1,8 +1,8 @@
 #include "post-impact-cooling/fn/SamplePostImpactRadialFrame.hpp"
 
 #include "material/fn/BlackbodyRadiation.hpp"
-#include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
+#include "post-impact-convective-step/fn/AdvancePostImpactColumnCooling.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
 #include "post-impact-lid-bond/fn/EvaluatePostImpactLidBond.hpp"
@@ -28,11 +28,13 @@ std::optional<PostImpactRadialSession> buildPostImpactRadialSession(std::uint32_
 }
 
 bool advancePostImpactRadialTrial(PostImpactRadialSession& session, const PostImpactRadialFrame& current,
-    PostImpactRadialFrame& trial, double stepSeconds, double ageSeconds) {
+    PostImpactRadialFrame& trial, double stepSeconds, double startAgeSeconds, double convectionDecisionStepSeconds) {
     trial = current;
     if (session.convection == MantleConvection::Enabled) preparePostImpactConvection(trial.shells, current.boundary.temperatureKelvin);
-    const auto surface = mixtureRadialCooling::advanceMixtureRadialCooling(session.setup.enthalpyTable, trial.shells,
-        session.scratch, session.setup.surfaceResistance, session.emissivity, stepSeconds);
+    const bool allowSplit = current.allowSplitConvection ||
+        maySplitPostImpactConvection(session.setup, startAgeSeconds, convectionDecisionStepSeconds);
+    const auto surface = advancePostImpactColumnCooling(session.setup, trial.shells, session.scratch, session.emissivity,
+        stepSeconds, allowSplit, trial.allowSplitConvection);
     if (!surface) return false;
     trial.boundary.temperatureKelvin = *surface;
     trial.boundary.radiativeFluxWattsPerSquareMeter =
@@ -41,7 +43,8 @@ bool advancePostImpactRadialTrial(PostImpactRadialSession& session, const PostIm
     if (session.bondGeometry && !current.bond.fractureAgeSeconds) {
         const double depth = measurePostImpactSolidDepthMeters(trial.shells, *surface);
         const auto traction = measurePostImpactLidBondTraction(trial.shells, *surface, depth, *session.bondGeometry);
-        trial.bond = traction ? evaluatePostImpactLidBond(current.bond, *session.bondGeometry, *traction, ageSeconds) : LidBondReading{};
+        trial.bond = traction ? evaluatePostImpactLidBond(current.bond, *session.bondGeometry, *traction, startAgeSeconds + stepSeconds) :
+            LidBondReading{};
     }
     return true;
 }

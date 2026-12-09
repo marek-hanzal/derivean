@@ -14,3 +14,8 @@ run = "xmake build --yes derivean-simulation simulation-tests"
 description = "Run deterministic topology, catalog, astronomy, Pass DAG, and initial-state unit tests"
 depends = ["build"]
 run = "../.out/simulation/simulation-tests"
+
+[tasks.test-deep-cooling]
+description = "Verify cooling reaches 4.5 billion years with energy balance and replay"
+depends = ["build"]
+run = "../.out/simulation/simulation-tests --deep-cooling"

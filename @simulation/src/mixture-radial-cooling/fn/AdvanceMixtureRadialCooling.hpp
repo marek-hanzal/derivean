@@ -24,4 +24,14 @@ namespace derivean::simulation::mixtureRadialCooling {
     std::span<const double> regionalEnthalpy,
     double surfaceResistance, double emissivity, double stepSeconds, double absorbedPower = 0.0) noexcept;
 
+// Conduct and radiate after the convective component has already been advanced.
+[[nodiscard]] std::optional<double> advanceMixtureRadialConduction(
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, std::span<MixtureCoolingShell> shells,
+    std::span<MixtureCoolingIteration> iteration, double surfaceResistance, double emissivity, double stepSeconds) noexcept;
+
+[[nodiscard]] std::optional<double> advanceMixtureRadialConduction(
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, std::span<const MixtureCoolingShell> geometry,
+    std::span<CompactMixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
+    std::span<const double> regionalEnthalpy, double surfaceResistance, double emissivity, double stepSeconds, double absorbedPower) noexcept;
+
 } // namespace derivean::simulation::mixtureRadialCooling

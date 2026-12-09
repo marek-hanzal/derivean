@@ -12,6 +12,7 @@ struct PostImpactPatchFrame {
     LidBondReading bond;
     std::optional<parallelBrittleBonds::ParallelBondReading> strip;
     coupledBrittleSection::CoupledBrittleReading fracture;
+    bool allowSplitConvection = false;
 };
 
 } // namespace derivean::simulation::postImpact

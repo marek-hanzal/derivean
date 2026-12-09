@@ -12,12 +12,12 @@
 
 #include "cooling-schedule/fn/SampleCoolingSchedule.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
-#include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "post-impact-convective-step/fn/AdvancePostImpactColumnCooling.hpp"
 #include "post-impact-planet-heat/fn/ExchangePostImpactPlanetHeat.hpp"
 #include "post-impact-planet-initial-state/fn/BuildPostImpactPlanetInitialState.hpp"
 #include "post-impact-planet-insolation/fn/ComputePostImpactInsolation.hpp"
@@ -60,10 +60,13 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
 }
 
 [[nodiscard]] bool advancePlanetTrial(PostImpactPlanetSession& session, const RegionalCoolingFrame& current,
-    RegionalCoolingFrame& trial, double stepSeconds, double resultingAgeSeconds, bool sampling,
+    RegionalCoolingFrame& trial, double stepSeconds, double startAgeSeconds, double convectionDecisionStepSeconds, bool sampling,
     ParallelExecutor executor, std::stop_token stop) {
     const auto& grid = postImpactPlanetGrid();
     std::array<std::optional<double>, postImpactPlanetRegionCount> transferredHeat{};
+    std::array<bool, postImpactPlanetRegionCount> usedSplit{};
+    const bool allowSplit = current.allowSplitConvection ||
+        maySplitPostImpactConvection(session.setup, startAgeSeconds, convectionDecisionStepSeconds);
     auto advanceRegion = [&](std::size_t region, std::size_t workerSlot) noexcept {
         if (stop.stop_requested()) return;
         auto& column = trial.columns[region];
@@ -72,9 +75,9 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
             session.initialEnthalpy[region], region, stepSeconds);
         if (!heat) return;
         preparePostImpactConvection(geometry, column.shells, column.surfaceTemperatureKelvin);
-        const auto temperature = mixtureRadialCooling::advanceMixtureRadialCooling(session.setup.enthalpyTable,
-            geometry, column.shells, session.scratch[workerSlot], session.initialEnthalpy[region],
-            session.setup.surfaceResistance, bareSurfaceEmissivity, stepSeconds, session.insolation[region]);
+        const auto temperature = advancePostImpactColumnCooling(session.setup, geometry, column.shells,
+            session.scratch[workerSlot], session.initialEnthalpy[region], stepSeconds, session.insolation[region], allowSplit,
+            usedSplit[region]);
         if (!temperature) return;
         column.surfaceTemperatureKelvin = *temperature;
         transferredHeat[region] = *heat;
@@ -98,7 +101,8 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
         trial.transferredHeatFromWarmRegionsJoules += *transferredHeat[region];
     }
     trial.lidDeformation = current.lidDeformation;
-    advanceRegionalLid(session, trial, sampling ? std::nullopt : std::optional{resultingAgeSeconds});
+    trial.allowSplitConvection = current.allowSplitConvection || std::ranges::any_of(usedSplit, [](bool used) { return used; });
+    advanceRegionalLid(session, trial, sampling ? std::nullopt : std::optional{startAgeSeconds + stepSeconds});
     return true;
 }
 
@@ -189,8 +193,8 @@ std::optional<PostImpactPlanetCooling> samplePostImpactPlanetCooling(PostImpactP
     }
     session.scratch.resize(executor.slotCount);
     for (auto& slot : session.scratch) slot.resize(session.setup.shells.size());
-    const auto advance = [&](const auto& current, auto& trial, double step, double age, double, bool sampling) {
-        return advancePlanetTrial(session, current, trial, step, age + step, sampling, executor, stop);
+    const auto advance = [&](const auto& current, auto& trial, double step, double age, double lookahead, bool sampling) {
+        return advancePlanetTrial(session, current, trial, step, age, sampling ? lookahead : step, sampling, executor, stop);
     };
     while (const auto checkpoint = nextPostImpactMeltCoolingCheckpoint(session)) {
         if (*checkpoint > elapsedSeconds) break;

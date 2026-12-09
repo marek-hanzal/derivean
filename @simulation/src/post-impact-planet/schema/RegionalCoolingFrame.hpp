@@ -14,6 +14,7 @@ struct RegionalCoolingFrame {
     double radiatedEnergyJoules = 0.0;
     double transferredHeatFromWarmRegionsJoules = 0.0;
     std::optional<PostImpactLidDeformation> lidDeformation;
+    bool allowSplitConvection = false;
 };
 
 } // namespace derivean::simulation::postImpact
