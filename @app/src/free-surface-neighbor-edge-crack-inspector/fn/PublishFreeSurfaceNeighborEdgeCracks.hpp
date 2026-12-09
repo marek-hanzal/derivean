@@ -3,6 +3,9 @@
 #include "free-surface-neighbor-edge-crack/constant/FreeSurfaceNeighborEdgeCrackFixture.hpp"
 #include "free-surface-neighbor-edge-crack/schema/FreeSurfaceNeighborEdgeCrack.hpp"
 
+#include <array>
+#include <optional>
+
 namespace Rml { class ElementDocument; }
 
 namespace derivean::application::ui {

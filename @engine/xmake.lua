@@ -80,7 +80,7 @@ add_requires("glm 1.0.3")
 
 target("derivean-engine")
     set_kind("static")
-    set_languages("cxx20")
+    set_languages("cxx23")
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})
     add_deps("derivean-simulation")

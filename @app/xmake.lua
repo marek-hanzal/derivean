@@ -1,10 +1,10 @@
--- Standalone single-binary native C++20 desktop application (`derivean`): SDL3 + SDL_GPU + Slang + RmlUi.
+-- Standalone single-binary native C++23 desktop application (`derivean`): SDL3 + SDL_GPU + Slang + RmlUi.
 -- Verification and GPU smoke tests live strictly in the separate `derivean-gpu-tests` binary (never linked into `derivean`).
 set_xmakever("3.1.2")
 set_project("derivean")
 set_allowedplats("macosx", "windows")
 set_allowedarchs("macosx|arm64", "windows|x64")
-set_languages("cxx20")
+set_languages("cxx23")
 set_exceptions("cxx")
 add_rules("mode.release", "mode.debug")
 

@@ -10,7 +10,9 @@
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
+#include <optional>
 
 namespace derivean::application::ui {
 namespace {

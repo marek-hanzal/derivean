@@ -5,6 +5,9 @@
 #include "free-surface-neighbor-edge-crack/schema/FreeSurfaceNeighborEdgeCrack.hpp"
 #include "thermal-load-transfer/schema/ThermalStripRestraint.hpp"
 
+#include <array>
+#include <optional>
+
 namespace derivean::application::freeSurfaceNeighborEdgeCrack {
 
 [[nodiscard]] std::array<std::optional<FreeSurfaceNeighborEdgeCrack>, preparedDepthFractions.size()>
