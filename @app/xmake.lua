@@ -12,6 +12,14 @@ if is_plat("windows") then
     set_runtimes("MT")
     if is_host("windows") then
         set_toolchains("clang-cl")
+        -- Xmake 3.1.2 can map C++23 to c++latest for clang-cl. Pass the exact dialect to Clang.
+        rule("pin-clang-cl-cxx23")
+            on_load(function (target)
+                target:set("languages", {})
+                target:add("cxxflags", "/clang:-std=c++23", {force = true})
+            end)
+        rule_end()
+        add_rules("pin-clang-cl-cxx23")
     else
         set_toolchains("llvm")
     end
