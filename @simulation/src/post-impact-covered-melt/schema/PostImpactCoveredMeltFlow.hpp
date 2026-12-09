@@ -13,6 +13,7 @@ struct PostImpactCoveredMeltFlow {
     double pressureChangePerTransferredKilogram;
     double angularFrequencyRadiansPerSecond;
     double durationSeconds;
+    double preparedFirstCellMassFraction;
 };
 
 } // namespace derivean::simulation::postImpact

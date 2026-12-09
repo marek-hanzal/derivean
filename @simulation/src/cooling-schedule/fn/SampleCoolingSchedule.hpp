@@ -14,13 +14,16 @@ namespace derivean::simulation {
 template <typename Frame, typename EvaluateTrial, typename ReadFrame>
 [[nodiscard]] auto sampleCoolingSchedule(CoolingStepCursor& checkpoint, Frame& confirmed, Frame& trial,
     double requestedSeconds, double firstStepSeconds, double stepGrowth,
-    EvaluateTrial&& evaluateTrial, ReadFrame&& readFrame, std::stop_token stop)
+    EvaluateTrial&& evaluateTrial, ReadFrame&& readFrame, std::stop_token stop, bool commitRequestedEndpoint = false)
     -> std::optional<decltype(readFrame(confirmed, requestedSeconds))> {
     if (stop.stop_requested() || requestedSeconds < checkpoint.latestRequestedSeconds) return std::nullopt;
     checkpoint.latestRequestedSeconds = requestedSeconds;
     while (checkpoint.ageSeconds < requestedSeconds) {
-        const double scheduledStep = std::min(checkpoint.nextStepLimitSeconds,
+        const double unconstrainedStep = std::min(checkpoint.nextStepLimitSeconds,
             std::max(firstStepSeconds, checkpoint.ageSeconds * stepGrowth));
+        // A scheduled physical event needs an accepted state on its boundary.
+        const double remainingSeconds = requestedSeconds - checkpoint.ageSeconds;
+        const double scheduledStep = commitRequestedEndpoint ? std::min(unconstrainedStep, remainingSeconds) : unconstrainedStep;
         double step = scheduledStep;
         while (true) {
             if (stop.stop_requested() || checkpoint.ageSeconds + step <= checkpoint.ageSeconds) return std::nullopt;
@@ -28,11 +31,12 @@ template <typename Frame, typename EvaluateTrial, typename ReadFrame>
             step *= 0.5;
         }
         if (stop.stop_requested()) return std::nullopt;
-        const double acceptedAge = checkpoint.ageSeconds + step;
+        const double acceptedAge = commitRequestedEndpoint && step == remainingSeconds ? requestedSeconds : checkpoint.ageSeconds + step;
         if (acceptedAge <= requestedSeconds) {
             std::swap(confirmed, trial);
             checkpoint.ageSeconds = acceptedAge;
-            checkpoint.nextStepLimitSeconds = step * (1.0 + stepGrowth);
+            const double stepForGrowth = commitRequestedEndpoint && step == scheduledStep ? unconstrainedStep : step;
+            checkpoint.nextStepLimitSeconds = stepForGrowth * (1.0 + stepGrowth);
             continue;
         }
 

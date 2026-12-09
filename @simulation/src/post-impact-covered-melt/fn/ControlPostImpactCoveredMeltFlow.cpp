@@ -56,7 +56,8 @@ std::optional<PostImpactCoveredMeltFlow> startPostImpactCoveredMeltFlow(
     initial.compressionEnergyJoules = 0.5 * initial.pressureDifferencePascals * initialOffset /
         layer.referenceDensityKilogramsPerCubicMeter;
     if (!std::isfinite(initial.compressionEnergyJoules)) return std::nullopt;
-    return PostImpactCoveredMeltFlow{layer, initial, initial, initialOffset, pressureChangePerKilogram, angularFrequency, duration};
+    return PostImpactCoveredMeltFlow{layer, initial, initial, initialOffset, pressureChangePerKilogram, angularFrequency,
+        duration, preparedFirstCellMassFraction};
 }
 
 bool advancePostImpactCoveredMeltFlow(PostImpactCoveredMeltFlow& flow, double seconds) noexcept {

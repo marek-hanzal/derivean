@@ -30,7 +30,8 @@ PlanetHeatAdjacency buildPlanetHeatAdjacency(const sphere::VoronoiSphereGrid& gr
 }
 
 std::optional<double> gatherPostImpactPlanetHeat(const sphere::VoronoiSphereGrid& grid,
-    const PlanetHeatAdjacency& adjacency, const PostImpactCoolingSetup& setup, const RegionalCoolingFrame& previous,
+    const PlanetHeatAdjacency& adjacency, const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
+    std::span<const mixtureRadialCooling::MixtureCoolingShell> geometry, const RegionalCoolingFrame& previous,
     RegionalCoolingColumn& trial, std::span<const double> regionalEnthalpy, std::size_t region, double stepSeconds) noexcept {
     const double inverseArea = grid.cellInverseAreasPerSquareMeter[region];
     const auto& sourceColumn = previous.columns[region];
@@ -64,7 +65,7 @@ std::optional<double> gatherPostImpactPlanetHeat(const sphere::VoronoiSphereGrid
         const double weight = heatPerRatio * adjacency.ratioSums[region] * inverseArea * shell.equilibrium.temperatureSlopeKelvinPerJoule;
         if (weight > 1.0) return std::nullopt;
         const double change = shell.enthalpyChangeJoulesPerSquareMeter + heatIntoShell * inverseArea;
-        const auto equilibrium = mixtureRadialCooling::equilibrateCoolingShell(setup.enthalpyTable, setup.shells[shellIndex],
+        const auto equilibrium = mixtureRadialCooling::equilibrateCoolingShell(enthalpyTable, geometry[shellIndex],
             regionalEnthalpy[shellIndex] + change, shell.equilibrium.upperEnthalpyKnotIndex);
         if (!equilibrium) return std::nullopt;
         trial.shells[shellIndex] = {change, *equilibrium, shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin};

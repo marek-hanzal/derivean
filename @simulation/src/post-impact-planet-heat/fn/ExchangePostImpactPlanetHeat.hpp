@@ -15,7 +15,8 @@ namespace derivean::simulation::postImpact {
 
 // Populate the pre-sized trial column from the previous frame and its lateral heat transfers.
 [[nodiscard]] std::optional<double> gatherPostImpactPlanetHeat(const sphere::VoronoiSphereGrid& grid,
-    const PlanetHeatAdjacency& adjacency, const PostImpactCoolingSetup& setup, const RegionalCoolingFrame& previous,
+    const PlanetHeatAdjacency& adjacency, const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
+    std::span<const mixtureRadialCooling::MixtureCoolingShell> geometry, const RegionalCoolingFrame& previous,
     RegionalCoolingColumn& trial, std::span<const double> regionalEnthalpy, std::size_t region, double stepSeconds) noexcept;
 
 } // namespace derivean::simulation::postImpact

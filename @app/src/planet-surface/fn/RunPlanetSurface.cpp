@@ -1,4 +1,4 @@
-// 387 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 404 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -118,7 +118,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         inspector.publishPlanetMeltConnection(*readings.planet);
         heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
         if (refreshPlanet) {
-            inspector.planetCoveredMeltControls().setLayer(readings.planet->coveredMeltLayer);
+            inspector.planetCoveredMeltControls().setLayer(readings.planet->coveredMeltLayer, readings.planet->meltCooling);
             surfaceMap = render::world::buildPlanetSurfaceMap(*readings.planet, *heatingPatch.relief.regions);
             inspector.publishPlanetSize(*readings.planet);
         }
@@ -147,14 +147,16 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     bool runningClock = false;
     bool computing = false;
     bool failed = false;
+    std::optional<simulation::postImpact::PostImpactMeltCoolingPlan> meltCoolingPlan;
     const auto requestCooling = [&](double seconds) {
         requestedSeconds = seconds;
         computing = true;
         failed = false;
-        coolingWorker.request({seconds, requestedCenterConvection, true, activeImpactSeed});
+        coolingWorker.request({seconds, requestedCenterConvection, true, activeImpactSeed, meltCoolingPlan});
     };
     const auto resetToOrigin = [&](bool refreshPlanet) {
         coolingWorker.discardPending();
+        meltCoolingPlan.reset();
         auto resetReadings = *initialPlanet;
         resetReadings.centerConvection = requestedCenterConvection;
         publishCooling(resetReadings, refreshPlanet);
@@ -183,6 +185,19 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         const auto direction = surfaceExplorerDirection(explorer, radiusMeters);
         return simulation::postImpact::locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
     };
+    const auto applyCoveredMelt = [&]() -> const char* {
+        if (computing) return "Wait for the current planet step.";
+        if (meltCoolingPlan) return "This timeline already contains a covered melt release.";
+        if (!coveredMeltFlow || coveredMeltFlow->preparedFirstCellMassFraction == 0.0 ||
+            coveredMeltFlow->layer.referencePressureDifferencePascals != 0.0) return "Prepare a load on the current liquid layer.";
+        meltCoolingPlan = simulation::postImpact::PostImpactMeltCoolingPlan{confirmedSeconds,
+            coveredMeltFlow->preparedFirstCellMassFraction};
+        runningClock = false;
+        targetSeconds = confirmedSeconds + coveredMeltFlow->durationSeconds;
+        requestCooling(targetSeconds);
+        return nullptr;
+    };
+    inspector.planetCoveredMeltControls().setApply(applyCoveredMelt);
     const McpTools mcpTools{
         .minimumStepSeconds = 1.0e-6,
         .maximumStepSeconds = 1'000'000.0 * orbit::secondsPerJulianYear,
@@ -229,6 +244,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         .advanceMeltTransfer = [&](double seconds) { return inspector.planetMeltTransferControls().advance(seconds); },
         .resetCoveredMelt = [&](double fraction) { return inspector.planetCoveredMeltControls().reset(fraction); },
         .advanceCoveredMelt = [&](double seconds) { return inspector.planetCoveredMeltControls().advance(seconds); },
+        .applyCoveredMelt = applyCoveredMelt,
     };
     const auto switchImpactSeed = [&](ImpactSeedStep step) {
         const auto nextSeed = step == ImpactSeedStep::Next ? activeImpactSeed + std::uint64_t{1} : activeImpactSeed - std::uint64_t{1};
@@ -323,6 +339,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                 confirmedSeconds = result->seconds;
             } else {
                 failed = true;
+                if (!coolingReadings.planet->meltCooling) meltCoolingPlan.reset();
                 runningClock = false;
                 targetSeconds = confirmedSeconds;
                 requestedCenterConvection = coolingReadings.centerConvection;

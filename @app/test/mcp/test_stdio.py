@@ -308,8 +308,9 @@ def verify_planet_melt_transfer(binary):
     with open_game(binary, "--surface") as client:
         tools = discover(client)
         assert {"game_set_melt_transfer_profile", "game_step_melt_transfer",
-                "game_set_covered_melt_profile", "game_step_covered_melt"} <= set(tools)
+                "game_set_covered_melt_profile", "game_step_covered_melt", "game_apply_covered_melt"} <= set(tools)
         client.call("game_set_covered_melt_profile", {"profile": "equal"}, expect_error=True)
+        client.call("game_apply_covered_melt", expect_error=True)
 
         def trial(state):
             assert state["elapsedSeconds"] == 0 and state["status"] == "ready"
@@ -413,9 +414,44 @@ def verify_planet_melt_transfer(binary):
         client.call("game_step", {"seconds": 50 * year})
         stepped = client.await_step()
         assert stepped["elapsedSeconds"] == 650 * year and stepped["physics"]["meltConnection"] == early
+        verify_melt_in_planet_cooling(client, 650 * year, 700 * year)
         print("Planetary melt geometry follows the regional phase profiles and the planet clock")
         print("Planetary hydrostatic pressure follows the wet layers, fixed overburden and replay")
         print("Planetary melt through one real edge, rest, mass, enthalpy, pressure impulse, energy and replay passed")
+
+
+def verify_melt_in_planet_cooling(client, start_age, later_age):
+    client.call("game_set_covered_melt_profile", {"profile": "equal"})
+    client.call("game_apply_covered_melt", expect_error=True)
+    loaded = client.call("game_set_covered_melt_profile", {"profile": "load_first"})["physics"]["coveredMeltFlow"]
+    pending = client.call("game_apply_covered_melt")
+    assert pending["elapsedSeconds"] == start_age and pending["status"] == "computing"
+    finish_age = start_age + loaded["durationSeconds"]
+    assert pending["targetSeconds"] == finish_age
+    completed = client.await_step()
+    assert completed["status"] == "ready" and completed["elapsedSeconds"] == finish_age
+    assert completed["physics"]["coveredMeltFlow"] is None
+    transfer = completed["physics"]["meltCooling"]
+    assert transfer["complete"] and transfer["regions"] == loaded["regions"]
+    assert transfer["startAgeSeconds"] == start_age and transfer["finishAgeSeconds"] == finish_age
+    assert transfer["netMassTowardSecondKilograms"] == 0 and transfer["netEnthalpyTowardSecondJoules"] != 0
+    assert math.isclose(math.fsum(transfer["massesKilograms"]), math.fsum(loaded["massesKilograms"]), rel_tol=1e-15)
+    assert transfer["compressionEnergyJoules"] == transfer["kineticEnergyJoules"] == 0
+    assert math.isclose(transfer["unresolvedMechanicalEnergyJoules"], transfer["preparationWorkJoules"], rel_tol=1e-12)
+    assert transfer["unresolvedMomentumTowardSecondKilogramMetersPerSecond"] > 0
+    client.call("game_apply_covered_melt", expect_error=True)
+    client.call("game_step", {"seconds": later_age - finish_age})
+    later = client.await_step()
+    assert later["status"] == "ready" and later["elapsedSeconds"] == later_age
+    physics = later["physics"]
+    assert physics["meltConnection"]["passage"] is None
+    after = physics["meltCooling"]
+    assert after["enthalpiesJoules"] != transfer["enthalpiesJoules"]
+    assert after == {**transfer, "enthalpiesJoules": after["enthalpiesJoules"]}
+    assert math.isclose(physics["planetStoredEnergyLossJoules"] + physics["planetAbsorbedJoules"],
+                        physics["planetRadiatedJoules"], rel_tol=1e-10)
+    assert client.call("game_reset")["physics"]["meltCooling"] is None
+    print("Covered melt entered the planetary clock and retained its enthalpy and mechanical accounts after cooling")
 
 
 def verify_covered_melt_release(client, connection, age_seconds):

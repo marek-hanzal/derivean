@@ -25,6 +25,7 @@ struct McpTools {
     std::function<bool(double seconds)> advanceMeltTransfer{};
     std::function<bool(double preparedFirstCellMassFraction)> resetCoveredMelt{};
     std::function<bool(double seconds)> advanceCoveredMelt{};
+    std::function<const char*()> applyCoveredMelt{};
 };
 
 } // namespace derivean::application

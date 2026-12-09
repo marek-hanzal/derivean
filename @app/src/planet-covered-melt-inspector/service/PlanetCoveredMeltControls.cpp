@@ -11,7 +11,7 @@
 namespace derivean::application::ui {
 namespace {
 
-constexpr std::array buttonIdentifiers{"covered-melt-equal", "covered-melt-load", "covered-melt-advance"};
+constexpr std::array buttonIdentifiers{"covered-melt-equal", "covered-melt-load", "covered-melt-advance", "covered-melt-apply"};
 
 } // namespace
 
@@ -35,9 +35,16 @@ bool PlanetCoveredMeltControls::attach() {
     return true;
 }
 
-void PlanetCoveredMeltControls::setLayer(std::optional<simulation::postImpact::PostImpactCoveredMeltLayer> layer) {
+void PlanetCoveredMeltControls::setLayer(std::optional<simulation::postImpact::PostImpactCoveredMeltLayer> layer,
+    std::optional<simulation::postImpact::PostImpactMeltCoolingReading> cooling) {
     layer_ = layer;
+    cooling_ = cooling;
     flow_.reset();
+    publish();
+}
+
+void PlanetCoveredMeltControls::setApply(std::function<const char*()> apply) {
+    apply_ = std::move(apply);
     publish();
 }
 
@@ -64,7 +71,18 @@ void PlanetCoveredMeltControls::publish() {
     setEnabled(*buttons_[0], layer_.has_value());
     setEnabled(*buttons_[1], layer_.has_value());
     setEnabled(*buttons_[2], flow_ && flow_->accepted.elapsedSeconds < flow_->durationSeconds);
+    setEnabled(*buttons_[3], apply_ && flow_ && flow_->preparedFirstCellMassFraction != 0.0 &&
+        flow_->layer.referencePressureDifferencePascals == 0.0);
 
+    if (cooling_) {
+        const auto status = std::format("{} · {} → {}", cooling_->complete ? "Applied to planetary cooling" : "Release in progress",
+            cooling_->regions[0], cooling_->regions[1]);
+        setDocumentElementText(document_, "covered-melt-layer", status.c_str());
+        setDocumentElementText(document_, "covered-melt-pressure", cooling_->complete ? "0 Pa at release end" : "—");
+        setDocumentElementNumber(document_, "covered-melt-mass", "%+.4g kg", cooling_->netMassTowardSecondKilograms);
+        setDocumentElementNumber(document_, "covered-melt-enthalpy", "%+.4g J", cooling_->netEnthalpyTowardSecondJoules);
+        return;
+    }
     const auto site = layer_ ? std::format("{} → {} · {:.2f}–{:.2f} km", layer_->regions[0], layer_->regions[1],
         layer_->shallowDepthMeters / 1000.0, layer_->deepDepthMeters / 1000.0) : "No eligible liquid layer under solid cover";
     setDocumentElementText(document_, "covered-melt-layer", site.c_str());
@@ -82,6 +100,13 @@ void PlanetCoveredMeltControls::publish() {
 
 void PlanetCoveredMeltControls::ProcessEvent(Rml::Event& event) {
     const auto& identifier = event.GetCurrentElement()->GetId();
+    if (identifier == buttonIdentifiers[3]) {
+        if (apply_) {
+            const char* error = apply_();
+            setDocumentElementText(document_, "covered-melt-layer", error ? error : "Applying release to planet…");
+        }
+        return;
+    }
     const bool accepted = identifier == buttonIdentifiers[2] ? flow_ && advance(flow_->durationSeconds / 4.0) :
         reset(identifier == buttonIdentifiers[1] ? simulation::postImpact::coveredMeltControlMassFraction : 0.0);
     if (!accepted) setDocumentElementText(document_, "covered-melt-layer", "Could not advance this release");

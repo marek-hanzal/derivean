@@ -14,6 +14,7 @@ namespace derivean::simulation::postImpact {
     std::array<std::span<const mixtureRadialCooling::CompactMixtureCoolingShell>, 2> columns,
     std::array<std::span<const double>, 2> initialEnthalpy,
     std::array<double, 2> solidSurfaceDepthsMeters,
-    std::size_t edgeIndex, const sphere::VoronoiSphereEdge& edge, double radiusMeters) noexcept;
+    std::size_t edgeIndex, const sphere::VoronoiSphereEdge& edge, double radiusMeters,
+    std::array<std::span<const mixtureRadialCooling::MixtureCoolingShell>, 2> regionalGeometry = {}) noexcept;
 
 } // namespace derivean::simulation::postImpact

@@ -6,6 +6,7 @@
 #include "post-impact-lid-strain/fn/BuildPostImpactLidStrainProfile.hpp"
 #include "post-impact-melt-connection/fn/MeasurePostImpactMeltConnection.hpp"
 #include "post-impact-melt-connection/fn/PostImpactMeltEdgeIndex.hpp"
+#include "post-impact-melt-cooling/fn/CouplePostImpactMeltCooling.hpp"
 #include "post-impact-melt-pressure/fn/MeasurePostImpactMeltPressure.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 
@@ -66,12 +67,13 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
     auto advanceRegion = [&](std::size_t region, std::size_t workerSlot) noexcept {
         if (stop.stop_requested()) return;
         auto& column = trial.columns[region];
-        const auto heat = gatherPostImpactPlanetHeat(grid, session.adjacency, session.setup, current, column,
+        const auto geometry = readRegionalCoolingShells(session, region);
+        const auto heat = gatherPostImpactPlanetHeat(grid, session.adjacency, session.setup.enthalpyTable, geometry, current, column,
             session.initialEnthalpy[region], region, stepSeconds);
         if (!heat) return;
-        preparePostImpactConvection(session.setup.shells, column.shells, column.surfaceTemperatureKelvin);
+        preparePostImpactConvection(geometry, column.shells, column.surfaceTemperatureKelvin);
         const auto temperature = mixtureRadialCooling::advanceMixtureRadialCooling(session.setup.enthalpyTable,
-            session.setup.shells, column.shells, session.scratch[workerSlot], session.initialEnthalpy[region],
+            geometry, column.shells, session.scratch[workerSlot], session.initialEnthalpy[region],
             session.setup.surfaceResistance, bareSurfaceEmissivity, stepSeconds, session.insolation[region]);
         if (!temperature) return;
         column.surfaceTemperatureKelvin = *temperature;
@@ -134,17 +136,17 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
     const auto& meltEdge = grid.edges[meltEdgeIndex];
     const auto firstRegion = meltEdge.firstCellIndex;
     const auto secondRegion = meltEdge.secondCellIndex;
+    const std::array regionalGeometry{readRegionalCoolingShells(session, firstRegion), readRegionalCoolingShells(session, secondRegion)};
     result.meltConnection = measurePostImpactMeltConnection(session.setup.shells,
         {frame.columns[firstRegion].shells, frame.columns[secondRegion].shells},
         {session.initialEnthalpy[firstRegion], session.initialEnthalpy[secondRegion]},
         {result.surfaceContraction[firstRegion].solidDepthMeters, result.surfaceContraction[secondRegion].solidDepthMeters},
-        meltEdgeIndex, meltEdge, grid.planetRadiusMeters);
+        meltEdgeIndex, meltEdge, grid.planetRadiusMeters, regionalGeometry);
     if (auto& connection = *result.meltConnection; connection.passage) {
-        // The accepted thermal columns share their fixed reference mass and radial geometry.
-        connection.pressure = measurePostImpactMeltPressure({session.setup.shells, session.setup.shells},
-            *connection.passage, meltEdge.edgeLengthMeters);
-        result.coveredMeltLayer = capturePostImpactCoveredMeltLayer(session, frame, connection, grid);
+        connection.pressure = measurePostImpactMeltPressure(regionalGeometry, *connection.passage, meltEdge.edgeLengthMeters);
+        if (!session.meltCoolingEvent) result.coveredMeltLayer = capturePostImpactCoveredMeltLayer(session, frame, connection, grid);
     }
+    if (session.meltCoolingEvent) result.meltCooling = readPostImpactMeltCooling(session, frame);
     return result;
 }
 
@@ -181,13 +183,34 @@ std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool include
 std::optional<PostImpactPlanetCooling> samplePostImpactPlanetCooling(PostImpactPlanetSession& session,
     double elapsedSeconds, ParallelExecutor executor, std::stop_token stop) {
     if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0 || executor.slotCount == 0U) return std::nullopt;
+    if (session.meltCoolingPlan && (!std::isfinite(session.meltCoolingPlan->startAgeSeconds) ||
+        session.meltCoolingPlan->startAgeSeconds < 0.0)) return std::nullopt;
     session.scratch.resize(executor.slotCount);
     for (auto& slot : session.scratch) slot.resize(session.setup.shells.size());
+    const auto advance = [&](const auto& current, auto& trial, double step, double age, double, bool sampling) {
+        return advancePlanetTrial(session, current, trial, step, age + step, sampling, executor, stop);
+    };
+    while (const auto checkpoint = nextPostImpactMeltCoolingCheckpoint(session)) {
+        if (*checkpoint > elapsedSeconds) break;
+        if (!session.meltCoolingEvent) {
+            // Repeat the displayed sample exactly before making it the first event checkpoint.
+            auto captured = sampleCoolingSchedule(session.cursor, session.confirmed, session.trial, *checkpoint,
+                session.setup.firstStepSeconds, session.setup.stepGrowth, advance, [](const auto& frame, double) { return frame; }, stop);
+            if (!captured || stop.stop_requested()) return std::nullopt;
+            const auto initialLayer = measurePlanetCooling(session, *captured, *checkpoint).coveredMeltLayer;
+            if (!couplePostImpactMeltCooling(session, *captured, initialLayer)) return std::nullopt;
+            session.confirmed = std::move(*captured);
+            session.cursor.ageSeconds = *checkpoint;
+            continue;
+        }
+        if (!sampleCoolingSchedule(session.cursor, session.confirmed, session.trial, *checkpoint,
+                session.setup.firstStepSeconds, session.setup.stepGrowth, advance, [](const auto&, double) { return true; }, stop, true)) {
+            return std::nullopt;
+        }
+        if (!couplePostImpactMeltCooling(session, session.confirmed, std::nullopt)) return std::nullopt;
+    }
     return sampleCoolingSchedule(session.cursor, session.confirmed, session.trial, elapsedSeconds,
-        session.setup.firstStepSeconds, session.setup.stepGrowth,
-        [&](const auto& current, auto& trial, double step, double age, double, bool sampling) {
-            return advancePlanetTrial(session, current, trial, step, age + step, sampling, executor, stop);
-        },
+        session.setup.firstStepSeconds, session.setup.stepGrowth, advance,
         [&](const auto& frame, double age) { return measurePlanetCooling(session, frame, age); }, stop);
 }
 

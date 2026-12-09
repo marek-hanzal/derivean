@@ -4,6 +4,8 @@
 #include "mixture-radial-cooling/schema/MixtureCoolingIteration.hpp"
 #include "post-impact-cooling/schema/PostImpactCoolingSetup.hpp"
 #include "post-impact-planet-heat/schema/PlanetHeatAdjacency.hpp"
+#include "post-impact-melt-cooling/schema/PostImpactMeltCoolingEvent.hpp"
+#include "post-impact-melt-cooling/schema/PostImpactMeltCoolingPlan.hpp"
 #include "post-impact-planet/schema/RegionalCoolingFrame.hpp"
 
 #include "post-impact-planet-initial-state/schema/PostImpactPlanetOrigin.hpp"
@@ -25,6 +27,8 @@ struct PostImpactPlanetSession {
     std::array<double, postImpactPlanetRegionCount> initialLidVolumeChangeCubicMetersPerSquareMeter{};
     PostImpactPlanetOrigin origin{};
     bool holdPrimaryLidContact = false;
+    std::optional<PostImpactMeltCoolingPlan> meltCoolingPlan;
+    std::optional<PostImpactMeltCoolingEvent> meltCoolingEvent;
 };
 
 } // namespace derivean::simulation::postImpact

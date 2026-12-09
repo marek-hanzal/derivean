@@ -141,9 +141,15 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
         .edgeIndex = 5, .regions = {2, 4}, .shallowDepthMeters = 200, .deepDepthMeters = 210, .crossSectionSquareMeters = 20,
         .centerDistanceMeters = 100, .referenceDensityKilogramsPerCubicMeter = 4000, .referencePressurePascals = 1e9,
         .massesKilograms = {1e7, 2e7}, .enthalpiesJoules = {2e13, 6e13}});
+    bool queuedRelease = false;
+    inspector.planetCoveredMeltControls().setApply([&queuedRelease]() -> const char* {
+        queuedRelease = true;
+        return nullptr;
+    });
     const bool coveredMelt = coveredUnavailable && click("covered-melt-load") && coveredMeltFlow &&
         coveredMeltFlow->accepted.pressureDifferencePascals > 0.0 && click("covered-melt-advance") &&
-        coveredMeltFlow->accepted.transferredEnthalpyJoules > 0.0 && !element("covered-melt-enthalpy")->GetInnerRML().empty();
+        coveredMeltFlow->accepted.transferredEnthalpyJoules > 0.0 && !element("covered-melt-enthalpy")->GetInnerRML().empty() &&
+        click("covered-melt-apply") && queuedRelease;
     auto* scroll = element("surface-inspector-scroll");
     scroll->SetScrollTop(topLeft(*element("melt-transfer-raised")).y - topLeft(*scroll).y - 24.0f);
     const bool raised = click("melt-transfer-raised") && meltTrial.raised && meltTrial.accepted.elapsedSeconds == 0.0 &&

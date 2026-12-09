@@ -97,6 +97,7 @@
                                 <button id="covered-melt-equal" class="time-jump-button">At rest</button>
                                 <button id="covered-melt-load" class="time-jump-button">Load first</button>
                                 <button id="covered-melt-advance" class="time-jump-button">Advance</button>
+                                <button id="covered-melt-apply" class="time-jump-button">Apply to planet</button>
                             </div>
                             <div class="metric-row"><span class="metric-label">Release pressure difference</span><span id="covered-melt-pressure" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Mass to second</span><span id="covered-melt-mass" class="metric-value"></span></div>

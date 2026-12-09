@@ -26,8 +26,11 @@ using namespace simulation::postImpact;
 
 [[nodiscard]] bool samplePlanet(SurfaceCoolingSession& session, const SurfaceCoolingRequest& request,
     simulation::ParallelExecutor executor, std::stop_token stop) {
-    if (!session.planet || session.planet->origin.impactSeed != request.impactSeed) {
+    if (!session.planet || session.planet->origin.impactSeed != request.impactSeed ||
+        session.planet->meltCoolingPlan != request.meltCoolingPlan) {
+        session.planetReadings.reset();
         session.planet = buildPostImpactPlanetSession(true, request.impactSeed);
+        if (session.planet) session.planet->meltCoolingPlan = request.meltCoolingPlan;
     }
     if (!session.planet) return false;
     const auto readings = samplePostImpactPlanetCooling(*session.planet, request.seconds, executor, stop);
@@ -67,7 +70,8 @@ std::optional<SurfaceCoolingReadings> sampleSurfaceCooling(SurfaceCoolingSession
     session.latestRequestedSeconds = request.seconds;
     const bool needsPlanet = request.includePlanetCooling &&
         (!session.planetReadings || session.planetReadingAgeSeconds != request.seconds ||
-            session.planetReadings->origin.impactSeed != request.impactSeed);
+            session.planetReadings->origin.impactSeed != request.impactSeed ||
+            !session.planet || session.planet->meltCoolingPlan != request.meltCoolingPlan);
     const bool conduction = request.centerConvection == MantleConvection::Disabled;
     const auto phaseLaw = request.includePlanetCooling ? PostImpactPhaseLaw::PressureDependent : PostImpactPhaseLaw::ShallowReference;
     std::optional<PostImpactPatchReadings> patch;

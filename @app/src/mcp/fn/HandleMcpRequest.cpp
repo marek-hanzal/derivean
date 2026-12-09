@@ -1,3 +1,4 @@
+// 256 lines. Tool schemas, validation and dispatch stay together so advertised bounds match accepted requests.
 #include "mcp/fn/HandleMcpRequest.hpp"
 #include "post-impact-covered-melt/constant/PostImpactCoveredMeltLimits.hpp"
 
@@ -94,6 +95,8 @@ json listTools(const McpTools& tools) {
             "Advance the captured pressure-driven release up to the first point of equal pressure.",
             {{"seconds", {{"type", "number"}, {"exclusiveMinimum", 0.0}}}}, {"seconds"}));
     }
+    if (tools.applyCoveredMelt) definitions.push_back(toolDefinition("game_apply_covered_melt",
+        "Apply the prepared load and pressure release to the planet over the captured duration. The world clock advances."));
     return {{"tools", std::move(definitions)}};
 }
 
@@ -125,6 +128,9 @@ json callTool(const json& parameters, const McpTools& tools) {
     if (name == "game_get_state" || name == "game_reset") {
         if (!arguments.empty()) return toolError("This tool takes no arguments.");
         if (name == "game_reset") tools.reset();
+    } else if (name == "game_apply_covered_melt" && tools.applyCoveredMelt) {
+        if (!arguments.empty()) return toolError("This tool takes no arguments.");
+        if (const char* error = tools.applyCoveredMelt()) return toolError(error);
     } else if (name == "game_step") {
         if (arguments.size() != 1 || !arguments.contains("seconds") || !arguments["seconds"].is_number()) {
             return toolError("Supply one numeric argument named seconds.");

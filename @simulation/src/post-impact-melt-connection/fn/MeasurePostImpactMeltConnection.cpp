@@ -54,7 +54,8 @@ PostImpactMeltConnection measurePostImpactMeltConnection(
     std::array<std::span<const mixtureRadialCooling::CompactMixtureCoolingShell>, 2> columns,
     std::array<std::span<const double>, 2> initialEnthalpy,
     std::array<double, 2> solidSurfaceDepthsMeters, std::size_t edgeIndex,
-    const sphere::VoronoiSphereEdge& edge, double radiusMeters) noexcept {
+    const sphere::VoronoiSphereEdge& edge, double radiusMeters,
+    std::array<std::span<const mixtureRadialCooling::MixtureCoolingShell>, 2> regionalGeometry) noexcept {
     PostImpactMeltConnection result{
         .edgeIndex = edgeIndex,
         .regions = {edge.firstCellIndex, edge.secondCellIndex},
@@ -62,6 +63,10 @@ PostImpactMeltConnection measurePostImpactMeltConnection(
     };
     if (geometry.empty() || columns[0].size() != geometry.size() || columns[1].size() != geometry.size()) return result;
     result.pressureDependentPhaseLaw = static_cast<bool>(geometry.front().localEnthalpyTable);
+    for (auto& side : regionalGeometry) {
+        if (side.empty()) side = geometry;
+        if (side.size() != geometry.size()) return result;
+    }
     result.comparisonAvailable = initialEnthalpy[0].size() == geometry.size() && initialEnthalpy[1].size() == geometry.size();
     double shallowDepth = 0.0;
     LiquidInterval actual;
@@ -81,9 +86,10 @@ PostImpactMeltConnection measurePostImpactMeltConnection(
             if (!specificThreshold) {
                 result.comparisonAvailable = false;
             } else {
-                const double threshold = *specificThreshold * shell.constituentsPerSquareMeter[0].massKilograms;
-                const bool sharedLiquid = columns[0][index].enthalpyChangeJoulesPerSquareMeter >= threshold - initialEnthalpy[0][index] &&
-                    columns[1][index].enthalpyChangeJoulesPerSquareMeter >= threshold - initialEnthalpy[1][index];
+                const double firstThreshold = *specificThreshold * regionalGeometry[0][index].constituentsPerSquareMeter[0].massKilograms;
+                const double secondThreshold = *specificThreshold * regionalGeometry[1][index].constituentsPerSquareMeter[0].massKilograms;
+                const bool sharedLiquid = columns[0][index].enthalpyChangeJoulesPerSquareMeter >= firstThreshold - initialEnthalpy[0][index] &&
+                    columns[1][index].enthalpyChangeJoulesPerSquareMeter >= secondThreshold - initialEnthalpy[1][index];
                 extendLiquidInterval(comparison, sharedLiquid, shallowDepth, shell.inwardBoundaryDepthMeters);
             }
         }

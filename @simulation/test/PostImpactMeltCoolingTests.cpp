@@ -1,0 +1,60 @@
+#include "post-impact-covered-melt/constant/PostImpactCoveredMeltLimits.hpp"
+#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace derivean::simulation::test {
+namespace {
+
+bool verifyMeltCooling() {
+    using namespace postImpact;
+    constexpr double yearSeconds = 365.25 * 86400.0;
+    constexpr double start = 650.0 * yearSeconds;
+    constexpr double later = 700.0 * yearSeconds;
+    const PostImpactMeltCoolingPlan plan{start, coveredMeltControlMassFraction};
+    auto sequence = buildPostImpactPlanetSession();
+    auto direct = buildPostImpactPlanetSession();
+    if (!sequence || !direct) return false;
+    sequence->meltCoolingPlan = direct->meltCoolingPlan = plan;
+
+    const auto prepared = samplePostImpactPlanetCooling(*sequence, start);
+    if (!prepared || !prepared->meltCooling) return false;
+    const auto& initial = *prepared->meltCooling;
+    if (initial.netMassTowardSecondKilograms >= 0.0 || initial.preparationWorkJoules <= 0.0 ||
+        initial.compressionEnergyJoules != initial.preparationWorkJoules || initial.complete) return false;
+    const double midpointAge = start + (initial.finishAgeSeconds - start) / 2.0;
+    const auto midway = samplePostImpactPlanetCooling(*sequence, midpointAge);
+    const auto finish = samplePostImpactPlanetCooling(*sequence, initial.finishAgeSeconds);
+    const auto next = samplePostImpactPlanetCooling(*sequence, later);
+    const auto replay = samplePostImpactPlanetCooling(*direct, later);
+    const auto control = evaluatePostImpactPlanetCooling(later);
+    if (!midway || !finish || !next || !replay || !control || !midway->meltCooling || !finish->meltCooling ||
+        !next->meltCooling || !replay->meltCooling) return false;
+    const auto& half = *midway->meltCooling;
+    const auto& end = *finish->meltCooling;
+    const auto& cooled = *next->meltCooling;
+    const double residual = next->storedEnergyLossJoules + next->absorbedEnergyJoules - next->radiatedEnergyJoules;
+    const auto mass = [](const auto& reading) { return reading.massesKilograms[0] + reading.massesKilograms[1]; };
+    return initial.netMassTowardSecondKilograms < half.netMassTowardSecondKilograms && half.netMassTowardSecondKilograms < 0.0 &&
+        half.massesKilograms != initial.massesKilograms && !half.complete && half.kineticEnergyJoules > 0.0 &&
+        std::abs(mass(half) - mass(initial)) < 1e-14 * mass(initial) && end.complete && end.netMassTowardSecondKilograms == 0.0 &&
+        end.netEnthalpyTowardSecondJoules != 0.0 && end.massesKilograms == cooled.massesKilograms &&
+        end.enthalpiesJoules != cooled.enthalpiesJoules &&
+        std::abs(end.unresolvedMechanicalEnergyJoules - end.preparationWorkJoules) < 1e-12 * end.preparationWorkJoules &&
+        end.unresolvedMomentumTowardSecondKilogramMetersPerSecond > 0.0 &&
+        cooled == *replay->meltCooling && next->surfaceTemperaturesKelvin == replay->surfaceTemperaturesKelvin &&
+        next->storedEnergyLossJoules == replay->storedEnergyLossJoules && next->radiatedEnergyJoules == replay->radiatedEnergyJoules &&
+        next->storedEnergyLossJoules != control->storedEnergyLossJoules && std::abs(residual) < 1e-10 * next->radiatedEnergyJoules;
+}
+
+} // namespace
+
+int runPostImpactMeltCoolingTests() {
+    const bool coupled = verifyMeltCooling();
+    std::printf("[covered melt cooling] changed mass, retained thermal feedback, energy and checkpoint replay=%d\n", coupled);
+    return coupled ? 0 : 1;
+}
+
+} // namespace derivean::simulation::test

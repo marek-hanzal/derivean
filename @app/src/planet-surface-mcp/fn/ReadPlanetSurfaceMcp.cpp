@@ -140,6 +140,25 @@ namespace {
     };
 }
 
+[[nodiscard]] nlohmann::json readMeltCooling(const std::optional<simulation::postImpact::PostImpactMeltCoolingReading>& cooling) {
+    if (!cooling) return nullptr;
+    return {
+        {"regions", cooling->regions},
+        {"massesKilograms", cooling->massesKilograms},
+        {"enthalpiesJoules", cooling->enthalpiesJoules},
+        {"startAgeSeconds", cooling->startAgeSeconds},
+        {"finishAgeSeconds", cooling->finishAgeSeconds},
+        {"netMassTowardSecondKilograms", cooling->netMassTowardSecondKilograms},
+        {"netEnthalpyTowardSecondJoules", cooling->netEnthalpyTowardSecondJoules},
+        {"preparationWorkJoules", cooling->preparationWorkJoules},
+        {"compressionEnergyJoules", cooling->compressionEnergyJoules},
+        {"kineticEnergyJoules", cooling->kineticEnergyJoules},
+        {"unresolvedMechanicalEnergyJoules", cooling->unresolvedMechanicalEnergyJoules},
+        {"unresolvedMomentumTowardSecondKilogramMetersPerSecond", cooling->unresolvedMomentumTowardSecondKilogramMetersPerSecond},
+        {"complete", cooling->complete},
+    };
+}
+
 } // namespace
 
 nlohmann::json readPlanetSurfaceMcp(const simulation::postImpact::PostImpactPlanetCooling& planet, std::uint64_t seed,
@@ -159,12 +178,14 @@ nlohmann::json readPlanetSurfaceMcp(const simulation::postImpact::PostImpactPlan
         {"maximumSurfaceTemperatureKelvin", limits.max},
         {"planetRadiatedJoules", planet.radiatedEnergyJoules},
         {"planetAbsorbedJoules", planet.absorbedEnergyJoules},
+        {"planetStoredEnergyLossJoules", planet.storedEnergyLossJoules},
         {"lidContact", contacts.empty() ? nlohmann::json(nullptr) : contacts.front()},
         {"neighborLidContact", contacts.size() < 2 ? nlohmann::json(nullptr) : contacts[1]},
         {"lidContacts", std::move(contacts)},
         {"lidSupport", planet.lidDeformation ? readLidSupport(*planet.lidDeformation) : nlohmann::json(nullptr)},
         {"lidTransport", planet.lidTransport ? readLidTransport(*planet.lidTransport, relief) : nlohmann::json(nullptr)},
         {"meltConnection", planet.meltConnection ? readMeltConnection(*planet.meltConnection) : nlohmann::json(nullptr)},
+        {"meltCooling", readMeltCooling(planet.meltCooling)},
         {"playerRegion", {
             {"index", regionIndex},
             {"surfaceTemperatureKelvin", planet.surfaceTemperaturesKelvin[regionIndex]},
