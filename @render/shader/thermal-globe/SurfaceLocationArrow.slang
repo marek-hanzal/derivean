@@ -10,8 +10,9 @@ float distanceToArrowEdge(float2 point, float2 start, float2 end) {
 float3 drawSurfaceLocationArrow(float3 displayColor, float2 clipCoordinates, float2 pixelSize, float4 arrow) {
     if (arrow.z <= 0.0) return displayColor;
     const float2 tip = float2(0.0, 0.0);
-    const float2 rearCorner = float2(18.0, 46.0);
-    const float2 rearNotch = float2(0.0, 32.0);
+    const float2 rearCorner = float2(36.0, 92.0);
+    const float2 rearNotch = float2(0.0, 64.0);
+    const float outlinePixels = 4.0;
     const float2 pixelOffset = (clipCoordinates - arrow.xy) / pixelSize;
     const float2 point = float2(abs(pixelOffset.x), pixelOffset.y);
     if (any(point > rearCorner + 0.5) || point.y < -0.5) return displayColor;
@@ -22,7 +23,7 @@ float3 drawSurfaceLocationArrow(float3 displayColor, float2 clipCoordinates, flo
     const float edgeDistance = min(distanceToArrowEdge(point, tip, rearCorner), distanceToArrowEdge(point, rearCorner, rearNotch));
     const float signedDistancePixels = inside ? edgeDistance : -edgeDistance;
     const float coverage = saturate(signedDistancePixels + 0.5);
-    const float fill = saturate(signedDistancePixels - 2.0 + 0.5);
+    const float fill = saturate(signedDistancePixels - outlinePixels + 0.5);
     const float3 blackOutline = float3(0.01, 0.01, 0.015);
     const float3 blackFace = float3(0.075, 0.075, 0.085);
     const float3 redFace = float3(0.89, 0.085, 0.14);

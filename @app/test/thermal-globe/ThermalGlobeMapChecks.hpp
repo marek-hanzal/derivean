@@ -106,11 +106,11 @@ bool verifyThermalGlobePlayerMarker(const RenderFrame& renderFrame, const ReadPi
         return height;
     };
     if (!renderFrame(camera, 4000.0f)) return false;
-    const auto uncoveredNotch = readPixel(0, -39);
+    const auto uncoveredNotch = readPixel(0, -78);
     unmapPixels();
     if (!renderFrame(camera, 4000.0f, nullptr, false, playerDirection)) return false;
-    const bool shape = isRed(readPixel(5, -26)) && isBlack(readPixel(-5, -26)) && isBlack(readPixel(9, -26)) &&
-        readPixel(0, -39) == uncoveredNotch && isRed(readPixel(12, -39));
+    const bool shape = isRed(readPixel(10, -52)) && isBlack(readPixel(-10, -52)) && isBlack(readPixel(18, -52)) &&
+        readPixel(0, -78) == uncoveredNotch && isRed(readPixel(24, -78));
     unmapPixels();
 
     const int normalSphere = redHeight(camera);
@@ -126,7 +126,8 @@ bool verifyThermalGlobePlayerMarker(const RenderFrame& renderFrame, const ReadPi
     const auto sameHeight = [normalSphere](int height) {
         return std::abs(height - normalSphere) <= 1;
     };
-    const bool passed = shape && normalSphere >= 39 && normalSphere <= 46 && sameHeight(nearSphere) &&
+    // The red face stops short of the 92-pixel silhouette because of the thick outline at the rear corner.
+    const bool passed = shape && normalSphere >= 77 && normalSphere <= 81 && sameHeight(nearSphere) &&
         sameHeight(farSphere) && sameHeight(normalMap) && sameHeight(zoomedMap);
     std::printf("[thermal-globe-marker] compass shape=%d, globe %d/%d/%d px (far/default/near), flat %d/%d px (%s)\n",
         shape, farSphere, normalSphere, nearSphere, normalMap, zoomedMap, passed ? "PASS" : "FAIL");
