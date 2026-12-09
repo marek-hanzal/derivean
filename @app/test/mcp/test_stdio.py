@@ -147,9 +147,9 @@ def verify_planet(binary):
         print("Planet surface MCP passed")
 
 
-def verify_backpressure_disconnect(binary):
-    # Keep stdout open and unread after initializing. A full outbound pipe must
-    # not prevent the window from shutting down when the input pipe is closed.
+def verify_backpressure_shutdown(binary, *, close_input):
+    # Keep stdout open and unread after initializing. Verify shutdown on input
+    # disconnect and also when both streams stay open and the client stops reading.
     with subprocess.Popen([binary, "--mcp", "--free-surface-lab"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as process:
         try:
@@ -161,9 +161,11 @@ def verify_backpressure_disconnect(binary):
             for identifier in range(1, 71):
                 process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": identifier, "method": "tools/list"},
                                                separators=(",", ":")) + "\n")
-            process.stdin.close()
-            assert process.wait(timeout=10) == 0
-            print("MCP backpressure disconnect passed")
+            process.stdin.flush()
+            if close_input:
+                process.stdin.close()
+            assert process.wait(timeout=15) == 0
+            print(f"MCP backpressure {'disconnect' if close_input else 'timeout'} passed")
         finally:
             if process.poll() is None:
                 process.kill()
@@ -173,4 +175,5 @@ if __name__ == "__main__":
     executable = Path(sys.argv[1] if len(sys.argv) > 1 else ".out/app/derivean").resolve()
     verify_lab(executable)
     verify_planet(executable)
-    verify_backpressure_disconnect(executable)
+    verify_backpressure_shutdown(executable, close_input=True)
+    verify_backpressure_shutdown(executable, close_input=False)

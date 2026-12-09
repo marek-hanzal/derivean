@@ -20,7 +20,7 @@ The default scene is the post-impact planet surface. Optional `--surface` select
 - `game_set_running` sets live time explicitly. A pause lets the in-flight planetary calculation finish and cancels outstanding lab ticks. `game_reset` cancels queued work and restores the current seed or fixture at zero, paused.
 - `game_set_lab_profile` selects the raised wave or flat control and restores its starting state. The lab exposes height offsets, mobile speed, radiated energy, energy drift, and the captured crack and bridge diagnostics. The planet reports the current player region and global temperatures and radiation.
 
-`@app/src/mcp` owns the protocol and standard streams. Each scene owns its tool bindings and provides readings from the same confirmed state and clock operations the window uses. At most one request is dispatched per frame. The transport caps each incoming line at 32 KiB and holds only one unsent reply, leaving simulation work under its existing scheduling budget.
+`@app/src/mcp` owns the protocol and standard streams. Each scene owns its tool bindings and provides readings from the same confirmed state and clock operations the window uses. At most one request is dispatched per frame. The transport caps each incoming line at 32 KiB and holds only one unsent reply, leaving simulation work under its existing scheduling budget. If a full output pipe makes no progress for 10 seconds, the game logs the stall and closes the window.
 
 After a release build, run `python3 @app/test/mcp/test_stdio.py` from the repository root to verify the two production scenes through their stdio entry points.
 
