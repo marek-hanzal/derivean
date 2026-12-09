@@ -1,17 +1,16 @@
 #include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
 
-#include "cooling-channel/fn/AdvanceCoolingChannel.hpp"
-#include "cooling-channel/fn/InitializeCoolingChannel.hpp"
-#include "cooling-channel/fn/ReadCoolingChannelCell.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "free-surface-channel/fn/MeasureFreeSurfaceChannel.hpp"
 #include "free-surface-inspector/schema/FreeSurfaceLabReading.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-lab/fn/MakeFreeSurfaceLabState.hpp"
+#include "free-surface-lab/fn/MeasureFreeSurfaceLabEnergy.hpp"
 #include "free-surface-lab-view/fn/BuildFreeSurfaceLabFaces.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
-#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
+#include "layered-cooling-channel/fn/AdvanceLayeredChannel.hpp"
+#include "layered-cooling-channel/fn/InitializeLayeredChannel.hpp"
+#include "layered-cooling-channel/fn/ReadLayeredChannel.hpp"
 #include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
 #include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface-heating/schema/SurfaceHeatingPatch.hpp"
@@ -32,16 +31,15 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
-#include <numeric>
 #include <utility>
 
 namespace derivean::application {
 
 int runFreeSurfaceLab(SDL_Window* window) {
     using namespace freeSurfaceLab;
-    using namespace simulation::coolingChannel;
+    using namespace simulation::conductiveLayerColumn;
+    using namespace simulation::layeredCoolingChannel;
     using namespace engine::surfaceExplorer;
-    using namespace simulation::freeSurfaceChannel;
     using TimeControl = orbit::DesktopTimeControl;
     using TimeAction = TimeControl::Action;
 
@@ -76,17 +74,13 @@ int runFreeSurfaceLab(SDL_Window* window) {
     patch.relief.south = camera.south;
 
     bool flatStart = false;
-    auto state = initializeLiquidCoolingChannel(channelGeometry, channelMaterial, makeFreeSurfaceLabState(flatStart));
-    const auto energy = [&] {
-        const auto balance = measureFreeSurfaceChannel(channelGeometry, state.channel);
-        return (std::accumulate(state.cellEnthalpiesJoules.begin(), state.cellEnthalpiesJoules.end(), state.radiatedJoules) +
-            balance.kineticEnergyJoules + balance.potentialEnergyJoules);
-    };
+    auto state = initializeLayeredChannel(makeFreeSurfaceLabState(flatStart), channelGeometry.referenceDepthMeters, columnProperties);
     const auto relief = [&] {
-        const auto limits = std::ranges::minmax(state.channel.cellSurfaceOffsetsMeters);
+        const auto surface = readLayeredChannelSurface(state, channelMassPerMeter, channelGeometry.referenceDepthMeters);
+        const auto limits = std::ranges::minmax(surface.cellSurfaceOffsetsMeters);
         return limits.max - limits.min;
     };
-    double initialEnergy = energy();
+    double initialEnergy = measureFreeSurfaceLabEnergyJoules(state);
     double initialRelief = relief();
     std::vector<render::world::SurfaceVoxelFace> faces;
     std::array<glm::vec3, channelCellCount> cellEmissions{};
@@ -99,8 +93,8 @@ int runFreeSurfaceLab(SDL_Window* window) {
     bool solid = false;
     auto lastTick = SDL_GetTicksNS();
     const auto reset = [&] {
-        state = initializeLiquidCoolingChannel(channelGeometry, channelMaterial, makeFreeSurfaceLabState(flatStart));
-        initialEnergy = energy();
+        state = initializeLayeredChannel(makeFreeSurfaceLabState(flatStart), channelGeometry.referenceDepthMeters, columnProperties);
+        initialEnergy = measureFreeSurfaceLabEnergyJoules(state);
         initialRelief = relief();
         steps = 0;
         pendingLiveSeconds = 0.0;
@@ -162,9 +156,9 @@ int runFreeSurfaceLab(SDL_Window* window) {
                         case SDLK_F: flatStart = !flatStart; reset(); break;
                         case SDLK_R: applyTimeControl({TimeAction::Reset}); break;
                         case SDLK_1: applyTimeControl({TimeAction::Jump, 1.0}); break;
-                        case SDLK_2: applyTimeControl({TimeAction::Jump, 60.0}); break;
-                        case SDLK_3: applyTimeControl({TimeAction::Jump, 3600.0}); break;
-                        case SDLK_4: applyTimeControl({TimeAction::Jump, orbit::secondsPerDay}); break;
+                        case SDLK_2: applyTimeControl({TimeAction::Jump, 10.0}); break;
+                        case SDLK_3: applyTimeControl({TimeAction::Jump, 60.0}); break;
+                        case SDLK_4: applyTimeControl({TimeAction::Jump, 600.0}); break;
                         case SDLK_SPACE:
                             applyTimeControl({playing || pendingJumpSteps > 0 ? TimeAction::Pause : TimeAction::Live});
                             break;
@@ -185,7 +179,7 @@ int runFreeSurfaceLab(SDL_Window* window) {
         const auto simulationStart = SDL_GetTicksNS();
         while ((pendingJumpSteps > 0 || pendingLiveSeconds >= simulationStepSeconds) &&
             SDL_GetTicksNS() - simulationStart < jumpBudgetNanoseconds) {
-            auto next = advanceCoolingChannel(channelGeometry, channelMaterial, state, simulationStepSeconds);
+            auto next = advanceLayeredChannel(channelGeometry, columnProperties, state, simulationStepSeconds);
             if (!next) {
                 std::fprintf(stderr, "[free surface] The cooling step could not be completed.\n");
                 return 1;
@@ -198,7 +192,9 @@ int runFreeSurfaceLab(SDL_Window* window) {
             }
             ++steps;
             updated = true;
-            solid = std::ranges::none_of(state.cellEnthalpiesJoules, [](double enthalpy) { return enthalpy > 0.0; });
+            solid = std::ranges::all_of(state.columns, [](const auto& column) {
+                return std::ranges::all_of(column, [](const auto& layer) { return layer.enthalpyJoules <= 0.0; });
+            });
             if (solid) {
                 playing = false;
                 pendingLiveSeconds = 0.0;
@@ -206,30 +202,36 @@ int runFreeSurfaceLab(SDL_Window* window) {
             }
         }
         if (updated) {
-            faces = buildFreeSurfaceLabFaces(state.channel);
+            const auto surface = readLayeredChannelSurface(state, channelMassPerMeter, channelGeometry.referenceDepthMeters);
+            faces = buildFreeSurfaceLabFaces(surface);
             patch.fixtureFaces = faces;
+            constexpr std::size_t centerCell = channelCellCount / 2;
+            double centerBoundary = 0.0;
             for (std::size_t cell = 0; cell < cellEmissions.size(); ++cell) {
-                cellEmissions[cell] = render::world::computeSurfaceEmissionRadiance(
-                    readCoolingChannelCellTemperatureKelvin(channelGeometry, channelMaterial, state, cell));
+                const auto temperature = readRadiatingBoundaryKelvin(state.columns[cell].front(), columnProperties);
+                if (!temperature) return 1;
+                cellEmissions[cell] = render::world::computeSurfaceEmissionRadiance(*temperature);
+                if (cell == centerCell) centerBoundary = *temperature;
             }
             patch.fixtureCellEmissions = cellEmissions;
             inspector.updateTelemetry({
                 .isSimulationPaused = !playing,
                 .worldElapsedSimulationClock = simulation::time::makeSimulationClock(static_cast<double>(steps) * simulationStepSeconds),
             });
-            constexpr std::size_t centerCell = channelCellCount / 2;
             inspector.publishFreeSurfaceLab({
-                .surfaceOffsetsMeters = state.channel.cellSurfaceOffsetsMeters,
+                .surfaceOffsetsMeters = surface.cellSurfaceOffsetsMeters,
+                .centerLayers = state.columns[centerCell],
+                .columnProperties = &columnProperties,
                 .flatStart = flatStart,
                 .jumping = pendingJumpSteps > 0,
-                .solidCells = static_cast<std::size_t>(std::ranges::count_if(
-                    state.cellEnthalpiesJoules, [](double enthalpy) { return enthalpy <= 0.0; })),
+                .solid = solid,
                 .elapsedSeconds = static_cast<double>(steps) * simulationStepSeconds,
                 .initialReliefMeters = initialRelief,
-                .centerDepthMeters = channelGeometry.referenceDepthMeters + state.channel.cellSurfaceOffsetsMeters[centerCell],
-                .centerTemperatureKelvin = readCoolingChannelCellTemperatureKelvin(channelGeometry, channelMaterial, state, centerCell),
+                .centerDepthMeters = channelGeometry.referenceDepthMeters + surface.cellSurfaceOffsetsMeters[centerCell],
+                .surfaceTemperatureKelvin = centerBoundary,
+                .peakFlowMetersPerSecond = measurePeakMobileSpeedMetersPerSecond(state),
                 .radiatedJoules = state.radiatedJoules,
-                .relativeEnergyDrift = (energy() - initialEnergy) / initialEnergy,
+                .relativeEnergyDrift = (measureFreeSurfaceLabEnergyJoules(state) - initialEnergy) / initialEnergy,
             });
             updated = false;
         }

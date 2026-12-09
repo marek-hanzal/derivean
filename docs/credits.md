@@ -129,6 +129,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Katz, R. F., Spiegelman, M., & Langmuir, C. H. (2003)** and **Monteux, J., Andrault, D., & Samuel, H. (2016).** The channel uses the existing dry peridotite phase change contract and its latent heat. [Dry solidus and liquidus](https://doi.org/10.1029/2002GC000433) · [Fusion enthalpy](https://doi.org/10.1016/j.epsl.2016.05.010).
 - **Stefan, J. (1879)** and **Boltzmann, L. (1884).** The existing blackbody heat flux rule supplies the exposed top boundary in `@simulation/src/cooling-channel/fn/AdvanceCoolingChannel.cpp`. [Radiative transfer references](#thermal-optics-radiative-transfer--gpu-driven-rendering).
 
+- **Fourier, J. (1822)** and **Patankar, S. V. (1980).** [Conduction and control-volume references](#magma-ocean-physics--material-properties). The stratified bench uses paired conductive fluxes between adjacent enthalpy volumes in `@simulation/src/conductive-layer-column/fn/AdvanceConductiveLayerColumn.cpp`. The top couples the half-cell conductive resistance with the existing blackbody boundary. It uses the Table 1 silicate conductivity from Monteux, Qaddah, & Andrault (2023).
+
 ## Planetary Geometry & Numerical Methods
 
 - **DeRivean, original implementation.** [Engine Origin, revision 8dcee47f](https://github.com/marek-hanzal/derivean/tree/8dcee47f).

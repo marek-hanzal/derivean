@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cooling-channel/schema/CoolingChannelMaterial.hpp"
+#include "conductive-layer-column/schema/ConductiveColumnProperties.hpp"
 #include "free-surface-channel/schema/FreeSurfaceChannelGeometry.hpp"
 #include "phase-change/constant/DryPeridotitePhaseChange.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
@@ -28,6 +28,14 @@ inline constexpr simulation::coolingChannel::CoolingChannelMaterial channelMater
     .specificHeatCapacityJoulesPerKilogramKelvin = simulation::thermalSphere::referenceThermalSphere.specificHeatCapacityJoulesPerKilogramKelvin,
     .emissivity = simulation::thermalSphere::referenceThermalSphere.emissivity,
 };
+inline constexpr simulation::conductiveLayerColumn::ConductiveColumnProperties columnProperties{
+    .material = channelMaterial,
+    .conductivityWattsPerMeterKelvin = simulation::thermalSphere::referenceThermalSphere.thermalConductivityWattsPerMeterKelvin,
+    .densityKilogramsPerCubicMeter = channelGeometry.densityKilogramsPerCubicMeter,
+    .areaSquareMeters = channelGeometry.cellLengthMeters * channelGeometry.widthMeters,
+};
+inline constexpr double channelMassPerMeter =
+    columnProperties.densityKilogramsPerCubicMeter * columnProperties.areaSquareMeters;
 inline constexpr double simulationStepSeconds = 1.0 / 120.0;
 
 } // namespace derivean::application::freeSurfaceLab

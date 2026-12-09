@@ -3,6 +3,7 @@
 #include "cooling-channel/fn/CoolingChannelMass.hpp"
 #include "cooling-channel/fn/ReadCoolingChannelCell.hpp"
 #include "free-surface-channel/fn/AdvanceFreeSurfaceChannel.hpp"
+#include "free-surface-channel/fn/AdjustFreeSurfaceFaceMobility.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 
 #include <cmath>
@@ -25,13 +26,10 @@ namespace {
     if (!std::isfinite(newWeight)) return false;
     if (oldWeight == newWeight) return true;
     auto& weightedVelocity = state.channel.faceVelocitiesMetersPerSecond[face];
-    // Freezing removes moving mass. Melting adds mass at rest, which dilutes momentum.
-    const double ratio = newWeight < oldWeight ? newWeight / oldWeight : oldWeight / newWeight;
-    const double heatPerNeighbor = 0.25 * referenceFaceMass * weightedVelocity * weightedVelocity *
-        (1.0 - ratio) * (1.0 + ratio);
+    const double heatPerNeighbor = 0.5 * freeSurfaceChannel::adjustFreeSurfaceFaceMobility(
+        oldWeight, newWeight, referenceFaceMass, weightedVelocity);
     state.cellEnthalpiesJoules[face] += heatPerNeighbor;
     state.cellEnthalpiesJoules[face + 1] += heatPerNeighbor;
-    weightedVelocity *= ratio;
     state.faceDepthWeights[face] = newWeight;
     return std::isfinite(state.cellEnthalpiesJoules[face]) && std::isfinite(state.cellEnthalpiesJoules[face + 1]);
 }

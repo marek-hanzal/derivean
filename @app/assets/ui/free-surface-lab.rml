@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Free surface</title>
+    <title>DeRivean · Layered cooling</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -13,9 +13,9 @@
         <div class="time-jump-group simulation-time-actions">
             <button id="reset-time" class="time-jump-button">Reset</button>
             <button id="jump-one-second" class="time-jump-button">+1 s</button>
+            <button id="jump-ten-seconds" class="time-jump-button">+10 s</button>
             <button id="jump-one-minute" class="time-jump-button">+1 min</button>
-            <button id="jump-one-hour" class="time-jump-button">+1 h</button>
-            <button id="jump-one-day" class="time-jump-button">+1 d</button>
+            <button id="jump-ten-minutes" class="time-jump-button">+10 min</button>
         </div>
         <div class="time-jump-group simulation-time-actions">
             <button id="live-time" class="time-jump-button">Run</button>
@@ -28,10 +28,20 @@
             <div class="panel-heading">Closed channel</div>
             <div class="metric-row"><span class="metric-label">Initial level</span><span id="free-surface-start" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Center depth</span><span id="free-surface-center" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Center temperature</span><span id="free-surface-temperature" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Solid cells</span><span id="free-surface-solid-cells" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Peak liquid speed</span><span id="free-surface-speed" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Radiated energy</span><span id="free-surface-radiated" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Relative energy drift</span><span id="free-surface-energy-drift" class="metric-value"></span></div>
+        </div>
+        <div class="diagnostic-card">
+            <div class="panel-heading">Center column</div>
+            <div class="metric-row"><span class="metric-label">Surface</span><span id="free-surface-temperature" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Lowest layer</span><span id="free-surface-bottom-temperature" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Solid skin</span><span id="free-surface-skin" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Liquid by mass</span><span id="free-surface-liquid" class="metric-value"></span></div>
+            <div id="free-surface-depth-colors"></div>
+            <div class="metric-row surface-map-labels">
+                <span class="metric-label">Surface</span><span id="free-surface-depth-scale" class="metric-value"></span>
+            </div>
         </div>
     </div>
     <div class="diagnostic-card free-surface-relief">

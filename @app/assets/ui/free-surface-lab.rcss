@@ -43,3 +43,15 @@
     transform: translateY(-50%);
     background-color: #eba969;
 }
+
+#free-surface-depth-colors {
+    position: relative;
+    height: 8dp;
+    background-color: #121926;
+    margin: 8dp 0 3dp;
+}
+
+.thermal-layer-sample {
+    position: absolute;
+    height: 100%;
+}
