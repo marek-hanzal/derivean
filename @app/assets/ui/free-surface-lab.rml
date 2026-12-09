@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Crack transfer test</title>
+    <title>DeRivean · Thermal crack onset</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -21,6 +21,31 @@
             <button id="live-time" class="time-jump-button">Run</button>
             <button id="pause-time" class="time-jump-button">Pause</button>
             <span id="free-surface-status" class="metric-label"></span>
+        </div>
+    </div>
+    <div class="diagnostic-card free-surface-thermal-onset">
+        <div class="panel-heading simulation-time-heading">
+            <span>Thermal crack onset</span><span class="metric-label">Basalt strength proxy</span>
+        </div>
+        <div id="free-surface-thermal-onset-status" class="metric-label"></div>
+        <div class="thermal-onset-case">
+            <div class="metric-row">
+                <span id="free-surface-thermal-onset-lower-limit" class="metric-label"></span>
+                <span id="free-surface-thermal-onset-lower" class="metric-warm"></span>
+            </div>
+            <div id="free-surface-thermal-onset-lower-strip" class="thermal-onset-strip"></div>
+            <div class="metric-row"><span class="metric-label">Peak if free at onset</span><span id="free-surface-thermal-onset-lower-free" class="metric-value"></span></div>
+        </div>
+        <div class="thermal-onset-case">
+            <div class="metric-row">
+                <span id="free-surface-thermal-onset-upper-limit" class="metric-label"></span>
+                <span id="free-surface-thermal-onset-upper" class="metric-warm"></span>
+            </div>
+            <div id="free-surface-thermal-onset-upper-strip" class="thermal-onset-strip"></div>
+            <div class="metric-row"><span class="metric-label">Peak if free at onset</span><span id="free-surface-thermal-onset-upper-free" class="metric-value"></span></div>
+        </div>
+        <div class="metric-row surface-map-labels">
+            <span class="metric-label">West · 0 m</span><span class="metric-label">East</span>
         </div>
     </div>
     <div class="diagnostic-card free-surface-bending">

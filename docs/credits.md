@@ -22,7 +22,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Roylance, D. (2000).** *Trusses*, Example 4, and *Laminated Composite Plates*, §Thermal Effects. MIT 3.11, Mechanics of Materials. [Parallel displacement compatibility and force balance](https://ocw.mit.edu/courses/materials-science-and-engineering/3-11-mechanics-of-materials-fall-1999/c41082eb8e8022644f8de9a9f6f91c2c_MIT3_11F99_truss.pdf#page=11) and [thermoelastic stress and thickness-integrated resultants](https://ocw.mit.edu/courses/materials-science-and-engineering/3-11-mechanics-of-materials-fall-1999/f193c908ec10d95c0bc67c904b65397a_MIT3_11F99_laminates.pdf#page=12).
   - **Informs:** The [paired regional lid diagnostic](architecture.md#thermoelastic-load-between-regions) uses a common axial strain and balances the axial forces of two adjacent sections under differential cooling.
 - **Lamur, A., et al. (2018).** *Disclosing the temperature of columnar jointing in lavas.* Nature Communications, 9, 1432. [DOI](https://doi.org/10.1038/s41467-018-03842-4).
-  - **Informs:** The controlled comparison of free cooling and tensile stress under end restraint, with cooling referenced to the solidus. Material constants for the lid come from the forsterite references.
+  - **Informs:** The controlled comparison of free cooling and tensile stress under end restraint, with cooling referenced to the solidus. The [first-failure test](architecture.md#first-tensile-failure-from-cooling) uses the reported 12–18 MPa onset range for their restrained basalt samples (Fig. 3) as two sensitivity cases. Thermal expansion and elastic modulus use the separate forsterite references.
 
 ## Brittle fracture
 

@@ -5,7 +5,9 @@
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-lab/fn/MakeFreeSurfaceLabState.hpp"
 #include "free-surface-lab/fn/MeasureFreeSurfaceLabEnergy.hpp"
+#include "free-surface-lab-view/fn/MakeFreeSurfaceLabCamera.hpp"
 #include "free-surface-lab-view/fn/PublishFreeSurfaceLabFrame.hpp"
+#include "free-surface-thermal-onset/fn/ObserveFreeSurfaceThermalOnset.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "layered-cooling-channel/fn/AdvanceLayeredChannel.hpp"
@@ -19,8 +21,6 @@
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
-#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
-#include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -36,6 +36,7 @@ namespace derivean::application {
 
 int runFreeSurfaceLab(SDL_Window* window) {
     using namespace freeSurfaceLab;
+    using namespace freeSurfaceThermalOnset;
     using namespace simulation::layeredCoolingChannel;
     using namespace engine::surfaceExplorer;
     using TimeControl = orbit::DesktopTimeControl;
@@ -53,13 +54,7 @@ int runFreeSurfaceLab(SDL_Window* window) {
         return 1;
     }
 
-    SurfaceExplorer camera;
-    // Keep the whole cutaway visible from a slight angle above and to the side.
-    camera.chartMeters = {0.18 * channelHalfLengthMeters, 1.4 * channelHalfLengthMeters};
-    camera.altitudeMeters = 0.68 * channelHalfLengthMeters - eyeHeightMeters;
-    camera.yawRadians = std::atan2(-camera.chartMeters.x, camera.chartMeters.y);
-    camera.pitchRadians = std::atan2(channelGeometry.referenceDepthMeters - camera.altitudeMeters - eyeHeightMeters,
-        glm::length(camera.chartMeters));
+    const auto camera = makeFreeSurfaceLabCamera();
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, camera.chartMeters);
     const SurfaceNavigation navigation{};
@@ -90,6 +85,8 @@ int runFreeSurfaceLab(SDL_Window* window) {
     bool updated = true;
     bool solid = false;
     FreeSurfaceBendingTrial bending;
+    FreeSurfaceThermalOnsetHistory thermalOnset;
+    observeFreeSurfaceThermalOnset(thermalOnset, state, 0.0);
     auto lastTick = SDL_GetTicksNS();
     const auto reset = [&] {
         state = initializeLayeredChannel(makeFreeSurfaceLabState(flatStart), channelGeometry.referenceDepthMeters, columnProperties);
@@ -101,6 +98,8 @@ int runFreeSurfaceLab(SDL_Window* window) {
         playing = false;
         solid = false;
         bending = {};
+        thermalOnset = {};
+        observeFreeSurfaceThermalOnset(thermalOnset, state, 0.0);
         updated = true;
     };
 
@@ -205,6 +204,7 @@ int runFreeSurfaceLab(SDL_Window* window) {
                 pendingLiveSeconds -= simulationStepSeconds;
             }
             ++steps;
+            observeFreeSurfaceThermalOnset(thermalOnset, state, static_cast<double>(steps) * simulationStepSeconds);
             updated = true;
             solid = std::ranges::all_of(state.columns, [](const auto& column) {
                 return std::ranges::all_of(column, [](const auto& layer) { return layer.enthalpyJoules <= 0.0; });
@@ -225,7 +225,7 @@ int runFreeSurfaceLab(SDL_Window* window) {
                 .initialReliefMeters = initialRelief,
                 .radiatedJoules = state.radiatedJoules,
                 .relativeEnergyDrift = (measureFreeSurfaceLabEnergyJoules(state) - initialEnergy) / initialEnergy,
-            }, faces, cellEmissions)) {
+            }, thermalOnset, faces, cellEmissions)) {
                 std::fprintf(stderr, "[free surface] Could not publish the thermal view.\n");
                 return 1;
             }

@@ -43,6 +43,7 @@
 #include <vector>
 
 namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceShearTrial; struct FreeSurfaceLabReading; struct FreeSurfaceBendingTrial; }
+namespace derivean::application::freeSurfaceThermalOnset { struct FreeSurfaceThermalOnsetHistory; }
 namespace derivean::engine::surfaceExplorer { struct SurfaceRelief; }
 namespace derivean::render::world { struct PlanetSurfaceMap; }
 namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; struct PostImpactPlanetOrigin; }
@@ -109,6 +110,7 @@ public:
     bool initializeFreeSurfaceBendingControls();
     std::optional<FreeSurfaceBendingAction> takeFreeSurfaceBendingAction() noexcept;
     void publishFreeSurfaceBending(const FreeSurfaceBendingTrial& trial);
+    void publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& history);
     bool initializePlasticShearPreview();
     bool initializeInclinedShearPreview();
     bool initializeGranularSlopePreview();
