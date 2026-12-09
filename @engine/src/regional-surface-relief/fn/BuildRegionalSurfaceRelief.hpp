@@ -7,15 +7,18 @@
 namespace derivean::engine::surfaceExplorer {
 
 [[nodiscard]] inline RegionalSurfaceRelief buildRegionalSurfaceRelief(
-    const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling, double radiusMeters) noexcept {
+    const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling, double radiusMeters) {
     RegionalSurfaceRelief result{};
     for (std::size_t region = 0; region < result.columns.size(); ++region) {
         result.columns[region] = makeSurfaceVoxelColumn(
             cooling.surfaceContraction[region].volumeChangeCubicMetersPerSquareMeter, radiusMeters);
     }
     if (cooling.lidDeformation) {
-        result.lidDeformations = std::array{buildRegionalLidDeformation(*cooling.lidDeformation, 0),
-            buildRegionalLidDeformation(*cooling.lidDeformation, 1)};
+        const auto& lid = *cooling.lidDeformation;
+        result.lidDeformations.reserve(lid.contactCount);
+        for (std::size_t index = 0; index < lid.contactCount; ++index) {
+            result.lidDeformations.push_back(buildRegionalLidDeformation(lid, index));
+        }
     }
     return result;
 }

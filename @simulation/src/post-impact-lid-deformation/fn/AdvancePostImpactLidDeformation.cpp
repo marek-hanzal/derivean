@@ -23,11 +23,11 @@ namespace {
 } // namespace
 
 PostImpactLidDeformation advancePostImpactLidDeformation(PostImpactLidDeformation previous,
-    PostImpactSurfaceContraction sharedBank, const std::array<PostImpactSurfaceContraction, 2>& outerBanks,
+    PostImpactSurfaceContraction sharedBank, const std::array<PostImpactSurfaceContraction, shearFracture::maximumCoupledShearContacts>& outerBanks,
     std::optional<double> fractureAgeSeconds, bool holdPrimaryContact) {
     const auto& grid = postImpactPlanetGrid();
-    std::array<shearFracture::ShearContactLoading, 2> loading;
-    for (std::size_t index = 0; index < loading.size(); ++index) {
+    std::array<shearFracture::ShearContactLoading, shearFracture::maximumCoupledShearContacts> loading{};
+    for (std::size_t index = 0; index < previous.contactCount; ++index) {
         const auto& edge = grid.edges[previous.edgeIndices[index]];
         const double direction = edge.firstCellIndex == previous.sharedRegionIndex ? 1.0 : -1.0;
         const auto& outer = outerBanks[index];
@@ -35,14 +35,14 @@ PostImpactLidDeformation advancePostImpactLidDeformation(PostImpactLidDeformatio
         // Volume per reference area is radial displacement to first order in displacement / planet radius.
         const double offset = direction *
             (outer.volumeChangeCubicMetersPerSquareMeter - sharedBank.volumeChangeCubicMetersPerSquareMeter);
-        loading[index] = {depth, offset, direction, {dryFrictionPascals(0.25 * depth), dryFrictionPascals(0.75 * depth)}};
+        loading[index] = {depth, offset, direction, {dryFrictionPascals(0.25 * depth), dryFrictionPascals(0.75 * depth)}, edge.edgeLengthMeters};
     }
 
     const double stiffnessPascalsPerMeter = silicateElasticity::forsteriteShearModulusPascalsAt1200Kelvin /
         lidDeformationBankWidthMeters;
     const auto shear = shearFracture::advanceCoupledShear(previous.shear, loading, stiffnessPascalsPerMeter,
         ultramaficFracture::untreatedShearFractureEnergyJoulesPerSquareMeter, fractureAgeSeconds, holdPrimaryContact);
-    for (std::size_t index = 0; index < loading.size(); ++index) {
+    for (std::size_t index = 0; index < previous.contactCount; ++index) {
         const auto& before = previous.shear.contacts[index].bands;
         const auto& after = shear.contacts[index].bands;
         for (std::size_t band = 0; band < after.size(); ++band) {

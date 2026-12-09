@@ -11,8 +11,8 @@ namespace derivean::application {
 [[nodiscard]] inline bool placeExplorerAtLidDeformation(engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceRelief& relief, double radiusMeters, std::size_t contactIndex = 0) {
     using namespace engine::surfaceExplorer;
-    if (!relief.regions || !relief.regions->lidDeformations) return false;
-    const auto& site = (*relief.regions->lidDeformations)[contactIndex];
+    if (!relief.regions || contactIndex >= relief.regions->lidDeformations.size()) return false;
+    const auto& site = relief.regions->lidDeformations[contactIndex];
     // View either bank from six metres away on the lower side. This distance only positions the camera.
     constexpr double viewingDistanceMeters = 6.0;
     const auto first = glm::normalize(site.up - site.east * (viewingDistanceMeters / radiusMeters));

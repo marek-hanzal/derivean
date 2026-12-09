@@ -2,11 +2,13 @@
 
 #include "post-impact-planet/schema/PostImpactPlanetCooling.hpp"
 #include "regional-lid-deformation/fn/ReadRegionalLidVoxelStep.hpp"
+#include "shear-rim/fn/ReadShearRim.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 namespace derivean::application {
 
@@ -18,20 +20,21 @@ namespace {
         {"shearStressPascals", band.stressPascals},
         {"slipMeters", band.slipMeters},
         {"shearStressBeforeFracturePascals", band.stressBeforeFracturePascals},
-        {"availableFractureWorkJoulesPerMeter", band.availableFractureWorkJoulesPerMeter},
-        {"requiredFractureWorkJoulesPerMeter", band.requiredFractureWorkJoulesPerMeter},
+        {"availableFractureWorkJoules", band.availableFractureWorkJoules},
+        {"requiredFractureWorkJoules", band.requiredFractureWorkJoules},
     };
 }
 
 [[nodiscard]] nlohmann::json readLidContact(const simulation::postImpact::PostImpactLidDeformation& lid,
     const engine::surfaceExplorer::RegionalSurfaceRelief& relief, std::size_t contactIndex, double radiusMeters) {
     const auto& contact = lid.shear.contacts[contactIndex];
-    const auto& site = (*relief.lidDeformations)[contactIndex];
+    const auto& site = relief.lidDeformations[contactIndex];
     return {
         {"edgeIndex", lid.edgeIndices[contactIndex]},
         {"firstRegionIndex", site.firstRegion},
         {"secondRegionIndex", site.secondRegion},
         {"sharedSolidDepthMeters", contact.loading.sharedSolidDepthMeters},
+        {"strikeLengthMeters", contact.loading.strikeLengthMeters},
         {"freeVerticalOffsetMeters", contact.loading.imposedOffsetMeters},
         {"voxelStepMeters", engine::surfaceExplorer::readRegionalLidVoxelStepMeters(relief, site, radiusMeters)},
         {"shallow", readShearBand(contact.bands.front())},
@@ -42,16 +45,21 @@ namespace {
 
 [[nodiscard]] nlohmann::json readLidSupport(const simulation::postImpact::PostImpactLidDeformation& lid) {
     const auto& work = lid.shear.work;
+    const auto rim = simulation::shearFracture::readShearRim(lid.shear);
     return {
         {"sharedRegionIndex", lid.sharedRegionIndex},
         {"supportOffsetMeters", lid.shear.supportOffsetMeters},
+        {"contactCount", rim.contactCount},
+        {"throughCutContactCount", rim.throughCutContactCount},
+        {"throughCutAgeSeconds", rim.throughCutAgeSeconds ?
+            nlohmann::json(*rim.throughCutAgeSeconds) : nlohmann::json(nullptr)},
         {"neighborShallowStressChangeAtPrimaryFracturePascals", lid.shear.neighborShallowStressChangeAtPrimaryFracturePascals},
-        {"drivingWorkJoulesPerMeter", work.drivingWorkJoulesPerMeter},
-        {"confinementWorkJoulesPerMeter", work.confinementWorkJoulesPerMeter},
-        {"elasticEnergyJoulesPerMeter", work.elasticEnergyJoulesPerMeter},
-        {"fractureWorkJoulesPerMeter", work.fractureWorkJoulesPerMeter},
-        {"frictionHeatJoulesPerMeter", work.frictionHeatJoulesPerMeter},
-        {"releasedMechanicalEnergyJoulesPerMeter", work.releasedMechanicalEnergyJoulesPerMeter},
+        {"drivingWorkJoules", work.drivingWorkJoules},
+        {"confinementWorkJoules", work.confinementWorkJoules},
+        {"elasticEnergyJoules", work.elasticEnergyJoules},
+        {"fractureWorkJoules", work.fractureWorkJoules},
+        {"frictionHeatJoules", work.frictionHeatJoules},
+        {"releasedMechanicalEnergyJoules", work.releasedMechanicalEnergyJoules},
     };
 }
 
@@ -61,6 +69,12 @@ nlohmann::json readPlanetSurfaceMcp(const simulation::postImpact::PostImpactPlan
     std::size_t regionIndex, double groundElevationMeters, double altitudeMeters,
     const engine::surfaceExplorer::RegionalSurfaceRelief& relief, double radiusMeters) {
     const auto limits = std::ranges::minmax(planet.surfaceTemperaturesKelvin);
+    auto contacts = nlohmann::json::array();
+    if (planet.lidDeformation) {
+        for (std::size_t index = 0; index < relief.lidDeformations.size(); ++index) {
+            contacts.push_back(readLidContact(*planet.lidDeformation, relief, index, radiusMeters));
+        }
+    }
     return {
         {"impactSeed", std::to_string(seed)},
         {"regionCount", planet.surfaceTemperaturesKelvin.size()},
@@ -68,10 +82,9 @@ nlohmann::json readPlanetSurfaceMcp(const simulation::postImpact::PostImpactPlan
         {"maximumSurfaceTemperatureKelvin", limits.max},
         {"planetRadiatedJoules", planet.radiatedEnergyJoules},
         {"planetAbsorbedJoules", planet.absorbedEnergyJoules},
-        {"lidContact", planet.lidDeformation && relief.lidDeformations ?
-            readLidContact(*planet.lidDeformation, relief, 0, radiusMeters) : nlohmann::json(nullptr)},
-        {"neighborLidContact", planet.lidDeformation && relief.lidDeformations ?
-            readLidContact(*planet.lidDeformation, relief, 1, radiusMeters) : nlohmann::json(nullptr)},
+        {"lidContact", contacts.empty() ? nlohmann::json(nullptr) : contacts.front()},
+        {"neighborLidContact", contacts.size() < 2 ? nlohmann::json(nullptr) : contacts[1]},
+        {"lidContacts", std::move(contacts)},
         {"lidSupport", planet.lidDeformation ? readLidSupport(*planet.lidDeformation) : nlohmann::json(nullptr)},
         {"playerRegion", {
             {"index", regionIndex},

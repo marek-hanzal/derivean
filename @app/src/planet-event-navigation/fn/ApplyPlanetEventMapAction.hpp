@@ -27,8 +27,8 @@ namespace derivean::application {
     }
 
     bool atLidSeam = false;
-    if (relief.regions && relief.regions->lidDeformations) {
-        const auto& sites = *relief.regions->lidDeformations;
+    if (relief.regions) {
+        const auto& sites = relief.regions->lidDeformations;
         const auto site = std::ranges::find(sites, event->surfaceDirection, &engine::surfaceExplorer::RegionalLidDeformation::up);
         if (site != sites.end()) {
             atLidSeam = placeExplorerAtLidDeformation(explorer, relief, radiusMeters, static_cast<std::size_t>(site - sites.begin()));

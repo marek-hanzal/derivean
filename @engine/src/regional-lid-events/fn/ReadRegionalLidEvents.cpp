@@ -7,16 +7,16 @@ namespace derivean::engine::planetEvent {
 
 std::vector<PlanetEvent> readRegionalLidEvents(const simulation::postImpact::PostImpactPlanetCooling& cooling,
     const surfaceExplorer::RegionalSurfaceRelief& relief, double radiusMeters) {
-    if (!cooling.lidDeformation || !relief.lidDeformations) return {};
+    if (!cooling.lidDeformation || relief.lidDeformations.empty()) return {};
 
     const auto& lid = *cooling.lidDeformation;
     std::vector<PlanetEvent> events;
-    for (std::size_t index = 0; index < lid.edgeIndices.size(); ++index) {
+    for (std::size_t index = 0; index < lid.contactCount; ++index) {
         const auto& contact = lid.shear.contacts[index];
         const auto& bands = contact.bands;
         if (!bands.front().fractureAgeSeconds && !bands.back().fractureAgeSeconds) continue;
 
-        const auto& site = (*relief.lidDeformations)[index];
+        const auto& site = relief.lidDeformations[index];
         const auto identifierPrefix = "lid-edge-" + std::to_string(lid.edgeIndices[index]);
         const bool attached = contact.loading.sharedSolidDepthMeters > 0.0;
         const double voxelStepMeters = attached ?

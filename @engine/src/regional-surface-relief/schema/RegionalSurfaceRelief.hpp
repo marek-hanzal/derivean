@@ -5,13 +5,13 @@
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 
 #include <array>
-#include <optional>
+#include <vector>
 
 namespace derivean::engine::surfaceExplorer {
 
 struct RegionalSurfaceRelief {
     std::array<SurfaceVoxelColumn, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> columns;
-    std::optional<std::array<RegionalLidDeformation, 2>> lidDeformations;
+    std::vector<RegionalLidDeformation> lidDeformations;
 };
 
 } // namespace derivean::engine::surfaceExplorer

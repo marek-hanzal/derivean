@@ -9,6 +9,7 @@ struct ShearContactLoading {
     double imposedOffsetMeters = 0.0;
     double directionFromSharedBank = 1.0;
     std::array<double, 2> frictionLimitsPascals{};
+    double strikeLengthMeters = 0.0;
 
     bool operator==(const ShearContactLoading&) const = default;
 };

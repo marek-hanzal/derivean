@@ -41,9 +41,9 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
         includeColumns(relief->columns);
         if (relief->regions) {
             includeColumns(relief->regions->columns);
-            if (const auto& deformations = relief->regions->lidDeformations) {
+            if (const auto& deformations = relief->regions->lidDeformations; !deformations.empty()) {
                 std::array<double, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> margins{};
-                for (const auto& deformation : *deformations) {
+                for (const auto& deformation : deformations) {
                     const double margin = std::abs(deformation.firstVolumeCorrectionCubicMetersPerSquareMeter);
                     margins[deformation.firstRegion] += margin;
                     margins[deformation.secondRegion] += margin;

@@ -95,7 +95,12 @@ using namespace render::world;
         }
     }
     std::printf("[regional-relief] 100k yr: two occupied surfaces %.3f / %.3f m\n", lowerElevation, higherElevation);
-    return verifyRegionalLidDeformation(*cooled->planet, 0) && verifyRegionalLidDeformation(*cooled->planet, 1);
+    if (!cooled->planet->lidDeformation || cooled->planet->lidDeformation->contactCount != 6) return false;
+    bool allWallsMatch = true;
+    for (std::size_t index = 0; index < cooled->planet->lidDeformation->contactCount; ++index) {
+        allWallsMatch = verifyRegionalLidDeformation(*cooled->planet, index) && allWallsMatch;
+    }
+    return allWallsMatch;
 }
 
 [[nodiscard]] bool verifiesRegionalBoundary() {

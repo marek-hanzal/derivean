@@ -24,8 +24,8 @@ namespace derivean::application::test {
     constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
     if (!cooling.lidDeformation || !cooling.lidDeformation->shear.contacts[contactIndex].bands.front().fractureAgeSeconds) return false;
     const auto regionalRelief = buildRegionalSurfaceRelief(cooling, radiusMeters);
-    if (!regionalRelief.lidDeformations) return false;
-    const auto& site = (*regionalRelief.lidDeformations)[contactIndex];
+    if (contactIndex >= regionalRelief.lidDeformations.size()) return false;
+    const auto& site = regionalRelief.lidDeformations[contactIndex];
     SurfaceRelief relief{site.east, site.up, site.south, 0, {}, {}};
     relief.regions = regionalRelief;
     SurfaceExplorer explorer{site.east, site.up, site.south};

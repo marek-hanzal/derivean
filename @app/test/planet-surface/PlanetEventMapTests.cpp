@@ -75,8 +75,8 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     const auto syntheticSubVoxel = events.empty() ? std::vector<PlanetEvent>{} :
         std::vector<PlanetEvent>{{"small", PlanetEventKind::TerrainMovement, "Small", events.front().surfaceDirection,
             {}, 0.0, 0.004, 0.0}};
-    const bool source = events.size() == 6 && events[0].occurredAtSeconds && events[1].occurredAtSeconds &&
-        events[3].surfaceDirection == relief.regions->lidDeformations->back().up &&
+    const bool source = relief.regions->lidDeformations.size() == 6 && events.size() == 18 && events[0].occurredAtSeconds && events[1].occurredAtSeconds &&
+        events[3].surfaceDirection == relief.regions->lidDeformations[1].up &&
         events[3].surfaceDirection != events[0].surfaceDirection &&
         events[0].depthMeters > 0.0 && events[1].depthMeters > events[0].depthMeters &&
         queryPlanetEvents(syntheticSubVoxel, 0.001, {}, false).size() == 1 &&
@@ -178,14 +178,19 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         !navigation.opened && surfaceRadiusMeters * glm::length(surfaceExplorerDirection(explorer, surfaceRadiusMeters) -
             events.front().surfaceDirection) < 7.0;
     publish();
-    navigation.opened = true;
-    const bool visitedNeighbor = applyPlanetEventMapAction({PlanetEventMapAction::Kind::Visit, events[3].identifier}, events,
-        nullptr, navigation, controls, explorer, relief, surfaceRadiusMeters, aspectRatio) && !navigation.opened &&
-        surfaceRadiusMeters * glm::length(surfaceExplorerDirection(explorer, surfaceRadiusMeters) - events[3].surfaceDirection) < 7.0;
+    bool visitedPerimeter = true;
+    for (std::size_t edge = 0; edge < relief.regions->lidDeformations.size(); ++edge) {
+        navigation.opened = true;
+        const auto& event = events[edge * 3];
+        const bool visited = applyPlanetEventMapAction({PlanetEventMapAction::Kind::Visit, event.identifier}, events,
+            nullptr, navigation, controls, explorer, relief, surfaceRadiusMeters, aspectRatio);
+        visitedPerimeter = visitedPerimeter && visited && !navigation.opened &&
+            surfaceRadiusMeters * glm::length(surfaceExplorerDirection(explorer, surfaceRadiusMeters) - event.surfaceDirection) < 7.0;
+    }
     const bool zoom = verifiesZoomAndProjection();
-    const bool passed = focused && selection && reselection && threshold && independent && panelInput && traveled && visitedNeighbor && zoom;
-    std::printf("[planet-event-map] %s | focus=%d details=%d reselect=%d threshold=%d independent=%d panel input=%d primary visit=%d neighbor visit=%d zoom and projections=%d\n",
-        passed ? "PASS" : "FAIL", focused, selection, reselection, threshold, independent, panelInput, traveled, visitedNeighbor, zoom);
+    const bool passed = focused && selection && reselection && threshold && independent && panelInput && traveled && visitedPerimeter && zoom;
+    std::printf("[planet-event-map] %s | focus=%d details=%d reselect=%d threshold=%d independent=%d panel input=%d primary visit=%d perimeter visits=%d zoom and projections=%d\n",
+        passed ? "PASS" : "FAIL", focused, selection, reselection, threshold, independent, panelInput, traveled, visitedPerimeter, zoom);
     return passed;
 }
 

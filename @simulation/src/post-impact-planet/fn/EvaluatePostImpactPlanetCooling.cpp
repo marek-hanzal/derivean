@@ -43,14 +43,14 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
     if (!frame.lidDeformation) return;
     auto& lid = *frame.lidDeformation;
     const auto& grid = postImpactPlanetGrid();
-    const auto measureOuterBank = [&](std::size_t edgeIndex) {
-        const auto& edge = grid.edges[edgeIndex];
-        return measureRegionalContraction(session, frame,
+    std::array<PostImpactSurfaceContraction, shearFracture::maximumCoupledShearContacts> outerBanks{};
+    for (std::size_t index = 0; index < lid.contactCount; ++index) {
+        const auto& edge = grid.edges[lid.edgeIndices[index]];
+        outerBanks[index] = measureRegionalContraction(session, frame,
             edge.firstCellIndex == lid.sharedRegionIndex ? edge.secondCellIndex : edge.firstCellIndex);
-    };
+    }
     lid = advancePostImpactLidDeformation(lid, measureRegionalContraction(session, frame, lid.sharedRegionIndex),
-        {measureOuterBank(lid.edgeIndices.front()), measureOuterBank(lid.edgeIndices.back())},
-        fractureAgeSeconds, session.holdPrimaryLidContact);
+        outerBanks, fractureAgeSeconds, session.holdPrimaryLidContact);
 }
 
 [[nodiscard]] bool advancePlanetTrial(PostImpactPlanetSession& session, const RegionalCoolingFrame& current,

@@ -10,7 +10,8 @@ namespace derivean::simulation::postImpact {
 
 std::optional<PostImpactLidDeformation> selectPostImpactLidDeformation(
     std::span<const double> insolation, std::span<const double> initialTemperature) {
-    const auto& edges = postImpactPlanetGrid().edges;
+    const auto& grid = postImpactPlanetGrid();
+    const auto& edges = grid.edges;
     const auto forcingContrast = [&](const auto& edge) {
         return std::pair{std::abs(insolation[edge.secondCellIndex] - insolation[edge.firstCellIndex]),
             std::abs(initialTemperature[edge.secondCellIndex] - initialTemperature[edge.firstCellIndex])};
@@ -39,8 +40,19 @@ std::optional<PostImpactLidDeformation> selectPostImpactLidDeformation(
         sharedRegion = sharesFirst ? primary->firstCellIndex : primary->secondCellIndex;
     }
     if (neighbor == edges.end()) return std::nullopt;
-    return PostImpactLidDeformation{{static_cast<std::size_t>(primary - edges.begin()),
-        static_cast<std::size_t>(neighbor - edges.begin())}, sharedRegion};
+    PostImpactLidDeformation result{};
+    result.edgeIndices[0] = static_cast<std::size_t>(primary - edges.begin());
+    result.edgeIndices[1] = static_cast<std::size_t>(neighbor - edges.begin());
+    result.contactCount = 2;
+    result.sharedRegionIndex = sharedRegion;
+    const auto sideCount = grid.cellPolygonVertexCounts[sharedRegion];
+    if (sideCount > result.edgeIndices.size()) return std::nullopt;
+    for (std::size_t side = 0; side < sideCount; ++side) {
+        const auto edgeIndex = grid.cellIncidentEdgeIndices[sharedRegion][side];
+        if (edgeIndex == result.edgeIndices[0] || edgeIndex == result.edgeIndices[1]) continue;
+        result.edgeIndices[result.contactCount++] = edgeIndex;
+    }
+    return result;
 }
 
 } // namespace derivean::simulation::postImpact
