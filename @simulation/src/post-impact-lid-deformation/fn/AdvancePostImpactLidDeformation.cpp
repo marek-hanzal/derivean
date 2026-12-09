@@ -42,7 +42,7 @@ PostImpactLidDeformation advancePostImpactLidDeformation(PostImpactLidDeformatio
     const double stiffnessPascalsPerMeter = silicateElasticity::forsteriteShearModulusPascalsAt1200Kelvin /
         lidDeformationBankWidthMeters;
     // Reference hydrostatic balance supplies the weight at zero displacement.
-    // The incremental head contributes rho g times the effective communicating area (OpenStax 14.14).
+    // The incremental head contributes rho g times the effective communicating area (OpenStax 14.4).
     const double gravitationalStiffnessNewtonsPerMeter = mantleDensityKilogramsPerCubicMeter *
         surfaceGravityMetersPerSecondSquared * communicatingLidAreaSquareMeters(
             grid.cellAreasSquareMeters[previous.sharedRegionIndex], previous.surroundingAreaSquareMeters);
