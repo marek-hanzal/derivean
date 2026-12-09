@@ -31,6 +31,21 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **CODATA (2022).** *Standard acceleration of gravity*. NIST Fundamental Physical Constants. [Exact conventional value](https://physics.nist.gov/cgi-bin/cuu/Value?gn=).
   - **Informs:** The conventional standard gravity in `@simulation/src/gravity/constant/StandardGravity.hpp`.
 
+## Post-impact initial state
+
+- **Canup, R. M. (2004).** *Simulations of a late lunar-forming impact.* Icarus, 168(2), 433–456. [DOI](https://doi.org/10.1016/j.icarus.2003.09.028).
+  - **Informs:** The differentiated condensed-planet approximation and placement of metallic iron at the center, based on the disposition of the impactor's core (§4.1).
+- **Wang, H. S., Lineweaver, C. H., & Ireland, T. R. (2018).** *The elemental abundances (with uncertainties) of the most Earth-like planet.* Icarus, 299, 460–474. [DOI](https://doi.org/10.1016/j.icarus.2017.08.024).
+  - **Informs:** The total condensed mass, core radius and core mass fraction (§4.1), and the distinction between metallic core and bulk silicate inventory, in `@simulation/src/post-impact-initial-state/constant/PostImpactReference.hpp`.
+- **Lebrun, T., et al. (2013).** [Thermal evolution of an early magma ocean in interaction with the atmosphere](https://doi.org/10.1002/jgre.20068).
+  - **Informs:** The fully molten 4,000 K mantle potential-temperature endmember (§2.1), the heat capacity (Table 1) and the pressure-dependent liquid adiabat (Appendix B) in the post-impact sampler.
+- **Davies, C. J. (2015).** *Cooling history of Earth's core with high thermal conductivity.* Physics of the Earth and Planetary Interiors, 247, 65–79. [DOI](https://doi.org/10.1016/j.pepi.2015.03.007).
+  - **Informs:** The reference expansivity of liquid core material (Table 2) for the simplified core adiabat.
+- **Li, Q., Xian, J.-W., Zhang, Y., Sun, T., & Vočadlo, L. (2022).** *Thermal Properties of Liquid Iron at Conditions of Planetary Cores.* Journal of Geophysical Research: Planets, 127, e2021JE007015. [DOI](https://doi.org/10.1029/2021JE007015).
+  - **Informs:** The representative 850 J/(kg·K) sensible heat capacity of liquid iron (§5).
+- **Anzellini, S., Dewaele, A., Mezouar, M., Loubeyre, P., & Morard, G. (2013).** *Melting of iron at Earth's inner core boundary based on fast X-ray diffraction.* Science, 340(6131), 464–466. [DOI](https://doi.org/10.1126/science.1233514).
+  - **Informs:** The high-pressure melting-temperature comparison for the hot liquid-core endmember.
+
 ## Thermal buoyancy
 
 - **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1.* OpenStax. [§14.4 Archimedes’ Principle and Buoyancy](https://openstax.org/books/university-physics-volume-1/pages/14-4-archimedes-principle-and-buoyancy).
@@ -215,7 +230,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Pátek, J., Hrubý, J., Klomfar, J., Součková, M., & Harvey, A. H. (2009).** *Reference Correlations for Thermophysical Properties of Liquid Water at 0.1 MPa.* Journal of Physical and Chemical Reference Data, 38(1), 21–29. https://doi.org/10.1063/1.3043575
   - **Informs:** Equation (7), Table 5, and the 253.15–383.15 K validity interval for the shared liquid-water viscosity evaluation in `@simulation/src/material/fn/LiquidWaterViscosity.hpp`. Table 8 supplies the catalog verification values. IAPWS adopted the correlation in [SR6-08(2011)](https://iapws.org/technical-guidance/release/LiquidWater).
 - **CODATA / IUGG Earth Reference Parameters (Moritz, H., 2000).** *Geodetic Reference System 1980.* Journal of Geodesy, 74, 128–133. https://doi.org/10.1007/s001900050278
-  - **Informs:** Mean planetary radius (`6,371,000 m`) and standard surface gravity (`9.80665 m/s^2`) in `@simulation/src/planet/type/PlanetConfiguration.hpp`. The volume-equivalent GRS 80 radius, rounded to the nearest kilometre, sets the physical scale in `@simulation/src/thermal-sphere/constant/ReferenceThermalSphere.hpp`.
+  - **Informs:** Mean planetary radius (`6,371,000 m`) and standard surface gravity (`9.80665 m/s^2`) in `@simulation/src/planet/type/PlanetConfiguration.hpp`. The volume-equivalent GRS 80 radius, rounded to the nearest kilometre, sets the physical scale in `@simulation/src/thermal-sphere/constant/ReferenceThermalSphere.hpp` and `@simulation/src/post-impact-initial-state/constant/PostImpactReference.hpp`.
 
 ## Thermal Optics, Radiative Transfer & GPU-Driven Rendering
 

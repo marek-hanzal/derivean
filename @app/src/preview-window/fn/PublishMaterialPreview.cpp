@@ -23,6 +23,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return publishCoolingSettlingSphere(inspector, elapsedSeconds);
         case Preview::CoolingSettlingConvection:
             return publishCoolingSettlingSphere(inspector, elapsedSeconds, true);
+        case Preview::PostImpactState:
+            return inspector.publishPostImpactState();
         case Preview::ElasticSample:
             return inspector.initializeElasticSamplePreview();
         case Preview::ElasticShear:

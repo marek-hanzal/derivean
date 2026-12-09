@@ -14,6 +14,7 @@ constexpr PreviewWindow previewWindows[] = {
     {Preview::SettlingInterface, "--settling-interface", "DeRivean · Settling and solidification", "ui/settling-interface.rml"},
     {Preview::CoolingSettlingSphere, "--cooling-settling-sphere", "DeRivean · Whole sphere cooling and settling", "ui/cooling-settling-sphere.rml"},
     {Preview::CoolingSettlingConvection, "--compare-sphere-convection", "DeRivean · Whole sphere convection comparison", "ui/cooling-settling-convection.rml"},
+    {Preview::PostImpactState, "--year-zero", "DeRivean · Year 0 after Theia", "ui/post-impact-state.rml", false},
     {Preview::ElasticSample, "--elastic-sample", "DeRivean · Elastic compression", "ui/elastic-sample.rml", false},
     {Preview::ElasticShear, "--elastic-shear", "DeRivean · Elastic shear", "ui/elastic-sample.rml", false},
     {Preview::FlowDrivenShear, "--flow-driven-shear", "DeRivean · Flow-driven shear", "ui/elastic-sample.rml", false},

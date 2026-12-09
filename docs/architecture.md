@@ -15,6 +15,25 @@ The CPU experiment replaces planetary and surface-material evolution. The GPU re
 
 For parallel simulation work, keep workers parked while their queues are empty. Schedule frame-critical jobs with performance-core priority and background jobs with efficiency-core priority on supported hardware. Wake only the workers needed for the available batches. Measure useful work, wake-ups, and waits before increasing the worker count. The radial calculation evaluates only when the simulation clock changes. The current one-dimensional workload runs on the main thread.
 
+### Year zero after the Theia impact
+
+The planetary clock starts immediately after the Theia impact. Use the fully molten, radially averaged condensed Earth as the initial condition for the CPU experiment. This is a hot endmember. The initial condition collapses the impact shock, rapid deformation and metal redistribution into the starting state. Its inventory includes the condensed planet. The disk, ejecta and silicate vapor are outside that inventory. The initial pressure is measured from the outer boundary of the condensed mantle.
+
+Use the rounded GRS 80 volume-equivalent radius of **6,371 km**. Wang, Lineweaver & Ireland give **5.9722 × 10²⁴ kg** for Earth's mass, a **3,480 km** core radius and a **32.5%** core mass fraction. These present-day bulk measurements set the mass and geometry of the simplified post-impact Earth. Dividing the two masses by their spherical volumes gives effective densities of **10,995 kg/m³** for the core and **4,446 kg/m³** for the mantle. The hydrostatic pressure integrates $\rho GM(<r)/r^2$ to the mantle surface.
+
+Use **4,000 K** as the potential temperature of the mantle, from Lebrun et al. (2013), §2.1. In this profile that anchors the outermost condensed mantle. The physical radiating boundary during evolution follows its own heat balance. Integrate the liquid mantle adiabat $\mathrm{d}\ln T/\mathrm{d}P=\alpha(P)/(\rho c_p)$ with Lebrun et al.'s $c_p=1,000\ \mathrm{J/(kg\,K)}$ and pressure-dependent expansivity from equation B13 ($\alpha_0=3\times10^{-5}\ \mathrm{K}^{-1}$, $K_0=200\ \mathrm{GPa}$, $K'=4$, $m=0$). The initialization assumes thermal contact at the core–mantle boundary, which gives the two adiabats a shared boundary temperature. Use $\alpha=1.35\times10^{-5}\ \mathrm{K}^{-1}$ from Davies (2015) and $c_p=850\ \mathrm{J/(kg\,K)}$ from Li et al. (2022). The densities are fixed effective values for this initial calculation.
+
+| Depth below the condensed surface | Temperature | Pressure |
+| --- | ---: | ---: |
+| 0 km | 4,000 K | 0 GPa |
+| 1,445.5 km, halfway through the mantle | 5,386 K | 60.9 GPa |
+| 2,891 km, core–mantle boundary | 6,543 K | 123.4 GPa |
+| 6,371 km, center | 8,794 K | 328.1 GPa |
+
+Both regions start with a liquid volume fraction of one in this hot case. Lebrun et al.'s 4,000 K potential-temperature scenario melts the mantle down to the core–mantle boundary. The calculated core is hot relative to pure iron melting at comparable pressures. Canup's impact simulations show most retained impactor iron accumulating near the original core. The two-material approximation puts the entire **1.941 × 10²⁴ kg** modeled metallic inventory in the core. The **4.031 × 10²⁴ kg** bulk silicate mantle starts with zero separate metallic iron. Chemically bound iron is part of the bulk silicate material. The core uses metallic iron as a proxy for the iron-rich alloy.
+
+Use `post-impact-initial-state` as the owner of the profile and material inventories. Launch `derivean --year-zero` to see the sampled initial condition. The cooling and settling comparisons have their own controlled initial states. [Post-impact references](credits.md#post-impact-initial-state)
+
 ### Uniform thermal reservoir
 
 The one-temperature solution is the analytic limit of a perfectly mixed sphere. It provides an independent radiative baseline. The running scene uses the same initial sphere and radiative law with finite heat transport by depth. The sphere has uniform composition and fixed density, sensible heat capacity, conductivity, and emissivity. The phase fraction evolves with temperature. Incoming radiation and core–mantle differentiation are separate physical processes.
@@ -155,7 +174,7 @@ The full-sphere preview offers jumps of one and ten minutes and one hour. A slee
 
 ### Radial convection in the cooling and settling sphere
 
-Launch `derivean --compare-sphere-convection` to compare the first hour of cooling and settling with the internal convective heat flux off and on. Both runs begin with the two-layer comparison's uniform reference state at the iron fusion temperature (1,811 K). This shared control isolates the flux. The planetary scenario's year zero is immediately after the impact with Theia. Establishing its initial thermal and composition profiles is a separate calibration.
+Launch `derivean --compare-sphere-convection` to compare the first hour of cooling and settling with the internal convective heat flux off and on. Both runs begin with the two-layer comparison's uniform reference state at the iron fusion temperature (1,811 K). This shared control isolates the flux. The [planetary year-zero state](#year-zero-after-the-theia-impact) specifies the separate starting profile for the Earth after the impact.
 
 Reuse the existing mixing-length law for the local inward temperature gradient, gravity from the enclosed mixture mass and the distance to the closer of the packed surface layer and center. Use the higher adjacent frozen volume fraction for the viscosity closure, and the smaller adjacent liquid silicate fraction as the active carrier area. The carrier's sensible volumetric heat capacity converts eddy diffusivity into a heat conductance. The implicit step pairs this flux with molecular conduction on the same face and preserves the two species inventories. The step uses conductances from the last confirmed state and measures outward convective flux from the accepted thermal profile. Composition transport follows the existing gravitational counterflow. This comparison treats the carrier as incompressible with the same constant-property phase curves as the baseline.
 

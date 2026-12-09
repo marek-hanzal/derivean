@@ -74,6 +74,7 @@ public:
     void updateCoolingSettlingSphere(const simulation::coolingSettlingSphere::CoupledSphereState& state);
     void updateCoolingSettlingComparison(const simulation::coolingSettlingSphere::CoupledSphereState& conductive,
         const simulation::coolingSettlingSphere::CoupledSphereState& convecting);
+    bool publishPostImpactState();
     bool initializeElasticSamplePreview(ElasticSampleMode mode = ElasticSampleMode::Compression);
     bool initializeViscousMomentumPreview();
     bool initializeConnectedColumnPreview();

@@ -81,6 +81,7 @@ constexpr GpuContractSuite suites[]{
     {"settling-interface-inspector", {}, runDeviceContract<verifySettlingInterfaceInspector>},
     {"cooling-settling-inspector", {}, runDeviceContract<verifyCoolingSettlingInspector>},
     {"cooling-settling-convection", {}, runDeviceContract<verifyCoolingSettlingComparison>},
+    {"post-impact-inspector", {}, runDeviceContract<verifyPostImpactInspector>},
     {"connected-column-inspector", {}, runDeviceContract<verifyConnectedColumnInspector>},
     {"viscous-momentum-inspector", {}, runDeviceContract<verifyViscousMomentumInspector>},
     {"elastic-sample-inspector", {}, runDeviceContract<verifyElasticSampleInspector>},

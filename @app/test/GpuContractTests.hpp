@@ -17,6 +17,7 @@ bool verifySettledCoolingInspector(const render::device::GraphicsDevice& graphic
 bool verifySettlingInterfaceInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyCoolingSettlingInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyCoolingSettlingComparison(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyPostImpactInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyConnectedColumnInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyViscousMomentumInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyElasticSampleInspector(const render::device::GraphicsDevice& graphicsDevice);
