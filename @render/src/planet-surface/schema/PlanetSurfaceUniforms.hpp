@@ -10,8 +10,12 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 eyeMetersAndRadius;
     glm::vec4 localSunAndCellsPerSide;
     glm::vec4 emissionRadiance;
+    glm::vec4 worldEastAndGrainOffsetX;
+    glm::vec4 worldUpAndGrainOffsetY;
+    glm::vec4 worldSouthAndGrainOffsetZ;
+    glm::ivec4 grainAnchorWholeMeters;
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 112U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 176U);
 
 } // namespace derivean::render::world

@@ -162,6 +162,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     SurfaceChunkStream stream{};
     SurfaceExplorer explorer;
     updateSurfaceChunkStream(stream, explorer.chartMeters);
+    int nearSurfaceContrast = 0;
     const auto sampleFrame = [&](double temperature, bool readback, double& elapsedMilliseconds, std::array<int, 2>& brightness) {
         const auto start = std::chrono::steady_clock::now();
         auto* commands = SDL_AcquireGPUCommandBuffer(device);
@@ -190,11 +191,19 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         if (!finished || !readback) return finished;
         const auto* pixels = static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(device, download.get(), false));
         if (!pixels) return false;
-        const auto luminance = [&](std::uint32_t row) {
-            const auto* pixel = pixels + (row * width + width / 2U) * 4U;
+        const auto luminance = [&](std::uint32_t row, std::uint32_t column = width / 2U) {
+            const auto* pixel = pixels + (row * width + column) * 4U;
             return (pixel[0] + pixel[1] + pixel[2]) / 3;
         };
         brightness = {luminance(height / 4U), luminance(3U * height / 4U)};
+        int darkestGrain = 255;
+        int brightestGrain = 0;
+        for (auto column = width / 4U; column < 3U * width / 4U; ++column) {
+            const int grain = luminance(5U * height / 6U, column);
+            darkestGrain = std::min(darkestGrain, grain);
+            brightestGrain = std::max(brightestGrain, grain);
+        }
+        nearSurfaceContrast = brightestGrain - darkestGrain;
         // Below the horizon the sphere covers every pixel. A sky pixel here exposes a seam.
         bool surfaceCovered = true;
         for (auto pixel = (height * 2U / 3U) * width; pixel < height * width; ++pixel) {
@@ -206,8 +215,11 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     };
     std::array<int, 2> hot{}, cold{};
     double elapsedMilliseconds = 0.0;
-    if (!sampleFrame(initial->surfaceTemperatureKelvin, true, elapsedMilliseconds, hot) ||
-        !sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold)) return false;
+    if (!sampleFrame(initial->surfaceTemperatureKelvin, true, elapsedMilliseconds, hot)) return false;
+    const int hotContrast = nearSurfaceContrast;
+    if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold)) return false;
+    std::printf("[planet-surface] nearby material grain varies by %d/%d levels (hot/cooled)\n", hotContrast, nearSurfaceContrast);
+    if (hotContrast < 4 || nearSurfaceContrast < 4 || hotContrast > 35 || nearSurfaceContrast > 35) return false;
     std::printf("[planet-surface] sky %d/%d and ground %d/%d at %.1f/%.1f K\n", hot[0], cold[0], hot[1], cold[1],
         initial->surfaceTemperatureKelvin, cooled->surfaceTemperatureKelvin);
     if (hot[0] != cold[0] || hot[1] <= cold[1] + 12 || cold[1] <= cold[0] + 4) return false;
