@@ -30,7 +30,11 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
         }
     }
     float3 thermalRadiance = uniforms.emissionRadiance.xyz;
-    if (region == 10u) {
+    // The cutaway uses the liquid fixture temperature with a darker section fill.
+    const uint liquidFixtureRegion = 10u;
+    const uint liquidCutawayRegion = liquidFixtureRegion + 1u;
+    const bool liquidCutaway = region == liquidCutawayRegion;
+    if (region == liquidFixtureRegion || liquidCutaway) {
         thermalRadiance = uniforms.liquidFixtureEmission.xyz;
     } else if (region != 0u) {
         thermalRadiance = uniforms.patchColumns[region - 1u].xyz;
@@ -43,6 +47,8 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float2 faceCoordinates = readSurfaceFaceCoordinates(voxelCoordinates, input.materialFaceAxis);
     const float grain = surfaceVoxelGain(voxelCoordinates, faceCoordinates, originCells, input.materialFaceAxis);
     float3 color = encodeLinearToSrgb(saturate(displayLinear * grain));
+    const float cutawayDisplayShade = 0.64;
+    if (liquidCutaway) color *= cutawayDisplayShade;
     if (uniforms.voxelGridVisible != 0u) {
         color *= 1.0 - 0.22 * evaluateSurfaceVoxelGrid(faceCoordinates);
     }

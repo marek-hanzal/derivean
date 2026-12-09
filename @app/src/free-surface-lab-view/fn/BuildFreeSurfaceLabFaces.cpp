@@ -41,7 +41,7 @@ std::vector<render::world::SurfaceVoxelFace> buildFreeSurfaceLabFaces(
         const float height = static_cast<float>(channelGeometry.referenceDepthMeters + state.cellSurfaceOffsetsMeters[cell]);
         faces.push_back({{west, north, east, south}, {height, height, 0.0f, surfaceLiquidFixtureMaterial}});
         faces.push_back({{west, south, east, south}, {static_cast<float>(cutawayBaseElevationMeters), height,
-            1.0f, surfaceLiquidFixtureMaterial}});
+            1.0f, surfaceLiquidCutawayMaterial}});
         if (cell == 0) continue;
         const float previousHeight = static_cast<float>(channelGeometry.referenceDepthMeters + state.cellSurfaceOffsetsMeters[cell - 1]);
         if (height == previousHeight) continue;
