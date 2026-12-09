@@ -2,6 +2,7 @@
 
 #include "crack-bridge-tension/constant/AnnealedGlassBridgeReference.hpp"
 #include "crack-bridge-tension/fn/EvaluateCrackBridgeTension.hpp"
+#include "free-surface-crack-fill/fn/PrepareFreeSurfaceCrackFill.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-thermal-onset/constant/FreeSurfaceThermalStrength.hpp"
 #include "post-impact-lid-bond/constant/OlivineCleavage.hpp"
@@ -46,7 +47,9 @@ std::optional<FreeSurfaceThermalLoadTransfer> readFreeSurfaceThermalLoadTransfer
             annealedGlassBridgeStiffnessPerAreaNewtonsPerCubicMeter, annealedGlassBridgeTensileStrengthPascals,
             restraint.restrainedContractionMeters);
     }
-    return FreeSurfaceThermalLoadTransfer{std::move(*onset), *transfer, annealedBridgeTrial};
+    auto fillTrial = transfer->weakStripOpens ? freeSurfaceCrackFill::prepareFreeSurfaceCrackFill(
+        strip, onset->sectionsAtThreshold, transfer->restraint) : std::nullopt;
+    return FreeSurfaceThermalLoadTransfer{std::move(*onset), *transfer, annealedBridgeTrial, std::move(fillTrial)};
 }
 
 } // namespace derivean::application::freeSurfaceThermalLoadTransfer

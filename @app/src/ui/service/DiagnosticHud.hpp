@@ -113,7 +113,7 @@ public:
     bool handleFreeSurfaceCrackContactKey(SDL_Keycode key);
     std::optional<FreeSurfaceBendingAction> takeFreeSurfaceBendingAction() noexcept;
     void publishFreeSurfaceBending(const FreeSurfaceBendingTrial& trial);
-    void publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& history);
+    void publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& history, double elapsedSeconds);
     bool initializePlasticShearPreview();
     bool initializeInclinedShearPreview();
     bool initializeGranularSlopePreview();

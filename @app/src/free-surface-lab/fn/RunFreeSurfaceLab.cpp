@@ -33,7 +33,6 @@
 #include <utility>
 
 namespace derivean::application {
-
 int runFreeSurfaceLab(SDL_Window* window) {
     using namespace freeSurfaceLab;
     using namespace freeSurfaceThermalOnset;
@@ -172,6 +171,7 @@ int runFreeSurfaceLab(SDL_Window* window) {
                         case SDLK_2: applyTimeControl({TimeAction::Jump, 10.0}); break;
                         case SDLK_3: applyTimeControl({TimeAction::Jump, 60.0}); break;
                         case SDLK_4: applyTimeControl({TimeAction::Jump, 600.0}); break;
+                        case SDLK_5: applyTimeControl({TimeAction::Jump, 0.1}); break;
                         case SDLK_SPACE:
                             applyTimeControl({playing || pendingJumpSteps > 0 ? TimeAction::Pause : TimeAction::Live});
                             break;

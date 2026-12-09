@@ -1,6 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "free-surface-crack-bridge-inspector/fn/PublishFreeSurfaceCrackBridge.hpp"
+#include "free-surface-crack-fill-inspector/fn/PublishFreeSurfaceCrackFill.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-thermal-load-transfer-inspector/fn/PublishFreeSurfaceThermalLoadTransfer.hpp"
 #include "free-surface-thermal-onset/constant/FreeSurfaceThermalStrength.hpp"
@@ -75,7 +76,8 @@ void publishFailureRow(Rml::ElementDocument& document, const char* eventIdentifi
 
 } // namespace
 
-void DiagnosticHud::publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& history) {
+void DiagnosticHud::publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset::FreeSurfaceThermalOnsetHistory& history,
+    double elapsedSeconds) {
     if (!document_) return;
     auto& document = *document_;
     const auto& lower = history.lowerStrengthFailure;
@@ -102,6 +104,7 @@ void DiagnosticHud::publishFreeSurfaceThermalOnset(const freeSurfaceThermalOnset
         "free-surface-thermal-onset-upper-energy", "free-surface-thermal-onset-upper-strip", upper);
     publishFreeSurfaceThermalLoadTransfer(document, history.connectedStripTransfer);
     publishFreeSurfaceCrackBridge(document, history.connectedStripTransfer);
+    publishFreeSurfaceCrackFill(document, history.connectedStripTransfer, elapsedSeconds);
     if (freeSurfaceCrackContactControls_) {
         const auto& transfer = history.connectedStripTransfer;
         freeSurfaceCrackContactControls_->setReference(transfer ? &transfer->transfer : nullptr);

@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Cooled crack bridge</title>
+    <title>DeRivean · Crack fill</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -12,6 +12,7 @@
         </div>
         <div class="time-jump-group simulation-time-actions">
             <button id="reset-time" class="time-jump-button">Reset</button>
+            <button id="jump-tenth-second" class="time-jump-button">+0.1 s</button>
             <button id="jump-one-second" class="time-jump-button">+1 s</button>
             <button id="jump-ten-seconds" class="time-jump-button">+10 s</button>
             <button id="jump-one-minute" class="time-jump-button">+1 min</button>
@@ -83,6 +84,15 @@
         <div class="metric-row"><span class="metric-label">Glass bridge force / stretch</span><span id="crack-bridge-annealed" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Peak stress / limit</span><span id="crack-bridge-stress" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Work / stored</span><span id="crack-bridge-work" class="metric-value"></span></div>
+        <div class="section-divider"></div>
+        <div class="panel-heading simulation-time-heading">
+            <span>Crack fill</span><span id="crack-fill-status" class="metric-value"></span>
+        </div>
+        <div class="metric-row"><span class="metric-label">Age / fully solid</span><span id="crack-fill-time" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Full feed solid / liquid</span><span id="crack-fill-mass" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Full feed heat to walls</span><span id="crack-fill-heat" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">1/8 feed pull</span><span id="crack-fill-limited" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">Full feed pull</span><span id="crack-fill-full" class="metric-value"></span></div>
         <div class="section-divider"></div>
         <div class="panel-heading">Elastic skin test</div>
         <div class="time-jump-group">

@@ -28,7 +28,7 @@ bool publishFreeSurfaceLabFrame(ui::DiagnosticHud& inspector,
     reading.centerDepthMeters = channelGeometry.referenceDepthMeters + surface.cellSurfaceOffsetsMeters[centerCell];
     reading.peakFlowMetersPerSecond = measurePeakMobileSpeedMetersPerSecond(state);
     inspector.publishFreeSurfaceLab(reading);
-    inspector.publishFreeSurfaceThermalOnset(thermalOnset);
+    inspector.publishFreeSurfaceThermalOnset(thermalOnset, reading.elapsedSeconds);
     return true;
 }
 
