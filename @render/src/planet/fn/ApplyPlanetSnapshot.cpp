@@ -1,8 +1,6 @@
 #include "planet/fn/ApplyPlanetSnapshot.hpp"
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 #include "material/type/MaterialIdentifier.hpp"
-#include "planet/fn/ApplyPlanetAtmosphereSnapshot.hpp"
-#include "planet/fn/ApplyPlanetAtmosphereTracerSnapshot.hpp"
 #include "planet/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include <algorithm>
@@ -10,30 +8,16 @@
 
 namespace derivean::render::simulation {
 
-namespace {
-
-void ensurePlanetScalarVectorLength(std::vector<double>& field, std::size_t cellCount, double defaultValue = 0.0) {
-    if (field.size() < cellCount) {
-        field.resize(cellCount, defaultValue);
-    }
-}
-
-} // namespace
-
 bool applyPlanetSnapshotToWorldState(
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
     std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
-    std::span<const engine::gpu::GpuPlanetAtmosphereCellState> atmosphereSnapshot,
-    std::span<const engine::gpu::GpuPlanetAtmosphereTracerCellState> atmosphereTracerSnapshot,
     const PlanetReadbackMetadata& metadata
 ) {
     const std::size_t cellCount = worldState.planetGrid.totalCellCount;
     if (cellCount == 0U ||
         snapshot.size() != cellCount ||
-        mantleLayerSnapshot.size() != cellCount ||
-        (!atmosphereSnapshot.empty() && atmosphereSnapshot.size() != cellCount) ||
-        (!atmosphereTracerSnapshot.empty() && atmosphereTracerSnapshot.size() != cellCount)) {
+        mantleLayerSnapshot.size() != cellCount) {
         return false;
     }
     const double capturedElapsedTimeSeconds = derivean::simulation::time::toTotalSeconds(metadata.elapsedClock);
@@ -53,31 +37,75 @@ bool applyPlanetSnapshotToWorldState(
     livePlanet.elapsedSimulationClock = metadata.elapsedClock;
     livePlanet.elapsedTimeSeconds = capturedElapsedTimeSeconds;
     livePlanet.completedStepCount = metadata.completedStepCount;
-    ensurePlanetScalarVectorLength(livePlanet.solidFraction, cellCount);
+    if (livePlanet.solidFraction.size() < cellCount) {
+        livePlanet.solidFraction.resize(cellCount, 0.0);
+    }
     if (livePlanet.cellMaterialIdentifiers.size() < cellCount) {
         livePlanet.cellMaterialIdentifiers.resize(cellCount, livePlanet.primaryFluidMaterial);
     }
-    ensurePlanetScalarVectorLength(livePlanet.cumulativeRadiatedDepthTemperature, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.outgoingLongwaveFluxWattsPerSquareMeter, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.incomingShortwaveFluxWattsPerSquareMeter, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.cumulativeAbsorbedSolarDepthTemperature, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.mantleTemperatureDeltaKelvin, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.lowerMantleTemperatureDeltaKelvin, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.broadUpperMantleDeltaKelvin, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.crustThicknessMeters, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.basalGeothermalFluxWattsPerSquareMeter, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.cumulativeRadiogenicMantleDeltaKelvin, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.cumulativeGeothermalDepthTemperature, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.chemicalCrustThicknessMeters, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.crustFelsicFraction, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.crustAgeSeconds, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.lithosphereThicknessMeters, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.crustBulkDensityKilogramsPerCubicMeter, cellCount, 3300.0);
-    ensurePlanetScalarVectorLength(livePlanet.asthenosphereLog10ViscosityPascalSeconds, cellCount, 22.29);
-    ensurePlanetScalarVectorLength(livePlanet.dynamicTopographyMeters, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.upperMantleDepletedMeltMassKilogramsPerSquareMeter, cellCount, -1.0);
-    ensurePlanetScalarVectorLength(livePlanet.upperMantleReplenishedFertileFraction, cellCount);
-    ensurePlanetScalarVectorLength(livePlanet.upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter, cellCount);
+    if (livePlanet.cumulativeRadiatedDepthTemperature.size() < cellCount) {
+        livePlanet.cumulativeRadiatedDepthTemperature.resize(cellCount, 0.0);
+    }
+    if (livePlanet.outgoingLongwaveFluxWattsPerSquareMeter.size() < cellCount) {
+        livePlanet.outgoingLongwaveFluxWattsPerSquareMeter.resize(cellCount, 0.0);
+    }
+    if (livePlanet.incomingShortwaveFluxWattsPerSquareMeter.size() < cellCount) {
+        livePlanet.incomingShortwaveFluxWattsPerSquareMeter.resize(cellCount, 0.0);
+    }
+    if (livePlanet.cumulativeAbsorbedSolarDepthTemperature.size() < cellCount) {
+        livePlanet.cumulativeAbsorbedSolarDepthTemperature.resize(cellCount, 0.0);
+    }
+    if (livePlanet.mantleTemperatureDeltaKelvin.size() < cellCount) {
+        livePlanet.mantleTemperatureDeltaKelvin.resize(cellCount, 0.0);
+    }
+    if (livePlanet.lowerMantleTemperatureDeltaKelvin.size() < cellCount) {
+        livePlanet.lowerMantleTemperatureDeltaKelvin.resize(cellCount, 0.0);
+    }
+    if (livePlanet.broadUpperMantleDeltaKelvin.size() < cellCount) {
+        livePlanet.broadUpperMantleDeltaKelvin.resize(cellCount, 0.0);
+    }
+    if (livePlanet.crustThicknessMeters.size() < cellCount) {
+        livePlanet.crustThicknessMeters.resize(cellCount, 0.0);
+    }
+    if (livePlanet.basalGeothermalFluxWattsPerSquareMeter.size() < cellCount) {
+        livePlanet.basalGeothermalFluxWattsPerSquareMeter.resize(cellCount, 0.0);
+    }
+    if (livePlanet.cumulativeRadiogenicMantleDeltaKelvin.size() < cellCount) {
+        livePlanet.cumulativeRadiogenicMantleDeltaKelvin.resize(cellCount, 0.0);
+    }
+    if (livePlanet.cumulativeGeothermalDepthTemperature.size() < cellCount) {
+        livePlanet.cumulativeGeothermalDepthTemperature.resize(cellCount, 0.0);
+    }
+    if (livePlanet.chemicalCrustThicknessMeters.size() < cellCount) {
+        livePlanet.chemicalCrustThicknessMeters.resize(cellCount, 0.0);
+    }
+    if (livePlanet.crustFelsicFraction.size() < cellCount) {
+        livePlanet.crustFelsicFraction.resize(cellCount, 0.0);
+    }
+    if (livePlanet.crustAgeSeconds.size() < cellCount) {
+        livePlanet.crustAgeSeconds.resize(cellCount, 0.0);
+    }
+    if (livePlanet.lithosphereThicknessMeters.size() < cellCount) {
+        livePlanet.lithosphereThicknessMeters.resize(cellCount, 0.0);
+    }
+    if (livePlanet.crustBulkDensityKilogramsPerCubicMeter.size() < cellCount) {
+        livePlanet.crustBulkDensityKilogramsPerCubicMeter.resize(cellCount, 3300.0);
+    }
+    if (livePlanet.asthenosphereLog10ViscosityPascalSeconds.size() < cellCount) {
+        livePlanet.asthenosphereLog10ViscosityPascalSeconds.resize(cellCount, 22.29);
+    }
+    if (livePlanet.dynamicTopographyMeters.size() < cellCount) {
+        livePlanet.dynamicTopographyMeters.resize(cellCount, 0.0);
+    }
+    if (livePlanet.upperMantleDepletedMeltMassKilogramsPerSquareMeter.size() < cellCount) {
+        livePlanet.upperMantleDepletedMeltMassKilogramsPerSquareMeter.resize(cellCount, -1.0);
+    }
+    if (livePlanet.upperMantleReplenishedFertileFraction.size() < cellCount) {
+        livePlanet.upperMantleReplenishedFertileFraction.resize(cellCount, 0.0);
+    }
+    if (livePlanet.upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter.size() < cellCount) {
+        livePlanet.upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter.resize(cellCount, 0.0);
+    }
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const engine::gpu::GpuPlanetCellState& gpuState = snapshot[cellIndex];
         livePlanet.fluidDepthMeters[cellIndex] = static_cast<double>(gpuState.fluidDepthMeters);
@@ -168,34 +196,20 @@ bool applyPlanetSnapshotToWorldState(
             static_cast<double>(gpuState.cumulativeGeothermalDepthTemperatureLow);
     }
 
-    if (!atmosphereSnapshot.empty()) {
-        applyPlanetAtmosphereSnapshotToPlanetState(livePlanet, atmosphereSnapshot, cellCount);
-    }
-    if (!atmosphereTracerSnapshot.empty()) {
-        applyPlanetAtmosphereTracerSnapshotToPlanetState(livePlanet, atmosphereTracerSnapshot, cellCount);
-    }
-
     worldState.lastSynchronizedPlanetClock = metadata.elapsedClock;
     worldState.lastSyncedPlanetTimeSeconds = capturedElapsedTimeSeconds;
-    const AtmosphereInitialEnergyBaseline initialAtmosphereBaseline{
-        worldState.initialPlanetState.initialTotalAtmosphereMassKilograms,
-        worldState.initialPlanetState.initialTotalLowerAtmosphereThermalEnergyJoules,
-        worldState.initialPlanetState.initialTotalUpperAtmosphereThermalEnergyJoules,
-        worldState.initialPlanetState.initialTotalAtmosphereKineticEnergyJoules,
-        worldState.initialPlanetState.initialTotalAtmosphereSurfaceGeopotentialEnergyJoules,
-        metadata.atmosphereDynamicsSubstepDurationSeconds,
-        metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond,
-        worldState.initialPlanetState.initialTotalAtmosphereTracerMassKilograms,
-        worldState.initialPlanetState.initialTotalAtmosphereTracerEnthalpyJoules,
-    };
     worldState.latestPlanetDiagnostics = computeGpuPlanetDiagnostics(
-        worldState.planetGrid, worldState.planetConfiguration,
-        snapshot, mantleLayerSnapshot, atmosphereSnapshot, atmosphereTracerSnapshot,
+        worldState.planetGrid,
+        worldState.planetConfiguration,
+        snapshot,
+        mantleLayerSnapshot,
         worldState.initialPlanetState.initialTotalFluidMassKilograms,
         worldState.initialPlanetState.initialTotalThermalEnergyJoules,
         worldState.initialPlanetState.initialTotalMantleEnergyJoules,
-        initialAtmosphereBaseline, metadata.elapsedClock, metadata.completedStepCount,
-        metadata.continuumStepDurationSeconds, worldState.efficiencyThreadPool.get()
+        metadata.elapsedClock,
+        metadata.completedStepCount,
+        metadata.continuumStepDurationSeconds,
+        worldState.efficiencyThreadPool.get()
     );
     livePlanet.cumulativeRadiatedEnergyJoules = worldState.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
     livePlanet.lastInstantaneousRadiatedPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiatedPowerWatts;
@@ -205,43 +219,7 @@ bool applyPlanetSnapshotToWorldState(
     livePlanet.lastInstantaneousRadiogenicPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiogenicPowerWatts;
     livePlanet.lastInstantaneousGeothermalPowerWatts = worldState.latestPlanetDiagnostics.instantaneousGeothermalPowerWatts;
     livePlanet.lastCourantFriedrichsLewyNumber = worldState.latestPlanetDiagnostics.courantFriedrichsLewyNumber;
-    livePlanet.surfaceAtmosphericPressurePascals =
-        worldState.latestPlanetDiagnostics.meanSurfaceAtmosphericPressurePascals;
-    livePlanet.cumulativeOutgassedAtmosphereMassKilograms =
-        worldState.latestPlanetDiagnostics.totalOutgassedAtmosphereMassKilograms;
-    livePlanet.cumulativeOutgassedAtmosphereEnergyJoules =
-        worldState.latestPlanetDiagnostics.totalOutgassedAtmosphereEnergyJoules;
-    livePlanet.cumulativeOutgassedAtmosphereSurfaceGeopotentialEnergyJoules =
-        worldState.latestPlanetDiagnostics.totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules;
-    livePlanet.cumulativeAtmosphereSurfaceGeopotentialWorkJoules =
-        worldState.latestPlanetDiagnostics.totalAtmosphereSurfaceGeopotentialWorkJoules;
     return true;
-}
-
-bool applyPlanetSnapshotToWorldState(
-    engine::world::SimulationWorldState& worldState,
-    std::span<const engine::gpu::GpuPlanetCellState> snapshot,
-    std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
-    std::span<const engine::gpu::GpuPlanetAtmosphereCellState> atmosphereSnapshot,
-    const PlanetReadbackMetadata& metadata
-) {
-    return applyPlanetSnapshotToWorldState(
-        worldState, snapshot, mantleLayerSnapshot, atmosphereSnapshot,
-        std::span<const engine::gpu::GpuPlanetAtmosphereTracerCellState>{}, metadata
-    );
-}
-
-bool applyPlanetSnapshotToWorldState(
-    engine::world::SimulationWorldState& worldState,
-    std::span<const engine::gpu::GpuPlanetCellState> snapshot,
-    std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
-    const PlanetReadbackMetadata& metadata
-) {
-    return applyPlanetSnapshotToWorldState(
-        worldState, snapshot, mantleLayerSnapshot,
-        std::span<const engine::gpu::GpuPlanetAtmosphereCellState>{},
-        std::span<const engine::gpu::GpuPlanetAtmosphereTracerCellState>{}, metadata
-    );
 }
 
 } // namespace derivean::render::simulation

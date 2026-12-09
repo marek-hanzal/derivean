@@ -1,197 +1,40 @@
-#include "device/service/GraphicsDevice.hpp"
-#include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
-#include "frame/presentation/fn/PrepareWorldPresentation.hpp"
-#include "input/viewport/fn/DesktopViewportMetrics.hpp"
-#include "input/event/fn/HandleDesktopEvent.hpp"
-#include "input/type/DesktopInputState.hpp"
-#include "input/service/DesktopEventQueue.hpp"
-#include "input/service/OrbitalPointerPicking.hpp"
-#include "world/type/SimulationWorldState.hpp"
-#include "simulation/service/GpuSimulationEngine.hpp"
-#include "ui/fn/MeasureFramePreparationAndSubmissionMilliseconds.hpp"
-#include "ui/service/DiagnosticHud.hpp"
-#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/time/fn/WorldSimulationClock.hpp"
-#include "world/service/WorldRenderer.hpp"
+#include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
+#include "mcp/service/McpSession.hpp"
+#include "planet-surface/fn/RunPlanetSurface.hpp"
+#include "preview-window/fn/RunDesktopPreview.hpp"
+#include "preview-window/fn/SelectPreview.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include <algorithm>
-#include <chrono>
 #include <cstdio>
+#include <string_view>
 
-namespace {
-
-constexpr std::uint64_t kPlanetDiagnosticsReadbackIntervalFrames = 30ULL;
-
-int runDesktopWindow(SDL_Window* mainWindow) {
-    using namespace derivean;
-
-    application::input::DesktopEventQueue desktopEvents;
-    if (!desktopEvents.initialize(mainWindow)) {
-        std::fprintf(stderr, "[application] Could not initialize the desktop event queue: %s\n", SDL_GetError());
-        return 1;
+int main(int argumentCount, char** argumentValues) {
+    const std::string_view argument = argumentCount > 1 ? argumentValues[1] : "";
+    bool enableMcp = false;
+    for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
+        enableMcp |= std::string_view(argumentValues[argumentIndex]) == "--mcp";
     }
-    const auto initialViewport = application::input::readDesktopViewport(mainWindow);
-    if (!initialViewport) {
-        std::fprintf(stderr, "[application] Could not read window viewport: %s\n", SDL_GetError());
-        return 1;
-    }
-    auto viewport = *initialViewport;
-
-    // The device outlives every simulation, renderer, HUD and picking resource below.
-    render::device::GraphicsDevice graphicsDevice;
-    if (!graphicsDevice.initialize(mainWindow)) {
-        return 1;
-    }
-
-    engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(42ULL);
-
-    render::simulation::GpuSimulationEngine gpuSimulationEngine;
-    if (!gpuSimulationEngine.initialize(graphicsDevice, worldState)) {
-        return 1;
-    }
-
-    render::world::WorldRenderer worldRenderer;
-    if (!worldRenderer.initialize(graphicsDevice)) {
-        return 1;
-    }
-
-    application::ui::DiagnosticHud diagnosticOverlay;
-    if (!diagnosticOverlay.initialize(
-            graphicsDevice,
-            viewport.pixelWidth,
-            viewport.pixelHeight,
-            application::input::computeWindowPixelDensity(viewport)
-        )) {
-        return 1;
-    }
-
-    application::input::OrbitalPointerPicking orbitalPicking;
-    if (!orbitalPicking.initialize(graphicsDevice)) {
-        return 1;
-    }
-
-    application::input::DesktopInputState inputState{};
-    std::uint64_t previousCounterTicks = SDL_GetTicksNS();
-    std::uint64_t previousFrameTicks = previousCounterTicks;
-    std::uint64_t frameCounter = 0ULL;
-    double smoothedFramesPerSecond = 60.0;
-    double previousFramePreparationAndSubmissionMilliseconds = 0.0;
-
-    while (inputState.applicationRunning) {
-        const std::uint64_t currentCounterTicks = SDL_GetTicksNS();
-        const double currentWallClockSeconds = static_cast<double>(currentCounterTicks) * 1.0e-9;
-        const double wallDeltaSeconds = static_cast<double>(currentCounterTicks - previousCounterTicks) * 1.0e-9;
-        previousCounterTicks = currentCounterTicks;
-        // Charge the interval to the mode that was active before this frame's input changes it.
-        if (!gpuSimulationEngine.hasOrbitalTimeJumpBatchInFlight()) {
-            engine::world::accumulateLiveSimulationTime(worldState, wallDeltaSeconds);
+    std::string_view scene = argument;
+    derivean::application::McpSession mcp;
+    if (enableMcp) {
+        scene = {};
+        for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
+            const std::string_view option = argumentValues[argumentIndex];
+            if (option == "--mcp") continue;
+            if (!scene.empty() || (option != "--surface" && option != "--free-surface-lab")) {
+                std::fprintf(stderr, "[mcp] Usage: derivean --mcp [--surface | --free-surface-lab]\n");
+                return 1;
+            }
+            scene = option;
         }
-
-        // Publish completed planet readbacks and retire jump fences before processing input.
-        gpuSimulationEngine.pollCompletedReadbacks(worldState, false);
-
-        SDL_Event event{};
-        while (desktopEvents.poll(event)) {
-            application::input::handleDesktopEvent(
-                event,
-                mainWindow,
-                diagnosticOverlay,
-                worldState,
-                inputState,
-                viewport
-            );
-        }
-
-        if (!inputState.applicationRunning) {
-            break;
-        }
-        if (gpuSimulationEngine.hasOrbitalTimeJumpBatchInFlight()) {
-            // Keep pumping input while the presented batch completes (SDL timing contract in docs/credits.md).
-            SDL_Delay(1);
-            continue;
-        }
-        const double frameDeltaSeconds = std::clamp(
-            static_cast<double>(currentCounterTicks - previousFrameTicks) * 1.0e-9, 0.0005, 0.1
-        );
-        previousFrameTicks = currentCounterTicks;
-        smoothedFramesPerSecond = smoothedFramesPerSecond * 0.92 + (1.0 / frameDeltaSeconds) * 0.08;
-
-        const auto orbitalHover = orbitalPicking.update(worldState, inputState, viewport);
-
-        const auto framePreparationStartTime = std::chrono::steady_clock::now();
-        if (const auto requestedOverlayMode = diagnosticOverlay.consumePendingOrbitalDiagnosticOverlayMode()) {
-            worldState.cameraState.orbitalDiagnosticOverlayMode = *requestedOverlayMode;
-        }
-
-        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        if (commandBuffer == nullptr) {
-            std::fprintf(stderr, "[application] Could not acquire a frame command buffer: %s\n", SDL_GetError());
+        if (!mcp.open()) {
+            std::fprintf(stderr, "[mcp] Could not reserve stdin and stdout. Launch through an MCP stdio client.\n");
             return 1;
         }
-        SDL_GPUTexture* swapchainTexture = nullptr;
-        std::uint32_t swapchainWidth = 0;
-        std::uint32_t swapchainHeight = 0;
-        const bool requestPlanetSnapshot = (frameCounter % kPlanetDiagnosticsReadbackIntervalFrames == 0ULL);
-
-        if (SDL_WaitAndAcquireGPUSwapchainTexture(commandBuffer, mainWindow, &swapchainTexture, &swapchainWidth, &swapchainHeight) &&
-            swapchainTexture != nullptr) {
-            auto* depthTarget = graphicsDevice.prepareDepthTarget(swapchainWidth, swapchainHeight);
-
-            const float swapchainAspect = application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight);
-            diagnosticOverlay.updateTelemetry(application::frame::recordSimulationAndCaptureTelemetry(
-                commandBuffer,
-                gpuSimulationEngine,
-                worldState,
-                swapchainAspect,
-                application::input::computeNormalizedDesktopPointerPosition(inputState, viewport),
-                smoothedFramesPerSecond,
-                previousFramePreparationAndSubmissionMilliseconds,
-                requestPlanetSnapshot,
-                orbitalHover
-            ), currentWallClockSeconds);
-
-            const auto presentation = application::frame::prepareWorldPresentation(
-                worldState, swapchainAspect
-            );
-            const bool colorTargetReady = worldRenderer.drawWorld(
-                commandBuffer,
-                swapchainTexture,
-                depthTarget,
-                gpuSimulationEngine,
-                worldState,
-                presentation.viewProjection,
-                presentation.cameraPosition,
-                presentation.shadingDirection
-            );
-            if (colorTargetReady) {
-                diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
-            }
-
-            SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            orbitalPicking.rememberPresentedDepth(
-                frameFence != nullptr && worldRenderer.orbitalGlobeDepthRecorded() ? depthTarget : nullptr,
-                {swapchainWidth, swapchainHeight}, presentation.viewProjection, inputState.orbitalPointerGeneration
-            );
-            diagnosticOverlay.finishFrameSubmission(frameFence != nullptr);
-            gpuSimulationEngine.trackSubmittedFence(frameFence, true);
-        } else {
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
-        }
-
-        previousFramePreparationAndSubmissionMilliseconds =
-            application::ui::measureFramePreparationAndSubmissionMilliseconds(framePreparationStartTime);
-        ++frameCounter;
     }
-
-    return 0;
-}
-
-} // namespace
-
-int main(int /*argumentCount*/, char** /*argumentValues*/) {
-    using namespace derivean;
+    auto* session = enableMcp ? &mcp : nullptr;
+    const auto& preview = derivean::application::selectPreview(scene);
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
@@ -199,7 +42,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
     }
 
     SDL_Window* mainWindow = SDL_CreateWindow(
-        "DeRivean",
+        preview.title,
         1440,
         900,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
@@ -209,7 +52,13 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         SDL_Quit();
         return 1;
     }
-    const int exitCode = runDesktopWindow(mainWindow);
+    using derivean::application::Preview;
+    int exitCode;
+    switch (preview.kind) {
+        case Preview::Surface: exitCode = derivean::application::runPlanetSurface(mainWindow, session); break;
+        case Preview::FreeSurface: exitCode = derivean::application::runFreeSurfaceLab(mainWindow, session); break;
+        default: exitCode = derivean::application::runDesktopPreview(mainWindow, preview); break;
+    }
     SDL_DestroyWindow(mainWindow);
     SDL_Quit();
     return exitCode;

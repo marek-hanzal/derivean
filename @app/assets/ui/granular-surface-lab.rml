@@ -1,0 +1,44 @@
+<rml>
+<head>
+    <title>DeRivean · Dry granular surface</title>
+    <link type="text/rcss" href="hud.rcss"/>
+    <link type="text/rcss" href="thermal-globe.rcss"/>
+    <link type="text/rcss" href="elastic-sample.rcss"/>
+    <link type="text/rcss" href="granular-surface-lab.rcss"/>
+</head>
+<body>
+    <div class="elastic-sample-inspector">
+        <div class="elastic-sample-title">Dry granular surface</div>
+        <div class="diagnostic-card granular-surface-card">
+            <div class="panel-heading elastic-sample-heading">
+                <span>19 hexagonal cells</span><span id="granular-surface-phase" class="metric-value"></span>
+            </div>
+            <div class="granular-surface-actions">
+                <div class="time-jump-group">
+                    <button id="reset-granular-surface" class="time-jump-button">Reset</button>
+                    <button id="step-granular-surface" class="time-jump-button">Step</button>
+                    <button id="settle-granular-surface" class="time-jump-button">Settle</button>
+                </div>
+                <div class="time-jump-group">
+                    <button id="select-flat-granular-bed" class="time-jump-button">Flat bed</button>
+                    <button id="select-inclined-granular-bed" class="time-jump-button">Inclined bed</button>
+                </div>
+                <div class="time-jump-group">
+                    <button id="turn-granular-surface-left" class="time-jump-button">Rotate left</button>
+                    <button id="turn-granular-surface-right" class="time-jump-button">Rotate right</button>
+                </div>
+            </div>
+            <div id="granular-surface-status" class="metric-warm"></div>
+            <granular-surface-view id="granular-surface-profile"></granular-surface-view>
+            <div class="granular-surface-readings">
+                <div class="granular-surface-reading"><div class="metric-label">Step</div><div id="granular-surface-step" class="metric-value"></div></div>
+                <div class="granular-surface-reading"><div class="metric-label">Center thickness</div><div id="granular-surface-center" class="metric-value"></div></div>
+                <div class="granular-surface-reading"><div class="metric-label">Downhill shift</div><div id="granular-surface-downhill" class="metric-value"></div></div>
+                <div class="granular-surface-reading"><div class="metric-label">Mass</div><div id="granular-surface-mass" class="metric-value"></div></div>
+                <div class="granular-surface-reading"><div class="metric-label">Friction</div><div id="granular-surface-friction" class="metric-warm"></div></div>
+                <div class="granular-surface-reading"><div class="metric-label">Energy residual</div><div id="granular-surface-energy-residual" class="metric-value"></div></div>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

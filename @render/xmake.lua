@@ -1,16 +1,19 @@
--- Pure C++20 SDL_GPU + Slang hardware renderer (`derivean-render`).
+-- Pure C++23 SDL_GPU + Slang hardware renderer (`derivean-render`).
 -- Slang compiles native Metal libraries and DXIL at build time. C23 `#embed` embeds both formats.
 
 add_requires("libsdl3 3.4.20", {configs = {shared = false}})
 add_requires("glm 1.0.3")
+includes("packages/WebpDecoder.lua")
+add_requires("derivean-webp-decoder 1.6.0", {system = false})
 
 target("derivean-render")
     set_kind("static")
-    set_languages("cxx20")
+    set_languages("cxx23")
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})
     add_deps("derivean-engine")
     add_packages("libsdl3", "glm", {public = true})
+    add_packages("derivean-webp-decoder")
 
     on_load(function (target)
         local embeddedOutputPath = path.join(os.scriptdir(), "../.out/embedded/RenderResources.cpp")
@@ -101,6 +104,14 @@ target("derivean-render")
                 end
                 table.insert(entries, { key = "shader/" .. stemPath, file = path.unix(path.absolute(outputPath)) })
             end
+        end
+
+        local assetDirectory = path.join(renderDirectory, "assets")
+        local imageFiles = os.files(path.join(assetDirectory, "**.webp"))
+        table.sort(imageFiles)
+        for _, imagePath in ipairs(imageFiles) do
+            local relativePath = path.unix(path.relative(imagePath, assetDirectory))
+            table.insert(entries, {key = "image/" .. relativePath, file = path.unix(path.absolute(imagePath))})
         end
 
         os.mkdir(path.directory(embeddedOutputPath))

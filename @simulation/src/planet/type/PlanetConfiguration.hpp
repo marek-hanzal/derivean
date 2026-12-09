@@ -1,10 +1,10 @@
 #pragma once
 
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "gravity/constant/StandardGravity.hpp"
 #include "interior/type/PlanetInteriorConfiguration.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
-#include "planet/type/PlanetAtmosphereConfiguration.hpp"
 #include "planet/type/PlanetPhysicsToggles.hpp"
 
 #include <cstdint>
@@ -19,7 +19,7 @@ struct PlanetConfiguration {
 
     // Mean Earth reference parameters (Moritz 2000, GRS80).
     double planetRadiusMeters = 6371000.0;
-    double surfaceGravityMetersPerSecondSquared = 9.80665;
+    double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared;
 
     // Default initial planetary continuum material (Year-0 post-Theia molten ultramafic silicate mantle,
     // Solomatov 2000; Elkins-Tanton 2012). Switching to Water or Sand runs the exact same continuum solver.
@@ -42,9 +42,6 @@ struct PlanetConfiguration {
 
     // Slice 4.1: Deep interior mantle reservoir, 4-isotope radiogenic decay (U/Th/K), and conductive/convective crust.
     interior::PlanetInteriorConfiguration interiorConfiguration{};
-
-    // Epic #380 / #383: 2-layer dry planetary atmosphere parameters (enabled via physicsToggles.enablePlanetaryAtmosphere).
-    PlanetAtmosphereConfiguration atmosphereConfiguration{};
 
     // Dimensionless quadratic basal turbulent drag coefficient for deep continuum flow.
     double turbulentBasalDragCoefficient = 0.0025;

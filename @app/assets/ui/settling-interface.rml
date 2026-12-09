@@ -1,0 +1,52 @@
+<rml>
+<head>
+    <title>DeRivean · Settling and solidification</title>
+    <link type="text/rcss" href="hud.rcss"/>
+    <link type="text/rcss" href="thermal-globe.rcss"/>
+    <link type="text/rcss" href="coupled-settling.rcss"/>
+</head>
+<body>
+    <div class="diagnostic-card simulation-time-card">
+        <div class="panel-heading simulation-time-heading">
+            <span>Simulation time</span><span id="simulation-time" class="metric-value"></span>
+        </div>
+        <div class="time-jump-group simulation-time-actions">
+            <button id="reset-time" class="time-jump-button">Reset</button>
+            <button id="jump-tenth-second" class="time-jump-button">+0.1 s</button>
+            <button id="jump-one-second" class="time-jump-button">+1 s</button>
+            <button id="jump-ten-seconds" class="time-jump-button">+10 s</button>
+        </div>
+    </div>
+    <div class="coupled-inspector">
+        <div class="coupled-title">Settling and solidification</div>
+        <div class="coupled-layers">
+            <div class="diagnostic-card coupled-layer">
+                <div class="panel-heading coupled-layer-heading"><span>Outer layer</span><span id="interface-outer-depth" class="metric-value"></span></div>
+                <div id="interface-outer-temperature" class="coupled-temperature"></div>
+                <div class="metric-row"><span class="metric-label">Molten iron</span><span id="interface-outer-iron-melt" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Molten silicate</span><span id="interface-outer-silicate-melt" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Iron in layer</span><span id="interface-outer-iron-stock" class="metric-warm"></span></div>
+            </div>
+            <div class="diagnostic-card coupled-layer">
+                <div class="panel-heading coupled-layer-heading"><span>Inner layer</span><span id="interface-inner-depth" class="metric-value"></span></div>
+                <div id="interface-inner-temperature" class="coupled-temperature"></div>
+                <div class="metric-row"><span class="metric-label">Molten iron</span><span id="interface-inner-iron-melt" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Molten silicate</span><span id="interface-inner-silicate-melt" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Iron in layer</span><span id="interface-inner-iron-stock" class="metric-warm"></span></div>
+            </div>
+        </div>
+        <div class="diagnostic-card coupled-budget">
+            <div class="panel-heading">Flow across the interface</div>
+            <div class="metric-row"><span class="metric-label">Inward iron flux</span><span id="interface-flow" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Iron moved inward</span><span id="interface-transferred" class="metric-value"></span></div>
+        </div>
+        <div class="diagnostic-card coupled-budget">
+            <div class="panel-heading">Energy balance</div>
+            <div class="metric-row"><span class="metric-label">Radiating surface temperature</span><span id="interface-surface-temperature" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Radiated to space</span><span id="interface-radiated" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Heat from settling</span><span id="interface-heat-deposited" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Energy balance error</span><span id="interface-energy-error" class="metric-value"></span></div>
+        </div>
+    </div>
+</body>
+</rml>

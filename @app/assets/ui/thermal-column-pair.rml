@@ -1,0 +1,63 @@
+<rml>
+<head>
+    <title>DeRivean · Heat across mantle columns</title>
+    <link type="text/rcss" href="hud.rcss"/>
+    <link type="text/rcss" href="thermal-globe.rcss"/>
+    <link type="text/rcss" href="elastic-sample.rcss"/>
+    <link type="text/rcss" href="thermal-column-pair.rcss"/>
+</head>
+<body>
+    <div class="elastic-sample-inspector">
+        <div class="elastic-sample-title">Heat across mantle columns</div>
+        <div class="diagnostic-card thermal-pair-time">
+            <div class="panel-heading elastic-sample-heading">
+                <span>Simulation time</span><span id="thermal-elapsed-time" class="metric-value"></span>
+            </div>
+            <div class="time-jump-group thermal-pair-actions">
+                <button id="thermal-time-reset" class="time-jump-button">Reset</button>
+                <button id="thermal-time-ten-days" class="time-jump-button">+10 d</button>
+                <button id="thermal-time-hundred-days" class="time-jump-button">+100 d</button>
+                <button id="thermal-time-one-year" class="time-jump-button">+1 yr</button>
+            </div>
+            <div id="thermal-column-status" class="metric-warm"></div>
+        </div>
+        <div class="diagnostic-card thermal-pair-sample">
+            <div class="panel-heading elastic-sample-heading">
+                <span>Shared conducting faces</span><span id="thermal-cell-size" class="metric-value"></span>
+            </div>
+            <div class="thermal-pair-columns">
+                <div class="thermal-pair-column">
+                    <div class="panel-heading">Column A</div>
+                    <div class="metric-row thermal-pair-boundary">
+                        <span class="metric-label">Radiating surface</span><span id="thermal-first-surface-value" class="metric-value"></span>
+                    </div>
+                    <div id="thermal-first-upper" class="thermal-pair-cell">
+                        <span>Upper cell</span><span id="thermal-first-upper-value" class="metric-value"></span>
+                    </div>
+                    <div id="thermal-first-lower" class="thermal-pair-cell">
+                        <span>Lower cell</span><span id="thermal-first-lower-value" class="metric-value"></span>
+                    </div>
+                </div>
+                <div class="thermal-pair-column">
+                    <div class="panel-heading">Column B</div>
+                    <div class="metric-row thermal-pair-boundary">
+                        <span class="metric-label">Radiating surface</span><span id="thermal-second-surface-value" class="metric-value"></span>
+                    </div>
+                    <div id="thermal-second-upper" class="thermal-pair-cell">
+                        <span>Upper cell</span><span id="thermal-second-upper-value" class="metric-value"></span>
+                    </div>
+                    <div id="thermal-second-lower" class="thermal-pair-cell">
+                        <span>Lower cell</span><span id="thermal-second-lower-value" class="metric-value"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="diagnostic-card thermal-pair-balance">
+            <div class="panel-heading">Energy balance</div>
+            <div class="metric-row"><span class="metric-label">Conducted A → B</span><span id="thermal-lateral-energy" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Radiated to space</span><span id="thermal-emitted-energy" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Residual</span><span id="thermal-energy-residual" class="metric-value"></span></div>
+        </div>
+    </div>
+</body>
+</rml>

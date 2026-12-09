@@ -3,8 +3,7 @@
 #include "SkyAtmosphericShell.slang"
 #include "SkyDomeUniforms.slang"
 
-// IAU 2015 nominal solar radius R_sun = 6.957e8 m at 1 AU = 1.495978707e11 m -> angular radius 0.26645 deg (diameter 0.5329 deg).
-static const float kSolarAngularRadiusRadians = 0.00465047;
+#include "space-sky/SolarAngularRadius.slang"
 
 float3 evaluateDirectionalSkyRadiance(
     float3 viewDirectionUnit,

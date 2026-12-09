@@ -80,6 +80,7 @@ void InterfaceRenderBackend::RenderGeometry(
         textureHandle != 0 ? 1.0f : 0.0f,
         translationPixels.x,
         translationPixels.y,
+        activeProjectionMatrix_,
         scissor,
         requiresPendingUploads,
     });

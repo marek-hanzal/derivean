@@ -1,0 +1,48 @@
+.surface-crosshair {
+    display: none;
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    margin-left: -6dp;
+    margin-top: -6dp;
+    width: 12dp;
+    height: 12dp;
+    pointer-events: none;
+}
+
+.surface-crosshair div {
+    position: absolute;
+    pointer-events: none;
+}
+
+.surface-crosshair-horizontal-background {
+    top: 4dp;
+    left: 0dp;
+    width: 12dp;
+    height: 4dp;
+    background-color: #000000cc;
+}
+
+.surface-crosshair-vertical-background {
+    top: 0dp;
+    left: 4dp;
+    width: 4dp;
+    height: 12dp;
+    background-color: #000000cc;
+}
+
+.surface-crosshair-horizontal {
+    top: 5dp;
+    left: 1dp;
+    width: 10dp;
+    height: 2dp;
+    background-color: #f3f5f8;
+}
+
+.surface-crosshair-vertical {
+    top: 1dp;
+    left: 5dp;
+    width: 2dp;
+    height: 10dp;
+    background-color: #f3f5f8;
+}

@@ -17,13 +17,6 @@ void rollbackPendingFrameSubmission(
     GpuSimulationResources& resources
 ) noexcept;
 
-// Rolls back the entire pending frame simulation transaction after a mid-step GPU recording failure
-// while keeping the command buffer marked rejected so presentation submission preserves pre-frame state.
-void rollbackRejectedFrameSimulationRecording(
-    GpuSimulationResources& resources,
-    bool retainDeferredPlanetReadback
-) noexcept;
-
 void rewindPreAppliedLiveStep(
     const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,

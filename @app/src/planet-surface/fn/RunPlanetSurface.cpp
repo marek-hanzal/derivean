@@ -1,0 +1,364 @@
+// 364 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+#include "planet-surface/fn/RunPlanetSurface.hpp"
+#include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
+
+#include "device/service/GraphicsDevice.hpp"
+#include "mcp/service/McpSession.hpp"
+#include "mcp/type/McpTools.hpp"
+#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
+#include "planet-event-mcp/fn/ReadPlanetEventsMcp.hpp"
+#include "planet-event-navigation/fn/ApplyPlanetEventMapAction.hpp"
+#include "planet-surface-mcp/fn/ReadPlanetSurfaceMcp.hpp"
+#include "input/service/DesktopEventQueue.hpp"
+#include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
+#include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
+#include "planet-surface-drop/fn/PlaceSurfaceLedge.hpp"
+#include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
+#include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
+#include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
+#include "planet-surface-inspector/schema/PlanetSurfaceInspectorReading.hpp"
+#include "planet-surface-lid-site/fn/PlaceExplorerAtLidDeformation.hpp"
+#include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
+#include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
+#include "planet-surface-strip/fn/PlaceSurfaceStrip.hpp"
+#include "planet-surface-teleport/service/SurfaceTeleport.hpp"
+#include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <exception>
+#include <utility>
+
+namespace derivean::application {
+
+namespace {
+
+using namespace engine::surfaceExplorer;
+using TimeAction = orbit::DesktopTimeControl::Action;
+using simulation::postImpact::MantleConvection;
+constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
+
+} // namespace
+
+int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
+    auto viewport = input::readDesktopViewport(window);
+    input::DesktopEventQueue events;
+    if (!viewport || !events.initialize(window)) {
+        std::fprintf(stderr, "[surface] Desktop initialization failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    render::device::GraphicsDevice graphicsDevice;
+    render::world::PlanetSurfaceRenderer renderer;
+    ui::DiagnosticHud inspector;
+    SurfaceTeleport teleport;
+    if (!graphicsDevice.initialize(window) || !renderer.initialize(graphicsDevice) || !teleport.initialize(graphicsDevice) ||
+        !inspector.initialize(graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
+                               input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
+        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls() ||
+        !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls() ||
+        !inspector.initializePlanetSurfaceInspector()) {
+        std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
+        return 1;
+    }
+
+    std::uint64_t activeImpactSeed = simulation::postImpact::referenceImpactThermalSeed;
+    auto initialPlanet = evaluateSurfaceCooling({0.0, MantleConvection::Enabled, true, activeImpactSeed});
+    if (!initialPlanet || !initialPlanet->planet) {
+        std::fprintf(stderr, "[surface] Could not initialize the post-impact planet.\n");
+        return 1;
+    }
+    const auto heatingSite = buildSurfaceSpawn();
+    auto explorer = heatingSite;
+    SurfacePlayerCollision collision;
+    SurfaceChunkStream stream{};
+    PlanetSurfaceInput controls;
+    SurfaceNavigation navigation{.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState};
+    SurfaceCoolingWorker coolingWorker;
+    auto coolingReadings = *initialPlanet;
+    auto surfaceMap = render::world::buildPlanetSurfaceMap(*coolingReadings.planet);
+    auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+    auto planetEvents = engine::planetEvent::readRegionalLidEvents(*coolingReadings.planet, *heatingPatch.relief.regions, radiusMeters);
+    auto shearTrial = makeSurfaceShearTrial(coolingReadings.patch.centerLidBond.fractureAgeSeconds);
+    inspector.publishSurfaceShear(shearTrial);
+    inspector.publishSurfaceLedge(coolingReadings.ledge);
+    // Stand just south of the interior rim, looking into the center footprint.
+    explorer.chartMeters.y = 0.5 * readSurfaceFootprintWidthMeters(heatingPatch.relief) + 4.0;
+    explorer.yawRadians = 0.0;
+    inspector.publishSurfaceHeating(coolingReadings, heatingPatch.relief);
+    inspector.publishPlanetSize(*coolingReadings.planet);
+    inspector.publishPostImpactPlanetOrigin(coolingReadings.planet->origin);
+    const auto publishCooling = [&](const SurfaceCoolingReadings& readings, bool refreshPlanet) {
+        const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
+        coolingReadings = readings;
+        if (refreshPlanet) {
+            surfaceMap = render::world::buildPlanetSurfaceMap(*readings.planet);
+            inspector.publishPlanetSize(*readings.planet);
+        }
+        heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+        planetEvents = engine::planetEvent::readRegionalLidEvents(*readings.planet, *heatingPatch.relief.regions, radiusMeters);
+        if (shearTrial.fractureAgeSeconds != readings.patch.centerLidBond.fractureAgeSeconds) {
+            shearTrial = makeSurfaceShearTrial(readings.patch.centerLidBond.fractureAgeSeconds);
+            inspector.publishSurfaceShear(shearTrial);
+        }
+        placeSurfaceShearTrial(shearTrial, heatingPatch.relief);
+        placeSurfaceLedge(readings.ledge, heatingPatch.relief);
+        placeSurfaceStrip(readings.strip, heatingPatch.relief);
+        collision.invalidateTerrain();
+        inspector.publishSurfaceLedge(readings.ledge);
+        if (explorer.flying || explorer.altitudeMeters > 0.0) {
+            const double ground = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
+            explorer.altitudeMeters = std::max(0.0, explorer.altitudeMeters + previousGround - ground);
+            if (explorer.altitudeMeters == 0.0) explorer.radialVelocityMetersPerSecond = 0.0;
+        }
+        inspector.publishSurfaceHeating(coolingReadings, heatingPatch.relief);
+    };
+    auto requestedCenterConvection = MantleConvection::Enabled;
+    double confirmedSeconds = 0.0;
+    double targetSeconds = 0.0;
+    double requestedSeconds = 0.0;
+    constexpr double liveRefreshSeconds = 0.25;
+    bool runningClock = false;
+    bool computing = false;
+    bool failed = false;
+    const auto requestCooling = [&](double seconds) {
+        requestedSeconds = seconds;
+        computing = true;
+        failed = false;
+        coolingWorker.request({seconds, requestedCenterConvection, true, activeImpactSeed});
+    };
+    const auto resetToOrigin = [&](bool refreshPlanet) {
+        coolingWorker.discardPending();
+        auto resetReadings = *initialPlanet;
+        resetReadings.centerConvection = requestedCenterConvection;
+        publishCooling(resetReadings, refreshPlanet);
+        targetSeconds = confirmedSeconds = 0.0;
+        runningClock = computing = failed = false;
+    };
+    const auto applyTimeControl = [&](const orbit::DesktopTimeControl& timeControl) {
+        switch (timeControl.action) {
+            case TimeAction::Reset:
+                resetToOrigin(confirmedSeconds != 0.0);
+                break;
+            case TimeAction::Jump:
+                targetSeconds += timeControl.durationSeconds;
+                requestCooling(targetSeconds);
+                break;
+            case TimeAction::Live:
+                runningClock = true;
+                break;
+            case TimeAction::Pause:
+            case TimeAction::Stop:
+                runningClock = false;
+                break;
+        }
+    };
+    const auto currentRegion = [&] {
+        const auto direction = surfaceExplorerDirection(explorer, radiusMeters);
+        return simulation::postImpact::locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
+    };
+    const McpTools mcpTools{
+        .minimumStepSeconds = 1.0e-6,
+        .maximumStepSeconds = 1'000'000.0 * orbit::secondsPerJulianYear,
+        .readingsDescription =
+            "The planet reports failed if the cooling worker rejects a step. Planet radiated and absorbed joules are cumulative since impact. "
+            "The temperature extremes cover the planet's regions. Player ground elevation is measured from the reference sphere, "
+            "and player altitude from the local ground. Lid contact reports shallow and deep shear bands and the signed "
+            "voxel step from the first to the second bank. Mechanical work and energy are per square meter of the whole seam.",
+        .readState = [&] {
+            return nlohmann::json{
+                {"scene", "planet_surface"},
+                {"status", failed ? "failed" : computing ? "computing" : "ready"},
+                {"running", runningClock},
+                {"elapsedSeconds", confirmedSeconds},
+                {"targetSeconds", computing ? requestedSeconds : confirmedSeconds},
+                {"physics", readPlanetSurfaceMcp(*coolingReadings.planet, activeImpactSeed, currentRegion(),
+                    readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.altitudeMeters,
+                    *heatingPatch.relief.regions, radiusMeters)},
+            };
+        },
+        .step = [&](double seconds) -> const char* {
+            if (computing) return "A step is already computing. Poll game_get_state.";
+            if (confirmedSeconds + seconds == confirmedSeconds) return "This duration is too small to advance the current clock.";
+            applyTimeControl({TimeAction::Pause});
+            targetSeconds = confirmedSeconds;
+            applyTimeControl({TimeAction::Jump, seconds});
+            return nullptr;
+        },
+        .setRunning = [&](bool running) -> const char* {
+            applyTimeControl({running ? TimeAction::Live : TimeAction::Pause});
+            return nullptr;
+        },
+        .reset = [&] { applyTimeControl({TimeAction::Reset}); },
+        .findPlanetEvents = [&](double minimumMeters, auto kind) {
+            return readPlanetEventsMcp(planetEvents, activeImpactSeed, confirmedSeconds, minimumMeters, kind);
+        },
+    };
+    const auto switchImpactSeed = [&](ImpactSeedStep step) {
+        const auto nextSeed = step == ImpactSeedStep::Next ? activeImpactSeed + std::uint64_t{1} : activeImpactSeed - std::uint64_t{1};
+        auto next = evaluateSurfaceCooling({0.0, requestedCenterConvection, true, nextSeed});
+        if (!next || !next->planet) {
+            std::fprintf(stderr, "[surface] Could not initialize the selected impact seed.\n");
+            return;
+        }
+        activeImpactSeed = nextSeed;
+        initialPlanet = std::move(next);
+        navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
+        inspector.publishPostImpactPlanetOrigin(initialPlanet->planet->origin);
+        resetToOrigin(true);
+    };
+    // Keep the entire geometric horizon inside the streamed chart, even just before reanchoring.
+    const double chartHorizonMeters = outerSurfaceChartExtentMeters - reanchorDistanceMeters - surfaceStreamAnchorStepMeters;
+    const double maximumAltitudeMeters = std::hypot(radiusMeters, chartHorizonMeters) - radiusMeters - eyeHeightMeters;
+    auto previousFrame = SDL_GetTicksNS();
+    while (controls.running) {
+        const auto now = SDL_GetTicksNS();
+        const double realSeconds = static_cast<double>(now - previousFrame) / static_cast<double>(SDL_NS_PER_SECOND);
+        previousFrame = now;
+        SDL_Event event{};
+        while (events.poll(event)) {
+            if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESIZED ||
+                event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
+                teleport.cancel();
+                if (const auto resized = input::readDesktopViewport(window)) {
+                    viewport = resized;
+                    inspector.resizeViewport(resized->pixelWidth, resized->pixelHeight, input::computeWindowPixelDensity(*resized));
+                }
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_J && !event.key.repeat && !navigation.opened) {
+                if (placeExplorerAtLidDeformation(explorer, heatingPatch.relief, radiusMeters)) teleport.cancel();
+                continue;
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_C && !event.key.repeat && !navigation.opened) {
+                requestedCenterConvection = requestedCenterConvection == MantleConvection::Enabled ?
+                    MantleConvection::Disabled : MantleConvection::Enabled;
+                requestCooling(targetSeconds);
+                continue;
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_0 && !event.key.repeat) {
+                runningClock = !runningClock;
+                continue;
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !navigation.opened &&
+                (event.key.key == SDLK_B || event.key.key == SDLK_N)) {
+                startSurfaceShearTrial(shearTrial, event.key.key == SDLK_B ? SurfaceShearRun::Flow : SurfaceShearRun::LoadToFailure);
+                continue;
+            }
+            if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) {
+                if (navigation.opened || !controls.lookCaptured) teleport.cancel();
+                continue;
+            }
+            const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
+            if (const auto visible = inspector.takePlanetSurfaceInspectorVisibilityChange()) {
+                if (*visible && controls.lookCaptured) {
+                    controls.recaptureAfterInspection = true;
+                    controls.lookCaptured = false;
+                    controls.jump = false;
+                    SDL_SetWindowRelativeMouseMode(window, false);
+                } else if (!*visible && std::exchange(controls.recaptureAfterInspection, false) && !navigation.opened) {
+                    controls.lookCaptured = SDL_SetWindowRelativeMouseMode(window, true);
+                }
+            }
+            if (const auto action = inspector.takePlanetEventMapAction(); action &&
+                applyPlanetEventMapAction(*action, planetEvents, window, navigation, controls, explorer, heatingPatch.relief,
+                    radiusMeters, input::computeDrawableAspectRatio(viewport->pixelWidth, viewport->pixelHeight))) {
+                teleport.cancel();
+            }
+            if (!controls.lookCaptured) teleport.cancel();
+            if (std::exchange(controls.teleportRequested, false)) teleport.request();
+            if (const auto mode = inspector.consumePendingOrbitalDiagnosticOverlayMode()) navigation.mapMode = *mode;
+            if (const auto step = inspector.takeImpactSeedStep()) {
+                switchImpactSeed(*step);
+                continue;
+            }
+            if (const auto run = inspector.takeSurfaceShearRunRequest()) startSurfaceShearTrial(shearTrial, *run);
+            if (const auto selection = inspector.takeSurfaceHeatingSelection(); selection && *selection != requestedCenterConvection) {
+                requestedCenterConvection = *selection;
+                requestCooling(targetSeconds);
+            }
+            if (timeControl) applyTimeControl(*timeControl);
+        }
+        if (!controls.running) break;
+
+        if (const auto result = coolingWorker.takeReady()) {
+            computing = false;
+            if (result->cooling) {
+                publishCooling(*result->cooling, result->seconds != confirmedSeconds);
+                confirmedSeconds = result->seconds;
+            } else {
+                failed = true;
+                runningClock = false;
+                targetSeconds = confirmedSeconds;
+                requestedCenterConvection = coolingReadings.centerConvection;
+                std::fprintf(stderr, "[surface] Cooling failed at %.17g seconds.\n", result->seconds);
+            }
+        }
+        if (mcp && !mcp->poll(mcpTools)) break;
+        if (runningClock) {
+            targetSeconds += realSeconds;
+            if (!computing && targetSeconds - confirmedSeconds >= liveRefreshSeconds) {
+                requestCooling(targetSeconds);
+            }
+        }
+
+        if (advanceSurfaceShearTrial(shearTrial, realSeconds)) {
+            placeSurfaceShearTrial(shearTrial, heatingPatch.relief);
+            collision.invalidateTerrain();
+            inspector.publishSurfaceShear(shearTrial);
+        }
+        teleport.applyCompleted(explorer, radiusMeters);
+        if (!navigation.opened) {
+            advanceSurfaceExplorer(collision, explorer, readPlanetSurfaceMotion(controls), radiusMeters,
+                                   simulation::postImpact::surfaceGravityMetersPerSecondSquared,
+                                   maximumAltitudeMeters, std::min(realSeconds, 0.1), &heatingPatch.relief);
+            updateSurfaceChunkStream(stream, explorer.chartMeters);
+        }
+        inspector.updateTelemetry({
+            .isSimulationPaused = !runningClock,
+            .worldElapsedSimulationClock = simulation::time::makeSimulationClock(confirmedSeconds),
+        });
+        const auto region = currentRegion();
+        const double localTemperature = coolingReadings.planet->surfaceTemperaturesKelvin[region];
+        inspector.publishPlanetMap(navigation.opened, navigation.mapMode, surfaceMap, region);
+        inspector.publishPlanetEvents(navigation.opened, navigation.camera, planetEvents);
+        inspector.publishPlanetSurfaceOverlay(navigation.opened, controls.lookCaptured, runningClock, computing, failed);
+        if (inspector.planetSurfaceInspectorVisible()) {
+            inspector.publishPlanetSurfaceReadings({
+                .playerDirection = surfaceExplorerDirection(explorer, radiusMeters),
+                .regionIndex = region,
+                .regionalTemperatureKelvin = localTemperature,
+                .regionalSolidDepthMeters = coolingReadings.planet->surfaceContraction[region].solidDepthMeters,
+                .groundElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief),
+                .altitudeMeters = explorer.altitudeMeters,
+                .verticalMetersPerSecond = explorer.radialVelocityMetersPerSecond,
+                .cruiseMetersPerSecond = controls.cruiseMetersPerSecond,
+                .flying = explorer.flying,
+                .visibleSurfaceChunks = navigation.opened ? std::nullopt : std::optional{renderer.visibleChunkCount()},
+            });
+        }
+        if (!renderSurfaceFrame(window, graphicsDevice, renderer, inspector, explorer, stream, navigation,
+                static_cast<float>(localTemperature), heatingPatch, surfaceMap, controls, teleport)) {
+            std::fprintf(stderr, "[surface] Could not draw the frame: %s\n", SDL_GetError());
+            return 1;
+        }
+    }
+    return 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "[surface] Surface gameplay failed: %s\n", error.what());
+    return 1;
+}
+
+} // namespace derivean::application

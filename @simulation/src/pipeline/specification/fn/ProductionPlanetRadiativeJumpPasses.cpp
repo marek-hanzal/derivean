@@ -10,7 +10,7 @@ namespace {
 constexpr std::uint8_t kPlanetJumpMantleDiffusionGroup = 1U;
 constexpr std::uint8_t kPlanetRadiativeJumpGroup = 2U;
 
-constexpr std::array<SimulationPassSpecification, 9> kProductionPlanetRadiativeJumpPasses = {{
+constexpr std::array<SimulationPassSpecification, 7> kProductionPlanetRadiativeJumpPasses = {{
     {
         "planet_radiative_jump_mantle_lateral_diffusion",
         SimulationPassKind::Process,
@@ -45,30 +45,6 @@ constexpr std::array<SimulationPassSpecification, 9> kProductionPlanetRadiativeJ
         kPlanetRadiativeJumpGroup,
     },
     {
-        "planet_radiative_jump_atmosphere_radiation",
-        SimulationPassKind::Process,
-        SimulationFieldMask::FluidDepth | SimulationFieldMask::TotalEnthalpy | SimulationFieldMask::RadiativeBudget |
-            SimulationFieldMask::PlanetaryAtmosphere | SimulationFieldMask::PlanetaryAtmosphereTracer,
-        SimulationFieldMask::TotalEnthalpy | SimulationFieldMask::RadiativeBudget |
-            SimulationFieldMask::PlanetaryAtmosphere,
-        {},
-        SimulationFieldMask::TotalEnthalpy,
-        SimulationFieldMask::None,
-        SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereRadiation,
-        kPlanetRadiativeJumpGroup,
-    },
-    {
-        "planet_radiative_jump_atmosphere_tracer",
-        SimulationPassKind::Process,
-        SimulationFieldMask::PlanetaryAtmosphere | SimulationFieldMask::PlanetaryAtmosphereTracer,
-        SimulationFieldMask::PlanetaryAtmosphereTracer,
-        {"planet_radiative_jump_atmosphere_radiation"},
-        SimulationFieldMask::None,
-        SimulationFieldMask::None,
-        SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereTracer,
-        kPlanetRadiativeJumpGroup,
-    },
-    {
         "planet_radiative_jump_radiogenic_heating",
         SimulationPassKind::Process,
         SimulationFieldMask::MantleThermalReservoir,
@@ -86,7 +62,7 @@ constexpr std::array<SimulationPassSpecification, 9> kProductionPlanetRadiativeJ
             SimulationFieldMask::MantleThermalReservoir | SimulationFieldMask::CrustThickness,
         SimulationFieldMask::TotalEnthalpy | SimulationFieldMask::MantleThermalReservoir |
             SimulationFieldMask::CrustThickness,
-        {"radiative_cooling_jump", "solar_insolation_jump", "planet_radiative_jump_atmosphere_radiation", "planet_radiative_jump_radiogenic_heating"},
+        {"radiative_cooling_jump", "solar_insolation_jump", "planet_radiative_jump_radiogenic_heating"},
         SimulationFieldMask::TotalEnthalpy,
         SimulationFieldMask::None,
         SimulationPassIdentifier::PlanetInteriorGeothermalJump,

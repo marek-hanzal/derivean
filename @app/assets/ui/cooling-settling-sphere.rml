@@ -1,0 +1,57 @@
+<rml>
+<head>
+    <title>DeRivean · Whole sphere cooling and settling</title>
+    <link type="text/rcss" href="hud.rcss"/>
+    <link type="text/rcss" href="thermal-globe.rcss"/>
+    <link type="text/rcss" href="coupled-settling.rcss"/>
+    <link type="text/rcss" href="cooling-settling-sphere.rcss"/>
+</head>
+<body>
+    <div class="diagnostic-card simulation-time-card">
+        <div class="panel-heading simulation-time-heading">
+            <span>Simulation time</span><span id="simulation-time" class="metric-value"></span>
+        </div>
+        <div class="time-jump-group simulation-time-actions">
+            <button id="reset-time" class="time-jump-button">Reset</button>
+            <button id="jump-tenth-second" class="time-jump-button">+0.1 s</button>
+            <button id="jump-one-second" class="time-jump-button">+1 s</button>
+            <button id="jump-ten-seconds" class="time-jump-button">+10 s</button>
+            <button id="jump-one-minute" class="time-jump-button">+1 min</button>
+            <button id="jump-ten-minutes" class="time-jump-button">+10 min</button>
+            <button id="jump-one-hour" class="time-jump-button">+1 h</button>
+        </div>
+        <div id="coupled-sphere-pending" class="metric-label"></div>
+    </div>
+    <div class="coupled-inspector cooling-settling-sphere-inspector">
+        <div class="coupled-title">Cooling and settling · Whole sphere</div>
+        <div class="diagnostic-card coupled-budget">
+            <div class="sphere-profile-heading"><span>Molten fraction</span><span><span class="sphere-iron-legend">Iron</span><span class="sphere-carrier-legend">Silicate</span><span class="metric-label">0–100%</span></span></div>
+            <div id="coupled-sphere-phase-plot" class="sphere-profile sphere-phase-profile"></div>
+            <div class="sphere-profile-heading"><span>Inward iron flux</span><span id="coupled-sphere-flux-scale" class="metric-label"></span></div>
+            <div id="coupled-sphere-flux-plot" class="sphere-profile sphere-flux-profile"></div>
+            <div id="coupled-sphere-depth-axis" class="sphere-depth-axis"></div>
+            <div class="sphere-axis-label metric-label">Depth below surface · logarithmic scale</div>
+            <div class="metric-row"><span class="metric-label">Fully solid silicate layer</span><span id="coupled-sphere-solid-layer" class="metric-value"></span></div>
+        </div>
+        <div class="coupled-layers">
+            <div class="diagnostic-card coupled-layer">
+                <div class="panel-heading coupled-layer-heading"><span>Near surface</span><span id="coupled-sphere-shallow-depth" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Molten iron</span><span id="coupled-sphere-shallow-melt" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Inward iron flux</span><span id="coupled-sphere-shallow-flux" class="metric-warm"></span></div>
+            </div>
+            <div class="diagnostic-card coupled-layer">
+                <div class="panel-heading coupled-layer-heading"><span>Interior</span><span id="coupled-sphere-deep-depth" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Molten iron</span><span id="coupled-sphere-deep-melt" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Inward iron flux</span><span id="coupled-sphere-deep-flux" class="metric-warm"></span></div>
+            </div>
+        </div>
+        <div class="diagnostic-card coupled-budget">
+            <div class="panel-heading">Energy balance</div>
+            <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="coupled-sphere-surface-temperature" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Radiated to space</span><span id="coupled-sphere-energy-to-space" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Heat from settling</span><span id="coupled-sphere-gravity-heat" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Relative energy error</span><span id="coupled-sphere-energy-error" class="metric-value"></span></div>
+        </div>
+    </div>
+</body>
+</rml>

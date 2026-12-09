@@ -13,21 +13,12 @@ void beginPlanetWriteOnCommandBuffer(
             resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
         );
         resources.protectedPreRecordPlanetBufferIndex = resources.activePlanetBufferIndex;
-        resources.protectedPreRecordPlanetAtmosphereBufferIndex = resources.activePlanetAtmosphereBufferIndex;
-        resources.protectedPreRecordPlanetAtmosphereTracerBufferIndex =
-            resources.activePlanetAtmosphereTracerBufferIndex;
         resources.gpuPlanetCommittedClock = committedClock;
         resources.gpuPlanetCommittedElapsedSeconds = derivean::simulation::time::toTotalSeconds(committedClock);
         resources.preRecordPlanetClock = committedClock;
         resources.preRecordPlanetElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
         resources.preRecordPlanetStepCount = resources.gpuPlanetCommittedStepCount;
         resources.preRecordPlanetContinuumStepDurationSeconds = resources.planetContinuumStepDurationSeconds;
-        resources.preRecordAtmosphereDynamicsSubstepDurationSeconds =
-            resources.planetAtmosphereDynamicsSubstepDurationSeconds;
-        resources.preRecordObservedGpuPeakAtmosphereWaveSpeedMetersPerSecond =
-            resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond;
-        resources.preRecordHasActiveAirborneOrPendingAtmosphereTracer =
-            resources.hasActiveAirborneOrPendingAtmosphereTracer;
     }
 }
 

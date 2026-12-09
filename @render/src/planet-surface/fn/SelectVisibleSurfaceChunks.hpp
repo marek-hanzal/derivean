@@ -1,0 +1,17 @@
+#pragma once
+
+#include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
+#include "surface-explorer/schema/SurfaceExplorerView.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+
+#include <glm/vec4.hpp>
+#include <vector>
+
+namespace derivean::render::world {
+
+void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStream& stream,
+    const engine::surfaceExplorer::SurfaceExplorerView& view, double planetRadiusMeters,
+    double tangentOfHalfViewAngle, double aspectRatio, std::vector<glm::vec4>& visible,
+    const engine::surfaceExplorer::SurfaceRelief* relief = nullptr);
+
+} // namespace derivean::render::world

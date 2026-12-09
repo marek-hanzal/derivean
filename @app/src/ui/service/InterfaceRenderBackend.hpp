@@ -52,6 +52,7 @@ public:
 
     void EnableScissorRegion(bool enableScissor) override;
     void SetScissorRegion(Rml::Rectanglei regionPixels) override;
+    void SetTransform(const Rml::Matrix4f* transform) override;
 
 private:
     struct CompiledGpuGeometry {
@@ -90,6 +91,7 @@ private:
         float hasTextureFlag = 0.0f;
         float translationX = 0.0f;
         float translationY = 0.0f;
+        glm::mat4 projectionMatrix{1.0f};
         SDL_Rect scissorRectangle{};
         bool requiresPendingUploads = false;
     };
@@ -119,6 +121,7 @@ private:
     std::uint32_t viewportWidthPixels_ = 1;
     std::uint32_t viewportHeightPixels_ = 1;
     glm::mat4 projectionMatrix_{1.0f};
+    glm::mat4 activeProjectionMatrix_{1.0f};
     bool scissorEnabled_ = false;
     SDL_Rect activeScissorRectangle_{};
 

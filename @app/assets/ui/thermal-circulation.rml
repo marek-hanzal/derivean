@@ -1,0 +1,78 @@
+<rml>
+<head>
+    <title>DeRivean · Thermal circulation</title>
+    <link type="text/rcss" href="hud.rcss"/>
+    <link type="text/rcss" href="thermal-globe.rcss"/>
+    <link type="text/rcss" href="elastic-sample.rcss"/>
+    <link type="text/rcss" href="thermal-circulation.rcss"/>
+</head>
+<body>
+    <div class="elastic-sample-inspector">
+        <div class="elastic-sample-title">Thermal circulation</div>
+        <div class="diagnostic-card circulation-time">
+            <div class="panel-heading">Time since release</div>
+            <div class="time-jump-group circulation-actions">
+                <button id="circulation-release" class="time-jump-button">Reset</button>
+                <button id="circulation-startup" class="time-jump-button">0.25 ms</button>
+                <button id="circulation-one-hour" class="time-jump-button">1 h</button>
+                <button id="circulation-one-day" class="time-jump-button">1 d</button>
+                <button id="circulation-ten-days" class="time-jump-button">10 d</button>
+                <button id="circulation-twenty-days" class="time-jump-button">20 d</button>
+                <button id="circulation-forty-days" class="time-jump-button">40 d</button>
+            </div>
+        </div>
+        <div class="elastic-sample-cards">
+            <div class="diagnostic-card elastic-sample-card">
+                <div class="panel-heading">Closed silicate loop</div>
+                <div class="time-jump-group circulation-actions">
+                    <button id="circulation-equal" class="time-jump-button">Equal</button>
+                    <button id="circulation-left-warmer" class="time-jump-button">Left warmer</button>
+                    <button id="circulation-right-warmer" class="time-jump-button">Right warmer</button>
+                </div>
+                <div id="circulation-status" class="metric-warm"></div>
+                <div id="circulation-diagram" class="circulation-diagram">
+                    <div class="circulation-leg circulation-left-leg">
+                        <div id="circulation-left-incoming" class="circulation-incoming"></div>
+                        <span id="circulation-left-direction" class="circulation-leg-arrow"></span>
+                    </div>
+                    <div class="circulation-leg circulation-right-leg">
+                        <div id="circulation-right-incoming" class="circulation-incoming"></div>
+                        <span id="circulation-right-direction" class="circulation-leg-arrow"></span>
+                    </div>
+                    <div class="circulation-return circulation-top"><div id="circulation-upper-interface" class="circulation-interface"></div></div>
+                    <div class="circulation-return circulation-bottom"><div id="circulation-lower-interface" class="circulation-interface"></div></div>
+                    <div id="circulation-direction" class="circulation-direction"></div>
+                </div>
+                <div class="circulation-columns">
+                    <div class="circulation-column">
+                        <div class="panel-heading">Left leg averages</div>
+                        <div id="circulation-left-temperature" class="metric-value"></div>
+                        <div id="circulation-left-density" class="metric-value"></div>
+                    </div>
+                    <div class="circulation-column">
+                        <div class="panel-heading">Right leg averages</div>
+                        <div id="circulation-right-temperature" class="metric-value"></div>
+                        <div id="circulation-right-density" class="metric-value"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="elastic-sample-card circulation-readouts">
+                <div class="diagnostic-card">
+                    <div class="panel-heading">Flow</div>
+                    <div class="metric-row"><span class="metric-label">Driving head</span><span id="circulation-head" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Mean speed</span><span id="circulation-speed" class="metric-warm"></span></div>
+                    <div class="metric-row"><span class="metric-label">Interface travel</span><span id="circulation-travel" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Total liquid mass</span><span id="circulation-mass" class="metric-value"></span></div>
+                </div>
+                <div class="diagnostic-card">
+                    <div class="panel-heading">Energy balance</div>
+                    <div class="metric-row"><span class="metric-label">Gravity released</span><span id="circulation-gravity-energy" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Kinetic energy</span><span id="circulation-motion-energy" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Viscous heat</span><span id="circulation-viscous-heat" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Residual</span><span id="circulation-energy-residual" class="metric-value"></span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

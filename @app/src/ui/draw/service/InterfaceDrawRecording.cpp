@@ -1,6 +1,6 @@
 #include "ui/service/InterfaceRenderBackend.hpp"
 
-
+#include <RmlUi/Core/Matrix4.h>
 #include <algorithm>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/vec4.hpp>
@@ -31,6 +31,7 @@ void InterfaceRenderBackend::beginFrameRecording(std::uint32_t viewportWidthPixe
         -1.0f,
         1.0f
     );
+    activeProjectionMatrix_ = projectionMatrix_;
     scissorEnabled_ = false;
     activeScissorRectangle_ = SDL_Rect{0, 0, static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)};
     recordedDrawCommands_.clear();
@@ -46,6 +47,21 @@ void InterfaceRenderBackend::SetScissorRegion(Rml::Rectanglei regionPixels) {
     const int clampedRight = std::clamp(regionPixels.Right(), clampedLeft, static_cast<int>(viewportWidthPixels_));
     const int clampedBottom = std::clamp(regionPixels.Bottom(), clampedTop, static_cast<int>(viewportHeightPixels_));
     activeScissorRectangle_ = SDL_Rect{clampedLeft, clampedTop, clampedRight - clampedLeft, clampedBottom - clampedTop};
+}
+
+void InterfaceRenderBackend::SetTransform(const Rml::Matrix4f* transform) {
+    activeProjectionMatrix_ = projectionMatrix_;
+    if (transform == nullptr) {
+        return;
+    }
+
+    glm::mat4 elementTransform{1.0f};
+    for (int columnIndex = 0; columnIndex < 4; ++columnIndex) {
+        const auto column = transform->GetColumn(columnIndex);
+        elementTransform[columnIndex] = {column[0], column[1], column[2], column[3]};
+    }
+    // Rml transforms window coordinates after applying its layout translation.
+    activeProjectionMatrix_ *= elementTransform;
 }
 
 void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture) {
@@ -75,7 +91,7 @@ void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuf
             SDL_SetGPUScissor(renderPass, &drawCommand.scissorRectangle);
 
             InterfaceVertexUniforms vertexUniforms{};
-            vertexUniforms.projectionMatrix = projectionMatrix_;
+            vertexUniforms.projectionMatrix = drawCommand.projectionMatrix;
             vertexUniforms.translationAndFlags = glm::vec4{
                 drawCommand.translationX,
                 drawCommand.translationY,

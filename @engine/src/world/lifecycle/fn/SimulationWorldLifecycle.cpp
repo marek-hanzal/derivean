@@ -43,10 +43,12 @@ SimulationWorldState createInitialSimulationWorld(std::uint64_t randomSeed) {
 }
 
 void resetSimulationWorld(SimulationWorldState& worldState) {
-    worldState.initialPlanetState = simulation::planet::initializePlanetState(
-        worldState.planetGrid,
-        worldState.planetConfiguration
-    );
+    if (!worldState.planetGrid.cellDirections.empty()) {
+        worldState.initialPlanetState = simulation::planet::initializePlanetState(
+            worldState.planetGrid,
+            worldState.planetConfiguration
+        );
+    }
     worldState.elapsedSimulationClock = simulation::time::SimulationClock{};
     worldState.elapsedSimulationSeconds = 0.0;
     worldState.completedSimulationSteps = 0ULL;

@@ -1,0 +1,97 @@
+.cooling-settling-sphere-inspector {
+    max-width: 760dp;
+}
+
+.sphere-profile-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 5dp;
+}
+
+.sphere-profile-heading .sphere-iron-legend,
+.sphere-profile-heading .sphere-carrier-legend {
+    margin-right: 10dp;
+}
+
+.sphere-iron-legend {
+    color: #ffb973;
+}
+
+.sphere-carrier-legend {
+    color: #c3dcf9;
+}
+
+.sphere-profile {
+    display: block;
+    position: relative;
+    height: 72dp;
+    background-color: #121b2a;
+    border: 1dp #2e405b;
+    overflow: hidden;
+}
+
+.sphere-phase-profile {
+    margin-bottom: 10dp;
+}
+
+.sphere-profile-bar,
+.sphere-carrier-mark {
+    position: absolute;
+}
+
+.sphere-profile-bar {
+    bottom: 0;
+}
+
+.sphere-phase-profile .sphere-profile-bar {
+    background-color: #eaa765;
+}
+
+.sphere-flux-profile .sphere-profile-bar {
+    background-color: #78bfc2;
+}
+
+.sphere-carrier-mark {
+    height: 2dp;
+    background-color: #c3dcf9;
+}
+
+.sphere-depth-axis {
+    position: relative;
+    height: 17dp;
+    margin-top: 4dp;
+    font-size: 11dp;
+    color: #a4b9d1;
+}
+
+.sphere-depth-axis span {
+    position: absolute;
+    top: 0;
+}
+
+.sphere-depth-surface {
+    left: 0;
+}
+
+.sphere-depth-center {
+    right: 0;
+}
+
+.sphere-depth-mark {
+    margin-left: -10dp;
+}
+
+.sphere-axis-label {
+    text-align: center;
+    font-size: 11dp;
+    margin-top: 3dp;
+}
+
+.sphere-solid-boundary {
+    position: absolute;
+    top: 0;
+    width: 1dp;
+    height: 100%;
+    background-color: #e8effb;
+}

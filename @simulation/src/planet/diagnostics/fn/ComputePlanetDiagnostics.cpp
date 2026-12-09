@@ -1,6 +1,4 @@
-// Cohesive reduction of one coherent planet snapshot into extrema, mass, energy, and astronomy telemetry (308 lines).
-#include "planet/atmosphere/fn/AtmosphereDiagnosticsClosure.hpp"
-#include "planet/diagnostics/fn/ComputePlanetAtmosphereDiagnostics.hpp"
+// Cohesive reduction of one coherent planet snapshot into extrema, mass, energy, and astronomy telemetry (298 lines).
 #include "planet/diagnostics/type/CellMechanicalEnergy.hpp"
 #include "planet/diagnostics/fn/ComputeCellMechanicalEnergy.hpp"
 #include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"
@@ -255,7 +253,6 @@ PlanetDiagnostics computePlanetDiagnostics(
         : 0.0;
     diagnostics.elevationHistogram = computePlanetElevationHistogram(grid, configuration, state);
     diagnostics.totalMechanicalEnergyJoules = totalPotentialEnergyJoules + totalKineticEnergyJoules;
-    populatePlanetAtmosphereDiagnostics(grid, configuration, state, referenceDensity * specificHeat, diagnostics);
 
     if (state.initialTotalFluidMassKilograms > 0.0) {
         diagnostics.relativeMassDrift =
@@ -266,30 +263,23 @@ PlanetDiagnostics computePlanetDiagnostics(
         diagnostics.relativeThermalEnergyDrift =
             (diagnostics.totalThermalEnergyJoules - state.initialTotalThermalEnergyJoules) /
             state.initialTotalThermalEnergyJoules;
+        const double surfaceAndRadiationDeltaJoules =
+            (diagnostics.totalThermalEnergyJoules - state.initialTotalThermalEnergyJoules) +
+            diagnostics.totalRadiatedEnergyJoules -
+            diagnostics.totalAbsorbedSolarEnergyJoules;
+        if ((interiorConfig.enableInteriorGeothermalHeat || interiorConfig.enableRadiogenicDecay) &&
+            state.initialTotalMantleEnergyJoules > 0.0) {
+            const double coupledResidualJoules =
+                surfaceAndRadiationDeltaJoules +
+                diagnostics.totalMantleEnergyDeltaJoules -
+                diagnostics.totalRadiogenicEnergyJoules;
+            diagnostics.relativeEnergyBudgetDrift =
+                coupledResidualJoules / (state.initialTotalThermalEnergyJoules + state.initialTotalMantleEnergyJoules);
+        } else {
+            diagnostics.relativeEnergyBudgetDrift =
+                surfaceAndRadiationDeltaJoules / state.initialTotalThermalEnergyJoules;
+        }
     }
-    const CoupledPlanetaryEnergyBudgetInput energyBudgetInput{
-        configuration.physicsToggles.enablePlanetaryAtmosphere,
-        interiorConfig.enableInteriorGeothermalHeat || interiorConfig.enableRadiogenicDecay,
-        diagnostics.totalThermalEnergyJoules,
-        state.initialTotalThermalEnergyJoules,
-        diagnostics.totalLowerAtmosphereThermalEnergyJoules,
-        state.initialTotalLowerAtmosphereThermalEnergyJoules,
-        diagnostics.totalUpperAtmosphereThermalEnergyJoules,
-        state.initialTotalUpperAtmosphereThermalEnergyJoules,
-        diagnostics.totalMantleEnergyDeltaJoules,
-        state.initialTotalMantleEnergyJoules,
-        diagnostics.totalRadiatedEnergyJoules,
-        diagnostics.totalAbsorbedSolarEnergyJoules,
-        diagnostics.totalRadiogenicEnergyJoules,
-        diagnostics.totalOutgassedAtmosphereEnergyJoules,
-        diagnostics.totalAtmosphereKineticEnergyJoules,
-        state.initialTotalAtmosphereKineticEnergyJoules,
-        diagnostics.totalAtmosphereSurfaceGeopotentialEnergyJoules,
-        state.initialTotalAtmosphereSurfaceGeopotentialEnergyJoules,
-        diagnostics.totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules,
-        diagnostics.totalAtmosphereSurfaceGeopotentialWorkJoules,
-    };
-    diagnostics.relativeEnergyBudgetDrift = computeCoupledPlanetaryEnergyBudgetDrift(energyBudgetInput);
 
     const astronomy::PlanetaryAstronomyState astronomyState =
         astronomy::evaluatePlanetaryAstronomy(configuration.astronomyConfiguration, resolvedElapsedClock);

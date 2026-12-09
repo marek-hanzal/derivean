@@ -15,11 +15,7 @@ int main(int argumentCount, char** argumentValues) {
     for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
         if (std::strcmp(argumentValues[argumentIndex], "--fast") == 0) {
             runFastMode = true;
-        } else if (std::strcmp(argumentValues[argumentIndex], "--only") == 0) {
-            if (argumentIndex + 1 >= argumentCount) {
-                std::fprintf(stderr, "[test-gpu] missing suite name after --only\n");
-                return 1;
-            }
+        } else if (std::strcmp(argumentValues[argumentIndex], "--only") == 0 && argumentIndex + 1 < argumentCount) {
             onlySuite = argumentValues[++argumentIndex];
         }
     }

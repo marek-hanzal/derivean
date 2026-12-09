@@ -1,0 +1,43 @@
+<rml>
+<head>
+    <title>DeRivean Closed Settling Sphere</title>
+    <link type="text/rcss" href="hud.rcss"/>
+    <link type="text/rcss" href="thermal-globe.rcss"/>
+    <link type="text/rcss" href="closed-settling-sphere.rcss"/>
+</head>
+<body>
+    <div class="diagnostic-card simulation-time-card">
+        <div class="panel-heading simulation-time-heading">
+            <span>Simulation time</span><span id="simulation-time" class="metric-value"></span>
+        </div>
+        <div class="time-jump-group simulation-time-actions">
+            <button id="reset-time" class="time-jump-button">Reset</button>
+            <button id="jump-one-day" class="time-jump-button">+1 d</button>
+            <button id="jump-ten-days" class="time-jump-button">+10 d</button>
+            <button id="jump-hundred-days" class="time-jump-button">+100 d</button>
+        </div>
+    </div>
+    <div class="closed-sphere-inspector">
+        <div class="closed-sphere-title">Settling and heat · Closed sphere</div>
+        <div class="closed-sphere-inventory">
+            <span>Iron <span id="closed-sphere-iron" class="metric-value"></span></span>
+            <span>Silicate <span id="closed-sphere-silicate" class="metric-value"></span></span>
+        </div>
+        <div class="diagnostic-card closed-sphere-card">
+            <div class="panel-heading">Uniform start</div>
+            <div class="closed-sphere-plot-heading"><span>Iron by volume</span><span class="closed-sphere-reference">0–100% · light line = start</span></div>
+            <div id="closed-sphere-iron-profile" class="settling-profile iron-profile"></div>
+            <div class="closed-sphere-plot-heading"><span id="closed-sphere-warming-label"></span><span id="closed-sphere-temperature-scale" class="closed-sphere-reference"></span></div>
+            <div id="closed-sphere-temperature-profile" class="settling-profile temperature-profile"></div>
+            <div class="closed-sphere-plot-heading"><span>Settling heat per current kg</span><span id="closed-sphere-heat-scale" class="closed-sphere-reference"></span></div>
+            <div id="closed-sphere-heat-profile" class="settling-profile heat-profile"></div>
+            <div class="closed-sphere-axis"><span>Center</span><span>Surface</span></div>
+            <div class="metric-row"><span class="metric-label">Mean iron radius</span><span id="closed-sphere-mean-iron-radius" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Warmest shell</span><span id="closed-sphere-warmest-layer" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Peak settling heat per kg</span><span id="closed-sphere-most-heated-layer" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Total deposited heat</span><span id="closed-sphere-deposited-heat" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Relative mass / energy error</span><span id="closed-sphere-conservation-error" class="metric-value"></span></div>
+        </div>
+    </div>
+</body>
+</rml>

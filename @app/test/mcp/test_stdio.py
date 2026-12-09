@@ -1,0 +1,290 @@
+"""Exercise the released game through its MCP stdio entry point."""
+
+import json
+import math
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import threading
+import time
+from contextlib import contextmanager
+
+
+class Client:
+    def __init__(self, process):
+        self.process = process
+        self.responses = queue.Queue()
+        self.identifier = 0
+        threading.Thread(target=self.read_responses, daemon=True).start()
+
+    def read_responses(self):
+        for line in self.process.stdout:
+            self.responses.put(line)
+        self.responses.put(None)
+
+    def send(self, message):
+        self.send_raw(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+
+    def send_raw(self, message):
+        self.process.stdin.write(message)
+        self.process.stdin.flush()
+
+    def receive(self):
+        line = self.responses.get(timeout=15)
+        assert line is not None, "The game closed its stdout"
+        response = json.loads(line)
+        assert response["jsonrpc"] == "2.0", response
+        return response
+
+    def request(self, method, parameters=None):
+        self.identifier += 1
+        self.send({"id": self.identifier, "method": method, "params": parameters or {}})
+        response = self.receive()
+        assert response["id"] == self.identifier, response
+        return response
+
+    def call(self, name, arguments=None, *, expect_error=False):
+        result = self.request("tools/call", {"name": name, "arguments": arguments or {}})["result"]
+        if expect_error:
+            assert result["isError"] and result["content"][0]["text"], result
+            return
+        assert not result.get("isError"), result
+        data = result["structuredContent"]
+        assert json.loads(result["content"][0]["text"]) == data, result
+        return data
+
+    def await_step(self):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            readings = self.call("game_get_state")
+            if readings["status"] != "computing":
+                return readings
+            time.sleep(0.02)
+        raise AssertionError("The scheduled simulation step timed out")
+
+
+@contextmanager
+def open_game(binary, *arguments):
+    with subprocess.Popen([binary, "--mcp", *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True, encoding="utf-8") as process:
+        client = Client(process)
+        try:
+            yield client
+            process.stdin.close()
+            assert process.wait(timeout=10) == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def discover(client):
+    response = client.request("initialize", {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {"name": "derivean-stdio-test", "version": "1.0.0"},
+    })
+    assert response["result"]["protocolVersion"] == "2025-11-25", response
+    client.send({"method": "notifications/initialized"})
+    definitions = client.request("tools/list")["result"]["tools"]
+    assert all(tool["description"] and tool["inputSchema"]["type"] == "object" for tool in definitions)
+    return {tool["name"]: tool["inputSchema"] for tool in definitions}
+
+
+def verify_lab(binary):
+    with open_game(binary, "--free-surface-lab") as client:
+        tools = discover(client)
+        assert set(tools) == {"game_get_state", "game_step", "game_set_running", "game_reset", "game_set_lab_profile"}
+        client.send_raw("{broken json}\n")
+        assert client.receive()["error"]["code"] == -32700
+        # The next valid request must survive a rejected oversized line.
+        client.send_raw(" " * (32 * 1024 + 1) + "\n")
+        assert client.receive()["error"]["code"] == -32700
+        assert client.request("ping")["result"] == {}
+
+        initial = client.call("game_get_state")
+        assert initial["scene"] == "free_surface_lab" and initial["profile"] == "raised"
+        assert initial["elapsedSeconds"] == 0 and initial["physics"]["reliefMeters"] > 0
+        client.call("game_step", {"seconds": -1}, expect_error=True)
+        client.call("game_step", {"seconds": "1"}, expect_error=True)
+        client.send({"method": "tools/call", "params": {"name": "game_step", "arguments": {"seconds": 1}}})
+        assert client.call("game_get_state") == initial
+
+        queued = client.call("game_step", {"seconds": 1})
+        assert queued["status"] == "computing" and queued["targetSeconds"] == 1
+        finished = client.await_step()
+        assert finished["status"] == "ready" and finished["elapsedSeconds"] == 1
+        assert finished["physics"]["surfaceOffsetsMeters"] != initial["physics"]["surfaceOffsetsMeters"]
+        assert finished["physics"]["radiatedJoules"] > 0
+
+        flat = client.call("game_set_lab_profile", {"profile": "flat"})
+        assert flat["profile"] == "flat" and flat["elapsedSeconds"] == 0
+        assert abs(flat["physics"]["reliefMeters"]) < 1e-12
+        assert client.call("game_set_running", {"running": True})["running"]
+        assert not client.call("game_set_running", {"running": False})["running"]
+        assert client.call("game_reset") == flat
+        print("Free-surface lab MCP passed")
+
+
+def verify_live_lid(binary):
+    with open_game(binary, "--free-surface-lab") as client:
+        discover(client)
+
+        def advance(seconds):
+            client.call("game_step", {"seconds": seconds})
+            readings = client.await_step()
+            assert readings["status"] == "ready", readings
+            assert abs(readings["physics"]["relativeEnergyDrift"]) < 1e-10, readings
+            lid = readings["physics"]["liveLid"]
+            scale = max(1.0, abs(lid["thermalDriveWorkJoules"]))
+            assert abs(lid["mechanicalEnergyResidualJoules"]) < 1e-12 * scale, lid
+            return lid
+
+        before = advance(150)
+        assert before["connected"] and before["flawedBondFailedAtSeconds"] is None, before
+        assert before["neighborBondForceNewtons"] == before["heldControlNeighborForceNewtons"], before
+
+        after = advance(10)
+        assert 150 < after["flawedBondFailedAtSeconds"] <= 160, after
+        assert after["flawedBondForceNewtons"] == 0 and after["neighborBondFailedAtSeconds"] is None, after
+        assert after["neighborBondForceNewtons"] > after["heldControlNeighborForceNewtons"] > 0, after
+
+        both_broken = advance(10)
+        assert both_broken["flawedBondFailedAtSeconds"] == after["flawedBondFailedAtSeconds"], both_broken
+        assert 160 < both_broken["neighborBondFailedAtSeconds"] <= 170, both_broken
+        assert both_broken["neighborBondForceNewtons"] == 0, both_broken
+        assert both_broken["fractureWorkJoules"] > after["fractureWorkJoules"] > 0, both_broken
+
+        reset = client.call("game_reset")["physics"]["liveLid"]
+        assert reset["cutSectionIndex"] is None and reset["flawedBondFailedAtSeconds"] is None, reset
+        assert advance(160) == after
+        print("Free-surface live lid redistribution and replay passed")
+
+
+def verify_planet(binary):
+    with open_game(binary) as client:
+        assert "game_set_lab_profile" not in discover(client)
+        response = client.request("tools/call", {"name": "game_set_lab_profile", "arguments": {"profile": "flat"}})
+        assert response["error"]["code"] == -32602, response
+        initial = client.call("game_get_state")
+        assert initial["scene"] == "planet_surface" and initial["elapsedSeconds"] == 0
+        physics = initial["physics"]
+        assert 0 <= physics["playerRegion"]["index"] < physics["regionCount"]
+        assert physics["maximumSurfaceTemperatureKelvin"] > physics["minimumSurfaceTemperatureKelvin"]
+        queued = client.call("game_step", {"seconds": 86400})
+        assert queued["status"] == "computing" and queued["targetSeconds"] == 86400
+        finished = client.await_step()
+        assert finished["status"] == "ready" and finished["elapsedSeconds"] == 86400
+        assert finished["physics"]["planetRadiatedJoules"] > initial["physics"]["planetRadiatedJoules"]
+        reset = client.call("game_reset")
+        assert not reset["running"] and reset["elapsedSeconds"] == reset["targetSeconds"] == 0
+        assert reset["physics"]["impactSeed"] == physics["impactSeed"]
+        assert reset["physics"]["maximumSurfaceTemperatureKelvin"] == physics["maximumSurfaceTemperatureKelvin"]
+        print("Planet surface MCP passed")
+
+
+def verify_planet_lid(binary):
+    year = 365.25 * 86400
+    with open_game(binary) as client:
+        discover(client)
+
+        def advance(years):
+            client.call("game_step", {"seconds": years * year})
+            state = client.await_step()
+            assert state["status"] == "ready", state
+            return state["physics"]["lidContact"]
+
+        origin = client.call("game_get_state")["physics"]["lidContact"]
+        assert origin["sharedSolidDepthMeters"] == origin["voxelStepMeters"] == 0
+        intact = advance(5000)
+        assert intact["shallow"]["failedAtSeconds"] is None and intact["deep"]["failedAtSeconds"] is None, intact
+        assert intact["shallow"]["shearStressPascals"] == intact["deep"]["shearStressPascals"] != 0, intact
+
+        fractured = advance(5000)
+        shallow, deep = fractured["shallow"], fractured["deep"]
+        assert 5000 * year < shallow["failedAtSeconds"] <= deep["failedAtSeconds"] <= 10000 * year, fractured
+        assert fractured["deeperStressChangeAtShallowFracturePascals"] * deep["shearStressPascals"] > 0, fractured
+        assert abs(deep["shearStressPascals"]) > abs(shallow["shearStressPascals"]) > 0, fractured
+
+        later = advance(90000)
+        assert later["shallow"]["failedAtSeconds"] == shallow["failedAtSeconds"], later
+        assert later["deep"]["failedAtSeconds"] == deep["failedAtSeconds"], later
+        voxel_step = later["voxelStepMeters"]
+        assert voxel_step * 16 == round(voxel_step * 16) and abs(voxel_step) > abs(fractured["voxelStepMeters"]), later
+        assert abs(voxel_step - later["shallow"]["slipMeters"]) < 1 / 16, later
+        energies = ("elasticEnergy", "fractureWork", "frictionHeat", "releasedMechanicalEnergy")
+        total = sum(later[energy + "JoulesPerSquareMeter"] for energy in energies)
+        assert math.isclose(total, later["drivingWorkJoulesPerSquareMeter"], rel_tol=1e-12), later
+
+        assert client.call("game_reset")["physics"]["lidContact"] == origin
+        assert advance(100000) == later
+        print("Planet lid MCP load transfer, voxel relief, energy and replay passed")
+
+
+def verify_planet_events(binary):
+    year = 365.25 * 86400
+    with open_game(binary) as client:
+        tools = discover(client)
+        assert tools["game_find_planet_events"]["properties"]["minimumDisplacementMeters"]["default"] == 0.001
+        client.call("game_find_planet_events", {"kind": "volcano"}, expect_error=True)
+        client.call("game_find_planet_events", {"minimumDisplacementMeters": -1}, expect_error=True)
+        client.call("game_find_planet_events", {"minimumDisplacementMeters": "1"}, expect_error=True)
+        client.call("game_find_planet_events", {"unsupported": 1}, expect_error=True)
+        origin = client.call("game_find_planet_events")
+        assert origin["observedAtSeconds"] == 0 and not origin["events"], origin
+        client.call("game_step", {"seconds": 100000 * year})
+        state = client.await_step()
+        assert state["status"] == "ready" and state["elapsedSeconds"] == 100000 * year
+        result = client.call("game_find_planet_events")
+        events = result["events"]
+        assert result["impactSeed"] == origin["impactSeed"]
+        assert result["observedAtSeconds"] == 100000 * year and len(events) == 3, result
+        assert len({event["id"] for event in events}) == 3
+        assert len({(event["latitudeDegrees"], event["longitudeDegrees"]) for event in events}) == 1
+        assert all(event["surfaceVoxelStepMeters"] == state["physics"]["lidContact"]["voxelStepMeters"] for event in events)
+        shallow, deep, surface = events
+        assert 0 < shallow["depthMeters"] < deep["depthMeters"] and surface["depthMeters"] == 0
+        assert 0 < shallow["occurredAtSeconds"] <= deep["occurredAtSeconds"] <= result["observedAtSeconds"]
+        assert surface["occurredAtSeconds"] is None
+        subset = client.call("game_find_planet_events", {"kind": "terrain_movement", "minimumDisplacementMeters": 8})
+        assert subset["events"] == [surface], subset
+        upper = client.call("game_find_planet_events", {"minimumDisplacementMeters": 8.31})
+        assert upper["events"] == [], upper  # The observed voxel step is 8.3125 m.
+        client.call("game_reset")
+        assert client.call("game_find_planet_events") == origin
+        print("Planet events discovery, filters, coordinates, depth and reset passed")
+
+
+def verify_backpressure_shutdown(binary, *, close_input):
+    # Keep stdout open and unread after initializing. Verify shutdown on input
+    # disconnect and also when both streams stay open and the client stops reading.
+    with subprocess.Popen([binary, "--mcp", "--free-surface-lab"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True, encoding="utf-8") as process:
+        try:
+            process.stdin.write('{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}\n')
+            process.stdin.flush()
+            responses = queue.Queue()
+            threading.Thread(target=lambda: responses.put(process.stdout.readline()), daemon=True).start()
+            assert "result" in json.loads(responses.get(timeout=15))
+            for identifier in range(1, 71):
+                process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": identifier, "method": "tools/list"},
+                                               separators=(",", ":")) + "\n")
+            process.stdin.flush()
+            if close_input:
+                process.stdin.close()
+            assert process.wait(timeout=15) == 0
+            print(f"MCP backpressure {'disconnect' if close_input else 'timeout'} passed")
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+if __name__ == "__main__":
+    executable = Path(sys.argv[1] if len(sys.argv) > 1 else ".out/app/derivean").resolve()
+    verify_lab(executable)
+    verify_live_lid(executable)
+    verify_planet(executable)
+    verify_planet_lid(executable)
+    verify_planet_events(executable)
+    verify_backpressure_shutdown(executable, close_input=True)
+    verify_backpressure_shutdown(executable, close_input=False)

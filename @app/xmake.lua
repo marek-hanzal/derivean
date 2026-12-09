@@ -1,10 +1,10 @@
--- Standalone single-binary native C++20 desktop application (`derivean`): SDL3 + SDL_GPU + Slang + RmlUi.
+-- Standalone single-binary native C++23 desktop application (`derivean`): SDL3 + SDL_GPU + Slang + RmlUi.
 -- Verification and GPU smoke tests live strictly in the separate `derivean-gpu-tests` binary (never linked into `derivean`).
 set_xmakever("3.1.2")
 set_project("derivean")
 set_allowedplats("macosx", "windows")
 set_allowedarchs("macosx|arm64", "windows|x64")
-set_languages("cxx20")
+set_languages("cxx23")
 set_exceptions("cxx")
 add_rules("mode.release", "mode.debug")
 
@@ -12,6 +12,14 @@ if is_plat("windows") then
     set_runtimes("MT")
     if is_host("windows") then
         set_toolchains("clang-cl")
+        -- Xmake 3.1.2 can map C++23 to c++latest for clang-cl. Pass the exact dialect to Clang.
+        rule("pin-clang-cl-cxx23")
+            on_load(function (target)
+                target:set("languages", {})
+                target:add("cxxflags", "/clang:-std=c++23", {force = true})
+            end)
+        rule_end()
+        add_rules("pin-clang-cl-cxx23")
     else
         set_toolchains("llvm")
     end
@@ -19,6 +27,7 @@ end
 
 includes("../@simulation", "../@engine", "../@render")
 
+add_requires("nlohmann_json v3.12.0")
 add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = false, svg = false}})
 
 rule("embed-application-resources")
@@ -93,7 +102,7 @@ target("derivean")
     add_files("src/**.cpp")
     add_includedirs("src")
     add_deps("derivean-engine", "derivean-render")
-    add_packages("libsdl3", "rmlui")
+    add_packages("libsdl3", "rmlui", "nlohmann_json")
     set_targetdir("../.out/app")
 
     if is_plat("macosx") then
@@ -107,7 +116,28 @@ target("derivean-gpu-tests")
     set_kind("binary")
     set_default(false)
     add_rules("embed-application-resources")
-    add_files("test/**.cpp", "src/frame/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "tool/AblationExperimentRunner.cpp", "tool/ablation/**.cpp")
+    add_files("test/**.cpp", "src/frame/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "src/cooling-telemetry/**.cpp",
+        "src/segregation-inspector/**.cpp", "src/mixture-inspector/**.cpp", "src/settling-enthalpy-inspector/**.cpp",
+        "src/closed-settling-inspector/**.cpp", "src/settled-cooling-inspector/**.cpp",
+        "src/settling-interface-inspector/**.cpp", "src/cooling-settling-inspector/**.cpp",
+        "src/elastic-sample-inspector/**.cpp", "src/flow-driven-shear-inspector/**.cpp",
+        "src/pressure-driven-shear-inspector/**.cpp", "src/viscous-momentum-inspector/**.cpp",
+        "src/connected-column-inspector/**.cpp", "src/plastic-shear-inspector/**.cpp",
+        "src/free-surface-bending-inspector/service/**.cpp", "src/free-surface-crack-contact-inspector/service/**.cpp",
+        "src/inclined-shear-inspector/**.cpp", "src/granular-slope-inspector/**.cpp",
+        "src/granular-pile-inspector/**.cpp",
+        "src/granular-surface-inspector/**.cpp", "src/granular-surface-view/**.cpp",
+        "src/thermal-column-pair-inspector/**.cpp", "src/thermal-buoyancy-inspector/**.cpp",
+        "src/thermal-circulation-inspector/**.cpp",
+        "src/post-impact-inspector/**.cpp", "src/post-impact-cooling-inspector/**.cpp",
+        "src/planet-surface-heating/**.cpp", "src/planet-surface-clock/**.cpp", "src/planet-surface-inspector/**.cpp",
+        "src/planet-surface-navigation/**.cpp", "src/planet-surface-input/**.cpp", "src/planet-surface-teleport/**.cpp",
+        "src/planet-event-map/**.cpp", "src/planet-event-cluster/**.cpp",
+        "src/planet-map-inspector/**.cpp", "src/regional-lid-load-inspector/**.cpp", "src/post-impact-origin-inspector/**.cpp",
+        "src/planet-surface-shear/**.cpp",
+        "src/planet-surface-drop/**.cpp",
+        "src/planet-surface-strip/**.cpp",
+        "tool/AblationExperimentRunner.cpp", "tool/ablation/**.cpp")
     remove_files("test/surface/geometry/**.cpp")
     add_includedirs("src", "test", "tool")
     add_deps("derivean-engine", "derivean-render")

@@ -1,0 +1,36 @@
+.thermal-pair-time,
+.thermal-pair-sample,
+.thermal-pair-balance {
+    display: block;
+    margin-bottom: 8dp;
+}
+
+.thermal-pair-actions {
+    margin-top: 6dp;
+}
+
+.thermal-pair-columns {
+    display: flex;
+    gap: 6dp;
+    margin-top: 10dp;
+}
+
+.thermal-pair-column {
+    min-width: 0;
+    flex: 1;
+}
+
+.thermal-pair-boundary {
+    padding: 6dp 8dp;
+    border-bottom: 2dp #758fa9;
+}
+
+.thermal-pair-cell {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    height: 66dp;
+    padding: 0 10dp;
+    color: #f5f7fb;
+    margin-top: 2dp;
+}

@@ -22,4 +22,13 @@ inline constexpr std::array<DesktopTimeJumpPreset, 10> desktopTimeJumpPresets = 
     {"jump-billion-years", SDLK_UNKNOWN, 1000000000.0 * secondsPerJulianYear},
 }};
 
+inline constexpr std::array<DesktopTimeJumpPreset, 6> desktopShortTimeJumpPresets = {{
+    {"jump-tenth-second", SDLK_UNKNOWN, 0.1},
+    {"jump-one-second", SDLK_UNKNOWN, 1.0},
+    {"jump-ten-seconds", SDLK_UNKNOWN, 10.0},
+    {"jump-one-minute", SDLK_UNKNOWN, 60.0},
+    {"jump-ten-minutes", SDLK_UNKNOWN, 10.0 * 60.0},
+    {"jump-one-hour", SDLK_UNKNOWN, 60.0 * 60.0},
+}};
+
 } // namespace derivean::application::orbit

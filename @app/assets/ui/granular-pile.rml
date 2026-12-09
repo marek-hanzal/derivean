@@ -1,0 +1,76 @@
+<rml>
+<head>
+    <title>DeRivean · Dry granular pile</title>
+    <link type="text/rcss" href="hud.rcss"/>
+    <link type="text/rcss" href="thermal-globe.rcss"/>
+    <link type="text/rcss" href="elastic-sample.rcss"/>
+    <link type="text/rcss" href="granular-slope.rcss"/>
+    <link type="text/rcss" href="granular-pile.rcss"/>
+</head>
+<body>
+    <div class="elastic-sample-inspector">
+        <div class="elastic-sample-title">Dry granular pile</div>
+        <div class="elastic-sample-cards">
+            <div class="diagnostic-card elastic-sample-card granular-slope-main">
+                <div class="panel-heading elastic-sample-heading">
+                    <span>Three terrain cells</span><span id="granular-pile-phase" class="metric-value"></span>
+                </div>
+                <div class="time-jump-group granular-slope-actions">
+                    <button id="reset-granular-pile" class="time-jump-button">Reset</button>
+                    <button id="select-mild-granular-pile" class="time-jump-button">Mild pile</button>
+                    <button id="select-steep-granular-pile" class="time-jump-button">Steep pile</button>
+                    <button id="relax-granular-pile" class="time-jump-button">Relax pile</button>
+                </div>
+                <div id="granular-pile-status" class="metric-warm"></div>
+                <div id="granular-pile-drawing" class="granular-slope-drawing">
+                    <div class="granular-slope-cell granular-pile-left">
+                        <div id="granular-pile-left-fill" class="granular-slope-fill"></div>
+                    </div>
+                    <div class="granular-slope-cell granular-pile-center">
+                        <div id="granular-pile-center-fill" class="granular-slope-fill"></div>
+                    </div>
+                    <div class="granular-slope-cell granular-pile-right">
+                        <div id="granular-pile-right-fill" class="granular-slope-fill"></div>
+                    </div>
+                    <div class="granular-slope-base"></div>
+                    <div id="granular-pile-left-line" class="granular-slope-line granular-pile-left-line"></div>
+                    <div id="granular-pile-right-line" class="granular-slope-line granular-pile-right-line"></div>
+                </div>
+                <div class="granular-slope-height-labels granular-pile-height-labels">
+                    <div><div class="metric-label">Left</div><div id="granular-pile-left-height" class="metric-value"></div></div>
+                    <div><div class="metric-label">Center</div><div id="granular-pile-center-height" class="metric-value"></div></div>
+                    <div><div class="metric-label">Right</div><div id="granular-pile-right-height" class="metric-value"></div></div>
+                </div>
+                <div class="granular-pile-faces">
+                    <div class="granular-pile-face">
+                        <div class="panel-heading">Center → left</div>
+                        <div class="metric-row"><span class="metric-label">Slope</span><span id="granular-pile-left-angle" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Mass moved</span><span id="granular-pile-left-transfer" class="metric-warm"></span></div>
+                    </div>
+                    <div class="granular-pile-face">
+                        <div class="panel-heading">Center → right</div>
+                        <div class="metric-row"><span class="metric-label">Slope</span><span id="granular-pile-right-angle" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Mass moved</span><span id="granular-pile-right-transfer" class="metric-warm"></span></div>
+                    </div>
+                </div>
+            </div>
+            <div class="granular-slope-side-cards">
+                <div class="diagnostic-card granular-slope-detail-card">
+                    <div class="panel-heading">Balance</div>
+                    <div class="metric-row"><span class="metric-label">Total sand mass</span><span id="granular-pile-total-mass" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Mass drift</span><span id="granular-pile-mass-drift" class="metric-value"></span></div>
+                    <div class="metric-row granular-slope-divider"><span class="metric-label">Gravitational energy lost</span><span id="granular-pile-gravity-work" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Frictional dissipation</span><span id="granular-pile-dissipated-energy" class="metric-warm"></span></div>
+                    <div class="metric-row"><span class="metric-label">Energy drift</span><span id="granular-pile-energy-drift" class="metric-value"></span></div>
+                </div>
+                <div class="diagnostic-card granular-slope-detail-card">
+                    <div class="panel-heading">Aquarium sand</div>
+                    <div class="metric-row"><span class="metric-label">Measured start angle</span><span id="granular-pile-start-angle" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Measured stop angle</span><span id="granular-pile-stop-angle" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Center spacing</span><span id="granular-pile-pitch" class="metric-value"></span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

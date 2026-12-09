@@ -6,7 +6,6 @@
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
-#include "planet/initialization/fn/InitializePlanetAtmosphere.hpp"
 #include "planet/initialization/fn/InitializePlanetBalance.hpp"
 #include "planet/initialization/fn/InitializePlanetCellInterior.hpp"
 #include "planet/initialization/fn/SeedInitialMantleTemperature.hpp"
@@ -195,8 +194,6 @@ PlanetState initializePlanetState(
         totalVolumeCubicMeters += cellArea * depthMeters;
         totalDepthTemperatureVolume += cellArea * depthMeters * specificEnthalpyEquivalentKelvin;
     }
-
-    initializePlanetAtmosphere(grid, configuration, state, initialRadiatedPowerWatts);
 
     initializePlanetBalance(
         state, configuration, materialProperties, grid.totalSurfaceAreaSquareMeters, totalVolumeCubicMeters,

@@ -109,6 +109,7 @@ void applyTelemetryReportToDocument(
     );
     std::snprintf(formattedText, sizeof(formattedText), "%s t = %s", clockStatus, worldTime);
     setDocumentElementText(document, "time-badge", formattedText);
+    setDocumentElementText(document, "simulation-time", worldTime);
 
     std::snprintf(formattedText, sizeof(formattedText), "%3.0f FPS · CPU + wait %5.2f ms",
                   report.frameRateFramesPerSecond, report.framePreparationAndSubmissionMilliseconds);
@@ -165,6 +166,52 @@ void applyTelemetryReportToDocument(
                   report.planetDiagnostics.meanTemperatureKelvin,
                   report.planetDiagnostics.maximumTemperatureKelvin);
     setDocumentElementText(document, "global-temperature-range", formattedText);
+    if (const auto massKilograms = report.radiatingBodyMassKilograms) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.4e kg", *massKilograms);
+        setDocumentElementText(document, "thermal-globe-mass", formattedText);
+    }
+    if (const auto surfaceTemperatureKelvin = report.radiatingSurfaceTemperatureKelvin) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f K", *surfaceTemperatureKelvin);
+        setDocumentElementText(document, "thermal-globe-temperature", formattedText);
+    }
+    if (const auto surfaceMeltFraction = report.radiatingSurfaceMeltFraction) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f%%", 100.0 * *surfaceMeltFraction);
+        setDocumentElementText(document, "thermal-globe-surface-melt-fraction", formattedText);
+    }
+    if (const auto& interior = report.interiorTemperatures) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.4f K", report.planetDiagnostics.meanTemperatureKelvin);
+        setDocumentElementText(document, "thermal-globe-mean-temperature", formattedText);
+        std::snprintf(formattedText, sizeof(formattedText), "%.0f m below surface", interior->observationDepthMeters);
+        setDocumentElementText(document, "thermal-globe-probe-label", formattedText);
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f K", interior->sampledTemperatureKelvin);
+        setDocumentElementText(document, "thermal-globe-probe-temperature", formattedText);
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f K", interior->centerTemperatureKelvin);
+        setDocumentElementText(document, "thermal-globe-center-temperature", formattedText);
+        std::snprintf(formattedText, sizeof(formattedText), "Melt fraction at %.0f m", interior->observationDepthMeters);
+        setDocumentElementText(document, "thermal-globe-probe-melt-label", formattedText);
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f%%", 100.0 * interior->sampledMeltFraction);
+        setDocumentElementText(document, "thermal-globe-probe-melt-fraction", formattedText);
+        if (interior->solidSurfaceDepthMeters < 1.0) {
+            std::snprintf(formattedText, sizeof(formattedText), "%.1f cm", 100.0 * interior->solidSurfaceDepthMeters);
+        } else {
+            std::snprintf(formattedText, sizeof(formattedText), "%.2f m", interior->solidSurfaceDepthMeters);
+        }
+        setDocumentElementText(document, "thermal-globe-solid-surface-depth", formattedText);
+    }
+    if (const auto& convection = report.convectiveHeat) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.3g W/m²", convection->peakOutwardFluxWattsPerSquareMeter);
+        setDocumentElementText(document, "thermal-globe-peak-convective-flux", formattedText);
+        if (convection->peakOutwardFluxWattsPerSquareMeter > 0.0) {
+            std::snprintf(formattedText, sizeof(formattedText), "%.3g m", convection->peakFluxDepthMeters);
+            setDocumentElementText(document, "thermal-globe-peak-convective-flux-depth", formattedText);
+        } else {
+            setDocumentElementText(document, "thermal-globe-peak-convective-flux-depth", "—");
+        }
+    }
+    if (auto* power = document.GetElementById("thermal-globe-power")) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.4e W", report.planetDiagnostics.instantaneousRadiatedPowerWatts);
+        power->SetInnerRML(formattedText);
+    }
 
     std::snprintf(formattedText, sizeof(formattedText), "%.1f%%",
                   report.planetDiagnostics.meanSolidFraction * 100.0);

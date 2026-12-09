@@ -1,0 +1,194 @@
+.elastic-sample-inspector {
+    position: fixed;
+    top: 64dp;
+    bottom: 14dp;
+    left: 18dp;
+    right: 18dp;
+    max-width: 720dp;
+    margin: 0 auto;
+    padding: 0 4dp;
+    overflow-y: auto;
+}
+
+.elastic-sample-title {
+    font-size: 24dp;
+    font-weight: bold;
+    color: #e8effb;
+    margin-bottom: 10dp;
+}
+
+.elastic-sample-cards {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8dp;
+}
+
+.elastic-sample-card {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 230dp;
+}
+
+.elastic-sample-heading {
+    display: flex;
+    justify-content: space-between;
+}
+
+.elastic-sample-actions {
+    margin: 6dp 0 12dp;
+}
+
+.elastic-sample-drawing {
+    position: relative;
+    height: 126dp;
+    width: 194dp;
+    margin: 20dp auto 12dp;
+}
+
+.elastic-sample-unloaded-level {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1dp;
+    background-color: #9cb1c8;
+}
+
+.elastic-sample-specimen {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 27%;
+    right: 27%;
+    background-color: #9d5a31;
+}
+
+.elastic-sample-upper-platen, .elastic-sample-lower-platen {
+    position: absolute;
+    height: 7dp;
+    background-color: #91a7c0;
+}
+
+.elastic-sample-upper-platen {
+    top: 0;
+    left: -9dp;
+    right: -9dp;
+}
+
+.elastic-sample-lower-platen {
+    bottom: 0;
+    left: 22%;
+    right: 22%;
+}
+
+.elastic-sample-caption {
+    margin-bottom: 10dp;
+    text-align: center;
+    font-size: 11dp;
+    color: #9cb1c8;
+}
+
+.is-shear .elastic-sample-unloaded-level {
+    top: -6dp;
+    bottom: -6dp;
+    left: 27%;
+    right: auto;
+    width: 1dp;
+    height: auto;
+}
+
+.is-shear .elastic-sample-specimen {
+    transform-origin: left bottom;
+}
+
+.is-shear .elastic-sample-upper-platen {
+    transform-origin: left top;
+}
+
+.is-shear .elastic-sample-thickness-change {
+    display: none;
+}
+
+.elastic-sample-flow-only, .elastic-sample-pressure-only {
+    display: none;
+}
+
+.is-flow-driven .elastic-sample-flow-only, .is-pressure-driven .elastic-sample-pressure-only {
+    display: block;
+}
+
+.is-flow-driven .metric-row.elastic-sample-flow-only, .is-pressure-driven .metric-row.elastic-sample-pressure-only {
+    display: flex;
+}
+
+.is-flow-driven .elastic-sample-drawing {
+    margin-top: 55dp;
+}
+
+.is-flow-driven .elastic-sample-unloaded-level {
+    top: 0;
+}
+
+.elastic-sample-liquid {
+    position: absolute;
+    top: -34dp;
+    bottom: 100%;
+    left: 5%;
+    right: 5%;
+    background-color: #132d41;
+}
+
+.elastic-sample-driving-wall {
+    position: absolute;
+    top: -6dp;
+    left: 0;
+    right: 0;
+    height: 6dp;
+    background-color: #608aa9;
+}
+
+.elastic-sample-fluid-zero, .elastic-sample-fluid-profile {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+}
+
+.elastic-sample-fluid-zero {
+    width: 1dp;
+    background-color: #456277;
+}
+
+.elastic-sample-fluid-profile {
+    width: 2dp;
+    background-color: #65d8ff;
+    transform-origin: left bottom;
+}
+
+.is-pressure-driven .elastic-sample-fluid-profile {
+    display: none;
+}
+
+.elastic-sample-velocity-bar {
+    position: absolute;
+    height: 2dp;
+    background-color: #65d8ff;
+}
+
+#sample-pressure-profile-top {
+    top: 25%;
+}
+
+#sample-pressure-profile-center {
+    top: 50%;
+}
+
+#sample-pressure-profile-bottom {
+    top: 75%;
+}
+
+.elastic-sample-balance {
+    margin-top: 12dp;
+}

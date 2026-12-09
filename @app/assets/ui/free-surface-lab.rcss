@@ -1,0 +1,169 @@
+.live-cooling-lid {
+    margin-bottom: 8dp;
+    padding-bottom: 8dp;
+    border-bottom: 1dp #34435a;
+}
+
+.free-surface-relief {
+    position: fixed;
+    bottom: 14dp;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 265dp;
+    max-width: 90%;
+}
+
+.free-surface-thermal-onset {
+    position: fixed;
+    top: 114dp;
+    left: 14dp;
+    width: 326dp;
+    max-width: 90%;
+}
+
+.thermal-onset-case {
+    margin-top: 7dp;
+}
+
+.thermal-onset-strip {
+    display: flex;
+    width: 100%;
+    height: 7dp;
+    gap: 2dp;
+    margin: 3dp 0;
+}
+
+.thermal-onset-cell {
+    flex: 1;
+    background-color: #243044;
+}
+
+.thermal-onset-hit {
+    background-color: #efad86;
+}
+
+.thermal-fracture-cut {
+    background-color: #fb706e;
+}
+
+.thermal-transfer-connector {
+    background-color: #718499;
+}
+
+.thermal-transfer-neighbor {
+    background-color: #65bcd9;
+}
+
+.thermal-transfer-heading {
+    margin-top: 11dp;
+}
+
+.free-surface-plot {
+    position: relative;
+    height: 39dp;
+    margin: 4dp 0;
+    background-color: #121926;
+    overflow: hidden;
+}
+
+.free-surface-profile-zero {
+    position: absolute;
+    top: 50%;
+    width: 100%;
+    height: 1dp;
+    background-color: #425675;
+}
+
+#free-surface-profile,
+#free-surface-bending-profile,
+#free-surface-stress-profile {
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+    height: 100%;
+}
+
+.profile-cell {
+    position: relative;
+    flex: 1;
+    height: 100%;
+}
+
+.profile-level {
+    position: absolute;
+    width: 100%;
+    height: 2dp;
+    transform: translateY(-50%);
+    background-color: #eba969;
+}
+
+.thermal-depth-strip {
+    display: block;
+    height: 8dp;
+    background-color: #e79c5f;
+    margin-top: 6dp;
+    margin-bottom: 4dp;
+}
+
+.thermal-solid-band {
+    display: block;
+    width: 0%;
+    height: 8dp;
+    background-color: #5799d2;
+}
+
+.free-surface-bending {
+    position: fixed;
+    right: 14dp;
+    top: 14dp;
+    width: 316dp;
+    max-width: 90%;
+}
+
+#free-surface-bending-readings {
+    display: none;
+    margin-top: 6dp;
+}
+
+#free-surface-bending-profile .profile-level {
+    background-color: #75bdec;
+}
+
+.elastic-stress {
+    margin-top: 9dp;
+    padding-top: 5dp;
+    border-top: 1dp #34435a;
+}
+
+#free-surface-stress-profile .profile-level {
+    background-color: #efad86;
+}
+
+.crack-row .metric-label {
+    flex: 1;
+}
+
+.crack-reading {
+    display: block;
+    flex: 0 0 114dp;
+    white-space: nowrap;
+    text-align: right;
+}
+
+.crack-position-note {
+    margin-top: 4dp;
+}
+
+.free-surface-crack-growth {
+    display: none;
+    position: fixed;
+    left: 14dp;
+    bottom: 14dp;
+    width: 310dp;
+    max-width: 90%;
+}
+
+#free-surface-crack-growth-readings,
+#free-surface-crack-transfer-readings {
+    margin-top: 6dp;
+}

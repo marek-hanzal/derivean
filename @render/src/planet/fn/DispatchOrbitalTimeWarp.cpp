@@ -3,9 +3,7 @@
 #include "planet/mantle/fn/PlanetMantleDiffusionDispatch.hpp"
 
 #include "frame/fn/ApplyGpuReset.hpp"
-#include "frame/fn/SimulationExecutionPlanDispatch.hpp"
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
-#include "planet/fn/AtmosphereTracerMacroGuard.hpp"
 #include "planet/fn/DispatchPlanetRadiativeJump.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
@@ -29,12 +27,6 @@ std::uint32_t dispatchOrbitalTimeWarpBudget(
     // encoding orbital warp passes so any upload or submission failure rolls back atomically (#91, #107, #134).
     if (!capturePendingFrameSubmissionSnapshot(commandBuffer, resources, worldState) ||
         !applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, worldState)) {
-        return 0U;
-    }
-    // Reject orbital macro time-warp without advancing confirmed time or discarding queued warp duration
-    // while an airborne or pending atmospheric tracer requires dynamic advection (docs/world-authority.md).
-    if (!synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration) ||
-        shouldBlockMacroRadiativeJumpForActiveAtmosphereTracer(resources, resources.executionPlan.toggleState)) {
         return 0U;
     }
     // Express the frame allowance in full-grid diffusion passes on the default globe. On finer grids

@@ -1,8 +1,9 @@
-// Cohesive offscreen SDL_GPU fixture for HUD upload, retry, cancellation and release (256 lines).
+// Cohesive offscreen SDL_GPU fixture for HUD transforms, upload, retry, cancellation and release (273 lines).
 #include "GpuContractTests.hpp"
 
 #include "ui/service/InterfaceRenderBackend.hpp"
 
+#include <RmlUi/Core/Matrix4.h>
 #include <RmlUi/Core/Vertex.h>
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -188,6 +189,22 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
         return false;
     }
 
+    commandBuffer = beginFrame();
+    if (commandBuffer == nullptr) {
+        return false;
+    }
+    // Shift the top right about the tile's bottom edge. At the sampled row the tile covers its neighbor's center.
+    const auto shear = Rml::Matrix4f::FromRows(
+        {1.0f, -2.0f, 0.0f, 2.0f * tileHeightPixels}, {0.0f, 1.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f});
+    backend.SetTransform(&shear);
+    paint(residentGeometry, residentRed, 1);
+    backend.SetTransform(nullptr);
+    paint(residentGeometry, residentRed, 3);
+    if (!matchPixels(readFrame(commandBuffer), {blue, blue, red, red, blue}, "per-draw shear and transform reset")) {
+        return false;
+    }
+
     // Create discarded resources before the survivors so retry must keep the survivors' byte ranges intact.
     const auto releasedGeometry = compileTile(backend);
     const auto releasedTexture = generate(yellow);
@@ -248,7 +265,7 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
     backend.ReleaseGeometry(newGeometry);
     backend.ReleaseTexture(newGreen);
     const bool passed = matchPixels(readFrame(commandBuffer), {blue, green, blue, blue, blue}, "release after recording");
-    std::printf("[test-273] Resident draw, same-handle retry, cancelled upload and deferred release: %s\n",
+    std::printf("[test-273] Resident draw, transform, same-handle retry, cancelled upload and deferred release: %s\n",
                 passed ? "PASS" : "FAIL");
     return passed;
 }

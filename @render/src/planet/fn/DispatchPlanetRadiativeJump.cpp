@@ -1,5 +1,4 @@
 #include "planet/fn/DispatchPlanetRadiativeJump.hpp"
-#include "planet/fn/AtmosphereTracerMacroGuard.hpp"
 #include "planet/fn/RecordPlanetWriteEpoch.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 #include "planet/mantle/fn/PlanetMantleDiffusionDispatch.hpp"
@@ -7,8 +6,6 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include <algorithm>
 #include <cmath>
-#include "planet/fn/BuildPlanetAtmosphereTracerUniforms.hpp"
-#include "planet/fn/BuildPlanetAtmosphereUniforms.hpp"
 #include "planet/fn/BuildRadiativeJumpUniforms.hpp"
 
 namespace derivean::render::simulation {
@@ -28,8 +25,7 @@ bool dispatchPlanetRadiativeCoolingPass(
     }
     const derivean::simulation::pipeline::CompiledSimulationGraph& radiativeJumpGraph =
         resources.executionPlan.planetRadiativeJumpGraph;
-    if (!radiativeJumpGraph.isValid ||
-        shouldBlockMacroRadiativeJumpForActiveAtmosphereTracer(resources, resources.executionPlan.toggleState)) {
+    if (!radiativeJumpGraph.isValid) {
         return false;
     }
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
@@ -37,8 +33,6 @@ bool dispatchPlanetRadiativeCoolingPass(
     bool twoLayerMantleActive = false;
     bool radiativeCoolingActive = false;
     bool solarInsolationActive = false;
-    bool atmosphereRadiationActive = false;
-    bool atmosphereTracerActive = false;
     bool radiogenicHeatingActive = false;
     bool interiorGeothermalActive = false;
     bool equilibrationActive = false;
@@ -67,14 +61,6 @@ bool dispatchPlanetRadiativeCoolingPass(
                 solarInsolationActive = true;
                 executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
                 break;
-            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereRadiation:
-                atmosphereRadiationActive = true;
-                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
-                break;
-            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereTracer:
-                atmosphereTracerActive = true;
-                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
-                break;
             case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeJumpRadiogenicHeating:
                 radiogenicHeatingActive = true;
                 executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
@@ -96,8 +82,7 @@ bool dispatchPlanetRadiativeCoolingPass(
         }
     }
 
-    const bool hasEnthalpyWritingWork =
-        radiativeCoolingActive || solarInsolationActive || atmosphereRadiationActive || interiorGeothermalActive;
+    const bool hasEnthalpyWritingWork = radiativeCoolingActive || solarInsolationActive || interiorGeothermalActive;
     const bool hasActiveJumpWork = hasEnthalpyWritingWork || radiogenicHeatingActive;
     if (hasActiveJumpWork) {
         if (hasEnthalpyWritingWork && !equilibrationActive) {
@@ -107,9 +92,6 @@ bool dispatchPlanetRadiativeCoolingPass(
             resources.executionPlan.toggleState;
         resolvedToggleState.enableRadiativeCoolingToSpace = radiativeCoolingActive;
         resolvedToggleState.enableSolarInsolation = solarInsolationActive;
-        resolvedToggleState.enablePlanetaryAtmosphere = atmosphereRadiationActive;
-        resolvedToggleState.enableAtmosphericTracerTransport =
-            atmosphereRadiationActive && atmosphereTracerActive;
         resolvedToggleState.enableInteriorGeothermalHeat = interiorGeothermalActive;
         resolvedToggleState.enableRadiogenicDecay = radiogenicHeatingActive;
         resolvedToggleState.enableCrustalGrowth =
@@ -119,30 +101,24 @@ bool dispatchPlanetRadiativeCoolingPass(
         resolvedToggleState.enableTwoLayerMantleConvection = interiorGeothermalActive && twoLayerMantleActive;
         resolvedToggleState.enableDifferentiationAndIsostasy = interiorGeothermalActive && differentiationActive;
         const std::uint32_t nextPlanetIndex = selectWritablePlanetBufferIndex(resources);
-        const std::uint32_t nextAtmosphereIndex = selectWritablePlanetAtmosphereBufferIndex(resources);
-        const std::uint32_t nextTracerIndex = selectWritablePlanetAtmosphereTracerBufferIndex(resources);
-        SDL_GPUStorageBufferReadWriteBinding planetBindings[4] = {
+        SDL_GPUStorageBufferReadWriteBinding planetBindings[2] = {
             SDL_GPUStorageBufferReadWriteBinding{resources.planetCellStateBuffers[nextPlanetIndex], false},
             SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleLayerBuffers[nextPlanetIndex], false},
-            SDL_GPUStorageBufferReadWriteBinding{resources.planetAtmosphereCellStateBuffers[nextAtmosphereIndex], false},
-            SDL_GPUStorageBufferReadWriteBinding{resources.planetAtmosphereTracerCellStateBuffers[nextTracerIndex], false},
         };
-        SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, planetBindings, 4U);
+        SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, planetBindings, 2U);
         if (jumpPass == nullptr) {
             return false;
         }
         SDL_BindGPUComputePipeline(jumpPass, resources.planetRadiativeJumpPipeline);
-        SDL_GPUBuffer* readOnlyBuffers[8] = {
+        SDL_GPUBuffer* readOnlyBuffers[6] = {
             resources.materialTableBuffer,
             resources.planetTopologyBuffer,
             resources.planetEdgeBuffer,
             resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
             resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex],
             resources.planetMantleDiffusionAccumulationBuffer,
-            resources.planetAtmosphereCellStateBuffers[resources.activePlanetAtmosphereBufferIndex],
-            resources.planetAtmosphereTracerCellStateBuffers[resources.activePlanetAtmosphereTracerBufferIndex],
         };
-        SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 8U);
+        SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 6U);
 
         RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
             resources.planetCellCount,
@@ -156,18 +132,10 @@ bool dispatchPlanetRadiativeCoolingPass(
                 static_cast<std::uint32_t>(std::lround(jumpUniforms.interiorConvectionParameters.w)) | 32U;
             jumpUniforms.interiorConvectionParameters.w = static_cast<float>(updatedFlags);
         }
-        const PlanetAtmosphereUniforms atmosphereUniforms =
-            buildPlanetAtmosphereUniforms(worldState.planetConfiguration, resolvedToggleState);
-        const PlanetAtmosphereTracerUniforms tracerUniforms =
-            buildPlanetAtmosphereTracerUniforms(worldState.planetConfiguration, resolvedToggleState);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &atmosphereUniforms, sizeof(atmosphereUniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &tracerUniforms, sizeof(tracerUniforms));
         SDL_DispatchGPUCompute(jumpPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(jumpPass);
         resources.activePlanetBufferIndex = nextPlanetIndex;
-        resources.activePlanetAtmosphereBufferIndex = nextAtmosphereIndex;
-        resources.activePlanetAtmosphereTracerBufferIndex = nextTracerIndex;
     }
     resources.executionDispatchTrace.lastPlanetRadiativeJumpPassMask = executedPassMask;
     resources.gpuPlanetCommittedClock =
@@ -176,8 +144,6 @@ bool dispatchPlanetRadiativeCoolingPass(
         derivean::simulation::time::toTotalSeconds(resources.gpuPlanetCommittedClock);
     resources.gpuPlanetCommittedStepCount += 1ULL;
     resources.planetContinuumStepDurationSeconds = 0.0;
-    resources.planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
-    resources.planetAtmospherePeakWaveSpeedTelemetryValid = false;
     return true;
 }
 

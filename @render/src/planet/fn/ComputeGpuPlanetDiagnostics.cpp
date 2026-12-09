@@ -1,4 +1,4 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer, atmosphere, tracer & Slice 4.4 elevation histogram diagnostics reduction (518 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (447 lines).
 #include "planet/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
@@ -11,7 +11,6 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
-#include "planet/fn/ComputeGpuPlanetAtmosphereTracerDiagnostics.hpp"
 #include "planet/diagnostics/type/CellMechanicalEnergy.hpp"
 #include "planet/diagnostics/fn/ComputeCellMechanicalEnergy.hpp"
 #include "planet/type/PlanetDiagnostics.hpp"
@@ -78,12 +77,9 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
     std::span<const engine::gpu::GpuPlanetCellState> gpuCellStates,
     std::span<const engine::gpu::GpuPlanetMantleLayerState> gpuMantleLayerStates,
-    std::span<const engine::gpu::GpuPlanetAtmosphereCellState> gpuAtmosphereStates,
-    std::span<const engine::gpu::GpuPlanetAtmosphereTracerCellState> gpuAtmosphereTracerStates,
     double initialTotalMassKilograms,
     double initialTotalThermalEnergyJoules,
     double initialTotalMantleEnergyJoules,
-    const AtmosphereInitialEnergyBaseline& initialAtmosphereBaseline,
     const derivean::simulation::time::SimulationClock& elapsedSimulationClock,
     std::uint64_t completedStepCount,
     double lastStepDeltaSeconds,
@@ -371,27 +367,23 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     if (initialTotalThermalEnergyJoules > 0.0) {
         diagnostics.relativeThermalEnergyDrift =
             (diagnostics.totalThermalEnergyJoules - initialTotalThermalEnergyJoules) / initialTotalThermalEnergyJoules;
+        const double surfaceAndRadiationDeltaJoules =
+            (diagnostics.totalThermalEnergyJoules - initialTotalThermalEnergyJoules) +
+            diagnostics.totalRadiatedEnergyJoules -
+            diagnostics.totalAbsorbedSolarEnergyJoules;
+        if ((interiorConfig.enableInteriorGeothermalHeat || interiorConfig.enableRadiogenicDecay) &&
+            initialTotalMantleEnergyJoules > 0.0) {
+            const double coupledResidualJoules =
+                surfaceAndRadiationDeltaJoules +
+                diagnostics.totalMantleEnergyDeltaJoules -
+                diagnostics.totalRadiogenicEnergyJoules;
+            diagnostics.relativeEnergyBudgetDrift =
+                coupledResidualJoules / (initialTotalThermalEnergyJoules + initialTotalMantleEnergyJoules);
+        } else {
+            diagnostics.relativeEnergyBudgetDrift =
+                surfaceAndRadiationDeltaJoules / initialTotalThermalEnergyJoules;
+        }
     }
-    reduceGpuPlanetAtmosphereDiagnostics(
-        planetGrid,
-        planetConfiguration,
-        gpuCellStates,
-        gpuAtmosphereStates,
-        initialAtmosphereBaseline,
-        initialTotalThermalEnergyJoules,
-        initialTotalMantleEnergyJoules,
-        efficiencyThreadPool,
-        diagnostics
-    );
-    reduceGpuPlanetAtmosphereTracerDiagnostics(
-        planetGrid,
-        planetConfiguration,
-        gpuAtmosphereTracerStates,
-        initialAtmosphereBaseline.initialTotalAtmosphereTracerMassKilograms,
-        initialAtmosphereBaseline.initialTotalAtmosphereTracerEnthalpyJoules,
-        efficiencyThreadPool,
-        diagnostics
-    );
     const auto astronomyState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
         planetConfiguration.astronomyConfiguration, elapsedSimulationClock
     );
@@ -422,69 +414,6 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             ? (combined.maximumWaveSpeedMetersPerSecond * lastStepDeltaSeconds / planetGrid.minimumCellWidthMeters)
             : 0.0;
     return diagnostics;
-}
-
-derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
-    const derivean::simulation::sphere::VoronoiSphereGrid& planetGrid,
-    const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
-    std::span<const engine::gpu::GpuPlanetCellState> gpuCellStates,
-    std::span<const engine::gpu::GpuPlanetMantleLayerState> gpuMantleLayerStates,
-    std::span<const engine::gpu::GpuPlanetAtmosphereCellState> gpuAtmosphereStates,
-    double initialTotalMassKilograms,
-    double initialTotalThermalEnergyJoules,
-    double initialTotalMantleEnergyJoules,
-    const AtmosphereInitialEnergyBaseline& initialAtmosphereBaseline,
-    const derivean::simulation::time::SimulationClock& elapsedSimulationClock,
-    std::uint64_t completedStepCount,
-    double lastStepDeltaSeconds,
-    engine::threading::NativeThreadPool* efficiencyThreadPool
-) noexcept {
-    return computeGpuPlanetDiagnostics(
-        planetGrid,
-        planetConfiguration,
-        gpuCellStates,
-        gpuMantleLayerStates,
-        gpuAtmosphereStates,
-        std::span<const engine::gpu::GpuPlanetAtmosphereTracerCellState>{},
-        initialTotalMassKilograms,
-        initialTotalThermalEnergyJoules,
-        initialTotalMantleEnergyJoules,
-        initialAtmosphereBaseline,
-        elapsedSimulationClock,
-        completedStepCount,
-        lastStepDeltaSeconds,
-        efficiencyThreadPool
-    );
-}
-
-derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
-    const derivean::simulation::sphere::VoronoiSphereGrid& planetGrid,
-    const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
-    std::span<const engine::gpu::GpuPlanetCellState> gpuCellStates,
-    std::span<const engine::gpu::GpuPlanetMantleLayerState> gpuMantleLayerStates,
-    double initialTotalMassKilograms,
-    double initialTotalThermalEnergyJoules,
-    double initialTotalMantleEnergyJoules,
-    const derivean::simulation::time::SimulationClock& elapsedSimulationClock,
-    std::uint64_t completedStepCount,
-    double lastStepDeltaSeconds,
-    engine::threading::NativeThreadPool* efficiencyThreadPool
-) noexcept {
-    return computeGpuPlanetDiagnostics(
-        planetGrid,
-        planetConfiguration,
-        gpuCellStates,
-        gpuMantleLayerStates,
-        std::span<const engine::gpu::GpuPlanetAtmosphereCellState>{},
-        initialTotalMassKilograms,
-        initialTotalThermalEnergyJoules,
-        initialTotalMantleEnergyJoules,
-        AtmosphereInitialEnergyBaseline{},
-        elapsedSimulationClock,
-        completedStepCount,
-        lastStepDeltaSeconds,
-        efficiencyThreadPool
-    );
 }
 
 derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(

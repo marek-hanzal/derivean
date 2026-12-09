@@ -51,23 +51,11 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.planetGlobeVertexBuffer);
     releaseBufferIfValid(device, resources.orbitalGlobeBoundsBuffer);
     releaseBufferIfValid(device, resources.planetEdgeFluxBuffer);
-    releaseBufferIfValid(device, resources.planetAtmosphereEdgeFluxBuffer);
-    releaseBufferIfValid(device, resources.planetAtmosphereStageBuffer);
-    releaseBufferIfValid(device, resources.planetAtmospherePeakWaveSpeedBuffer);
-    releaseBufferIfValid(device, resources.planetAtmosphereTracerEdgeFluxBuffer);
-    releaseBufferIfValid(device, resources.planetAtmosphereTracerLimiterBuffer);
-    releaseBufferIfValid(device, resources.planetAtmosphereTracerStageBuffer);
     for (SDL_GPUBuffer*& planetCellBuffer : resources.planetCellStateBuffers) {
         releaseBufferIfValid(device, planetCellBuffer);
     }
     for (SDL_GPUBuffer*& planetMantleBuffer : resources.planetMantleLayerBuffers) {
         releaseBufferIfValid(device, planetMantleBuffer);
-    }
-    for (SDL_GPUBuffer*& planetAtmosphereBuffer : resources.planetAtmosphereCellStateBuffers) {
-        releaseBufferIfValid(device, planetAtmosphereBuffer);
-    }
-    for (SDL_GPUBuffer*& planetAtmosphereTracerBuffer : resources.planetAtmosphereTracerCellStateBuffers) {
-        releaseBufferIfValid(device, planetAtmosphereTracerBuffer);
     }
     releaseBufferIfValid(device, resources.planetMantleDiffusionStencilBuffer);
     releaseBufferIfValid(device, resources.planetMantleDiffusionFirstTermBuffer);
@@ -77,14 +65,8 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.planetMantleDiffusionAccumulationBuffer);
     releaseTransferIfValid(device, resources.planetUploadStagingBuffer);
     releaseTransferIfValid(device, resources.planetMantleLayerUploadStagingBuffer);
-    releaseTransferIfValid(device, resources.planetAtmosphereUploadStagingBuffer);
-    releaseTransferIfValid(device, resources.planetAtmospherePeakWaveSpeedZeroUploadBuffer);
-    releaseTransferIfValid(device, resources.planetAtmosphereTracerUploadStagingBuffer);
     releaseTransferIfValid(device, resources.planetDownloadBuffer);
     releaseTransferIfValid(device, resources.planetMantleLayerDownloadBuffer);
-    releaseTransferIfValid(device, resources.planetAtmosphereDownloadBuffer);
-    releaseTransferIfValid(device, resources.planetAtmospherePeakWaveSpeedDownloadBuffer);
-    releaseTransferIfValid(device, resources.planetAtmosphereTracerDownloadBuffer);
     resources = {};
 }
 } // namespace derivean::render::simulation

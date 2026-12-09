@@ -114,6 +114,9 @@ void applyOrbitalDiagnosticOverlayToDocument(
             setDocumentElementText(document, "overlay-legend-label", "Slice 5 Reserved");
             setDocumentElementText(document, "overlay-legend-range", "Neutral Zero Baseline (Authoritative)");
             break;
+        case OrbitalDiagnosticOverlayMode::CoolingRelief:
+        case OrbitalDiagnosticOverlayMode::LidLoad:
+            break; // The surface-exploration HUD publishes this layer.
     }
 }
 

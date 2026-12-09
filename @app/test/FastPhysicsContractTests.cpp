@@ -4,13 +4,9 @@
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
-#include "GpuRunnerDeviceFailureContractTests.hpp"
 #include "LiveSimulationSchedulerTests.hpp"
 #include "LongitudeSignContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
-#include "atmosphere/AtmosphereDynamicsContractTests.hpp"
-#include "atmosphere/AtmosphereRadiationContractTests.hpp"
-#include "atmosphere/AtmosphereTracerContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "interior/mantle/fn/MantleThermalProperties.hpp"
@@ -32,11 +28,8 @@
 
 namespace derivean::application::test {
 
-bool verifyFastPhysicsAndMathContracts(render::device::GraphicsDevice& graphicsDevice) {
+bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& graphicsDevice) {
     if (!verifyLiveSimulationScheduler()) {
-        return false;
-    }
-    if (!verifyGpuRunnerDeviceFailureContract(graphicsDevice)) {
         return false;
     }
 
@@ -204,21 +197,6 @@ bool verifyFastPhysicsAndMathContracts(render::device::GraphicsDevice& graphicsD
 
     // 6. Production GPU pass-plan parity across toggle combinations & missing-equilibration rejection (#136).
     if (!verifyProductionPassPlanContracts136(graphicsDevice)) {
-        return false;
-    }
-
-    // 7. Active 2-layer planetary atmosphere mass & 7-term energy closure (#383).
-    if (!verifyFastPlanetaryAtmosphereClosure383(graphicsDevice)) {
-        return false;
-    }
-
-    // 8. Well-balanced 2-layer atmosphere resting mountain & CFL dynamics closure (#384).
-    if (!verifyFastPlanetaryAtmosphereDynamics384(graphicsDevice)) {
-        return false;
-    }
-
-    // 9. Conservative 2-layer SCVT atmospheric tracer advection, source, and optical depth closure (#385).
-    if (!verifyFastPlanetaryAtmosphereTracer385(graphicsDevice)) {
         return false;
     }
 

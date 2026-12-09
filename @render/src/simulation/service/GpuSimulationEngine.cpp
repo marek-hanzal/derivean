@@ -2,10 +2,7 @@
 #include "frame/fn/RecordGpuSimulationFrame.hpp"
 #include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "planet/fn/DispatchOrbitalTimeWarp.hpp"
-#include "planet/fn/DispatchPlanetAtmosphereDynamics.hpp"
 #include "planet/fn/DispatchRadiativeTimeJump.hpp"
-#include "planet/fn/TransferPlanetAtmosphereSnapshot.hpp"
-#include "planet/fn/TransferPlanetAtmosphereTracerSnapshot.hpp"
 #include "planet/fn/TransferPlanetSnapshot.hpp"
 #include "planet/fn/ReadPlanetState.hpp"
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
@@ -14,7 +11,6 @@
 #include "frame/fn/GpuSubmissionFences.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
-#include <cmath>
 
 namespace derivean::render::simulation {
 
@@ -36,12 +32,10 @@ bool GpuSimulationEngine::initialize(
     resources_.preRecordPlanetElapsedSeconds = initialWorldElapsedSeconds;
     resources_.preRecordPlanetStepCount = worldState.completedSimulationSteps;
     resources_.preRecordPlanetContinuumStepDurationSeconds = 0.0;
-    resources_.preRecordAtmosphereDynamicsSubstepDurationSeconds = 0.0;
     resources_.gpuPlanetCommittedClock = initialWorldClock;
     resources_.gpuPlanetCommittedElapsedSeconds = initialWorldElapsedSeconds;
     resources_.gpuPlanetCommittedStepCount = worldState.completedSimulationSteps;
     resources_.planetContinuumStepDurationSeconds = 0.0;
-    resources_.planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
     return true;
 }
 
@@ -56,19 +50,13 @@ bool GpuSimulationEngine::beginFrameSubmission(
     return simulation::beginFrameSubmission(commandBuffer, resources_, worldState);
 }
 
-bool GpuSimulationEngine::dispatchRadiativeTimeJump(
+void GpuSimulationEngine::dispatchRadiativeTimeJump(
     SDL_GPUCommandBuffer* commandBuffer,
     engine::world::SimulationWorldState& worldState,
     double jumpDeltaSeconds
 ) {
-    if (resources_.gpuDevice == nullptr || commandBuffer == nullptr ||
-        !std::isfinite(jumpDeltaSeconds) || jumpDeltaSeconds <= 0.0) {
-        return false;
-    }
-    const double unconsumedSeconds =
+    worldState.pendingRadiativeTimeJumpSeconds +=
         dispatchRadiativeTimeJumpOnResources(commandBuffer, resources_, worldState, jumpDeltaSeconds);
-    worldState.pendingRadiativeTimeJumpSeconds += unconsumedSeconds;
-    return unconsumedSeconds <= 1.0e-9;
 }
 
 std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
@@ -109,50 +97,6 @@ bool GpuSimulationEngine::downloadActivePlanetAndMantleStates(
     );
 }
 
-bool GpuSimulationEngine::downloadActivePlanetAtmosphereStates(
-    std::vector<engine::gpu::GpuPlanetAtmosphereCellState>& outputPlanetAtmosphereCellStates,
-    SDL_GPUCommandBuffer* unsubmittedCommandBuffer
-) const {
-    if (resources_.gpuDevice == nullptr || resources_.planetCellCount == 0U) {
-        return false;
-    }
-    outputPlanetAtmosphereCellStates.resize(resources_.planetCellCount);
-    const std::uint32_t atmosphereStateByteCount =
-        resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetAtmosphereCellState));
-    const std::uint32_t residentAtmosphereBufferIndex =
-        unsubmittedCommandBuffer != nullptr && unsubmittedCommandBuffer == resources_.activeRecordingCommandBuffer
-            ? resources_.protectedPreRecordPlanetAtmosphereBufferIndex
-            : resources_.activePlanetAtmosphereBufferIndex;
-    return simulation::downloadPlanetAtmosphereStateBlocking(
-        resources_,
-        residentAtmosphereBufferIndex,
-        outputPlanetAtmosphereCellStates.data(),
-        atmosphereStateByteCount
-    );
-}
-
-bool GpuSimulationEngine::downloadActivePlanetAtmosphereTracerStates(
-    std::vector<engine::gpu::GpuPlanetAtmosphereTracerCellState>& outputPlanetAtmosphereTracerCellStates,
-    SDL_GPUCommandBuffer* unsubmittedCommandBuffer
-) const {
-    if (resources_.gpuDevice == nullptr || resources_.planetCellCount == 0U) {
-        return false;
-    }
-    outputPlanetAtmosphereTracerCellStates.resize(resources_.planetCellCount);
-    const std::uint32_t tracerStateByteCount = resources_.planetCellCount *
-        static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetAtmosphereTracerCellState));
-    const std::uint32_t residentAtmosphereTracerBufferIndex =
-        unsubmittedCommandBuffer != nullptr && unsubmittedCommandBuffer == resources_.activeRecordingCommandBuffer
-            ? resources_.protectedPreRecordPlanetAtmosphereTracerBufferIndex
-            : resources_.activePlanetAtmosphereTracerBufferIndex;
-    return simulation::downloadPlanetAtmosphereTracerStateBlocking(
-        resources_,
-        residentAtmosphereTracerBufferIndex,
-        outputPlanetAtmosphereTracerCellStates.data(),
-        tracerStateByteCount
-    );
-}
-
 bool GpuSimulationEngine::syncCurrentPlanetStateBlocking(engine::world::SimulationWorldState& worldState) {
     return simulation::syncCurrentPlanetStateBlocking(resources_, worldState);
 }
@@ -188,14 +132,6 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
     harvestCompletedPlanetReadback(resources_, worldState, waitForCompletion);
     retireOrbitalTimeJumpFence(resources_, waitForCompletion);
     retireCompletedSubmissionFences(resources_, waitForCompletion);
-}
-
-derivean::simulation::planet::AtmosphereDynamicsSubstepSchedule
-GpuSimulationEngine::planAtmosphereDynamicsChunkSchedule(
-    const engine::world::SimulationWorldState& worldState,
-    double remainingStepDeltaSeconds
-) const noexcept {
-    return planPlanetAtmosphereDynamicsChunkSchedule(resources_, worldState, remainingStepDeltaSeconds);
 }
 
 } // namespace derivean::render::simulation

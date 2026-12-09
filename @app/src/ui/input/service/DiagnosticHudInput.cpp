@@ -25,6 +25,22 @@ void DiagnosticHud::attachTimeControlButton(const char* elementIdentifier, orbit
     }
 }
 
+void DiagnosticHud::MixtureHeatButtonListener::ProcessEvent(Rml::Event& /*event*/) {
+    pending_ = control_;
+}
+
+void DiagnosticHud::attachMixtureHeatButton(const char* elementIdentifier, MixtureHeatControl control) {
+    if (Rml::Element* button = document_->GetElementById(elementIdentifier)) {
+        auto listener = std::make_unique<MixtureHeatButtonListener>(pendingMixtureHeatControl_, control);
+        button->AddEventListener(Rml::EventId::Click, listener.get());
+        mixtureHeatListeners_.push_back(std::move(listener));
+    }
+}
+
+std::optional<MixtureHeatControl> DiagnosticHud::consumePendingMixtureHeatControl() noexcept {
+    return std::exchange(pendingMixtureHeatControl_, std::nullopt);
+}
+
 void DiagnosticHud::attachOverlayModeButton(
     const char* elementIdentifier,
     engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode
@@ -59,7 +75,12 @@ bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
     }
     Rml::Element* hoveredElement = context_->GetHoverElement();
     while (hoveredElement != nullptr) {
-        if (hoveredElement->GetTagName() == "button") {
+        if (hoveredElement->GetTagName() == "button" || hoveredElement->GetId() == "surface-map-panels" ||
+            hoveredElement->GetId() == "surface-inspector" ||
+            hoveredElement->GetId() == "surface-time-controls" ||
+            hoveredElement->GetId() == "surface-map-scale" ||
+            hoveredElement->GetId() == "planet-event-panel" ||
+            hoveredElement->GetId() == "planet-event-popup") {
             return true;
         }
         hoveredElement = hoveredElement->GetParentNode();
@@ -74,6 +95,20 @@ void DiagnosticHud::processMouseMotion(float logicalPositionX, float logicalPosi
     const int pixelX = static_cast<int>(std::lround(logicalPositionX * displayDensityScale_));
     const int pixelY = static_cast<int>(std::lround(logicalPositionY * displayDensityScale_));
     context_->ProcessMouseMove(pixelX, pixelY, 0);
+}
+
+bool DiagnosticHud::processPlanetSurfaceHudWheel(float logicalPositionX, float logicalPositionY, float wheelDelta) {
+    if (!context_) return false;
+    processMouseMotion(logicalPositionX, logicalPositionY);
+    for (auto* element = context_->GetHoverElement(); element; element = element->GetParentNode()) {
+        const auto& identifier = element->GetId();
+        if (identifier == "surface-inspector" ||
+            (identifier == "surface-map-panels" && element->GetScrollHeight() > element->GetClientHeight())) {
+            context_->ProcessMouseWheel(-wheelDelta, 0);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool DiagnosticHud::processMouseButtonDown(float logicalPositionX, float logicalPositionY, int buttonIndex) {

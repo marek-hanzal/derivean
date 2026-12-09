@@ -1,0 +1,51 @@
+#include "planet-surface-teleport/service/SurfaceTeleport.hpp"
+
+#include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+
+#include <glm/geometric.hpp>
+#include <glm/matrix.hpp>
+#include <utility>
+
+namespace derivean::application {
+
+using namespace engine::surfaceExplorer;
+
+bool SurfaceTeleport::initialize(const render::device::GraphicsDevice& graphicsDevice) {
+    return picker_.initialize(graphicsDevice);
+}
+
+void SurfaceTeleport::rememberPresentedDepth(SDL_GPUTexture* depth, glm::uvec2 sizePixels,
+    const render::world::SurfaceDepthProjection& projection, const SurfaceExplorer& explorer, double radiusMeters) noexcept {
+    presentedDepth_ = depth;
+    sizePixels_ = sizePixels;
+    const auto eyeFromCenter = projection.eyeMeters + glm::dvec3(0.0, radiusMeters, 0.0);
+    cameraRelativeToPlanet_ = glm::dmat4{
+        glm::dvec4(explorer.east, 0.0), glm::dvec4(explorer.up, 0.0), glm::dvec4(explorer.south, 0.0),
+        glm::dvec4(surfaceDirectionToWorld(explorer, eyeFromCenter), 1.0),
+    };
+    cameraRelativeViewProjection_ = projection.cameraRelativeViewProjection;
+}
+
+void SurfaceTeleport::request() {
+    if (!presentedDepth_ || awaitingDestination_) return;
+    const auto planetFromClip = cameraRelativeToPlanet_ * glm::inverse(glm::dmat4(cameraRelativeViewProjection_));
+    awaitingDestination_ = picker_.submit({presentedDepth_, sizePixels_, planetFromClip}, {0.5f, 0.5f});
+}
+
+void SurfaceTeleport::cancel() noexcept {
+    presentedDepth_ = nullptr;
+    awaitingDestination_ = false;
+}
+
+void SurfaceTeleport::applyCompleted(SurfaceExplorer& explorer, double radiusMeters) {
+    const auto result = picker_.poll();
+    if (!result || !std::exchange(awaitingDestination_, false) || !result->position) return;
+    auto destination = relocateSurfaceExplorer(explorer, glm::normalize(*result->position), radiusMeters);
+    destination.yawRadians = explorer.yawRadians;
+    destination.pitchRadians = explorer.pitchRadians;
+    destination.flying = explorer.flying;
+    explorer = destination;
+}
+
+} // namespace derivean::application

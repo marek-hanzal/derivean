@@ -85,39 +85,6 @@ struct PlanetDiagnostics {
 
     // Slice 4.4 (#97): Area-weighted hypsometric surface elevation histogram.
     ElevationHistogram elevationHistogram{};
-
-    // Epic #380 / #383: 2-layer dry planetary atmosphere mass, thermal energy, temperature, and outgassing telemetry.
-    double totalAtmosphereMassKilograms = 0.0;
-    double relativeAtmosphereMassDrift = 0.0;
-    double meanSurfaceAtmosphericPressurePascals = 0.0;
-    double totalLowerAtmosphereThermalEnergyJoules = 0.0;
-    double totalUpperAtmosphereThermalEnergyJoules = 0.0;
-    double meanLowerAtmosphereTemperatureKelvin = 0.0;
-    double meanUpperAtmosphereTemperatureKelvin = 0.0;
-    double totalOutgassedAtmosphereMassKilograms = 0.0;
-    double totalOutgassedAtmosphereEnergyJoules = 0.0;
-    // Issue #384: 2-layer atmospheric kinetic & surface geopotential energy (Suarez & Takacs 1995;
-    // Berrisford et al. 2011), peak layer winds, and acoustic/advective CFL telemetry.
-    double totalAtmosphereKineticEnergyJoules = 0.0;
-    double totalAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
-    double totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
-    double totalAtmosphereSurfaceGeopotentialWorkJoules = 0.0;
-    double maximumLowerAtmosphereWindSpeedMetersPerSecond = 0.0;
-    double maximumUpperAtmosphereWindSpeedMetersPerSecond = 0.0;
-    double atmosphereCourantFriedrichsLewyNumber = 0.0;
-
-    // Issue #385: 2-layer conservative SCVT atmospheric tracer mass, enthalpy, source, and optical-depth telemetry.
-    double totalLowerAtmosphereSuspendedTracerMassKilograms = 0.0;
-    double totalUpperAtmosphereSuspendedTracerMassKilograms = 0.0;
-    double totalLowerAtmosphereDepositedTracerMassKilograms = 0.0;
-    double totalUpperAtmosphereRemovedTracerMassKilograms = 0.0;
-    double totalAtmosphereTracerSourceMassKilograms = 0.0;
-    double relativeAtmosphereTracerMassDrift = 0.0;
-    double totalAtmosphereTracerEnthalpyJoules = 0.0;
-    double totalAtmosphereTracerSourceEnthalpyJoules = 0.0;
-    double relativeAtmosphereTracerEnthalpyDrift = 0.0;
-    double maximumAtmosphereTracerOpticalDepth = 0.0;
-    bool hasActiveAirborneOrPendingAtmosphereTracer = false;
 };
 
 } // namespace derivean::simulation::planet

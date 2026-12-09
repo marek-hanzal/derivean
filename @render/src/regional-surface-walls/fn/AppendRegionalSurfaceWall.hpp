@@ -1,0 +1,13 @@
+#pragma once
+
+#include <glm/vec2.hpp>
+#include <glm/vec4.hpp>
+#include <vector>
+
+namespace derivean::render::world {
+
+// The start and end follow one exposed cell edge, oriented toward the empty side.
+void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 chunk,
+    glm::ivec2 start, glm::ivec2 end, double lowerElevationMeters, double upperElevationMeters);
+
+} // namespace derivean::render::world

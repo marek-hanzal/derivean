@@ -1,0 +1,25 @@
+#pragma once
+
+#include "planet-event/schema/PlanetEventKind.hpp"
+
+#include <nlohmann/json.hpp>
+#include <optional>
+
+#include <functional>
+
+namespace derivean::application {
+
+struct McpTools {
+    double minimumStepSeconds;
+    double maximumStepSeconds;
+    const char* readingsDescription;
+    std::function<nlohmann::json()> readState;
+    // A non-null return describes why the command was rejected.
+    std::function<const char*(double seconds)> step;
+    std::function<const char*(bool running)> setRunning;
+    std::function<void()> reset;
+    std::function<void(bool flat)> setLabProfile{};
+    std::function<nlohmann::json(double minimumMeters, std::optional<engine::planetEvent::PlanetEventKind>)> findPlanetEvents{};
+};
+
+} // namespace derivean::application

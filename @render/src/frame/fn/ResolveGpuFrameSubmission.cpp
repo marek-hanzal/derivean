@@ -15,8 +15,6 @@ void resolveGpuFrameSubmissionFence(
 ) noexcept {
     resources.activeRecordingCommandBuffer = nullptr;
     resources.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
-    resources.protectedPreRecordPlanetAtmosphereBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
-    resources.protectedPreRecordPlanetAtmosphereTracerBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
     const auto recordedPlanetReadback = std::exchange(resources.recordedPlanetReadback, std::nullopt);
     if (submittedFence == nullptr) {
         const bool retryPlanetReadback =
@@ -29,11 +27,6 @@ void resolveGpuFrameSubmissionFence(
     }
 
     const auto frame = std::exchange(resources.pendingFrameSubmission, {});
-    if (frame.simulationRecordingRejected) {
-        retireCompletedSubmissionFences(resources, false);
-        enqueueOrReleaseRetiredSubmissionFence(resources, submittedFence);
-        return;
-    }
     if (frame.recordedPlanetReset) {
         auto& world = *frame.worldState;
         world.currentPlanetState = world.initialPlanetState;

@@ -1,0 +1,17 @@
+#pragma once
+
+#include <glm/vec4.hpp>
+
+namespace derivean::render::world {
+
+struct alignas(16) SpaceSkyLayout {
+    glm::vec4 sunDirection;
+    glm::vec4 moonDirectionAndAngularRadius;
+    glm::vec4 galacticAxisCenter;
+    glm::vec4 galacticAxisEast;
+    glm::vec4 galacticAxisNorth;
+};
+
+static_assert(sizeof(SpaceSkyLayout) == 80U);
+
+} // namespace derivean::render::world

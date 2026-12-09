@@ -1,6 +1,13 @@
-// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry, East-positive geography & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (762 lines).
+// Shared pure CPU test runner and established regression cases (860 lines). Focused fixtures live in separate test files.
+#include "CoolingSettlingSphereTests.hpp"
+#include "CoupledSettlingTests.hpp"
+#include "MixtureCoolingTests.hpp"
+#include "MixtureRadialCoolingTests.hpp"
 #include "PhaseEquilibriumAndDagTests.hpp"
-#include "PlanetaryAtmosphereContractTests.hpp"
+#include "RadialCoolingTests.hpp"
+#include "RadialSegregationTests.hpp"
+#include "RadiativeCoolingTests.hpp"
+#include "SettlingInterfaceCoolingTests.hpp"
 #include "SphereSurfaceTopologyTests.hpp"
 #include "interior/mantle/fn/MantleThermalProperties.hpp"
 #include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
@@ -39,6 +46,51 @@
 #include <utility>
 
 namespace derivean::simulation::test {
+int runAxialCompressionTests();
+int runSimpleShearTests();
+int runElastoplasticShearTests();
+int runInclinedShearReleaseTests();
+int runGranularSlopeTests();
+int runGranularPileTests();
+int runGranularSurfaceTests();
+int runGranularSurfaceBedTests();
+int runThermalColumnPairTests();
+int runThermalBuoyancyTests();
+int runThermalCirculationTests();
+int runPostImpactInitialStateTests();
+int runPostImpactCoolingTests();
+int runPostImpactConvectionTests();
+int runPostImpactSurfacePatchTests();
+int runPostImpactPlanetCoolingTests();
+int runCoupledShearTests();
+int runCoupledBrittleSectionTests();
+int runThermoelasticStripTests();
+int runBrittleBondTests();
+int runPlaneCouetteFlowTests();
+int runPlanePoiseuilleFlowTests();
+int runViscousMomentumExchangeTests();
+int runParallelBondLoadingTests();
+int runLiveCoolingLidTests();
+int runConnectedLiquidColumnTests();
+int runFreeSurfaceChannelTests();
+int runCoolingChannelTests();
+int runLayeredCoolingChannelTests();
+int runFloatingElasticStripTests();
+int runEdgeCrackBendingTests();
+int runTensileEdgeCrackTests();
+int runFloatingCrackGrowthTests();
+int runFloatingCrackTransferTests();
+int runThermalFractureOnsetTests();
+int runThermalFractureReleaseTests();
+int runThermalLoadTransferTests();
+int runUnilateralStripContactTests();
+int runCrackBridgeTensionTests();
+int runCrackBridgeRuptureTests();
+int runCrackTipBridgeTransferTests();
+int runCrackNeighborOpeningTests();
+int runCrackFillCoolingTests();
+int runCrackFeedTests();
+int runDampedOscillatorTests();
 int runPlanetaryAstronomyAndCoriolisTests();
 int runPlanetContinuousSampleTests();
 int runSynchronousTidalSpinTests();
@@ -746,12 +798,64 @@ int main() {
     failureCount += derivean::simulation::test::runSphereSurfaceTopologyTests();
     testGeographicLongitudeConventionAndRoundTrip();
     testMaterialPropertiesBlackbodyAndStefanBoltzmann();
+    failureCount += derivean::simulation::test::runRadiativeCoolingTests();
+    failureCount += derivean::simulation::test::runRadialCoolingTests();
+    failureCount += derivean::simulation::test::runRadialSegregationTests();
+    failureCount += derivean::simulation::test::runMixtureCoolingTests();
+    failureCount += derivean::simulation::test::runCoupledSettlingTests();
+    failureCount += derivean::simulation::test::runMixtureRadialCoolingTests();
+    failureCount += derivean::simulation::test::runSettlingInterfaceCoolingTests();
+    failureCount += derivean::simulation::test::runCoolingSettlingSphereTests();
+    failureCount += derivean::simulation::test::runAxialCompressionTests();
+    failureCount += derivean::simulation::test::runSimpleShearTests();
+    failureCount += derivean::simulation::test::runElastoplasticShearTests();
+    failureCount += derivean::simulation::test::runInclinedShearReleaseTests();
+    failureCount += derivean::simulation::test::runGranularSlopeTests();
+    failureCount += derivean::simulation::test::runGranularPileTests();
+    failureCount += derivean::simulation::test::runGranularSurfaceTests();
+    failureCount += derivean::simulation::test::runGranularSurfaceBedTests();
+    failureCount += derivean::simulation::test::runThermalColumnPairTests();
+    failureCount += derivean::simulation::test::runThermalBuoyancyTests();
+    failureCount += derivean::simulation::test::runThermalCirculationTests();
+    failureCount += derivean::simulation::test::runPostImpactInitialStateTests();
+    failureCount += derivean::simulation::test::runPostImpactCoolingTests();
+    failureCount += derivean::simulation::test::runPostImpactConvectionTests();
+    failureCount += derivean::simulation::test::runPostImpactSurfacePatchTests();
+    failureCount += derivean::simulation::test::runPostImpactPlanetCoolingTests();
+    failureCount += derivean::simulation::test::runCoupledShearTests();
+    failureCount += derivean::simulation::test::runCoupledBrittleSectionTests();
+    failureCount += derivean::simulation::test::runThermoelasticStripTests();
+    failureCount += derivean::simulation::test::runBrittleBondTests();
+    failureCount += derivean::simulation::test::runPlaneCouetteFlowTests();
+    failureCount += derivean::simulation::test::runPlanePoiseuilleFlowTests();
+    failureCount += derivean::simulation::test::runViscousMomentumExchangeTests();
+    failureCount += derivean::simulation::test::runParallelBondLoadingTests();
+    failureCount += derivean::simulation::test::runLiveCoolingLidTests();
+    failureCount += derivean::simulation::test::runConnectedLiquidColumnTests();
+    failureCount += derivean::simulation::test::runFreeSurfaceChannelTests();
+    failureCount += derivean::simulation::test::runCoolingChannelTests();
+    failureCount += derivean::simulation::test::runLayeredCoolingChannelTests();
+    failureCount += derivean::simulation::test::runFloatingElasticStripTests();
+    failureCount += derivean::simulation::test::runEdgeCrackBendingTests();
+    failureCount += derivean::simulation::test::runTensileEdgeCrackTests();
+    failureCount += derivean::simulation::test::runFloatingCrackGrowthTests();
+    failureCount += derivean::simulation::test::runFloatingCrackTransferTests();
+    failureCount += derivean::simulation::test::runThermalFractureOnsetTests();
+    failureCount += derivean::simulation::test::runThermalFractureReleaseTests();
+    failureCount += derivean::simulation::test::runThermalLoadTransferTests();
+    failureCount += derivean::simulation::test::runUnilateralStripContactTests();
+    failureCount += derivean::simulation::test::runCrackBridgeTensionTests();
+    failureCount += derivean::simulation::test::runCrackBridgeRuptureTests();
+    failureCount += derivean::simulation::test::runCrackTipBridgeTransferTests();
+    failureCount += derivean::simulation::test::runCrackNeighborOpeningTests();
+    failureCount += derivean::simulation::test::runCrackFillCoolingTests();
+    failureCount += derivean::simulation::test::runCrackFeedTests();
+    failureCount += derivean::simulation::test::runDampedOscillatorTests();
     testInteriorPropertiesAndInitialPlanetState();
     failureCount += derivean::simulation::test::runPlanetContinuousSampleTests();
     failureCount += derivean::simulation::test::runPhaseEquilibriumAndPassDagTests();
     failureCount += derivean::simulation::test::runPlanetaryAstronomyAndCoriolisTests();
     failureCount += derivean::simulation::test::runSynchronousTidalSpinTests();
-    failureCount += derivean::simulation::test::runPlanetaryAtmosphereContractTests();
 
     if (failureCount > 0) {
         std::fprintf(stderr, "Simulation tests FAILED with %d failure(s).\n", failureCount);

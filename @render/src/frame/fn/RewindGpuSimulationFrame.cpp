@@ -76,31 +76,23 @@ bool capturePendingFrameSubmissionSnapshot(
     snapshot.worldRequiresGpuPlanetReset = worldState.requiresGpuPlanetReset;
     snapshot.recordedPlanetReset = false;
     snapshot.recordedOrbitalTimeJump = false;
-    snapshot.simulationRecordingRejected = false;
     snapshot.activePlanetBufferIndex = resources.activePlanetBufferIndex;
-    snapshot.activePlanetAtmosphereBufferIndex = resources.activePlanetAtmosphereBufferIndex;
-    snapshot.activePlanetAtmosphereTracerBufferIndex = resources.activePlanetAtmosphereTracerBufferIndex;
     snapshot.gpuPlanetCommittedClock = resolvedGpuCommittedClock;
     snapshot.gpuPlanetCommittedElapsedSeconds =
         derivean::simulation::time::toTotalSeconds(resolvedGpuCommittedClock);
     snapshot.gpuPlanetCommittedStepCount = resources.gpuPlanetCommittedStepCount;
     snapshot.planetContinuumStepDurationSeconds = resources.planetContinuumStepDurationSeconds;
-    snapshot.planetAtmosphereDynamicsSubstepDurationSeconds =
-        resources.planetAtmosphereDynamicsSubstepDurationSeconds;
-    snapshot.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond =
-        resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond;
-    snapshot.cachedAtmosphereDynamicsSpeedBound = resources.cachedAtmosphereDynamicsSpeedBound;
-    snapshot.hasActiveAirborneOrPendingAtmosphereTracer = resources.hasActiveAirborneOrPendingAtmosphereTracer;
     snapshot.deferredPlanetReadbackRequested = resources.deferredPlanetReadbackRequested;
     return true;
 }
 
-namespace {
-
-void restoreFrameSubmissionStateFromSnapshot(
-    GpuSimulationResources& resources,
-    const FrameSubmissionRollbackSnapshot& snapshot
+void rollbackPendingFrameSubmission(
+    GpuSimulationResources& resources
 ) noexcept {
+    const auto snapshot = resources.pendingFrameSubmission;
+    if (snapshot.commandBuffer == nullptr) {
+        return;
+    }
     auto& world = *snapshot.worldState;
     engine::world::setWorldSimulationClock(world, snapshot.worldElapsedSimulationClock);
     world.completedSimulationSteps = snapshot.worldCompletedSimulationSteps;
@@ -111,52 +103,12 @@ void restoreFrameSubmissionStateFromSnapshot(
     world.requiresGpuPlanetReset = snapshot.worldRequiresGpuPlanetReset;
 
     resources.activePlanetBufferIndex = snapshot.activePlanetBufferIndex;
-    resources.activePlanetAtmosphereBufferIndex = snapshot.activePlanetAtmosphereBufferIndex;
-    resources.activePlanetAtmosphereTracerBufferIndex = snapshot.activePlanetAtmosphereTracerBufferIndex;
     resources.gpuPlanetCommittedClock = snapshot.gpuPlanetCommittedClock;
     resources.gpuPlanetCommittedElapsedSeconds = snapshot.gpuPlanetCommittedElapsedSeconds;
     resources.gpuPlanetCommittedStepCount = snapshot.gpuPlanetCommittedStepCount;
     resources.planetContinuumStepDurationSeconds = snapshot.planetContinuumStepDurationSeconds;
-    resources.planetAtmosphereDynamicsSubstepDurationSeconds =
-        snapshot.planetAtmosphereDynamicsSubstepDurationSeconds;
-    resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond =
-        snapshot.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond;
-    resources.planetAtmospherePeakWaveSpeedTelemetryValid = false;
-    resources.cachedAtmosphereDynamicsSpeedBound = snapshot.cachedAtmosphereDynamicsSpeedBound;
-    resources.hasActiveAirborneOrPendingAtmosphereTracer = snapshot.hasActiveAirborneOrPendingAtmosphereTracer;
-    resources.preRecordHasActiveAirborneOrPendingAtmosphereTracer = snapshot.hasActiveAirborneOrPendingAtmosphereTracer;
     resources.deferredPlanetReadbackRequested = snapshot.deferredPlanetReadbackRequested;
-}
-
-} // namespace
-
-void rollbackPendingFrameSubmission(
-    GpuSimulationResources& resources
-) noexcept {
-    const auto snapshot = resources.pendingFrameSubmission;
-    if (snapshot.commandBuffer == nullptr) {
-        return;
-    }
-    restoreFrameSubmissionStateFromSnapshot(resources, snapshot);
     resources.pendingFrameSubmission = {};
-}
-
-void rollbackRejectedFrameSimulationRecording(
-    GpuSimulationResources& resources,
-    bool retainDeferredPlanetReadback
-) noexcept {
-    const auto snapshot = resources.pendingFrameSubmission;
-    if (snapshot.commandBuffer == nullptr) {
-        return;
-    }
-    const bool hadRecordedReadback = resources.recordedPlanetReadback.has_value();
-    resources.recordedPlanetReadback.reset();
-    restoreFrameSubmissionStateFromSnapshot(resources, snapshot);
-    resources.deferredPlanetReadbackRequested =
-        snapshot.deferredPlanetReadbackRequested || retainDeferredPlanetReadback || hadRecordedReadback;
-    resources.pendingFrameSubmission.recordedPlanetReset = false;
-    resources.pendingFrameSubmission.recordedOrbitalTimeJump = false;
-    resources.pendingFrameSubmission.simulationRecordingRejected = true;
 }
 
 void rewindPreAppliedLiveStep(

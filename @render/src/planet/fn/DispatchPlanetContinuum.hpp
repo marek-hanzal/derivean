@@ -8,17 +8,6 @@
 namespace derivean::render::simulation {
 
 // Records the global SCVT planet step and publishes its GPU epoch only after successful recording.
-// Sets mutatedCommittedWorkingSlotsOut to true if any working planet/mantle/atmosphere buffer slot
-// was written before returning, allowing callers to roll back the whole frame transaction atomically.
-bool dispatchPlanetContinuumStep(
-    SDL_GPUCommandBuffer* commandBuffer,
-    GpuSimulationResources& resources,
-    const engine::world::SimulationWorldState& worldState,
-    const derivean::simulation::time::SimulationClock& startElapsedClock,
-    double stepDeltaSeconds,
-    bool& mutatedCommittedWorkingSlotsOut
-) noexcept;
-
 bool dispatchPlanetContinuumStep(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
