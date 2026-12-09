@@ -2,6 +2,7 @@
 
 #include "free-surface-bending/schema/FreeSurfaceBendingTrial.hpp"
 #include "free-surface-bending-inspector/fn/PublishFreeSurfaceBendingStress.hpp"
+#include "free-surface-crack-growth-inspector/fn/PublishFreeSurfaceCrackGrowth.hpp"
 #include "free-surface-fracture-inspector/fn/PublishFreeSurfaceFractureScreening.hpp"
 #include "free-surface-inspector/fn/PublishStripProfile.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
@@ -43,6 +44,7 @@ std::optional<FreeSurfaceBendingAction> DiagnosticHud::takeFreeSurfaceBendingAct
 void DiagnosticHud::publishFreeSurfaceBending(const FreeSurfaceBendingTrial& trial) {
     if (!document_) return;
     auto& document = *document_;
+    publishFreeSurfaceCrackGrowth(document, trial);
     setDocumentElementText(document, "free-surface-bending-status", describeTrial(trial.status));
     auto* readings = document.GetElementById("free-surface-bending-readings");
     if (!readings) return;

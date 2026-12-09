@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Skin fracture test</title>
+    <title>DeRivean · Crack growth test</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -75,6 +75,28 @@
                 </div>
                 <div id="free-surface-fracture-limit" class="metric-label crack-position-note"></div>
             </div>
+        </div>
+    </div>
+    <div id="free-surface-crack-growth" class="diagnostic-card free-surface-crack-growth">
+        <div class="panel-heading simulation-time-heading">
+            <span>Single crack growth</span><span id="free-surface-crack-location" class="metric-value"></span>
+        </div>
+        <div id="free-surface-crack-status" class="metric-label"></div>
+        <div id="free-surface-crack-growth-readings">
+            <div class="metric-row"><span class="metric-label">Flaw depth</span><span id="free-surface-crack-depth" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Initial tip / threshold</span><span id="free-surface-crack-intensity" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Local stiffness</span><span id="free-surface-crack-stiffness" class="metric-value"></span></div>
+            <div class="section-divider"></div>
+            <div class="metric-row"><span class="metric-label">Upper stress change at flaw</span><span id="free-surface-crack-local-stress" class="metric-value"></span></div>
+            <div class="metric-row"><span id="free-surface-crack-neighbor-distance" class="metric-label"></span><span id="free-surface-crack-neighbor-stress" class="metric-value"></span></div>
+            <div class="metric-row"><span id="free-surface-crack-second-neighbor-distance" class="metric-label"></span><span id="free-surface-crack-second-neighbor-stress" class="metric-value"></span></div>
+            <div class="section-divider"></div>
+            <div class="metric-row"><span class="metric-label">Wave work</span><span id="free-surface-crack-wave-work" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Stored energy change</span><span id="free-surface-crack-stored-change" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Fracture work</span><span id="free-surface-crack-fracture-work" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Excess release</span><span id="free-surface-crack-excess-release" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Energy residual</span><span id="free-surface-crack-energy-residual" class="metric-value"></span></div>
+            <div class="metric-label crack-position-note">Fresh flaw for each load comparison</div>
         </div>
     </div>
     <div class="inspector-stack">

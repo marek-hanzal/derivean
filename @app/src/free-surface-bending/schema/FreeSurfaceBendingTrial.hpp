@@ -1,7 +1,9 @@
 #pragma once
 
+#include "floating-crack-growth/schema/FloatingCrackGrowthResult.hpp"
 #include "free-surface-fracture/schema/FreeSurfaceFractureScreening.hpp"
 
+#include <optional>
 #include <vector>
 
 namespace derivean::application {
@@ -13,6 +15,7 @@ struct FreeSurfaceBendingTrial {
     std::vector<double> stiffnessOffsetsMeters;
     std::vector<double> upperBendingStressPascals;
     FreeSurfaceFractureScreening fractureScreening;
+    std::optional<simulation::floatingCrackGrowth::FloatingCrackGrowthResult> crackGrowth;
     double minimumSkinMeters = 0.0;
     double maximumSkinMeters = 0.0;
     double peakLoadPascals = 0.0;

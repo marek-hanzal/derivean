@@ -1,6 +1,8 @@
 #include "free-surface-bending/fn/EvaluateFreeSurfaceBendingTrial.hpp"
 
+#include "floating-crack-growth/fn/EvaluateFloatingCrackGrowth.hpp"
 #include "floating-elastic-strip/fn/EvaluateFloatingElasticStrip.hpp"
+#include "free-surface-crack-growth/constant/FreeSurfaceCrackSpecimen.hpp"
 #include "free-surface-fracture/fn/EvaluateFreeSurfaceFractureScreening.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "layered-cooling-channel/fn/ReadLayeredChannel.hpp"
@@ -60,6 +62,8 @@ FreeSurfaceBendingTrial evaluateFreeSurfaceBendingTrial(
         .stiffnessOffsetsMeters = std::vector<double>(offsets.size()),
         .upperBendingStressPascals = std::move(response->upperBendingStressPascals),
         .fractureScreening = *fractureScreening,
+        .crackGrowth = simulation::floatingCrackGrowth::evaluateFloatingCrackGrowth(
+            stripGeometry, skinThicknesses, pressures, freeSurfaceCrackSpecimen),
         .minimumSkinMeters = skinRange.min,
         .maximumSkinMeters = skinRange.max,
         .bendingEnergyJoules = response->bendingEnergyJoules,

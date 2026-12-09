@@ -146,6 +146,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The controlled cooling estimate for polycrystalline olivine and its reported uncertainty (Neveu et al., §3.2). The lab takes the two ends of that interval as sensitivity inputs in `@simulation/src/olivine-fracture`.
 - **Gajdoš, Ľ., & Šperl, M. (2020).** *Fracture Mechanics Based Analysis of the Fatigue Life of Defective Welded Joints.* Materials Transactions, 61(5), 926–934. [DOI](https://doi.org/10.2320/matertrans.MT-M2019258).
   - **Informs:** The independent Tada bending fit (equations 3–5) used for test expectations in `@simulation/test/EdgeCrackBendingTests.cpp`.
+- **Rezaee, M., & Hassannejad, R. (2010).** *Free vibration analysis of simply supported beam with breathing crack using perturbation method.* Acta Mechanica Solida Sinica, 23(5), 459–470. [Article](https://doi.org/10.1016/S0894-9166(10)60048-1) · [Full text, §2.1](https://pubs-en.cstam.org.cn/data/article/amss/preview/pdf/gtlxxb-e201005010.pdf#page=3).
+  - **Informs:** The rotational compliance of an open edge crack from the bending stress intensity and strain-energy release rate. The [floating strip](architecture.md#single-edge-crack-growth-on-the-floating-strip) integrates this relation with its existing finite-strip geometry factor and resolves quasistatic load redistribution.
 
 ## Planetary Geometry & Numerical Methods
 

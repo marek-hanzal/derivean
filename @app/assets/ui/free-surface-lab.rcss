@@ -102,3 +102,16 @@
 .crack-position-note {
     margin-top: 4dp;
 }
+
+.free-surface-crack-growth {
+    display: none;
+    position: fixed;
+    left: 14dp;
+    bottom: 14dp;
+    width: 310dp;
+    max-width: 90%;
+}
+
+#free-surface-crack-growth-readings {
+    margin-top: 6dp;
+}
