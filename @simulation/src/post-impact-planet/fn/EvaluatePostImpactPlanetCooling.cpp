@@ -1,3 +1,5 @@
+#include "post-impact-lid-load/fn/MeasurePostImpactLidBoundaryLoad.hpp"
+#include "post-impact-lid-strain/fn/BuildPostImpactLidStrainProfile.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 
 #include "cooling-schedule/fn/SampleCoolingSchedule.hpp"
@@ -67,6 +69,7 @@ using RegionalFluxes = std::array<double, postImpactPlanetRegionCount>;
     const auto& grid = postImpactPlanetGrid();
     auto& shells = session.readingShells;
     PostImpactPlanetCooling result{};
+    std::array<std::vector<thermoelasticStrip::ThermalStrainSample>, postImpactPlanetRegionCount> lidStrainProfiles;
     result.radiatedEnergyJoules = frame.radiatedEnergyJoules;
     result.transferredHeatFromWarmRegionsJoules = frame.transferredHeatFromWarmRegionsJoules;
     for (std::size_t region = 0; region < frame.columns.size(); ++region) {
@@ -81,8 +84,14 @@ using RegionalFluxes = std::array<double, postImpactPlanetRegionCount>;
         }
         const double solidDepth = measurePostImpactSolidDepthMeters(shells, column.surfaceTemperatureKelvin);
         const auto volumeChange = measurePostImpactLidVolumeChange(shells, column.surfaceTemperatureKelvin, solidDepth);
+        lidStrainProfiles[region] = buildPostImpactLidStrainProfile(shells, column.surfaceTemperatureKelvin, solidDepth);
         result.surfaceContraction[region] = {solidDepth, volumeChange.totalCubicMetersPerSquareMeter};
         result.solidLidVolumeChangeCubicMeters += volumeChange.totalCubicMetersPerSquareMeter * area;
+    }
+    for (std::size_t edgeIndex = 0; edgeIndex < grid.edges.size(); ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        result.lidBoundaryLoads[edgeIndex] = measurePostImpactLidBoundaryLoad(
+            lidStrainProfiles[edge.firstCellIndex], lidStrainProfiles[edge.secondCellIndex]);
     }
     return result;
 }
@@ -91,7 +100,9 @@ using RegionalFluxes = std::array<double, postImpactPlanetRegionCount>;
 
 std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool includeSunlight, std::optional<std::uint64_t> impactSeed) {
     const auto& grid = postImpactPlanetGrid();
-    if (grid.cellDirections.size() != postImpactPlanetRegionCount) return std::nullopt;
+    if (grid.cellDirections.size() != postImpactPlanetRegionCount || grid.edges.size() != postImpactPlanetEdgeCount) {
+        return std::nullopt;
+    }
     auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling);
     if (!setup) return std::nullopt;
     initializeMantleAdiabat(setup->shells);

@@ -4,6 +4,7 @@
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
 #include "threading/service/NativeThreadPool.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -16,6 +17,7 @@ namespace {
 
 [[nodiscard]] bool sameThermalSample(const SurfaceCoolingReadings& first, const SurfaceCoolingReadings& second) {
     if (!first.planet || !second.planet ||
+        first.planet->lidBoundaryLoads != second.planet->lidBoundaryLoads ||
         first.planet->surfaceTemperaturesKelvin != second.planet->surfaceTemperaturesKelvin ||
         first.planet->radiatedEnergyJoules != second.planet->radiatedEnergyJoules ||
         first.planet->transferredHeatFromWarmRegionsJoules != second.planet->transferredHeatFromWarmRegionsJoules ||
@@ -104,10 +106,17 @@ bool verifySurfaceCoolingSession() {
             }
         }
     }
+    constexpr double thousandYearsSeconds = 1000.0 * 365.25 * daySeconds;
+    const auto late = sampleSurfaceCooling(session, {thousandYearsSeconds, MantleConvection::Enabled, true}, {}, executor);
+    const auto lateReplay = evaluateSurfaceCooling({thousandYearsSeconds, MantleConvection::Enabled, true});
+    const bool loadedReplay = late && lateReplay && sameThermalSample(*late, *lateReplay) &&
+        std::ranges::any_of(late->planet->lidBoundaryLoads, [](const auto& boundary) {
+            return boundary.firstForcePerWidthNewtonsPerMeter != 0.0;
+        });
     const bool cancelled = verifySupersededRequest();
-    const bool passed = checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled;
-    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d\n",
-        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled);
+    const bool passed = checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled && loadedReplay;
+    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded lid replay=%d\n",
+        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled, loadedReplay);
     return passed;
 }
 

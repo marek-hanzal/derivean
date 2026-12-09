@@ -1,5 +1,6 @@
 #pragma once
 
+#include "parallel-thermoelastic-strips/schema/ParallelThermoelasticStripLoad.hpp"
 #include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
 #include "post-impact-relief/schema/PostImpactSurfaceContraction.hpp"
 
@@ -15,6 +16,8 @@ struct PostImpactPlanetCooling {
     double absorbedEnergyJoules = 0.0;
     double transferredHeatFromWarmRegionsJoules = 0.0;
     double solidLidVolumeChangeCubicMeters = 0.0;
+    // Indexed by postImpactPlanetGrid().edges. Positive stress pulls the first cell.
+    std::array<parallelThermoelasticStrips::ParallelThermoelasticStripLoad, postImpactPlanetEdgeCount> lidBoundaryLoads{};
 };
 
 } // namespace derivean::simulation::postImpact

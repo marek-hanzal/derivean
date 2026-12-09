@@ -7,6 +7,7 @@
 #include "surface-relief/fn/ComputeRadialSurfaceElevation.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace derivean::render::world {
 
@@ -43,8 +44,23 @@ PlanetSurfaceMap buildPlanetSurfaceMap(const ::derivean::simulation::postImpact:
         map.elevation.values[region] = engine::surfaceExplorer::computeRadialSurfaceElevationMeters(
             volumeChange, ::derivean::simulation::postImpact::surfaceRadiusMeters);
     }
+    for (std::size_t edgeIndex = 0; edgeIndex < grid.edges.size(); ++edgeIndex) {
+        const auto& load = cooling.lidBoundaryLoads[edgeIndex];
+        if (load.sharedSolidDepthMeters <= 0.0) continue;
+        const auto& edge = grid.edges[edgeIndex];
+        const double magnitude = std::abs(load.firstForcePerWidthNewtonsPerMeter);
+        const auto recordLoad = [&](std::size_t region, std::size_t neighbor, double stressPascals) {
+            if (map.strongestLidLoads[region] && map.lidLoad.values[region] >= magnitude) return;
+            map.lidLoad.values[region] = magnitude;
+            map.strongestLidLoads[region] = RegionalLidLoad{neighbor, load.sharedSolidDepthMeters,
+                stressPascals, load.elasticEnergyJoulesPerSquareMeter};
+        };
+        recordLoad(edge.firstCellIndex, edge.secondCellIndex, load.firstStressPascals);
+        recordLoad(edge.secondCellIndex, edge.firstCellIndex, -load.firstStressPascals);
+    }
     colorLayer(map.temperature);
     colorLayer(map.elevation);
+    colorLayer(map.lidLoad);
     return map;
 }
 

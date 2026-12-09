@@ -26,6 +26,14 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     for (std::size_t region = 0; region < regionalCooling->surfaceContraction.size(); ++region) {
         regionalCooling->surfaceContraction[region].volumeChangeCubicMetersPerSquareMeter = -0.003 * static_cast<double>(region);
     }
+    const auto& edges = postImpactPlanetGrid().edges;
+    const auto centeredRegion = locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
+    for (std::size_t edgeIndex = 0; edgeIndex < edges.size(); ++edgeIndex) {
+        const auto& edge = edges[edgeIndex];
+        if (edge.firstCellIndex != centeredRegion && edge.secondCellIndex != centeredRegion) continue;
+        regionalCooling->lidBoundaryLoads[edgeIndex] = {2.0, 0.0, 6e6, 12e6, 210.0};
+        break;
+    }
     const auto map = render::world::buildPlanetSurfaceMap(*regionalCooling);
     const auto readsLandingRegion = [&](const engine::camera::CameraState& view,
         engine::camera::OrbitalDiagnosticOverlayMode mode, const render::world::PlanetSurfaceMapLayer& layer) {
@@ -46,12 +54,13 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
         readsLandingRegion(flatCamera, ThermalState, map.temperature);
     const bool reliefMatches = readsLandingRegion(camera, CoolingRelief, map.elevation) &&
         readsLandingRegion(flatCamera, CoolingRelief, map.elevation);
-    const bool regionMatches = temperatureMatches && reliefMatches;
-    std::printf("[thermal-globe-legend] CPU region matches sphere and flat map (temperature=%d relief=%d): %s\n",
-        temperatureMatches, reliefMatches, regionMatches ? "PASS" : "FAIL");
+    const bool lidLoadMatches = map.lidLoad.values[centeredRegion] == 12e6 &&
+        readsLandingRegion(camera, LidLoad, map.lidLoad) && readsLandingRegion(flatCamera, LidLoad, map.lidLoad);
+    const bool regionMatches = temperatureMatches && reliefMatches && lidLoadMatches;
+    std::printf("[thermal-globe-legend] CPU region matches sphere and flat map (temperature=%d relief=%d lid load=%d): %s\n",
+        temperatureMatches, reliefMatches, lidLoadMatches, regionMatches ? "PASS" : "FAIL");
 
     // Center both projections on a real cell edge. A uniform fill isolates the stroke from temperature contrast.
-    const auto& edges = postImpactPlanetGrid().edges;
     const auto& midpoint = std::ranges::min_element(edges, {}, [](const auto& edge) {
         return std::abs(edge.midpointDirection.coordinateY);
     })->midpointDirection;

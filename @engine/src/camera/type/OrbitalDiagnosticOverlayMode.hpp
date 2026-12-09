@@ -21,6 +21,7 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     FaultDamage = 9U,
     // Surface exploration view only.
     CoolingRelief = 10U,
+    LidLoad = 11U,
 };
 
 inline constexpr std::uint32_t kActiveOrbitalDiagnosticOverlayCount = 6U;

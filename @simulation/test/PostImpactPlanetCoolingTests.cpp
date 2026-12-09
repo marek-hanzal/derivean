@@ -1,6 +1,8 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
 #include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
+#include "post-impact-lid-load/fn/MeasurePostImpactLidBoundaryLoad.hpp"
+#include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "post-impact-planet-initial-state/fn/SeedPostImpactPlanetTemperature.hpp"
@@ -35,6 +37,65 @@ namespace {
         }
     }
     return totalRedistributedHeat > 0.0 && std::abs(inventoryChange) < 1.0e-12 * totalRedistributedHeat;
+}
+
+[[nodiscard]] bool verifiesLidLoadAgainstControlledStrips() {
+    using namespace postImpact;
+    using thermoelasticStrip::ThermalStrainSample;
+    constexpr std::array<ThermalStrainSample, 2> colder{{{0.0, -0.003}, {4.0, -0.001}}};
+    constexpr std::array<ThermalStrainSample, 2> warmer{{{0.0, -0.001}, {2.0, -0.001}}};
+    const auto readout = measurePostImpactLidBoundaryLoad(colder, warmer);
+    const auto reversed = measurePostImpactLidBoundaryLoad(warmer, colder);
+    const auto equal = measurePostImpactLidBoundaryLoad(colder, colder);
+    const auto disconnected = measurePostImpactLidBoundaryLoad(colder, {});
+    // The colder profile averages -0.0025 in the first two metres. Force balance
+    // gives a common strain of -0.00175 for both equal sections.
+    constexpr double modulus = silicateElasticity::forsteriteYoungModulusPascalsAt1200Kelvin;
+    constexpr double expectedStress = 0.00075 * modulus;
+    constexpr double expectedForcePerWidth = expectedStress * 2.0;
+    // Ramp the free-strain mismatch from 0 to 0.0015. The triangular force curve
+    // supplies the work per metre of length and of the two combined strip widths.
+    constexpr double expectedWorkPerArea = 0.25 * expectedForcePerWidth * 0.0015;
+    const auto agrees = [](double actual, double expected) {
+        return std::abs(actual - expected) < 1e-12 * std::abs(expected);
+    };
+    return readout.sharedSolidDepthMeters == 2.0 &&
+        agrees(readout.compatibleStrain, -0.00175) &&
+        agrees(readout.firstStressPascals, expectedStress) &&
+        agrees(readout.firstForcePerWidthNewtonsPerMeter, expectedForcePerWidth) &&
+        agrees(readout.elasticEnergyJoulesPerSquareMeter, expectedWorkPerArea) &&
+        reversed.firstStressPascals == -readout.firstStressPascals &&
+        reversed.firstForcePerWidthNewtonsPerMeter == -readout.firstForcePerWidthNewtonsPerMeter &&
+        reversed.elasticEnergyJoulesPerSquareMeter == readout.elasticEnergyJoulesPerSquareMeter &&
+        equal.firstStressPascals == 0.0 && equal.elasticEnergyJoulesPerSquareMeter == 0.0 &&
+        disconnected.sharedSolidDepthMeters == 0.0 && disconnected.firstStressPascals == 0.0 &&
+        disconnected.elasticEnergyJoulesPerSquareMeter == 0.0;
+}
+
+[[nodiscard]] bool verifiesRegionalLoads(const postImpact::PostImpactPlanetCooling& cooling, bool expectLoad) {
+    const auto& edges = postImpact::postImpactPlanetGrid().edges;
+    double strongestForce = 0.0;
+    double strongestStress = 0.0;
+    double strongestDepth = 0.0;
+    for (std::size_t edgeIndex = 0U; edgeIndex < edges.size(); ++edgeIndex) {
+        const auto& load = cooling.lidBoundaryLoads[edgeIndex];
+        const auto& edge = edges[edgeIndex];
+        const double commonDepth = std::min(cooling.surfaceContraction[edge.firstCellIndex].solidDepthMeters,
+            cooling.surfaceContraction[edge.secondCellIndex].solidDepthMeters);
+        if (load.sharedSolidDepthMeters != commonDepth || !std::isfinite(load.firstStressPascals) ||
+            !std::isfinite(load.elasticEnergyJoulesPerSquareMeter) || load.elasticEnergyJoulesPerSquareMeter < 0.0 ||
+            (load.firstForcePerWidthNewtonsPerMeter == 0.0) != (load.elasticEnergyJoulesPerSquareMeter == 0.0)) return false;
+        const double magnitude = std::abs(load.firstForcePerWidthNewtonsPerMeter);
+        if (magnitude > strongestForce) {
+            strongestForce = magnitude;
+            strongestStress = std::abs(load.firstStressPascals);
+            strongestDepth = commonDepth;
+        }
+    }
+    const bool passed = (strongestForce > 0.0) == expectLoad;
+    std::printf("[post-impact-lid-load] %s | peak %.6g N/m, stress %.6g MPa, shared solid depth %.6g m\n",
+        passed ? "PASS" : "FAIL", strongestForce, strongestStress / 1e6, strongestDepth);
+    return passed;
 }
 
 } // namespace
@@ -119,7 +180,7 @@ int runPostImpactPlanetCoolingTests() {
         std::printf("[post-impact-relief] %s | %.0f yr: solid depth %.9g to %.9g m, volume change %+.9g to %+.9g m3/m2, thermal residual %+.3e\n",
             valid ? "PASS" : "FAIL", years, shallow.solidDepthMeters, deep.solidDepthMeters,
             low.volumeChangeCubicMetersPerSquareMeter, high.volumeChangeCubicMetersPerSquareMeter, error);
-        return valid;
+        return valid && verifiesRegionalLoads(*cooling, expectRegionalRelief);
     };
     const bool tenYearRelief = measureContractionAtYears(10.0, false);
     const bool thousandYearRelief = measureContractionAtYears(1000.0, true);
@@ -132,7 +193,10 @@ int runPostImpactPlanetCoolingTests() {
         impact ? "PASS" : "FAIL", seedLow, seedHigh, cooledLow, cooledHigh, seededResidual / cooledSeed->radiatedEnergyJoules);
     std::printf("[post-impact-relief] %s | reset flat=%d uniform radial agreement=%d\n",
         relief ? "PASS" : "FAIL", contractionAtReset, uniformContraction);
-    return uniformControl && sunlight && regions && impact && relief ? 0 : 1;
+    const bool load = verifiesLidLoadAgainstControlledStrips() && verifiesRegionalLoads(*seeded, false) &&
+        verifiesRegionalLoads(*solidUniform, false);
+    std::printf("[post-impact-lid-load] %s | compared with force balance and loading work\n", load ? "PASS" : "FAIL");
+    return uniformControl && sunlight && regions && impact && relief && load ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

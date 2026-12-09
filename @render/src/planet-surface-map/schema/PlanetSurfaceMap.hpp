@@ -2,7 +2,10 @@
 
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
 
+#include "planet-surface-map/schema/RegionalLidLoad.hpp"
+
 #include <array>
+#include <optional>
 #include <glm/vec4.hpp>
 
 namespace derivean::render::world {
@@ -14,6 +17,8 @@ struct PlanetSurfaceMap {
     std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> emissionColors;
     PlanetSurfaceMapLayer temperature;
     PlanetSurfaceMapLayer elevation;
+    PlanetSurfaceMapLayer lidLoad;
+    std::array<std::optional<RegionalLidLoad>, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> strongestLidLoads;
     std::array<glm::uvec4, regionNeighborGroupsPerCell * ::derivean::simulation::postImpact::postImpactPlanetRegionCount> neighborGroups{};
 };
 

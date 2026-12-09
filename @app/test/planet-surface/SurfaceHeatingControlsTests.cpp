@@ -171,16 +171,32 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         document->GetElementById("surface-map-maximum")->GetInnerRML() == "-0.000012 m" &&
         document->GetElementById("surface-map-here")->GetInnerRML() == "Here -0.000025 m" &&
         document->GetElementById("surface-map-range")->GetInnerRML() == "Span 0.000021 m" &&
+        click("overlay-lid-load") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == LidLoad;
+    inspector.publishPlanetMap(true, LidLoad, legend, 0);
+    const bool noLidLoad = document->GetElementById("surface-lid-load-heading")->GetInnerRML() == "No shared solid layer" &&
+        !document->GetElementById("surface-lid-load-readings")->IsVisible(true);
+    legend.lidLoad.minimum = 0.0;
+    legend.lidLoad.maximum = 8e6;
+    legend.lidLoad.values[0] = 4e6;
+    legend.strongestLidLoads[0] = render::world::RegionalLidLoad{5U, 1.0, 4e6, 25.0};
+    inspector.publishPlanetMap(true, LidLoad, legend, 0);
+    context->Update();
+    const bool lidLoadReadout = noLidLoad && document->GetElementById("overlay-lid-load")->IsClassSet("is-active") &&
+        document->GetElementById("surface-lid-load-readings")->IsVisible(true) &&
+        document->GetElementById("surface-map-here")->GetInnerRML() == "Here 4 MN/m" &&
+        document->GetElementById("surface-lid-load-here")->GetInnerRML() == "Tension 4 MPa" &&
+        document->GetElementById("surface-lid-load-neighbor")->GetInnerRML() == "Compression 4 MPa" &&
+        document->GetElementById("surface-lid-load-energy")->GetInnerRML() == "25 J/m²" &&
         click("overlay-natural-surface") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == NaturalSurface;
     inspector.publishPlanetMap(false, NaturalSurface, legend, 0);
     context->Update();
     const bool shearCardVisibility = shearHiddenOnSurfaceMap && shearHiddenOnThermalMap && shearCard->IsVisible();
     const bool planetSize = sizeAtImpact && sizeAfterCooling && smallSizeChange && !sizeCard->IsVisible(true);
     const bool passed = planetSize && hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
-        dropReadout && contractionReadout && propagationReadout && mapReadout && reliefReadout && shearCardVisibility && longJump;
+        dropReadout && contractionReadout && propagationReadout && mapReadout && reliefReadout && lidLoadReadout && shearCardVisibility && longJump;
     std::printf("[surface-heating] Clicks and distinct surface readouts: %s "
-        "(shear=%d fracture=%d ledge=%d shear card visibility=%d cooling relief=%d 100k jump=%d planet size=%d)\n",
-        passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout, shearCardVisibility, reliefReadout, longJump, planetSize);
+        "(shear=%d fracture=%d ledge=%d shear card visibility=%d cooling relief=%d lid load=%d 100k jump=%d planet size=%d)\n",
+        passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout, shearCardVisibility, reliefReadout, lidLoadReadout, longJump, planetSize);
     return passed;
 }
 

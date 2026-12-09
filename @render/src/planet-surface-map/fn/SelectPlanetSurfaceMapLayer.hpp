@@ -10,6 +10,7 @@ namespace derivean::render::world {
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
     if (mode == ThermalState) return &map.temperature;
     if (mode == CoolingRelief) return &map.elevation;
+    if (mode == LidLoad) return &map.lidLoad;
     return nullptr;
 }
 

@@ -30,6 +30,7 @@
             <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Surface</button>
             <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
             <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
+            <button id="overlay-lid-load" class="time-jump-button map-layer-button">Lid load</button>
         </div>
         <div id="surface-planet-size" class="diagnostic-card surface-map-panel surface-planet-size">
             <div class="panel-heading">Planet size</div>
@@ -50,6 +51,15 @@
             <span id="surface-map-minimum" class="metric-value"></span>
             <span id="surface-map-here" class="metric-label"></span>
             <span id="surface-map-maximum" class="metric-value"></span>
+        </div>
+        <div id="surface-lid-load-details" style="display: none; margin-top: 8dp;">
+            <div class="panel-heading" id="surface-lid-load-heading"></div>
+            <div id="surface-lid-load-readings">
+                <div class="metric-row"><span class="metric-label">Shared solid depth</span><span id="surface-lid-load-depth" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Stress here</span><span id="surface-lid-load-here" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Stress in neighbor</span><span id="surface-lid-load-neighbor" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Elastic energy per area</span><span id="surface-lid-load-energy" class="metric-value"></span></div>
+            </div>
         </div>
     </div>
     <div id="surface-shear-card" class="diagnostic-card" style="position: fixed; bottom: 14dp; left: 14dp; width: 272dp; max-width: 90%;">

@@ -2,6 +2,7 @@
 
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
+#include "regional-lid-load-inspector/fn/PublishRegionalLidLoad.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
@@ -23,21 +24,27 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     if (auto* shearCard = document_->GetElementById("surface-shear-card")) {
         shearCard->SetProperty("display", navigationOpen ? "none" : "block");
     }
+    publishRegionalLidLoad(*document_, navigationOpen && mode == LidLoad, localRegion, map.strongestLidLoads[localRegion]);
     if (!navigationOpen) return;
     document_->GetElementById("overlay-natural-surface")->SetClass("is-active", mode == NaturalSurface);
     document_->GetElementById("overlay-thermal-state")->SetClass("is-active", mode == ThermalState);
     document_->GetElementById("overlay-cooling-relief")->SetClass("is-active", mode == CoolingRelief);
+    document_->GetElementById("overlay-lid-load")->SetClass("is-active", mode == LidLoad);
     if (!layer) return;
-    const bool elevation = mode == CoolingRelief;
-    const bool fineElevation = elevation && std::abs(layer->minimum) < 1.0 && std::abs(layer->maximum) < 1.0;
-    const char* valueFormat = elevation ? (fineElevation ? "%.6f m" : "%.2f m") : "%.3f K";
-    const char* rangeFormat = elevation ? (fineElevation ? "Span %.6f m" : "Span %.2f m") : "Δ %.3f K";
-    const char* locationFormat = elevation ? (fineElevation ? "Here %.6f m" : "Here %.2f m") : "Here %.3f K";
-    setDocumentElementText(*document_, "surface-map-scale-title", elevation ? "Surface shift since impact" : "Surface temperature");
-    setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum);
-    setDocumentElementNumber(*document_, "surface-map-maximum", valueFormat, layer->maximum);
-    setDocumentElementNumber(*document_, "surface-map-range", rangeFormat, layer->maximum - layer->minimum);
-    setDocumentElementNumber(*document_, "surface-map-here", locationFormat, layer->values[localRegion]);
+    if (mode == LidLoad) {
+        publishRegionalLidLoadLegend(*document_, *layer, localRegion);
+    } else {
+        const bool elevation = mode == CoolingRelief;
+        const bool fineElevation = elevation && std::abs(layer->minimum) < 1.0 && std::abs(layer->maximum) < 1.0;
+        const char* valueFormat = elevation ? (fineElevation ? "%.6f m" : "%.2f m") : "%.3f K";
+        const char* rangeFormat = elevation ? (fineElevation ? "Span %.6f m" : "Span %.2f m") : "Δ %.3f K";
+        const char* locationFormat = elevation ? (fineElevation ? "Here %.6f m" : "Here %.2f m") : "Here %.3f K";
+        setDocumentElementText(*document_, "surface-map-scale-title", elevation ? "Surface shift since impact" : "Surface temperature");
+        setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum);
+        setDocumentElementNumber(*document_, "surface-map-maximum", valueFormat, layer->maximum);
+        setDocumentElementNumber(*document_, "surface-map-range", rangeFormat, layer->maximum - layer->minimum);
+        setDocumentElementNumber(*document_, "surface-map-here", locationFormat, layer->values[localRegion]);
+    }
     auto* ramp = document_->GetElementById("surface-map-ramp");
     const int swatchCount = ramp->GetNumChildren();
     for (int swatchIndex = 0; swatchIndex < swatchCount; ++swatchIndex) {
