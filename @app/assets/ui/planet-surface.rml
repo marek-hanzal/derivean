@@ -88,6 +88,7 @@
                         <div class="surface-inspector-section">
                             <div class="panel-heading">Melt across one planetary edge</div>
                             <div class="metric-row"><span class="metric-label">Shared liquid (current phase law)</span><span id="planet-melt-passage" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Hydrostatic difference (first − second)</span><span id="planet-melt-pressure-difference" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label" id="planet-melt-comparison-label">Shallow phase check</span><span id="planet-melt-comparison" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Solid layer (first / second)</span><span id="planet-melt-solid-depths" class="metric-value"></span></div>
                             <div class="metric-label">Closed two-region trial at year zero · own clock</div>

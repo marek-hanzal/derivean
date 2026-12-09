@@ -24,6 +24,7 @@ void DiagnosticHud::publishPlanetMeltConnection(const simulation::postImpact::Po
     const auto& connection = cooling.meltConnection;
     if (!connection) {
         setDocumentElementText(document, "planet-melt-passage", "Unavailable");
+        setDocumentElementText(document, "planet-melt-pressure-difference", "Unavailable");
         setDocumentElementText(document, "planet-melt-comparison", "Unavailable");
         setDocumentElementText(document, "planet-melt-solid-depths", "—");
         return;
@@ -32,6 +33,9 @@ void DiagnosticHud::publishPlanetMeltConnection(const simulation::postImpact::Po
     setDocumentElementText(document, "planet-melt-solid-depths",
         std::format("{:.5g} / {:.5g} m", firstSolid, secondSolid).c_str());
     setDocumentElementText(document, "planet-melt-passage", describePassage(connection->passage).c_str());
+    const auto pressureDifference = connection->pressure ?
+        std::format("{:+.5g} Pa", connection->pressure->areaWeightedPressureDifferencePascals) : "—";
+    setDocumentElementText(document, "planet-melt-pressure-difference", pressureDifference.c_str());
     setDocumentElementText(document, "planet-melt-comparison-label", connection->pressureDependentPhaseLaw ?
         "Shallow phase check (same enthalpy)" : "Pressure check (same enthalpy)");
     const auto comparison = connection->comparisonAvailable ? describePassage(connection->comparisonPassage) : "Unavailable";

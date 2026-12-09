@@ -3,6 +3,7 @@
 #include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "post-impact-initial-state/fn/SamplePostImpactState.hpp"
+#include "post-impact-melt-connection/fn/ComputePostImpactMeltFaceArea.hpp"
 #include "post-impact-melt-connection/fn/ComputePostImpactPressureLiquidEnthalpy.hpp"
 #include "post-impact-pressure-phase/fn/ReadPostImpactSilicatePhase.hpp"
 
@@ -30,10 +31,10 @@ void extendLiquidInterval(LiquidInterval& interval, bool sharedLiquid, double sh
 std::optional<PostImpactMeltPassage> describePassage(const LiquidInterval& interval,
     const sphere::VoronoiSphereEdge& edge, double radiusMeters) noexcept {
     if (!interval.top) return std::nullopt;
-    // Integrate the linearly varying spherical face width over depth.
     const double radiusRatio = 1.0 - std::midpoint(*interval.top, interval.bottom) / radiusMeters;
     return PostImpactMeltPassage{*interval.top, interval.bottom,
-        edge.edgeLengthMeters * radiusRatio * (interval.bottom - *interval.top), edge.centerDistanceMeters * radiusRatio};
+        computePostImpactMeltFaceAreaSquareMeters(edge.edgeLengthMeters, radiusMeters, *interval.top, interval.bottom),
+        edge.centerDistanceMeters * radiusRatio};
 }
 
 std::optional<double> comparisonSpecificLiquidEnthalpy(bool pressureDependent, double depthMeters) noexcept {

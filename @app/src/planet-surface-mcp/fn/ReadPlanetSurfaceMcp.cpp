@@ -100,6 +100,25 @@ namespace {
     };
 }
 
+[[nodiscard]] nlohmann::json readMeltPressure(const std::optional<simulation::postImpact::PostImpactMeltPressure>& pressure) {
+    if (!pressure) return nullptr;
+    auto layers = nlohmann::json::array();
+    for (const auto& layer : pressure->layers) {
+        layers.push_back({
+            {"shallowDepthMeters", layer.shallowDepthMeters},
+            {"deepDepthMeters", layer.deepDepthMeters},
+            {"crossSectionSquareMeters", layer.crossSectionSquareMeters},
+            {"overburdenPressuresPascals", layer.overburdenPressuresPascals},
+            {"firstMinusSecondPascals", layer.firstMinusSecondPascals},
+        });
+    }
+    return {
+        {"areaWeightedPressureDifferencePascals", pressure->areaWeightedPressureDifferencePascals},
+        {"pressureForceTowardSecondNewtons", pressure->pressureForceTowardSecondNewtons},
+        {"layers", std::move(layers)},
+    };
+}
+
 [[nodiscard]] nlohmann::json readMeltConnection(const simulation::postImpact::PostImpactMeltConnection& connection) {
     auto liquidDepths = nlohmann::json::array();
     for (auto depth : connection.firstFullyLiquidDepthsMeters) {
@@ -112,6 +131,7 @@ namespace {
         {"firstFullyLiquidDepthsMeters", std::move(liquidDepths)},
         {"phaseLaw", connection.pressureDependentPhaseLaw ? "pressure_dependent" : "shallow_reference"},
         {"passage", readMeltPassage(connection.passage)},
+        {"hydrostaticPressure", readMeltPressure(connection.pressure)},
         {"phaseComparison", {
             {"phaseLaw", connection.pressureDependentPhaseLaw ? "shallow_reference" : "pressure_dependent"},
             {"available", connection.comparisonAvailable},

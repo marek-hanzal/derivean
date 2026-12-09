@@ -1,9 +1,11 @@
+// First planetary melt edge acceptance suite, 253 lines. The controls share the edge geometry and phase history.
 #include "post-impact-melt-transfer/fn/BuildPostImpactMeltTransferGeometry.hpp"
 #include "post-impact-melt-transfer/fn/SamplePostImpactMeltTransfer.hpp"
 #include "post-impact-melt-connection/fn/MeasurePostImpactMeltConnection.hpp"
 #include "post-impact-melt-connection/fn/ComputePostImpactPressureLiquidEnthalpy.hpp"
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
+#include "post-impact-melt-pressure/fn/MeasurePostImpactMeltPressure.hpp"
 #include "mixture-radial-cooling/fn/EquilibrateCoolingShell.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
@@ -95,6 +97,46 @@ bool verifyPhasePassage() {
     second.back().equilibrium.temperatureKelvin = liquid;
     const auto blocked = measurePostImpactMeltConnection(geometry, {first, second}, {}, {2.0, 3.0}, 9, edge, 1000.0);
     return !blocked.passage && !blocked.firstFullyLiquidDepthsMeters[1];
+}
+
+bool verifyHydrostaticOverburden() {
+    using namespace postImpact;
+    const auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling, PostImpactPhaseLaw::PressureDependent);
+    if (!setup || setup->shells.size() < 3) return false;
+    const auto reference = std::span{setup->shells}.first(3);
+    constexpr double edgeLengthMeters = 100.0;
+    const double passageTop = reference[0].inwardBoundaryDepthMeters;
+    const double passageBottom = reference[2].inwardBoundaryDepthMeters;
+    const PostImpactMeltPassage passage{passageTop, passageBottom,
+        edgeLengthMeters * (1.0 - 0.5 * (passageTop + passageBottom) / surfaceRadiusMeters) * (passageBottom - passageTop),
+        500.0};
+    const auto equal = measurePostImpactMeltPressure({reference, reference}, passage, edgeLengthMeters);
+    if (!equal || equal->layers.size() != 2 || equal->pressureForceTowardSecondNewtons != 0.0) return false;
+
+    std::array first{reference[0], reference[1], reference[2]};
+    auto second = first;
+    const double movedMassPerSquareMeter = 0.25 * reference[0].constituentsPerSquareMeter.front().massKilograms;
+    first[0].constituentsPerSquareMeter.front().massKilograms += movedMassPerSquareMeter;
+    second[0].constituentsPerSquareMeter.front().massKilograms -= movedMassPerSquareMeter;
+    const auto loaded = measurePostImpactMeltPressure({first, second}, passage, edgeLengthMeters);
+    const auto reversed = measurePostImpactMeltPressure({second, first}, passage, edgeLengthMeters);
+    if (!loaded || !reversed || loaded->layers.size() != 2 || reversed->layers.size() != 2) return false;
+    // At this sub-millimetre depth, the planar limit is the weight moved times two.
+    const double expectedDifference = 2.0 * movedMassPerSquareMeter * surfaceGravityMetersPerSecondSquared;
+    const double pressureTolerance = 1e-12 + 2.0 * expectedDifference * passageTop / surfaceRadiusMeters;
+    const auto matchesLoad = [&](double pressure) { return std::abs(pressure - expectedDifference) <= pressureTolerance; };
+    if (!matchesLoad(loaded->areaWeightedPressureDifferencePascals) ||
+        !matchesLoad(loaded->pressureForceTowardSecondNewtons / passage.crossSectionSquareMeters) ||
+        loaded->pressureForceTowardSecondNewtons != -reversed->pressureForceTowardSecondNewtons) return false;
+    for (std::size_t layer = 0; layer < loaded->layers.size(); ++layer) {
+        const auto& wet = loaded->layers[layer];
+        if (!matchesLoad(wet.firstMinusSecondPascals) ||
+            wet.overburdenPressuresPascals[0] != reversed->layers[layer].overburdenPressuresPascals[1] ||
+            wet.overburdenPressuresPascals[1] != reversed->layers[layer].overburdenPressuresPascals[0] ||
+            !matchesLoad(wet.overburdenPressuresPascals[0] - wet.overburdenPressuresPascals[1]) ||
+            equal->layers[layer].firstMinusSecondPascals != 0.0 || equal->layers[layer].overburdenPressuresPascals[0] <= 0.0) return false;
+    }
+    return loaded->layers.back().overburdenPressuresPascals[0] > loaded->layers.front().overburdenPressuresPascals[0];
 }
 
 bool verifySeededPassage() {
@@ -195,6 +237,7 @@ int runPostImpactMeltTransferTests() {
     const bool balance = verifyBalance(unequal) && verifyBalance(*planet);
     const bool amplitudeGuard = !samplePostImpactMeltTransfer(unequal, 20.0, 0.0);
     const bool phasePassage = verifyPhasePassage();
+    const bool hydrostaticOverburden = verifyHydrostaticOverburden();
     const bool seededPassage = verifySeededPassage();
     const bool pressureLiquidus = verifyPressureLiquidus();
     const bool evolvingPhase = verifySameEnthalpyAtDifferentPressures() && verifyEvolvingPhase();
@@ -202,7 +245,9 @@ int runPostImpactMeltTransferTests() {
         realFace, balance, amplitudeGuard);
     std::printf("[planet melt connection] phase interruption and core exclusion=%d seeded profiles=%d pressure liquidus=%d evolving phase=%d\n",
         phasePassage, seededPassage, pressureLiquidus, evolvingPhase);
-    return realFace && balance && amplitudeGuard && phasePassage && seededPassage && pressureLiquidus && evolvingPhase ? 0 : 1;
+    std::printf("[planet melt pressure] equal columns, known overburden, reversal and face force=%d\n", hydrostaticOverburden);
+    return realFace && balance && amplitudeGuard && phasePassage && hydrostaticOverburden && seededPassage &&
+        pressureLiquidus && evolvingPhase ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

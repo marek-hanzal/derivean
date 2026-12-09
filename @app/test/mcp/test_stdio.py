@@ -319,12 +319,29 @@ def verify_planet_melt_transfer(binary):
         def advance(seconds):
             return trial(client.call("game_step_melt_transfer", {"seconds": seconds}))
 
+        def verify_pressure(connection):
+            passage = connection["passage"]
+            pressure = connection["hydrostaticPressure"]
+            assert pressure["areaWeightedPressureDifferencePascals"] == pressure["pressureForceTowardSecondNewtons"] == 0
+            layers = pressure["layers"]
+            assert layers[0]["shallowDepthMeters"] == passage["shallowDepthMeters"]
+            assert layers[-1]["deepDepthMeters"] == passage["deepDepthMeters"]
+            assert math.isclose(math.fsum(layer["crossSectionSquareMeters"] for layer in layers),
+                                passage["crossSectionSquareMeters"], rel_tol=1e-12)
+            for layer in layers:
+                first, second = layer["overburdenPressuresPascals"]
+                assert first == second > 0 and layer["firstMinusSecondPascals"] == 0
+            for above, below in zip(layers, layers[1:]):
+                assert above["deepDepthMeters"] == below["shallowDepthMeters"]
+                assert above["overburdenPressuresPascals"][0] < below["overburdenPressuresPascals"][0]
+
         control = reset("equal")
         origin = client.call("game_get_state")["physics"]["meltConnection"]
         assert origin["edgeIndex"] == control["edgeIndex"] and origin["regions"] == control["regions"]
         assert origin["solidSurfaceDepthsMeters"] == [0, 0] and origin["passage"]["shallowDepthMeters"] == 0
         assert origin["phaseLaw"] == "pressure_dependent"
         assert origin["phaseComparison"]["available"] and origin["phaseComparison"]["phaseLaw"] == "shallow_reference"
+        verify_pressure(origin)
         period = control["periodSeconds"]
         rested = advance(period / 4)
         assert rested == {**control, "elapsedSeconds": period / 4}
@@ -372,6 +389,7 @@ def verify_planet_melt_transfer(binary):
         covered = age["physics"]["meltConnection"]
         assert covered["regions"] == origin["regions"] and all(depth > 0 for depth in covered["solidSurfaceDepthsMeters"])
         assert covered["passage"] is None and covered["phaseComparison"]["passage"]["shallowDepthMeters"] > 200_000
+        assert covered["hydrostaticPressure"] is None
         assert client.call("game_reset")["physics"]["meltConnection"] == origin
         client.call("game_step", {"seconds": 650 * year})
         early = client.await_step()["physics"]["meltConnection"]
@@ -379,10 +397,18 @@ def verify_planet_melt_transfer(binary):
         passage = early["passage"]
         assert max(early["solidSurfaceDepthsMeters"]) < passage["shallowDepthMeters"] < 1
         assert 100_000 < passage["deepDepthMeters"] < 130_000
+        verify_pressure(early)
         client.call("game_step", {"seconds": 50 * year})
         replay = client.await_step()
         assert replay["elapsedSeconds"] == 700 * year and replay["physics"]["meltConnection"] == covered
+        client.call("game_reset")
+        client.call("game_step", {"seconds": 600 * year})
+        client.await_step()
+        client.call("game_step", {"seconds": 50 * year})
+        stepped = client.await_step()
+        assert stepped["elapsedSeconds"] == 650 * year and stepped["physics"]["meltConnection"] == early
         print("Planetary melt geometry follows the regional phase profiles and the planet clock")
+        print("Planetary hydrostatic pressure follows the wet layers, fixed overburden and replay")
         print("Planetary melt through one real edge, rest, mass, enthalpy, pressure impulse, energy and replay passed")
 
 

@@ -1,8 +1,8 @@
 #include "post-impact-initial-state/fn/SamplePostImpactState.hpp"
 
-#include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "gravity/fn/ComputeHomogeneousSphereGravity.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "post-impact-initial-state/fn/IntegratePostImpactMantleGravity.hpp"
 
 #include <cmath>
 
@@ -11,15 +11,7 @@ namespace derivean::simulation::postImpact {
 namespace {
 
 [[nodiscard]] constexpr double mantlePressurePascals(double radiusMeters) noexcept {
-    const double depth = surfaceRadiusMeters - radiusMeters;
-    const double excessCoreMass = coreMassKilograms - coreVolumeCubicMeters * mantleDensityKilogramsPerCubicMeter;
-    const double surfaceGravityForMantleDensity =
-        gravity::computeHomogeneousSphereGravityMetersPerSecondSquared(surfaceRadiusMeters, mantleDensityKilogramsPerCubicMeter);
-    // Integrate g from the surface. The central excess mass adds an inverse-square term in the mantle.
-    const double potentialDrop = depth * (0.5 * surfaceGravityForMantleDensity * (1.0 + radiusMeters / surfaceRadiusMeters) +
-        gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
-            (excessCoreMass / surfaceRadiusMeters) / radiusMeters);
-    return mantleDensityKilogramsPerCubicMeter * potentialDrop;
+    return mantleDensityKilogramsPerCubicMeter * integratePostImpactMantleGravity(0.0, surfaceRadiusMeters - radiusMeters);
 }
 
 [[nodiscard]] double mantleTemperatureKelvin(double pressurePascals) noexcept {

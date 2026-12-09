@@ -5,6 +5,7 @@
 #include "post-impact-lid-strain/fn/BuildPostImpactLidStrainProfile.hpp"
 #include "post-impact-melt-connection/fn/MeasurePostImpactMeltConnection.hpp"
 #include "post-impact-melt-connection/fn/PostImpactMeltEdgeIndex.hpp"
+#include "post-impact-melt-pressure/fn/MeasurePostImpactMeltPressure.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 
 #include "cooling-schedule/fn/SampleCoolingSchedule.hpp"
@@ -137,6 +138,11 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
         {session.initialEnthalpy[firstRegion], session.initialEnthalpy[secondRegion]},
         {result.surfaceContraction[firstRegion].solidDepthMeters, result.surfaceContraction[secondRegion].solidDepthMeters},
         meltEdgeIndex, meltEdge, grid.planetRadiusMeters);
+    if (auto& connection = *result.meltConnection; connection.passage) {
+        // The accepted thermal columns share their fixed reference mass and radial geometry.
+        connection.pressure = measurePostImpactMeltPressure({session.setup.shells, session.setup.shells},
+            *connection.passage, meltEdge.edgeLengthMeters);
+    }
     return result;
 }
 
