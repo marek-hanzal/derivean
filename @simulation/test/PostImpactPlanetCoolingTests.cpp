@@ -1,6 +1,8 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
 #include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
+#include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
+#include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 #include "post-impact-lid-load/fn/MeasurePostImpactLidBoundaryLoad.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
@@ -37,6 +39,24 @@ namespace {
         }
     }
     return totalRedistributedHeat > 0.0 && std::abs(inventoryChange) < 1.0e-12 * totalRedistributedHeat;
+}
+
+[[nodiscard]] bool readsInheritedSolidAtTimeZero() {
+    using namespace postImpact;
+    auto session = buildPostImpactPlanetSession(false, std::nullopt);
+    if (!session) return false;
+    // Controlled alternate boundary condition: begin with a shallow solid skin in one region.
+    const double surfaceTemperature = phaseChange::dryPeridotitePhaseChange.solidusKelvin - 100.0;
+    session->confirmed.columns.front().surfaceTemperatureKelvin = surfaceTemperature;
+    const auto& shells = session->setup.shells;
+    const double depth = measurePostImpactSolidDepthMeters(shells, surfaceTemperature);
+    session->initialLidVolumeChangeCubicMetersPerSquareMeter.front() =
+        measurePostImpactLidVolumeChange(shells, surfaceTemperature, depth).totalCubicMetersPerSquareMeter;
+    const auto initial = samplePostImpactPlanetCooling(*session, 0.0);
+    return initial && depth > 0.0 && depth < shells.front().midpointDepthMeters &&
+        initial->surfaceContraction.front().solidDepthMeters == depth &&
+        initial->surfaceContraction.front().volumeChangeCubicMetersPerSquareMeter == 0.0 &&
+        initial->solidLidVolumeChangeCubicMeters == 0.0;
 }
 
 [[nodiscard]] bool verifiesLidLoadAgainstControlledStrips() {
@@ -145,6 +165,13 @@ int runPostImpactPlanetCoolingTests() {
         seeded->surfaceTemperaturesKelvin != anotherSeed->surfaceTemperaturesKelvin &&
         cooledHigh - cooledLow > high - low && cooledSeed->transferredHeatFromWarmRegionsJoules > 0.0 &&
         std::abs(seededResidual) < 1.0e-10 * cooledSeed->radiatedEnergyJoules && keepsInitialInventory(grid);
+    const bool origin = seeded->origin.impactSeed == referenceImpactThermalSeed &&
+        seeded->origin.initialMinimumSurfaceTemperatureKelvin == seedLow &&
+        seeded->origin.initialMaximumSurfaceTemperatureKelvin == seedHigh &&
+        seeded->origin == replayed->origin && seeded->origin == cooledSeed->origin &&
+        anotherSeed->origin.impactSeed == referenceImpactThermalSeed + 1U &&
+        seeded->storedEnergyLossJoules == 0.0 && seeded->radiatedEnergyJoules == 0.0 && seeded->absorbedEnergyJoules == 0.0 &&
+        readsInheritedSolidAtTimeZero();
     const bool contractionAtReset = seeded->solidLidVolumeChangeCubicMeters == 0.0 &&
         std::ranges::all_of(seeded->surfaceContraction, [](const auto& contraction) {
         return contraction.solidDepthMeters == 0.0 && contraction.volumeChangeCubicMetersPerSquareMeter == 0.0;
@@ -196,7 +223,9 @@ int runPostImpactPlanetCoolingTests() {
     const bool load = verifiesLidLoadAgainstControlledStrips() && verifiesRegionalLoads(*seeded, false) &&
         verifiesRegionalLoads(*solidUniform, false);
     std::printf("[post-impact-lid-load] %s | compared with force balance and loading work\n", load ? "PASS" : "FAIL");
-    return uniformControl && sunlight && regions && impact && relief && load ? 0 : 1;
+    std::printf("[post-impact-origin] %s | stable initial inventory readings and physical diagnostics at zero\n",
+        origin ? "PASS" : "FAIL");
+    return uniformControl && sunlight && regions && impact && origin && relief && load ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

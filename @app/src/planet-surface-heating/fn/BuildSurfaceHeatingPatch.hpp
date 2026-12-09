@@ -3,6 +3,7 @@
 #include "planet-surface-clock/schema/SurfaceCoolingReadings.hpp"
 #include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface-heating/schema/SurfaceHeatingPatch.hpp"
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "post-impact-surface-patch/constant/PostImpactColumnWidth.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
@@ -16,9 +17,12 @@ namespace derivean::application {
     using namespace simulation::postImpact;
     render::world::SurfaceHeatingPatch patch{{site.east, site.up, site.south, snapSurfaceFootprintWidthCells(postImpactColumnWidthMeters),
         makeSurfaceVoxelColumn(readings.referenceVolumeChangeCubicMetersPerSquareMeter, surfaceRadiusMeters), {}}, {}};
+    double regionalTemperatureKelvin = readings.referenceTemperatureKelvin;
     if (readings.planet) {
         patch.relief.regions = buildRegionalSurfaceRelief(*readings.planet, surfaceRadiusMeters);
-        patch.relief.reference = readRegionalSurfaceColumn(*patch.relief.regions, site.up);
+        const auto region = locatePostImpactPlanetRegion({site.up.x, site.up.y, site.up.z});
+        patch.relief.reference = patch.relief.regions->columns[region];
+        regionalTemperatureKelvin = readings.planet->surfaceTemperaturesKelvin[region];
     }
     const double referenceVolume = readings.referenceVolumeChangeCubicMetersPerSquareMeter;
     for (std::size_t column = 0; column < readings.patch.columns.size(); ++column) {
@@ -27,7 +31,10 @@ namespace derivean::application {
             patch.relief.reference.volumeChangeCubicMetersPerSquareMeter + (source.volumeChangeCubicMetersPerSquareMeter - referenceVolume) :
             source.volumeChangeCubicMetersPerSquareMeter;
         patch.relief.columns[column] = makeSurfaceVoxelColumn(volume, surfaceRadiusMeters);
-        patch.emission[column] = render::world::computeSurfaceEmissionRadiance(source.surfaceTemperatureKelvin);
+        // A column without an experimental temperature difference shows the planet's own material temperature.
+        const double temperatureKelvin = source.surfaceTemperatureKelvin == readings.referenceTemperatureKelvin ?
+            regionalTemperatureKelvin : source.surfaceTemperatureKelvin;
+        patch.emission[column] = render::world::computeSurfaceEmissionRadiance(temperatureKelvin);
     }
     return patch;
 }

@@ -1,3 +1,4 @@
+// 257 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -53,12 +54,14 @@ int runPlanetSurface(SDL_Window* window) {
     if (!graphicsDevice.initialize(window) || !renderer.initialize(graphicsDevice) ||
         !inspector.initialize(graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
                                input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
-        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls()) {
+        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls() ||
+        !inspector.initializeImpactSeedControls()) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
 
-    const auto initialPlanet = evaluateSurfaceCooling({0.0, MantleConvection::Enabled, true});
+    std::uint64_t activeImpactSeed = simulation::postImpact::referenceImpactThermalSeed;
+    auto initialPlanet = evaluateSurfaceCooling({0.0, MantleConvection::Enabled, true, activeImpactSeed});
     if (!initialPlanet || !initialPlanet->planet) {
         std::fprintf(stderr, "[surface] Could not initialize the post-impact planet.\n");
         return 1;
@@ -67,7 +70,7 @@ int runPlanetSurface(SDL_Window* window) {
     auto explorer = heatingSite;
     SurfaceChunkStream stream{};
     PlanetSurfaceInput controls;
-    SurfaceNavigation navigation;
+    SurfaceNavigation navigation{.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState};
     SurfaceCoolingWorker coolingWorker;
     auto coolingReadings = *initialPlanet;
     auto surfaceMap = render::world::buildPlanetSurfaceMap(*coolingReadings.planet);
@@ -80,6 +83,7 @@ int runPlanetSurface(SDL_Window* window) {
     explorer.yawRadians = 0.0;
     inspector.publishSurfaceHeating(coolingReadings, heatingPatch.relief);
     inspector.publishPlanetSize(*coolingReadings.planet);
+    inspector.publishPostImpactPlanetOrigin(coolingReadings.planet->origin);
     const auto publishCooling = [&](const SurfaceCoolingReadings& readings, bool refreshPlanet) {
         const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
         coolingReadings = readings;
@@ -113,7 +117,28 @@ int runPlanetSurface(SDL_Window* window) {
     const auto requestCooling = [&](double seconds) {
         computing = true;
         failed = false;
-        coolingWorker.request({seconds, requestedCenterConvection, true});
+        coolingWorker.request({seconds, requestedCenterConvection, true, activeImpactSeed});
+    };
+    const auto resetToOrigin = [&](bool refreshPlanet) {
+        coolingWorker.discardPending();
+        auto resetReadings = *initialPlanet;
+        resetReadings.centerConvection = requestedCenterConvection;
+        publishCooling(resetReadings, refreshPlanet);
+        targetSeconds = confirmedSeconds = 0.0;
+        runningClock = computing = failed = false;
+    };
+    const auto switchImpactSeed = [&](ImpactSeedStep step) {
+        const auto nextSeed = step == ImpactSeedStep::Next ? activeImpactSeed + std::uint64_t{1} : activeImpactSeed - std::uint64_t{1};
+        auto next = evaluateSurfaceCooling({0.0, requestedCenterConvection, true, nextSeed});
+        if (!next || !next->planet) {
+            std::fprintf(stderr, "[surface] Could not initialize the selected impact seed.\n");
+            return;
+        }
+        activeImpactSeed = nextSeed;
+        initialPlanet = std::move(next);
+        navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
+        inspector.publishPostImpactPlanetOrigin(initialPlanet->planet->origin);
+        resetToOrigin(true);
     };
     // Keep the entire geometric horizon inside the streamed chart, even just before reanchoring.
     const double chartHorizonMeters = outerSurfaceChartExtentMeters - reanchorDistanceMeters - surfaceStreamAnchorStepMeters;
@@ -150,6 +175,10 @@ int runPlanetSurface(SDL_Window* window) {
             if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) continue;
             const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
             if (const auto mode = inspector.consumePendingOrbitalDiagnosticOverlayMode()) navigation.mapMode = *mode;
+            if (const auto step = inspector.takeImpactSeedStep()) {
+                switchImpactSeed(*step);
+                continue;
+            }
             if (const auto run = inspector.takeSurfaceShearRunRequest()) startSurfaceShearTrial(shearTrial, *run);
             if (const auto selection = inspector.takeSurfaceHeatingSelection(); selection && *selection != requestedCenterConvection) {
                 requestedCenterConvection = *selection;
@@ -157,16 +186,9 @@ int runPlanetSurface(SDL_Window* window) {
             }
             if (!timeControl) continue;
             switch (timeControl->action) {
-                case TimeAction::Reset: {
-                    auto resetReadings = *initialPlanet;
-                    resetReadings.centerConvection = requestedCenterConvection;
-                    publishCooling(resetReadings, confirmedSeconds != 0.0);
-                    targetSeconds = confirmedSeconds = 0.0;
-                    runningClock = false;
-                    computing = failed = false;
-                    coolingWorker.discardPending();
+                case TimeAction::Reset:
+                    resetToOrigin(confirmedSeconds != 0.0);
                     break;
-                }
                 case TimeAction::Jump:
                     targetSeconds += timeControl->durationSeconds;
                     requestCooling(targetSeconds);

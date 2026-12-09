@@ -39,7 +39,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         const char* valueFormat = elevation ? (fineElevation ? "%.6f m" : "%.2f m") : "%.3f K";
         const char* rangeFormat = elevation ? (fineElevation ? "Span %.6f m" : "Span %.2f m") : "Δ %.3f K";
         const char* locationFormat = elevation ? (fineElevation ? "Here %.6f m" : "Here %.2f m") : "Here %.3f K";
-        setDocumentElementText(*document_, "surface-map-scale-title", elevation ? "Surface shift since impact" : "Surface temperature");
+        setDocumentElementText(*document_, "surface-map-scale-title", elevation ? "Surface shift since start" : "Surface temperature");
         setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum);
         setDocumentElementNumber(*document_, "surface-map-maximum", valueFormat, layer->maximum);
         setDocumentElementNumber(*document_, "surface-map-range", rangeFormat, layer->maximum - layer->minimum);

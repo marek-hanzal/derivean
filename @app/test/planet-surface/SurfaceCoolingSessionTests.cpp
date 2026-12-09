@@ -17,6 +17,7 @@ namespace {
 
 [[nodiscard]] bool sameThermalSample(const SurfaceCoolingReadings& first, const SurfaceCoolingReadings& second) {
     if (!first.planet || !second.planet ||
+        first.planet->origin != second.planet->origin ||
         first.planet->lidBoundaryLoads != second.planet->lidBoundaryLoads ||
         first.planet->surfaceTemperaturesKelvin != second.planet->surfaceTemperaturesKelvin ||
         first.planet->radiatedEnergyJoules != second.planet->radiatedEnergyJoules ||
@@ -42,16 +43,35 @@ namespace {
     worker.request({1000000.0 * 365.25 * 86400.0, MantleConvection::Disabled, true});
     std::this_thread::sleep_for(5ms);
     worker.discardPending();
-    worker.request({0.0, MantleConvection::Enabled, true});
+    constexpr auto alternateSeed = simulation::postImpact::referenceImpactThermalSeed + 1U;
+    worker.request({0.0, MantleConvection::Enabled, true, alternateSeed});
     const auto timeout = std::chrono::steady_clock::now() + 5s;
     while (std::chrono::steady_clock::now() < timeout) {
         if (const auto snapshot = worker.takeReady()) {
             return snapshot->seconds == 0.0 && snapshot->cooling && snapshot->cooling->planet &&
+                snapshot->cooling->planet->origin.impactSeed == alternateSeed &&
                 snapshot->cooling->planet->radiatedEnergyJoules == 0.0;
         }
         std::this_thread::sleep_for(1ms);
     }
     return false;
+}
+
+[[nodiscard]] bool verifySeededReplay() {
+    using namespace simulation::postImpact;
+    constexpr auto alternateSeed = referenceImpactThermalSeed + 1U;
+    constexpr double oneDaySeconds = 86400.0;
+    SurfaceCoolingSession session;
+    const SurfaceCoolingRequest initialRequest{0.0, MantleConvection::Enabled, true, alternateSeed};
+    const auto initial = sampleSurfaceCooling(session, initialRequest);
+    const auto evolved = sampleSurfaceCooling(session, {oneDaySeconds, MantleConvection::Enabled, true, alternateSeed});
+    const auto switched = sampleSurfaceCooling(session, {oneDaySeconds, MantleConvection::Enabled, true, referenceImpactThermalSeed});
+    const auto direct = evaluateSurfaceCooling({oneDaySeconds, MantleConvection::Enabled, true, referenceImpactThermalSeed});
+    const auto restored = sampleSurfaceCooling(session, initialRequest);
+    return initial && evolved && switched && direct && restored && initial->planet && evolved->planet && switched->planet &&
+        initial->planet->origin == evolved->planet->origin &&
+        evolved->planet->surfaceTemperaturesKelvin != switched->planet->surfaceTemperaturesKelvin &&
+        sameThermalSample(*switched, *direct) && sameThermalSample(*restored, *initial);
 }
 
 } // namespace
@@ -114,9 +134,10 @@ bool verifySurfaceCoolingSession() {
             return boundary.firstForcePerWidthNewtonsPerMeter != 0.0;
         });
     const bool cancelled = verifySupersededRequest();
-    const bool passed = checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled && loadedReplay;
-    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded lid replay=%d\n",
-        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled, loadedReplay);
+    const bool seedReplay = verifySeededReplay();
+    const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled && loadedReplay;
+    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded lid replay=%d seed replay=%d\n",
+        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled, loadedReplay, seedReplay);
     return passed;
 }
 

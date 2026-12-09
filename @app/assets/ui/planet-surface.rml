@@ -37,7 +37,17 @@
             <div class="metric-row"><span class="metric-label">Reference radius</span><span id="planet-reference-radius" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Equivalent radius</span><span id="planet-equivalent-radius" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Equiv. circumference</span><span id="planet-equivalent-circumference" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Circ. change since impact</span><span id="planet-circumference-change" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Circ. change since start</span><span id="planet-circumference-change" class="metric-value"></span></div>
+        </div>
+        <div id="surface-impact-origin" class="diagnostic-card surface-map-panel">
+            <div class="panel-heading">After Theia</div>
+            <div class="metric-row"><span class="metric-label">World seed</span><span id="impact-seed" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Initial surface</span><span id="impact-initial-surface-temperature" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Inherited iron core</span><span id="impact-core-mass-share" class="metric-value"></span></div>
+            <div class="time-jump-group">
+                <button id="previous-impact-seed" class="time-jump-button">Prev seed</button>
+                <button id="next-impact-seed" class="time-jump-button">Next seed</button>
+            </div>
         </div>
     </div>
     <div id="surface-map-scale" class="diagnostic-card surface-map-scale">
@@ -78,7 +88,7 @@
     </div>
     <div id="surface-inspector" class="inspector-stack">
         <div class="diagnostic-card">
-            <div class="panel-heading">Mantle heat supply</div>
+            <div class="panel-heading">Mantle heat experiment</div>
             <div class="time-jump-group">
                 <button id="surface-same-supply" class="time-jump-button">Same supply</button>
                 <button id="surface-center-conduction" class="time-jump-button">Center conduction</button>

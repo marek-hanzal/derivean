@@ -23,14 +23,16 @@ using namespace simulation::postImpact;
     return session ? samplePostImpactPatch(*session, ageSeconds, stop, executor) : std::nullopt;
 }
 
-[[nodiscard]] bool samplePlanet(SurfaceCoolingSession& session, double ageSeconds,
+[[nodiscard]] bool samplePlanet(SurfaceCoolingSession& session, const SurfaceCoolingRequest& request,
     simulation::ParallelExecutor executor, std::stop_token stop) {
-    if (!session.planet) session.planet = buildPostImpactPlanetSession();
+    if (!session.planet || session.planet->origin.impactSeed != request.impactSeed) {
+        session.planet = buildPostImpactPlanetSession(true, request.impactSeed);
+    }
     if (!session.planet) return false;
-    const auto readings = samplePostImpactPlanetCooling(*session.planet, ageSeconds, executor, stop);
+    const auto readings = samplePostImpactPlanetCooling(*session.planet, request.seconds, executor, stop);
     if (!readings) return false;
     session.planetReadings = readings;
-    session.planetReadingAgeSeconds = ageSeconds;
+    session.planetReadingAgeSeconds = request.seconds;
     return true;
 }
 
@@ -63,7 +65,8 @@ std::optional<SurfaceCoolingReadings> sampleSurfaceCooling(SurfaceCoolingSession
     if (request.seconds < session.latestRequestedSeconds) session = {};
     session.latestRequestedSeconds = request.seconds;
     const bool needsPlanet = request.includePlanetCooling &&
-        (!session.planetReadings || session.planetReadingAgeSeconds != request.seconds);
+        (!session.planetReadings || session.planetReadingAgeSeconds != request.seconds ||
+            session.planetReadings->origin.impactSeed != request.impactSeed);
     const bool conduction = request.centerConvection == MantleConvection::Disabled;
     std::optional<PostImpactPatchReadings> patch;
     std::optional<PostImpactPatchReadings> reference;
@@ -88,7 +91,7 @@ std::optional<SurfaceCoolingReadings> sampleSurfaceCooling(SurfaceCoolingSession
             if (conduction) queue(evaluateReference);
             if (needsPlanet) {
                 queue(evaluateLocal);
-                planetReady = samplePlanet(session, request.seconds, executor, stop);
+                planetReady = samplePlanet(session, request, executor, stop);
             } else {
                 evaluateLocal();
             }
@@ -100,7 +103,7 @@ std::optional<SurfaceCoolingReadings> sampleSurfaceCooling(SurfaceCoolingSession
     } else {
         evaluateLocal();
         if (conduction) evaluateReference();
-        if (needsPlanet && patch && !stop.stop_requested()) planetReady = samplePlanet(session, request.seconds, executor, stop);
+        if (needsPlanet && patch && !stop.stop_requested()) planetReady = samplePlanet(session, request, executor, stop);
     }
     if (!patch || (conduction && !reference) || !planetReady || stop.stop_requested()) return std::nullopt;
     return measureSurfaceReadings(request, *patch, (conduction ? *reference : *patch).columns[postImpactPatchCenterIndex],

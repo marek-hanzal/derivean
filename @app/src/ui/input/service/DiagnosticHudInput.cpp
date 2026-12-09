@@ -77,6 +77,7 @@ bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
     while (hoveredElement != nullptr) {
         if (hoveredElement->GetTagName() == "button" || hoveredElement->GetId() == "surface-map-layers" ||
             hoveredElement->GetId() == "surface-planet-size" ||
+            hoveredElement->GetId() == "surface-impact-origin" ||
             hoveredElement->GetId() == "surface-map-scale") {
             return true;
         }

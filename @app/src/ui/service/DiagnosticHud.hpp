@@ -13,6 +13,7 @@
 #include "mixture-inspector/schema/MixtureHeatControl.hpp"
 #include "orbit/time/type/DesktopTimeControl.hpp"
 #include "plastic-shear-inspector/service/PlasticShearControls.hpp"
+#include "post-impact-origin-inspector/service/ImpactSeedControls.hpp"
 #include "closed-settling-inspector/fn/ApplyClosedSettlingReadings.hpp"
 #include "segregation-inspector/fn/ApplySegregationComparison.hpp"
 #include "settled-cooling-inspector/fn/ApplySettledCoolingReadings.hpp"
@@ -43,7 +44,7 @@
 namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceShearTrial; }
 namespace derivean::engine::surfaceExplorer { struct SurfaceRelief; }
 namespace derivean::render::world { struct PlanetSurfaceMap; }
-namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; }
+namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; struct PostImpactPlanetOrigin; }
 
 namespace derivean::application::ui {
 
@@ -93,6 +94,9 @@ public:
     void publishSurfaceLedge(const simulation::postImpact::PostImpactLedgeReading& ledge);
     void publishPlanetSurfaceReadings(double temperatureKelvin, double altitudeMeters, double groundElevationMeters, bool flying,
         bool running, bool computing, bool failed, std::size_t visibleChunks, bool navigationOpen);
+    bool initializeImpactSeedControls();
+    std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;
+    void publishPostImpactPlanetOrigin(const simulation::postImpact::PostImpactPlanetOrigin& origin);
     void publishPlanetSize(const simulation::postImpact::PostImpactPlanetCooling& cooling);
     void publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
         const render::world::PlanetSurfaceMap& map, std::size_t localRegion);
@@ -176,6 +180,7 @@ private:
     std::unique_ptr<ThermalColumnPairControls> thermalColumnPairControls_;
     std::unique_ptr<SurfaceHeatingControls> surfaceHeatingControls_;
     std::unique_ptr<SurfaceShearControls> surfaceShearControls_;
+    std::unique_ptr<ImpactSeedControls> impactSeedControls_;
     std::unique_ptr<ThermalBuoyancyControls> thermalBuoyancyControls_;
     std::unique_ptr<ThermalCirculationControls> thermalCirculationControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;

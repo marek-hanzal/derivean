@@ -48,6 +48,11 @@ using namespace render::world;
     };
     // Place the complete local fixture and its rim inside one region.
     const auto referenceRegion = regionAt(site.up);
+    const auto initialRadiance = computeSurfaceEmissionRadiance(initial->planet->surfaceTemperaturesKelvin[referenceRegion]);
+    if (std::ranges::any_of(initialPatch.emission, [&](const auto& emission) { return emission != initialRadiance; })) {
+        std::printf("[regional-relief] year-zero fixture differs from its seeded regional temperature\n");
+        return false;
+    }
     const double fixtureExtent = 1.5 * readSurfaceFootprintWidthMeters(cooledPatch.relief) + 1.0;
     for (double east : {-fixtureExtent, fixtureExtent}) {
         for (double south : {-fixtureExtent, fixtureExtent}) {

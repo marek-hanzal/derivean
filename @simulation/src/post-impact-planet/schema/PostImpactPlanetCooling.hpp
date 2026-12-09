@@ -2,6 +2,7 @@
 
 #include "parallel-thermoelastic-strips/schema/ParallelThermoelasticStripLoad.hpp"
 #include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
+#include "post-impact-planet-initial-state/schema/PostImpactPlanetOrigin.hpp"
 #include "post-impact-relief/schema/PostImpactSurfaceContraction.hpp"
 
 #include <array>
@@ -18,6 +19,7 @@ struct PostImpactPlanetCooling {
     double solidLidVolumeChangeCubicMeters = 0.0;
     // Indexed by postImpactPlanetGrid().edges. Positive stress pulls the first cell.
     std::array<parallelThermoelasticStrips::ParallelThermoelasticStripLoad, postImpactPlanetEdgeCount> lidBoundaryLoads{};
+    PostImpactPlanetOrigin origin{};
 };
 
 } // namespace derivean::simulation::postImpact

@@ -6,6 +6,8 @@
 #include "post-impact-planet-heat/schema/PlanetHeatAdjacency.hpp"
 #include "post-impact-planet/schema/RegionalCoolingFrame.hpp"
 
+#include "post-impact-planet-initial-state/schema/PostImpactPlanetOrigin.hpp"
+
 namespace derivean::simulation::postImpact {
 
 struct PostImpactPlanetSession {
@@ -19,6 +21,9 @@ struct PostImpactPlanetSession {
     RegionalCoolingFrame trial;
     std::vector<std::vector<mixtureRadialCooling::MixtureCoolingIteration>> scratch;
     std::vector<mixtureRadialCooling::MixtureCoolingShell> readingShells;
+    // The projected surface reports changes relative to this initialized volume.
+    std::array<double, postImpactPlanetRegionCount> initialLidVolumeChangeCubicMetersPerSquareMeter{};
+    PostImpactPlanetOrigin origin{};
 };
 
 } // namespace derivean::simulation::postImpact
