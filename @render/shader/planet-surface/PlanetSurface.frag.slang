@@ -13,8 +13,10 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 
 [shader("fragment")]
 float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
-    const float sunlight = saturate(dot(normalize(input.radialNormal), uniforms.localSunAndCellsPerSide.xyz));
-    const float3 reflected = float3(0.88, 0.89, 0.92) * (0.034 + 0.33 * sunlight);
+    // A wall's normal can face a Sun occluded by the planet. Test the radial horizon first.
+    const float sunlight = input.solarAltitudeSine > 0.0 ?
+        saturate(dot(normalize(input.radialNormal), uniforms.localSunAndCellsPerSide.xyz)) : 0.0;
+    const float3 reflected = float3(0.88, 0.89, 0.92) * (0.034 + 0.33 * sunlight * uniforms.emissionRadianceAndSolarIrradianceScale.w);
     uint region = uint(input.materialRegion);
     const float width = uniforms.patchGeometry.x;
     const bool roof = uniforms.surfaceGrid.w == 0u || uniforms.surfaceGrid.w >= 3u;
@@ -29,7 +31,7 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
             if (uniforms.patchColumns[region - 1u].w != input.terrainElevation) discard;
         }
     }
-    float3 thermalRadiance = uniforms.emissionRadiance.xyz;
+    float3 thermalRadiance = uniforms.emissionRadianceAndSolarIrradianceScale.xyz;
     const uint liquidFixtureRegion = 10u;
     const uint firstFixtureCellRegion = liquidFixtureRegion + 1u;
     const uint firstCutawayCellRegion = firstFixtureCellRegion + 16u;

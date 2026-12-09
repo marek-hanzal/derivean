@@ -21,7 +21,8 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
     render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector, const SurfaceExplorer& explorer,
     const SurfaceChunkStream& stream, const SurfaceNavigation& navigation, float temperatureKelvin,
     const render::world::SurfaceHeatingPatch& heatingPatch, const render::world::PlanetSurfaceMap& surfaceMap,
-    const PlanetSurfaceInput& controls, SurfaceTeleport& teleport) {
+    const PlanetSurfaceInput& controls, SurfaceTeleport& teleport,
+    const render::world::SpaceSkyLayout& skyLayout) {
     constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
     auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (commands == nullptr) return false;
@@ -45,11 +46,11 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
             };
             drawn = renderer.drawNavigationGlobe(commands, screen, navigation.camera, aspectRatio, temperatureKelvin,
                 static_cast<float>(simulation::postImpact::bareSurfaceEmissivity), marker,
-                surfaceMap, navigation.mapMode, navigation.showRegionGrid);
+                surfaceMap, navigation.mapMode, navigation.showRegionGrid, skyLayout);
         } else {
             auto* depth = graphicsDevice.prepareDepthTarget(width, height);
             drawn = depth != nullptr && renderer.draw(commands, screen, depth, explorer, stream,
-                radiusMeters, temperatureKelvin, aspectRatio, &heatingPatch, controls.lookCaptured ? &depthProjection : nullptr, controls.showVoxelGrid);
+                radiusMeters, temperatureKelvin, aspectRatio, skyLayout, &heatingPatch, controls.lookCaptured ? &depthProjection : nullptr, controls.showVoxelGrid);
             if (controls.lookCaptured) pickableDepth = depth;
         }
         if (drawn) {

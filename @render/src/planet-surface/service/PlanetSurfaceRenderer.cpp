@@ -8,7 +8,7 @@
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
+#include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-voxel-mesh/fn/ConfigureSurfaceVoxelMesh.hpp"
@@ -113,15 +113,15 @@ bool PlanetSurfaceRenderer::uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands
 
 bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
     const SurfaceExplorer& explorer, const SurfaceChunkStream& stream, double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio,
-    const SurfaceHeatingPatch* heatingPatch, SurfaceDepthProjection* depthProjection, bool showVoxelGrid) {
+    const SpaceSkyLayout& skyLayout, const SurfaceHeatingPatch* heatingPatch,
+    SurfaceDepthProjection* depthProjection, bool showVoxelGrid) {
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
     const auto* relief = heatingPatch != nullptr ? &heatingPatch->relief : nullptr;
     const auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
     selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief);
-    static const auto skyLayout = buildPreviewSpaceSkyLayout();
     const auto viewUp = glm::cross(view.right, view.look);
-    const glm::dvec3 sun(skyLayout.sunDirection);
+    const glm::dvec3 sun(skyLayout.sunDirectionAndIrradianceScale);
     const glm::vec3 localSun(glm::dvec3{glm::dot(sun, explorer.east), glm::dot(sun, explorer.up), glm::dot(sun, explorer.south)});
     const auto projection = engine::camera::computeReversedZProjectionMatrix(
         verticalFieldOfView, aspectRatio, 0.06f, 4.0f * outerSurfaceChartExtentMeters);
@@ -131,7 +131,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
     PlanetSurfaceUniforms surface{
         projection * glm::lookAt(glm::vec3{0.0f}, glm::vec3(view.look), glm::vec3(viewUp)),
-        {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)}, {localSun, static_cast<float>(cellsPerSurfaceChunkSide)}, {emissionRadiance_, 0.0f},
+        {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)}, {localSun, static_cast<float>(cellsPerSurfaceChunkSide)},
+        {emissionRadiance_, skyLayout.sunDirectionAndIrradianceScale.w},
         {explorer.surfaceGridOriginCells, surfaceCellsPerMeter, 0U},
     };
     surface.voxelGridVisible = showVoxelGrid;

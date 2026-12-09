@@ -1,9 +1,16 @@
+// 269 lines. All probes share the same offscreen globe pipeline and readback.
 #include "GpuContractTests.hpp"
+#include "LunarDiscChecks.hpp"
 #include "ThermalGlobeMapChecks.hpp"
 #include "ThermalGlobeMarkerChecks.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
+#include "lunar-observation/schema/LunarObservation.hpp"
+#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
+#include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
@@ -48,18 +55,20 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         return false;
     }
 
+    const auto previewSkyLayout = render::world::buildPreviewSpaceSkyLayout();
     double elapsedMilliseconds = 0.0;
     const std::uint8_t* pixels = nullptr;
     const auto renderFrame = [&](const engine::camera::CameraState& camera, float temperatureKelvin = 181.0f,
         const render::world::PlanetSurfaceMap* map = nullptr, bool showGrid = false,
         std::optional<render::world::SurfaceLocationMarker> playerMarker = std::nullopt,
-        engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState) {
+        engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState,
+        const render::world::SpaceSkyLayout* planetSky = nullptr) {
         auto* drawCommands = SDL_AcquireGPUCommandBuffer(device);
         if (drawCommands == nullptr) {
             return false;
         }
         if (!render::world::drawThermalGlobe(drawCommands, color.get(), pipeline, textures, camera,
-                static_cast<float>(width) / height, temperatureKelvin, 1.0f, playerMarker, map, mapMode, showGrid)) {
+                static_cast<float>(width) / height, temperatureKelvin, 1.0f, planetSky ? *planetSky : previewSkyLayout, playerMarker, map, mapMode, showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
             return false;
         }
@@ -145,7 +154,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         return brightness(0.5f + 0.5f * clip.x / clip.w, 0.5f - 0.5f * clip.y / clip.w, 0U);
     };
     const auto layout = render::world::buildPreviewSpaceSkyLayout();
-    const glm::vec3 solarDirection(layout.sunDirection);
+    const glm::vec3 solarDirection(layout.sunDirectionAndIrradianceScale);
     const glm::vec3 lunarDirection(layout.moonDirectionAndAngularRadius);
     const glm::vec3 illuminatedMoonDirection = glm::normalize(solarDirection - lunarDirection * glm::dot(lunarDirection, solarDirection));
     const auto testLimb = [&](glm::vec3 body, glm::vec3 outwardTangent, float sampleAngle, double& inside, double& outside) {
@@ -187,6 +196,8 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     double visibleMoon = 0.0;
     const bool solarOcclusion = testLimb(solarDirection, solarTangent, 0.0032f, coveredSun, visibleSun);
     const bool lunarOcclusion = testLimb(lunarDirection, illuminatedMoonDirection, 0.020f, coveredMoon, visibleMoon);
+    const bool lunarPhases = verifyLunarDiscRendering(camera, layout, renderFrame, lookAlong, directionalBrightness,
+        [&] { SDL_UnmapGPUTransferBuffer(device, download.get()); });
 
     const bool blueFirst = graphicsDevice.swapchainFormat() == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
         graphicsDevice.swapchainFormat() == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
@@ -214,6 +225,25 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         renderFrame, readCenterPixel, unmapPixels);
     const bool globeAxis = verifyThermalGlobeAxis(height, renderFrame, readCenterPixel, unmapPixels);
     const bool playerMarker = verifyThermalGlobePlayerMarker(height, renderFrame, readCenterPixel, unmapPixels);
+    engine::camera::CameraState equatorialView{};
+    equatorialView.orbitalAzimuthRadians = 0.0f;
+    equatorialView.orbitalElevationRadians = 0.0f;
+    const auto postImpactNoon = simulation::astronomy::evaluatePlanetSkyAstronomy({}, {});
+    const auto postImpactNight = simulation::astronomy::evaluatePlanetSkyAstronomy({}, {postImpactNoon.planet.solarDaySeconds / 2.0});
+    const auto daySky = render::world::buildPlanetSpaceSkyLayout(postImpactNoon, {});
+    const auto nightSky = render::world::buildPlanetSpaceSkyLayout(postImpactNight, {});
+    const auto measurePlanetCenter = [&](const render::world::SpaceSkyLayout& sky) {
+        if (!renderFrame(equatorialView, 181.0f, nullptr, false, std::nullopt,
+                engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, &sky)) return -1;
+        const int brightness = readCenterPixel(0, 0)[0];
+        unmapPixels();
+        return brightness;
+    };
+    const int noonRed = measurePlanetCenter(daySky);
+    const int midnightRed = measurePlanetCenter(nightSky);
+    const bool daylightMoves = midnightRed >= 0 && noonRed > midnightRed + 30;
+    std::printf("[thermal-globe-daylight] Greenwich at noon %d, midnight %d (%s).\n", noonRed, midnightRed,
+        daylightMoves ? "PASS" : "FAIL");
     const bool hotSurfaceKeepsColor = yearZero[0] > 180 && yearZero[0] < 252 && yearZero[0] > yearZero[1] + 8 &&
         yearZero[1] > yearZero[2] + 8 && convectingSurface[0] > convectingSurface[1] + 25 &&
         convectingSurface[1] > convectingSurface[2] + 25;
@@ -233,7 +263,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         "limb Sun %.1f/%.1f and Moon %.1f/%.1f | 1440x900 submit-to-fence %.2f ms (%s).\n",
         litRim, nightSide, sun, zoomedSun, moon, zoomedMoon, ribbon, darkSky, coveredSun, visibleSun, coveredMoon, visibleMoon,
         initialFrameMilliseconds, passed ? "PASS" : "FAIL");
-    return passed && hotSurfaceKeepsColor && surfaceGlowFades && regionalMap && globeAxis && playerMarker;
+    return verifyGlobeCameraMoonClearance() && passed && lunarPhases && daylightMoves && hotSurfaceKeepsColor && surfaceGlowFades && regionalMap && globeAxis && playerMarker;
 }
 
 } // namespace derivean::application::test

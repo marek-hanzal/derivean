@@ -88,7 +88,7 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
         }
         lock.lock();
         if (revision == revision_ && !stop.stop_requested()) {
-            ready_ = SurfaceCoolingSnapshot{request.seconds, std::move(result)};
+            ready_ = SurfaceCoolingSnapshot{request.clock, std::move(result)};
         }
     }
 }

@@ -10,6 +10,7 @@ namespace derivean::render::world {
 
 class SpaceSkyTextures;
 struct PlanetSurfaceMap;
+struct SpaceSkyLayout;
 
 SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevice& graphicsDevice);
 
@@ -22,6 +23,7 @@ bool drawThermalGlobe(
     float viewportAspectRatio,
     float temperatureKelvin,
     float emissivity,
+    const SpaceSkyLayout& spaceSky,
     std::optional<SurfaceLocationMarker> playerMarker = std::nullopt,
     const PlanetSurfaceMap* regionalMap = nullptr,
     engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface,

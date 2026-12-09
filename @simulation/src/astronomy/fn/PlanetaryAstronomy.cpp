@@ -1,5 +1,6 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/type/PlanetaryAstronomyState.hpp"
 #include "time/type/SimulationClock.hpp"
 
@@ -7,6 +8,8 @@
 #include "astronomy/solar/fn/ComputeRightAscensionReduction.hpp"
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "astronomy/fn/TidalSpin.hpp"
+#include "lunar-orbit/fn/EvaluateLunarOrbit.hpp"
+#include "tidal-orbit/schema/LunarTidalTrajectory.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -15,10 +18,10 @@
 
 namespace derivean::simulation::astronomy {
 
-PlanetaryAstronomyState evaluatePlanetaryAstronomy(
-    const PlanetaryOrbitConfiguration& configuration,
-    const time::SimulationClock& elapsedSimulationClock
-) noexcept {
+namespace {
+
+PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfiguration& configuration,
+    const time::SimulationClock& elapsedSimulationClock, LunarTidalTrajectory* lunarTrajectory) noexcept {
     PlanetaryAstronomyState state{};
     const time::SimulationClock clampedClock = time::clampNonNegativeSimulationClock(elapsedSimulationClock);
     const DoubleDoubleValue zero = makeDoubleDouble(0.0);
@@ -51,13 +54,17 @@ PlanetaryAstronomyState evaluatePlanetaryAstronomy(
         elapsedSecondsDoubleDouble,
         state.earthMoonDistanceMeters,
         state.spinAngularVelocityRadiansPerSecond,
-        integratedSpinAngleDoubleDouble
+        integratedSpinAngleDoubleDouble, lunarTrajectory
     );
     state.integratedSpinAngleRadians = toDoubleValue(integratedSpinAngleDoubleDouble);
     const DoubleDoubleValue wrappedIntegratedSpinAngleDoubleDouble =
         wrapAngleToMinusPiPiDoubleDouble(integratedSpinAngleDoubleDouble);
     state.wrappedIntegratedSpinAngleRadians =
         convertWrappedAngleToMinusPiPiDouble(wrappedIntegratedSpinAngleDoubleDouble);
+    const auto wrappedSpinPhase = wrapAngleToMinusPiPiDoubleDouble(
+        addDoubleDouble(makeDoubleDouble(configuration.initialSpinPhaseRadians), wrappedIntegratedSpinAngleDoubleDouble)
+    );
+    state.wrappedSpinPhaseRadians = convertWrappedAngleToMinusPiPiDouble(wrappedSpinPhase);
 
     const double clampedOrbitalPeriodSeconds = std::max(configuration.orbitalPeriodSeconds, 1.0);
     const double orbitalAngularRate = orbitalRevolutionRadians / clampedOrbitalPeriodSeconds;
@@ -69,10 +76,13 @@ PlanetaryAstronomyState evaluatePlanetaryAstronomy(
     const DoubleDoubleValue orbitRevolutionsDoubleDouble =
         divideDoubleDouble(elapsedSecondsDoubleDouble, makeDoubleDouble(clampedOrbitalPeriodSeconds));
     // The mean Sun advances with the uniform orbit (USNO, The Equation of Time).
-    // Both angles are relative to the start, preserving calendar noon at elapsed time zero.
-    state.elapsedMeanSolarDays = subtractDoubleDouble(
-        divideDoubleDouble(integratedSpinAngleDoubleDouble, kTwoPiDoubleDouble), orbitRevolutionsDoubleDouble
+    const auto meanSolarOriginRevolutions = divideDoubleDouble(
+        makeDoubleDouble(configuration.initialSpinPhaseRadians - configuration.initialOrbitalLongitudeRadians),
+        kTwoPiDoubleDouble
     );
+    state.elapsedMeanSolarDays = addDoubleDouble(meanSolarOriginRevolutions,
+        subtractDoubleDouble(divideDoubleDouble(integratedSpinAngleDoubleDouble, kTwoPiDoubleDouble),
+            orbitRevolutionsDoubleDouble));
 
     const DoubleDoubleValue initialOrbitalLongitudeDoubleDouble =
         makeDoubleDouble(configuration.initialOrbitalLongitudeRadians);
@@ -123,6 +133,21 @@ PlanetaryAstronomyState evaluatePlanetaryAstronomy(
         cosineDeclination * std::sin(state.wrappedSubsolarWestAngleRadians),
     });
     return state;
+}
+
+} // namespace
+
+PlanetaryAstronomyState evaluatePlanetaryAstronomy(const PlanetaryOrbitConfiguration& configuration,
+    const time::SimulationClock& elapsedSimulationClock) noexcept {
+    return evaluatePlanetaryGeometry(configuration, elapsedSimulationClock, nullptr);
+}
+
+PlanetSkyAstronomyState evaluatePlanetSkyAstronomy(const PlanetaryOrbitConfiguration& configuration,
+    const time::SimulationClock& elapsedSimulationClock) noexcept {
+    LunarTidalTrajectory trajectory{};
+    const auto planet = evaluatePlanetaryGeometry(configuration, elapsedSimulationClock, &trajectory);
+    return {planet, evaluateLunarOrbit(trajectory, planet.earthMoonDistanceMeters, configuration.axialObliquityRadians,
+        planet.wrappedSpinPhaseRadians)};
 }
 
 PlanetaryAstronomyState evaluatePlanetaryAstronomy(

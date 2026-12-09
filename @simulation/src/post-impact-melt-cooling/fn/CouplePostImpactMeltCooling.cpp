@@ -87,11 +87,11 @@ std::span<const mixtureRadialCooling::MixtureCoolingShell> readRegionalCoolingSh
 
 std::optional<double> nextPostImpactMeltCoolingCheckpoint(const PostImpactPlanetSession& session) noexcept {
     if (!session.meltCoolingPlan) return std::nullopt;
-    const double startAge = session.meltCoolingPlan->startAgeSeconds;
+    const auto& startClock = session.meltCoolingPlan->startClock;
     const auto& event = session.meltCoolingEvent;
-    if (!event) return startAge;
+    if (!event) return time::toTotalSeconds(startClock);
     if (event->checkpoints > releaseSubsteps) return std::nullopt;
-    return startAge + releaseElapsed(*event, event->checkpoints);
+    return time::toTotalSeconds(time::advanceSimulationClock(startClock, releaseElapsed(*event, event->checkpoints)));
 }
 
 bool couplePostImpactMeltCooling(PostImpactPlanetSession& session, RegionalCoolingFrame& frame,
@@ -100,7 +100,8 @@ bool couplePostImpactMeltCooling(PostImpactPlanetSession& session, RegionalCooli
     if (!session.meltCoolingEvent) {
         if (!initialLayer || initialLayer->referencePressureDifferencePascals != 0.0) return false;
         const auto flow = startPostImpactCoveredMeltFlow(*initialLayer, plan.preparedFirstCellMassFraction);
-        const double ageSpacing = std::nextafter(plan.startAgeSeconds, std::numeric_limits<double>::infinity()) - plan.startAgeSeconds;
+        const double startAge = time::toTotalSeconds(plan.startClock);
+        const double ageSpacing = std::nextafter(startAge, std::numeric_limits<double>::infinity()) - startAge;
         if (!flow || flow->durationSeconds / releaseSubsteps <= ageSpacing) {
             return false;
         }
@@ -131,9 +132,11 @@ PostImpactMeltCoolingReading readPostImpactMeltCooling(const PostImpactPlanetSes
     const auto& layer = event.flow.layer;
     const auto& state = event.flow.accepted;
     const auto& grid = postImpactPlanetGrid();
-    const double startAge = session.meltCoolingPlan->startAgeSeconds;
+    const auto& startClock = session.meltCoolingPlan->startClock;
+    const double startAge = time::toTotalSeconds(startClock);
+    const double finishAge = time::toTotalSeconds(time::advanceSimulationClock(startClock, event.flow.durationSeconds));
     const bool complete = event.checkpoints > releaseSubsteps;
-    PostImpactMeltCoolingReading result{layer.regions, {}, {}, startAge, startAge + event.flow.durationSeconds,
+    PostImpactMeltCoolingReading result{layer.regions, {}, {}, startAge, finishAge,
         event.netMassTowardSecondKilograms, event.netEnthalpyTowardSecondJoules, event.flow.initial.compressionEnergyJoules,
         state.compressionEnergyJoules, complete ? 0.0 : state.kineticEnergyJoules, complete ? state.kineticEnergyJoules : 0.0,
         complete ? layer.referenceDensityKilogramsPerCubicMeter * layer.crossSectionSquareMeters * layer.centerDistanceMeters *

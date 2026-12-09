@@ -77,8 +77,8 @@ void applyOrbitalScroll(engine::camera::CameraState& camera, float wheelDelta, f
     } else {
         camera.orbitalDistanceUnits = std::clamp(
             camera.orbitalDistanceUnits * std::pow(0.90f, wheelDelta),
-            11.8f,
-            65.0f
+            engine::globe::minimumOrbitalGlobeCameraDistanceUnits,
+            engine::globe::maximumOrbitalGlobeCameraDistanceUnits
         );
     }
 }

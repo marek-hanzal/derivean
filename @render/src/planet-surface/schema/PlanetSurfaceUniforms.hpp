@@ -15,7 +15,7 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::mat4 viewProjection;
     glm::vec4 eyeMetersAndRadius;
     glm::vec4 localSunAndCellsPerSide;
-    glm::vec4 emissionRadiance;
+    glm::vec4 emissionRadianceAndSolarIrradianceScale;
     glm::uvec4 surfaceGrid; // xy: origin in cells, z: cells per metre, w: voxel face pass.
     glm::vec4 heatingPatchEast{};
     glm::vec4 heatingPatchSouth{};

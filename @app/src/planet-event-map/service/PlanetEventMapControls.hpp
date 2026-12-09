@@ -24,18 +24,22 @@ public:
     void ProcessEvent(Rml::Event& event) override;
 
 private:
+    struct EventPin {
+        Rml::Element* button;
+        std::vector<std::string> eventIdentifiers;
+    };
+
     void publishDetail(std::span<const engine::planetEvent::PlanetEvent* const> visible);
     void clearSelection();
 
     Rml::Element* panel_ = nullptr;
     Rml::Element* pins_ = nullptr;
     Rml::Element* popup_ = nullptr;
-    std::vector<std::vector<std::string>> clusters_;
+    std::vector<EventPin> eventPins_;
     std::vector<std::string> focusTargets_;
     std::vector<std::string> selectedGroup_;
     std::string focusedIdentifier_;
     std::string selectedIdentifier_;
-    std::string pinMarkup_;
     std::string popupMarkup_;
     std::optional<PlanetEventMapAction> action_;
     bool showFractures_ = false;

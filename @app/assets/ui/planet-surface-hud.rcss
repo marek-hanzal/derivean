@@ -57,16 +57,18 @@
 }
 
 .surface-clock-anchor {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
+    position: relative;
+    margin-top: 5dp;
     display: flex;
     justify-content: center;
     pointer-events: none;
 }
 
 .surface-clock {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2dp;
     padding: 5dp 10dp;
     text-align: center;
 }
@@ -83,13 +85,13 @@
     font-size: 10dp;
 }
 
-#surface-clock-state.is-warning {
-    color: #ffba80;
+#finish-planet-generation {
+    pointer-events: auto;
+    margin: 0;
 }
 
-.surface-hud.is-compact .surface-clock-anchor {
-    position: relative;
-    margin-top: 5dp;
+#surface-clock-state.is-warning {
+    color: #ffba80;
 }
 
 .surface-hud-panels {

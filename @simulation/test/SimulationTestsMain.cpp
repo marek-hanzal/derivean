@@ -98,6 +98,7 @@ int runCrackFillCoolingTests();
 int runCrackFeedTests();
 int runDampedOscillatorTests();
 int runPlanetaryAstronomyAndCoriolisTests();
+int runLunarAstronomyTests();
 int runPlanetContinuousSampleTests();
 int runSynchronousTidalSpinTests();
 } // namespace derivean::simulation::test
@@ -867,6 +868,7 @@ int main() {
     failureCount += derivean::simulation::test::runPlanetContinuousSampleTests();
     failureCount += derivean::simulation::test::runPhaseEquilibriumAndPassDagTests();
     failureCount += derivean::simulation::test::runPlanetaryAstronomyAndCoriolisTests();
+    failureCount += derivean::simulation::test::runLunarAstronomyTests();
     failureCount += derivean::simulation::test::runSynchronousTidalSpinTests();
 
     if (failureCount > 0) {

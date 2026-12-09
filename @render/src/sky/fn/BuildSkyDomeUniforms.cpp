@@ -11,7 +11,6 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/matrix.hpp>
-#include <numbers>
 
 namespace derivean::render::world {
 
@@ -58,12 +57,7 @@ SkyDomeUniforms buildSkyDomeUniforms(
     // Planet rotates eastward around +Y by spinPhaseRadians (PlanetaryAstronomy.cpp); transforming
     // Earth-centered directions into the inertial celestial frame rotates by -spinPhaseRadians so stars
     // stay fixed on the celestial sphere and visibly rise in the East and set in the West.
-    constexpr double twoPiRadians = 2.0 * std::numbers::pi;
-    const double wrappedSpinPhaseRadians = std::remainder(
-        worldState.planetConfiguration.astronomyConfiguration.initialSpinPhaseRadians +
-            astronomyState.wrappedIntegratedSpinAngleRadians,
-        twoPiRadians
-    );
+    const double wrappedSpinPhaseRadians = astronomyState.wrappedSpinPhaseRadians;
     const double cosineSpinPhase = std::cos(wrappedSpinPhaseRadians);
     const double sineSpinPhase = std::sin(wrappedSpinPhaseRadians);
 

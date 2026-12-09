@@ -1,8 +1,17 @@
-// 404 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 499 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
+#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
+#include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
+#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
+#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "lunar-hud/constant/LunarPhaseNames.hpp"
+#include "lunar-observation/fn/ObserveMoon.hpp"
 #include "mcp/service/McpSession.hpp"
 #include "mcp/type/McpTools.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
@@ -12,6 +21,8 @@
 #include "planet-surface-mcp/fn/ReadPlanetSurfaceMcp.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-surface-astronomy/fn/ComputePlanetSkyObserverPosition.hpp"
+#include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
 #include "planet-surface-drop/fn/PlaceSurfaceLedge.hpp"
@@ -30,6 +41,7 @@
 #include "post-impact-melt-transfer/fn/BuildPostImpactMeltTransferGeometry.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
+#include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -43,6 +55,8 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <numbers>
+#include <limits>
 #include <utility>
 
 namespace derivean::application {
@@ -50,6 +64,8 @@ namespace derivean::application {
 namespace {
 
 using namespace engine::surfaceExplorer;
+using namespace simulation::time;
+using namespace simulation::chronology;
 using TimeAction = orbit::DesktopTimeControl::Action;
 using simulation::postImpact::MantleConvection;
 constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
@@ -86,7 +102,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     }
 
     std::uint64_t activeImpactSeed = simulation::postImpact::referenceImpactThermalSeed;
-    auto initialPlanet = evaluateSurfaceCooling({0.0, MantleConvection::Enabled, true, activeImpactSeed});
+    auto initialPlanet = evaluateSurfaceCooling({{}, MantleConvection::Enabled, true, activeImpactSeed});
     if (!initialPlanet || !initialPlanet->planet) {
         std::fprintf(stderr, "[surface] Could not initialize the post-impact planet.\n");
         return 1;
@@ -96,7 +112,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     SurfacePlayerCollision collision;
     SurfaceChunkStream stream{};
     PlanetSurfaceInput controls;
-    SurfaceNavigation navigation{.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState};
+    SurfaceNavigation navigation{};
     SurfaceCoolingWorker coolingWorker;
     auto coolingReadings = *initialPlanet;
     auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
@@ -140,19 +156,44 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         inspector.publishSurfaceHeating(coolingReadings, heatingPatch.relief);
     };
     auto requestedCenterConvection = MantleConvection::Enabled;
-    double confirmedSeconds = 0.0;
-    double targetSeconds = 0.0;
-    double requestedSeconds = 0.0;
+    SimulationClock confirmedClock{};
+    SimulationClock targetClock{};
+    SimulationClock requestedClock{};
+    SimulationClock astronomyClock{};
+    const auto orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
+    auto astronomy = simulation::astronomy::evaluatePlanetSkyAstronomy(orbitConfiguration, astronomyClock);
+    const auto observeSkyMoon = [&](const simulation::astronomy::PlanetSkyAstronomyState& sky) {
+        return simulation::astronomy::observeMoon(sky,
+            computePlanetSkyObserverPosition(explorer, heatingPatch.relief, navigation, radiusMeters));
+    };
+    const auto synchronizeAstronomy = [&] {
+        if (areSimulationClocksEqual(confirmedClock, astronomyClock)) return;
+        const auto nextAstronomy = simulation::astronomy::evaluatePlanetSkyAstronomy(orbitConfiguration, confirmedClock);
+        if (navigation.opened && !navigation.camera.orbitalFlatMapEnabled) {
+            // In planet-fixed coordinates an inertially stationary camera turns west as the planet spins.
+            constexpr double revolutionRadians = 2.0 * std::numbers::pi;
+            navigation.camera.orbitalAzimuthRadians = static_cast<float>(std::remainder(
+                navigation.camera.orbitalAzimuthRadians + nextAstronomy.planet.wrappedSpinPhaseRadians -
+                astronomy.planet.wrappedSpinPhaseRadians, revolutionRadians));
+        }
+        astronomy = nextAstronomy;
+        astronomyClock = confirmedClock;
+        if (navigation.opened) keepGlobeCameraOutsideMoon(navigation.camera, astronomy.moon, radiusMeters);
+    };
     constexpr double liveRefreshSeconds = 0.25;
     bool runningClock = false;
     bool computing = false;
     bool failed = false;
+    bool advancing = false;
     std::optional<simulation::postImpact::PostImpactMeltCoolingPlan> meltCoolingPlan;
-    const auto requestCooling = [&](double seconds) {
-        requestedSeconds = seconds;
+    const auto requestCooling = [&](const SimulationClock& clock) {
+        requestedClock = clock;
         computing = true;
         failed = false;
-        coolingWorker.request({seconds, requestedCenterConvection, true, activeImpactSeed, meltCoolingPlan});
+        coolingWorker.request({clock, requestedCenterConvection, true, activeImpactSeed, meltCoolingPlan});
+    };
+    const auto requestNextAdvance = [&] {
+        requestCooling(nextPlanetAdvancePublication(confirmedClock, targetClock));
     };
     const auto resetToOrigin = [&](bool refreshPlanet) {
         coolingWorker.discardPending();
@@ -160,24 +201,38 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         auto resetReadings = *initialPlanet;
         resetReadings.centerConvection = requestedCenterConvection;
         publishCooling(resetReadings, refreshPlanet);
-        targetSeconds = confirmedSeconds = 0.0;
-        runningClock = computing = failed = false;
+        targetClock = confirmedClock = {};
+        synchronizeAstronomy();
+        runningClock = computing = failed = advancing = false;
+    };
+    const auto requestAdvance = [&](double seconds) -> const char* {
+        if (computing || advancing) return "A step is already computing. Poll game_get_state.";
+        if (isPlanetGenerationComplete(confirmedClock) && seconds > maximumLiveAdvanceSeconds) {
+            return "Live fast-forward is limited to one Julian year per request.";
+        }
+        const auto next = planPlanetAdvance(confirmedClock, seconds);
+        if (!next) return "This duration is too small to advance the current clock.";
+        runningClock = false;
+        targetClock = *next;
+        advancing = true;
+        requestNextAdvance();
+        return nullptr;
     };
     const auto applyTimeControl = [&](const orbit::DesktopTimeControl& timeControl) {
         switch (timeControl.action) {
             case TimeAction::Reset:
-                resetToOrigin(confirmedSeconds != 0.0);
+                resetToOrigin(!areSimulationClocksEqual(confirmedClock, {}));
                 break;
             case TimeAction::Jump:
-                targetSeconds += timeControl.durationSeconds;
-                requestCooling(targetSeconds);
+                static_cast<void>(requestAdvance(timeControl.durationSeconds));
                 break;
             case TimeAction::Live:
-                runningClock = true;
-                break;
             case TimeAction::Pause:
             case TimeAction::Stop:
-                runningClock = false;
+                // Finishing the in-flight sample preserves the last accepted snapshot. Drop the rest of the warp.
+                if (advancing) targetClock = computing ? requestedClock : confirmedClock;
+                advancing = false;
+                runningClock = timeControl.action == TimeAction::Live;
                 break;
         }
     };
@@ -186,21 +241,23 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         return simulation::postImpact::locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
     };
     const auto applyCoveredMelt = [&]() -> const char* {
-        if (computing) return "Wait for the current planet step.";
+        if (computing || advancing) return "Wait for the current planet step.";
         if (meltCoolingPlan) return "This timeline already contains a covered melt release.";
         if (!coveredMeltFlow || coveredMeltFlow->preparedFirstCellMassFraction == 0.0 ||
             coveredMeltFlow->layer.referencePressureDifferencePascals != 0.0) return "Prepare a load on the current liquid layer.";
-        meltCoolingPlan = simulation::postImpact::PostImpactMeltCoolingPlan{confirmedSeconds,
+        const auto next = planPlanetAdvance(confirmedClock, coveredMeltFlow->durationSeconds);
+        if (!next) return "The covered melt duration cannot advance this clock.";
+        meltCoolingPlan = simulation::postImpact::PostImpactMeltCoolingPlan{confirmedClock,
             coveredMeltFlow->preparedFirstCellMassFraction};
         runningClock = false;
-        targetSeconds = confirmedSeconds + coveredMeltFlow->durationSeconds;
-        requestCooling(targetSeconds);
+        targetClock = *next;
+        requestCooling(targetClock);
         return nullptr;
     };
     inspector.planetCoveredMeltControls().setApply(applyCoveredMelt);
     const McpTools mcpTools{
         .minimumStepSeconds = 1.0e-6,
-        .maximumStepSeconds = 1'000'000.0 * orbit::secondsPerJulianYear,
+        .maximumStepSeconds = std::numeric_limits<double>::max(),
         .readingsDescription =
             "The planet reports failed if the cooling worker rejects a step. Planet radiated and absorbed joules are cumulative since impact. "
             "The temperature extremes cover the planet's regions. Player ground elevation is measured from the reference sphere, "
@@ -208,37 +265,49 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             "Lid support work and energy are in joules across the whole rim. Lid transport reports the balanced substrate "
             "volume and mass exchange and the translated occupied columns after the rim closes. Melt transfer reports the controlled "
             "year-zero comparison with its independent clock. Melt connection reads the planet's active phase law and compares "
-            "the alternative law at the same stored enthalpy. Covered melt flow reports seconds since release on the captured layer.",
+            "the alternative law at the same stored enthalpy. Lunar readings use the active observer. "
+            "Covered melt flow reports seconds since release on the captured layer. "
+            "Generation stops at generationEndSeconds. Live fast-forward publishes intermediate samples and has a lower maximumAdvanceSeconds.",
         .readState = [&] {
             auto physics = readPlanetSurfaceMcp(*coolingReadings.planet, activeImpactSeed, currentRegion(),
                 readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.altitudeMeters,
                 *heatingPatch.relief.regions, radiusMeters);
             physics["meltTransfer"] = readPlanetMeltTransferMcp(meltTrial);
             physics["coveredMeltFlow"] = coveredMeltFlow ? readPlanetCoveredMeltMcp(*coveredMeltFlow) : nlohmann::json(nullptr);
+            const auto& reportedTarget = advancing ? targetClock : computing ? requestedClock : confirmedClock;
+            const auto calendar = readPlanetCalendarDate(confirmedClock);
+            const auto moon = observeSkyMoon(astronomy);
             return nlohmann::json{
                 {"scene", "planet_surface"},
-                {"status", failed ? "failed" : computing ? "computing" : "ready"},
+                {"status", failed ? "failed" : (computing || advancing) ? "computing" : "ready"},
+                {"phase", calendar ? "live" : "generation"},
+                {"generationEndSeconds", planetGenerationEnd.epochSeconds},
+                {"maximumAdvanceSeconds", calendar ? maximumLiveAdvanceSeconds : std::numeric_limits<double>::max()},
+                {"calendar", calendar ? nlohmann::json{{"year", calendar->year}, {"month", calendar->month},
+                    {"day", calendar->dayOfMonth}, {"secondOfDay", calendar->secondOfDay}} : nlohmann::json(nullptr)},
                 {"running", runningClock},
-                {"elapsedSeconds", confirmedSeconds},
-                {"targetSeconds", computing ? requestedSeconds : confirmedSeconds},
+                {"elapsedSeconds", toTotalSeconds(confirmedClock)},
+                {"targetSeconds", toTotalSeconds(reportedTarget)},
+                {"elapsedClock", {{"epochSeconds", confirmedClock.epochSeconds}, {"localSeconds", confirmedClock.localSeconds}}},
+                {"targetClock", {{"epochSeconds", reportedTarget.epochSeconds}, {"localSeconds", reportedTarget.localSeconds}}},
+                {"sun", {{"declinationRadians", astronomy.planet.solarDeclinationRadians},
+                    {"irradianceWattsPerSquareMeter", astronomy.planet.solarConstantWattsPerSquareMeter},
+                    {"directionUnit", {astronomy.planet.sunDirectionUnit.coordinateX, astronomy.planet.sunDirectionUnit.coordinateY,
+                        astronomy.planet.sunDirectionUnit.coordinateZ}}}},
+                {"moon", {{"phase", ui::nameOfLunarPhase(moon.phase)}, {"illuminatedFraction", moon.illuminatedFraction},
+                    {"distanceMeters", moon.distanceMeters}, {"angularRadiusRadians", moon.angularRadiusRadians},
+                    {"directionUnit", {moon.directionUnit.coordinateX, moon.directionUnit.coordinateY, moon.directionUnit.coordinateZ}}}},
                 {"physics", std::move(physics)},
             };
         },
-        .step = [&](double seconds) -> const char* {
-            if (computing) return "A step is already computing. Poll game_get_state.";
-            if (confirmedSeconds + seconds == confirmedSeconds) return "This duration is too small to advance the current clock.";
-            applyTimeControl({TimeAction::Pause});
-            targetSeconds = confirmedSeconds;
-            applyTimeControl({TimeAction::Jump, seconds});
-            return nullptr;
-        },
+        .step = requestAdvance,
         .setRunning = [&](bool running) -> const char* {
             applyTimeControl({running ? TimeAction::Live : TimeAction::Pause});
             return nullptr;
         },
         .reset = [&] { applyTimeControl({TimeAction::Reset}); },
         .findPlanetEvents = [&](double minimumMeters, auto kind) {
-            return readPlanetEventsMcp(planetEvents, activeImpactSeed, confirmedSeconds, minimumMeters, kind);
+            return readPlanetEventsMcp(planetEvents, activeImpactSeed, toTotalSeconds(confirmedClock), minimumMeters, kind);
         },
         .resetMeltTransfer = [&](bool raised) { return inspector.planetMeltTransferControls().reset(raised); },
         .advanceMeltTransfer = [&](double seconds) { return inspector.planetMeltTransferControls().advance(seconds); },
@@ -248,14 +317,13 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     };
     const auto switchImpactSeed = [&](ImpactSeedStep step) {
         const auto nextSeed = step == ImpactSeedStep::Next ? activeImpactSeed + std::uint64_t{1} : activeImpactSeed - std::uint64_t{1};
-        auto next = evaluateSurfaceCooling({0.0, requestedCenterConvection, true, nextSeed});
+        auto next = evaluateSurfaceCooling({{}, requestedCenterConvection, true, nextSeed});
         if (!next || !next->planet) {
             std::fprintf(stderr, "[surface] Could not initialize the selected impact seed.\n");
             return;
         }
         activeImpactSeed = nextSeed;
         initialPlanet = std::move(next);
-        navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
         inspector.publishPostImpactPlanetOrigin(initialPlanet->planet->origin);
         resetToOrigin(true);
     };
@@ -282,13 +350,15 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                 continue;
             }
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_C && !event.key.repeat && !navigation.opened) {
-                requestedCenterConvection = requestedCenterConvection == MantleConvection::Enabled ?
-                    MantleConvection::Disabled : MantleConvection::Enabled;
-                requestCooling(targetSeconds);
+                if (!computing && !advancing) {
+                    requestedCenterConvection = requestedCenterConvection == MantleConvection::Enabled ?
+                        MantleConvection::Disabled : MantleConvection::Enabled;
+                    requestCooling(confirmedClock);
+                }
                 continue;
             }
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_0 && !event.key.repeat) {
-                runningClock = !runningClock;
+                applyTimeControl({runningClock || advancing ? TimeAction::Pause : TimeAction::Live});
                 continue;
             }
             if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !navigation.opened &&
@@ -297,6 +367,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                 continue;
             }
             if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) {
+                if (navigation.opened) keepGlobeCameraOutsideMoon(navigation.camera, astronomy.moon, radiusMeters);
                 if (navigation.opened || !controls.lookCaptured) teleport.cancel();
                 continue;
             }
@@ -314,6 +385,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             if (const auto action = inspector.takePlanetEventMapAction(); action &&
                 applyPlanetEventMapAction(*action, planetEvents, window, navigation, controls, explorer, heatingPatch.relief,
                     radiusMeters, input::computeDrawableAspectRatio(viewport->pixelWidth, viewport->pixelHeight))) {
+                if (navigation.opened) keepGlobeCameraOutsideMoon(navigation.camera, astronomy.moon, radiusMeters);
                 teleport.cancel();
             }
             if (!controls.lookCaptured) teleport.cancel();
@@ -326,7 +398,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             if (const auto run = inspector.takeSurfaceShearRunRequest()) startSurfaceShearTrial(shearTrial, *run);
             if (const auto selection = inspector.takeSurfaceHeatingSelection(); selection && *selection != requestedCenterConvection) {
                 requestedCenterConvection = *selection;
-                requestCooling(targetSeconds);
+                requestCooling(computing ? requestedClock : confirmedClock);
             }
             if (timeControl) applyTimeControl(*timeControl);
         }
@@ -335,22 +407,36 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         if (const auto result = coolingWorker.takeReady()) {
             computing = false;
             if (result->cooling) {
-                publishCooling(*result->cooling, result->seconds != confirmedSeconds);
-                confirmedSeconds = result->seconds;
+                const bool enteringLivePlay = !isPlanetGenerationComplete(confirmedClock) && isPlanetGenerationComplete(result->clock);
+                publishCooling(*result->cooling, toTotalSeconds(result->clock) != toTotalSeconds(confirmedClock));
+                confirmedClock = result->clock;
+                if (enteringLivePlay) {
+                    targetClock = confirmedClock;
+                    runningClock = false;
+                }
+                if (advancing && areSimulationClocksEqual(confirmedClock, targetClock)) advancing = false;
+                synchronizeAstronomy();
             } else {
                 failed = true;
                 if (!coolingReadings.planet->meltCooling) meltCoolingPlan.reset();
-                runningClock = false;
-                targetSeconds = confirmedSeconds;
+                runningClock = advancing = false;
+                targetClock = confirmedClock;
                 requestedCenterConvection = coolingReadings.centerConvection;
-                std::fprintf(stderr, "[surface] Cooling failed at %.17g seconds.\n", result->seconds);
+                std::fprintf(stderr, "[surface] Cooling failed at %.17g seconds.\n", toTotalSeconds(result->clock));
             }
         }
         if (mcp && !mcp->poll(mcpTools)) break;
-        if (runningClock) {
-            targetSeconds += realSeconds;
-            if (!computing && targetSeconds - confirmedSeconds >= liveRefreshSeconds) {
-                requestCooling(targetSeconds);
+        if (advancing && !computing) {
+            requestNextAdvance();
+        } else if (runningClock) {
+            targetClock = advanceSimulationClock(targetClock, realSeconds);
+            if (!isPlanetGenerationComplete(confirmedClock) &&
+                compareSimulationClocks(targetClock, planetGenerationEnd) >= 0) {
+                targetClock = planetGenerationEnd;
+            }
+            if (!computing && (computeSimulationClockDifferenceSeconds(targetClock, confirmedClock) >= liveRefreshSeconds ||
+                (!isPlanetGenerationComplete(confirmedClock) && areSimulationClocksEqual(targetClock, planetGenerationEnd)))) {
+                requestCooling(targetClock);
             }
         }
 
@@ -368,16 +454,25 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         }
         inspector.updateTelemetry({
             .isSimulationPaused = !runningClock,
-            .worldElapsedSimulationClock = simulation::time::makeSimulationClock(confirmedSeconds),
+            .worldElapsedSimulationClock = confirmedClock,
         });
+        const auto playerDirection = surfaceExplorerDirection(explorer, radiusMeters);
+        const auto playerCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(
+            {playerDirection.x, playerDirection.y, playerDirection.z});
+        const auto moon = observeSkyMoon(astronomy);
+        const auto skyLayout = render::world::buildPlanetSpaceSkyLayout(astronomy, moon);
+        inspector.publishSurfaceSolarClock(confirmedClock, playerCoordinates.longitudeDegrees, astronomy.planet);
+        inspector.publishSurfaceMoon(moon);
         const auto region = currentRegion();
         const double localTemperature = coolingReadings.planet->surfaceTemperaturesKelvin[region];
         inspector.publishPlanetMap(navigation.opened, navigation.mapMode, surfaceMap, region);
         inspector.publishPlanetEvents(navigation.opened, navigation.camera, planetEvents);
-        inspector.publishPlanetSurfaceOverlay(navigation.opened, controls.lookCaptured, runningClock, computing, failed);
+        inspector.publishPlanetSurfaceOverlay(navigation.opened, controls.lookCaptured, runningClock,
+            computing || advancing, failed, isPlanetGenerationComplete(confirmedClock),
+            advancing && isPlanetGenerationComplete(confirmedClock) ? computeSimulationClockDifferenceSeconds(targetClock, confirmedClock) : 0.0);
         if (inspector.planetSurfaceInspectorVisible()) {
             inspector.publishPlanetSurfaceReadings({
-                .playerDirection = surfaceExplorerDirection(explorer, radiusMeters),
+                .playerDirection = playerDirection,
                 .regionIndex = region,
                 .regionalTemperatureKelvin = localTemperature,
                 .regionalSolidDepthMeters = coolingReadings.planet->surfaceContraction[region].solidDepthMeters,
@@ -390,7 +485,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             });
         }
         if (!renderSurfaceFrame(window, graphicsDevice, renderer, inspector, explorer, stream, navigation,
-                static_cast<float>(localTemperature), heatingPatch, surfaceMap, controls, teleport)) {
+                static_cast<float>(localTemperature), heatingPatch, surfaceMap, controls, teleport, skyLayout)) {
             std::fprintf(stderr, "[surface] Could not draw the frame: %s\n", SDL_GetError());
             return 1;
         }

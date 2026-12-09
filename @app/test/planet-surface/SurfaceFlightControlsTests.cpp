@@ -4,6 +4,7 @@
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -136,7 +137,7 @@ bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice, rende
         render::world::SurfaceDepthProjection projection;
         auto* commands = SDL_AcquireGPUCommandBuffer(device);
         if (!commands) return false;
-        if (!renderer.draw(commands, color, depth, explorer, stream, radiusMeters, 2300.0f, aspectRatio, nullptr, &projection)) {
+        if (!renderer.draw(commands, color, depth, explorer, stream, radiusMeters, 2300.0f, aspectRatio, render::world::buildPreviewSpaceSkyLayout(), nullptr, &projection)) {
             SDL_CancelGPUCommandBuffer(commands);
             return false;
         }

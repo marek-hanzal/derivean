@@ -1,13 +1,14 @@
 #pragma once
 
 #include "planet-surface-clock/schema/SurfaceCoolingReadings.hpp"
+#include "time/type/SimulationClock.hpp"
 
 #include <optional>
 
 namespace derivean::application {
 
 struct SurfaceCoolingSnapshot {
-    double seconds;
+    simulation::time::SimulationClock clock;
     std::optional<SurfaceCoolingReadings> cooling;
 };
 

@@ -1,9 +1,15 @@
-// Cohesive astronomy, exact jump schedule, clock precision, and solar geometry fixtures (1552 lines).
+// Cohesive astronomy, exact jump schedule, clock precision, and solar geometry fixtures (1602 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
+#include "chronology/constant/JulianTime.hpp"
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
+#include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
+#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
+#include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
 #include "time/type/SimulationClock.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -38,6 +44,83 @@ int runPlanetaryAstronomyAndCoriolisTests() {
     constexpr double kSecondsPerSiderealYear = 365.25636 * 86400.0;
     constexpr double kGravitationalConstant = 6.67430e-11;
     constexpr double kTwoPi = 2.0 * std::numbers::pi;
+
+    {
+        const astronomy::PlanetaryOrbitConfiguration reference{};
+        const auto young = astronomy::evaluatePlanetaryAstronomy(reference, 0.0);
+        auto modernReference = reference;
+        modernReference.initialEpochAgeSeconds = reference.tidalCalibrationHorizonSeconds;
+        const auto modern = astronomy::evaluatePlanetaryAstronomy(modernReference, 0.0);
+        const auto noon = astronomy::computeMeanSolarCalendar(young.elapsedMeanSolarDays);
+        const auto easternTime = astronomy::computeMeanSolarCalendar(young.elapsedMeanSolarDays, 90.0);
+        const auto westernTime = astronomy::computeMeanSolarCalendar(young.elapsedMeanSolarDays, -90.0);
+        const auto midnight = astronomy::computeMeanSolarCalendar({0.5, 0.0});
+        const auto deepBeforeMidnight = astronomy::computeMeanSolarCalendar({1'000'000'000'000.5, -0.5 / 86400.0});
+        const auto deepAfterMidnight = astronomy::computeMeanSolarCalendar({1'000'000'000'000.5, 0.5 / 86400.0});
+        failureCount += checkAstronomyCondition(young.solarDaySeconds > 5.1 * 3600 && young.solarDaySeconds < 5.3 * 3600 &&
+            std::abs(modern.solarDaySeconds - 86400.0) < 1.0,
+            "The same spin model gives a roughly 5.2 hour day after Theia and a 24 hour day at modern age");
+        failureCount += checkAstronomyCondition(noon.dayNumber == 1 && noon.secondOfDay == 43200 &&
+            easternTime.secondOfDay == 64800 && westernTime.secondOfDay == 21600 &&
+            midnight.dayNumber == 2 && midnight.secondOfDay == 0 &&
+            deepBeforeMidnight.dayNumber == 1'000'000'000'001 && deepBeforeMidnight.secondOfDay == 86399 &&
+            deepAfterMidnight.dayNumber == 1'000'000'000'002 && deepAfterMidnight.secondOfDay == 0,
+            "Post-impact calendar keeps Greenwich noon, east-positive longitude and midnight at a trillion days");
+    }
+
+    {
+        const auto boundary = chronology::planetGenerationEnd;
+        const auto before = time::advanceSimulationClock(boundary, -0.125);
+        const auto overshoot = chronology::planPlanetAdvance(before, 10.0e9 * chronology::secondsPerJulianYear);
+        const auto exactlyRemaining = chronology::planPlanetAdvance(before, 0.125);
+        const auto firstDate = chronology::readPlanetCalendarDate(boundary);
+        const auto justBeforeMidnight = chronology::readPlanetCalendarDate(
+            time::advanceSimulationClock(boundary, chronology::secondsPerJulianDay - 0.001));
+        const auto leapDay = chronology::readPlanetCalendarDate(
+            time::advanceSimulationClock(boundary, 1165 * chronology::secondsPerJulianDay));
+        const auto secondYear = chronology::readPlanetCalendarDate(
+            time::advanceSimulationClock(boundary, 11 * chronology::secondsPerJulianDay));
+        const auto fullCycle = chronology::readPlanetCalendarDate(
+            time::advanceSimulationClock(boundary, 146097 * chronology::secondsPerJulianDay));
+        const auto midnightCenturiesLater = time::advanceSimulationClock(boundary, 3 * 146097 * chronology::secondsPerJulianDay);
+        const auto justBeforeThatMidnight = chronology::readPlanetCalendarDate(time::advanceSimulationClock(midnightCenturiesLater, -1.0e-6));
+        failureCount += checkAstronomyCondition(overshoot && time::areSimulationClocksEqual(*overshoot, boundary) &&
+            exactlyRemaining && time::areSimulationClocksEqual(*exactlyRemaining, boundary) &&
+            !chronology::readPlanetCalendarDate(before) &&
+            firstDate && firstDate->year == 0 && firstDate->month == 12 && firstDate->dayOfMonth == 21 && firstDate->secondOfDay == 0 &&
+            justBeforeMidnight && justBeforeMidnight->dayOfMonth == 21 && justBeforeMidnight->secondOfDay == 86399 &&
+            leapDay && leapDay->year == 4 && leapDay->month == 2 && leapDay->dayOfMonth == 29 &&
+            secondYear && secondYear->year == 1 && secondYear->month == 1 && secondYear->dayOfMonth == 1 &&
+            fullCycle && fullCycle->year == 400 && fullCycle->month == 12 && fullCycle->dayOfMonth == 21 &&
+            justBeforeThatMidnight && justBeforeThatMidnight->year == 1200 && justBeforeThatMidnight->month == 12 &&
+            justBeforeThatMidnight->dayOfMonth == 20 && justBeforeThatMidnight->secondOfDay == 86399 &&
+            chronology::planPlanetAdvance(boundary, chronology::maximumLiveAdvanceSeconds) &&
+            !chronology::planPlanetAdvance(boundary, chronology::maximumLiveAdvanceSeconds + 1.0),
+            "Planet generation clamps to the exact split-clock boundary and enables a Gregorian calendar in year 0000");
+        const auto gameOrbit = astronomy::makePostImpactOrbitConfiguration();
+        const auto lateGeneration = time::makeSimulationClock(4.4e9 * chronology::secondsPerJulianYear);
+        const auto generationGoal = chronology::planPlanetAdvance(lateGeneration, 10.0e9 * chronology::secondsPerJulianYear);
+        const auto liveGoal = chronology::planPlanetAdvance(boundary, 64.125);
+        const auto intermediate = chronology::nextPlanetAdvancePublication(boundary, *liveGoal);
+        const auto final = chronology::nextPlanetAdvancePublication(intermediate, *liveGoal);
+        failureCount += checkAstronomyCondition(generationGoal &&
+            time::areSimulationClocksEqual(chronology::nextPlanetAdvancePublication(lateGeneration, *generationGoal), boundary) &&
+            time::computeSimulationClockDifferenceSeconds(intermediate, boundary) == 60.0 &&
+            time::computeSimulationClockDifferenceSeconds(final, intermediate) == 4.125,
+            "Fast-forward publishes a regular intermediate sky and stops at the exact fractional endpoint");
+        const auto boundarySky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, boundary);
+        const auto priorSky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, before);
+        const auto nextSky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, time::advanceSimulationClock(boundary, 0.125));
+        failureCount += checkAstronomyCondition(
+            std::abs(boundarySky.planet.earthMoonDistanceMeters - 384'400'000.0) < 0.01 &&
+            std::abs(boundarySky.planet.solarDeclinationRadians + gameOrbit.axialObliquityRadians) < 1.0e-12 &&
+            astronomy::evaluatePlanetaryAstronomy(gameOrbit,
+                time::advanceSimulationClock(boundary, 182.0 * chronology::secondsPerJulianDay)).solarDeclinationRadians > 0.40 &&
+            math::computeDotProduct(priorSky.planet.sunDirectionUnit, nextSky.planet.sunDirectionUnit) > 0.999999999 &&
+            math::computeDotProduct(math::normalizeVector(priorSky.moon.earthCenteredPositionMeters),
+                math::normalizeVector(nextSky.moon.earthCenteredPositionMeters)) > 0.999999999,
+            "The generation boundary has solstice sunlight and continuous lunar and solar directions");
+    }
 
     // #185: Constant rotation and zero obliquity give a signed, linear solar hour-angle sweep.
     {

@@ -1,4 +1,4 @@
-// Offscreen surface and streaming acceptance suite, 370 lines. Shared readback keeps motion and mesh checks on one renderer.
+// Offscreen surface and streaming acceptance suite, 388 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
 #include "SurfaceFlightControlsTests.hpp"
 #include "SurfaceCollisionStreamingTests.hpp"
@@ -7,6 +7,7 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
@@ -203,6 +204,8 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     SurfaceChunkStream stream{};
     SurfaceExplorer explorer;
     updateSurfaceChunkStream(stream, explorer.chartMeters);
+    const auto previewSkyLayout = render::world::buildPreviewSpaceSkyLayout();
+    auto skyLayout = previewSkyLayout;
     int nearSurfaceContrast = 0;
     int distantSurfaceContrast = 0;
     const auto sampleFrame = [&](double temperature, bool readback, double& elapsedMilliseconds, std::array<int, 2>& brightness,
@@ -213,7 +216,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         auto* commands = SDL_AcquireGPUCommandBuffer(device);
         if (!commands) return false;
         if (!renderer.draw(commands, color.get(), depth, explorer, stream, radius, static_cast<float>(temperature),
-                static_cast<float>(width) / height, terrain, nullptr, showVoxelGrid)) {
+                static_cast<float>(width) / height, skyLayout, terrain, nullptr, showVoxelGrid)) {
             SDL_CancelGPUCommandBuffer(commands);
             return false;
         }
@@ -343,6 +346,21 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         {snappedWall, middle, halfCellMeters},
     }};
     if (!verifyGrid("wall", wallProbe, &terrain)) return false;
+
+    // Identical incidence on the west-facing wall, with the Sun above and below the radial horizon.
+    const auto sampleWallAtSolarElevation = [&](double verticalDirection) {
+        const auto sun = glm::normalize(-explorer.east + verticalDirection * explorer.up);
+        skyLayout.sunDirectionAndIrradianceScale = glm::vec4(glm::vec3(sun), 1.0f);
+        return sampleFrame(181.0, true, elapsedMilliseconds, cold, &terrain, std::nullopt, false, &wallProbe) ?
+            wallProbe.brightness[2] : -1;
+    };
+    const int dayWall = sampleWallAtSolarElevation(1.0);
+    const int nightWall = sampleWallAtSolarElevation(-1.0);
+    skyLayout = previewSkyLayout;
+    const bool planetBlocksSun = nightWall >= 0 && dayWall > nightWall + 20;
+    std::printf("[planet-surface-horizon] Wall in daylight %d, Sun below the horizon %d (%s).\n",
+        dayWall, nightWall, planetBlocksSun ? "PASS" : "FAIL");
+    if (!planetBlocksSun) return false;
 
     explorer = {};
     explorer.chartMeters.y = halfCellMeters;

@@ -5,7 +5,7 @@
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
-#include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
+#include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
@@ -60,17 +60,19 @@ bool drawThermalGlobe(
     float viewportAspectRatio,
     float temperatureKelvin,
     float emissivity,
+    const SpaceSkyLayout& spaceSky,
     std::optional<SurfaceLocationMarker> playerMarker, const PlanetSurfaceMap* regionalMap,
     engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid
 ) {
     const auto projection = engine::camera::computeReversedZProjectionMatrix(
-        camera.verticalFieldOfViewRadians, viewportAspectRatio, 0.08f, 100.0f
+        camera.verticalFieldOfViewRadians, viewportAspectRatio, engine::globe::orbitalGlobeNearPlaneDistanceUnits, 100.0f
     );
     const auto mapScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
-    static const SpaceSkyLayout spaceSky = buildPreviewSpaceSkyLayout();
     const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(camera);
     const auto observer = engine::camera::computeActiveCameraPosition(camera);
     constexpr float globeRadius = engine::globe::orbitalGlobeRenderRadius;
+    constexpr float metersPerOrbitalUnit =
+        static_cast<float>(::derivean::simulation::postImpact::surfaceRadiusMeters / globeRadius);
     ThermalGlobeUniforms uniforms{
         .inverseViewProjection = glm::inverse(viewProjection),
         .cameraPositionAndRadius = {observer, globeRadius},
@@ -81,7 +83,7 @@ bool drawThermalGlobe(
         .spaceSky = spaceSky,
         .flatMarkerLocationAndHeading = {}, .globeMarkerNormalAndDepth = {}, .globeMarkerHeadingAndProjectionScale = {},
         .projectedGlobeAxis = {},
-        .regionalMapOptions = {}, .regionalDirections = {}, .regionalColors = {}, .regionalNeighborGroups = {},
+        .regionalMapOptionsAndMetersPerOrbitalUnit = {0.0f, 0.0f, 0.0f, metersPerOrbitalUnit}, .regionalDirections = {}, .regionalColors = {}, .regionalNeighborGroups = {},
     };
     if (playerMarker) {
         if (camera.orbitalFlatMapEnabled) {
@@ -99,7 +101,7 @@ bool drawThermalGlobe(
             uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, globeRadius);
         }
         const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
-        uniforms.regionalMapOptions = {1.0f, layer ? 1.0f : 0.0f, showRegionGrid ? 1.0f : 0.0f, 0.0f};
+        uniforms.regionalMapOptionsAndMetersPerOrbitalUnit = {1.0f, layer ? 1.0f : 0.0f, showRegionGrid ? 1.0f : 0.0f, metersPerOrbitalUnit};
         uniforms.regionalDirections = regionalMap->directions;
         uniforms.regionalColors = layer ? layer->colors : regionalMap->emissionColors;
         if (showRegionGrid) uniforms.regionalNeighborGroups = regionalMap->neighborGroups;

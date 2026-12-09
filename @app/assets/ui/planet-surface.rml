@@ -21,9 +21,11 @@
             <div id="surface-time-controls" class="diagnostic-card surface-time-controls">
                 <div class="surface-time-jumps">
                     <button id="reset-time" class="time-jump-button">Reset</button>
-                    <button id="jump-one-day" class="time-jump-button">+1 d</button>
-                    <button id="jump-ten-days" class="time-jump-button">+10 d</button>
-                    <button id="jump-hundred-days" class="time-jump-button">+100 d</button>
+                    <button id="jump-one-hour" class="time-jump-button">+1 h</button>
+                    <button id="jump-one-day" class="time-jump-button">+24 h</button>
+                    <button id="jump-ten-days" class="time-jump-button">+240 h</button>
+                    <button id="jump-hundred-days" class="time-jump-button">+2400 h</button>
+                    <button id="jump-one-year" class="time-jump-button" style="display: none">+1 yr</button>
                     <button id="jump-ten-years" class="time-jump-button">+10 yr</button>
                     <button id="jump-thousand-years" class="time-jump-button">+1000 yr</button>
                     <button id="jump-hundred-thousand-years" class="time-jump-button">+100k yr</button>
@@ -40,7 +42,13 @@
                 <div class="surface-clock-readout">
                     <span class="surface-clock-label">After impact</span><span id="simulation-time" class="metric-value"></span>
                 </div>
+                <div class="surface-clock-readout">
+                    <span id="surface-geological-date" class="metric-value"></span>
+                    <span id="surface-solar-calendar" class="surface-clock-status"></span>
+                </div>
+                <div id="surface-lunar-phase" class="surface-clock-status"></div>
                 <div id="surface-clock-state" class="surface-clock-status"></div>
+                <button id="finish-planet-generation" class="time-jump-button">Finish generation</button>
             </div>
         </div>
         <div class="surface-hud-panels">
@@ -56,6 +64,9 @@
                 <div id="surface-inspector-scroll" class="surface-inspector-scroll">
                     <div id="surface-inspector-location" class="surface-inspector-page">
                         <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="surface-local-solar-time" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Mean solar day</span><span id="surface-solar-day-length" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Moon diameter / distance</span><span id="surface-lunar-size" class="metric-value"></span></div>
                         <div class="metric-row"><span class="metric-label">Region</span><span id="surface-region" class="metric-value"></span></div>
                         <div class="metric-row"><span class="metric-label">Regional temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
                         <div class="metric-row"><span class="metric-label">Regional solid layer</span><span id="surface-solid-depth" class="metric-value"></span></div>

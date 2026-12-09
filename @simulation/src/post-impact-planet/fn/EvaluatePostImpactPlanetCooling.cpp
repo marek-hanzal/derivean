@@ -183,8 +183,10 @@ std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool include
 std::optional<PostImpactPlanetCooling> samplePostImpactPlanetCooling(PostImpactPlanetSession& session,
     double elapsedSeconds, ParallelExecutor executor, std::stop_token stop) {
     if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0 || executor.slotCount == 0U) return std::nullopt;
-    if (session.meltCoolingPlan && (!std::isfinite(session.meltCoolingPlan->startAgeSeconds) ||
-        session.meltCoolingPlan->startAgeSeconds < 0.0)) return std::nullopt;
+    if (session.meltCoolingPlan) {
+        const double startAge = time::toTotalSeconds(session.meltCoolingPlan->startClock);
+        if (!std::isfinite(startAge) || startAge < 0.0) return std::nullopt;
+    }
     session.scratch.resize(executor.slotCount);
     for (auto& slot : session.scratch) slot.resize(session.setup.shells.size());
     const auto advance = [&](const auto& current, auto& trial, double step, double age, double, bool sampling) {

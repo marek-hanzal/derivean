@@ -13,13 +13,13 @@ bool verifyMeltCooling() {
     constexpr double yearSeconds = 365.25 * 86400.0;
     constexpr double start = 650.0 * yearSeconds;
     constexpr double later = 700.0 * yearSeconds;
-    const PostImpactMeltCoolingPlan plan{start, coveredMeltControlMassFraction};
+    const PostImpactMeltCoolingPlan plan{{start}, coveredMeltControlMassFraction};
     auto sequence = buildPostImpactPlanetSession();
     auto direct = buildPostImpactPlanetSession();
     auto balanced = buildPostImpactPlanetSession();
     if (!sequence || !direct || !balanced) return false;
     sequence->meltCoolingPlan = direct->meltCoolingPlan = plan;
-    balanced->meltCoolingPlan = PostImpactMeltCoolingPlan{start, 0.0};
+    balanced->meltCoolingPlan = PostImpactMeltCoolingPlan{{start}, 0.0};
 
     const auto prepared = samplePostImpactPlanetCooling(*sequence, start);
     if (!prepared || !prepared->meltCooling) return false;

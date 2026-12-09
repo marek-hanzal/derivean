@@ -454,6 +454,25 @@ def verify_melt_in_planet_cooling(client, start_age, later_age):
     print("Covered melt entered the planetary clock and retained its enthalpy and mechanical accounts after cooling")
 
 
+def verify_split_clock_melt_endpoint(binary):
+    with open_game(binary, "--surface") as client:
+        discover(client)
+        for seconds in (650 * 365.25 * 86400, 0.2):
+            client.call("game_step", {"seconds": seconds})
+            start = client.await_step()
+            assert start["status"] == "ready"
+        loaded = client.call("game_set_covered_melt_profile", {"profile": "load_first"})["physics"]["coveredMeltFlow"]
+        expected = math.fsum([start["elapsedClock"]["epochSeconds"], start["elapsedClock"]["localSeconds"],
+                             loaded["durationSeconds"]])
+        pending = client.call("game_apply_covered_melt")
+        assert pending["targetSeconds"] == expected
+        completed = client.await_step()
+        assert completed["status"] == "ready" and completed["elapsedSeconds"] == expected
+        event = completed["physics"]["meltCooling"]
+        assert event["complete"] and event["finishAgeSeconds"] == expected
+        print("Covered melt finishes at the exact projected split-clock endpoint")
+
+
 def verify_covered_melt_release(client, connection, age_seconds):
     def flow(state):
         assert state["elapsedSeconds"] == age_seconds and state["physics"]["meltConnection"] == connection
@@ -656,6 +675,7 @@ if __name__ == "__main__":
     verify_hydroelastic_channel(executable)
     verify_planet(executable)
     verify_planet_melt_transfer(executable)
+    verify_split_clock_melt_endpoint(executable)
     verify_planet_lid(executable)
     verify_planet_events(executable)
     verify_backpressure_shutdown(executable, close_input=True)

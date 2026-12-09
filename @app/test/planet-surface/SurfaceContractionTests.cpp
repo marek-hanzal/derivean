@@ -18,7 +18,7 @@ namespace {
 [[nodiscard]] bool verifiesSubvoxelOpening() {
     using namespace engine::surfaceExplorer;
     using namespace simulation::postImpact;
-    const auto cooling = evaluateSurfaceCooling({10.0 * 86400.0, MantleConvection::Disabled});
+    const auto cooling = evaluateSurfaceCooling({{10.0 * 86400.0}, MantleConvection::Disabled});
     if (!cooling) return false;
     const auto& bond = cooling->patch.centerLidBond;
     if (!bond.fractureAgeSeconds || !bond.openingMeters || *bond.openingMeters <= 0.0 ||
@@ -37,9 +37,9 @@ bool verifySurfaceContraction() {
     using namespace simulation::postImpact;
     constexpr double hundredDays = 100.0 * 86400.0;
     constexpr double twentyFiveYears = 25.0 * 365.25 * 86400.0;
-    const auto warm = evaluateSurfaceCooling({hundredDays, MantleConvection::Enabled});
-    const auto cold = evaluateSurfaceCooling({hundredDays, MantleConvection::Disabled});
-    const auto older = evaluateSurfaceCooling({twentyFiveYears, MantleConvection::Disabled});
+    const auto warm = evaluateSurfaceCooling({{hundredDays}, MantleConvection::Enabled});
+    const auto cold = evaluateSurfaceCooling({{hundredDays}, MantleConvection::Disabled});
+    const auto older = evaluateSurfaceCooling({{twentyFiveYears}, MantleConvection::Disabled});
     if (!warm || !cold || !older) return false;
     constexpr SurfaceExplorer site{};
     const auto uniform = buildSurfaceHeatingPatch(site, *warm);

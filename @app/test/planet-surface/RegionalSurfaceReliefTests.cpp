@@ -36,8 +36,8 @@ using namespace render::world;
 
 [[nodiscard]] bool verifiesRegionalLanding() {
     constexpr double hundredThousandYears = 100000.0 * 365.25 * 86400.0;
-    const auto cooled = evaluateSurfaceCooling({hundredThousandYears, MantleConvection::Enabled, true});
-    const auto initial = evaluateSurfaceCooling({0.0, MantleConvection::Enabled, true});
+    const auto cooled = evaluateSurfaceCooling({{hundredThousandYears}, MantleConvection::Enabled, true});
+    const auto initial = evaluateSurfaceCooling({{0.0}, MantleConvection::Enabled, true});
     if (!cooled || !cooled->planet || !initial || !initial->planet) return false;
     const auto site = buildSurfaceSpawn();
     const auto cooledPatch = buildSurfaceHeatingPatch(site, *cooled);

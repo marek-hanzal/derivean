@@ -9,18 +9,21 @@
 
 static const float skyPi = 3.14159265359;
 
-float3 decodeSkyTextureColor(float3 encodedColor) {
+float3 decodeSrgbToLinear(float3 encodedColor) {
     return select(encodedColor <= 0.04045, encodedColor / 12.92, pow((encodedColor + 0.055) / 1.055, 2.4));
 }
 
-float3 sampleMilkyWay(float3 direction, SpaceSkyLayout layout) {
-    const float3 galacticDirection = float3(dot(direction, layout.galacticAxisCenter.xyz),
+float3 projectSkyDirectionToGalactic(float3 direction, SpaceSkyLayout layout) {
+    return float3(dot(direction, layout.galacticAxisCenter.xyz),
         dot(direction, layout.galacticAxisEast.xyz), dot(direction, layout.galacticAxisNorth.xyz));
+}
+
+float3 sampleMilkyWay(float3 galacticDirection) {
     const float longitudeRadians = atan2(galacticDirection.y, galacticDirection.x);
     const float latitudeRadians = asin(clamp(galacticDirection.z, -1.0, 1.0));
     // The original NASA panorama is galactic, with longitude increasing to the left.
     const float2 textureCoordinate = float2(0.5 - longitudeRadians / (2.0 * skyPi), 0.5 - latitudeRadians / skyPi);
-    return 0.30 * decodeSkyTextureColor(milkyWayTexture.SampleLevel(textureCoordinate, 0.0).rgb);
+    return 0.30 * decodeSrgbToLinear(milkyWayTexture.SampleLevel(textureCoordinate, 0.0).rgb);
 }
 
 float computeDiscCoverage(float chordDistance, float discRadius, float pixelAngle) {
@@ -28,7 +31,7 @@ float computeDiscCoverage(float chordDistance, float discRadius, float pixelAngl
     return 1.0 - smoothstep(discRadius - halfPixelAngle, discRadius + halfPixelAngle, chordDistance);
 }
 
-float3 drawPreviewSun(float3 direction, float3 directionToSun, float pixelAngle) {
+float3 drawSunDisc(float3 direction, float3 directionToSun, float pixelAngle) {
     const float chordDistance = length(direction - directionToSun);
     const float normalizedRadius = chordDistance / kSolarAngularRadiusRadians;
     if (normalizedRadius > 5.0) {
@@ -41,36 +44,55 @@ float3 drawPreviewSun(float3 direction, float3 directionToSun, float pixelAngle)
     return sunlight * (18.0 * discCoverage * limbDarkening + halo);
 }
 
-float3 drawPreviewMoon(
-    float3 background, float3 direction, float3 directionToMoon, float3 moonlightDirection, float angularRadius, float pixelAngle
-) {
-    const float chordDistance = length(direction - directionToMoon);
-    const float coverage = computeDiscCoverage(chordDistance, angularRadius, pixelAngle);
-    if (coverage == 0.0) {
-        return background;
-    }
-    const float3 celestialUp = abs(directionToMoon.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0);
-    const float3 discRight = normalize(cross(directionToMoon, celestialUp));
-    const float3 discUp = cross(discRight, directionToMoon);
-    const float2 discCoordinate = float2(dot(direction, discRight), dot(direction, discUp)) / angularRadius;
-    const float towardObserver = sqrt(saturate(1.0 - dot(discCoordinate, discCoordinate)));
-    const float3 surfaceNormal = normalize(discRight * discCoordinate.x + discUp * discCoordinate.y -
-        directionToMoon * towardObserver);
-    const float2 textureCoordinate = float2(0.5 + atan2(discCoordinate.x, towardObserver) / (2.0 * skyPi),
-        0.5 - asin(clamp(discCoordinate.y, -1.0, 1.0)) / skyPi);
-    const float3 reflectance = decodeSkyTextureColor(moonTexture.SampleLevel(textureCoordinate, 0.0).rgb);
-    const float illumination = 0.015 + 1.1 * saturate(dot(surfaceNormal, moonlightDirection));
-    return lerp(background, reflectance * illumination, coverage);
+struct MoonDiscSample {
+    float3 radiance;
+    float coverage;
+    float nearDistanceMeters;
+};
+
+MoonDiscSample evaluateMoonDisc(float3 direction, float pixelAngle, SpaceSkyLayout layout) {
+    MoonDiscSample sample = {};
+    const float angularRadius = layout.moonDirectionAndAngularRadius.w;
+    const float3 directionToMoon = layout.moonDirectionAndAngularRadius.xyz;
+    const float facing = dot(direction, directionToMoon);
+    if (angularRadius <= 0.0 || facing <= 0.0) return sample;
+    const float sineRadius = sin(angularRadius);
+    const float3 projectedOffset = cross(direction, directionToMoon);
+    const float squaredOffset = dot(projectedOffset, projectedOffset);
+    sample.coverage = computeDiscCoverage(sqrt(squaredOffset), sineRadius, pixelAngle);
+    if (sample.coverage <= 0.0) return sample;
+
+    // Solve the ray against a sphere at unit center distance. Antialiased samples
+    // just outside the disk extend the tangent surface point to the pixel edge.
+    const float nearDistanceRatio = facing - sqrt(max(0.0, sineRadius * sineRadius - squaredOffset));
+    const float3 surfaceNormal = normalize(direction * nearDistanceRatio - directionToMoon);
+    const float3 north = layout.moonNorthDirectionAndFill.xyz;
+    const float3 primeMeridian = layout.moonPrimeMeridianDirectionAndDistanceMeters.xyz;
+    const float3 east = cross(north, primeMeridian);
+    const float2 textureCoordinate = float2(
+        0.5 + atan2(dot(surfaceNormal, east), dot(surfaceNormal, primeMeridian)) / (2.0 * skyPi),
+        0.5 - asin(clamp(dot(surfaceNormal, north), -1.0, 1.0)) / skyPi);
+    const float3 reflectance = decodeSrgbToLinear(moonTexture.SampleLevel(textureCoordinate, 0.0).rgb);
+    const float incidence = saturate(dot(surfaceNormal, layout.moonSunwardDirectionAndIrradianceScale.xyz));
+    sample.radiance = reflectance * (layout.moonNorthDirectionAndFill.w +
+        1.1 * layout.moonSunwardDirectionAndIrradianceScale.w * incidence);
+    sample.nearDistanceMeters = nearDistanceRatio * layout.moonPrimeMeridianDirectionAndDistanceMeters.w;
+    return sample;
 }
 
-float3 evaluatePreviewSpaceSky(
-    float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, SpaceSkyLayout layout
-) {
+float3 evaluateSpaceSkyBackground(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, SpaceSkyLayout layout) {
     const float3 direction = normalize(unnormalizedRay);
     const float pixelAngle = max(length(rightRayStep), length(downRayStep)) / length(unnormalizedRay);
-    float3 background = float3(0.0016, 0.0020, 0.0028) + sampleMilkyWay(direction, layout);
-    background += 0.55 * evaluateSiderealStarfield(unnormalizedRay, rightRayStep, downRayStep);
-    background += drawPreviewSun(direction, layout.sunDirection.xyz, pixelAngle);
-    return drawPreviewMoon(background, direction, layout.moonDirectionAndAngularRadius.xyz, layout.sunDirection.xyz,
-        layout.moonDirectionAndAngularRadius.w, pixelAngle);
+    float3 background = float3(0.0016, 0.0020, 0.0028) + sampleMilkyWay(projectSkyDirectionToGalactic(direction, layout));
+    background += 0.55 * evaluateSiderealStarfield(projectSkyDirectionToGalactic(unnormalizedRay, layout),
+        projectSkyDirectionToGalactic(rightRayStep, layout), projectSkyDirectionToGalactic(downRayStep, layout));
+    return background + layout.sunDirectionAndIrradianceScale.w *
+        drawSunDisc(direction, layout.sunDirectionAndIrradianceScale.xyz, pixelAngle);
+}
+
+float3 evaluateSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, SpaceSkyLayout layout) {
+    const float3 background = evaluateSpaceSkyBackground(unnormalizedRay, rightRayStep, downRayStep, layout);
+    const float pixelAngle = max(length(rightRayStep), length(downRayStep)) / length(unnormalizedRay);
+    const MoonDiscSample moon = evaluateMoonDisc(normalize(unnormalizedRay), pixelAngle, layout);
+    return lerp(background, moon.radiance, moon.coverage);
 }

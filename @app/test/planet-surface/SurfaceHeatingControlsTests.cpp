@@ -57,7 +57,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     if (!click("surface-inspect-toggle") || inspector.takePlanetSurfaceInspectorVisibilityChange() != true ||
         !click("surface-inspect-experiments")) return false;
     constexpr double hundredDays = 100.0 * 86400.0;
-    const auto cooling = evaluateSurfaceCooling({hundredDays, MantleConvection::Disabled});
+    const auto cooling = evaluateSurfaceCooling({{hundredDays}, MantleConvection::Disabled});
     if (!cooling || !click("surface-center-conduction") || inspector.takeSurfaceHeatingSelection() != MantleConvection::Disabled) {
         std::fprintf(stderr, "[surface-heating] Center supply button failed.\n");
         return false;
@@ -115,7 +115,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         document->GetElementById("surface-shear-fracture-work")->GetInnerRML() == "9.233 J";
     inspector.publishSurfaceLedge({});
     const bool ledgeUnavailable = document->GetElementById("surface-drop-state")->GetInnerRML() == "Not solid";
-    const auto early = evaluateSurfaceCooling({86400.0, MantleConvection::Disabled});
+    const auto early = evaluateSurfaceCooling({{86400.0}, MantleConvection::Disabled});
     if (!early) return false;
     inspector.publishSurfaceLedge(early->ledge);
     const bool ledgeHeld = document->GetElementById("surface-drop-state")->GetInnerRML() == "Held by bond" &&

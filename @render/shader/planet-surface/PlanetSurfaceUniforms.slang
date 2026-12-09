@@ -11,7 +11,7 @@ struct PlanetSurfaceUniforms {
     float4x4 viewProjection;
     float4 eyeMetersAndRadius;
     float4 localSunAndCellsPerSide;
-    float4 emissionRadiance;
+    float4 emissionRadianceAndSolarIrradianceScale;
     uint4 surfaceGrid; // xy: origin in cells, z: cells per metre, w: voxel face pass.
     float4 heatingPatchEast;
     float4 heatingPatchSouth;
@@ -37,6 +37,7 @@ struct PlanetSurfaceVertexOutput {
     nointerpolation uint materialFaceAxis : TEXCOORD4;
     nointerpolation float terrainElevation : TEXCOORD5;
     nointerpolation float materialLayersPerMeter : TEXCOORD6;
+    float solarAltitudeSine : TEXCOORD7;
 };
 
 struct PlanetSurfaceSkyUniforms {
