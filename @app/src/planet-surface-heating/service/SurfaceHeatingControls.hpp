@@ -21,7 +21,7 @@ public:
 
 private:
     Rml::Element* sameSupply_ = nullptr;
-    Rml::Element* eastConduction_ = nullptr;
+    Rml::Element* centerConduction_ = nullptr;
     std::optional<simulation::postImpact::MantleConvection> selection_;
 };
 

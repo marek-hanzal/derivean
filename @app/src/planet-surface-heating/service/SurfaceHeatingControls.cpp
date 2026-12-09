@@ -10,15 +10,15 @@ using simulation::postImpact::MantleConvection;
 
 SurfaceHeatingControls::~SurfaceHeatingControls() {
     if (sameSupply_) sameSupply_->RemoveEventListener(Rml::EventId::Click, this);
-    if (eastConduction_) eastConduction_->RemoveEventListener(Rml::EventId::Click, this);
+    if (centerConduction_) centerConduction_->RemoveEventListener(Rml::EventId::Click, this);
 }
 
 bool SurfaceHeatingControls::attach(Rml::ElementDocument& document) {
     sameSupply_ = document.GetElementById("surface-same-supply");
-    eastConduction_ = document.GetElementById("surface-east-conduction");
-    if (!sameSupply_ || !eastConduction_) return false;
+    centerConduction_ = document.GetElementById("surface-center-conduction");
+    if (!sameSupply_ || !centerConduction_) return false;
     sameSupply_->AddEventListener(Rml::EventId::Click, this);
-    eastConduction_->AddEventListener(Rml::EventId::Click, this);
+    centerConduction_->AddEventListener(Rml::EventId::Click, this);
     return true;
 }
 

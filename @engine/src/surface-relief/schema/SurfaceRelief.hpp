@@ -1,6 +1,9 @@
 #pragma once
 
+#include "post-impact-surface-patch/constant/PostImpactPatchLayout.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
+
+#include <array>
 
 #include <glm/vec3.hpp>
 
@@ -12,8 +15,7 @@ struct SurfaceRelief {
     glm::dvec3 south;
     int columnWidthCells;
     SurfaceVoxelColumn reference;
-    SurfaceVoxelColumn west;
-    SurfaceVoxelColumn eastColumn;
+    std::array<SurfaceVoxelColumn, ::derivean::simulation::postImpact::postImpactPatchColumnCount> columns;
 };
 
 } // namespace derivean::engine::surfaceExplorer

@@ -13,20 +13,20 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float sunlight = saturate(dot(normalize(input.radialNormal), uniforms.localSunAndCellsPerSide.xyz));
     const float3 reflected = float3(0.88, 0.89, 0.92) * (0.034 + 0.33 * sunlight);
-    float material = input.materialRegion;
-    if (uniforms.surfaceGrid.w == 0u && uniforms.westEmissionAndColumnWidth.w > 0.0 && input.heatingCoordinates.z > 0.0) {
-        const float width = uniforms.westEmissionAndColumnWidth.w;
+    uint region = uint(input.materialRegion);
+    const float width = uniforms.patchGeometry.x;
+    if (uniforms.surfaceGrid.w == 0u && width > 0.0 && input.heatingCoordinates.z > 0.0) {
+        const float halfExtent = uniforms.patchGeometry.y;
         const float2 coordinate = input.heatingCoordinates.xy / input.heatingCoordinates.z;
-        if (coordinate.x >= -width && coordinate.x < width && coordinate.y >= -0.5 * width && coordinate.y < 0.5 * width) {
-            const bool west = coordinate.x < 0.0;
-            const float top = west ? uniforms.voxelColumnElevations.y : uniforms.voxelColumnElevations.z;
+        if (all(coordinate >= -halfExtent) && all(coordinate < halfExtent)) {
+            const int side = int(uniforms.patchGeometry.w);
+            const int2 cell = min(int2(side - 1), int2(floor((coordinate + halfExtent) / width)));
+            region = uint(1 + cell.y * side + cell.x);
             // Faces drawn from the voxel mesh replace this part of the reference shell.
-            if (top != uniforms.voxelColumnElevations.x) discard;
-            material = west ? 1.0 : 2.0;
+            if (uniforms.patchColumns[region - 1u].w != uniforms.patchGeometry.z) discard;
         }
     }
-    const float3 thermalRadiance = material == 1.0 ? uniforms.westEmissionAndColumnWidth.xyz :
-        material == 2.0 ? uniforms.eastEmission.xyz : uniforms.emissionRadiance.xyz;
+    const float3 thermalRadiance = region == 0u ? uniforms.emissionRadiance.xyz : uniforms.patchColumns[max(1u, region) - 1u].xyz;
     const float3 emission = compressThermalGlobeHighlights(thermalRadiance);
     const float3 displayLinear = applyAgxToneMapping(reflected + emission, 0.94);
     const float grain = surfaceCellGain(input.chartMeters, input.wallGrain != 0u ?

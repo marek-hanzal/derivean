@@ -8,8 +8,7 @@ namespace derivean::render::world {
 
 struct SurfaceHeatingPatch {
     engine::surfaceExplorer::SurfaceRelief relief;
-    glm::vec3 westEmission;
-    glm::vec3 eastEmission;
+    std::array<glm::vec3, ::derivean::simulation::postImpact::postImpactPatchColumnCount> emission;
 };
 
 } // namespace derivean::render::world

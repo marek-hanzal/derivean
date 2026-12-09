@@ -29,11 +29,12 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
     double maximumElevation = 0.0;
     if (relief != nullptr) {
         using engine::surfaceExplorer::surfaceVoxelColumnElevationMeters;
-        const double background = surfaceVoxelColumnElevationMeters(relief->reference);
-        const double west = surfaceVoxelColumnElevationMeters(relief->west);
-        const double east = surfaceVoxelColumnElevationMeters(relief->eastColumn);
-        minimumElevation = std::min({background, west, east});
-        maximumElevation = std::max({background, west, east});
+        minimumElevation = maximumElevation = surfaceVoxelColumnElevationMeters(relief->reference);
+        for (const auto& column : relief->columns) {
+            const double elevation = surfaceVoxelColumnElevationMeters(column);
+            minimumElevation = std::min(minimumElevation, elevation);
+            maximumElevation = std::max(maximumElevation, elevation);
+        }
     }
     const double occluderRadius = planetRadiusMeters + minimumElevation;
     const double maximumSurfaceRadius = planetRadiusMeters + maximumElevation;

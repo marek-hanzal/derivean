@@ -15,12 +15,11 @@ struct PlanetSurfaceUniforms {
     uint4 surfaceGrid; // xy: origin in cells, z: cells per metre, w: voxel face pass.
     float4 heatingPatchEast;
     float4 heatingPatchSouth;
-    float4 westEmissionAndColumnWidth;
-    float4 eastEmission;
-    float4 voxelColumnElevations;
     float4 heatingPatchUp;
     float4 heatingPatchOrigin;
-    SurfaceVoxelFace voxelFaces[9];
+    float4 patchGeometry; // Width, half extent, reference elevation, columns per side.
+    float4 patchColumns[9]; // Emission and occupied top.
+    SurfaceVoxelFace voxelFaces[33];
 };
 
 struct PlanetSurfaceVertexOutput {

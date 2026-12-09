@@ -1,13 +1,13 @@
 #pragma once
 
-#include "post-impact-column-pair/fn/EvaluatePostImpactColumnPair.hpp"
+#include "post-impact-surface-patch/fn/EvaluatePostImpactPatch.hpp"
 
 namespace derivean::application {
 
 struct SurfaceCoolingReadings {
     double referenceTemperatureKelvin;
-    simulation::postImpact::PostImpactColumnPairReadings columns;
-    simulation::postImpact::MantleConvection eastConvection;
+    simulation::postImpact::PostImpactPatchReadings patch;
+    simulation::postImpact::MantleConvection centerConvection;
     double referenceVolumeChangeCubicMetersPerSquareMeter;
 };
 

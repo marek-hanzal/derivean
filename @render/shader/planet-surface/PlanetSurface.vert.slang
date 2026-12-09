@@ -68,7 +68,7 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
     const float3 position = projectChart(chart, radius);
     PlanetSurfaceVertexOutput output;
     output.radialNormal = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
-    const float3 elevatedPosition = position + output.radialNormal * uniforms.voxelColumnElevations.x;
+    const float3 elevatedPosition = position + output.radialNormal * uniforms.patchGeometry.z;
     output.clipPosition = mul(uniforms.viewProjection, float4(elevatedPosition - uniforms.eyeMetersAndRadius.xyz, 1.0));
     output.chartMeters = chart;
     output.heatingCoordinates = float3(dot(position, uniforms.heatingPatchEast.xyz) + uniforms.heatingPatchEast.w,

@@ -29,14 +29,15 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         return pressed && released;
     };
     constexpr double hundredDays = 100.0 * 86400.0;
-    const auto columns = evaluatePostImpactColumnPair(hundredDays, MantleConvection::Disabled);
-    if (!columns || !click("surface-east-conduction") || inspector.takeSurfaceHeatingSelection() != MantleConvection::Disabled) {
-        std::fprintf(stderr, "[surface-heating] East supply button failed.\n");
+    const auto patch = evaluatePostImpactPatch(hundredDays, MantleConvection::Disabled);
+    if (!patch || !click("surface-center-conduction") || inspector.takeSurfaceHeatingSelection() != MantleConvection::Disabled) {
+        std::fprintf(stderr, "[surface-heating] Center supply button failed.\n");
         return false;
     }
-    inspector.publishSurfaceHeating({columns->west.surfaceTemperatureKelvin, *columns, MantleConvection::Disabled, 0.0});
-    const bool hotAndCold = document->GetElementById("surface-west-temperature")->GetInnerRML() !=
-        document->GetElementById("surface-east-temperature")->GetInnerRML();
+    inspector.publishSurfaceHeating({patch->columns[postImpactPatchCornerIndex].surfaceTemperatureKelvin,
+        *patch, MantleConvection::Disabled, 0.0});
+    const bool hotAndCold = document->GetElementById("surface-center-temperature")->GetInnerRML() !=
+        document->GetElementById("surface-side-temperature")->GetInnerRML();
     const bool resetSelection = click("surface-same-supply") &&
         inspector.takeSurfaceHeatingSelection() == MantleConvection::Enabled && !inspector.takeSurfaceHeatingSelection();
     std::printf("[surface-heating] Clicks and distinct surface readouts: %s\n", hotAndCold && resetSelection ? "PASS" : "FAIL");

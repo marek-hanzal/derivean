@@ -34,13 +34,16 @@ namespace derivean::engine::surfaceExplorer {
 
 [[nodiscard]] inline const SurfaceVoxelColumn& readSurfaceVoxelColumn(const SurfaceRelief& relief,
     glm::dvec2 footprintMeters) noexcept {
-    const glm::dvec2 cell = glm::floor(footprintMeters * static_cast<double>(surfaceCellsPerMeter));
+    using ::derivean::simulation::postImpact::postImpactPatchColumnsPerSide;
     const int width = relief.columnWidthCells;
-    const int halfWidth = width / 2;
-    if (cell.x < -width || cell.x >= width || cell.y < -halfWidth || cell.y >= halfWidth) {
+    if (width <= 0) return relief.reference;
+    const int halfExtent = postImpactPatchColumnsPerSide * width / 2;
+    const glm::dvec2 cells = glm::floor(footprintMeters * static_cast<double>(surfaceCellsPerMeter));
+    if (cells.x < -halfExtent || cells.x >= halfExtent || cells.y < -halfExtent || cells.y >= halfExtent) {
         return relief.reference;
     }
-    return cell.x < 0.0 ? relief.west : relief.eastColumn;
+    const auto column = (glm::ivec2(cells) + halfExtent) / width;
+    return relief.columns[static_cast<std::size_t>(column.y * postImpactPatchColumnsPerSide + column.x)];
 }
 
 [[nodiscard]] inline double sampleSurfaceReliefElevationMeters(const SurfaceRelief& relief,

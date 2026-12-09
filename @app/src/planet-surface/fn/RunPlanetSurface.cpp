@@ -6,18 +6,16 @@
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
-#include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
+#include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "post-impact-column-pair/constant/PostImpactColumnWidth.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -37,16 +35,6 @@ constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
 [[nodiscard]] SurfaceExplorer buildSurfaceSpawn() noexcept {
     // Start in direct sunlight under the reference sky.
     return placeSurfaceExplorer({-std::sqrt(3.0) / 2.0, 0.5, 0.0});
-}
-
-[[nodiscard]] render::world::SurfaceHeatingPatch buildSurfaceHeatingPatch(
-    const SurfaceExplorer& site, const SurfaceCoolingReadings& readings) {
-    return {{site.east, site.up, site.south, snapSurfaceFootprintWidthCells(simulation::postImpact::postImpactColumnWidthMeters),
-                makeSurfaceVoxelColumn(readings.referenceVolumeChangeCubicMetersPerSquareMeter, radiusMeters),
-                makeSurfaceVoxelColumn(readings.columns.west.volumeChangeCubicMetersPerSquareMeter, radiusMeters),
-                makeSurfaceVoxelColumn(readings.columns.east.volumeChangeCubicMetersPerSquareMeter, radiusMeters)},
-        render::world::computeSurfaceEmissionRadiance(readings.columns.west.surfaceTemperatureKelvin),
-        render::world::computeSurfaceEmissionRadiance(readings.columns.east.surfaceTemperatureKelvin)};
 }
 
 [[nodiscard]] bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& graphicsDevice,
@@ -117,6 +105,9 @@ int runPlanetSurface(SDL_Window* window) {
     SurfaceCoolingWorker coolingWorker;
     auto coolingReadings = *initialPlanet;
     auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
+    // Stand just south of the interior rim, looking into the center footprint.
+    explorer.chartMeters.y = 0.5 * readSurfaceFootprintWidthMeters(heatingPatch.relief) + 4.0;
+    explorer.yawRadians = 0.0;
     inspector.publishSurfaceHeating(coolingReadings);
     const auto publishCooling = [&](const SurfaceCoolingReadings& readings) {
         const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
@@ -129,7 +120,7 @@ int runPlanetSurface(SDL_Window* window) {
         }
         inspector.publishSurfaceHeating(coolingReadings);
     };
-    auto requestedEastConvection = MantleConvection::Enabled;
+    auto requestedCenterConvection = MantleConvection::Enabled;
     double confirmedSeconds = 0.0;
     double targetSeconds = 0.0;
     constexpr double liveRefreshSeconds = 0.25;
@@ -139,7 +130,7 @@ int runPlanetSurface(SDL_Window* window) {
     const auto requestCooling = [&](double seconds) {
         computing = true;
         failed = false;
-        coolingWorker.request({seconds, requestedEastConvection});
+        coolingWorker.request({seconds, requestedCenterConvection});
     };
     constexpr double surfaceGravity = simulation::gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
         simulation::postImpact::totalMassKilograms / (radiusMeters * radiusMeters);
@@ -161,7 +152,7 @@ int runPlanetSurface(SDL_Window* window) {
                 }
             }
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_C && !event.key.repeat && !navigation.opened) {
-                requestedEastConvection = requestedEastConvection == MantleConvection::Enabled ?
+                requestedCenterConvection = requestedCenterConvection == MantleConvection::Enabled ?
                     MantleConvection::Disabled : MantleConvection::Enabled;
                 requestCooling(targetSeconds);
                 continue;
@@ -172,15 +163,15 @@ int runPlanetSurface(SDL_Window* window) {
             }
             if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) continue;
             const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
-            if (const auto selection = inspector.takeSurfaceHeatingSelection(); selection && *selection != requestedEastConvection) {
-                requestedEastConvection = *selection;
+            if (const auto selection = inspector.takeSurfaceHeatingSelection(); selection && *selection != requestedCenterConvection) {
+                requestedCenterConvection = *selection;
                 requestCooling(targetSeconds);
             }
             if (!timeControl) continue;
             switch (timeControl->action) {
                 case TimeAction::Reset: {
                     auto resetReadings = *initialPlanet;
-                    resetReadings.eastConvection = requestedEastConvection;
+                    resetReadings.centerConvection = requestedCenterConvection;
                     publishCooling(resetReadings);
                     targetSeconds = confirmedSeconds = 0.0;
                     runningClock = false;
@@ -212,7 +203,7 @@ int runPlanetSurface(SDL_Window* window) {
                 failed = true;
                 runningClock = false;
                 targetSeconds = confirmedSeconds;
-                requestedEastConvection = coolingReadings.eastConvection;
+                requestedCenterConvection = coolingReadings.centerConvection;
                 std::fprintf(stderr, "[surface] Cooling failed at %.17g seconds.\n", result->seconds);
             }
         }

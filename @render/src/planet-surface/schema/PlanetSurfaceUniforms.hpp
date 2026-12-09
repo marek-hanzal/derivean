@@ -16,14 +16,13 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::uvec4 surfaceGrid; // xy: origin in cells, z: cells per metre, w: voxel face pass.
     glm::vec4 heatingPatchEast{};
     glm::vec4 heatingPatchSouth{};
-    glm::vec4 westEmissionAndColumnWidth{};
-    glm::vec4 eastEmission{};
-    glm::vec4 voxelColumnElevations{};
     glm::vec4 heatingPatchUp{};
     glm::vec4 heatingPatchOrigin{};
-    std::array<SurfaceVoxelFace, 9> voxelFaces{};
+    glm::vec4 patchGeometry{}; // Width, half extent, reference elevation, columns per side.
+    std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPatchColumnCount> patchColumns{}; // Emission and occupied top.
+    std::array<SurfaceVoxelFace, maximumSurfaceVoxelFaces> voxelFaces{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 528U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 1408U);
 
 } // namespace derivean::render::world

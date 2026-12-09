@@ -12,10 +12,7 @@ namespace derivean::render::world {
     const SurfaceHeatingPatch& patch) noexcept {
     using namespace engine::surfaceExplorer;
     const auto& relief = patch.relief;
-    uniforms.voxelColumnElevations = {
-        static_cast<float>(surfaceVoxelColumnElevationMeters(relief.reference)),
-        static_cast<float>(surfaceVoxelColumnElevationMeters(relief.west)),
-        static_cast<float>(surfaceVoxelColumnElevationMeters(relief.eastColumn)), 0.0f};
+    uniforms.patchGeometry.z = static_cast<float>(surfaceVoxelColumnElevationMeters(relief.reference));
     const auto axisInChart = [&explorer](glm::dvec3 axis) {
         return glm::dvec3{glm::dot(axis, explorer.east), glm::dot(axis, explorer.up), glm::dot(axis, explorer.south)};
     };
@@ -29,8 +26,15 @@ namespace derivean::render::world {
     // Compute the patch's chart origin in double precision before upload.
     uniforms.heatingPatchOrigin = glm::vec4(glm::dvec4{siteUp.x * radiusMeters,
         (siteUp.y - 1.0) * radiusMeters, siteUp.z * radiusMeters, 0.0});
-    uniforms.westEmissionAndColumnWidth = {patch.westEmission, static_cast<float>(readSurfaceFootprintWidthMeters(relief))};
-    uniforms.eastEmission = {patch.eastEmission, 0.0f};
+    constexpr auto side = static_cast<float>(::derivean::simulation::postImpact::postImpactPatchColumnsPerSide);
+    const auto width = static_cast<float>(readSurfaceFootprintWidthMeters(relief));
+    uniforms.patchGeometry.x = width;
+    uniforms.patchGeometry.y = 0.5f * side * width;
+    uniforms.patchGeometry.w = side;
+    for (std::size_t column = 0; column < relief.columns.size(); ++column) {
+        uniforms.patchColumns[column] = {patch.emission[column],
+            static_cast<float>(surfaceVoxelColumnElevationMeters(relief.columns[column]))};
+    }
     return static_cast<std::uint32_t>(buildSurfaceVoxelFaces(relief, uniforms.voxelFaces).size());
 }
 

@@ -4,17 +4,18 @@ namespace derivean::application {
 
 std::optional<SurfaceCoolingReadings> evaluateSurfaceCooling(SurfaceCoolingRequest request) {
     using namespace simulation::postImpact;
-    const auto columns = evaluatePostImpactColumnPair(request.seconds, request.eastConvection);
-    if (!columns) return std::nullopt;
-    double referenceTemperature = columns->west.surfaceTemperatureKelvin;
-    double referenceVolumeChange = columns->west.volumeChangeCubicMetersPerSquareMeter;
-    if (request.eastConvection == MantleConvection::Disabled) {
+    const auto patch = evaluatePostImpactPatch(request.seconds, request.centerConvection);
+    if (!patch) return std::nullopt;
+    const auto& center = patch->columns[postImpactPatchCenterIndex];
+    double referenceTemperature = center.surfaceTemperatureKelvin;
+    double referenceVolumeChange = center.volumeChangeCubicMetersPerSquareMeter;
+    if (request.centerConvection == MantleConvection::Disabled && request.seconds > 0.0) {
         const auto reference = evaluatePostImpactCooling(request.seconds);
         if (!reference) return std::nullopt;
         referenceTemperature = reference->surfaceTemperatureKelvin;
         referenceVolumeChange = reference->volumeChangeCubicMetersPerSquareMeter;
     }
-    return SurfaceCoolingReadings{referenceTemperature, *columns, request.eastConvection, referenceVolumeChange};
+    return SurfaceCoolingReadings{referenceTemperature, *patch, request.centerConvection, referenceVolumeChange};
 }
 
 } // namespace derivean::application
