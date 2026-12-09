@@ -16,7 +16,7 @@ struct ThermalGlobeUniforms {
     float4 globeMarkerNormalAndDepth;
     float4 globeMarkerHeadingAndProjectionScale;
     float4 projectedGlobeAxis;
-    float4 regionalMapOptions;
+    float4 regionalMapOptionsAndMetersPerOrbitalUnit;
     float4 regionalDirections[postImpactPlanetRegionCount];
     float4 regionalColors[postImpactPlanetRegionCount];
     uint4 regionalNeighborGroups[regionNeighborGroupsPerCell * postImpactPlanetRegionCount];

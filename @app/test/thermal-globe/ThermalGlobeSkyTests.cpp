@@ -1,10 +1,12 @@
-// 265 lines. All probes share the same offscreen globe pipeline and readback.
+// 269 lines. All probes share the same offscreen globe pipeline and readback.
 #include "GpuContractTests.hpp"
+#include "LunarDiscChecks.hpp"
 #include "ThermalGlobeMapChecks.hpp"
 #include "ThermalGlobeMarkerChecks.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
+#include "lunar-observation/schema/LunarObservation.hpp"
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
@@ -194,6 +196,8 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     double visibleMoon = 0.0;
     const bool solarOcclusion = testLimb(solarDirection, solarTangent, 0.0032f, coveredSun, visibleSun);
     const bool lunarOcclusion = testLimb(lunarDirection, illuminatedMoonDirection, 0.020f, coveredMoon, visibleMoon);
+    const bool lunarPhases = verifyLunarDiscRendering(camera, layout, renderFrame, lookAlong, directionalBrightness,
+        [&] { SDL_UnmapGPUTransferBuffer(device, download.get()); });
 
     const bool blueFirst = graphicsDevice.swapchainFormat() == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
         graphicsDevice.swapchainFormat() == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
@@ -224,10 +228,10 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     engine::camera::CameraState equatorialView{};
     equatorialView.orbitalAzimuthRadians = 0.0f;
     equatorialView.orbitalElevationRadians = 0.0f;
-    const auto postImpactNoon = simulation::astronomy::evaluatePlanetaryAstronomy({}, 0.0);
-    const auto postImpactNight = simulation::astronomy::evaluatePlanetaryAstronomy({}, postImpactNoon.solarDaySeconds / 2.0);
-    const auto daySky = render::world::buildPlanetSpaceSkyLayout(postImpactNoon);
-    const auto nightSky = render::world::buildPlanetSpaceSkyLayout(postImpactNight);
+    const auto postImpactNoon = simulation::astronomy::evaluatePlanetSkyAstronomy({}, {});
+    const auto postImpactNight = simulation::astronomy::evaluatePlanetSkyAstronomy({}, {postImpactNoon.planet.solarDaySeconds / 2.0});
+    const auto daySky = render::world::buildPlanetSpaceSkyLayout(postImpactNoon, {});
+    const auto nightSky = render::world::buildPlanetSpaceSkyLayout(postImpactNight, {});
     const auto measurePlanetCenter = [&](const render::world::SpaceSkyLayout& sky) {
         if (!renderFrame(equatorialView, 181.0f, nullptr, false, std::nullopt,
                 engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, &sky)) return -1;
@@ -259,7 +263,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         "limb Sun %.1f/%.1f and Moon %.1f/%.1f | 1440x900 submit-to-fence %.2f ms (%s).\n",
         litRim, nightSide, sun, zoomedSun, moon, zoomedMoon, ribbon, darkSky, coveredSun, visibleSun, coveredMoon, visibleMoon,
         initialFrameMilliseconds, passed ? "PASS" : "FAIL");
-    return passed && daylightMoves && hotSurfaceKeepsColor && surfaceGlowFades && regionalMap && globeAxis && playerMarker;
+    return verifyGlobeCameraMoonClearance() && passed && lunarPhases && daylightMoves && hotSurfaceKeepsColor && surfaceGlowFades && regionalMap && globeAxis && playerMarker;
 }
 
 } // namespace derivean::application::test

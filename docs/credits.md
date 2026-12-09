@@ -421,6 +421,19 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 ## Planetary Astronomy, Tidal Spin Evolution & Insolation
 
+- **NASA National Space Science Data Coordinated Archive (2024).** *Moon Fact Sheet.* https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html
+  - **Informs:** Mean lunar radius (1,737.4 km), nominal eccentricity (0.0549), inclination (5.145°), and the present-day period and angular size checked in the lunar tests.
+- **Meeus, J. (1998).** *Astronomical Algorithms*, 2nd edition, chapter 47. Willmann-Bell. ISBN 0-943396-61-1. [Original DeRivean orbital implementation](https://github.com/marek-hanzal/derivean/blob/8dcee47fee082bc1de42b677c0bea2ba1dd38419/@simulation/src/astronomy/fn/Orbit.cpp).
+  - **Informs:** The lunar mean-longitude, mean-anomaly and argument-of-latitude reference phases, the inclined Kepler ellipse, and the nodal and apsidal reference periods.
+- **Murray, C. D., & Dermott, S. F. (1999).** *Solar System Dynamics.* Cambridge University Press. https://doi.org/10.1017/CBO9781139174817
+  - **Informs:** Scaling the secular solar perturbation's nodal and apsidal rates as the inverse of lunar mean motion for a fixed solar orbit, integrated over the existing recession model in `EvaluateLunarTidalTrajectory.cpp`.
+- **U.S. Naval Observatory, Astronomical Applications Department.** *Phases of the Moon and Percent of the Moon Illuminated.* https://aa.usno.navy.mil/faq/moon_phases
+  - **Informs:** Geocentric ecliptic elongation for the phase names and the geometrically illuminated fraction seen by a specified observer.
+- **International Astronomical Union (2012).** *Resolution B2. On the re-definition of the astronomical unit of length.* XXVIII General Assembly, Beijing. https://www.iau.org/static/resolutions/IAU2012_English.pdf#page=3
+  - **Informs:** The exact astronomical unit of 149,597,870,700 m in the solar and lunar geometry.
+- **Archinal, B. A., et al. (2008).** *A Standardized Lunar Coordinate System for the Lunar Reconnaissance Orbiter and Lunar Datasets.* LRO project. https://science.nasa.gov/wp-content/uploads/2024/01/luncoordwhitepaper-10-08.pdf
+  - **Informs:** The mean-Earth zero longitude of the LROC map. The model approximates the lunar pole with the orbit normal and the prime meridian with the mean Earth direction.
+
 - **DeRivean, original implementation.** [CalendarFormat.cpp, revision `8dcee47`](https://github.com/marek-hanzal/derivean/blob/8dcee47fee082bc1de42b677c0bea2ba1dd38419/@app/src/calendar/fn/CalendarFormat.cpp)
   - **Informs:** The noon origin at Greenwich and the local mean solar clock on the surface HUD. The post-impact calendar counts days from the impact epoch, with time offset continuously by longitude.
 - **DeRivean, original implementation.** [Galactic conversion in the sky shader, revision `8dcee47`](https://github.com/marek-hanzal/derivean/blob/8dcee47fee082bc1de42b677c0bea2ba1dd38419/@render/shader/sky/Sky.frag.slang#L13)

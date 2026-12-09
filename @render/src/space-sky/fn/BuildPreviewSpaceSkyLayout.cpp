@@ -20,7 +20,18 @@ SpaceSkyLayout buildPreviewSpaceSkyLayout() noexcept {
     const glm::vec3 galacticCenter = glm::normalize(
         towardGalacticCenter - galacticNorth * glm::dot(towardGalacticCenter, galacticNorth));
     const glm::vec3 galacticEast = glm::cross(galacticNorth, galacticCenter);
-    return {{sunDirection, 1.0f}, {moonDirection, 0.030f}, {galacticCenter, 0.0f}, {galacticEast, 0.0f}, {galacticNorth, 0.0f}};
+    const glm::vec3 moonRight = glm::normalize(glm::cross(moonDirection, glm::vec3{0.0f, 1.0f, 0.0f}));
+    const glm::vec3 moonUp = glm::cross(moonRight, moonDirection);
+    return {
+        .sunDirectionAndIrradianceScale = {sunDirection, 1.0f},
+        .moonDirectionAndAngularRadius = {moonDirection, 0.030f},
+        .moonSunwardDirectionAndIrradianceScale = {sunDirection, 1.0f},
+        .moonPrimeMeridianDirectionAndDistanceMeters = {-moonDirection, 0.0f},
+        .moonNorthDirectionAndFill = {moonUp, 0.015f},
+        .galacticAxisCenter = {galacticCenter, 0.0f},
+        .galacticAxisEast = {galacticEast, 0.0f},
+        .galacticAxisNorth = {galacticNorth, 0.0f},
+    };
 }
 
 } // namespace derivean::render::world

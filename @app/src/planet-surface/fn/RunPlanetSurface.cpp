@@ -1,12 +1,14 @@
-// 412 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 431 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "lunar-hud/constant/LunarPhaseNames.hpp"
+#include "lunar-observation/fn/ObserveMoon.hpp"
 #include "mcp/service/McpSession.hpp"
 #include "mcp/type/McpTools.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
@@ -16,6 +18,8 @@
 #include "planet-surface-mcp/fn/ReadPlanetSurfaceMcp.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-surface-astronomy/fn/ComputePlanetSkyObserverPosition.hpp"
+#include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
 #include "planet-surface-drop/fn/PlaceSurfaceLedge.hpp"
@@ -148,8 +152,25 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     SimulationClock targetClock{};
     SimulationClock requestedClock{};
     SimulationClock astronomyClock{};
-    auto astronomy = simulation::astronomy::evaluatePlanetaryAstronomy({}, astronomyClock);
-    auto skyLayout = render::world::buildPlanetSpaceSkyLayout(astronomy);
+    auto astronomy = simulation::astronomy::evaluatePlanetSkyAstronomy({}, astronomyClock);
+    const auto observeSkyMoon = [&](const simulation::astronomy::PlanetSkyAstronomyState& sky) {
+        return simulation::astronomy::observeMoon(sky,
+            computePlanetSkyObserverPosition(explorer, heatingPatch.relief, navigation, radiusMeters));
+    };
+    const auto synchronizeAstronomy = [&] {
+        if (areSimulationClocksEqual(confirmedClock, astronomyClock)) return;
+        const auto nextAstronomy = simulation::astronomy::evaluatePlanetSkyAstronomy({}, confirmedClock);
+        if (navigation.opened && !navigation.camera.orbitalFlatMapEnabled) {
+            // In planet-fixed coordinates an inertially stationary camera turns west as the planet spins.
+            constexpr double revolutionRadians = 2.0 * std::numbers::pi;
+            navigation.camera.orbitalAzimuthRadians = static_cast<float>(std::remainder(
+                navigation.camera.orbitalAzimuthRadians + nextAstronomy.planet.wrappedSpinPhaseRadians -
+                astronomy.planet.wrappedSpinPhaseRadians, revolutionRadians));
+        }
+        astronomy = nextAstronomy;
+        astronomyClock = confirmedClock;
+        if (navigation.opened) keepGlobeCameraOutsideMoon(navigation.camera, astronomy.moon, radiusMeters);
+    };
     constexpr double liveRefreshSeconds = 0.25;
     bool runningClock = false;
     bool computing = false;
@@ -166,6 +187,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         resetReadings.centerConvection = requestedCenterConvection;
         publishCooling(resetReadings, refreshPlanet);
         targetClock = confirmedClock = {};
+        synchronizeAstronomy();
         runningClock = computing = failed = false;
     };
     const auto applyTimeControl = [&](const orbit::DesktopTimeControl& timeControl) {
@@ -200,13 +222,14 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             "Lid support work and energy are in joules across the whole rim. Lid transport reports the balanced substrate "
             "volume and mass exchange and the translated occupied columns after the rim closes. Melt transfer reports the controlled "
             "year-zero comparison with its independent clock. Melt connection reads the planet's active phase law and compares "
-            "the alternative law at the same stored enthalpy.",
+            "the alternative law at the same stored enthalpy. Lunar readings use the active observer.",
         .readState = [&] {
             auto physics = readPlanetSurfaceMcp(*coolingReadings.planet, activeImpactSeed, currentRegion(),
                 readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.altitudeMeters,
                 *heatingPatch.relief.regions, radiusMeters);
             physics["meltTransfer"] = readPlanetMeltTransferMcp(meltTrial);
             const auto& reportedTarget = computing ? requestedClock : confirmedClock;
+            const auto moon = observeSkyMoon(astronomy);
             return nlohmann::json{
                 {"scene", "planet_surface"},
                 {"status", failed ? "failed" : computing ? "computing" : "ready"},
@@ -215,6 +238,9 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                 {"targetSeconds", toTotalSeconds(reportedTarget)},
                 {"elapsedClock", {{"epochSeconds", confirmedClock.epochSeconds}, {"localSeconds", confirmedClock.localSeconds}}},
                 {"targetClock", {{"epochSeconds", reportedTarget.epochSeconds}, {"localSeconds", reportedTarget.localSeconds}}},
+                {"moon", {{"phase", ui::nameOfLunarPhase(moon.phase)}, {"illuminatedFraction", moon.illuminatedFraction},
+                    {"distanceMeters", moon.distanceMeters}, {"angularRadiusRadians", moon.angularRadiusRadians},
+                    {"directionUnit", {moon.directionUnit.coordinateX, moon.directionUnit.coordinateY, moon.directionUnit.coordinateZ}}}},
                 {"physics", std::move(physics)},
             };
         },
@@ -289,6 +315,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                 continue;
             }
             if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) {
+                if (navigation.opened) keepGlobeCameraOutsideMoon(navigation.camera, astronomy.moon, radiusMeters);
                 if (navigation.opened || !controls.lookCaptured) teleport.cancel();
                 continue;
             }
@@ -306,6 +333,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             if (const auto action = inspector.takePlanetEventMapAction(); action &&
                 applyPlanetEventMapAction(*action, planetEvents, window, navigation, controls, explorer, heatingPatch.relief,
                     radiusMeters, input::computeDrawableAspectRatio(viewport->pixelWidth, viewport->pixelHeight))) {
+                if (navigation.opened) keepGlobeCameraOutsideMoon(navigation.camera, astronomy.moon, radiusMeters);
                 teleport.cancel();
             }
             if (!controls.lookCaptured) teleport.cancel();
@@ -329,6 +357,7 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             if (result->cooling) {
                 publishCooling(*result->cooling, toTotalSeconds(result->clock) != toTotalSeconds(confirmedClock));
                 confirmedClock = result->clock;
+                synchronizeAstronomy();
             } else {
                 failed = true;
                 runningClock = false;
@@ -357,19 +386,6 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                                    maximumAltitudeMeters, std::min(realSeconds, 0.1), &heatingPatch.relief);
             updateSurfaceChunkStream(stream, explorer.chartMeters);
         }
-        if (!areSimulationClocksEqual(confirmedClock, astronomyClock)) {
-            const auto nextAstronomy = simulation::astronomy::evaluatePlanetaryAstronomy({}, confirmedClock);
-            if (navigation.opened && !navigation.camera.orbitalFlatMapEnabled) {
-                // In planet-fixed coordinates an inertially stationary camera turns west as the planet spins.
-                constexpr double revolutionRadians = 2.0 * std::numbers::pi;
-                navigation.camera.orbitalAzimuthRadians = static_cast<float>(std::remainder(
-                    navigation.camera.orbitalAzimuthRadians + nextAstronomy.wrappedSpinPhaseRadians -
-                    astronomy.wrappedSpinPhaseRadians, revolutionRadians));
-            }
-            astronomy = nextAstronomy;
-            skyLayout = render::world::buildPlanetSpaceSkyLayout(astronomy);
-            astronomyClock = confirmedClock;
-        }
         inspector.updateTelemetry({
             .isSimulationPaused = !runningClock,
             .worldElapsedSimulationClock = confirmedClock,
@@ -377,7 +393,10 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         const auto playerDirection = surfaceExplorerDirection(explorer, radiusMeters);
         const auto playerCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(
             {playerDirection.x, playerDirection.y, playerDirection.z});
-        inspector.publishSurfaceSolarClock(confirmedClock, playerCoordinates.longitudeDegrees, astronomy);
+        const auto moon = observeSkyMoon(astronomy);
+        const auto skyLayout = render::world::buildPlanetSpaceSkyLayout(astronomy, moon);
+        inspector.publishSurfaceSolarClock(confirmedClock, playerCoordinates.longitudeDegrees, astronomy.planet);
+        inspector.publishSurfaceMoon(moon);
         const auto region = currentRegion();
         const double localTemperature = coolingReadings.planet->surfaceTemperaturesKelvin[region];
         inspector.publishPlanetMap(navigation.opened, navigation.mapMode, surfaceMap, region);

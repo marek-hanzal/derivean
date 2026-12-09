@@ -45,6 +45,7 @@
                     <span id="surface-geological-date" class="metric-value"></span>
                     <span id="surface-solar-calendar" class="surface-clock-status"></span>
                 </div>
+                <div id="surface-lunar-phase" class="surface-clock-status"></div>
                 <div id="surface-clock-state" class="surface-clock-status"></div>
             </div>
         </div>
@@ -63,6 +64,7 @@
                         <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
                         <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="surface-local-solar-time" class="metric-value"></span></div>
                         <div class="metric-row"><span class="metric-label">Mean solar day</span><span id="surface-solar-day-length" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Moon diameter / distance</span><span id="surface-lunar-size" class="metric-value"></span></div>
                         <div class="metric-row"><span class="metric-label">Region</span><span id="surface-region" class="metric-value"></span></div>
                         <div class="metric-row"><span class="metric-label">Regional temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
                         <div class="metric-row"><span class="metric-label">Regional solid layer</span><span id="surface-solid-depth" class="metric-value"></span></div>

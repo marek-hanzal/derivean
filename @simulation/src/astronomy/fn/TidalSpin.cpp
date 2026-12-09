@@ -1,9 +1,11 @@
-// Tidal rate, distance and phase share the same calibrated orbit and two spin branches (256 lines).
+// 246 lines. Tidal rate, distance and phase share the calibrated orbit and two spin branches.
 #include "astronomy/fn/TidalSpin.hpp"
 
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "astronomy/type/TidalSpinRates.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
+#include "tidal-orbit/fn/ComputeTidalDistanceRootPowerFactor.hpp"
+#include "tidal-orbit/fn/EvaluateLunarTidalTrajectory.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -45,38 +47,12 @@ DoubleDoubleValue integrateSpinBranch(
     const DoubleDoubleValue& durationSeconds,
     bool synchronous
 ) noexcept {
-    // With u = r^13 affine in age (Darwin and Goldreich & Soter in docs/credits.md), the time average of
-    // r^k is 13/(13+k) * (endRoot^(13+k)-startRoot^(13+k))/(endRoot^13-startRoot^13).
-    // Cancel endRoot-startRoot analytically using geometric sums in startRoot/endRoot.
-    // This also yields the constant-distance limit without subtracting nearly equal powers.
-    const auto rootRatio = divideDoubleDouble(startRoot, endRoot);
-    auto geometricSum = kOne;
-    for (int termIndex = 1; termIndex < 10; ++termIndex) {
-        geometricSum = addDoubleDouble(kOne, multiplyDoubleDouble(geometricSum, rootRatio));
-    }
-    const auto sumTen = geometricSum;
-    for (int termIndex = 10; termIndex < 13; ++termIndex) {
-        geometricSum = addDoubleDouble(kOne, multiplyDoubleDouble(geometricSum, rootRatio));
-    }
-    const auto sumThirteen = geometricSum;
     if (synchronous) {
-        const auto meanRate = multiplyDoubleDouble(
-            computeSynchronousSpinRate(rates, endRoot),
-            divideDoubleDouble(
-                multiplyDoubleDouble(makeDoubleDouble(13.0), sumTen),
-                multiplyDoubleDouble(makeDoubleDouble(10.0), sumThirteen)
-            )
-        );
+        const auto meanRate = multiplyDoubleDouble(computeSynchronousSpinRate(rates, endRoot),
+            computeTidalDistanceRootPowerFactor(startRoot, endRoot, -3));
         return multiplyDoubleDouble(meanRate, durationSeconds);
     }
-    const auto sumFourteen = addDoubleDouble(kOne, multiplyDoubleDouble(sumThirteen, rootRatio));
-    const auto meanRoot = multiplyDoubleDouble(
-        endRoot,
-        divideDoubleDouble(
-            multiplyDoubleDouble(makeDoubleDouble(13.0), sumFourteen),
-            multiplyDoubleDouble(makeDoubleDouble(14.0), sumThirteen)
-        )
-    );
+    const auto meanRoot = multiplyDoubleDouble(endRoot, computeTidalDistanceRootPowerFactor(startRoot, endRoot, 1));
     return multiplyDoubleDouble(computeFreeSpinRate(rates, meanRoot), durationSeconds);
 }
 
@@ -192,19 +168,24 @@ void evaluateTidalSpinAndPhase(
     const DoubleDoubleValue& signedDurationSeconds,
     double& earthMoonDistanceMeters,
     double& spinAngularVelocityRadiansPerSecond,
-    DoubleDoubleValue& integratedSpinAngleRadians
+    DoubleDoubleValue& integratedSpinAngleRadians,
+    LunarTidalTrajectory* lunarTrajectory
 ) noexcept {
     const auto startAge = maxDoubleDouble(startAgeSeconds, kZero);
     const auto duration = maxDoubleDouble(signedDurationSeconds, negateDoubleDouble(startAge));
+    const double presentDistanceMeters = std::max(configuration.presentEarthMoonDistanceMeters, 1.0e6);
+    const auto presentDistance = makeDoubleDouble(presentDistanceMeters);
     if (!configuration.enableTidalSpinEvolution) {
         earthMoonDistanceMeters = configuration.presentEarthMoonDistanceMeters;
         spinAngularVelocityRadiansPerSecond = configuration.presentSiderealAngularVelocityRadiansPerSecond;
         integratedSpinAngleRadians = multiplyDoubleDouble(makeDoubleDouble(spinAngularVelocityRadiansPerSecond), duration);
+        if (lunarTrajectory) {
+            const auto lunarRate = makeTidalSpinRates(configuration, presentDistance).presentLunarRadiansPerSecond;
+            *lunarTrajectory = {multiplyDoubleDouble(lunarRate, duration), duration, toDoubleValue(lunarRate)};
+        }
         return;
     }
 
-    const double presentDistanceMeters = std::max(configuration.presentEarthMoonDistanceMeters, 1.0e6);
-    const auto presentDistance = makeDoubleDouble(presentDistanceMeters);
     const auto initialDistance = makeDoubleDouble(
         std::clamp(configuration.initialEarthMoonDistanceMeters, 1.0e6, presentDistanceMeters)
     );
@@ -232,6 +213,10 @@ void evaluateTidalSpinAndPhase(
     if (compareDoubleDouble(upperPower, kMinimumNormalizedDistancePower) <= 0 ||
         compareDoubleDouble(powerIncreasePerSecond, kZero) == 0 || compareDoubleDouble(forwardDuration, kZero) == 0) {
         integratedSpinAngleRadians = multiplyDoubleDouble(finalRate, duration);
+        if (lunarTrajectory) {
+            *lunarTrajectory = evaluateLunarTidalTrajectory(rates.presentLunarRadiansPerSecond,
+                endRoot, endRoot, forwardDuration, kZero, backwards);
+        }
         return;
     }
 
@@ -247,8 +232,13 @@ void evaluateTidalSpinAndPhase(
         );
     }
     const auto upperRoot = backwards ? computeThirteenthRootDoubleDouble(upperPower) : endRoot;
+    const auto varyingDuration = subtractDoubleDouble(forwardDuration, floorDuration);
+    if (lunarTrajectory) {
+        *lunarTrajectory = evaluateLunarTidalTrajectory(rates.presentLunarRadiansPerSecond,
+            lowerRoot, upperRoot, floorDuration, varyingDuration, backwards);
+    }
     const auto forwardAngle = addDoubleDouble(floorAngle, integrateVaryingSpin(
-        rates, lowerRoot, upperRoot, powerIncreasePerSecond, subtractDoubleDouble(forwardDuration, floorDuration)
+        rates, lowerRoot, upperRoot, powerIncreasePerSecond, varyingDuration
     ));
     integratedSpinAngleRadians = backwards ? negateDoubleDouble(forwardAngle) : forwardAngle;
 }
