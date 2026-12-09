@@ -110,6 +110,7 @@ void DiagnosticHud::shutdown() noexcept {
     inclinedShearControls_.reset();
     plasticShearControls_.reset();
     connectedColumnControls_.reset();
+    freeSurfaceBendingControls_.reset();
     viscousMomentumControls_.reset();
     elasticSampleControls_.reset();
     if (document_ != nullptr) {

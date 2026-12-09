@@ -23,6 +23,27 @@
             <span id="free-surface-status" class="metric-label"></span>
         </div>
     </div>
+    <div class="diagnostic-card free-surface-bending">
+        <div class="panel-heading">Elastic skin test</div>
+        <div class="time-jump-group">
+            <button id="load-free-surface-bending" class="time-jump-button">Apply wave load</button>
+            <button id="unload-free-surface-bending" class="time-jump-button">Unload</button>
+        </div>
+        <div id="free-surface-bending-status" class="metric-label"></div>
+        <div id="free-surface-bending-readings">
+            <div class="metric-row"><span class="metric-label">Skin thickness</span><span id="free-surface-bending-skin" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Peak pressure</span><span id="free-surface-bending-pressure" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Peak deflection</span><span id="free-surface-bending-peak" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Bending energy</span><span id="free-surface-bending-energy" class="metric-value"></span></div>
+            <div class="metric-row simulation-time-heading">
+                <span class="metric-label">Stiffness correction</span><span id="free-surface-bending-scale" class="metric-value"></span>
+            </div>
+            <div class="free-surface-plot">
+                <div class="free-surface-profile-zero"></div>
+                <div id="free-surface-bending-profile"></div>
+            </div>
+        </div>
+    </div>
     <div class="inspector-stack">
         <div class="diagnostic-card">
             <div class="panel-heading">Closed channel</div>

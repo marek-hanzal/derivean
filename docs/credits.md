@@ -131,6 +131,13 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 - **Fourier, J. (1822)** and **Patankar, S. V. (1980).** [Conduction and control-volume references](#magma-ocean-physics--material-properties). The stratified bench uses paired conductive fluxes between adjacent enthalpy volumes in `@simulation/src/conductive-layer-column/fn/AdvanceConductiveLayerColumn.cpp`. The top couples the half-cell conductive resistance with the existing blackbody boundary. It uses the Table 1 silicate conductivity from Monteux, Qaddah, & Andrault (2023).
 
+### Elastic skin bending
+
+- **Smith, B. R. (2005).** *Three-dimensional Deformation and Stress Models: Exploring One-Thousand Years of Earthquake History Along the San Andreas Fault System.* PhD dissertation, Scripps Institution of Oceanography, University of California, San Diego. [§3.3.2.3, equations 3.12–3.14](https://www.soest.hawaii.edu/earthsciences_archive/FACULTY/smithkonter/research/BSmith_PhD_Thesis.pdf#page=83).
+  - **Informs:** The static thin-plate pressure balance and hydrostatic restoring term in `@simulation/src/floating-elastic-strip/fn/EvaluateFloatingElasticStrip.cpp`.
+- **Papathanasiou, T. K., Karperaki, A. E., Theotokoglou, E. E., & Belibassakis, K. A. (2015).** *Hydroelastic analysis of ice shelves under long wave excitation.* Natural Hazards and Earth System Sciences, 15, 1851–1857. [DOI](https://doi.org/10.5194/nhess-15-1851-2015).
+  - **Informs:** Position-dependent rigidity $D=Eh^3/[12(1-\nu^2)]$ and cylindrical bending in the strip. The lab uses a static captured pressure and the existing [forsterite moduli](#solid-elasticity).
+
 ## Planetary Geometry & Numerical Methods
 
 - **DeRivean, original implementation.** [Engine Origin, revision 8dcee47f](https://github.com/marek-hanzal/derivean/tree/8dcee47f).

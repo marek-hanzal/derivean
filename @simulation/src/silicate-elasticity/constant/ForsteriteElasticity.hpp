@@ -9,4 +9,8 @@ inline constexpr double forsteriteYoungModulusPascalsAt1200Kelvin =
     9.0 * forsteriteAdiabaticBulkModulusPascalsAt1200Kelvin * forsteriteShearModulusPascalsAt1200Kelvin /
     (3.0 * forsteriteAdiabaticBulkModulusPascalsAt1200Kelvin + forsteriteShearModulusPascalsAt1200Kelvin);
 
+inline constexpr double forsteritePoissonRatioAt1200Kelvin =
+    (3.0 * forsteriteAdiabaticBulkModulusPascalsAt1200Kelvin - 2.0 * forsteriteShearModulusPascalsAt1200Kelvin) /
+    (2.0 * (3.0 * forsteriteAdiabaticBulkModulusPascalsAt1200Kelvin + forsteriteShearModulusPascalsAt1200Kelvin));
+
 } // namespace derivean::simulation::silicateElasticity

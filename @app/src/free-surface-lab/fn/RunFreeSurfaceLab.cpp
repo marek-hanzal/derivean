@@ -1,18 +1,17 @@
 #include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
-#include "free-surface-inspector/schema/FreeSurfaceLabReading.hpp"
+#include "free-surface-bending/fn/EvaluateFreeSurfaceBendingTrial.hpp"
 #include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "free-surface-lab/fn/MakeFreeSurfaceLabState.hpp"
 #include "free-surface-lab/fn/MeasureFreeSurfaceLabEnergy.hpp"
-#include "free-surface-lab-view/fn/BuildFreeSurfaceLabFaces.hpp"
+#include "free-surface-lab-view/fn/PublishFreeSurfaceLabFrame.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "layered-cooling-channel/fn/AdvanceLayeredChannel.hpp"
 #include "layered-cooling-channel/fn/InitializeLayeredChannel.hpp"
 #include "layered-cooling-channel/fn/ReadLayeredChannel.hpp"
 #include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
-#include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface-heating/schema/SurfaceHeatingPatch.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
@@ -37,7 +36,6 @@ namespace derivean::application {
 
 int runFreeSurfaceLab(SDL_Window* window) {
     using namespace freeSurfaceLab;
-    using namespace simulation::conductiveLayerColumn;
     using namespace simulation::layeredCoolingChannel;
     using namespace engine::surfaceExplorer;
     using TimeControl = orbit::DesktopTimeControl;
@@ -50,7 +48,7 @@ int runFreeSurfaceLab(SDL_Window* window) {
     ui::DiagnosticHud inspector;
     if (!viewport || !events.initialize(window) || !graphics.initialize(window) || !renderer.initialize(graphics) ||
         !inspector.initialize(graphics, viewport->pixelWidth, viewport->pixelHeight,
-            input::computeWindowPixelDensity(*viewport), "ui/free-surface-lab.rml")) {
+            input::computeWindowPixelDensity(*viewport), "ui/free-surface-lab.rml") || !inspector.initializeFreeSurfaceBendingControls()) {
         std::fprintf(stderr, "[free surface] Could not initialize the scene: %s\n", SDL_GetError());
         return 1;
     }
@@ -91,6 +89,7 @@ int runFreeSurfaceLab(SDL_Window* window) {
     bool visible = true;
     bool updated = true;
     bool solid = false;
+    FreeSurfaceBendingTrial bending;
     auto lastTick = SDL_GetTicksNS();
     const auto reset = [&] {
         state = initializeLayeredChannel(makeFreeSurfaceLabState(flatStart), channelGeometry.referenceDepthMeters, columnProperties);
@@ -101,13 +100,17 @@ int runFreeSurfaceLab(SDL_Window* window) {
         pendingJumpSteps = 0;
         playing = false;
         solid = false;
+        bending = {};
         updated = true;
     };
 
     const auto applyTimeControl = [&](const TimeControl& action) {
         switch (action.action) {
             case TimeAction::Reset: reset(); break;
-            case TimeAction::Live: playing = !solid && pendingJumpSteps == 0; break;
+            case TimeAction::Live:
+                playing = !solid && pendingJumpSteps == 0;
+                if (playing) bending = {};
+                break;
             case TimeAction::Pause:
             case TimeAction::Stop:
                 playing = false;
@@ -117,10 +120,18 @@ int runFreeSurfaceLab(SDL_Window* window) {
             case TimeAction::Jump:
                 playing = false;
                 pendingLiveSeconds = 0.0;
-                if (!solid) pendingJumpSteps += static_cast<std::uint64_t>(std::llround(action.durationSeconds / simulationStepSeconds));
+                if (!solid) {
+                    pendingJumpSteps += static_cast<std::uint64_t>(std::llround(action.durationSeconds / simulationStepSeconds));
+                    bending = {};
+                }
                 break;
         }
         updated = true;
+    };
+
+    const auto evaluateBending = [&](FreeSurfaceBendingAction action) {
+        applyTimeControl({TimeAction::Pause});
+        bending = evaluateFreeSurfaceBendingTrial(state, action);
     };
 
     while (visible) {
@@ -155,6 +166,8 @@ int runFreeSurfaceLab(SDL_Window* window) {
                     switch (event.key.key) {
                         case SDLK_F: flatStart = !flatStart; reset(); break;
                         case SDLK_R: applyTimeControl({TimeAction::Reset}); break;
+                        case SDLK_B: evaluateBending(FreeSurfaceBendingAction::ApplyWaveLoad); break;
+                        case SDLK_N: evaluateBending(FreeSurfaceBendingAction::RemoveWaveLoad); break;
                         case SDLK_1: applyTimeControl({TimeAction::Jump, 1.0}); break;
                         case SDLK_2: applyTimeControl({TimeAction::Jump, 10.0}); break;
                         case SDLK_3: applyTimeControl({TimeAction::Jump, 60.0}); break;
@@ -170,6 +183,7 @@ int runFreeSurfaceLab(SDL_Window* window) {
             if (const auto action = inspector.consumePendingTimeControl()) {
                 applyTimeControl(*action);
             }
+            if (const auto action = inspector.takeFreeSurfaceBendingAction()) evaluateBending(*action);
         }
         if (!visible) break;
         // Bound catch-up after a stall. Only fixed simulation steps change the liquid state.
@@ -202,37 +216,26 @@ int runFreeSurfaceLab(SDL_Window* window) {
             }
         }
         if (updated) {
-            const auto surface = readLayeredChannelSurface(state, channelMassPerMeter, channelGeometry.referenceDepthMeters);
-            faces = buildFreeSurfaceLabFaces(surface);
-            patch.fixtureFaces = faces;
-            constexpr std::size_t centerCell = channelCellCount / 2;
-            double centerBoundary = 0.0;
-            for (std::size_t cell = 0; cell < cellEmissions.size(); ++cell) {
-                const auto temperature = readRadiatingBoundaryKelvin(state.columns[cell].front(), columnProperties);
-                if (!temperature) return 1;
-                cellEmissions[cell] = render::world::computeSurfaceEmissionRadiance(*temperature);
-                if (cell == centerCell) centerBoundary = *temperature;
-            }
-            patch.fixtureCellEmissions = cellEmissions;
-            inspector.updateTelemetry({
-                .isSimulationPaused = !playing,
-                .worldElapsedSimulationClock = simulation::time::makeSimulationClock(static_cast<double>(steps) * simulationStepSeconds),
-            });
-            inspector.publishFreeSurfaceLab({
-                .surfaceOffsetsMeters = surface.cellSurfaceOffsetsMeters,
-                .centerLayers = state.columns[centerCell],
-                .columnProperties = &columnProperties,
+            const double elapsedSeconds = static_cast<double>(steps) * simulationStepSeconds;
+            if (!publishFreeSurfaceLabFrame(inspector, state, {
                 .flatStart = flatStart,
                 .jumping = pendingJumpSteps > 0,
                 .solid = solid,
-                .elapsedSeconds = static_cast<double>(steps) * simulationStepSeconds,
+                .elapsedSeconds = elapsedSeconds,
                 .initialReliefMeters = initialRelief,
-                .centerDepthMeters = channelGeometry.referenceDepthMeters + surface.cellSurfaceOffsetsMeters[centerCell],
-                .surfaceTemperatureKelvin = centerBoundary,
-                .peakFlowMetersPerSecond = measurePeakMobileSpeedMetersPerSecond(state),
                 .radiatedJoules = state.radiatedJoules,
                 .relativeEnergyDrift = (measureFreeSurfaceLabEnergyJoules(state) - initialEnergy) / initialEnergy,
+            }, faces, cellEmissions)) {
+                std::fprintf(stderr, "[free surface] Could not publish the thermal view.\n");
+                return 1;
+            }
+            patch.fixtureFaces = faces;
+            patch.fixtureCellEmissions = cellEmissions;
+            inspector.updateTelemetry({
+                .isSimulationPaused = !playing,
+                .worldElapsedSimulationClock = simulation::time::makeSimulationClock(elapsedSeconds),
             });
+            inspector.publishFreeSurfaceBending(bending);
             updated = false;
         }
         if (!renderSurfaceFrame(window, graphics, renderer, inspector, camera, stream, navigation, 0.0f,

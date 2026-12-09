@@ -1,5 +1,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "free-surface-inspector/fn/PublishStripProfile.hpp"
 #include "free-surface-inspector/schema/FreeSurfaceLabReading.hpp"
 #include "layered-cooling-channel/fn/ReadLayeredChannel.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
@@ -10,21 +11,6 @@
 
 namespace derivean::application::ui {
 namespace {
-
-void publishDepthProfile(Rml::ElementDocument& document, std::span<const double> offsets, double halfScaleMeters) {
-    auto* profile = document.GetElementById("free-surface-profile");
-    if (!profile) return;
-    Rml::String markup;
-    for (double offset : offsets) {
-        const double verticalPercent = halfScaleMeters > 0.0 ? 50.0 - 50.0 * offset / halfScaleMeters : 50.0;
-        char column[140];
-        std::snprintf(column, sizeof(column),
-            "<div class=\"profile-cell\"><div class=\"profile-level\" style=\"top:%.4f%%\"/></div>",
-            std::clamp(verticalPercent, 1.0, 99.0));
-        markup += column;
-    }
-    profile->SetInnerRML(markup);
-}
 
 void publishThermalLayers(Rml::ElementDocument& document, const FreeSurfaceLabReading& reading) {
     using namespace simulation::conductiveLayerColumn;
@@ -77,7 +63,7 @@ void DiagnosticHud::publishFreeSurfaceLab(const FreeSurfaceLabReading& reading) 
     setDocumentElementNumber(*document_, "free-surface-relief-initial", "%.2f mm", reading.initialReliefMeters * 1000.0);
     setDocumentElementNumber(*document_, "free-surface-relief-current", "%.2f mm", reliefMeters * 1000.0);
     setDocumentElementNumber(*document_, "free-surface-profile-scale", "±%.2f mm", halfScaleMeters * 1000.0);
-    publishDepthProfile(*document_, offsets, halfScaleMeters);
+    publishStripProfile(*document_, "free-surface-profile", offsets, halfScaleMeters);
 }
 
 } // namespace derivean::application::ui

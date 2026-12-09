@@ -5,6 +5,7 @@
 #include "cooling-settling-inspector/fn/ApplyCoolingSettlingReadings.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "elastic-sample-inspector/service/ElasticSampleControls.hpp"
+#include "free-surface-bending-inspector/service/FreeSurfaceBendingControls.hpp"
 #include "granular-pile-inspector/service/GranularPileControls.hpp"
 #include "granular-slope-inspector/service/GranularSlopeControls.hpp"
 #include "granular-surface-inspector/service/GranularSurfaceControls.hpp"
@@ -41,7 +42,7 @@
 #include <optional>
 #include <vector>
 
-namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceShearTrial; struct FreeSurfaceLabReading; }
+namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceShearTrial; struct FreeSurfaceLabReading; struct FreeSurfaceBendingTrial; }
 namespace derivean::engine::surfaceExplorer { struct SurfaceRelief; }
 namespace derivean::render::world { struct PlanetSurfaceMap; }
 namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; struct PostImpactPlanetOrigin; }
@@ -105,6 +106,9 @@ public:
     bool initializeViscousMomentumPreview();
     bool initializeConnectedColumnPreview();
     void publishFreeSurfaceLab(const FreeSurfaceLabReading& reading);
+    bool initializeFreeSurfaceBendingControls();
+    std::optional<FreeSurfaceBendingAction> takeFreeSurfaceBendingAction() noexcept;
+    void publishFreeSurfaceBending(const FreeSurfaceBendingTrial& trial);
     bool initializePlasticShearPreview();
     bool initializeInclinedShearPreview();
     bool initializeGranularSlopePreview();
@@ -173,6 +177,7 @@ private:
     std::unique_ptr<ElasticSampleControls> elasticSampleControls_;
     std::unique_ptr<ViscousMomentumControls> viscousMomentumControls_;
     std::unique_ptr<ConnectedColumnControls> connectedColumnControls_;
+    std::unique_ptr<FreeSurfaceBendingControls> freeSurfaceBendingControls_;
     std::unique_ptr<PlasticShearControls> plasticShearControls_;
     std::unique_ptr<InclinedShearControls> inclinedShearControls_;
     std::unique_ptr<GranularSlopeControls> granularSlopeControls_;
