@@ -11,9 +11,19 @@
 namespace derivean::simulation::coolingChannel {
 namespace {
 
-void adjustMobileDepth(CoolingChannelState& state, std::size_t face, double newWeight, double referenceFaceMass) noexcept {
+[[nodiscard]] double minimumEnthalpyJoules(const CoolingChannelMaterial& material, double massKilograms) noexcept {
+    return -massKilograms * material.specificHeatCapacityJoulesPerKilogramKelvin * material.phase.solidusKelvin;
+}
+
+[[nodiscard]] bool validEnthalpy(double enthalpyJoules, double minimumJoules) noexcept {
+    return std::isfinite(enthalpyJoules) && std::isfinite(minimumJoules) && enthalpyJoules >= minimumJoules;
+}
+
+[[nodiscard]] bool adjustMobileDepth(CoolingChannelState& state, std::size_t face, double newWeight,
+    double referenceFaceMass) noexcept {
     const double oldWeight = state.faceDepthWeights[face];
-    if (oldWeight == newWeight) return;
+    if (!std::isfinite(newWeight)) return false;
+    if (oldWeight == newWeight) return true;
     auto& weightedVelocity = state.channel.faceVelocitiesMetersPerSecond[face];
     // Freezing removes moving mass. Melting adds mass at rest, which dilutes momentum.
     const double ratio = newWeight < oldWeight ? newWeight / oldWeight : oldWeight / newWeight;
@@ -23,6 +33,7 @@ void adjustMobileDepth(CoolingChannelState& state, std::size_t face, double newW
     state.cellEnthalpiesJoules[face + 1] += heatPerNeighbor;
     weightedVelocity *= ratio;
     state.faceDepthWeights[face] = newWeight;
+    return std::isfinite(state.cellEnthalpiesJoules[face]) && std::isfinite(state.cellEnthalpiesJoules[face + 1]);
 }
 
 [[nodiscard]] bool transferLiquidEnthalpy(const freeSurfaceChannel::FreeSurfaceChannelGeometry& geometry,
@@ -62,8 +73,8 @@ void adjustMobileDepth(CoolingChannelState& state, std::size_t face, double newW
         const double mass = massPerMeter * (geometry.referenceDepthMeters + state.channel.cellSurfaceOffsetsMeters[cell]);
         auto& enthalpy = state.cellEnthalpiesJoules[cell];
         const double temperature = temperatureFromSpecificEnthalpy(enthalpy / mass, material);
-        const double minimumEnthalpy = -mass * material.specificHeatCapacityJoulesPerKilogramKelvin * material.phase.solidusKelvin;
-        finite = finite && std::isfinite(enthalpy) && enthalpy >= minimumEnthalpy;
+        const double minimumEnthalpy = minimumEnthalpyJoules(material, mass);
+        finite = finite && validEnthalpy(enthalpy, minimumEnthalpy);
         const double emitted = std::min(material::computeRadiativeHeatFluxWattsPerSquareMeter(
             material.emissivity, temperature, 0.0) * area * stepSeconds, enthalpy - minimumEnthalpy);
         enthalpy -= emitted;
@@ -75,7 +86,7 @@ void adjustMobileDepth(CoolingChannelState& state, std::size_t face, double newW
     for (std::size_t face = 0; face < state.faceDepthWeights.size(); ++face) {
         const double nextFraction = coolCell(face + 1);
         const double mobileDepthWeight = std::sqrt(std::min(previousFraction, nextFraction));
-        adjustMobileDepth(state, face, mobileDepthWeight, massPerMeter * geometry.referenceDepthMeters);
+        if (!adjustMobileDepth(state, face, mobileDepthWeight, massPerMeter * geometry.referenceDepthMeters)) return false;
         previousFraction = nextFraction;
     }
     return finite && std::isfinite(state.radiatedJoules);
@@ -88,6 +99,9 @@ std::optional<CoolingChannelState> advanceCoolingChannel(
     const CoolingChannelState& state, double stepSeconds) {
     if (state.cellEnthalpiesJoules.size() != state.channel.cellSurfaceOffsetsMeters.size() ||
         state.faceDepthWeights.size() != state.channel.faceVelocitiesMetersPerSecond.size() ||
+        !(state.radiatedJoules >= 0.0 && std::isfinite(state.radiatedJoules)) ||
+        !std::isfinite(material.specificHeatCapacityJoulesPerKilogramKelvin) ||
+        !std::isfinite(material.phase.liquidusKelvin) || !std::isfinite(material.phase.fusionEnthalpyJoulesPerKilogram) ||
         !(material.phase.solidusKelvin > 0.0 && material.phase.liquidusKelvin > material.phase.solidusKelvin &&
             material.phase.fusionEnthalpyJoulesPerKilogram >= 0.0 && material.specificHeatCapacityJoulesPerKilogramKelvin > 0.0 &&
             material.emissivity >= 0.0 && material.emissivity <= 1.0)) {
@@ -95,7 +109,13 @@ std::optional<CoolingChannelState> advanceCoolingChannel(
     }
     auto advanced = freeSurfaceChannel::advanceFreeSurfaceChannel(geometry, state.channel, stepSeconds, state.faceDepthWeights);
     if (!advanced) return std::nullopt;
-    if (stepSeconds == 0.0) return state;
+    if (stepSeconds == 0.0) {
+        for (std::size_t cell = 0; cell < state.cellEnthalpiesJoules.size(); ++cell) {
+            const double mass = readCoolingChannelCellMassKilograms(geometry, state, cell);
+            if (!validEnthalpy(state.cellEnthalpiesJoules[cell], minimumEnthalpyJoules(material, mass))) return std::nullopt;
+        }
+        return state;
+    }
     CoolingChannelState result{std::move(*advanced), state.cellEnthalpiesJoules, state.faceDepthWeights, state.radiatedJoules};
     if (!transferLiquidEnthalpy(geometry, material, state, result, stepSeconds) ||
         !coolAndUpdateMobileDepth(geometry, material, result, stepSeconds)) return std::nullopt;

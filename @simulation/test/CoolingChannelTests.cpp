@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numeric>
 
 namespace derivean::simulation::test {
@@ -86,8 +87,13 @@ constexpr double stepSeconds = 1.0 / 120.0;
 int runCoolingChannelTests() {
     const bool flat = flatTemperatureMatchesAnalyticCooling();
     const bool solid = locksDeformedWetSample();
-    std::printf("[cooling-channel] flat analytic cooling=%d, locks transferred relief=%d\n", flat, solid);
-    return !(flat && solid);
+    auto invalidState = initializeLiquidCoolingChannel(geometry, material, {{0.0}, {}});
+    invalidState.cellEnthalpiesJoules.front() = std::numeric_limits<double>::quiet_NaN();
+    const bool rejectsInvalidState = !advanceCoolingChannel(geometry, material, invalidState, 0.0) &&
+        !advanceCoolingChannel(geometry, material, invalidState, stepSeconds);
+    std::printf("[cooling-channel] flat analytic cooling=%d, locks transferred relief=%d, rejects invalid state=%d\n",
+        flat, solid, rejectsInvalidState);
+    return !(flat && solid && rejectsInvalidState);
 }
 
 } // namespace derivean::simulation::test

@@ -165,7 +165,9 @@ int runFreeSurfaceLab(SDL_Window* window) {
                         case SDLK_2: applyTimeControl({TimeAction::Jump, 60.0}); break;
                         case SDLK_3: applyTimeControl({TimeAction::Jump, 3600.0}); break;
                         case SDLK_4: applyTimeControl({TimeAction::Jump, orbit::secondsPerDay}); break;
-                        case SDLK_SPACE: applyTimeControl({playing ? TimeAction::Pause : TimeAction::Live}); break;
+                        case SDLK_SPACE:
+                            applyTimeControl({playing || pendingJumpSteps > 0 ? TimeAction::Pause : TimeAction::Live});
+                            break;
                         default: break;
                     }
                     break;
