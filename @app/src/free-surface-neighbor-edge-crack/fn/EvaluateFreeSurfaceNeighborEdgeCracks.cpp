@@ -23,8 +23,10 @@ std::array<std::optional<FreeSurfaceNeighborEdgeCrack>, preparedDepthFractions.s
             .planeStrainModulusPascals = planeStrainModulus,
             .toughnessPascalRootMeters = toughnessPascalRootMeters,
         };
-        const auto before = evaluateTensileEdgeCrack(specimen, loading.axialForceBeforeNewtons);
-        const auto after = evaluateTensileEdgeCrack(specimen, loading.axialForceAfterNewtons);
+        const auto before = evaluateRestrainedTensileEdgeCrack(
+            specimen, loading.axialForceBeforeNewtons, loading.frameComplianceBeforeMetersPerNewton);
+        const auto after = evaluateRestrainedTensileEdgeCrack(
+            specimen, loading.axialForceAfterNewtons, loading.frameComplianceAfterMetersPerNewton);
         if (before && after) results[sample] = FreeSurfaceNeighborEdgeCrack{*before, *after};
     }
     return results;

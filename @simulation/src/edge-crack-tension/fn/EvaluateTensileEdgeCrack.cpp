@@ -11,6 +11,17 @@
 namespace derivean::simulation::edgeCrackTension {
 namespace {
 
+[[nodiscard]] bool positiveFinite(double value) noexcept {
+    return value > 0.0 && std::isfinite(value);
+}
+
+[[nodiscard]] bool validSpecimen(const TensileEdgeCrackSpecimen& specimen, double area) noexcept {
+    return positiveFinite(specimen.thicknessMeters) && positiveFinite(specimen.frontWidthMeters) &&
+        positiveFinite(area) && positiveFinite(specimen.toughnessPascalRootMeters) &&
+        positiveFinite(specimen.planeStrainModulusPascals) &&
+        specimen.startingDepthFraction > 0.0 && specimen.startingDepthFraction <= maximumCalibratedCrackDepthFraction;
+}
+
 [[nodiscard]] double normalizedIntensity(double fraction) noexcept {
     double factor = 0.0;
     for (auto coefficient = tensileGeometryCoefficients.rbegin(); coefficient != tensileGeometryCoefficients.rend(); ++coefficient)
@@ -59,13 +70,8 @@ namespace {
 
 std::optional<TensileEdgeCrackResponse> evaluateTensileEdgeCrack(
     const TensileEdgeCrackSpecimen& specimen, double axialForceNewtons) noexcept {
-    const auto positiveFinite = [](double value) { return value > 0.0 && std::isfinite(value); };
     const double area = specimen.thicknessMeters * specimen.frontWidthMeters;
-    if (!positiveFinite(specimen.thicknessMeters) || !positiveFinite(specimen.frontWidthMeters) ||
-        !positiveFinite(area) || !positiveFinite(specimen.toughnessPascalRootMeters) ||
-        !positiveFinite(specimen.planeStrainModulusPascals) || !std::isfinite(axialForceNewtons) ||
-        !(specimen.startingDepthFraction > 0.0 && specimen.startingDepthFraction <= maximumCalibratedCrackDepthFraction))
-        return std::nullopt;
+    if (!validSpecimen(specimen, area) || !std::isfinite(axialForceNewtons)) return std::nullopt;
 
     const double tensileStress = std::max(0.0, axialForceNewtons) / area;
     const double intensityScale = tensileStress * std::sqrt(std::numbers::pi * specimen.thicknessMeters);
@@ -96,6 +102,74 @@ std::optional<TensileEdgeCrackResponse> evaluateTensileEdgeCrack(
     // At fixed force, half the actuator work increases elastic storage and half drives fracture.
     result.externalWorkJoules = 2.0 * release;
     result.elasticEnergyIncreaseJoules = release;
+    result.fractureWorkJoules = std::min(fracture, release);
+    result.excessReleaseJoules = release - result.fractureWorkJoules;
+    return result;
+}
+
+std::optional<RestrainedTensileEdgeCrackResponse> evaluateRestrainedTensileEdgeCrack(
+    const TensileEdgeCrackSpecimen& specimen, double uncrackedAxialForceNewtons,
+    double uncrackedFrameComplianceMetersPerNewton) noexcept {
+    using Status = RestrainedTensileEdgeCrackResponse::Status;
+    const double area = specimen.thicknessMeters * specimen.frontWidthMeters;
+    if (!validSpecimen(specimen, area) || !std::isfinite(uncrackedAxialForceNewtons) ||
+        !positiveFinite(uncrackedFrameComplianceMetersPerNewton)) return std::nullopt;
+
+    // Bower §9.4.4. Integrate dC/da = 2 b (K/F)^2 / E' using the same tensile geometry.
+    const double complianceScale = (2.0 * std::numbers::pi / specimen.planeStrainModulusPascals) /
+        specimen.frontWidthMeters;
+    const double openingForce = std::max(0.0, uncrackedAxialForceNewtons);
+    const double intensityPerNewton = std::sqrt(std::numbers::pi * specimen.thicknessMeters) / area;
+    const auto frameComplianceAt = [&](double depthFraction) {
+        return uncrackedFrameComplianceMetersPerNewton + complianceScale * integratedIntensitySquared(0.0, depthFraction);
+    };
+    const auto forceAt = [&](double depthFraction) {
+        return openingForce * (uncrackedFrameComplianceMetersPerNewton / frameComplianceAt(depthFraction));
+    };
+    const auto intensityAt = [&](double depthFraction) {
+        return forceAt(depthFraction) * intensityPerNewton * normalizedIntensity(depthFraction);
+    };
+    const double cap = maximumCalibratedCrackDepthFraction;
+    if (!positiveFinite(frameComplianceAt(cap)) || !positiveFinite(intensityPerNewton)) return std::nullopt;
+
+    const double start = specimen.startingDepthFraction;
+    const double startDepth = start * specimen.thicknessMeters;
+    const double initialIntensity = intensityAt(start);
+    const double capIntensity = intensityAt(cap);
+    if (!std::isfinite(initialIntensity) || !std::isfinite(capIntensity)) return std::nullopt;
+    RestrainedTensileEdgeCrackResponse result{Status::Held, startDepth, startDepth, initialIntensity,
+        initialIntensity, forceAt(start)};
+    if (initialIntensity < specimen.toughnessPascalRootMeters) return result;
+
+    // K at fixed ends can have a maximum, but no intervening minimum for this fit. If
+    // both endpoints are driven the whole interval is driven. See the fit proof in architecture.md.
+    double end = cap;
+    result.status = Status::FitLimit;
+    if (capIntensity < specimen.toughnessPascalRootMeters) {
+        double lower = start;
+        double upper = cap;
+        for (int step = 0; step < std::numeric_limits<double>::digits + 1; ++step) {
+            const double middle = std::midpoint(lower, upper);
+            if (middle == lower || middle == upper) break;
+            if (intensityAt(middle) >= specimen.toughnessPascalRootMeters) lower = middle;
+            else upper = middle;
+        }
+        end = lower;
+        result.status = end > start ? Status::Arrested : Status::Held;
+    }
+
+    const double complianceIncrease = complianceScale * integratedIntensitySquared(start, end);
+    const double finalForce = forceAt(end);
+    result.finalDepthMeters = end * specimen.thicknessMeters;
+    result.finalIntensityPascalRootMeters = intensityAt(end);
+    result.forceDropNewtons = result.initialOpeningForceNewtons * (complianceIncrease / frameComplianceAt(end));
+    // Fixed ends do no work. Use the exact stored-energy difference without subtracting nearly equal energies.
+    const double release = (0.5 * (finalForce * complianceIncrease)) * result.initialOpeningForceNewtons;
+    const double fracture = ((specimen.toughnessPascalRootMeters / specimen.planeStrainModulusPascals) *
+        specimen.toughnessPascalRootMeters) * (area * (end - start));
+    const double tolerance = 64.0 * std::numeric_limits<double>::epsilon() * std::max(release, fracture);
+    if (!std::isfinite(release) || !std::isfinite(fracture) || release + tolerance < fracture) return std::nullopt;
+    result.elasticEnergyReleasedJoules = release;
     result.fractureWorkJoules = std::min(fracture, release);
     result.excessReleaseJoules = release - result.fractureWorkJoules;
     return result;

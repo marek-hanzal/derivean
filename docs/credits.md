@@ -168,7 +168,9 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 ### Edge crack opening in tension
 
 - **Brown, W. F., Jr., & Srawley, J. E. (1966).** *Plane Strain Crack Toughness Testing of High Strength Metallic Materials.* ASTM STP 410. [ASTM](https://store.astm.org/stp410-eb.html). **Shi, L. (2023).** *Computations and Measurements of the Stress Intensity Factors of Cracked/Notched Plates by the Finite Element and Digital Image Correlation Methods.* PhD thesis, University of Manchester, Table 3.2. [University of Manchester](https://research.manchester.ac.uk/en/studentTheses/computations-and-measurements-of-the-stress-intensity-factors-of-/).
-  - **Informs:** The polynomial and calibrated depth interval for a finite strip with a single sharp edge under uniform tension in `@simulation/src/edge-crack-tension`. The held-force [neighbor flaw trial](architecture.md#existing-edge-flaw-under-the-captured-axial-load) uses the existing lower [olivine toughness](#edge-crack-opening-in-bending) and the existing [forsterite moduli](#solid-elasticity).
+  - **Informs:** The polynomial and calibrated depth interval for a finite strip with a single sharp edge under uniform tension in `@simulation/src/edge-crack-tension`. The [neighbor flaw trials](architecture.md#existing-edge-flaw-under-the-captured-axial-load) use the existing lower [olivine toughness](#edge-crack-opening-in-bending) and the existing [forsterite moduli](#solid-elasticity).
+- **Bower, A. F. (2010).** *Applied Mechanics of Solids.* CRC Press. [§9.4.3–9.4.4](https://solidmechanics.org/Text/Chapter9_4/Chapter9_4.php#Sect9_4_4).
+  - **Informs:** Plane-strain Mode I energy release and its relation to the change in compliance as a crack grows, used for the fixed-end tensile trial.
 
 ## Planetary Geometry & Numerical Methods
 

@@ -8,6 +8,8 @@ namespace derivean::simulation::test {
 namespace {
 
 using edgeCrackTension::evaluateTensileEdgeCrack;
+using edgeCrackTension::evaluateRestrainedTensileEdgeCrack;
+using RestrainedStatus = edgeCrackTension::RestrainedTensileEdgeCrackResponse::Status;
 
 constexpr edgeCrackTension::TensileEdgeCrackSpecimen specimen{
     .thicknessMeters = 1.0,
@@ -63,13 +65,47 @@ constexpr edgeCrackTension::TensileEdgeCrackSpecimen specimen{
             grown->excessReleaseJoules, 1.0e-16);
 }
 
+[[nodiscard]] bool keepsClosedOrSubcriticalTipsAndReachesFitLimit() {
+    constexpr double compliantFrame = 1.0e-5;
+    const auto closed = evaluateRestrainedTensileEdgeCrack(specimen, -2.0, compliantFrame);
+    const auto held = evaluateRestrainedTensileEdgeCrack(specimen, 1.0, compliantFrame);
+    const auto limit = evaluateRestrainedTensileEdgeCrack(specimen, 2.0, compliantFrame);
+    if (!closed || !held || !limit) return false;
+    // The light load would be supercritical at sixty percent, but cannot propagate from its starting tip.
+    return closed->status == RestrainedStatus::Held && closed->initialOpeningForceNewtons == 0.0 &&
+        held->status == RestrainedStatus::Held && held->finalDepthMeters == held->initialDepthMeters &&
+        held->elasticEnergyReleasedJoules == 0.0 && limit->status == RestrainedStatus::FitLimit &&
+        limit->finalDepthMeters == edgeCrackTension::maximumCalibratedCrackDepthFraction &&
+        limit->initialOpeningForceNewtons < 2.0 && limit->forceDropNewtons > 0.0 &&
+        limit->finalIntensityPascalRootMeters > specimen.toughnessPascalRootMeters &&
+        !evaluateRestrainedTensileEdgeCrack(specimen, 2.0, 0.0);
+}
+
+[[nodiscard]] bool arrestsAndBalancesEnergyAtFixedEnds() {
+    const auto stopped = evaluateRestrainedTensileEdgeCrack(specimen, 2.0, 5.0e-7);
+    // Independent high-precision polynomial integration and the direct difference of stored energies at D = 1 µm.
+    constexpr double referenceRelease = 2.342421201272159e-7;
+    constexpr double referenceFracture = 2.204585814042206e-7;
+    return stopped && stopped->status == RestrainedStatus::Arrested &&
+        near(stopped->finalDepthMeters, 0.4102292907021103) &&
+        near(stopped->initialOpeningForceNewtons, 1.2824710694614694) &&
+        near(stopped->initialOpeningForceNewtons - stopped->forceDropNewtons, 0.8139868292070376) &&
+        near(stopped->finalIntensityPascalRootMeters, specimen.toughnessPascalRootMeters) &&
+        near(stopped->elasticEnergyReleasedJoules, referenceRelease, 1.0e-18) &&
+        near(stopped->fractureWorkJoules, referenceFracture, 1.0e-18) &&
+        near(stopped->excessReleaseJoules, referenceRelease - referenceFracture, 1.0e-18);
+}
+
 } // namespace
 
 int runTensileEdgeCrackTests() {
     const bool screen = distinguishesClosureAndSubcriticalTension();
     const bool growth = advancesAndAccountsForWorkAtFixedForce();
-    std::printf("[tensile edge crack] closed and held=%d, advancing tip and work=%d\n", screen, growth);
-    return !(screen && growth);
+    const bool restrained = keepsClosedOrSubcriticalTipsAndReachesFitLimit();
+    const bool arrest = arrestsAndBalancesEnergyAtFixedEnds();
+    std::printf("[tensile edge crack] closed and held=%d, advancing tip and work=%d, fixed ends=%d, arrest and balance=%d\n",
+        screen, growth, restrained, arrest);
+    return !(screen && growth && restrained && arrest);
 }
 
 } // namespace derivean::simulation::test

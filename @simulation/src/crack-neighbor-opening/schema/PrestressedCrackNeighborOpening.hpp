@@ -9,6 +9,8 @@ struct PrestressedCrackNeighborOpening {
     double placementForceNewtons;
     double axialForceBeforeNewtons;
     double axialForceAfterNewtons;
+    double frameComplianceBeforeMetersPerNewton;
+    double frameComplianceAfterMetersPerNewton;
     double peakTensionBeforePascals;
     double peakTensionIncreasePascals;
     double tensileLimitPascals;

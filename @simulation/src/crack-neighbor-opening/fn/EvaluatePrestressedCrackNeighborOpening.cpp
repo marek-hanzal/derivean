@@ -27,17 +27,19 @@ std::optional<PrestressedCrackNeighborOpening> evaluatePrestressedCrackNeighborO
     if (!std::isfinite(tensionBefore) || !std::isfinite(tensionAfter)) return std::nullopt;
 
     // Removal releases the neighbor's own stored energy and unloads the remaining parallel stiffness.
-    const auto releaseForCut = [&](double neighborForceNewtons, double remainingStiffnessNewtonsPerMeter) {
-        return 0.5 * neighborForceNewtons * (neighborForceNewtons / preload.stiffnessNewtonsPerMeter +
-            neighborForceNewtons / remainingStiffnessNewtonsPerMeter);
+    const double stripCompliance = 1.0 / preload.stiffnessNewtonsPerMeter;
+    const double beforeCompliance = stripCompliance + 1.0 / driverWithBridge;
+    const double afterCompliance = stripCompliance + 1.0 / driverStiffnessNewtonsPerMeter;
+    const auto releaseForCut = [](double neighborForceNewtons, double frameCompliance) {
+        return (0.5 * (neighborForceNewtons * frameCompliance)) * neighborForceNewtons;
     };
-    const auto opening = assessCrackNeighborOpening(releaseForCut(forceBefore, driverWithBridge),
-        releaseForCut(forceAfter, driverStiffnessNewtonsPerMeter), preload.cutAreaSquareMeters,
+    const auto opening = assessCrackNeighborOpening(releaseForCut(forceBefore, beforeCompliance),
+        releaseForCut(forceAfter, afterCompliance), preload.cutAreaSquareMeters,
         preload.singleFaceEnergyJoulesPerSquareMeter, tensionBefore >= preload.tensileLimitPascals,
         tensionAfter >= preload.tensileLimitPascals);
     if (!opening) return std::nullopt;
     return PrestressedCrackNeighborOpening{*opening, preload.placementForceNewtons, forceBefore, forceAfter,
-        tensionBefore, tensionIncrease, preload.tensileLimitPascals};
+        beforeCompliance, afterCompliance, tensionBefore, tensionIncrease, preload.tensileLimitPascals};
 }
 
 } // namespace derivean::simulation::crackNeighborOpening
