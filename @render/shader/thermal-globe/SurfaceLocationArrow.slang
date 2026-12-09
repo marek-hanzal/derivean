@@ -2,6 +2,8 @@
 
 static const float2 arrowRearCorner = float2(36.0, 92.0);
 static const float2 arrowRearNotch = float2(0.0, 64.0);
+// Both halves are triangles sharing the tip and notch. Their common centroid height is their mean vertex height.
+static const float arrowCenterY = (arrowRearCorner.y + arrowRearNotch.y) / 3.0;
 
 float distanceToArrowEdge(float2 point, float2 start, float2 end) {
     const float2 edge = end - start;
@@ -9,8 +11,9 @@ float distanceToArrowEdge(float2 point, float2 start, float2 end) {
     return length(point - (start + alongEdge * edge));
 }
 
-// Local positive Y runs from the tip back toward the tail. The front-on size is in drawable pixels.
-float3 shadeSurfaceLocationArrow(float3 displayColor, float2 offset, float edgeWidth, float opacity) {
+// Local positive Y runs back toward the tail. The front-on size is in drawable pixels.
+float3 shadeSurfaceLocationArrow(float3 displayColor, float2 centeredOffset, float edgeWidth, float opacity) {
+    const float2 offset = centeredOffset + float2(0.0, arrowCenterY);
     const float2 tip = float2(0.0, 0.0);
     const float outlinePixels = 4.0;
     const float2 point = float2(abs(offset.x), offset.y);
@@ -58,8 +61,9 @@ float3 drawGlobeSurfaceLocationArrow(float3 displayColor, float3 normal, float3 
     const float projectionPixels = markerHeadingAndProjectionScale.w * verticalPixelSize;
     const float2 offset = projectedGlobeMarkerOffset(normal, markerNormal, heading, right, referenceEyeRadius, projectionPixels);
     const float maximumEdgeWidth = 6.0;
-    if (any(float2(abs(offset.x), offset.y) > arrowRearCorner + 0.5 * maximumEdgeWidth) ||
-        offset.y < -0.5 * maximumEdgeWidth) return displayColor;
+    const float offsetFromTipY = offset.y + arrowCenterY;
+    if (any(float2(abs(offset.x), offsetFromTipY) > arrowRearCorner + 0.5 * maximumEdgeWidth) ||
+        offsetFromTipY < -0.5 * maximumEdgeWidth) return displayColor;
     const float2 adjacentRight = projectedGlobeMarkerOffset(normal + rightDirectionStep, markerNormal, heading, right,
         referenceEyeRadius, projectionPixels);
     const float2 adjacentDown = projectedGlobeMarkerOffset(normal + downDirectionStep, markerNormal, heading, right,

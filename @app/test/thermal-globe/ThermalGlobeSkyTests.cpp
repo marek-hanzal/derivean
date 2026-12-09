@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 #include "ThermalGlobeMapChecks.hpp"
+#include "ThermalGlobeMarkerChecks.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
