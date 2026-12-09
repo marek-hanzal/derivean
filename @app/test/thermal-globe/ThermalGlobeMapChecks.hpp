@@ -114,19 +114,22 @@ bool verifyThermalGlobePlayerMarker(const RenderFrame& renderFrame, const ReadPi
     unmapPixels();
 
     const int normalSphere = redHeight(camera);
-    auto zoomedSphere = camera;
-    zoomedSphere.orbitalDistanceUnits = (camera.orbitalDistanceUnits + engine::globe::orbitalGlobeRenderRadius) / 2.0f;
-    const int enlargedSphere = redHeight(zoomedSphere);
+    auto sphereView = camera;
+    sphereView.orbitalDistanceUnits = engine::globe::orbitalGlobeRenderRadius + 2.0f;
+    const int nearSphere = redHeight(sphereView);
+    sphereView.orbitalDistanceUnits = 65.0f;
+    const int farSphere = redHeight(sphereView);
     camera.orbitalFlatMapEnabled = true;
     const int normalMap = redHeight(camera);
-    camera.orbitalFlatZoom = 2.0f;
-    const int enlargedMap = redHeight(camera);
-    const auto doubles = [](int normal, int enlarged) {
-        return normal >= 39 && normal <= 46 && std::abs(enlarged - 2 * normal) <= 3;
+    camera.orbitalFlatZoom = 8.0f;
+    const int zoomedMap = redHeight(camera);
+    const auto sameHeight = [normalSphere](int height) {
+        return std::abs(height - normalSphere) <= 1;
     };
-    const bool passed = shape && doubles(normalSphere, enlargedSphere) && doubles(normalMap, enlargedMap);
-    std::printf("[thermal-globe-marker] compass shape=%d, globe %d/%d px, flat %d/%d px (%s)\n",
-        shape, normalSphere, enlargedSphere, normalMap, enlargedMap, passed ? "PASS" : "FAIL");
+    const bool passed = shape && normalSphere >= 39 && normalSphere <= 46 && sameHeight(nearSphere) &&
+        sameHeight(farSphere) && sameHeight(normalMap) && sameHeight(zoomedMap);
+    std::printf("[thermal-globe-marker] compass shape=%d, globe %d/%d/%d px (far/default/near), flat %d/%d px (%s)\n",
+        shape, farSphere, normalSphere, nearSphere, normalMap, zoomedMap, passed ? "PASS" : "FAIL");
     return passed;
 }
 

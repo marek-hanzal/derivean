@@ -19,27 +19,22 @@ namespace derivean::render::world {
 namespace {
 
 [[nodiscard]] glm::vec4 projectSurfaceLocation(const engine::camera::CameraState& camera, glm::vec3 observer,
-    const glm::mat4& viewProjection, glm::vec2 mapScale, float viewportAspectRatio,
-    const std::optional<glm::dvec3>& direction) noexcept {
+    const glm::mat4& viewProjection, glm::vec2 mapScale, const std::optional<glm::dvec3>& direction) noexcept {
     if (!direction) return {};
-    constexpr engine::camera::CameraState referenceCamera{};
     if (camera.orbitalFlatMapEnabled) {
-        const auto referenceMapScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, referenceCamera.orbitalFlatZoom);
         const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees({direction->x, direction->y, direction->z});
         constexpr double radiansPerDegree = std::numbers::pi / 180.0;
         const double longitude = std::remainder(geographic.longitudeDegrees * radiansPerDegree -
             camera.orbitalFlatCenterLonRadians, 2.0 * std::numbers::pi);
         const double latitude = geographic.latitudeDegrees * radiansPerDegree - camera.orbitalFlatCenterLatRadians;
         return {static_cast<float>(longitude / std::numbers::pi) * mapScale.x,
-            static_cast<float>(latitude / (0.5 * std::numbers::pi)) * mapScale.y, 1.0f, mapScale.y / referenceMapScale.y};
+            static_cast<float>(latitude / (0.5 * std::numbers::pi)) * mapScale.y, 1.0f, 0.0f};
     }
     constexpr float globeRadius = engine::globe::orbitalGlobeRenderRadius;
-    const float surfaceDistance = camera.orbitalDistanceUnits - globeRadius;
     const auto normal = glm::vec3(*direction);
-    if (surfaceDistance <= 0.0f || glm::dot(normal, observer) < globeRadius) return {};
+    if (camera.orbitalDistanceUnits <= globeRadius || glm::dot(normal, observer) < globeRadius) return {};
     const auto clip = viewProjection * glm::vec4{normal * globeRadius, 1.0f};
-    // At the center of the projection, linear magnification is inverse to distance from the surface.
-    return {clip.x / clip.w, clip.y / clip.w, 1.0f, (referenceCamera.orbitalDistanceUnits - globeRadius) / surfaceDistance};
+    return {clip.x / clip.w, clip.y / clip.w, 1.0f, 0.0f};
 }
 
 } // namespace
@@ -107,7 +102,7 @@ bool drawThermalGlobe(
         },
         .mapScaleAndVisibility = {mapScale.x, mapScale.y, camera.orbitalFlatMapEnabled ? 1.0f : 0.0f, camera.orbitalUnlitEnabled ? 1.0f : 0.0f},
         .spaceSky = spaceSky,
-        .surfaceLocationArrow = projectSurfaceLocation(camera, observer, viewProjection, mapScale, viewportAspectRatio, playerDirection),
+        .surfaceLocationArrow = projectSurfaceLocation(camera, observer, viewProjection, mapScale, playerDirection),
         .regionalMapOptions = {}, .regionalDirections = {}, .regionalColors = {}, .regionalNeighborGroups = {},
     };
     if (regionalMap != nullptr) {

@@ -25,7 +25,7 @@ Tab opens the navigation globe centered on the current position. Dragging rotate
 
 G toggles the navigation grid in both projections and both map layers. It starts visible. Use the same cell centers and neighbors as the regional simulation. The shader measures each neighboring bisector in screen pixels using derivatives of the projected direction, so the antialiased stroke keeps its width as the view zooms.
 
-The compass marker anchors its tip to the projected player location. Its red and black faces share a black outline and a notched rear. The marker is 46 drawable pixels high at the default zoom. It follows the flat projection scale, or scales inversely with the camera's distance to the nearest point on the globe. Antialiasing keeps a one-pixel transition at the edge.
+The compass marker anchors its tip to the projected player location. Its red and black faces share a black outline and a notched rear. The marker is 46 drawable pixels high at every zoom level in both projections. Antialiasing keeps a one-pixel transition at the edge.
 
 ### Year zero after the Theia impact
 
