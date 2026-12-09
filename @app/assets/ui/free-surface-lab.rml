@@ -79,8 +79,8 @@
         <div class="panel-heading simulation-time-heading thermal-transfer-heading">
             <span>Neighbor edge flaw</span><span id="neighbor-edge-crack-status" class="metric-value"></span>
         </div>
-        <div class="metric-row"><span class="metric-label">30% initial depth</span><span id="neighbor-edge-crack-shallow" class="metric-value"></span></div>
-        <div class="metric-row"><span class="metric-label">50% initial depth</span><span id="neighbor-edge-crack-deep" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">30% flaw</span><span id="neighbor-edge-crack-shallow" class="metric-value"></span></div>
+        <div class="metric-row"><span class="metric-label">50% flaw</span><span id="neighbor-edge-crack-deep" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">30% tip before / after</span><span id="neighbor-edge-crack-intensity" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">50% start force · drop</span><span id="neighbor-edge-crack-unloading" class="metric-value"></span></div>
         <div class="metric-row"><span class="metric-label">Toughness · olivine</span><span id="neighbor-edge-crack-toughness" class="metric-value"></span></div>
