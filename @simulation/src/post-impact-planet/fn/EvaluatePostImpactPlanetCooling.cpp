@@ -62,7 +62,6 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
     auto advanceRegion = [&](std::size_t region, std::size_t workerSlot) noexcept {
         if (stop.stop_requested()) return;
         auto& column = trial.columns[region];
-        column = current.columns[region];
         const auto heat = gatherPostImpactPlanetHeat(grid, session.adjacency, session.setup, current, column,
             session.initialEnthalpy[region], region, stepSeconds);
         if (!heat) return;
