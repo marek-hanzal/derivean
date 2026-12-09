@@ -210,6 +210,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     const auto unmapPixels = [&] { SDL_UnmapGPUTransferBuffer(device, download.get()); };
     const bool regionalMap = verifyThermalGlobeMapLayers(camera, static_cast<float>(width) / height,
         renderFrame, readCenterPixel, unmapPixels);
+    const bool globeAxis = verifyThermalGlobeAxis(height, renderFrame, readCenterPixel, unmapPixels);
     const bool playerMarker = verifyThermalGlobePlayerMarker(renderFrame, readCenterPixel, unmapPixels);
     const bool hotSurfaceKeepsColor = yearZero[0] > 180 && yearZero[0] < 252 && yearZero[0] > yearZero[1] + 8 &&
         yearZero[1] > yearZero[2] + 8 && convectingSurface[0] > convectingSurface[1] + 25 &&
@@ -230,7 +231,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         "limb Sun %.1f/%.1f and Moon %.1f/%.1f | 1440x900 submit-to-fence %.2f ms (%s).\n",
         litRim, nightSide, sun, zoomedSun, moon, zoomedMoon, ribbon, darkSky, coveredSun, visibleSun, coveredMoon, visibleMoon,
         initialFrameMilliseconds, passed ? "PASS" : "FAIL");
-    return passed && hotSurfaceKeepsColor && surfaceGlowFades && regionalMap && playerMarker;
+    return passed && hotSurfaceKeepsColor && surfaceGlowFades && regionalMap && globeAxis && playerMarker;
 }
 
 } // namespace derivean::application::test

@@ -13,6 +13,7 @@ struct ThermalGlobeUniforms {
     float4 mapScaleAndVisibility;
     SpaceSkyLayout spaceSky;
     float4 surfaceLocationArrow;
+    float4 projectedGlobeAxis;
     float4 regionalMapOptions;
     float4 regionalDirections[postImpactPlanetRegionCount];
     float4 regionalColors[postImpactPlanetRegionCount];

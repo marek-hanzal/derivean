@@ -87,6 +87,53 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
 }
 
 template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>
+bool verifyThermalGlobeAxis(int drawableHeight, const RenderFrame& renderFrame, const ReadPixel& readPixel,
+    const UnmapPixels& unmapPixels) {
+    simulation::postImpact::PostImpactPlanetCooling uniformCooling{};
+    uniformCooling.surfaceTemperaturesKelvin.fill(100.0);
+    const auto uniformMap = render::world::buildPlanetTemperatureMap(uniformCooling);
+    engine::camera::CameraState camera{};
+    camera.orbitalElevationRadians = 0.0f;
+    const auto poleRow = [drawableHeight](const engine::camera::CameraState& view) {
+        return static_cast<int>(std::lround(0.5f * drawableHeight * engine::globe::orbitalGlobeRenderRadius /
+            (view.orbitalDistanceUnits * std::tan(0.5f * view.verticalFieldOfViewRadians))));
+    };
+    const auto measureGuide = [&](const engine::camera::CameraState& view) {
+        if (!renderFrame(view, 100.0f, &uniformMap, false)) return 0;
+        const int row = poleRow(view);
+        const auto northRing = readPixel(3, -row);
+        const auto southRing = readPixel(3, row);
+        const auto northLetter = readPixel(18, -row);
+        // The horizontal stroke crosses a different pixel row at each fractional pole projection.
+        const int southLetterRed = std::max({readPixel(23, row - 6)[0], readPixel(23, row - 7)[0], readPixel(23, row - 8)[0]});
+        const bool poles = northRing[2] > 215 && northRing[1] > 180 && southRing[0] > 230 &&
+            northLetter[2] > 215 && southLetterRed > 230;
+        const auto background = readPixel(6, 9);
+        int strokeWidth = 0;
+        for (int column = -5; column <= 5; ++column) {
+            const auto pixel = readPixel(column, 9);
+            strokeWidth += std::abs(pixel[2] - background[2]) > 10;
+        }
+        unmapPixels();
+        return poles ? strokeWidth : 0;
+    };
+    const int normalWidth = measureGuide(camera);
+    auto zoomed = camera;
+    zoomed.orbitalDistanceUnits = 21.0f;
+    const int zoomedWidth = measureGuide(zoomed);
+    camera.orbitalFlatMapEnabled = true;
+    if (!renderFrame(camera, 100.0f, &uniformMap, false)) return false;
+    const int row = poleRow(camera);
+    const bool flatMapClear = readPixel(0, 9) == readPixel(6, 9) &&
+        readPixel(18, -row) == readPixel(40, -row) && readPixel(23, row - 6) == readPixel(40, row - 6);
+    unmapPixels();
+    const bool passed = normalWidth > 0 && normalWidth <= 4 && normalWidth == zoomedWidth && flatMapClear;
+    std::printf("[thermal-globe-axis] pole labels and stroke %d/%d px, flat map clear=%d (%s)\n",
+        normalWidth, zoomedWidth, flatMapClear, passed ? "PASS" : "FAIL");
+    return passed;
+}
+
+template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>
 bool verifyThermalGlobePlayerMarker(const RenderFrame& renderFrame, const ReadPixel& readPixel, const UnmapPixels& unmapPixels) {
     engine::camera::CameraState camera{};
     camera.orbitalAzimuthRadians = 0.0f;

@@ -25,6 +25,8 @@ Tab opens the navigation globe centered on the current position. Dragging rotate
 
 G toggles the navigation grid in both projections and both map layers. It starts visible. Use the same cell centers and neighbors as the regional simulation. The shader measures each neighboring bisector in screen pixels using derivatives of the projected direction, so the antialiased stroke keeps its width as the view zooms.
 
+The spherical map projects the north and south poles on the world's vertical axis. The axis extends 16% beyond each pole and is dashed over the globe. A filled pole dot marks the near side and a hollow dot marks a pole behind the visible surface. Zoom transforms the axis and pole positions while the strokes and letter badges are drawn in screen pixels.
+
 The compass marker anchors its tip to the projected player location. Its red and black faces share a black outline and a notched rear. The marker is 92 drawable pixels high at every zoom level in both projections. Antialiasing keeps a one-pixel transition at the edge.
 
 ### Year zero after the Theia impact

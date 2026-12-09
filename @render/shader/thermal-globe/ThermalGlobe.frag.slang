@@ -1,3 +1,4 @@
+#include "globe-axis/GlobeAxis.slang"
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "thermal-globe/ThermalGlobeUniforms.slang"
 #include "thermal-globe/SampleThermalGlobeRegions.slang"
@@ -85,7 +86,9 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
     }
     if (planetCoverage >= 1.0) {
         const float3 shadedColor = temperatureMap ? globeColor : encodeLinearToSrgb(globeColor);
-        const float3 displayColor = showGrid ? drawThermalGlobeGrid(shadedColor, gridDistance, 1.0) : shadedColor;
+        const float3 gridColor = showGrid ? drawThermalGlobeGrid(shadedColor, gridDistance, 1.0) : shadedColor;
+        const float3 displayColor = regionalMap ? drawGlobeAxis(gridColor, input.clipCoordinates, pixelSize,
+            uniforms.projectedGlobeAxis, 1.0, cameraPosition.y, radius) : gridColor;
         return float4(drawSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.surfaceLocationArrow), 1.0);
     }
 
@@ -94,7 +97,9 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
     const float3 skyColor = applyAgxToneMapping(skyRadiance, exposure);
     const float3 shadedColor = temperatureMap ? lerp(encodeLinearToSrgb(skyColor), globeColor, planetCoverage) :
         encodeLinearToSrgb(lerp(skyColor, globeColor, planetCoverage));
-    const float3 displayColor = showGrid ? drawThermalGlobeGrid(shadedColor, gridDistance, planetCoverage) : shadedColor;
+    const float3 gridColor = showGrid ? drawThermalGlobeGrid(shadedColor, gridDistance, planetCoverage) : shadedColor;
+    const float3 displayColor = regionalMap ? drawGlobeAxis(gridColor, input.clipCoordinates, pixelSize,
+        uniforms.projectedGlobeAxis, planetCoverage, cameraPosition.y, radius) : gridColor;
     return float4(drawSurfaceLocationArrow(displayColor,
         input.clipCoordinates, pixelSize, uniforms.surfaceLocationArrow), 1.0);
 }

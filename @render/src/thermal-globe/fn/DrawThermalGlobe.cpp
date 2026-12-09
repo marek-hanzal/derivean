@@ -2,6 +2,7 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "globe-axis/fn/ProjectGlobeAxis.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "planet-temperature-map/schema/PlanetTemperatureMap.hpp"
@@ -103,9 +104,13 @@ bool drawThermalGlobe(
         .mapScaleAndVisibility = {mapScale.x, mapScale.y, camera.orbitalFlatMapEnabled ? 1.0f : 0.0f, camera.orbitalUnlitEnabled ? 1.0f : 0.0f},
         .spaceSky = spaceSky,
         .surfaceLocationArrow = projectSurfaceLocation(camera, observer, viewProjection, mapScale, playerDirection),
+        .projectedGlobeAxis = {},
         .regionalMapOptions = {}, .regionalDirections = {}, .regionalColors = {}, .regionalNeighborGroups = {},
     };
     if (regionalMap != nullptr) {
+        if (!camera.orbitalFlatMapEnabled) {
+            uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, engine::globe::orbitalGlobeRenderRadius);
+        }
         uniforms.regionalMapOptions = {1.0f, showSurfaceTemperature ? 1.0f : 0.0f, showRegionGrid ? 1.0f : 0.0f, 0.0f};
         uniforms.regionalDirections = regionalMap->directions;
         uniforms.regionalColors = showSurfaceTemperature ? regionalMap->temperatureColors : regionalMap->emissionColors;
