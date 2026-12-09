@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cooling-settling-sphere/schema/CoupledSphereShellReading.hpp"
+#include "radial-cooling/schema/ConvectiveHeatReadings.hpp"
 
 #include <vector>
 
@@ -16,6 +17,7 @@ struct CoupledSphereState {
     double enthalpyChangeJoules;
     double bindingEnergyChangeJoules;
     double emittedJoules;
+    radialCooling::ConvectiveHeatReadings convection{};
 };
 
 } // namespace derivean::simulation::coolingSettlingSphere

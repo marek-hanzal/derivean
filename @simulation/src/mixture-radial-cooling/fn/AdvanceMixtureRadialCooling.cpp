@@ -28,7 +28,8 @@ namespace {
         const double slope = trial.equilibrium.temperatureSlopeKelvinPerJoule;
         const double unforcedLocal = trial.equilibrium.temperatureKelvin - slope * trial.trialChangeJoulesPerSquareMeter;
         const double stepResponse = stepSeconds * slope;
-        const double inwardConductance = shell.inwardConductanceWattsPerSquareMeterKelvin;
+        const double inwardConductance = shell.inwardConductanceWattsPerSquareMeterKelvin +
+            shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin;
         const double effectiveConductance = inwardConductance / (1.0 + inwardConductance * inwardResponse);
         trial.inwardHeatingAtReferenceWattsPerSquareMeter = effectiveConductance *
             (inwardUnforcedTemperatureKelvin - unforcedLocal);

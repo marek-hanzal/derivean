@@ -13,4 +13,19 @@ std::optional<simulation::coolingSettlingSphere::CoupledSphereState> computeCool
         referenceCoupledConductivityWattsPerMeterKelvin, referenceCoupledEmissivity, 16U, stop);
 }
 
+CoolingSettlingPreviewResult computeCoolingSettlingPreviewResult(
+    double elapsedSeconds, bool compareConvection, std::stop_token stop
+) {
+    using namespace simulation::coolingSettlingSphere;
+    CoolingSettlingPreviewResult result{.elapsedSeconds = elapsedSeconds, .state = computeCoolingSettlingPreview(elapsedSeconds, stop)};
+    if (compareConvection && result.state) {
+        result.convectingState = evaluateCoolingSettlingSphere(referenceCoolingSettlingMixture, elapsedSeconds,
+            referenceCoupledConductivityWattsPerMeterKelvin, referenceCoupledEmissivity, 16U, stop, referenceCoupledConvection);
+        if (!result.convectingState) {
+            result.state.reset();
+        }
+    }
+    return result;
+}
+
 } // namespace derivean::application::ui

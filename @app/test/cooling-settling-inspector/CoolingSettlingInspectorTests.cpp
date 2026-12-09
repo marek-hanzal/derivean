@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <thread>
 
 namespace derivean::application::test {
@@ -124,6 +125,74 @@ bool verifyCoolingSettlingInspector(const render::device::GraphicsDevice& graphi
     const bool passed = initial && second && later && reset && resetDuringJump && solidLayer && radiationBalanceVisible;
     std::printf("[test] Whole-sphere cooling shows a solid layer and supports resetting background jumps: %s\n", passed ? "PASS" : "FAIL");
     return passed;
+}
+
+bool verifyCoolingSettlingComparison(const render::device::GraphicsDevice& graphicsDevice) {
+    input::DesktopViewport viewport{1280, 720, 1280U, 720U};
+    ui::DiagnosticHud inspector;
+    if (!inspector.initialize(graphicsDevice, viewport.pixelWidth, viewport.pixelHeight, 1.0f,
+            "ui/cooling-settling-convection.rml") || !ui::publishCoolingSettlingSphere(inspector, 0.0, true)) {
+        return false;
+    }
+    auto* context = Rml::GetContext("derivean-diagnostics-overlay");
+    auto* document = context == nullptr ? nullptr : context->GetDocument(0);
+    auto* hourButton = document == nullptr ? nullptr : document->GetElementById("jump-one-hour");
+    if (hourButton == nullptr) {
+        return false;
+    }
+    const auto content = [&](const char* identifier) {
+        const auto* element = document->GetElementById(identifier);
+        return element == nullptr ? Rml::String{} : element->GetInnerRML();
+    };
+    const auto value = [&](const char* identifier) {
+        const auto reading = content(identifier);
+        char* end = nullptr;
+        const double number = std::strtod(reading.c_str(), &end);
+        return end != reading.c_str() ? number : std::numeric_limits<double>::quiet_NaN();
+    };
+    const bool matchingStart = content("sphere-conductive-temperature") == content("sphere-convecting-temperature") &&
+        value("sphere-convecting-temperature") > 1800.0 && value("sphere-convecting-convection-flux") == 0.0;
+    engine::world::SimulationWorldState worldState{};
+    worldState.isSimulationPaused = true;
+    input::DesktopInputState inputState{};
+    context->Update();
+    const auto center = hourButton->GetAbsoluteOffset(Rml::BoxArea::Border) + 0.5f * hourButton->GetBox().GetSize(Rml::BoxArea::Border);
+    SDL_Event event{};
+    event.button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.x = center.x;
+    event.button.y = center.y;
+    input::handleDesktopEvent(event, nullptr, inspector, worldState, inputState, viewport);
+    event.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    input::handleDesktopEvent(event, nullptr, inspector, worldState, inputState, viewport);
+    engine::world::applyDirectTimeJump(worldState);
+    ui::CoolingSettlingPreviewWorker worker{true};
+    if (worldState.elapsedSimulationSeconds != 3600.0 ||
+        !ui::updateCoolingSettlingPreview(inspector, worker, worldState, true) || content("coupled-sphere-pending").empty()) {
+        return false;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!content("coupled-sphere-pending").empty()) {
+        if (std::chrono::steady_clock::now() >= deadline || !ui::updateCoolingSettlingPreview(inspector, worker, worldState, false)) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const double conductiveTemperature = value("sphere-conductive-temperature");
+    const double convectingTemperature = value("sphere-convecting-temperature");
+    const double conductiveThickness = value("sphere-conductive-solid-layer");
+    const double convectingThickness = value("sphere-convecting-solid-layer");
+    const double peakFlux = value("sphere-convecting-convection-flux");
+    const bool effectVisible = convectingTemperature - conductiveTemperature > 1.0 &&
+        conductiveThickness - convectingThickness > 0.5 && peakFlux > 3500.0 && peakFlux < 4000.0 &&
+        value("sphere-convecting-radiation") > value("sphere-conductive-radiation");
+    const bool balanced = content("sphere-conductive-iron") == content("sphere-convecting-iron") &&
+        content("sphere-conductive-silicate") == content("sphere-convecting-silicate") &&
+        std::abs(value("sphere-conductive-energy-error")) < 1.0e-6 && std::abs(value("sphere-convecting-energy-error")) < 1.0e-6;
+    std::printf("[test] First hour of coupled cooling: %.3f / %.3f K, %.3f / %.3f mm, convection %.1f W/m². Start %s, effect %s, balance %s.\n",
+        conductiveTemperature, convectingTemperature, conductiveThickness, convectingThickness, peakFlux,
+        matchingStart ? "PASS" : "FAIL", effectVisible ? "PASS" : "FAIL", balanced ? "PASS" : "FAIL");
+    return matchingStart && effectVisible && balanced;
 }
 
 } // namespace derivean::application::test

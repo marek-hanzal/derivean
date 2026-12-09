@@ -1,0 +1,15 @@
+.sphere-comparison-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8dp;
+    padding: 3dp 0;
+}
+
+.sphere-comparison-quantity {
+    width: 42%;
+}
+
+.sphere-comparison-value {
+    flex: 1;
+    text-align: right;
+}

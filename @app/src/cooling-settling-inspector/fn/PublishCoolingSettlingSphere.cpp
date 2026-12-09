@@ -8,19 +8,30 @@
 
 namespace derivean::application::ui {
 
+namespace {
+
+bool publishCoolingSettlingReadings(DiagnosticHud& inspector, const CoolingSettlingPreviewResult& result) {
+    if (!result.state) {
+        return false;
+    }
+    if (result.convectingState) {
+        inspector.updateCoolingSettlingComparison(*result.state, *result.convectingState);
+    } else {
+        inspector.updateCoolingSettlingSphere(*result.state);
+    }
+    return true;
+}
+
+} // namespace
+
 void DiagnosticHud::setCoolingSettlingPending(bool pending) {
     if (document_ != nullptr) {
         setDocumentElementText(*document_, "coupled-sphere-pending", pending ? "Calculating time jump…" : "");
     }
 }
 
-bool publishCoolingSettlingSphere(DiagnosticHud& inspector, double elapsedSeconds) {
-    const auto state = computeCoolingSettlingPreview(elapsedSeconds);
-    if (!state) {
-        return false;
-    }
-    inspector.updateCoolingSettlingSphere(*state);
-    return true;
+bool publishCoolingSettlingSphere(DiagnosticHud& inspector, double elapsedSeconds, bool compareConvection) {
+    return publishCoolingSettlingReadings(inspector, computeCoolingSettlingPreviewResult(elapsedSeconds, compareConvection));
 }
 
 bool updateCoolingSettlingPreview(DiagnosticHud& inspector, CoolingSettlingPreviewWorker& worker,
@@ -41,8 +52,7 @@ bool updateCoolingSettlingPreview(DiagnosticHud& inspector, CoolingSettlingPrevi
         .isSimulationPaused = worldState.isSimulationPaused,
         .worldElapsedSimulationClock = worldState.elapsedSimulationClock,
     });
-    inspector.updateCoolingSettlingSphere(*result->state);
-    return true;
+    return publishCoolingSettlingReadings(inspector, *result);
 }
 
 } // namespace derivean::application::ui

@@ -155,6 +155,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** Reynolds-dependent hindrance exponent for `@simulation/src/droplet-settling/fn/ComputeSettlingLaw.cpp`.
 - **Bower, D. J., Sanan, P., & Wolf, A. S. (2018).** *Numerical solution of a non-linear conservation law applicable to the interior dynamics of partially molten planets.* Physics of the Earth and Planetary Interiors, 274, 49–62. https://doi.org/10.1016/j.pepi.2017.11.004
   - **Informs:** Viscous and inertial mixing-length branches and the distance-to-boundary mixing length (equations 3–8) in `@simulation/src/thermal-convection/fn/ComputeConvectiveDiffusivity.cpp` and `@simulation/src/radial-cooling/fn/PrepareRadialConvection.cpp`.
+  - **Informs:** Reuse of that heat-transport law for the mobile carrier in `@simulation/src/mixture-radial-convection/fn/PrepareMixtureRadialConvection.cpp`.
 - **Krieger, I. M., & Dougherty, T. J. (1959).** *A mechanism for non-Newtonian flow in suspensions of rigid spheres.* Transactions of the Society of Rheology, 3(1), 137–152. https://doi.org/10.1122/1.548848
   - **Informs:** Crystal-suspension viscosity and intrinsic viscosity 2.5 for rigid spheres in `@simulation/src/thermal-convection/fn/ComputeConvectiveDiffusivity.cpp`.
 - **Solomatov, V. S. (2000).** *Fluid Dynamics of a Terrestrial Magma Ocean.* In R. M. Canup & K. Righter (Eds.), *Origin of the Earth and Moon* (pp. 323–338). University of Arizona Press. https://doi.org/10.2307/j.ctv1v7zdmm.23

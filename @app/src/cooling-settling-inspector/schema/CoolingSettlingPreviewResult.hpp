@@ -9,6 +9,7 @@ namespace derivean::application::ui {
 struct CoolingSettlingPreviewResult {
     double elapsedSeconds;
     std::optional<simulation::coolingSettlingSphere::CoupledSphereState> state;
+    std::optional<simulation::coolingSettlingSphere::CoupledSphereState> convectingState;
 };
 
 } // namespace derivean::application::ui

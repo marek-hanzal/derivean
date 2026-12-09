@@ -72,6 +72,8 @@ public:
     void updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling);
     void setCoolingSettlingPending(bool pending);
     void updateCoolingSettlingSphere(const simulation::coolingSettlingSphere::CoupledSphereState& state);
+    void updateCoolingSettlingComparison(const simulation::coolingSettlingSphere::CoupledSphereState& conductive,
+        const simulation::coolingSettlingSphere::CoupledSphereState& convecting);
     bool initializeElasticSamplePreview(ElasticSampleMode mode = ElasticSampleMode::Compression);
     bool initializeViscousMomentumPreview();
     bool initializeConnectedColumnPreview();

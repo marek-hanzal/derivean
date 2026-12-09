@@ -9,7 +9,7 @@ namespace derivean::application::ui {
 class DiagnosticHud;
 class CoolingSettlingPreviewWorker;
 
-[[nodiscard]] bool publishCoolingSettlingSphere(DiagnosticHud& inspector, double elapsedSeconds);
+[[nodiscard]] bool publishCoolingSettlingSphere(DiagnosticHud& inspector, double elapsedSeconds, bool compareConvection = false);
 
 [[nodiscard]] bool updateCoolingSettlingPreview(DiagnosticHud& inspector, CoolingSettlingPreviewWorker& worker,
     const engine::world::SimulationWorldState& worldState, bool timeChanged);

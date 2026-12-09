@@ -51,7 +51,9 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         return 1;
     }
     const Preview preview = previewWindow.kind;
-    const bool useShortJumps = preview == Preview::SettlingInterface || preview == Preview::CoolingSettlingSphere;
+    const bool compareSphereConvection = preview == Preview::CoolingSettlingConvection;
+    const bool useCoolingWorker = preview == Preview::CoolingSettlingSphere || compareSphereConvection;
+    const bool useShortJumps = preview == Preview::SettlingInterface || useCoolingWorker;
     const bool drawGlobe = preview == Preview::Globe || preview == Preview::SettledCooling;
     auto* thermalPipeline = drawGlobe ? render::world::acquireThermalGlobePipeline(graphicsDevice) : nullptr;
     if (drawGlobe && thermalPipeline == nullptr) {
@@ -124,8 +126,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
     }
 
     using CoolingWorker = std::optional<application::ui::CoolingSettlingPreviewWorker>;
-    auto coolingWorker = preview == Preview::CoolingSettlingSphere ? CoolingWorker{std::in_place} : CoolingWorker{};
-
+    auto coolingWorker = useCoolingWorker ? CoolingWorker{std::in_place, compareSphereConvection} : CoolingWorker{};
     while (inputState.applicationRunning) {
         const double elapsedBeforeInput = worldState.elapsedSimulationSeconds;
         const double heatBeforeInput = heatRemovedJoules;

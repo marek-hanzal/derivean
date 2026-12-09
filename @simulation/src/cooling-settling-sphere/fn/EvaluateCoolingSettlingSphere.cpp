@@ -6,6 +6,7 @@
 #include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "mixture-radial-cooling/fn/BuildMixtureCoolingShells.hpp"
+#include "mixture-radial-convection/fn/PrepareMixtureRadialConvection.hpp"
 #include "settling-enthalpy/fn/EquilibrateSettlingShell.hpp"
 #include "settling-enthalpy/fn/MeasureSettlingRegion.hpp"
 #include "radiating-surface/fn/ComputeRadiationResistanceLength.hpp"
@@ -20,7 +21,8 @@ namespace derivean::simulation::coolingSettlingSphere {
 
 std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
     settlingEnthalpy::CoupledSettlingConfiguration configuration, double elapsedSeconds,
-    double conductivity, double emissivity, std::uint32_t samplesPerDoubling, std::stop_token stop
+    double conductivity, double emissivity, std::uint32_t samplesPerDoubling, std::stop_token stop,
+    std::optional<thermalConvection::ThermalConvectionProperties> convection
 ) {
     const auto& sphere = configuration.sphere;
     const auto& material = sphere.material;
@@ -32,6 +34,11 @@ std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
         !positiveFinite(material.carrierDynamicViscosityPascalSeconds) || !positiveFinite(material.dropletDiameterMeters) ||
         !(elapsedSeconds >= 0.0) || !std::isfinite(elapsedSeconds) ||
         !(emissivity >= 0.0 && emissivity <= 1.0) || samplesPerDoubling == 0U) {
+        return std::nullopt;
+    }
+    if (convection && (!positiveFinite(convection->volumetricThermalExpansionPerKelvin) ||
+        !positiveFinite(convection->meltDynamicViscosityPascalSeconds) ||
+        !(convection->maximumMobileSolidFraction > 0.0 && convection->maximumMobileSolidFraction <= 1.0))) {
         return std::nullopt;
     }
     configuration.referenceTemperatureKelvin = 0.0;
@@ -83,6 +90,10 @@ std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
     auto trial = shells;
     while (elapsed < elapsedSeconds && !stop.stop_requested()) {
         const double settlingStep = prepareSphereSettling(configuration, area, shells, faces);
+        if (convection && !mixtureRadialConvection::prepareMixtureRadialConvection(
+                shells, faces, configuration, *convection, surfaceTemperature)) {
+            return std::nullopt;
+        }
         double step = std::min({elapsedSeconds - elapsed, std::max(firstStep, elapsed * (growth - 1.0)), settlingStep});
         bool accepted = false;
         while (elapsed + step > elapsed && !stop.stop_requested()) {

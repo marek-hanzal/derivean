@@ -46,6 +46,13 @@ CoupledSphereState readCoolingSettlingSphere(const settlingEnthalpy::CoupledSett
         const double faceArea = 4.0 * std::numbers::pi * face.radiusMeters * face.radiusMeters;
         const double flux = faceArea > 0.0 ? face.transfer.inwardRateCubicMetersPerSecond *
             material.dispersedDensityKilogramsPerCubicMeter / faceArea : 0.0;
+        if (shellIndex + 1U < shells.size() && faceArea > 0.0) {
+            const double convectiveFlux = shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin *
+                (shells[shellIndex + 1U].equilibrium.temperatureKelvin - temperature) * (surfaceArea / faceArea);
+            if (convectiveFlux > state.convection.peakOutwardFluxWattsPerSquareMeter) {
+                state.convection = {convectiveFlux, shell.inwardBoundaryDepthMeters};
+            }
+        }
         state.shells.push_back({outerDepth, shell.inwardBoundaryDepthMeters, temperature,
             materialEnthalpy::equilibriumMeltFraction(configuration.dispersedEnthalpy, temperature, isothermalMelt),
             materialEnthalpy::equilibriumMeltFraction(configuration.carrierEnthalpy, temperature, isothermalMelt),

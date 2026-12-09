@@ -7,8 +7,8 @@
 
 namespace derivean::application::ui {
 
-CoolingSettlingPreviewWorker::CoolingSettlingPreviewWorker()
-    : worker_([this](std::stop_token stop) { run(stop); }) {}
+CoolingSettlingPreviewWorker::CoolingSettlingPreviewWorker(bool compareConvection)
+    : compareConvection_(compareConvection), worker_([this](std::stop_token stop) { run(stop); }) {}
 
 CoolingSettlingPreviewWorker::~CoolingSettlingPreviewWorker() {
     worker_.request_stop();
@@ -40,10 +40,10 @@ void CoolingSettlingPreviewWorker::run(std::stop_token lifetimeStop) {
         activeStop_ = std::stop_source{};
         const auto requestStop = activeStop_.get_token();
         lock.unlock();
-        auto state = computeCoolingSettlingPreview(elapsedSeconds, requestStop);
+        auto result = computeCoolingSettlingPreviewResult(elapsedSeconds, compareConvection_, requestStop);
         lock.lock();
         if (!requestStop.stop_requested() && !lifetimeStop.stop_requested()) {
-            ready_ = CoolingSettlingPreviewResult{elapsedSeconds, std::move(state)};
+            ready_ = std::move(result);
         }
     }
 }

@@ -183,6 +183,20 @@ int runCoolingSettlingSphereTests() {
         std::abs((grownLayer->enthalpyChangeJoules + grownLayer->emittedJoules + grownLayer->bindingEnergyChangeJoules) /
             grownLayer->depositedHeatJoules) < 1.0e-5,
         "the ten-minute run maintains constituent mass and independently measured energy balance");
+    const auto convecting = evaluateCoolingSettlingSphere(configuration, 600.0, conductivity, emissivity, 16U, {}, referenceCoupledConvection);
+    if (convecting && grownLayer) {
+        expect(convecting->convection.peakOutwardFluxWattsPerSquareMeter > 0.0 &&
+            convecting->convection.peakFluxDepthMeters > convecting->solidCarrierLayerDepthMeters &&
+            grownLayer->convection.peakOutwardFluxWattsPerSquareMeter == 0.0,
+            "only the convecting mixture carries convective heat below the solid surface");
+        expect(std::abs(convecting->dispersedMassKilograms / initial->dispersedMassKilograms - 1.0) < 1.0e-12 &&
+            std::abs(convecting->carrierMassKilograms / initial->carrierMassKilograms - 1.0) < 1.0e-12 &&
+            std::abs((convecting->enthalpyChangeJoules + convecting->emittedJoules + convecting->bindingEnergyChangeJoules) /
+                std::max(convecting->emittedJoules, convecting->depositedHeatJoules)) < 1.0e-6,
+            "adding a convective face flux conserves both species and the radiative and binding energy ledger");
+    } else {
+        expect(false, "both branches reach ten minutes");
+    }
     std::stop_source cancelled;
     cancelled.request_stop();
     expect(!evaluateCoolingSettlingSphere(configuration, 3600.0, conductivity, emissivity, 16U, cancelled.get_token()),

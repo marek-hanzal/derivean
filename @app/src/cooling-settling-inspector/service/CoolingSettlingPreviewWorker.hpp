@@ -12,7 +12,7 @@ namespace derivean::application::ui {
 
 class CoolingSettlingPreviewWorker {
 public:
-    CoolingSettlingPreviewWorker();
+    explicit CoolingSettlingPreviewWorker(bool compareConvection = false);
     ~CoolingSettlingPreviewWorker();
 
     CoolingSettlingPreviewWorker(const CoolingSettlingPreviewWorker&) = delete;
@@ -29,6 +29,7 @@ private:
     std::optional<double> pendingSeconds_;
     std::optional<CoolingSettlingPreviewResult> ready_;
     std::stop_source activeStop_;
+    const bool compareConvection_;
     std::jthread worker_;
 };
 
