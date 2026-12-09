@@ -137,6 +137,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     };
     surface.voxelGridVisible = showVoxelGrid;
     if (depthProjection) *depthProjection = {surface.viewProjection, view.eyeMeters};
+    if (heatingPatch && heatingPatch->fixtureFaces.size() > surface.voxelFaces.size()) return false;
     const auto voxelFaceCount = heatingPatch != nullptr ?
         configureSurfaceVoxelMesh(surface, explorer, radiusMeters, *heatingPatch) : 0U;
     surface.regionalGeometry.y = surfaceVoxelLayersPerMeter;

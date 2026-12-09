@@ -116,6 +116,13 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1.* OpenStax. [§15.5 Damped Oscillations](https://openstax.org/books/university-physics-volume-1/pages/15-5-damped-oscillations).
   - **Informs:** The linear damped oscillator and its three root regimes in `@simulation/src/damped-oscillator/fn/AdvanceDampedOscillator.cpp`.
 
+## Free-surface flow
+
+- **Peixoto, P. S. (2026).** *Staggered grids in 2D: rotation, conservation and tides*, §§2–3. Atmosphere and Ocean Dynamics, Lecture 6. [Course notes](https://users.ime.usp.br/~pedrosp/courses/polimi-cgfd/lectures/06-finite-volumes/notes.html).
+  - **Informs:** Linear shallow-water continuity and momentum, cell depth and face velocity staggering, and the cancelling shared face fluxes in `@simulation/src/free-surface-channel/fn/AdvanceFreeSurfaceChannel.cpp`.
+- **Ascher, U. M., & Reich, S. (1999).** *The Midpoint Scheme and Variants for Hamiltonian Systems: Advantages and Pitfalls.* SIAM Journal on Scientific Computing, 21(3), 1045–1065. [DOI](https://doi.org/10.1137/S1064827597316059).
+  - **Informs:** The implicit midpoint integration and preservation of quadratic energy for the discrete linear system in `@simulation/src/free-surface-channel/fn/AdvanceFreeSurfaceChannel.cpp`. The tridiagonal reduction follows from the one-dimensional grid.
+
 ## Planetary Geometry & Numerical Methods
 
 - **DeRivean, original implementation.** [Engine Origin, revision 8dcee47f](https://github.com/marek-hanzal/derivean/tree/8dcee47f).

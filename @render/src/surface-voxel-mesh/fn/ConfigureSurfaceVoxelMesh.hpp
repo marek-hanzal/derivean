@@ -10,6 +10,8 @@
 #include "surface-strip-mesh/fn/BuildSurfaceStripFaces.hpp"
 #include "surface-voxel-mesh/fn/BuildSurfaceVoxelFaces.hpp"
 
+#include <algorithm>
+
 namespace derivean::render::world {
 
 [[nodiscard]] inline std::uint32_t configureSurfaceVoxelMesh(PlanetSurfaceUniforms& uniforms,
@@ -40,11 +42,16 @@ namespace derivean::render::world {
             static_cast<float>(surfaceVoxelColumnElevationMeters(relief.columns[column]))};
     }
     const auto faces = std::span{uniforms.voxelFaces};
+    if (!patch.fixtureFaces.empty()) {
+        std::ranges::copy(patch.fixtureFaces, faces.begin());
+        uniforms.liquidFixtureEmission = {patch.fixtureEmission, 0.0f};
+        return static_cast<std::uint32_t>(patch.fixtureFaces.size());
+    }
     auto faceCount = buildSurfaceVoxelFaces(relief, faces.first<maximumSurfaceVoxelFaces>()).size();
     if (relief.shearPlacement) {
         static const auto carrierEmission = computeSurfaceEmissionRadiance(
             ::derivean::simulation::phaseChange::dryPeridotitePhaseChange.liquidusKelvin);
-        uniforms.shearCarrierEmission = {carrierEmission, 0.0f};
+        uniforms.liquidFixtureEmission = {carrierEmission, 0.0f};
         const auto shearFaces = std::span<SurfaceVoxelFace, maximumSurfaceShearFaces>{faces.data() + faceCount, maximumSurfaceShearFaces};
         faceCount += buildSurfaceShearFaces(relief, shearFaces);
     }

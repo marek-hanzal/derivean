@@ -1,3 +1,4 @@
+#include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "preview-window/fn/RunDesktopPreview.hpp"
 #include "preview-window/fn/SelectPreview.hpp"
@@ -27,8 +28,13 @@ int main(int argumentCount, char** argumentValues) {
         SDL_Quit();
         return 1;
     }
-    const int exitCode = preview.kind == derivean::application::Preview::Surface ? derivean::application::runPlanetSurface(mainWindow) :
-        derivean::application::runDesktopPreview(mainWindow, preview);
+    using derivean::application::Preview;
+    int exitCode;
+    switch (preview.kind) {
+        case Preview::Surface: exitCode = derivean::application::runPlanetSurface(mainWindow); break;
+        case Preview::FreeSurface: exitCode = derivean::application::runFreeSurfaceLab(mainWindow); break;
+        default: exitCode = derivean::application::runDesktopPreview(mainWindow, preview); break;
+    }
     SDL_DestroyWindow(mainWindow);
     SDL_Quit();
     return exitCode;

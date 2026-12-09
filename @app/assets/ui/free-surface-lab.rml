@@ -1,0 +1,29 @@
+<rml>
+<head>
+    <title>DeRivean · Free surface</title>
+    <link type="text/rcss" href="hud.rcss"/>
+    <link type="text/rcss" href="thermal-globe.rcss"/>
+</head>
+<body>
+    <div class="diagnostic-card simulation-time-card">
+        <div class="panel-heading simulation-time-heading">
+            <span>Free surface</span><span id="simulation-time" class="metric-value"></span>
+        </div>
+        <div class="time-jump-group simulation-time-actions">
+            <button id="reset-time" class="time-jump-button">Reset</button>
+            <button id="jump-one-second" class="time-jump-button">+1 s</button>
+            <button id="live-time" class="time-jump-button">Run</button>
+            <button id="pause-time" class="time-jump-button">Pause</button>
+        </div>
+    </div>
+    <div class="inspector-stack">
+        <div class="diagnostic-card">
+            <div class="panel-heading">Closed channel</div>
+            <div class="metric-row"><span class="metric-label">Initial level</span><span id="free-surface-start" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Center depth</span><span id="free-surface-center" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Mass drift</span><span id="free-surface-mass-drift" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Energy drift</span><span id="free-surface-energy-drift" class="metric-value"></span></div>
+        </div>
+    </div>
+</body>
+</rml>

@@ -104,6 +104,7 @@ public:
     bool initializeElasticSamplePreview(ElasticSampleMode mode = ElasticSampleMode::Compression);
     bool initializeViscousMomentumPreview();
     bool initializeConnectedColumnPreview();
+    void publishFreeSurfaceLab(bool flatStart, double depthMeters, double massDriftKilograms, double energyDriftJoules);
     bool initializePlasticShearPreview();
     bool initializeInclinedShearPreview();
     bool initializeGranularSlopePreview();

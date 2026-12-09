@@ -22,7 +22,7 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 heatingPatchOrigin{};
     glm::vec4 patchGeometry{}; // Width, half extent, reserved, columns per side.
     std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPatchColumnCount> patchColumns{}; // Emission and occupied top.
-    glm::vec4 shearCarrierEmission{};
+    glm::vec4 liquidFixtureEmission{};
     std::array<SurfaceVoxelFace, maximumSurfaceVoxelFaces + maximumSurfaceShearFaces + maximumSurfaceDropFaces +
         maximumSurfaceStripFaces> voxelFaces{};
     glm::uvec4 regionalGeometry{}; // x: wall offset, y: layers per metre, z: mixed roofs, w: transition roofs. Offsets count float4 words.

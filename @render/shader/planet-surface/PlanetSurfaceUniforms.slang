@@ -19,7 +19,7 @@ struct PlanetSurfaceUniforms {
     float4 heatingPatchOrigin;
     float4 patchGeometry; // Width, half extent, reserved, columns per side.
     float4 patchColumns[9]; // Emission and occupied top.
-    float4 shearCarrierEmission;
+    float4 liquidFixtureEmission;
     SurfaceVoxelFace voxelFaces[75];
     uint4 regionalGeometry; // x: wall offset, y: layers per metre, z: mixed roofs, w: transition roofs. Offsets count float4 words.
     uint voxelGridVisible;

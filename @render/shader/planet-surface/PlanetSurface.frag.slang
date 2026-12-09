@@ -31,7 +31,7 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
     }
     float3 thermalRadiance = uniforms.emissionRadiance.xyz;
     if (region == 10u) {
-        thermalRadiance = uniforms.shearCarrierEmission.xyz;
+        thermalRadiance = uniforms.liquidFixtureEmission.xyz;
     } else if (region != 0u) {
         thermalRadiance = uniforms.patchColumns[region - 1u].xyz;
     }

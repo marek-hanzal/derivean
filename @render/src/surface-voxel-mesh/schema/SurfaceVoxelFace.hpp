@@ -13,6 +13,8 @@ inline constexpr std::size_t maximumSurfaceVoxelFaces = ::derivean::simulation::
 inline constexpr std::size_t maximumSurfaceShearFaces = 15;
 inline constexpr std::size_t maximumSurfaceDropFaces = 11;
 inline constexpr std::size_t maximumSurfaceStripFaces = 16;
+inline constexpr float surfaceLiquidFixtureMaterial =
+    static_cast<float>(::derivean::simulation::postImpact::postImpactPatchColumnCount + 1);
 
 struct alignas(16) SurfaceVoxelFace {
     glm::vec4 footprintMeters; // Minimum east/south, then maximum east/south.
