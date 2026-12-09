@@ -130,7 +130,7 @@ target("derivean-gpu-tests")
         "src/thermal-column-pair-inspector/**.cpp", "src/thermal-buoyancy-inspector/**.cpp",
         "src/thermal-circulation-inspector/**.cpp",
         "src/post-impact-inspector/**.cpp", "src/post-impact-cooling-inspector/**.cpp",
-        "src/planet-surface-heating/**.cpp", "src/planet-surface-clock/**.cpp",
+        "src/planet-surface-heating/**.cpp", "src/planet-surface-clock/**.cpp", "src/planet-surface-inspector/**.cpp",
         "src/planet-surface-navigation/**.cpp", "src/planet-surface-input/**.cpp", "src/planet-surface-teleport/**.cpp",
         "src/planet-event-map/**.cpp", "src/planet-event-cluster/**.cpp",
         "src/planet-map-inspector/**.cpp", "src/regional-lid-load-inspector/**.cpp", "src/post-impact-origin-inspector/**.cpp",

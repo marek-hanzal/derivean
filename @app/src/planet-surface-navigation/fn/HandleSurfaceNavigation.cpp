@@ -25,6 +25,7 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             controls.jump = false;
             controls.lastSpaceAtNanoseconds = std::numeric_limits<std::uint64_t>::max();
             controls.lookCaptured = false;
+            controls.recaptureAfterInspection = false;
             SDL_SetWindowRelativeMouseMode(window, false);
             if (navigation.opened) centerSurfaceNavigationOn(navigation.camera,
                 surfaceExplorerDirection(explorer, radiusMeters), aspectRatio);
@@ -86,7 +87,10 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
         return true;
     }
     if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-        input::applyOrbitalScroll(navigation.camera, event.wheel.y, aspectRatio);
+        const float wheel = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
+        if (!inspector.processPlanetSurfaceHudWheel(event.wheel.mouse_x, event.wheel.mouse_y, wheel)) {
+            input::applyOrbitalScroll(navigation.camera, wheel, aspectRatio);
+        }
         return true;
     }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) navigation.pressedAt.reset();

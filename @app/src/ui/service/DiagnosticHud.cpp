@@ -115,6 +115,7 @@ void DiagnosticHud::shutdown() noexcept {
     viscousMomentumControls_.reset();
     elasticSampleControls_.reset();
     planetEventControls_.reset();
+    planetSurfaceInspector_.reset();
     if (document_ != nullptr) {
         document_->Close();
         document_ = nullptr;
@@ -148,6 +149,9 @@ void DiagnosticHud::resizeViewport(
     if (context_ != nullptr) {
         context_->SetDimensions(Rml::Vector2i(static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)));
         context_->SetDensityIndependentPixelRatio(displayDensityScale_);
+    }
+    if (planetSurfaceInspector_) {
+        planetSurfaceInspector_->updateLayout(static_cast<float>(viewportWidthPixels_) / displayDensityScale_);
     }
 }
 

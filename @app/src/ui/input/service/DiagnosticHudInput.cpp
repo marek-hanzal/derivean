@@ -75,9 +75,9 @@ bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
     }
     Rml::Element* hoveredElement = context_->GetHoverElement();
     while (hoveredElement != nullptr) {
-        if (hoveredElement->GetTagName() == "button" || hoveredElement->GetId() == "surface-map-layers" ||
-            hoveredElement->GetId() == "surface-planet-size" ||
-            hoveredElement->GetId() == "surface-impact-origin" ||
+        if (hoveredElement->GetTagName() == "button" || hoveredElement->GetId() == "surface-map-panels" ||
+            hoveredElement->GetId() == "surface-inspector" ||
+            hoveredElement->GetId() == "surface-time-controls" ||
             hoveredElement->GetId() == "surface-map-scale" ||
             hoveredElement->GetId() == "planet-event-panel" ||
             hoveredElement->GetId() == "planet-event-popup") {
@@ -95,6 +95,20 @@ void DiagnosticHud::processMouseMotion(float logicalPositionX, float logicalPosi
     const int pixelX = static_cast<int>(std::lround(logicalPositionX * displayDensityScale_));
     const int pixelY = static_cast<int>(std::lround(logicalPositionY * displayDensityScale_));
     context_->ProcessMouseMove(pixelX, pixelY, 0);
+}
+
+bool DiagnosticHud::processPlanetSurfaceHudWheel(float logicalPositionX, float logicalPositionY, float wheelDelta) {
+    if (!context_) return false;
+    processMouseMotion(logicalPositionX, logicalPositionY);
+    for (auto* element = context_->GetHoverElement(); element; element = element->GetParentNode()) {
+        const auto& identifier = element->GetId();
+        if (identifier == "surface-inspector" ||
+            (identifier == "surface-map-panels" && element->GetScrollHeight() > element->GetClientHeight())) {
+            context_->ProcessMouseWheel(-wheelDelta, 0);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool DiagnosticHud::processMouseButtonDown(float logicalPositionX, float logicalPositionY, int buttonIndex) {

@@ -32,6 +32,7 @@
 #include "world/type/FrameDiagnosticReport.hpp"
 
 #include "planet-surface-heating/service/SurfaceHeatingControls.hpp"
+#include "planet-surface-inspector/service/PlanetSurfaceInspectorControls.hpp"
 #include "post-impact-ledge/schema/PostImpactLedgeReading.hpp"
 #include "planet-surface-shear/service/SurfaceShearControls.hpp"
 
@@ -44,7 +45,7 @@
 #include <optional>
 #include <vector>
 
-namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceShearTrial; struct FreeSurfaceLabReading; struct FreeSurfaceBendingTrial; }
+namespace derivean::application { struct SurfaceCoolingReadings; struct PlanetSurfaceInspectorReading; struct SurfaceShearTrial; struct FreeSurfaceLabReading; struct FreeSurfaceBendingTrial; }
 namespace derivean::application::freeSurfaceThermalOnset { struct FreeSurfaceThermalOnsetHistory; }
 namespace derivean::engine::surfaceExplorer { struct SurfaceRelief; }
 namespace derivean::render::world { struct PlanetSurfaceMap; }
@@ -75,6 +76,7 @@ public:
     void processMouseMotion(float logicalPositionX, float logicalPositionY);
     bool processMouseButtonDown(float logicalPositionX, float logicalPositionY, int buttonIndex);
     bool processMouseButtonUp(float logicalPositionX, float logicalPositionY, int buttonIndex);
+    bool processPlanetSurfaceHudWheel(float logicalPositionX, float logicalPositionY, float wheelDelta);
     std::optional<orbit::DesktopTimeControl> consumePendingTimeControl() noexcept;
     std::optional<MixtureHeatControl> consumePendingMixtureHeatControl() noexcept;
     std::optional<engine::camera::OrbitalDiagnosticOverlayMode> consumePendingOrbitalDiagnosticOverlayMode() noexcept;
@@ -102,8 +104,12 @@ public:
     std::optional<SurfaceShearRun> takeSurfaceShearRunRequest() noexcept;
     void publishSurfaceShear(const SurfaceShearTrial& trial);
     void publishSurfaceLedge(const simulation::postImpact::PostImpactLedgeReading& ledge);
-    void publishPlanetSurfaceReadings(double temperatureKelvin, double altitudeMeters, double groundElevationMeters, bool flying,
-        bool running, bool computing, bool failed, std::size_t visibleChunks, bool navigationOpen, bool lookCaptured, double cruiseMetersPerSecond);
+    bool initializePlanetSurfaceInspector();
+    void togglePlanetSurfaceInspector();
+    [[nodiscard]] bool planetSurfaceInspectorVisible() const noexcept;
+    [[nodiscard]] std::optional<bool> takePlanetSurfaceInspectorVisibilityChange() noexcept;
+    void publishPlanetSurfaceReadings(const PlanetSurfaceInspectorReading& reading);
+    void publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed);
     bool initializeImpactSeedControls();
     std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;
     void publishPostImpactPlanetOrigin(const simulation::postImpact::PostImpactPlanetOrigin& origin);
@@ -199,6 +205,7 @@ private:
     std::unique_ptr<GranularSurfaceControls> granularSurfaceControls_;
     std::unique_ptr<ThermalColumnPairControls> thermalColumnPairControls_;
     std::unique_ptr<SurfaceHeatingControls> surfaceHeatingControls_;
+    std::unique_ptr<PlanetSurfaceInspectorControls> planetSurfaceInspector_;
     std::unique_ptr<PlanetEventMapControls> planetEventControls_;
     std::unique_ptr<SurfaceShearControls> surfaceShearControls_;
     std::unique_ptr<ImpactSeedControls> impactSeedControls_;

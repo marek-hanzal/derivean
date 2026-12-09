@@ -29,6 +29,7 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
             input.jump = false;
             SDL_SetWindowRelativeMouseMode(window, false);
             input.lookCaptured = false;
+            input.recaptureAfterInspection = false;
             break;
         case SDL_EVENT_MOUSE_MOTION:
             if (input.lookCaptured) {
@@ -38,12 +39,15 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
                 inspector.processMouseMotion(event.motion.x, event.motion.y);
             }
             break;
-        case SDL_EVENT_MOUSE_WHEEL:
+        case SDL_EVENT_MOUSE_WHEEL: {
+            const float wheel = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
             if (input.lookCaptured && explorer.flying) {
-                const double wheel = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
                 input.cruiseMetersPerSecond = adjustSurfaceFlightSpeed(input.cruiseMetersPerSecond, wheel);
+            } else if (!input.lookCaptured) {
+                inspector.processPlanetSurfaceHudWheel(event.wheel.mouse_x, event.wheel.mouse_y, wheel);
             }
             break;
+        }
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             if (input.lookCaptured && event.button.button == SDL_BUTTON_LEFT && (input.heldModifiers & SDL_KMOD_SHIFT) != 0) {
                 input.teleportRequested = true;
@@ -70,6 +74,7 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
             if (event.key.key == SDLK_ESCAPE) {
                 SDL_SetWindowRelativeMouseMode(window, false);
                 input.lookCaptured = false;
+                input.recaptureAfterInspection = false;
             } else if (event.key.key == SDLK_SPACE && input.lookCaptured) {
                 constexpr std::uint64_t doublePressWindowNanoseconds = 300'000'000U;
                 const auto now = event.key.timestamp == 0 ? SDL_GetTicksNS() : event.key.timestamp;
@@ -81,6 +86,8 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
                     input.lastSpaceAtNanoseconds = now;
                     input.jump = !explorer.flying;
                 }
+            } else if (event.key.key == SDLK_I) {
+                inspector.togglePlanetSurfaceInspector();
             } else if (event.key.key == SDLK_G) {
                 input.showVoxelGrid = !input.showVoxelGrid;
             } else if (event.key.key == SDLK_R) {

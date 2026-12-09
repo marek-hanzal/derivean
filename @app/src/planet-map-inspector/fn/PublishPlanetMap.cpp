@@ -21,9 +21,6 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
     panels->SetProperty("display", navigationOpen ? "block" : "none");
     legend->SetProperty("display", navigationOpen && layer ? "block" : "none");
-    if (auto* shearCard = document_->GetElementById("surface-shear-card")) {
-        shearCard->SetProperty("display", navigationOpen ? "none" : "block");
-    }
     publishRegionalLidLoad(*document_, navigationOpen && mode == LidLoad, localRegion, map.strongestLidLoads[localRegion]);
     if (!navigationOpen) return;
     document_->GetElementById("overlay-natural-surface")->SetClass("is-active", mode == NaturalSurface);

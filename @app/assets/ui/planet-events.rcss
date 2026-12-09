@@ -67,6 +67,6 @@
     padding: 4dp 7dp;
 }
 
-.surface-map-panels, .simulation-time-card, .surface-map-scale {
+.surface-map-scale {
     z-index: 2;
 }

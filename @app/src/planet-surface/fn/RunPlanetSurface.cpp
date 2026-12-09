@@ -1,4 +1,4 @@
-// 341 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 364 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -17,6 +17,7 @@
 #include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
+#include "planet-surface-inspector/schema/PlanetSurfaceInspectorReading.hpp"
 #include "planet-surface-lid-site/fn/PlaceExplorerAtLidDeformation.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
@@ -68,7 +69,8 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         !inspector.initialize(graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
                                input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
         !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls() ||
-        !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls()) {
+        !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls() ||
+        !inspector.initializePlanetSurfaceInspector()) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
@@ -260,6 +262,16 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                 continue;
             }
             const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
+            if (const auto visible = inspector.takePlanetSurfaceInspectorVisibilityChange()) {
+                if (*visible && controls.lookCaptured) {
+                    controls.recaptureAfterInspection = true;
+                    controls.lookCaptured = false;
+                    controls.jump = false;
+                    SDL_SetWindowRelativeMouseMode(window, false);
+                } else if (!*visible && std::exchange(controls.recaptureAfterInspection, false) && !navigation.opened) {
+                    controls.lookCaptured = SDL_SetWindowRelativeMouseMode(window, true);
+                }
+            }
             if (const auto action = inspector.takePlanetEventMapAction(); action &&
                 applyPlanetEventMapAction(*action, planetEvents, window, navigation, controls, explorer, heatingPatch.relief,
                     radiusMeters, input::computeDrawableAspectRatio(viewport->pixelWidth, viewport->pixelHeight))) {
@@ -322,10 +334,21 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         const double localTemperature = coolingReadings.planet->surfaceTemperaturesKelvin[region];
         inspector.publishPlanetMap(navigation.opened, navigation.mapMode, surfaceMap, region);
         inspector.publishPlanetEvents(navigation.opened, navigation.camera, planetEvents);
-        inspector.publishPlanetSurfaceReadings(localTemperature, explorer.altitudeMeters,
-            readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.flying,
-            runningClock, computing, failed, renderer.visibleChunkCount(), navigation.opened,
-            controls.lookCaptured, controls.cruiseMetersPerSecond);
+        inspector.publishPlanetSurfaceOverlay(navigation.opened, controls.lookCaptured, runningClock, computing, failed);
+        if (inspector.planetSurfaceInspectorVisible()) {
+            inspector.publishPlanetSurfaceReadings({
+                .playerDirection = surfaceExplorerDirection(explorer, radiusMeters),
+                .regionIndex = region,
+                .regionalTemperatureKelvin = localTemperature,
+                .regionalSolidDepthMeters = coolingReadings.planet->surfaceContraction[region].solidDepthMeters,
+                .groundElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief),
+                .altitudeMeters = explorer.altitudeMeters,
+                .verticalMetersPerSecond = explorer.radialVelocityMetersPerSecond,
+                .cruiseMetersPerSecond = controls.cruiseMetersPerSecond,
+                .flying = explorer.flying,
+                .visibleSurfaceChunks = navigation.opened ? std::nullopt : std::optional{renderer.visibleChunkCount()},
+            });
+        }
         if (!renderSurfaceFrame(window, graphicsDevice, renderer, inspector, explorer, stream, navigation,
                 static_cast<float>(localTemperature), heatingPatch, surfaceMap, controls, teleport)) {
             std::fprintf(stderr, "[surface] Could not draw the frame: %s\n", SDL_GetError());

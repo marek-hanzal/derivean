@@ -12,6 +12,7 @@ namespace derivean::application {
 struct PlanetSurfaceInput {
     bool running = true;
     bool lookCaptured = false;
+    bool recaptureAfterInspection = false;
     bool showVoxelGrid = true;
     bool jump = false;
     bool teleportRequested = false;

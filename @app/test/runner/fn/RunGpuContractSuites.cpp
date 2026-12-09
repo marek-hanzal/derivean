@@ -80,6 +80,7 @@ constexpr GpuContractSuite suites[]{
     {"surface-strip", "surfaceStrip", [](const GpuContractContext&) { return verifySurfaceStrip(); }},
     {"surface-cooling-session", "surfaceCoolingSession", [](const GpuContractContext&) { return verifySurfaceCoolingSession(); }},
     {"planet-event-map", "planetEventMap", runDeviceContract<verifyPlanetEventMap>},
+    {"surface-hud-layout", "surfaceHudLayout", runDeviceContract<verifySurfaceHudLayout>},
     {"surface-heating", "surfaceHeating", runDeviceContract<verifySurfaceHeatingControls>},
     {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
     {"thermal-globe-time", {}, runDeviceContract<verifyThermalGlobeTime>},

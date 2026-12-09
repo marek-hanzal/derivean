@@ -21,7 +21,8 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     constexpr float pixelDensity = 2.0f;
     ui::DiagnosticHud inspector;
     if (!inspector.initialize(graphicsDevice, 2880U, 1800U, pixelDensity, "ui/planet-surface.rml") ||
-        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls()) return false;
+        !inspector.initializeSurfaceHeatingControls() || !inspector.initializeSurfaceShearControls() ||
+        !inspector.initializePlanetSurfaceInspector()) return false;
     auto* context = Rml::GetContext("derivean-diagnostics-overlay");
     auto* document = context == nullptr ? nullptr : context->GetDocument(0);
     if (!document) return false;
@@ -29,13 +30,32 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     const auto click = [&](const char* identifier) {
         context->Update();
         auto* button = document->GetElementById(identifier);
-        if (!button) return false;
+        if (!button || !button->IsVisible(true)) return false;
+        for (auto* parent = button->GetParentNode(); parent; parent = parent->GetParentNode()) {
+            if (parent->GetId() != "surface-inspector-scroll") continue;
+            const float top = parent->GetAbsoluteOffset(Rml::BoxArea::Content).y;
+            const float height = parent->GetClientHeight();
+            const float buttonCenter = button->GetAbsoluteOffset(Rml::BoxArea::Border).y +
+                0.5f * button->GetBox().GetSize(Rml::BoxArea::Border).y;
+            if (buttonCenter <= top || buttonCenter >= top + height) {
+                parent->SetScrollTop(parent->GetScrollTop() + buttonCenter - top - 0.5f * height);
+                context->Update();
+            }
+            break;
+        }
         const auto center = (button->GetAbsoluteOffset(Rml::BoxArea::Border) + 0.5f * button->GetBox().GetSize(Rml::BoxArea::Border)) /
             pixelDensity;
         const bool pressed = inspector.processMouseButtonDown(center.x, center.y, 0);
         const bool released = inspector.processMouseButtonUp(center.x, center.y, 0);
+        if (!pressed || !released || context->GetHoverElement() != button) {
+            const auto* hovered = context->GetHoverElement();
+            std::fprintf(stderr, "[surface-heating] %s at %.1f,%.1f hit %s (%d/%d)\n", identifier,
+                center.x, center.y, hovered ? hovered->GetId().c_str() : "(none)", pressed, released);
+        }
         return pressed && released;
     };
+    if (!click("surface-inspect-toggle") || inspector.takePlanetSurfaceInspectorVisibilityChange() != true ||
+        !click("surface-inspect-experiments")) return false;
     constexpr double hundredDays = 100.0 * 86400.0;
     const auto cooling = evaluateSurfaceCooling({hundredDays, MantleConvection::Disabled});
     if (!cooling || !click("surface-center-conduction") || inspector.takeSurfaceHeatingSelection() != MantleConvection::Disabled) {
@@ -121,7 +141,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     const bool longJump = jumpClicked && jump && jump->action == orbit::DesktopTimeControl::Action::Jump &&
         jump->durationSeconds == 100000.0 * orbit::secondsPerJulianYear;
     inspector.publishPlanetMap(true, NaturalSurface, legend, 0);
-    if (!inspector.initializeImpactSeedControls()) return false;
+    if (!inspector.initializeImpactSeedControls() || !click("surface-inspect-planet")) return false;
     inspector.publishPostImpactPlanetOrigin({43U, 3757.0, 4243.0});
     const auto* originCard = document->GetElementById("surface-impact-origin");
     context->Update();
@@ -138,13 +158,12 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     auto* sizeChange = document->GetElementById("planet-circumference-change");
     if (!mapLayers || !sizeChange) return false;
     const auto layersOffset = mapLayers->GetAbsoluteOffset(Rml::BoxArea::Border);
-    const auto layersBounds = mapLayers->GetBox().GetSize(Rml::BoxArea::Border);
     const auto sizeOffset = sizeCard->GetAbsoluteOffset(Rml::BoxArea::Border);
     const auto sizeBounds = sizeCard->GetBox().GetSize(Rml::BoxArea::Border);
     const auto changeOffset = sizeChange->GetAbsoluteOffset(Rml::BoxArea::Border);
     const auto changeBounds = sizeChange->GetBox().GetSize(Rml::BoxArea::Border);
     const bool sizeAtImpact = sizeCard->IsVisible(true) &&
-        sizeOffset.y > layersOffset.y + layersBounds.y && sizeBounds.x == layersBounds.x &&
+        sizeOffset.x + sizeBounds.x < layersOffset.x &&
         changeOffset.x + changeBounds.x <= sizeOffset.x + sizeBounds.x &&
         changeOffset.y + changeBounds.y <= sizeOffset.y + sizeBounds.y &&
         document->GetElementById("planet-reference-radius")->GetInnerRML() == "6371 km" &&
@@ -168,13 +187,13 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     inspector.publishPlanetSize(cooled);
     const bool smallSizeChange = document->GetElementById("planet-circumference-change")->GetInnerRML() == "-0.628 mm";
     const bool thermalSelect = click("overlay-thermal-state") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == ThermalState;
-    const bool shearHiddenOnSurfaceMap = !shearCard->IsVisible();
+    const bool shearHiddenOnSurfaceMap = !shearCard->IsVisible(true);
     inspector.publishPlanetMap(true, ThermalState, legend, 0);
     const bool mapReadout = thermalSelect && document->GetElementById("overlay-thermal-state")->IsClassSet("is-active") &&
         document->GetElementById("surface-map-range")->GetInnerRML() == "Δ 10.000 K" &&
         document->GetElementById("surface-map-here")->GetInnerRML() == "Here 102.000 K" &&
         click("overlay-cooling-relief") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == CoolingRelief;
-    const bool shearHiddenOnThermalMap = !shearCard->IsVisible();
+    const bool shearHiddenOnThermalMap = !shearCard->IsVisible(true);
     inspector.publishPlanetMap(true, CoolingRelief, legend, 0);
     const bool reliefReadout = document->GetElementById("overlay-cooling-relief")->IsClassSet("is-active") &&
         document->GetElementById("surface-map-scale-title")->GetInnerRML() == "Surface shift since start" &&
@@ -201,7 +220,10 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         click("overlay-natural-surface") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == NaturalSurface;
     inspector.publishPlanetMap(false, NaturalSurface, legend, 0);
     context->Update();
-    const bool shearCardVisibility = shearHiddenOnSurfaceMap && shearHiddenOnThermalMap && shearCard->IsVisible();
+    const bool experimentVisible = click("surface-inspect-experiments");
+    context->Update();
+    const bool shearCardVisibility = shearHiddenOnSurfaceMap && shearHiddenOnThermalMap &&
+        experimentVisible && shearCard->IsVisible(true);
     const bool planetSize = sizeAtImpact && sizeAfterCooling && smallSizeChange && !sizeCard->IsVisible(true);
     const bool passed = originReadout && !originCard->IsVisible(true) && planetSize && hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
         dropReadout && contractionReadout && propagationReadout && mapReadout && reliefReadout && lidLoadReadout && shearCardVisibility && longJump;

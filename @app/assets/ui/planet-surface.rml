@@ -5,6 +5,7 @@
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="surface-crosshair.rcss"/>
     <link type="text/rcss" href="planet-events.rcss"/>
+    <link type="text/rcss" href="planet-surface-hud.rcss"/>
 </head>
 <body>
     <div id="planet-event-pins"></div>
@@ -15,60 +16,159 @@
         <div class="surface-crosshair-horizontal"></div>
         <div class="surface-crosshair-vertical"></div>
     </div>
-    <div class="diagnostic-card simulation-time-card">
-        <div class="panel-heading simulation-time-heading">
-            <span>Time after impact</span><span id="simulation-time" class="metric-value"></span>
-        </div>
-        <div class="time-jump-group simulation-time-actions">
-            <button id="reset-time" class="time-jump-button">Reset</button>
-            <button id="jump-one-day" class="time-jump-button">+1 d</button>
-            <button id="jump-ten-days" class="time-jump-button">+10 d</button>
-            <button id="jump-hundred-days" class="time-jump-button">+100 d</button>
-            <button id="jump-ten-years" class="time-jump-button">+10 yr</button>
-            <button id="jump-thousand-years" class="time-jump-button">+1000 yr</button>
-            <button id="jump-hundred-thousand-years" class="time-jump-button">+100k yr</button>
-        </div>
-        <div class="time-jump-group">
-            <button id="live-time" class="time-jump-button">Run</button>
-            <button id="pause-time" class="time-jump-button">Pause</button>
-            <span id="surface-clock-state" class="metric-label"></span>
-        </div>
-    </div>
-    <div id="surface-map-panels" class="surface-map-panels">
-        <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
-            <div class="panel-heading">Map layers</div>
-            <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Surface</button>
-            <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
-            <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
-            <button id="overlay-lid-load" class="time-jump-button map-layer-button">Lid load</button>
-        </div>
-        <div id="planet-event-panel" class="diagnostic-card surface-map-panel">
-            <div class="panel-heading">Map events</div>
-            <button id="planet-event-fractures" class="time-jump-button map-layer-button">Crust fractures</button>
-            <button id="planet-event-movement" class="time-jump-button map-layer-button">Terrain movement</button>
-            <div class="metric-label planet-event-minimum-label">Minimum surface step</div>
-            <div class="time-jump-group">
-                <button id="planet-event-threshold-0" class="time-jump-button">1 voxel</button>
-                <button id="planet-event-threshold-1" class="time-jump-button">1 m</button>
-                <button id="planet-event-threshold-2" class="time-jump-button">5 m</button>
+    <div id="surface-hud" class="surface-hud">
+        <div class="surface-hud-controls">
+            <div id="surface-time-controls" class="diagnostic-card surface-time-controls">
+                <div class="surface-time-jumps">
+                    <button id="reset-time" class="time-jump-button">Reset</button>
+                    <button id="jump-one-day" class="time-jump-button">+1 d</button>
+                    <button id="jump-ten-days" class="time-jump-button">+10 d</button>
+                    <button id="jump-hundred-days" class="time-jump-button">+100 d</button>
+                    <button id="jump-ten-years" class="time-jump-button">+10 yr</button>
+                    <button id="jump-thousand-years" class="time-jump-button">+1000 yr</button>
+                    <button id="jump-hundred-thousand-years" class="time-jump-button">+100k yr</button>
+                </div>
+                <div class="surface-time-playback">
+                    <button id="live-time" class="time-jump-button">Run</button>
+                    <button id="pause-time" class="time-jump-button">Pause</button>
+                </div>
             </div>
-            <button id="planet-event-focus" class="time-jump-button map-layer-button" disabled>Find on map</button>
+            <button id="surface-inspect-toggle" class="time-jump-button surface-inspect-toggle">Inspect <span>I</span></button>
         </div>
-        <div id="surface-planet-size" class="diagnostic-card surface-map-panel surface-planet-size">
-            <div class="panel-heading">Planet size</div>
-            <div class="metric-row"><span class="metric-label">Reference radius</span><span id="planet-reference-radius" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Equivalent radius</span><span id="planet-equivalent-radius" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Equiv. circumference</span><span id="planet-equivalent-circumference" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Circ. change since start</span><span id="planet-circumference-change" class="metric-value"></span></div>
+        <div class="surface-clock-anchor">
+            <div id="surface-clock" class="diagnostic-card surface-clock">
+                <div class="surface-clock-readout">
+                    <span class="surface-clock-label">After impact</span><span id="simulation-time" class="metric-value"></span>
+                </div>
+                <div id="surface-clock-state" class="surface-clock-status"></div>
+            </div>
         </div>
-        <div id="surface-impact-origin" class="diagnostic-card surface-map-panel">
-            <div class="panel-heading">After Theia</div>
-            <div class="metric-row"><span class="metric-label">World seed</span><span id="impact-seed" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Initial surface</span><span id="impact-initial-surface-temperature" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Inherited iron core</span><span id="impact-core-mass-share" class="metric-value"></span></div>
-            <div class="time-jump-group">
-                <button id="previous-impact-seed" class="time-jump-button">Prev seed</button>
-                <button id="next-impact-seed" class="time-jump-button">Next seed</button>
+        <div class="surface-hud-panels">
+            <div id="surface-inspector" class="diagnostic-card surface-inspector">
+                <div class="surface-inspector-heading">
+                    <span>Inspector</span><span class="metric-label">Seed <span id="impact-seed" class="metric-value"></span></span>
+                </div>
+                <div class="surface-inspector-tabs">
+                    <button id="surface-inspect-location" class="time-jump-button is-active">Location</button>
+                    <button id="surface-inspect-planet" class="time-jump-button">Planet</button>
+                    <button id="surface-inspect-experiments" class="time-jump-button">Experiments</button>
+                </div>
+                <div id="surface-inspector-scroll" class="surface-inspector-scroll">
+                    <div id="surface-inspector-location" class="surface-inspector-page">
+                        <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Region</span><span id="surface-region" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Regional temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
+                        <div class="metric-row"><span class="metric-label">Regional solid layer</span><span id="surface-solid-depth" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Height above ground</span><span id="surface-altitude" class="metric-value"></span></div>
+                        <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
+                        <div id="surface-vertical-speed-row" class="metric-row"><span class="metric-label">Vertical speed</span><span id="surface-vertical-speed" class="metric-value"></span></div>
+                        <div id="surface-cruise-speed-row" class="metric-row"><span class="metric-label">Cruise speed</span><span id="surface-cruise-speed" class="metric-value"></span></div>
+                        <div id="surface-visible-chunks-row" class="metric-row"><span class="metric-label">Visible terrain chunks</span><span id="surface-visible-chunks" class="metric-value"></span></div>
+                    </div>
+                    <div id="surface-inspector-planet" class="surface-inspector-page" style="display: none;">
+                        <div id="surface-planet-size" class="surface-inspector-section">
+                            <div class="panel-heading">Planet size</div>
+                            <div class="metric-row"><span class="metric-label">Reference radius</span><span id="planet-reference-radius" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Equivalent radius</span><span id="planet-equivalent-radius" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Equiv. circumference</span><span id="planet-equivalent-circumference" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Circ. change since start</span><span id="planet-circumference-change" class="metric-value"></span></div>
+                        </div>
+                        <div id="surface-impact-origin" class="surface-inspector-section">
+                            <div class="panel-heading">After Theia</div>
+                            <div class="metric-row"><span class="metric-label">Initial surface</span><span id="impact-initial-surface-temperature" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Inherited iron core</span><span id="impact-core-mass-share" class="metric-value"></span></div>
+                            <div class="time-jump-group">
+                                <button id="previous-impact-seed" class="time-jump-button">Prev seed</button>
+                                <button id="next-impact-seed" class="time-jump-button">Next seed</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="surface-inspector-experiments" class="surface-inspector-page" style="display: none;">
+                        <div class="surface-inspector-section">
+                            <div class="panel-heading">Mantle heat experiment</div>
+                            <div class="time-jump-group">
+                                <button id="surface-same-supply" class="time-jump-button">Same supply</button>
+                                <button id="surface-center-conduction" class="time-jump-button">Center conduction</button>
+                            </div>
+                            <div class="metric-row"><span class="metric-label">Center surface</span><span id="surface-center-temperature" class="metric-warm"></span></div>
+                            <div class="metric-row"><span class="metric-label">Side surface</span><span id="surface-side-temperature" class="metric-warm"></span></div>
+                            <div class="metric-row"><span class="metric-label">Corner surface</span><span id="surface-corner-temperature" class="metric-warm"></span></div>
+                            <div class="metric-row"><span class="metric-label">Center solid layer</span><span id="surface-center-solid" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Center vs rim</span><span id="surface-center-rim-elevation" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Solid cooling shrinkage</span><span id="surface-center-solid-shrinkage" class="metric-value"></span></div>
+                            <div class="metric-row"><span id="surface-lateral-direction" class="metric-label">Heat across center rim</span><span id="surface-lateral-energy" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Relative energy drift</span><span id="surface-patch-energy-drift" class="metric-value"></span></div>
+                        </div>
+                        <div class="surface-inspector-section">
+                            <div class="panel-heading">Rock ledge</div>
+                            <div class="metric-row"><span class="metric-label">State</span><span id="surface-drop-state" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Layers fallen</span><span id="surface-drop-layers" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Impact heat</span><span id="surface-drop-heat" class="metric-value"></span></div>
+                        </div>
+                        <div class="surface-inspector-section">
+                            <div class="panel-heading">Crust strip</div>
+                            <div class="metric-row"><span class="metric-label">State</span><span id="surface-strip-state" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Short / long support</span><span id="surface-strip-forces" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Short support broke</span><span id="surface-strip-short-break" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Long support broke</span><span id="surface-strip-long-break" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Impact heat</span><span id="surface-strip-heat" class="metric-value"></span></div>
+                        </div>
+                        <div class="surface-inspector-section">
+                            <div class="panel-heading">Center lid stress</div>
+                            <div class="metric-row"><span class="metric-label">Solid overlap at rim</span><span id="center-lid-overlap" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Free shortening</span><span id="center-lid-shortening" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Free peak tension</span><span id="center-lid-free-tension" class="metric-warm"></span></div>
+                            <div class="metric-row"><span class="metric-label">Mean tension if held</span><span id="center-lid-held-tension" class="metric-value"></span></div>
+                        </div>
+                        <div class="surface-inspector-section">
+                            <div class="panel-heading">Crust fracture</div>
+                            <div class="metric-row"><span class="metric-label">Connected depth</span><span id="crust-fracture-depth" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Surface / below broke</span><span id="crust-fracture-ages" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Stress change below</span><span id="crust-fracture-transfer" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Fracture surface work</span><span id="crust-fracture-work" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Isolated contact</span><span id="center-bond-state" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Isolated opening</span><span id="center-bond-opening" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Elastic before / after</span><span id="center-bond-elastic-energy" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Surfaces / release</span><span id="center-bond-fracture-energy" class="metric-value"></span></div>
+                        </div>
+                        <div id="surface-shear-card" class="surface-inspector-section">
+                            <div class="panel-heading">Bonded voxel shear</div>
+                            <div class="time-jump-group">
+                                <button id="run-surface-shear" class="time-jump-button">Run shear</button>
+                                <button id="load-surface-shear-bond" class="time-jump-button">Shear to failure</button>
+                                <span id="surface-shear-status" class="metric-label"></span>
+                            </div>
+                            <div class="metric-row"><span class="metric-label">Driven / follower cells</span><span id="surface-shear-travel" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Driven / follower speed</span><span id="surface-shear-speeds" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Bond</span><span id="surface-shear-bond-state" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Melt / bond force</span><span id="surface-shear-bond-force" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Fracture work</span><span id="surface-shear-fracture-work" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Shear heat</span><span id="surface-shear-heat" class="metric-value"></span></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div id="surface-map-panels" class="surface-map-panels">
+                <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
+                    <div class="panel-heading">Map layers</div>
+                    <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Surface</button>
+                    <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
+                    <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
+                    <button id="overlay-lid-load" class="time-jump-button map-layer-button">Lid load</button>
+                </div>
+                <div id="planet-event-panel" class="diagnostic-card surface-map-panel">
+                    <div class="panel-heading">Map events</div>
+                    <button id="planet-event-fractures" class="time-jump-button map-layer-button">Crust fractures</button>
+                    <button id="planet-event-movement" class="time-jump-button map-layer-button">Terrain movement</button>
+                    <div class="metric-label planet-event-minimum-label">Minimum surface step</div>
+                    <div class="time-jump-group">
+                        <button id="planet-event-threshold-0" class="time-jump-button">1 voxel</button>
+                        <button id="planet-event-threshold-1" class="time-jump-button">1 m</button>
+                        <button id="planet-event-threshold-2" class="time-jump-button">5 m</button>
+                    </div>
+                    <button id="planet-event-focus" class="time-jump-button map-layer-button" disabled>Find on map</button>
+                </div>
             </div>
         </div>
     </div>
@@ -92,78 +192,6 @@
                 <div class="metric-row"><span class="metric-label">Stress in neighbor</span><span id="surface-lid-load-neighbor" class="metric-value"></span></div>
                 <div class="metric-row"><span class="metric-label">Elastic energy per area</span><span id="surface-lid-load-energy" class="metric-value"></span></div>
             </div>
-        </div>
-    </div>
-    <div id="surface-shear-card" class="diagnostic-card" style="position: fixed; bottom: 14dp; left: 14dp; width: 272dp; max-width: 90%;">
-        <div class="panel-heading">Bonded voxel shear</div>
-        <div class="time-jump-group">
-            <button id="run-surface-shear" class="time-jump-button">Run shear</button>
-            <button id="load-surface-shear-bond" class="time-jump-button">Shear to failure</button>
-            <span id="surface-shear-status" class="metric-label"></span>
-        </div>
-        <div class="metric-row"><span class="metric-label">Driven / follower cells</span><span id="surface-shear-travel" class="metric-value"></span></div>
-        <div class="metric-row"><span class="metric-label">Driven / follower speed</span><span id="surface-shear-speeds" class="metric-value"></span></div>
-        <div class="metric-row"><span class="metric-label">Bond</span><span id="surface-shear-bond-state" class="metric-value"></span></div>
-        <div class="metric-row"><span class="metric-label">Melt / bond force</span><span id="surface-shear-bond-force" class="metric-value"></span></div>
-        <div class="metric-row"><span class="metric-label">Fracture work</span><span id="surface-shear-fracture-work" class="metric-value"></span></div>
-        <div class="metric-row"><span class="metric-label">Shear heat</span><span id="surface-shear-heat" class="metric-value"></span></div>
-    </div>
-    <div id="surface-inspector" class="inspector-stack">
-        <div class="diagnostic-card">
-            <div class="panel-heading">Mantle heat experiment</div>
-            <div class="time-jump-group">
-                <button id="surface-same-supply" class="time-jump-button">Same supply</button>
-                <button id="surface-center-conduction" class="time-jump-button">Center conduction</button>
-            </div>
-            <div class="metric-row"><span class="metric-label">Center surface</span><span id="surface-center-temperature" class="metric-warm"></span></div>
-            <div class="metric-row"><span class="metric-label">Side surface</span><span id="surface-side-temperature" class="metric-warm"></span></div>
-            <div class="metric-row"><span class="metric-label">Corner surface</span><span id="surface-corner-temperature" class="metric-warm"></span></div>
-            <div class="metric-row"><span class="metric-label">Center solid layer</span><span id="surface-center-solid" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Center vs rim</span><span id="surface-center-rim-elevation" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Solid cooling shrinkage</span><span id="surface-center-solid-shrinkage" class="metric-value"></span></div>
-            <div class="metric-row"><span id="surface-lateral-direction" class="metric-label">Heat across center rim</span><span id="surface-lateral-energy" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Relative energy drift</span><span id="surface-patch-energy-drift" class="metric-value"></span></div>
-        </div>
-        <div class="diagnostic-card">
-            <div class="panel-heading">Rock ledge</div>
-            <div class="metric-row"><span class="metric-label">State</span><span id="surface-drop-state" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Layers fallen</span><span id="surface-drop-layers" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Impact heat</span><span id="surface-drop-heat" class="metric-value"></span></div>
-        </div>
-        <div class="diagnostic-card">
-            <div class="panel-heading">Crust strip</div>
-            <div class="metric-row"><span class="metric-label">State</span><span id="surface-strip-state" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Short / long support</span><span id="surface-strip-forces" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Short support broke</span><span id="surface-strip-short-break" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Long support broke</span><span id="surface-strip-long-break" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Impact heat</span><span id="surface-strip-heat" class="metric-value"></span></div>
-        </div>
-        <div class="diagnostic-card">
-            <div class="panel-heading">Planet surface</div>
-            <div class="metric-row"><span class="metric-label">Regional temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
-            <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Altitude</span><span id="surface-altitude" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
-            <div id="surface-cruise-speed-row" class="metric-row" style="display: none;"><span class="metric-label">Cruise speed</span><span id="surface-cruise-speed" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Visible chunks</span><span id="surface-visible-chunks" class="metric-value"></span></div>
-        </div>
-        <div class="diagnostic-card">
-            <div class="panel-heading">Center lid stress</div>
-            <div class="metric-row"><span class="metric-label">Solid overlap at rim</span><span id="center-lid-overlap" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Free shortening</span><span id="center-lid-shortening" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Free peak tension</span><span id="center-lid-free-tension" class="metric-warm"></span></div>
-            <div class="metric-row"><span class="metric-label">Mean tension if held</span><span id="center-lid-held-tension" class="metric-value"></span></div>
-        </div>
-        <div class="diagnostic-card">
-            <div class="panel-heading">Crust fracture</div>
-            <div class="metric-row"><span class="metric-label">Connected depth</span><span id="crust-fracture-depth" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Surface / below broke</span><span id="crust-fracture-ages" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Stress change below</span><span id="crust-fracture-transfer" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Fracture surface work</span><span id="crust-fracture-work" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Isolated contact</span><span id="center-bond-state" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Isolated opening</span><span id="center-bond-opening" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Elastic before / after</span><span id="center-bond-elastic-energy" class="metric-value"></span></div>
-            <div class="metric-row"><span class="metric-label">Surfaces / release</span><span id="center-bond-fracture-energy" class="metric-value"></span></div>
         </div>
     </div>
 </body>
