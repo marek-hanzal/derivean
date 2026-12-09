@@ -7,6 +7,7 @@
 #include "surface-drop-mesh/fn/BuildSurfaceDropFaces.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-shear-mesh/fn/BuildSurfaceShearFaces.hpp"
+#include "surface-strip-mesh/fn/BuildSurfaceStripFaces.hpp"
 #include "surface-voxel-mesh/fn/BuildSurfaceVoxelFaces.hpp"
 
 namespace derivean::render::world {
@@ -51,6 +52,10 @@ namespace derivean::render::world {
     if (relief.dropPlacement) {
         const auto dropFaces = std::span<SurfaceVoxelFace, maximumSurfaceDropFaces>{faces.data() + faceCount, maximumSurfaceDropFaces};
         faceCount += buildSurfaceDropFaces(relief, dropFaces);
+    }
+    if (relief.stripPlacement) {
+        const auto stripFaces = std::span<SurfaceVoxelFace, maximumSurfaceStripFaces>{faces.data() + faceCount, maximumSurfaceStripFaces};
+        faceCount += buildSurfaceStripFaces(relief, stripFaces);
     }
     return static_cast<std::uint32_t>(faceCount);
 }

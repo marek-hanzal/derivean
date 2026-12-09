@@ -12,6 +12,7 @@ inline constexpr std::size_t maximumSurfaceVoxelFaces = ::derivean::simulation::
 
 inline constexpr std::size_t maximumSurfaceShearFaces = 15;
 inline constexpr std::size_t maximumSurfaceDropFaces = 11;
+inline constexpr std::size_t maximumSurfaceStripFaces = 16;
 
 struct alignas(16) SurfaceVoxelFace {
     glm::vec4 footprintMeters; // Minimum east/south, then maximum east/south.

@@ -2,6 +2,9 @@
 
 #include "planet-surface-drop/constant/SurfaceDropFixture.hpp"
 #include "post-impact-ledge/fn/EvaluatePostImpactLedge.hpp"
+#include "surface-strip-fixture/constant/SurfaceStripFixtureDimensions.hpp"
+
+#include <algorithm>
 
 namespace derivean::application {
 
@@ -9,9 +12,19 @@ std::optional<SurfaceCoolingReadings> evaluateSurfaceCooling(SurfaceCoolingReque
     using namespace simulation::postImpact;
     const auto patch = evaluatePostImpactPatch(request.seconds, request.centerConvection, coolingSamplesPerDoubling, surfaceLedgeBondGeometry);
     if (!patch) return std::nullopt;
-    const auto ledge = evaluatePostImpactLedge(patch->centerLidBond, request.seconds,
+    const auto& singleBond = patch->centerLidBond;
+    const auto ledge = evaluatePostImpactLedge(singleBond.contact.has_value(), singleBond.fractureAgeSeconds, request.seconds,
         surfaceDropVoxelMassKilograms, surfaceDropClearanceMeters, surfaceGravityMetersPerSecondSquared);
-    if (!ledge) return std::nullopt;
+    const auto& supports = patch->centerStripSupports;
+    std::optional<double> releaseAge;
+    if (supports && supports->failureAgeSeconds[0] && supports->failureAgeSeconds[1]) {
+        releaseAge = std::max(*supports->failureAgeSeconds[0], *supports->failureAgeSeconds[1]);
+    }
+    constexpr double stripMass = engine::surfaceExplorer::surfaceStripLengthCells *
+        engine::surfaceExplorer::surfaceStripWidthCells * surfaceDropVoxelMassKilograms;
+    const auto strip = evaluatePostImpactLedge(supports.has_value(), releaseAge, request.seconds,
+        stripMass, surfaceDropClearanceMeters, surfaceGravityMetersPerSecondSquared);
+    if (!ledge || !strip) return std::nullopt;
     const auto& center = patch->columns[postImpactPatchCenterIndex];
     double referenceTemperature = center.surfaceTemperatureKelvin;
     double referenceVolumeChange = center.volumeChangeCubicMetersPerSquareMeter;
@@ -21,7 +34,7 @@ std::optional<SurfaceCoolingReadings> evaluateSurfaceCooling(SurfaceCoolingReque
         referenceTemperature = reference->surfaceTemperatureKelvin;
         referenceVolumeChange = reference->volumeChangeCubicMetersPerSquareMeter;
     }
-    return SurfaceCoolingReadings{referenceTemperature, *patch, request.centerConvection, referenceVolumeChange, *ledge};
+    return SurfaceCoolingReadings{referenceTemperature, *patch, request.centerConvection, referenceVolumeChange, *ledge, *strip};
 }
 
 } // namespace derivean::application

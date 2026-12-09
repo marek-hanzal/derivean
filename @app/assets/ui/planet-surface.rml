@@ -58,6 +58,14 @@
             <div class="metric-row"><span class="metric-label">Impact heat</span><span id="surface-drop-heat" class="metric-value"></span></div>
         </div>
         <div class="diagnostic-card">
+            <div class="panel-heading">Crust strip</div>
+            <div class="metric-row"><span class="metric-label">State</span><span id="surface-strip-state" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Short / long support</span><span id="surface-strip-forces" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Short support broke</span><span id="surface-strip-short-break" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Long support broke</span><span id="surface-strip-long-break" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Impact heat</span><span id="surface-strip-heat" class="metric-value"></span></div>
+        </div>
+        <div class="diagnostic-card">
             <div class="panel-heading">Planet surface</div>
             <div class="metric-row"><span class="metric-label">Reference temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
             <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>

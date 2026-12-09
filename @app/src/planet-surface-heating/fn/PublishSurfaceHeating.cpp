@@ -2,6 +2,7 @@
 
 #include "planet-surface-bond/fn/PublishLidBondReadings.hpp"
 #include "planet-surface-clock/schema/SurfaceCoolingReadings.hpp"
+#include "planet-surface-strip/fn/PublishSurfaceStrip.hpp"
 #include "post-impact-surface-patch/constant/PostImpactColumnWidth.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
@@ -56,6 +57,7 @@ void DiagnosticHud::publishSurfaceHeating(const SurfaceCoolingReadings& readings
     setDocumentElementNumber(document, "center-lid-free-tension", "%.2f MPa", lid.freePeakTensionPascals * 1.0e-6);
     setDocumentElementNumber(document, "center-lid-held-tension", "%.2f MPa", lid.heldMeanTensionPascals * 1.0e-6);
     publishLidBondReadings(document, patch.centerLidBond);
+    publishSurfaceStrip(document, readings);
     const double centerHeat = patch.centerToNeighborsJoulesPerSquareMeter;
     setDocumentElementText(document, "surface-lateral-direction", centerHeat < 0.0 ?
         "Heat into center" : (centerHeat > 0.0 ? "Heat out of center" : "Heat across center rim"));

@@ -35,7 +35,7 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
             minimumElevation = std::min(minimumElevation, elevation);
             maximumElevation = std::max(maximumElevation, elevation);
         }
-        if (relief->shearPlacement || relief->dropPlacement) {
+        if (relief->shearPlacement || relief->dropPlacement || relief->stripPlacement) {
             maximumElevation += 2.0 * engine::surfaceExplorer::surfaceVoxelHeightMeters;
         }
     }

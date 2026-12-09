@@ -11,6 +11,7 @@ struct SurfaceCoolingReadings {
     simulation::postImpact::MantleConvection centerConvection;
     double referenceVolumeChangeCubicMetersPerSquareMeter;
     simulation::postImpact::PostImpactLedgeReading ledge;
+    simulation::postImpact::PostImpactLedgeReading strip;
 };
 
 } // namespace derivean::application

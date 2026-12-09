@@ -5,6 +5,7 @@
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-shear-fixture/fn/BuildSurfaceShearBoxes.hpp"
+#include "surface-strip-fixture/fn/BuildSurfaceStripBoxes.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -71,6 +72,13 @@ namespace derivean::engine::surfaceExplorer {
     if (relief.dropPlacement) {
         const auto& placement = *relief.dropPlacement;
         for (const auto& box : buildSurfaceDropBoxes(placement, readSurfaceVoxelBaseElevationMeters(relief, placement.fallingCell))) {
+            if (footprintContains(box, footprintMeters)) ground = std::max(ground, box.upperElevationMeters);
+        }
+    }
+    if (relief.stripPlacement) {
+        const auto& placement = *relief.stripPlacement;
+        const double base = readSurfaceVoxelBaseElevationMeters(relief, placement.firstStripCell);
+        for (const auto& box : buildSurfaceStripBoxes(placement, base)) {
             if (footprintContains(box, footprintMeters)) ground = std::max(ground, box.upperElevationMeters);
         }
     }

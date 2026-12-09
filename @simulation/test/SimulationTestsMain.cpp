@@ -66,6 +66,7 @@ int runBrittleBondTests();
 int runPlaneCouetteFlowTests();
 int runPlanePoiseuilleFlowTests();
 int runViscousMomentumExchangeTests();
+int runParallelBondLoadingTests();
 int runConnectedLiquidColumnTests();
 int runDampedOscillatorTests();
 int runPlanetaryAstronomyAndCoriolisTests();
@@ -803,6 +804,7 @@ int main() {
     failureCount += derivean::simulation::test::runPlaneCouetteFlowTests();
     failureCount += derivean::simulation::test::runPlanePoiseuilleFlowTests();
     failureCount += derivean::simulation::test::runViscousMomentumExchangeTests();
+    failureCount += derivean::simulation::test::runParallelBondLoadingTests();
     failureCount += derivean::simulation::test::runConnectedLiquidColumnTests();
     failureCount += derivean::simulation::test::runDampedOscillatorTests();
     testInteriorPropertiesAndInitialPlanetState();

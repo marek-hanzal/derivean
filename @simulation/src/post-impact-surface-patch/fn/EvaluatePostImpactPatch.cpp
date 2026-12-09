@@ -10,6 +10,7 @@
 #include "post-impact-lid-stress/fn/MeasurePostImpactLidStress.hpp"
 #include "post-impact-patch-heat/fn/ExchangePostImpactPatchHeat.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactVolumeChange.hpp"
+#include "post-impact-strip-supports/fn/EvaluatePostImpactStripSupports.hpp"
 #include "post-impact-surface-patch/schema/PostImpactPatchColumn.hpp"
 
 #include <algorithm>
@@ -51,6 +52,15 @@ std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSec
     MantleConvection centerConvection, std::uint32_t samplesPerDoubling, std::optional<LidBondGeometry> bondGeometry) {
     if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
     LidBondReading bond;
+    std::optional<parallelBrittleBonds::ParallelBondReading> strip;
+    const auto stripNeedsLoad = [&] {
+        return bondGeometry && (!strip || !strip->failureAgeSeconds[0] || !strip->failureAgeSeconds[1]);
+    };
+    const auto tractionAt = [&](auto shells, double surfaceTemperatureKelvin) -> std::optional<double> {
+        const double solidDepth = measurePostImpactSolidDepthMeters(shells, surfaceTemperatureKelvin);
+        if (solidDepth < bondGeometry->faceHeightMeters) return std::nullopt;
+        return measurePostImpactSurfaceLayerStressPascals(shells, surfaceTemperatureKelvin, solidDepth, bondGeometry->faceHeightMeters);
+    };
     mixtureRadialCooling::ObserveCoolingStep observeStep;
     if (bondGeometry) {
         if (!std::isfinite(bondGeometry->centerSpacingMeters) || bondGeometry->centerSpacingMeters <= 0.0 ||
@@ -58,14 +68,16 @@ std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSec
             return std::nullopt;
         }
         observeStep = [&](auto shells, double surfaceTemperatureKelvin, double ageSeconds) {
-            if (!bond.fractureAgeSeconds) {
-                bond = evaluatePostImpactLidBond(bond, *bondGeometry, shells, surfaceTemperatureKelvin, ageSeconds);
-            }
+            if (bond.fractureAgeSeconds) return;
+            const auto traction = tractionAt(shells, surfaceTemperatureKelvin);
+            bond = traction ? evaluatePostImpactLidBond(bond, *bondGeometry, *traction, ageSeconds) : LidBondReading{};
         };
     }
     if (centerConvection == MantleConvection::Enabled || elapsedSeconds == 0.0) {
         auto result = evaluateUniformPatch(elapsedSeconds, samplesPerDoubling, observeStep);
-        if (result) result->centerLidBond = bond;
+        if (result) {
+            result->centerLidBond = bond;
+        }
         return result;
     }
     const auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
@@ -93,9 +105,12 @@ std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSec
     double currentSeconds = 0.0;
     double nextStepLimitSeconds = setup->firstStepSeconds;
     PatchFaceHeat integratedHeat;
+    bool stripSampledThroughEnd = false;
     while (currentSeconds < elapsedSeconds) {
-        double step = std::min({elapsedSeconds - currentSeconds, nextStepLimitSeconds,
-            std::max(setup->firstStepSeconds, currentSeconds * setup->stepGrowth)});
+        const double remainingSeconds = elapsedSeconds - currentSeconds;
+        const double scheduledStep = std::min(nextStepLimitSeconds, std::max(setup->firstStepSeconds, currentSeconds * setup->stepGrowth));
+        const bool samplingStrip = stripNeedsLoad() && !stripSampledThroughEnd;
+        double step = samplingStrip ? scheduledStep : std::min(remainingSeconds, scheduledStep);
         bool accepted = false;
         while (currentSeconds + step > currentSeconds) {
             center.trial = center.shells;
@@ -109,13 +124,32 @@ std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSec
                 const auto sideSurface = centerSurface ? advance(sides, step) : std::nullopt;
                 const auto cornerSurface = sideSurface ? advance(corners, step) : std::nullopt;
                 if (centerSurface && sideSurface && cornerSurface) {
+                    if (step > remainingSeconds) {
+                        // Use the ordinary next thermal sample for the strip's load history, then
+                        // solve the actual partial step independently for the published temperature.
+                        const auto traction = tractionAt(center.trial, *centerSurface);
+                        if (strip && traction) {
+                            strip = evaluatePostImpactStripSupports(strip, *bondGeometry, *traction,
+                                elapsedSeconds, remainingSeconds / step);
+                        }
+                        stripSampledThroughEnd = true;
+                        step = remainingSeconds;
+                        continue;
+                    }
                     publish(center, *centerSurface, step);
                     publish(sides, *sideSurface, step);
                     publish(corners, *cornerSurface, step);
                     integratedHeat.centerToSideJoulesPerSquareMeter += exchanged->centerToSideJoulesPerSquareMeter;
                     integratedHeat.sideToCornerJoulesPerSquareMeter += exchanged->sideToCornerJoulesPerSquareMeter;
                     currentSeconds += step;
-                    if (observeStep) observeStep(center.shells, center.surfaceTemperatureKelvin, currentSeconds);
+                    const bool sampleStrip = samplingStrip && !stripSampledThroughEnd;
+                    if (bondGeometry && (!bond.fractureAgeSeconds || sampleStrip)) {
+                        const auto traction = tractionAt(center.shells, center.surfaceTemperatureKelvin);
+                        if (!bond.fractureAgeSeconds) {
+                            bond = traction ? evaluatePostImpactLidBond(bond, *bondGeometry, *traction, currentSeconds) : LidBondReading{};
+                        }
+                        if (sampleStrip && traction) strip = evaluatePostImpactStripSupports(strip, *bondGeometry, *traction, currentSeconds);
+                    }
                     // If the previous solve forced a smaller step, grow back on the
                     // same logarithmic cadence instead of repeating the failed trial.
                     nextStepLimitSeconds = step * (1.0 + setup->stepGrowth);
@@ -133,7 +167,7 @@ std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSec
     PostImpactPatchReadings readings{{cornerReadings, sideReadings, cornerReadings,
         sideReadings, centerReadings, sideReadings, cornerReadings, sideReadings, cornerReadings},
         4.0 * integratedHeat.centerToSideJoulesPerSquareMeter, 8.0 * integratedHeat.sideToCornerJoulesPerSquareMeter, 0.0,
-        measurePostImpactLidStress(center.shells, center.surfaceTemperatureKelvin, centerReadings.solidDepthMeters), bond};
+        measurePostImpactLidStress(center.shells, center.surfaceTemperatureKelvin, centerReadings.solidDepthMeters), bond, strip};
     for (const auto& column : readings.columns) {
         readings.energyResidualJoulesPerSquareMeter += column.radiatedEnergyJoulesPerSquareMeter -
             column.storedEnergyLossJoulesPerSquareMeter;

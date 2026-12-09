@@ -4,6 +4,7 @@
 #include "surface-drop-fixture/schema/SurfaceDropPlacement.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 #include "surface-shear-fixture/schema/SurfaceShearPlacement.hpp"
+#include "surface-strip-fixture/schema/SurfaceStripPlacement.hpp"
 
 #include <array>
 #include <optional>
@@ -21,6 +22,7 @@ struct SurfaceRelief {
     std::array<SurfaceVoxelColumn, ::derivean::simulation::postImpact::postImpactPatchColumnCount> columns;
     std::optional<SurfaceShearPlacement> shearPlacement{};
     std::optional<SurfaceDropPlacement> dropPlacement{};
+    std::optional<SurfaceStripPlacement> stripPlacement{};
 };
 
 } // namespace derivean::engine::surfaceExplorer

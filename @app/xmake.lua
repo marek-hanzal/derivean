@@ -123,6 +123,7 @@ target("derivean-gpu-tests")
         "src/planet-surface-heating/**.cpp", "src/planet-surface-clock/fn/EvaluateSurfaceCooling.cpp",
         "src/planet-surface-shear/**.cpp",
         "src/planet-surface-drop/**.cpp",
+        "src/planet-surface-strip/**.cpp",
         "tool/AblationExperimentRunner.cpp", "tool/ablation/**.cpp")
     remove_files("test/surface/geometry/**.cpp")
     add_includedirs("src", "test", "tool")

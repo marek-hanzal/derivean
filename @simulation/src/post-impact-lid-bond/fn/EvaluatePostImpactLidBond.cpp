@@ -1,9 +1,7 @@
 #include "post-impact-lid-bond/fn/EvaluatePostImpactLidBond.hpp"
 
 #include "brittle-bond/fn/EvaluateBrittleBond.hpp"
-#include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
 #include "post-impact-lid-bond/constant/OlivineCleavage.hpp"
-#include "post-impact-lid-stress/fn/MeasurePostImpactLidStress.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
 
 #include <algorithm>
@@ -12,13 +10,8 @@
 namespace derivean::simulation::postImpact {
 
 LidBondReading evaluatePostImpactLidBond(const LidBondReading& previous,
-    LidBondGeometry geometry, std::span<const mixtureRadialCooling::MixtureCoolingShell> shells,
-    double surfaceTemperatureKelvin, double ageSeconds) {
+    LidBondGeometry geometry, double tractionPascals, double ageSeconds) {
     if (previous.fractureAgeSeconds) return previous;
-    const double solidDepthMeters = measurePostImpactSolidDepthMeters(shells, surfaceTemperatureKelvin);
-    if (solidDepthMeters < geometry.faceHeightMeters) return {};
-    const double tractionPascals = measurePostImpactSurfaceLayerStressPascals(
-        shells, surfaceTemperatureKelvin, solidDepthMeters, geometry.faceHeightMeters);
     const auto contact = brittleBond::evaluateBrittleBond(tractionPascals,
         silicateElasticity::forsteriteYoungModulusPascalsAt1200Kelvin,
         geometry.centerSpacingMeters, geometry.centerSpacingMeters * geometry.faceHeightMeters,

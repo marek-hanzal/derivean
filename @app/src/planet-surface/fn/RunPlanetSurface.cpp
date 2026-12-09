@@ -11,6 +11,7 @@
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
+#include "planet-surface-strip/fn/PlaceSurfaceStrip.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -89,6 +90,7 @@ int runPlanetSurface(SDL_Window* window) {
         }
         placeSurfaceShearTrial(shearTrial, heatingPatch.relief);
         placeSurfaceLedge(readings.ledge, heatingPatch.relief);
+        placeSurfaceStrip(readings.strip, heatingPatch.relief);
         inspector.publishSurfaceLedge(readings.ledge);
         if (explorer.flying || explorer.altitudeMeters > 0.0) {
             const double ground = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);

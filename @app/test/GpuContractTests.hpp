@@ -11,6 +11,7 @@ bool verifyLivePhaseOptics(const render::device::GraphicsDevice& graphicsDevice)
 bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceRelief();
 bool verifySurfaceDrop();
+bool verifySurfaceStrip();
 bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice);
 bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice);

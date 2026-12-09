@@ -1,5 +1,6 @@
 #pragma once
 
+#include "parallel-brittle-bonds/schema/ParallelBondReading.hpp"
 #include "post-impact-lid-bond/schema/LidBondReading.hpp"
 #include "post-impact-surface-patch/constant/PostImpactPatchLayout.hpp"
 #include "post-impact-surface-patch/schema/PostImpactColumnReadings.hpp"
@@ -16,6 +17,7 @@ struct PostImpactPatchReadings {
     double energyResidualJoulesPerSquareMeter;
     thermoelasticStrip::ThermoelasticStripResponse centerLidStress;
     LidBondReading centerLidBond;
+    std::optional<parallelBrittleBonds::ParallelBondReading> centerStripSupports;
 };
 
 } // namespace derivean::simulation::postImpact
