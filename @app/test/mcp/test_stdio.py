@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (438 lines).
+"""Exercise the released game through its MCP stdio entry point (441 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -236,6 +236,9 @@ def verify_hydroelastic_channel(binary):
         assert after_quiet["physics"]["hydroelastic"]["mechanicalEnergyResidualJoules"] == 0
 
         initial = client.call("game_set_lab_profile", {"profile": "covered"})
+        initial_physics = initial["physics"]
+        assert initial_physics["connectedSkin"] and initial_physics["liveLid"] is None
+        assert initial_physics["crackBridge"] is None and initial_physics["localPressure"] is None
         before = initial["physics"]["hydroelastic"]
         assert max(before["faceVelocitiesMetersPerSecond"]) > 0
         assert all(value == 0 for value in before["lidPressureAnomaliesPascals"])

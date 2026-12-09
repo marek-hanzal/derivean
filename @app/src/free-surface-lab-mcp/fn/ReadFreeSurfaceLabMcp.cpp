@@ -169,11 +169,11 @@ nlohmann::json readFreeSurfaceLabMcp(const simulation::layeredCoolingChannel::La
             temperature ? json(readSolidSkinMeters(centerLayers, columnProperties, *temperature)) : json(nullptr)},
         {"radiatedJoules", state.radiatedJoules},
         {"relativeEnergyDrift", (energy - initialEnergyJoules) / initialEnergyJoules},
-        {"connectedSkin", thermalOnset.hasConnectedSkin},
-        {"liveLid", readLiveLid(liveLid)},
+        {"connectedSkin", hydroelastic || thermalOnset.hasConnectedSkin},
+        {"liveLid", hydroelastic ? json(nullptr) : readLiveLid(liveLid)},
         {"localPressure", hydroelastic ? json(nullptr) : readLocalPressure(state)},
         {"hydroelastic", hydroelastic ? readHydroelastic(*hydroelastic, elapsedSeconds) : json(nullptr)},
-        {"crackBridge", readCrackTransfer(thermalOnset, elapsedSeconds)},
+        {"crackBridge", hydroelastic ? json(nullptr) : readCrackTransfer(thermalOnset, elapsedSeconds)},
     };
 }
 
