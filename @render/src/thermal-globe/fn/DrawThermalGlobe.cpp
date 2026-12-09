@@ -4,7 +4,7 @@
 #include "globe-axis/fn/ProjectGlobeAxis.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
-#include "planet-temperature-map/schema/PlanetTemperatureMap.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
@@ -60,8 +60,8 @@ bool drawThermalGlobe(
     float viewportAspectRatio,
     float temperatureKelvin,
     float emissivity,
-    std::optional<SurfaceLocationMarker> playerMarker, const PlanetTemperatureMap* regionalMap,
-    bool showSurfaceTemperature, bool showRegionGrid
+    std::optional<SurfaceLocationMarker> playerMarker, const PlanetSurfaceMap* regionalMap,
+    engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid
 ) {
     const auto projection = engine::camera::computeReversedZProjectionMatrix(
         camera.verticalFieldOfViewRadians, viewportAspectRatio, 0.08f, 100.0f
@@ -98,9 +98,10 @@ bool drawThermalGlobe(
         if (!camera.orbitalFlatMapEnabled) {
             uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, globeRadius);
         }
-        uniforms.regionalMapOptions = {1.0f, showSurfaceTemperature ? 1.0f : 0.0f, showRegionGrid ? 1.0f : 0.0f, 0.0f};
+        const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
+        uniforms.regionalMapOptions = {1.0f, layer ? 1.0f : 0.0f, showRegionGrid ? 1.0f : 0.0f, 0.0f};
         uniforms.regionalDirections = regionalMap->directions;
-        uniforms.regionalColors = showSurfaceTemperature ? regionalMap->temperatureColors : regionalMap->emissionColors;
+        uniforms.regionalColors = layer ? layer->colors : regionalMap->emissionColors;
         if (showRegionGrid) uniforms.regionalNeighborGroups = regionalMap->neighborGroups;
     }
     SDL_GPUColorTargetInfo target{};

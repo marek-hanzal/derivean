@@ -42,6 +42,8 @@ namespace {
 int runPostImpactPlanetCoolingTests() {
     using namespace postImpact;
     constexpr double tenDays = 10.0 * 86400.0;
+    constexpr double julianYearSeconds = 365.25 * 86400.0;
+    constexpr double solidControlAgeSeconds = 1000.0 * julianYearSeconds;
     const auto start = evaluatePostImpactPlanetCooling(0.0, false, std::nullopt);
     const auto uniform = evaluatePostImpactPlanetCooling(tenDays, false, std::nullopt);
     const auto radial = evaluatePostImpactCooling(tenDays);
@@ -50,7 +52,10 @@ int runPostImpactPlanetCoolingTests() {
     const auto replayed = evaluatePostImpactPlanetCooling(0.0);
     const auto anotherSeed = evaluatePostImpactPlanetCooling(0.0, true, referenceImpactThermalSeed + 1U);
     const auto cooledSeed = evaluatePostImpactPlanetCooling(tenDays);
-    if (!start || !uniform || !radial || !sunlit || !seeded || !replayed || !anotherSeed || !cooledSeed) return 1;
+    const auto solidUniform = evaluatePostImpactPlanetCooling(solidControlAgeSeconds, false, std::nullopt);
+    const auto solidRadial = evaluatePostImpactCooling(solidControlAgeSeconds);
+    if (!start || !uniform || !radial || !sunlit || !seeded || !replayed || !anotherSeed || !cooledSeed ||
+        !solidUniform || !solidRadial) return 1;
 
     const auto& grid = postImpactPlanetGrid();
     const auto [low, high] = std::ranges::minmax(sunlit->surfaceTemperaturesKelvin);
@@ -79,12 +84,46 @@ int runPostImpactPlanetCoolingTests() {
         seeded->surfaceTemperaturesKelvin != anotherSeed->surfaceTemperaturesKelvin &&
         cooledHigh - cooledLow > high - low && cooledSeed->transferredHeatFromWarmRegionsJoules > 0.0 &&
         std::abs(seededResidual) < 1.0e-10 * cooledSeed->radiatedEnergyJoules && keepsInitialInventory(grid);
+    const bool contractionAtReset = std::ranges::all_of(seeded->surfaceContraction, [](const auto& contraction) {
+        return contraction.solidDepthMeters == 0.0 && contraction.volumeChangeCubicMetersPerSquareMeter == 0.0;
+    });
+    const bool uniformContraction = solidRadial->volumeChangeCubicMetersPerSquareMeter < 0.0 &&
+        std::ranges::all_of(solidUniform->surfaceContraction, [&](const auto& contraction) {
+            return contraction.solidDepthMeters == solidRadial->solidSurfaceDepthMeters &&
+                contraction.volumeChangeCubicMetersPerSquareMeter == solidRadial->volumeChangeCubicMetersPerSquareMeter;
+    });
+    const auto measureContractionAtYears = [](double years, bool expectRegionalRelief) {
+        const auto cooling = evaluatePostImpactPlanetCooling(years * julianYearSeconds);
+        if (!cooling) return false;
+        const auto [low, high] = std::ranges::minmax(cooling->surfaceContraction, {},
+            &PostImpactSurfaceContraction::volumeChangeCubicMetersPerSquareMeter);
+        const double error = (cooling->storedEnergyLossJoules + cooling->absorbedEnergyJoules -
+            cooling->radiatedEnergyJoules) / cooling->radiatedEnergyJoules;
+        const bool valid = std::ranges::all_of(cooling->surfaceContraction, [](const auto& reading) {
+            return std::isfinite(reading.solidDepthMeters) && reading.solidDepthMeters >= 0.0 &&
+                std::isfinite(reading.volumeChangeCubicMetersPerSquareMeter) && reading.volumeChangeCubicMetersPerSquareMeter <= 0.0;
+        }) && std::abs(error) < 1.0e-10 &&
+            (expectRegionalRelief ? low.volumeChangeCubicMetersPerSquareMeter < high.volumeChangeCubicMetersPerSquareMeter :
+                low.volumeChangeCubicMetersPerSquareMeter == 0.0 && high.volumeChangeCubicMetersPerSquareMeter == 0.0);
+        const auto [shallow, deep] = std::ranges::minmax(cooling->surfaceContraction, {},
+            &PostImpactSurfaceContraction::solidDepthMeters);
+        std::printf("[post-impact-relief] %s | %.0f yr: solid depth %.9g to %.9g m, volume change %+.9g to %+.9g m3/m2, thermal residual %+.3e\n",
+            valid ? "PASS" : "FAIL", years, shallow.solidDepthMeters, deep.solidDepthMeters,
+            low.volumeChangeCubicMetersPerSquareMeter, high.volumeChangeCubicMetersPerSquareMeter, error);
+        return valid;
+    };
+    const bool tenYearRelief = measureContractionAtYears(10.0, false);
+    const bool thousandYearRelief = measureContractionAtYears(1000.0, true);
+    const bool hundredThousandYearRelief = measureContractionAtYears(100000.0, true);
+    const bool relief = contractionAtReset && uniformContraction && tenYearRelief && thousandYearRelief && hundredThousandYearRelief;
     std::printf("[post-impact-planet] %s | uniform=%d regions=%d; %.3f–%.3f K at 10 days, energy residual %+.3e\n",
         uniformControl && sunlight && regions ? "PASS" : "FAIL", uniformControl, regions,
         low, high, residual / sunlit->radiatedEnergyJoules);
     std::printf("[post-impact-seed] %s | %.3f–%.3f K at reset, %.3f–%.3f K at 10 days, energy residual %+.3e\n",
         impact ? "PASS" : "FAIL", seedLow, seedHigh, cooledLow, cooledHigh, seededResidual / cooledSeed->radiatedEnergyJoules);
-    return uniformControl && sunlight && regions && impact ? 0 : 1;
+    std::printf("[post-impact-relief] %s | reset flat=%d uniform radial agreement=%d\n",
+        relief ? "PASS" : "FAIL", contractionAtReset, uniformContraction);
+    return uniformControl && sunlight && regions && impact && relief ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

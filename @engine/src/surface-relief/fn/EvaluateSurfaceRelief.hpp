@@ -3,6 +3,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-drop-fixture/fn/BuildSurfaceDropBoxes.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/fn/ComputeRadialSurfaceElevation.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-shear-fixture/fn/BuildSurfaceShearBoxes.hpp"
 #include "surface-strip-fixture/fn/BuildSurfaceStripBoxes.hpp"
@@ -16,9 +17,7 @@ namespace derivean::engine::surfaceExplorer {
 
 [[nodiscard]] inline SurfaceVoxelColumn makeSurfaceVoxelColumn(
     double volumeChangeCubicMetersPerSquareMeter, double radiusMeters) noexcept {
-    // Solve the spherical volume relation without subtracting two Earth-scale radii.
-    const double radiusRatio = std::cbrt(1.0 + 3.0 * volumeChangeCubicMetersPerSquareMeter / radiusMeters);
-    const double height = 3.0 * volumeChangeCubicMetersPerSquareMeter / (1.0 + radiusRatio * (1.0 + radiusRatio));
+    const double height = computeRadialSurfaceElevationMeters(volumeChangeCubicMetersPerSquareMeter, radiusMeters);
     return {static_cast<std::int32_t>(std::llround(height * surfaceVoxelLayersPerMeter)),
         volumeChangeCubicMetersPerSquareMeter};
 }

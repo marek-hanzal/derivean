@@ -49,7 +49,7 @@
     margin-top: 5dp;
 }
 
-.surface-temperature-legend {
+.surface-map-scale {
     display: none;
     position: fixed;
     bottom: 14dp;
@@ -59,18 +59,18 @@
     transform: translateX(-50%);
 }
 
-.surface-temperature-ramp {
+.surface-map-ramp {
     display: flex;
     height: 9dp;
     margin: 7dp 0 4dp;
 }
 
-.surface-temperature-ramp span {
+.surface-map-ramp span {
     display: block;
     flex-grow: 1;
     height: 100%;
 }
 
-.surface-temperature-labels {
+.surface-map-labels {
     justify-content: space-between;
 }

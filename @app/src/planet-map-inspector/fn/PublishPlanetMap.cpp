@@ -1,8 +1,9 @@
 #include "ui/service/DiagnosticHud.hpp"
 
-#include "planet-temperature-map/fn/SurfaceTemperaturePalette.hpp"
-#include "planet-temperature-map/schema/PlanetTemperatureMap.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
+#include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
+#include "ui/binding/fn/SetDocumentElementText.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -10,31 +11,39 @@
 namespace derivean::application::ui {
 
 void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
-    const render::world::PlanetTemperatureMap& map, double localTemperatureKelvin) {
+    const render::world::PlanetSurfaceMap& map, std::size_t localRegion) {
     if (document_ == nullptr) return;
     auto* layers = document_->GetElementById("surface-map-layers");
-    auto* legend = document_->GetElementById("surface-temperature-legend");
+    auto* legend = document_->GetElementById("surface-map-scale");
     if (!layers || !legend) return;
-    const bool thermal = mode == engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
+    using enum engine::camera::OrbitalDiagnosticOverlayMode;
+    const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
     layers->SetProperty("display", navigationOpen ? "block" : "none");
-    legend->SetProperty("display", navigationOpen && thermal ? "block" : "none");
+    legend->SetProperty("display", navigationOpen && layer ? "block" : "none");
     if (auto* shearCard = document_->GetElementById("surface-shear-card")) {
         shearCard->SetProperty("display", navigationOpen ? "none" : "block");
     }
     if (!navigationOpen) return;
-    document_->GetElementById("overlay-natural-surface")->SetClass("is-active", !thermal);
-    document_->GetElementById("overlay-thermal-state")->SetClass("is-active", thermal);
-    if (!thermal) return;
-    setDocumentElementNumber(*document_, "surface-map-temperature-minimum", "%.3f K", map.minimumKelvin);
-    setDocumentElementNumber(*document_, "surface-map-temperature-maximum", "%.3f K", map.maximumKelvin);
-    setDocumentElementNumber(*document_, "surface-map-temperature-range", "Δ %.3f K", map.maximumKelvin - map.minimumKelvin);
-    setDocumentElementNumber(*document_, "surface-map-temperature-here", "Here %.3f K", localTemperatureKelvin);
-    auto* ramp = document_->GetElementById("surface-temperature-ramp");
+    document_->GetElementById("overlay-natural-surface")->SetClass("is-active", mode == NaturalSurface);
+    document_->GetElementById("overlay-thermal-state")->SetClass("is-active", mode == ThermalState);
+    document_->GetElementById("overlay-cooling-relief")->SetClass("is-active", mode == CoolingRelief);
+    if (!layer) return;
+    const bool elevation = mode == CoolingRelief;
+    const bool fineElevation = elevation && std::abs(layer->minimum) < 1.0 && std::abs(layer->maximum) < 1.0;
+    const char* valueFormat = elevation ? (fineElevation ? "%.6f m" : "%.2f m") : "%.3f K";
+    const char* rangeFormat = elevation ? (fineElevation ? "Δ %.6f m" : "Δ %.2f m") : "Δ %.3f K";
+    const char* locationFormat = elevation ? (fineElevation ? "Here %.6f m" : "Here %.2f m") : "Here %.3f K";
+    setDocumentElementText(*document_, "surface-map-scale-title", elevation ? "Elevation from year zero" : "Surface temperature");
+    setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum);
+    setDocumentElementNumber(*document_, "surface-map-maximum", valueFormat, layer->maximum);
+    setDocumentElementNumber(*document_, "surface-map-range", rangeFormat, layer->maximum - layer->minimum);
+    setDocumentElementNumber(*document_, "surface-map-here", locationFormat, layer->values[localRegion]);
+    auto* ramp = document_->GetElementById("surface-map-ramp");
     const int swatchCount = ramp->GetNumChildren();
     for (int swatchIndex = 0; swatchIndex < swatchCount; ++swatchIndex) {
-        const double fraction = map.maximumKelvin > map.minimumKelvin && swatchCount > 1 ?
+        const double fraction = layer->maximum > layer->minimum && swatchCount > 1 ?
             static_cast<double>(swatchIndex) / (swatchCount - 1) : 0.5;
-        const auto color = render::world::surfaceTemperatureColor(fraction) * 255.0f;
+        const auto color = render::world::surfaceMapColor(fraction) * 255.0f;
         char background[8];
         std::snprintf(background, sizeof(background), "#%02x%02x%02x", static_cast<unsigned>(std::lround(color.r)),
             static_cast<unsigned>(std::lround(color.g)), static_cast<unsigned>(std::lround(color.b)));

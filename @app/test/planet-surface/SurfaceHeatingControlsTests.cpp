@@ -1,9 +1,10 @@
 #include "GpuContractTests.hpp"
 
+#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
-#include "planet-temperature-map/schema/PlanetTemperatureMap.hpp"
+#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
@@ -101,27 +102,44 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         document->GetElementById("surface-drop-layers")->GetInnerRML() == "1 (6.25 cm)" &&
         document->GetElementById("surface-drop-heat")->GetInnerRML() == "2.705 J";
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
-    render::world::PlanetTemperatureMap legend{};
-    legend.minimumKelvin = 100.0;
-    legend.maximumKelvin = 110.0;
+    render::world::PlanetSurfaceMap legend{};
+    legend.temperature.minimum = 100.0;
+    legend.temperature.maximum = 110.0;
+    legend.temperature.values[0] = 102.0;
+    legend.elevation.minimum = -0.000033;
+    legend.elevation.maximum = -0.000012;
+    legend.elevation.values[0] = -0.000025;
     const auto* shearCard = document->GetElementById("surface-shear-card");
     if (!shearCard) return false;
-    inspector.publishPlanetMap(true, NaturalSurface, legend, 102.0);
+    const bool jumpClicked = click("jump-hundred-thousand-years");
+    const auto jump = inspector.consumePendingTimeControl();
+    const bool longJump = jumpClicked && jump && jump->action == orbit::DesktopTimeControl::Action::Jump &&
+        jump->durationSeconds == 100000.0 * orbit::secondsPerJulianYear;
+    inspector.publishPlanetMap(true, NaturalSurface, legend, 0);
     const bool thermalSelect = click("overlay-thermal-state") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == ThermalState;
     const bool shearHiddenOnSurfaceMap = !shearCard->IsVisible();
-    inspector.publishPlanetMap(true, ThermalState, legend, 102.0);
+    inspector.publishPlanetMap(true, ThermalState, legend, 0);
     const bool mapReadout = thermalSelect && document->GetElementById("overlay-thermal-state")->IsClassSet("is-active") &&
-        document->GetElementById("surface-map-temperature-range")->GetInnerRML() == "Δ 10.000 K" &&
-        document->GetElementById("surface-map-temperature-here")->GetInnerRML() == "Here 102.000 K" &&
-        click("overlay-natural-surface") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == NaturalSurface;
+        document->GetElementById("surface-map-range")->GetInnerRML() == "Δ 10.000 K" &&
+        document->GetElementById("surface-map-here")->GetInnerRML() == "Here 102.000 K" &&
+        click("overlay-cooling-relief") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == CoolingRelief;
     const bool shearHiddenOnThermalMap = !shearCard->IsVisible();
-    inspector.publishPlanetMap(false, NaturalSurface, legend, 102.0);
+    inspector.publishPlanetMap(true, CoolingRelief, legend, 0);
+    const bool reliefReadout = document->GetElementById("overlay-cooling-relief")->IsClassSet("is-active") &&
+        document->GetElementById("surface-map-scale-title")->GetInnerRML() == "Elevation from year zero" &&
+        document->GetElementById("surface-map-minimum")->GetInnerRML() == "-0.000033 m" &&
+        document->GetElementById("surface-map-maximum")->GetInnerRML() == "-0.000012 m" &&
+        document->GetElementById("surface-map-here")->GetInnerRML() == "Here -0.000025 m" &&
+        document->GetElementById("surface-map-range")->GetInnerRML() == "Δ 0.000021 m" &&
+        click("overlay-natural-surface") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == NaturalSurface;
+    inspector.publishPlanetMap(false, NaturalSurface, legend, 0);
     context->Update();
     const bool shearCardVisibility = shearHiddenOnSurfaceMap && shearHiddenOnThermalMap && shearCard->IsVisible();
     const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
-        dropReadout && contractionReadout && propagationReadout && mapReadout && shearCardVisibility;
-    std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d fracture=%d ledge=%d shear card visibility=%d)\n",
-        passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout, shearCardVisibility);
+        dropReadout && contractionReadout && propagationReadout && mapReadout && reliefReadout && shearCardVisibility && longJump;
+    std::printf("[surface-heating] Clicks and distinct surface readouts: %s "
+        "(shear=%d fracture=%d ledge=%d shear card visibility=%d cooling relief=%d 100k jump=%d)\n",
+        passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout, shearCardVisibility, reliefReadout, longJump);
     return passed;
 }
 

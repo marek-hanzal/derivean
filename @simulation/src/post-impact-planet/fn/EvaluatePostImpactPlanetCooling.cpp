@@ -4,11 +4,13 @@
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
+#include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "post-impact-planet-heat/fn/ExchangePostImpactPlanetHeat.hpp"
 #include "post-impact-planet-initial-state/fn/SeedPostImpactPlanetTemperature.hpp"
 #include "post-impact-planet-insolation/fn/ComputePostImpactInsolation.hpp"
+#include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -82,9 +84,13 @@ std::optional<PostImpactPlanetCooling> evaluatePostImpactPlanetCooling(double el
     }
     for (std::size_t region = 0; region < columns.size(); ++region) {
         const double area = grid.cellAreasSquareMeters[region];
-        result.surfaceTemperaturesKelvin[region] = columns[region].surfaceTemperatureKelvin;
+        const auto& column = columns[region];
+        result.surfaceTemperaturesKelvin[region] = column.surfaceTemperatureKelvin;
+        const double solidDepth = measurePostImpactSolidDepthMeters(column.shells, column.surfaceTemperatureKelvin);
+        const auto volumeChange = measurePostImpactLidVolumeChange(column.shells, column.surfaceTemperatureKelvin, solidDepth);
+        result.surfaceContraction[region] = {solidDepth, volumeChange.totalCubicMetersPerSquareMeter};
         result.absorbedEnergyJoules += insolation[region] * area * elapsedSeconds;
-        for (const auto& shell : columns[region].shells) {
+        for (const auto& shell : column.shells) {
             result.storedEnergyLossJoules -= shell.enthalpyChangeJoulesPerSquareMeter * area;
         }
     }

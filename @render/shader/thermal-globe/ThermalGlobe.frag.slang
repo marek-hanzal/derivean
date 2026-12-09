@@ -18,7 +18,7 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
     const float exposure = 0.94;
     const float2 pixelSize = max(fwidth(input.clipCoordinates), float2(0.00001));
     const bool regionalMap = uniforms.regionalMapOptions.x > 0.5;
-    const bool temperatureMap = uniforms.regionalMapOptions.y > 0.5;
+    const bool diagnosticMap = uniforms.regionalMapOptions.y > 0.5;
     const bool showGrid = uniforms.regionalMapOptions.z > 0.5;
     if (uniforms.mapScaleAndVisibility.z > 0.5) {
         const float2 normalizedCoordinates = input.clipCoordinates / uniforms.mapScaleAndVisibility.xy;
@@ -35,7 +35,7 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
         if (insideMap) {
             const int region = regionalMap ? locateThermalGlobeRegion(direction, uniforms) : 0;
             const float3 regionColor = uniforms.regionalColors[region].xyz;
-            if (temperatureMap) {
+            if (diagnosticMap) {
                 displayColor = regionColor;
             } else {
                 const float3 emission = regionalMap ? compressThermalGlobeHighlights(regionColor) : input.previewEmissionRadiance;
@@ -75,7 +75,7 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
         const int region = regionalMap ? locateThermalGlobeRegion(normal, uniforms) : 0;
         const float3 regionColor = uniforms.regionalColors[region].xyz;
         if (showGrid) gridDistance = thermalGlobeGridDistancePixels(region, normal, rightDirectionStep, downDirectionStep, uniforms);
-        if (temperatureMap) {
+        if (diagnosticMap) {
             globeColor = regionColor;
         } else {
             const float sunlight = saturate(dot(normal, uniforms.spaceSky.sunDirection.xyz));
@@ -86,7 +86,7 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
         }
     }
     if (planetCoverage >= 1.0) {
-        const float3 shadedColor = temperatureMap ? globeColor : encodeLinearToSrgb(globeColor);
+        const float3 shadedColor = diagnosticMap ? globeColor : encodeLinearToSrgb(globeColor);
         const float3 gridColor = showGrid ? drawThermalGlobeGrid(shadedColor, gridDistance, 1.0) : shadedColor;
         const float3 displayColor = regionalMap ? drawGlobeAxis(gridColor, input.clipCoordinates, pixelSize,
             uniforms.projectedGlobeAxis, 1.0, cameraPosition.y, radius) : gridColor;
@@ -97,7 +97,7 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
     // Only the uncovered fraction of a limb pixel can receive light from the distant sky.
     const float3 skyRadiance = evaluatePreviewSpaceSky(input.worldRay, rightRayStep, downRayStep, uniforms.spaceSky);
     const float3 skyColor = applyAgxToneMapping(skyRadiance, exposure);
-    const float3 shadedColor = temperatureMap ? lerp(encodeLinearToSrgb(skyColor), globeColor, planetCoverage) :
+    const float3 shadedColor = diagnosticMap ? lerp(encodeLinearToSrgb(skyColor), globeColor, planetCoverage) :
         encodeLinearToSrgb(lerp(skyColor, globeColor, planetCoverage));
     const float3 gridColor = showGrid ? drawThermalGlobeGrid(shadedColor, gridDistance, planetCoverage) : shadedColor;
     const float3 displayColor = regionalMap ? drawGlobeAxis(gridColor, input.clipCoordinates, pixelSize,

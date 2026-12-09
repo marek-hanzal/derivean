@@ -13,7 +13,7 @@
 
 namespace derivean::render::world {
 
-struct PlanetTemperatureMap;
+struct PlanetSurfaceMap;
 
 class PlanetSurfaceRenderer {
 public:
@@ -28,8 +28,8 @@ public:
         double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio, const SurfaceHeatingPatch* heatingPatch = nullptr);
     [[nodiscard]] bool drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
         const engine::camera::CameraState& camera, float aspectRatio, float temperatureKelvin,
-        float emissivity, const SurfaceLocationMarker& playerMarker, const PlanetTemperatureMap& map,
-        bool showSurfaceTemperature, bool showRegionGrid);
+        float emissivity, const SurfaceLocationMarker& playerMarker, const PlanetSurfaceMap& map,
+        engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid);
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept { return visibleChunks_.size(); }
 
 private:

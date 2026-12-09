@@ -51,14 +51,15 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     double elapsedMilliseconds = 0.0;
     const std::uint8_t* pixels = nullptr;
     const auto renderFrame = [&](const engine::camera::CameraState& camera, float temperatureKelvin = 181.0f,
-        const render::world::PlanetTemperatureMap* map = nullptr, bool showGrid = false,
-        std::optional<render::world::SurfaceLocationMarker> playerMarker = std::nullopt) {
+        const render::world::PlanetSurfaceMap* map = nullptr, bool showGrid = false,
+        std::optional<render::world::SurfaceLocationMarker> playerMarker = std::nullopt,
+        engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState) {
         auto* drawCommands = SDL_AcquireGPUCommandBuffer(device);
         if (drawCommands == nullptr) {
             return false;
         }
         if (!render::world::drawThermalGlobe(drawCommands, color.get(), pipeline, textures, camera,
-                static_cast<float>(width) / height, temperatureKelvin, 1.0f, playerMarker, map, map != nullptr, showGrid)) {
+                static_cast<float>(width) / height, temperatureKelvin, 1.0f, playerMarker, map, mapMode, showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
             return false;
         }

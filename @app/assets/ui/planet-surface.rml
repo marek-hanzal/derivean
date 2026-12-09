@@ -16,6 +16,7 @@
             <button id="jump-hundred-days" class="time-jump-button">+100 d</button>
             <button id="jump-ten-years" class="time-jump-button">+10 yr</button>
             <button id="jump-thousand-years" class="time-jump-button">+1000 yr</button>
+            <button id="jump-hundred-thousand-years" class="time-jump-button">+100k yr</button>
         </div>
         <div class="time-jump-group">
             <button id="live-time" class="time-jump-button">Run</button>
@@ -27,18 +28,19 @@
         <div class="panel-heading">Map layers</div>
         <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Surface</button>
         <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
+        <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
     </div>
-    <div id="surface-temperature-legend" class="diagnostic-card surface-temperature-legend">
+    <div id="surface-map-scale" class="diagnostic-card surface-map-scale">
         <div class="panel-heading simulation-time-heading">
-            <span>Surface temperature</span><span id="surface-map-temperature-range" class="metric-value"></span>
+            <span id="surface-map-scale-title"></span><span id="surface-map-range" class="metric-value"></span>
         </div>
-        <div id="surface-temperature-ramp" class="surface-temperature-ramp">
+        <div id="surface-map-ramp" class="surface-map-ramp">
             <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
         </div>
-        <div class="metric-row surface-temperature-labels">
-            <span id="surface-map-temperature-minimum" class="metric-value"></span>
-            <span id="surface-map-temperature-here" class="metric-label"></span>
-            <span id="surface-map-temperature-maximum" class="metric-value"></span>
+        <div class="metric-row surface-map-labels">
+            <span id="surface-map-minimum" class="metric-value"></span>
+            <span id="surface-map-here" class="metric-label"></span>
+            <span id="surface-map-maximum" class="metric-value"></span>
         </div>
     </div>
     <div id="surface-shear-card" class="diagnostic-card" style="position: fixed; bottom: 14dp; left: 14dp; width: 272dp; max-width: 90%;">

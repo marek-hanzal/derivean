@@ -7,7 +7,7 @@
 
 namespace derivean::render::world {
 
-[[nodiscard]] inline glm::vec3 surfaceTemperatureColor(double fraction) noexcept {
+[[nodiscard]] inline glm::vec3 surfaceMapColor(double fraction) noexcept {
     // Display-space palette shared by the map and its legend.
     constexpr std::array colors{
         glm::vec3{55.0f, 68.0f, 158.0f}, glm::vec3{38.0f, 135.0f, 192.0f}, glm::vec3{90.0f, 195.0f, 174.0f},

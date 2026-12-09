@@ -9,7 +9,7 @@
 namespace derivean::render::world {
 
 class SpaceSkyTextures;
-struct PlanetTemperatureMap;
+struct PlanetSurfaceMap;
 
 SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevice& graphicsDevice);
 
@@ -23,7 +23,9 @@ bool drawThermalGlobe(
     float temperatureKelvin,
     float emissivity,
     std::optional<SurfaceLocationMarker> playerMarker = std::nullopt,
-    const PlanetTemperatureMap* regionalMap = nullptr, bool showSurfaceTemperature = false, bool showRegionGrid = false
+    const PlanetSurfaceMap* regionalMap = nullptr,
+    engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface,
+    bool showRegionGrid = false
 );
 
 } // namespace derivean::render::world

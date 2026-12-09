@@ -1,7 +1,7 @@
 #pragma once
 
 #include "space-sky/schema/SpaceSkyLayout.hpp"
-#include "planet-temperature-map/schema/PlanetTemperatureMap.hpp"
+#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 
 #include <array>
 #include <glm/mat4x4.hpp>

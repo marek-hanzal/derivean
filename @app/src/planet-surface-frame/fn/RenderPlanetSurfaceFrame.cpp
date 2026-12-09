@@ -18,7 +18,7 @@ using namespace engine::surfaceExplorer;
 bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& graphicsDevice,
     render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector, const SurfaceExplorer& explorer,
     const SurfaceChunkStream& stream, const SurfaceNavigation& navigation, float temperatureKelvin,
-    const render::world::SurfaceHeatingPatch& heatingPatch, const render::world::PlanetTemperatureMap& temperatureMap) {
+    const render::world::SurfaceHeatingPatch& heatingPatch, const render::world::PlanetSurfaceMap& surfaceMap) {
     constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
     auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (commands == nullptr) return false;
@@ -40,8 +40,7 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
             };
             drawn = renderer.drawNavigationGlobe(commands, screen, navigation.camera, aspectRatio, temperatureKelvin,
                 static_cast<float>(simulation::postImpact::bareSurfaceEmissivity), marker,
-                temperatureMap, navigation.mapMode == engine::camera::OrbitalDiagnosticOverlayMode::ThermalState,
-                navigation.showRegionGrid);
+                surfaceMap, navigation.mapMode, navigation.showRegionGrid);
         } else {
             auto* depth = graphicsDevice.prepareDepthTarget(width, height);
             drawn = depth != nullptr && renderer.draw(commands, screen, depth, explorer, stream,
