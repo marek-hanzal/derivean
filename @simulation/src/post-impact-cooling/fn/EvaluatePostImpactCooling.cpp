@@ -2,8 +2,7 @@
 
 #include "mixture-radial-cooling/fn/SampleMixtureRadialTemperature.hpp"
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
-#include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
-#include "post-impact-cooling/fn/IntegratePostImpactRadialCooling.hpp"
+#include "post-impact-cooling/fn/SamplePostImpactRadialFrame.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
 #include "post-impact-initial-state/fn/SamplePostImpactState.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
@@ -13,20 +12,11 @@
 
 namespace derivean::simulation::postImpact {
 
-std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
-    double elapsedSeconds, std::uint32_t samplesPerDoubling, double emissivity, MantleConvection convection
-) {
-    if (!(elapsedSeconds >= 0.0) || !std::isfinite(elapsedSeconds) || samplesPerDoubling == 0U ||
-        !(emissivity >= 0.0 && emissivity <= 1.0)) {
-        return std::nullopt;
-    }
-    auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
-    if (!setup) return std::nullopt;
-    auto& shells = setup->shells;
-    const auto boundary = integratePostImpactRadialCooling(*setup, elapsedSeconds, emissivity, convection);
-    if (!boundary) {
-        return std::nullopt;
-    }
+namespace {
+
+[[nodiscard]] PostImpactCoolingState measureCooling(const PostImpactRadialFrame& frame, MantleConvection convection) {
+    const auto& shells = frame.shells;
+    const auto& boundary = frame.boundary;
     double bodyHeatLoss = 0.0;
     double mantleMass = 0.0;
     double coreMass = 0.0;
@@ -42,20 +32,36 @@ std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
     const double centerTemperature = initialCenter + (centralShell.equilibrium.temperatureKelvin - initialCentralShell);
     double peakMantleConvectivePower = 0.0;
     if (convection == MantleConvection::Enabled) {
-        preparePostImpactConvection(shells, boundary->temperatureKelvin);
-        peakMantleConvectivePower = measurePeakMantleConvectivePowerWatts(shells);
+        auto measuredShells = shells;
+        preparePostImpactConvection(measuredShells, boundary.temperatureKelvin);
+        peakMantleConvectivePower = measurePeakMantleConvectivePowerWatts(measuredShells);
     }
     constexpr double area = 4.0 * std::numbers::pi * surfaceRadiusMeters * surfaceRadiusMeters;
-    const double solidDepth = measurePostImpactSolidDepthMeters(shells, boundary->temperatureKelvin);
-    const auto volumeChange = measurePostImpactLidVolumeChange(shells, boundary->temperatureKelvin, solidDepth);
+    const double solidDepth = measurePostImpactSolidDepthMeters(shells, boundary.temperatureKelvin);
+    const auto volumeChange = measurePostImpactLidVolumeChange(shells, boundary.temperatureKelvin, solidDepth);
     return PostImpactCoolingState{
-        boundary->temperatureKelvin,
-        mixtureRadialCooling::sampleMixtureRadialTemperature(shells, boundary->temperatureKelvin, 1.0),
-        mixtureRadialCooling::sampleMixtureRadialTemperature(shells, boundary->temperatureKelvin, 10.0),
+        boundary.temperatureKelvin,
+        mixtureRadialCooling::sampleMixtureRadialTemperature(shells, boundary.temperatureKelvin, 1.0),
+        mixtureRadialCooling::sampleMixtureRadialTemperature(shells, boundary.temperatureKelvin, 10.0),
         centerTemperature, solidDepth,
-        bodyHeatLoss * area, boundary->emittedJoulesPerSquareMeter * area, boundary->radiativeFluxWattsPerSquareMeter * area,
+        bodyHeatLoss * area, boundary.emittedJoulesPerSquareMeter * area, boundary.radiativeFluxWattsPerSquareMeter * area,
         mantleMass * area, coreMass * area, peakMantleConvectivePower, volumeChange.totalCubicMetersPerSquareMeter,
     };
+}
+
+} // namespace
+
+std::optional<PostImpactCoolingState> samplePostImpactCooling(
+    PostImpactRadialSession& session, double elapsedSeconds, std::stop_token stop) {
+    return samplePostImpactRadialFrame(session, elapsedSeconds,
+        [&](const auto& frame, double) { return measureCooling(frame, session.convection); }, stop);
+}
+
+std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
+    double elapsedSeconds, std::uint32_t samplesPerDoubling, double emissivity, MantleConvection convection) {
+    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
+    auto session = buildPostImpactRadialSession(samplesPerDoubling, emissivity, convection);
+    return session ? samplePostImpactCooling(*session, elapsedSeconds) : std::nullopt;
 }
 
 } // namespace derivean::simulation::postImpact

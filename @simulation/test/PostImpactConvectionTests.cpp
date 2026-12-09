@@ -102,6 +102,11 @@ int runPostImpactConvectionTests() {
     require(std::abs(thousandYears->surfaceTemperatureKelvin - refined->surfaceTemperatureKelvin) < 0.02 * refined->surfaceTemperatureKelvin &&
         std::abs(thousandYears->radiatedEnergyJoules - refined->radiatedEnergyJoules) < 0.002 * refined->radiatedEnergyJoules,
         "The thousand-year temperature and cumulative heat converge when spatial and temporal resolution double");
+    const auto millionYears = evaluatePostImpactCooling(1000.0 * thousandYearsSeconds);
+    require(millionYears && millionYears->surfaceTemperatureKelvin < thousandYears->surfaceTemperatureKelvin &&
+        millionYears->radiatedEnergyJoules > thousandYears->radiatedEnergyJoules &&
+        std::abs(millionYears->storedEnergyLossJoules - millionYears->radiatedEnergyJoules) < 1e-10 * millionYears->radiatedEnergyJoules,
+        "An implicit radiating column cools one million years with a closed energy ledger");
     require(thousandYears->solidSurfaceDepthMeters > 0.0 && refined->solidSurfaceDepthMeters > 0.0,
         "Both convective grids resolve a solid surface crossing by one thousand years");
     std::printf("Post-impact convection | peak W: %.4e at 1 d / %.4e at 100 d / %.4e at 1000 yr | "

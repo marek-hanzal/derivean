@@ -2,12 +2,15 @@
 
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "post-impact-cooling/schema/PostImpactCoolingState.hpp"
+#include "post-impact-cooling/schema/PostImpactRadialSession.hpp"
 
 #include <optional>
+#include <stop_token>
 
 namespace derivean::simulation::postImpact {
 
-enum class MantleConvection { Disabled, Enabled };
+[[nodiscard]] std::optional<PostImpactCoolingState> samplePostImpactCooling(
+    PostImpactRadialSession& session, double elapsedSeconds, std::stop_token stop = {});
 
 [[nodiscard]] std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
     double elapsedSeconds, std::uint32_t samplesPerDoubling = coolingSamplesPerDoubling,

@@ -1,12 +1,13 @@
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 
 #include "material/fn/BlackbodyRadiation.hpp"
-#include "mixture-cooling/fn/EquilibrateMixtureEnthalpy.hpp"
-#include "mixture-cooling/fn/MixtureConstituentMasses.hpp"
+#include "math/fn/DeterministicHash.hpp"
+#include "mixture-radial-cooling/fn/EquilibrateCoolingShell.hpp"
 #include "radiating-surface/fn/SolveRadiatingSurfaceTemperature.hpp"
 #include "thermal-convection/fn/SuperadiabaticTemperatureDifference.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -15,9 +16,9 @@ namespace derivean::simulation::mixtureRadialCooling {
 namespace {
 
 [[nodiscard]] bool hasOutwardConvection(
-    const MixtureCoolingShell& shell, std::span<const MixtureCoolingIteration> iteration, std::size_t shellIndex
+    const MixtureCoolingShell& shell, double convectiveConductance, std::span<const MixtureCoolingIteration> iteration, std::size_t shellIndex
 ) noexcept {
-    if (shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin == 0.0 || shellIndex + 1U >= iteration.size()) {
+    if (convectiveConductance == 0.0 || shellIndex + 1U >= iteration.size()) {
         return false;
     }
     const double ratio = shell.inwardAdiabaticTemperatureRiseRatio;
@@ -25,8 +26,9 @@ namespace {
         iteration[shellIndex].equilibrium.temperatureKelvin, iteration[shellIndex + 1U].equilibrium.temperatureKelvin, ratio) > 0.0;
 }
 
+template <typename Shell>
 [[nodiscard]] std::optional<double> prepareTemperatureResponse(
-    std::span<const MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
+    std::span<const MixtureCoolingShell> geometry, std::span<Shell> shells, std::span<MixtureCoolingIteration> iteration,
     double surfaceResistance, double emissivity, double stepSeconds, double absorbedPowerWattsPerSquareMeter
 ) noexcept {
     double inwardResponse = 0.0;
@@ -35,13 +37,14 @@ namespace {
     // The local temperature slope is zero during an isothermal phase change.
     for (std::size_t count = shells.size(); count > 0U; --count) {
         const std::size_t shellIndex = count - 1U;
-        const auto& shell = shells[shellIndex];
+        const auto& shell = geometry[shellIndex];
         auto& trial = iteration[shellIndex];
         const double slope = trial.equilibrium.temperatureSlopeKelvinPerJoule;
         const double unforcedLocal = trial.equilibrium.temperatureKelvin - slope * trial.trialChangeJoulesPerSquareMeter;
         const double stepResponse = stepSeconds * slope;
-        trial.inwardConvectionActive = hasOutwardConvection(shell, iteration, shellIndex);
-        const double convectiveConductance = trial.inwardConvectionActive ? shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin : 0.0;
+        const double candidateConductance = shells[shellIndex].inwardConvectiveConductanceWattsPerSquareMeterKelvin;
+        trial.inwardConvectionActive = hasOutwardConvection(shell, candidateConductance, iteration, shellIndex);
+        const double convectiveConductance = trial.inwardConvectionActive ? candidateConductance : 0.0;
         const double inwardConductance = shell.inwardConductanceWattsPerSquareMeterKelvin + convectiveConductance;
         const double inwardResponseFactor = 1.0 + inwardConductance * inwardResponse;
         const double effectiveConductance = inwardConductance / inwardResponseFactor;
@@ -61,10 +64,21 @@ namespace {
         iteration.front().unforcedTemperatureKelvin + resistance * absorbedPowerWattsPerSquareMeter, resistance, emissivity);
 }
 
+[[nodiscard]] double initialEnthalpy(
+    std::span<MixtureCoolingShell> shells, std::span<const double>, std::size_t shellIndex) noexcept {
+    return shells[shellIndex].initialEnthalpyJoulesPerSquareMeter;
+}
+
+[[nodiscard]] double initialEnthalpy(
+    std::span<CompactMixtureCoolingShell>, std::span<const double> regionalEnthalpy, std::size_t shellIndex) noexcept {
+    return regionalEnthalpy[shellIndex];
+}
+
+template <typename Shell>
 [[nodiscard]] std::optional<bool> confirmEnthalpyTransfers(
     const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
-    std::span<const MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
-    double radiativeFluxWattsPerSquareMeter, double stepSeconds
+    std::span<const MixtureCoolingShell> geometry, std::span<Shell> shells, std::span<MixtureCoolingIteration> iteration,
+    std::span<const double> regionalEnthalpy, double radiativeFluxWattsPerSquareMeter, double stepSeconds
 ) noexcept {
     constexpr double temperatureTolerance = 32.0 * std::numeric_limits<double>::epsilon();
     bool converged = true;
@@ -72,19 +86,18 @@ namespace {
     for (std::size_t shellIndex = 0; shellIndex < shells.size(); ++shellIndex) {
         const auto& shell = shells[shellIndex];
         auto& trial = iteration[shellIndex];
-        const double modelTemperature = trial.unforcedTemperatureKelvin -
-            trial.outwardFluxResponseSquareMeterKelvinsPerWatt * outwardFlux;
+        const double fluxTemperatureChange = trial.outwardFluxResponseSquareMeterKelvinsPerWatt * outwardFlux;
+        const double modelTemperature = trial.unforcedTemperatureKelvin - fluxTemperatureChange;
         // Solve for net storage before propagating the common face flux. This avoids
         // subtracting neighboring temperatures across extremely conductive thin shells.
         const double netHeating = (trial.inwardHeatingAtReferenceWattsPerSquareMeter - outwardFlux) * trial.uncoupledFraction;
         trial.trialChangeJoulesPerSquareMeter = stepSeconds * netHeating;
         outwardFlux += netHeating;
-        const double enthalpy = shell.initialEnthalpyJoulesPerSquareMeter +
+        const double enthalpy = initialEnthalpy(shells, regionalEnthalpy, shellIndex) +
             (shell.enthalpyChangeJoulesPerSquareMeter + trial.trialChangeJoulesPerSquareMeter);
         if (enthalpy != trial.evaluatedEnthalpyJoulesPerSquareMeter) {
-            const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(enthalpyTable,
-                mixtureCooling::mixtureConstituentMasses(shell.constituentsPerSquareMeter), enthalpy,
-                trial.equilibrium.upperEnthalpyKnotIndex);
+            const auto equilibrium = equilibrateCoolingShell(enthalpyTable, geometry[shellIndex],
+                enthalpy, trial.equilibrium.upperEnthalpyKnotIndex);
             if (!equilibrium) {
                 return std::nullopt;
             }
@@ -92,14 +105,17 @@ namespace {
             trial.equilibrium = *equilibrium;
         }
         const double confirmedTemperature = trial.equilibrium.temperatureKelvin;
+        // The solved temperature is a difference. Bound rounding by the magnitudes
+        // of both terms and the recovered temperature, including a cool surface.
+        const double temperatureScale = std::abs(trial.unforcedTemperatureKelvin) +
+            std::abs(fluxTemperatureChange) + std::abs(confirmedTemperature);
         converged &= std::abs(confirmedTemperature - modelTemperature) <=
-            temperatureTolerance * std::max(1.0, std::abs(confirmedTemperature));
+            temperatureTolerance * std::max(1.0, temperatureScale);
     }
     if (converged) {
         for (std::size_t shellIndex = 0; shellIndex + 1U < shells.size(); ++shellIndex) {
-            const auto& shell = shells[shellIndex];
-            const double ratio = shell.inwardAdiabaticTemperatureRiseRatio;
-            if (ratio == 0.0 || shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin == 0.0) continue;
+            const double ratio = geometry[shellIndex].inwardAdiabaticTemperatureRiseRatio;
+            if (ratio == 0.0 || shells[shellIndex].inwardConvectiveConductanceWattsPerSquareMeterKelvin == 0.0) continue;
             const double outerTemperature = iteration[shellIndex].equilibrium.temperatureKelvin;
             const double innerTemperature = iteration[shellIndex + 1U].equilibrium.temperatureKelvin;
             const double excess = thermalConvection::superadiabaticTemperatureDifferenceKelvin(outerTemperature, innerTemperature, ratio);
@@ -112,11 +128,10 @@ namespace {
     return converged;
 }
 
-} // namespace
-
-std::optional<double> advanceMixtureRadialCooling(
-    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
-    std::span<MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
+template <typename Shell>
+std::optional<double> advanceRadialCooling(
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, std::span<const MixtureCoolingShell> geometry,
+    std::span<Shell> shells, std::span<MixtureCoolingIteration> iteration, std::span<const double> regionalEnthalpy,
     double surfaceResistanceSquareMeterKelvinsPerWatt, double emissivity, double stepSeconds,
     double absorbedPowerWattsPerSquareMeter
 ) noexcept {
@@ -125,18 +140,21 @@ std::optional<double> advanceMixtureRadialCooling(
         const auto& shell = shells[shellIndex];
         auto& trial = iteration[shellIndex];
         trial.trialChangeJoulesPerSquareMeter = 0.0;
-        trial.evaluatedEnthalpyJoulesPerSquareMeter = shell.initialEnthalpyJoulesPerSquareMeter + shell.enthalpyChangeJoulesPerSquareMeter;
+        trial.evaluatedEnthalpyJoulesPerSquareMeter =
+            initialEnthalpy(shells, regionalEnthalpy, shellIndex) + shell.enthalpyChangeJoulesPerSquareMeter;
         trial.equilibrium = shell.equilibrium;
     }
+    std::optional<std::uint64_t> lastBranch;
+    std::optional<std::uint64_t> earlierBranch;
     for (int attempt = 0; attempt < maximumIterations; ++attempt) {
         const auto surfaceTemperature = prepareTemperatureResponse(
-            shells, iteration, surfaceResistanceSquareMeterKelvinsPerWatt, emissivity, stepSeconds, absorbedPowerWattsPerSquareMeter);
+            geometry, shells, iteration, surfaceResistanceSquareMeterKelvinsPerWatt, emissivity, stepSeconds, absorbedPowerWattsPerSquareMeter);
         if (!surfaceTemperature) {
             return std::nullopt;
         }
         const double outgoingFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, *surfaceTemperature, 0.0);
-        const auto converged = confirmEnthalpyTransfers(enthalpyTable, shells, iteration,
-            outgoingFlux - absorbedPowerWattsPerSquareMeter, stepSeconds);
+        const auto converged = confirmEnthalpyTransfers(enthalpyTable, geometry, shells, iteration,
+            regionalEnthalpy, outgoingFlux - absorbedPowerWattsPerSquareMeter, stepSeconds);
         if (!converged) {
             return std::nullopt;
         }
@@ -149,8 +167,40 @@ std::optional<double> advanceMixtureRadialCooling(
             }
             return surfaceTemperature;
         }
+        // A repeated set of affine phase and convection branches gives the
+        // same invalid trial. Retry a shorter time step instead of cycling.
+        if (attempt < 2) continue;
+        std::uint64_t branchSignature = 0;
+        for (std::size_t index = 0; index < shells.size(); ++index) {
+            const auto& equilibrium = iteration[index].equilibrium;
+            const bool convectionActive = hasOutwardConvection(geometry[index],
+                shells[index].inwardConvectiveConductanceWattsPerSquareMeterKelvin, iteration, index);
+            branchSignature ^= std::bit_cast<std::uint64_t>(equilibrium.temperatureSlopeKelvinPerJoule) ^
+                (2U * equilibrium.upperEnthalpyKnotIndex + convectionActive);
+            branchSignature = math::advanceSplitMix64(branchSignature);
+        }
+        if (branchSignature == lastBranch || branchSignature == earlierBranch) return std::nullopt;
+        earlierBranch = lastBranch;
+        lastBranch = branchSignature;
     }
     return std::nullopt;
+}
+
+} // namespace
+
+std::optional<double> advanceMixtureRadialCooling(
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
+    std::span<MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
+    double surfaceResistance, double emissivity, double stepSeconds, double absorbedPower) noexcept {
+    return advanceRadialCooling(enthalpyTable, shells, shells, iteration, {}, surfaceResistance, emissivity, stepSeconds, absorbedPower);
+}
+
+std::optional<double> advanceMixtureRadialCooling(
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, std::span<const MixtureCoolingShell> geometry,
+    std::span<CompactMixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
+    std::span<const double> regionalEnthalpy,
+    double surfaceResistance, double emissivity, double stepSeconds, double absorbedPower) noexcept {
+    return advanceRadialCooling(enthalpyTable, geometry, shells, iteration, regionalEnthalpy, surfaceResistance, emissivity, stepSeconds, absorbedPower);
 }
 
 } // namespace derivean::simulation::mixtureRadialCooling

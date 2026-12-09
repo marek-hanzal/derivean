@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mixture-radial-cooling/schema/MixtureCoolingShell.hpp"
+#include "mixture-radial-cooling/schema/CompactMixtureCoolingShell.hpp"
 
 #include <span>
 
@@ -11,6 +12,9 @@ void initializeMantleAdiabat(std::span<mixtureRadialCooling::MixtureCoolingShell
 void preparePostImpactConvection(
     std::span<mixtureRadialCooling::MixtureCoolingShell> shells, double surfaceTemperatureKelvin
 ) noexcept;
+
+void preparePostImpactConvection(std::span<const mixtureRadialCooling::MixtureCoolingShell> geometry,
+    std::span<mixtureRadialCooling::CompactMixtureCoolingShell> shells, double surfaceTemperatureKelvin) noexcept;
 
 [[nodiscard]] double measurePeakMantleConvectivePowerWatts(
     std::span<const mixtureRadialCooling::MixtureCoolingShell> shells

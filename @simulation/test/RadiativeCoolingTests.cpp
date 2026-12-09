@@ -44,6 +44,11 @@ int runRadiativeCoolingTests() {
     expect(!solve(invalid, 1.0, 1.0) && !solve(1000.0, invalid, 1.0) && !solve(1000.0, 1.0, invalid) &&
         !solve(invalid, 0.0, 0.0) && solve(1000.0, 0.0, 1.0) == 1000.0,
         "radiating surface rejects non-finite inputs, including at a disabled boundary");
+    constexpr double largeTemperatureKelvin = 1.0e100;
+    const auto strongBoundary = solve(largeTemperatureKelvin, 1.0, emissivity);
+    expect(strongBoundary && std::abs((*strongBoundary + emissivity * sigma * std::pow(*strongBoundary, 4.0)) /
+        largeTemperatureKelvin - 1.0) < 1e-10,
+        "an overheated initial bracket falls back safely and still closes the radiative balance");
     // This covers the significant digits of the stored SI constant plus FP64 evaluation roundoff.
     expect(std::abs(halfway.temperatureKelvin / 1000.0 - 1.0) < 2.0e-11, "analytic half temperature");
     expect(std::abs(halfway.radiativeFluxWattsPerSquareMeter / (initialFlux / 16.0) - 1.0) < 1.0e-10,

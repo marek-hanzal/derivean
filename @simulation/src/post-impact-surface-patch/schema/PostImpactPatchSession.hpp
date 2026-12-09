@@ -1,0 +1,18 @@
+#pragma once
+
+#include "post-impact-cooling/schema/PostImpactRadialSession.hpp"
+#include "post-impact-surface-patch/schema/PostImpactPatchFrame.hpp"
+
+namespace derivean::simulation::postImpact {
+
+struct PostImpactPatchSession {
+    std::optional<PostImpactRadialSession> uniform;
+    PostImpactCoolingSetup setup;
+    std::optional<LidBondGeometry> bondGeometry;
+    CoolingStepCursor cursor;
+    PostImpactPatchFrame confirmed;
+    PostImpactPatchFrame trial;
+    std::array<std::vector<mixtureRadialCooling::MixtureCoolingIteration>, 3> scratch;
+};
+
+} // namespace derivean::simulation::postImpact

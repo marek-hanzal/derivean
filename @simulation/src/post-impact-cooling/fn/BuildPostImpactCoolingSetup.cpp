@@ -25,6 +25,16 @@ std::optional<PostImpactCoolingSetup> buildPostImpactCoolingSetup(std::uint32_t 
     if (!enthalpyTable) return std::nullopt;
     auto shells = buildPostImpactCoolingShells(*enthalpyTable, firstThickness, 1.0 + stepGrowth);
     if (shells.empty()) return std::nullopt;
+    const auto& lastKnot = enthalpyTable->knots.back();
+    for (auto& shell : shells) {
+        auto& liquid = shell.liquidEquilibriumReference;
+        liquid.temperatureKelvin = lastKnot.temperatureKelvin;
+        for (std::size_t constituent = 0; constituent < shell.constituentsPerSquareMeter.size(); ++constituent) {
+            const double mass = shell.constituentsPerSquareMeter[constituent].massKilograms;
+            liquid.enthalpyJoulesPerSquareMeter += mass * lastKnot.constituents[constituent].liquidSideJoulesPerKilogram;
+            liquid.heatCapacityJoulesPerSquareMeterKelvin += mass * enthalpyTable->liquidSpecificHeats[constituent];
+        }
+    }
     const double surfaceResistance = radiatingSurface::computeSphericalSurfaceResistance(
         shells.front().midpointDepthMeters, surfaceRadiusMeters, conductivity);
     const double firstStep = firstThickness * shells.front().constituentsPerSquareMeter[0].massKilograms *

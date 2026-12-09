@@ -37,8 +37,12 @@ double computeBuoyantDiffusivitySquareMetersPerSecond(
         solidFraction >= properties.maximumMobileSolidFraction) {
         return 0.0;
     }
-    const double inverseRelativeViscosity = std::pow(1.0 - solidFraction / properties.maximumMobileSolidFraction,
-        sphereIntrinsicViscosity * properties.maximumMobileSolidFraction);
+    double inverseRelativeViscosity = 1.0;
+    if (solidFraction != 0.0) {
+        const double fraction = 1.0 - solidFraction / properties.maximumMobileSolidFraction;
+        const double exponent = sphereIntrinsicViscosity * properties.maximumMobileSolidFraction;
+        inverseRelativeViscosity = exponent == 1.5 ? fraction * std::sqrt(fraction) : std::pow(fraction, exponent);
+    }
     const double inverseKinematicViscosity = densityKilogramsPerCubicMeter * inverseRelativeViscosity /
         properties.meltDynamicViscosityPascalSeconds;
     const double mixingLengthSquared = mixingLengthMeters * mixingLengthMeters;

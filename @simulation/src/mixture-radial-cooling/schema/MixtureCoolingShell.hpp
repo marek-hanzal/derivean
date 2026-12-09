@@ -2,6 +2,7 @@
 
 #include "mixture-cooling/schema/MixtureConstituent.hpp"
 #include "mixture-cooling/schema/MixtureEquilibrium.hpp"
+#include "mixture-radial-cooling/schema/LiquidEquilibriumReference.hpp"
 
 #include <array>
 
@@ -18,6 +19,10 @@ struct MixtureCoolingShell {
     double volumePerSquareMeter = 0.0;
     double inwardConvectiveConductanceWattsPerSquareMeterKelvin = 0.0;
     double inwardAdiabaticTemperatureRiseRatio = 0.0;
+    double inwardFaceSpacingMeters = 0.0;
+    double inwardThermalExpansionTimesGravity = 0.0;
+    double inwardConvectionFluxPerDiffusivity = 0.0;
+    LiquidEquilibriumReference liquidEquilibriumReference{};
 };
 
 } // namespace derivean::simulation::mixtureRadialCooling

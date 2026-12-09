@@ -1,6 +1,6 @@
 #include "radiating-surface/fn/SolveRadiatingSurfaceTemperature.hpp"
 
-#include "material/fn/BlackbodyRadiation.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 
 #include <cmath>
 #include <numeric>
@@ -12,22 +12,35 @@ std::optional<double> solveRadiatingSurfaceTemperature(double availableTemperatu
         !std::isfinite(resistance) || resistance < 0.0 || !std::isfinite(emissivity) || emissivity < 0.0) {
         return std::nullopt;
     }
-    if (emissivity == 0.0 || resistance == 0.0) {
+    if (emissivity == 0.0 || resistance == 0.0 || availableTemperatureKelvin == 0.0) {
         return availableTemperatureKelvin;
     }
+    const double radiationCoefficient = emissivity * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     double lowerTemperatureKelvin = 0.0;
     double upperTemperatureKelvin = availableTemperatureKelvin;
-    // The boundary equation is strictly increasing on this interval. Bisection reaches the FP64 bracket.
+    double temperatureKelvin = upperTemperatureKelvin;
+    // The strictly increasing boundary equation has one root in the physical bracket.
     while (true) {
-        const double temperatureKelvin = std::midpoint(lowerTemperatureKelvin, upperTemperatureKelvin);
-        if (temperatureKelvin == lowerTemperatureKelvin || temperatureKelvin == upperTemperatureKelvin) {
-            return temperatureKelvin;
+        const double temperatureSquared = temperatureKelvin * temperatureKelvin;
+        double radiativeDrop = resistance * (radiationCoefficient * (temperatureSquared * temperatureSquared));
+        if (!std::isfinite(radiativeDrop) || radiativeDrop == 0.0) {
+            // Recover products outside the normal exponent range without an intermediate overflow.
+            radiativeDrop = std::exp(std::log(resistance) + std::log(emissivity) +
+                std::log(material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) + 4.0 * std::log(temperatureKelvin));
         }
-        const double flux = material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, temperatureKelvin, 0.0);
-        if (temperatureKelvin + resistance * flux > availableTemperatureKelvin) {
-            upperTemperatureKelvin = temperatureKelvin;
+        const double residual = temperatureKelvin + radiativeDrop - availableTemperatureKelvin;
+        if (residual == 0.0) return temperatureKelvin;
+        if (residual > 0.0) upperTemperatureKelvin = temperatureKelvin;
+        else lowerTemperatureKelvin = temperatureKelvin;
+
+        const double derivative = 1.0 + 4.0 * (radiativeDrop / temperatureKelvin);
+        const double candidate = temperatureKelvin - residual / derivative;
+        if (candidate == temperatureKelvin && std::isfinite(derivative)) return temperatureKelvin;
+        if (candidate > lowerTemperatureKelvin && candidate < upperTemperatureKelvin) {
+            temperatureKelvin = candidate;
         } else {
-            lowerTemperatureKelvin = temperatureKelvin;
+            temperatureKelvin = std::midpoint(lowerTemperatureKelvin, upperTemperatureKelvin);
+            if (temperatureKelvin == lowerTemperatureKelvin || temperatureKelvin == upperTemperatureKelvin) return temperatureKelvin;
         }
     }
 }

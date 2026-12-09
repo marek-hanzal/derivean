@@ -1,19 +1,20 @@
 #include "post-impact-surface-patch/fn/EvaluatePostImpactPatch.hpp"
 
+#include "cooling-schedule/fn/SampleCoolingSchedule.hpp"
 #include "coupled-brittle-section/fn/EvaluateCoupledBrittleSection.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
-#include "post-impact-cooling/fn/IntegratePostImpactRadialCooling.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
+#include "post-impact-cooling/fn/SamplePostImpactRadialFrame.hpp"
 #include "post-impact-lid-bond/fn/EvaluatePostImpactLidBond.hpp"
+#include "post-impact-lid-bond/fn/SamplePostImpactLidBond.hpp"
 #include "post-impact-lid-fracture/fn/MeasurePostImpactLidFractureLoading.hpp"
 #include "post-impact-lid-stress/fn/MeasurePostImpactLidStress.hpp"
 #include "post-impact-patch-heat/fn/ExchangePostImpactPatchHeat.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 #include "post-impact-strip-supports/fn/EvaluatePostImpactStripSupports.hpp"
-#include "post-impact-surface-patch/schema/PostImpactPatchColumn.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,196 +24,186 @@ namespace derivean::simulation::postImpact {
 
 namespace {
 
-[[nodiscard]] PostImpactColumnReadings measureColumn(const PostImpactPatchColumn& column) noexcept {
+[[nodiscard]] PostImpactColumnReadings measureColumn(std::span<const mixtureRadialCooling::MixtureCoolingShell> shells,
+    double surfaceTemperatureKelvin, double radiatedJoulesPerSquareMeter) noexcept {
     double energyLoss = 0.0;
-    for (const auto& shell : column.shells) energyLoss -= shell.enthalpyChangeJoulesPerSquareMeter;
-    const double solidDepth = measurePostImpactSolidDepthMeters(column.shells, column.surfaceTemperatureKelvin);
-    const auto volumeChange = measurePostImpactLidVolumeChange(column.shells, column.surfaceTemperatureKelvin, solidDepth);
-    return {column.surfaceTemperatureKelvin, solidDepth, energyLoss, column.radiatedJoulesPerSquareMeter,
+    for (const auto& shell : shells) energyLoss -= shell.enthalpyChangeJoulesPerSquareMeter;
+    const double solidDepth = measurePostImpactSolidDepthMeters(shells, surfaceTemperatureKelvin);
+    const auto volumeChange = measurePostImpactLidVolumeChange(shells, surfaceTemperatureKelvin, solidDepth);
+    return {surfaceTemperatureKelvin, solidDepth, energyLoss, radiatedJoulesPerSquareMeter,
         volumeChange.totalCubicMetersPerSquareMeter, volumeChange.solidCoolingCubicMetersPerSquareMeter};
 }
 
-[[nodiscard]] LidBondReading sampleLidBond(LidBondReading bond, std::optional<LidBondGeometry> geometry,
-    const PostImpactPatchColumn& profile, double solidDepthMeters) {
-    if (!geometry || solidDepthMeters < geometry->faceHeightMeters) return bond;
-    const bool fractured = bond.fractureAgeSeconds.has_value();
-    const double intactTraction = fractured ? measurePostImpactLidLayerStressPascals(
-        profile.shells, profile.surfaceTemperatureKelvin, solidDepthMeters, 0.0, geometry->faceHeightMeters) : 0.0;
-    bond.openingMeters = measurePostImpactLidBondOpeningMeters(fractured, *geometry, intactTraction);
-    return bond;
-}
-
-[[nodiscard]] std::optional<PostImpactPatchReadings> evaluateUniformPatch(double elapsedSeconds,
-    std::uint32_t samplesPerDoubling, const mixtureRadialCooling::ObserveCoolingStep& observeStep,
-    const LidBondReading& bond, std::optional<LidBondGeometry> bondGeometry) {
-    auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
-    if (!setup) return std::nullopt;
-    const auto boundary = integratePostImpactRadialCooling(
-        *setup, elapsedSeconds, bareSurfaceEmissivity, MantleConvection::Enabled, observeStep);
-    if (!boundary) return std::nullopt;
-    const PostImpactPatchColumn profile{std::move(setup->shells), {}, boundary->temperatureKelvin, boundary->emittedJoulesPerSquareMeter};
-    const auto column = measureColumn(profile);
+[[nodiscard]] PostImpactPatchReadings measureUniform(
+    const PostImpactRadialFrame& frame, std::optional<LidBondGeometry> geometry) {
+    const auto surface = frame.boundary.temperatureKelvin;
+    const auto column = measureColumn(frame.shells, surface, frame.boundary.emittedJoulesPerSquareMeter);
     PostImpactPatchReadings readings{};
     readings.columns.fill(column);
     readings.energyResidualJoulesPerSquareMeter = readings.columns.size() *
         (column.radiatedEnergyJoulesPerSquareMeter - column.storedEnergyLossJoulesPerSquareMeter);
-    readings.centerLidStress = measurePostImpactLidStress(profile.shells, profile.surfaceTemperatureKelvin, column.solidDepthMeters);
-    readings.centerLidBond = sampleLidBond(bond, bondGeometry, profile, column.solidDepthMeters);
+    readings.centerLidStress = measurePostImpactLidStress(frame.shells, surface, column.solidDepthMeters);
+    readings.centerLidBond = samplePostImpactLidBond(frame.bond, frame.shells, surface, column.solidDepthMeters, geometry);
     return readings;
+}
+
+[[nodiscard]] PostImpactPatchReadings measurePatch(const PostImpactPatchFrame& frame,
+    std::optional<LidBondGeometry> geometry, double elapsedSeconds) {
+    const auto columnReading = [&](std::size_t index) {
+        const auto& column = frame.columns[index];
+        return measureColumn(column.shells, column.surfaceTemperatureKelvin, column.radiatedJoulesPerSquareMeter);
+    };
+    const auto centerReading = columnReading(0);
+    const auto side = columnReading(1);
+    const auto corner = columnReading(2);
+    const auto& center = frame.columns[0];
+    const double surface = center.surfaceTemperatureKelvin;
+    const double solidDepth = centerReading.solidDepthMeters;
+    PostImpactPatchReadings readings{{corner, side, corner, side, centerReading, side, corner, side, corner},
+        4.0 * frame.integratedHeat.centerToSideJoulesPerSquareMeter,
+        8.0 * frame.integratedHeat.sideToCornerJoulesPerSquareMeter, 0.0,
+        measurePostImpactLidStress(center.shells, surface, solidDepth),
+        samplePostImpactLidBond(frame.bond, center.shells, surface, solidDepth, geometry), frame.strip};
+    if (geometry) {
+        if (!frame.strip) {
+            if (const auto traction = measurePostImpactLidBondTraction(center.shells, surface, solidDepth, *geometry)) {
+                readings.centerStripSupports = sampleIntactPostImpactStripSupports(*geometry, *traction, elapsedSeconds);
+            }
+        }
+        if (const auto loading = measurePostImpactLidFractureLoading(center.shells, surface, solidDepth, *geometry)) {
+            readings.centerLidFracture = coupledBrittleSection::sampleCoupledBrittleSection(
+                frame.fracture, loading->section, loading->intactForcesNewtons);
+        }
+    }
+    for (const auto& column : readings.columns) {
+        readings.energyResidualJoulesPerSquareMeter += column.radiatedEnergyJoulesPerSquareMeter - column.storedEnergyLossJoulesPerSquareMeter;
+    }
+    return readings;
+}
+
+[[nodiscard]] bool advanceThermalTrial(PostImpactPatchSession& session, const PostImpactPatchFrame& current,
+    PostImpactPatchFrame& trial, double step, ParallelExecutor executor) {
+    trial = current;
+    auto& columns = trial.columns;
+    const auto exchanged = exchangePostImpactPatchHeat(session.setup.enthalpyTable,
+        columns[0].shells, columns[1].shells, columns[2].shells, step);
+    if (!exchanged) return false;
+    std::array<bool, 3> advanced{};
+    auto advanceColumn = [&](std::size_t index) noexcept {
+        auto& column = columns[index];
+        if (index != 0U) preparePostImpactConvection(column.shells, column.surfaceTemperatureKelvin);
+        const auto temperature = mixtureRadialCooling::advanceMixtureRadialCooling(session.setup.enthalpyTable,
+            column.shells, session.scratch[index], session.setup.surfaceResistance, bareSurfaceEmissivity, step);
+        if (!temperature) return;
+        column.surfaceTemperatureKelvin = *temperature;
+        column.radiatedJoulesPerSquareMeter += step *
+            material::computeRadiativeHeatFluxWattsPerSquareMeter(bareSurfaceEmissivity, *temperature, 0.0);
+        advanced[index] = true;
+    };
+    if (executor.dispatch) {
+        executor.dispatch(executor.context, columns.size(), [](void* context, std::size_t index, std::size_t) noexcept {
+            (*static_cast<decltype(advanceColumn)*>(context))(index);
+        }, &advanceColumn);
+    } else {
+        for (std::size_t index = 0; index < columns.size(); ++index) advanceColumn(index);
+    }
+    if (!advanced[0] || !advanced[1] || !advanced[2]) return false;
+    trial.integratedHeat.centerToSideJoulesPerSquareMeter += exchanged->centerToSideJoulesPerSquareMeter;
+    trial.integratedHeat.sideToCornerJoulesPerSquareMeter += exchanged->sideToCornerJoulesPerSquareMeter;
+    return true;
+}
+
+[[nodiscard]] bool stripNeedsLoad(const PostImpactPatchFrame& frame) noexcept {
+    return !frame.strip || !frame.strip->failureAgeSeconds[0] || !frame.strip->failureAgeSeconds[1];
+}
+
+void advancePatchHistory(PostImpactPatchFrame& trial, LidBondGeometry geometry, double age, bool sampling) {
+    const auto& center = trial.columns[0];
+    const double surface = center.surfaceTemperatureKelvin;
+    const bool updateFracture = !sampling &&
+        (!trial.fracture.contacts[0].fractureAgeSeconds || !trial.fracture.contacts[1].fractureAgeSeconds);
+    const bool updateStrip = !sampling && stripNeedsLoad(trial);
+    if (trial.bond.fractureAgeSeconds && !updateStrip && !updateFracture) return;
+    const double solidDepth = measurePostImpactSolidDepthMeters(center.shells, surface);
+    const auto traction = measurePostImpactLidBondTraction(center.shells, surface, solidDepth, geometry);
+    if (!trial.bond.fractureAgeSeconds) {
+        trial.bond = traction ? evaluatePostImpactLidBond(trial.bond, geometry, *traction, age) : LidBondReading{};
+    }
+    if (updateStrip && traction) trial.strip = evaluatePostImpactStripSupports(trial.strip, geometry, *traction, age);
+    if (updateFracture) {
+        if (const auto loading = measurePostImpactLidFractureLoading(center.shells, surface, solidDepth, geometry)) {
+            trial.fracture = coupledBrittleSection::advanceCoupledBrittleSection(trial.fracture, loading->section,
+                loading->intactForcesNewtons, age);
+        }
+    }
+}
+
+[[nodiscard]] bool advancePatchTrial(PostImpactPatchSession& session, const PostImpactPatchFrame& current,
+    PostImpactPatchFrame& trial, double step, double age, double scheduledStep, bool sampling,
+    std::stop_token stop, ParallelExecutor executor) {
+    auto sampledStrip = current.strip;
+    if (sampling && session.bondGeometry && current.strip && stripNeedsLoad(current)) {
+        // Interpolate an existing support history against the next accepted thermal sample.
+        // Leave the interpolated reading on the query path only.
+        for (double lookahead = scheduledStep; lookahead > step && !stop.stop_requested(); lookahead *= 0.5) {
+            if (!advanceThermalTrial(session, current, trial, lookahead, executor)) continue;
+            const auto& center = trial.columns[0];
+            const double depth = measurePostImpactSolidDepthMeters(center.shells, center.surfaceTemperatureKelvin);
+            if (const auto traction = measurePostImpactLidBondTraction(center.shells,
+                    center.surfaceTemperatureKelvin, depth, *session.bondGeometry)) {
+                sampledStrip = evaluatePostImpactStripSupports(current.strip, *session.bondGeometry, *traction, age + step, step / lookahead);
+            }
+            break;
+        }
+    }
+    if (stop.stop_requested() || !advanceThermalTrial(session, current, trial, step, executor)) return false;
+    trial.strip = sampledStrip;
+    if (session.bondGeometry) advancePatchHistory(trial, *session.bondGeometry, age + step, sampling);
+    return true;
 }
 
 } // namespace
 
-std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSeconds,
-    MantleConvection centerConvection, std::uint32_t samplesPerDoubling, std::optional<LidBondGeometry> bondGeometry) {
-    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
-    LidBondReading bond;
-    std::optional<parallelBrittleBonds::ParallelBondReading> strip;
-    coupledBrittleSection::CoupledBrittleReading fracture;
-    const auto stripNeedsLoad = [&] {
-        return bondGeometry && (!strip || !strip->failureAgeSeconds[0] || !strip->failureAgeSeconds[1]);
-    };
-    const auto tractionAt = [&](auto shells, double surfaceTemperatureKelvin) -> std::optional<double> {
-        const double solidDepth = measurePostImpactSolidDepthMeters(shells, surfaceTemperatureKelvin);
-        if (solidDepth < bondGeometry->faceHeightMeters) return std::nullopt;
-        return measurePostImpactLidLayerStressPascals(shells, surfaceTemperatureKelvin, solidDepth, 0.0, bondGeometry->faceHeightMeters);
-    };
-    mixtureRadialCooling::ObserveCoolingStep observeStep;
-    if (bondGeometry) {
-        if (!std::isfinite(bondGeometry->centerSpacingMeters) || bondGeometry->centerSpacingMeters <= 0.0 ||
-            !std::isfinite(bondGeometry->faceHeightMeters) || bondGeometry->faceHeightMeters <= 0.0) {
-            return std::nullopt;
-        }
-        observeStep = [&](auto shells, double surfaceTemperatureKelvin, double ageSeconds) {
-            if (bond.fractureAgeSeconds) return;
-            const auto traction = tractionAt(shells, surfaceTemperatureKelvin);
-            bond = traction ? evaluatePostImpactLidBond(bond, *bondGeometry, *traction, ageSeconds) : LidBondReading{};
-        };
+std::optional<PostImpactPatchSession> buildPostImpactPatchSession(
+    MantleConvection centerConvection, std::uint32_t samplesPerDoubling, std::optional<LidBondGeometry> geometry) {
+    if (geometry && !validLidBondGeometry(*geometry)) return std::nullopt;
+    PostImpactPatchSession session{};
+    session.bondGeometry = geometry;
+    if (centerConvection == MantleConvection::Enabled) {
+        session.uniform = buildPostImpactRadialSession(samplesPerDoubling, bareSurfaceEmissivity, centerConvection, geometry);
+        return session.uniform ? std::optional{std::move(session)} : std::nullopt;
     }
-    if (centerConvection == MantleConvection::Enabled || elapsedSeconds == 0.0) {
-        return evaluateUniformPatch(elapsedSeconds, samplesPerDoubling, observeStep, bond, bondGeometry);
-    }
-    const auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
+    auto setup = buildPostImpactCoolingSetup(samplesPerDoubling);
     if (!setup) return std::nullopt;
-    const auto initial = [&] {
-        PostImpactPatchColumn column{setup->shells, setup->shells, mantlePotentialTemperatureKelvin};
-        initializeMantleAdiabat(column.shells);
-        return column;
-    }();
-    auto center = initial;
-    auto sides = initial;
-    auto corners = initial;
-    std::vector<mixtureRadialCooling::MixtureCoolingIteration> iteration(initial.shells.size());
-    const auto advance = [&](auto& column, double step) {
-        return mixtureRadialCooling::advanceMixtureRadialCooling(setup->enthalpyTable, column.trial,
-            iteration, setup->surfaceResistance, bareSurfaceEmissivity, step);
-    };
-    const auto publish = [](auto& column, double temperature, double step) {
-        column.shells.swap(column.trial);
-        column.surfaceTemperatureKelvin = temperature;
-        column.radiatedJoulesPerSquareMeter += step *
-            material::computeRadiativeHeatFluxWattsPerSquareMeter(bareSurfaceEmissivity, temperature, 0.0);
-    };
+    initializeMantleAdiabat(setup->shells);
+    const PostImpactPatchColumn initial{std::move(setup->shells), mantlePotentialTemperatureKelvin};
+    session.confirmed.columns.fill(initial);
+    session.trial = session.confirmed;
+    session.cursor.nextStepLimitSeconds = setup->firstStepSeconds;
+    session.setup = std::move(*setup);
+    for (auto& scratch : session.scratch) scratch.resize(initial.shells.size());
+    return session;
+}
 
-    double currentSeconds = 0.0;
-    double nextStepLimitSeconds = setup->firstStepSeconds;
-    PatchFaceHeat integratedHeat;
-    bool sampledThroughQuery = false;
-    while (currentSeconds < elapsedSeconds) {
-        const double remainingSeconds = elapsedSeconds - currentSeconds;
-        const double scheduledStep = std::min(nextStepLimitSeconds, std::max(setup->firstStepSeconds, currentSeconds * setup->stepGrowth));
-        const bool samplingStrip = stripNeedsLoad() && !sampledThroughQuery;
-        const bool samplingFracture = bondGeometry && !sampledThroughQuery &&
-            (!fracture.contacts[0].fractureAgeSeconds || !fracture.contacts[1].fractureAgeSeconds);
-        double step = scheduledStep;
-        if (scheduledStep > remainingSeconds && !(samplingStrip && strip)) {
-            sampledThroughQuery = true;
-            step = remainingSeconds;
-        }
-        bool accepted = false;
-        while (currentSeconds + step > currentSeconds) {
-            center.trial = center.shells;
-            sides.trial = sides.shells;
-            corners.trial = corners.shells;
-            const auto exchanged = exchangePostImpactPatchHeat(setup->enthalpyTable, center.trial, sides.trial, corners.trial, step);
-            if (exchanged) {
-                preparePostImpactConvection(sides.trial, sides.surfaceTemperatureKelvin);
-                preparePostImpactConvection(corners.trial, corners.surfaceTemperatureKelvin);
-                const auto centerSurface = advance(center, step);
-                const auto sideSurface = centerSurface ? advance(sides, step) : std::nullopt;
-                const auto cornerSurface = sideSurface ? advance(corners, step) : std::nullopt;
-                if (centerSurface && sideSurface && cornerSurface) {
-                    if (step > remainingSeconds) {
-                        // The support fixture interpolates the next load. The coupled crack advances
-                        // only at full sample ages. Solve the partial step for the observed temperature.
-                        if (samplingStrip && strip) {
-                            if (const auto traction = tractionAt(center.trial, *centerSurface)) {
-                                strip = evaluatePostImpactStripSupports(strip, *bondGeometry, *traction,
-                                    elapsedSeconds, remainingSeconds / step);
-                            }
-                        }
-                        sampledThroughQuery = true;
-                        step = remainingSeconds;
-                        continue;
-                    }
-                    publish(center, *centerSurface, step);
-                    publish(sides, *sideSurface, step);
-                    publish(corners, *cornerSurface, step);
-                    integratedHeat.centerToSideJoulesPerSquareMeter += exchanged->centerToSideJoulesPerSquareMeter;
-                    integratedHeat.sideToCornerJoulesPerSquareMeter += exchanged->sideToCornerJoulesPerSquareMeter;
-                    currentSeconds += step;
-                    const bool sampleStrip = samplingStrip && !sampledThroughQuery;
-                    if (bondGeometry && (!bond.fractureAgeSeconds || sampleStrip)) {
-                        const auto traction = tractionAt(center.shells, center.surfaceTemperatureKelvin);
-                        if (!bond.fractureAgeSeconds) {
-                            bond = traction ? evaluatePostImpactLidBond(bond, *bondGeometry, *traction, currentSeconds) : LidBondReading{};
-                        }
-                        if (sampleStrip && traction) strip = evaluatePostImpactStripSupports(strip, *bondGeometry, *traction, currentSeconds);
-                    }
-                    if (samplingFracture && !sampledThroughQuery) {
-                        const double solidDepth = measurePostImpactSolidDepthMeters(center.shells, center.surfaceTemperatureKelvin);
-                        if (const auto loading = measurePostImpactLidFractureLoading(center.shells, center.surfaceTemperatureKelvin,
-                                solidDepth, *bondGeometry)) {
-                            fracture = coupledBrittleSection::advanceCoupledBrittleSection(fracture, loading->section,
-                                loading->intactForcesNewtons, currentSeconds);
-                        }
-                    }
-                    // If the previous solve forced a smaller step, grow back on the
-                    // same logarithmic cadence instead of repeating the failed trial.
-                    nextStepLimitSeconds = step * (1.0 + setup->stepGrowth);
-                    accepted = true;
-                    break;
-                }
-            }
-            step *= 0.5;
-        }
-        if (!accepted) return std::nullopt;
+std::optional<PostImpactPatchReadings> samplePostImpactPatch(
+    PostImpactPatchSession& session, double elapsedSeconds, std::stop_token stop, ParallelExecutor executor) {
+    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
+    if (session.uniform) {
+        return samplePostImpactRadialFrame(*session.uniform, elapsedSeconds,
+            [&](const auto& frame, double) { return measureUniform(frame, session.bondGeometry); }, stop);
     }
-    const auto centerReadings = measureColumn(center);
-    const auto sideReadings = measureColumn(sides);
-    const auto cornerReadings = measureColumn(corners);
-    PostImpactPatchReadings readings{{cornerReadings, sideReadings, cornerReadings,
-        sideReadings, centerReadings, sideReadings, cornerReadings, sideReadings, cornerReadings},
-        4.0 * integratedHeat.centerToSideJoulesPerSquareMeter, 8.0 * integratedHeat.sideToCornerJoulesPerSquareMeter, 0.0,
-        measurePostImpactLidStress(center.shells, center.surfaceTemperatureKelvin, centerReadings.solidDepthMeters),
-        sampleLidBond(bond, bondGeometry, center, centerReadings.solidDepthMeters), strip};
-    if (bondGeometry) {
-        if (!strip && centerReadings.solidDepthMeters >= bondGeometry->faceHeightMeters) {
-            const double traction = measurePostImpactLidLayerStressPascals(center.shells, center.surfaceTemperatureKelvin,
-                centerReadings.solidDepthMeters, 0.0, bondGeometry->faceHeightMeters);
-            readings.centerStripSupports = sampleIntactPostImpactStripSupports(*bondGeometry, traction, elapsedSeconds);
-        }
-        if (const auto loading = measurePostImpactLidFractureLoading(center.shells, center.surfaceTemperatureKelvin,
-                centerReadings.solidDepthMeters, *bondGeometry)) {
-            readings.centerLidFracture = coupledBrittleSection::sampleCoupledBrittleSection(fracture, loading->section,
-                loading->intactForcesNewtons);
-        }
-    }
-    for (const auto& column : readings.columns) {
-        readings.energyResidualJoulesPerSquareMeter += column.radiatedEnergyJoulesPerSquareMeter -
-            column.storedEnergyLossJoulesPerSquareMeter;
-    }
-    return readings;
+    return sampleCoolingSchedule(session.cursor, session.confirmed, session.trial, elapsedSeconds,
+        session.setup.firstStepSeconds, session.setup.stepGrowth,
+        [&](const auto& current, auto& trial, double step, double age, double scheduled, bool sampling) {
+            return advancePatchTrial(session, current, trial, step, age, scheduled, sampling, stop, executor);
+        }, [&](const auto& frame, double age) { return measurePatch(frame, session.bondGeometry, age); }, stop);
+}
+
+std::optional<PostImpactPatchReadings> evaluatePostImpactPatch(double elapsedSeconds,
+    MantleConvection centerConvection, std::uint32_t samplesPerDoubling, std::optional<LidBondGeometry> geometry) {
+    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
+    auto session = buildPostImpactPatchSession(centerConvection, samplesPerDoubling, geometry);
+    return session ? samplePostImpactPatch(*session, elapsedSeconds) : std::nullopt;
 }
 
 } // namespace derivean::simulation::postImpact

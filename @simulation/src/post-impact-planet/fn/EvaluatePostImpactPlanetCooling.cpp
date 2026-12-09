@@ -1,5 +1,6 @@
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 
+#include "cooling-schedule/fn/SampleCoolingSchedule.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
@@ -12,92 +13,126 @@
 #include "post-impact-planet-insolation/fn/ComputePostImpactInsolation.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 
-#include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace derivean::simulation::postImpact {
 
 namespace {
 
-using Columns = std::array<PostImpactPlanetColumn, postImpactPlanetRegionCount>;
 using RegionalFluxes = std::array<double, postImpactPlanetRegionCount>;
 
-[[nodiscard]] bool advanceColumns(const PostImpactCoolingSetup& setup, Columns& trial,
-    std::span<mixtureRadialCooling::MixtureCoolingIteration> scratch, const RegionalFluxes& insolation, double stepSeconds) {
-    for (std::size_t region = 0; region < trial.size(); ++region) {
-        auto& column = trial[region];
-        preparePostImpactConvection(column.shells, column.surfaceTemperatureKelvin);
-        const auto temperature = mixtureRadialCooling::advanceMixtureRadialCooling(setup.enthalpyTable,
-            column.shells, scratch, setup.surfaceResistance, bareSurfaceEmissivity, stepSeconds, insolation[region]);
-        if (!temperature) return false;
+[[nodiscard]] bool advancePlanetTrial(PostImpactPlanetSession& session, const RegionalCoolingFrame& current,
+    RegionalCoolingFrame& trial, double stepSeconds, ParallelExecutor executor, std::stop_token stop) {
+    const auto& grid = postImpactPlanetGrid();
+    std::array<std::optional<double>, postImpactPlanetRegionCount> transferredHeat{};
+    auto advanceRegion = [&](std::size_t region, std::size_t workerSlot) noexcept {
+        if (stop.stop_requested()) return;
+        auto& column = trial.columns[region];
+        column = current.columns[region];
+        const auto heat = gatherPostImpactPlanetHeat(grid, session.adjacency, session.setup, current, column,
+            session.initialEnthalpy[region], region, stepSeconds);
+        if (!heat) return;
+        preparePostImpactConvection(session.setup.shells, column.shells, column.surfaceTemperatureKelvin);
+        const auto temperature = mixtureRadialCooling::advanceMixtureRadialCooling(session.setup.enthalpyTable,
+            session.setup.shells, column.shells, session.scratch[workerSlot], session.initialEnthalpy[region],
+            session.setup.surfaceResistance, bareSurfaceEmissivity, stepSeconds, session.insolation[region]);
+        if (!temperature) return;
         column.surfaceTemperatureKelvin = *temperature;
+        transferredHeat[region] = *heat;
+    };
+    // Size reusable trial storage before workers take ownership of their disjoint columns.
+    for (auto& column : trial.columns) column.shells.resize(session.setup.shells.size());
+    if (executor.dispatch) {
+        executor.dispatch(executor.context, trial.columns.size(), [](void* context, std::size_t item, std::size_t slot) noexcept {
+            (*static_cast<decltype(advanceRegion)*>(context))(item, slot);
+        }, &advanceRegion);
+    } else {
+        for (std::size_t region = 0; region < trial.columns.size(); ++region) advanceRegion(region, 0U);
+    }
+    trial.radiatedEnergyJoules = current.radiatedEnergyJoules;
+    trial.transferredHeatFromWarmRegionsJoules = current.transferredHeatFromWarmRegionsJoules;
+    for (std::size_t region = 0; region < trial.columns.size(); ++region) {
+        if (!transferredHeat[region]) return false;
+        const double radiation = material::computeRadiativeHeatFluxWattsPerSquareMeter(
+            bareSurfaceEmissivity, trial.columns[region].surfaceTemperatureKelvin, 0.0);
+        trial.radiatedEnergyJoules += radiation * grid.cellAreasSquareMeters[region] * stepSeconds;
+        trial.transferredHeatFromWarmRegionsJoules += *transferredHeat[region];
     }
     return true;
 }
 
+[[nodiscard]] PostImpactPlanetCooling measurePlanetCooling(PostImpactPlanetSession& session,
+    const RegionalCoolingFrame& frame, double ageSeconds) {
+    const auto& grid = postImpactPlanetGrid();
+    auto& shells = session.readingShells;
+    PostImpactPlanetCooling result{};
+    result.radiatedEnergyJoules = frame.radiatedEnergyJoules;
+    result.transferredHeatFromWarmRegionsJoules = frame.transferredHeatFromWarmRegionsJoules;
+    for (std::size_t region = 0; region < frame.columns.size(); ++region) {
+        const double area = grid.cellAreasSquareMeters[region];
+        const auto& column = frame.columns[region];
+        result.surfaceTemperaturesKelvin[region] = column.surfaceTemperatureKelvin;
+        result.absorbedEnergyJoules += session.insolation[region] * area * ageSeconds;
+        if (ageSeconds == 0.0) continue;
+        for (std::size_t depth = 0; depth < column.shells.size(); ++depth) {
+            shells[depth].equilibrium = column.shells[depth].equilibrium;
+            result.storedEnergyLossJoules -= column.shells[depth].enthalpyChangeJoulesPerSquareMeter * area;
+        }
+        const double solidDepth = measurePostImpactSolidDepthMeters(shells, column.surfaceTemperatureKelvin);
+        const auto volumeChange = measurePostImpactLidVolumeChange(shells, column.surfaceTemperatureKelvin, solidDepth);
+        result.surfaceContraction[region] = {solidDepth, volumeChange.totalCubicMetersPerSquareMeter};
+    }
+    return result;
+}
+
 } // namespace
 
-std::optional<PostImpactPlanetCooling> evaluatePostImpactPlanetCooling(double elapsedSeconds, bool includeSunlight,
-    std::optional<std::uint64_t> impactSeed) {
-    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
+std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool includeSunlight, std::optional<std::uint64_t> impactSeed) {
     const auto& grid = postImpactPlanetGrid();
     if (grid.cellDirections.size() != postImpactPlanetRegionCount) return std::nullopt;
-    const auto offsets = impactSeed ? seedPostImpactPlanetTemperature(grid, *impactSeed) : RegionalFluxes{};
-    PostImpactPlanetCooling result{};
-    for (std::size_t region = 0; region < offsets.size(); ++region) {
-        result.surfaceTemperaturesKelvin[region] = mantlePotentialTemperatureKelvin + offsets[region];
-    }
-    if (elapsedSeconds == 0.0) return result;
     auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling);
     if (!setup) return std::nullopt;
     initializeMantleAdiabat(setup->shells);
-    Columns columns;
-    columns.fill({setup->shells, mantlePotentialTemperatureKelvin});
-    for (std::size_t region = 0; region < columns.size(); ++region) {
-        columns[region].surfaceTemperatureKelvin = result.surfaceTemperaturesKelvin[region];
-        if (!applyPostImpactColumnTemperatureOffset(columns[region], setup->enthalpyTable, offsets[region])) return std::nullopt;
+    const auto offsets = impactSeed ? seedPostImpactPlanetTemperature(grid, *impactSeed) : RegionalFluxes{};
+    auto adjacency = buildPlanetHeatAdjacency(grid, *setup);
+    PostImpactPlanetSession session{std::move(*setup), std::move(adjacency),
+        includeSunlight ? computePostImpactInsolation(grid) : RegionalFluxes{}, {}, {}, {}, {}, {}, {}};
+    session.cursor.nextStepLimitSeconds = session.setup.firstStepSeconds;
+    session.readingShells = session.setup.shells;
+    for (std::size_t region = 0; region < offsets.size(); ++region) {
+        PostImpactPlanetColumn initial{session.setup.shells, mantlePotentialTemperatureKelvin + offsets[region]};
+        if (!applyPostImpactColumnTemperatureOffset(initial, session.setup.enthalpyTable, offsets[region])) return std::nullopt;
+        auto& column = session.confirmed.columns[region];
+        column.surfaceTemperatureKelvin = initial.surfaceTemperatureKelvin;
+        column.shells.reserve(initial.shells.size());
+        auto& initialEnthalpy = session.initialEnthalpy[region];
+        initialEnthalpy.reserve(initial.shells.size());
+        for (const auto& shell : initial.shells) {
+            initialEnthalpy.push_back(shell.initialEnthalpyJoulesPerSquareMeter);
+            column.shells.push_back({shell.enthalpyChangeJoulesPerSquareMeter, shell.equilibrium, shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin});
+        }
     }
-    Columns trial = columns;
-    const auto insolation = includeSunlight ? computePostImpactInsolation(grid) : RegionalFluxes{};
-    std::vector<mixtureRadialCooling::MixtureCoolingIteration> scratch(setup->shells.size());
+    session.trial = session.confirmed;
+    return session;
+}
 
-    double ageSeconds = 0.0;
-    double nextStepLimitSeconds = setup->firstStepSeconds;
-    while (ageSeconds < elapsedSeconds) {
-        double step = std::min({elapsedSeconds - ageSeconds, nextStepLimitSeconds,
-            std::max(setup->firstStepSeconds, ageSeconds * setup->stepGrowth)});
-        while (true) {
-            if (ageSeconds + step <= ageSeconds) return std::nullopt;
-            trial = columns;
-            const auto exchanged = exchangePostImpactPlanetHeat(grid, setup->enthalpyTable, trial, step);
-            if (exchanged && advanceColumns(*setup, trial, scratch, insolation, step)) {
-                result.transferredHeatFromWarmRegionsJoules += *exchanged;
-                break;
-            }
-            step *= 0.5;
-        }
-        columns.swap(trial);
-        for (std::size_t region = 0; region < columns.size(); ++region) {
-            const double radiation = material::computeRadiativeHeatFluxWattsPerSquareMeter(
-                bareSurfaceEmissivity, columns[region].surfaceTemperatureKelvin, 0.0);
-            result.radiatedEnergyJoules += radiation * grid.cellAreasSquareMeters[region] * step;
-        }
-        ageSeconds += step;
-        nextStepLimitSeconds = step * (1.0 + setup->stepGrowth);
-    }
-    for (std::size_t region = 0; region < columns.size(); ++region) {
-        const double area = grid.cellAreasSquareMeters[region];
-        const auto& column = columns[region];
-        result.surfaceTemperaturesKelvin[region] = column.surfaceTemperatureKelvin;
-        const double solidDepth = measurePostImpactSolidDepthMeters(column.shells, column.surfaceTemperatureKelvin);
-        const auto volumeChange = measurePostImpactLidVolumeChange(column.shells, column.surfaceTemperatureKelvin, solidDepth);
-        result.surfaceContraction[region] = {solidDepth, volumeChange.totalCubicMetersPerSquareMeter};
-        result.absorbedEnergyJoules += insolation[region] * area * elapsedSeconds;
-        for (const auto& shell : column.shells) {
-            result.storedEnergyLossJoules -= shell.enthalpyChangeJoulesPerSquareMeter * area;
-        }
-    }
-    return result;
+std::optional<PostImpactPlanetCooling> samplePostImpactPlanetCooling(PostImpactPlanetSession& session,
+    double elapsedSeconds, ParallelExecutor executor, std::stop_token stop) {
+    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0 || executor.slotCount == 0U) return std::nullopt;
+    session.scratch.resize(executor.slotCount);
+    for (auto& slot : session.scratch) slot.resize(session.setup.shells.size());
+    return sampleCoolingSchedule(session.cursor, session.confirmed, session.trial, elapsedSeconds,
+        session.setup.firstStepSeconds, session.setup.stepGrowth,
+        [&](const auto& current, auto& trial, double step, double, double, bool) { return advancePlanetTrial(session, current, trial, step, executor, stop); },
+        [&](const auto& frame, double age) { return measurePlanetCooling(session, frame, age); }, stop);
+}
+
+std::optional<PostImpactPlanetCooling> evaluatePostImpactPlanetCooling(double elapsedSeconds, bool includeSunlight,
+    std::optional<std::uint64_t> impactSeed, ParallelExecutor executor, std::stop_token stop) {
+    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0 || stop.stop_requested()) return std::nullopt;
+    auto session = buildPostImpactPlanetSession(includeSunlight, impactSeed);
+    return session ? samplePostImpactPlanetCooling(*session, elapsedSeconds, executor, stop) : std::nullopt;
 }
 
 } // namespace derivean::simulation::postImpact

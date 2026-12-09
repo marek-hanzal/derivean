@@ -18,6 +18,7 @@ namespace {
 
 using mixtureRadialCooling::MixtureCoolingShell;
 constexpr double mantleDepthMeters = surfaceRadiusMeters - coreRadiusMeters;
+constexpr double mantleVolumetricHeatCapacity = mantleDensityKilogramsPerCubicMeter * mantleSpecificHeatJoulesPerKilogramKelvin;
 
 } // namespace
 
@@ -33,24 +34,35 @@ void initializeMantleAdiabat(std::span<MixtureCoolingShell> shells) noexcept {
         }
         const double innerTemperature = samplePostImpactState(shells[shellIndex + 1U].midpointDepthMeters)->temperatureKelvin;
         outer.inwardAdiabaticTemperatureRiseRatio = (innerTemperature - outerTemperature) / outerTemperature;
+        const double spacing = shells[shellIndex + 1U].midpointDepthMeters - outer.midpointDepthMeters;
+        outer.inwardFaceSpacingMeters = spacing;
+        // d(log T_ad)/dz = alpha*g/c_p. The reference profile includes local gravity and expansivity.
+        outer.inwardThermalExpansionTimesGravity =
+            mantleSpecificHeatJoulesPerKilogramKelvin * std::log1p(outer.inwardAdiabaticTemperatureRiseRatio) / spacing;
+        const double radiusRatio = 1.0 - outer.inwardBoundaryDepthMeters / surfaceRadiusMeters;
+        outer.inwardConvectionFluxPerDiffusivity = mantleVolumetricHeatCapacity * radiusRatio * radiusRatio / spacing;
         outerTemperature = innerTemperature;
     }
 }
 
-void preparePostImpactConvection(std::span<MixtureCoolingShell> shells, double surfaceTemperatureKelvin) noexcept {
+namespace {
+
+template <typename Shell>
+void prepareConvection(std::span<const MixtureCoolingShell> geometry, std::span<Shell> shells,
+    double surfaceTemperatureKelvin) noexcept {
     constexpr auto convection = thermalConvection::referenceSilicateConvection;
     constexpr auto phase = phaseChange::dryPeridotitePhaseChange;
     constexpr double rigidBoundaryKelvin = std::lerp(phase.liquidusKelvin, phase.solidusKelvin,
         convection.maximumMobileSolidFraction);
     const double lidDepth = thermalProfile::findSurfaceConnectedThresholdDepthMeters(
-        std::span<const MixtureCoolingShell>{shells}, -surfaceTemperatureKelvin, -rigidBoundaryKelvin, mantleDepthMeters,
+        geometry, -surfaceTemperatureKelvin, -rigidBoundaryKelvin, mantleDepthMeters,
         &MixtureCoolingShell::midpointDepthMeters,
-        [](const MixtureCoolingShell& shell) { return -shell.equilibrium.temperatureKelvin; });
-    constexpr double heatCapacity = mantleDensityKilogramsPerCubicMeter * mantleSpecificHeatJoulesPerKilogramKelvin;
+        [&](const MixtureCoolingShell& shell) { return -shells[&shell - geometry.data()].equilibrium.temperatureKelvin; });
 
     for (std::size_t shellIndex = 0; shellIndex + 1U < shells.size(); ++shellIndex) {
         auto& outer = shells[shellIndex];
-        const double depth = outer.inwardBoundaryDepthMeters;
+        const auto& face = geometry[shellIndex];
+        const double depth = face.inwardBoundaryDepthMeters;
         if (depth >= mantleDepthMeters) {
             break;
         }
@@ -61,21 +73,28 @@ void preparePostImpactConvection(std::span<MixtureCoolingShell> shells, double s
         const auto& inner = shells[shellIndex + 1U];
         const double outerTemperature = outer.equilibrium.temperatureKelvin;
         const double innerTemperature = inner.equilibrium.temperatureKelvin;
-        const double ratio = outer.inwardAdiabaticTemperatureRiseRatio;
+        const double ratio = face.inwardAdiabaticTemperatureRiseRatio;
         const double excess = thermalConvection::positiveSuperadiabaticDifferenceKelvin(outerTemperature, innerTemperature, ratio);
         if (excess == 0.0) {
             continue;
         }
-        const double spacing = inner.midpointDepthMeters - outer.midpointDepthMeters;
         const double mixingLength = std::min(depth - lidDepth, mantleDepthMeters - depth);
         const double solidFraction = 1.0 - phaseChange::computeMeltFraction(std::min(outerTemperature, innerTemperature), phase);
-        // d(log T_ad)/dz = alpha*g/c_p. The reference profile already includes the local gravity and expansivity.
-        const double expansionTimesGravity = mantleSpecificHeatJoulesPerKilogramKelvin * std::log1p(ratio) / spacing;
         const double diffusivity = thermalConvection::computeBuoyantDiffusivitySquareMetersPerSecond(
-            expansionTimesGravity * (excess / spacing), mixingLength, mantleDensityKilogramsPerCubicMeter, solidFraction, convection);
-        const double radiusRatio = 1.0 - depth / surfaceRadiusMeters;
-        outer.inwardConvectiveConductanceWattsPerSquareMeterKelvin = diffusivity * heatCapacity * radiusRatio * radiusRatio / spacing;
+            face.inwardThermalExpansionTimesGravity * (excess / face.inwardFaceSpacingMeters),
+            mixingLength, mantleDensityKilogramsPerCubicMeter, solidFraction, convection);
+        outer.inwardConvectiveConductanceWattsPerSquareMeterKelvin = diffusivity * face.inwardConvectionFluxPerDiffusivity;
     }
+}
+} // namespace
+
+void preparePostImpactConvection(std::span<MixtureCoolingShell> shells, double surfaceTemperatureKelvin) noexcept {
+    prepareConvection(std::span<const MixtureCoolingShell>{shells}, shells, surfaceTemperatureKelvin);
+}
+
+void preparePostImpactConvection(std::span<const MixtureCoolingShell> geometry,
+    std::span<mixtureRadialCooling::CompactMixtureCoolingShell> shells, double surfaceTemperatureKelvin) noexcept {
+    prepareConvection(geometry, shells, surfaceTemperatureKelvin);
 }
 
 double measurePeakMantleConvectivePowerWatts(std::span<const MixtureCoolingShell> shells) noexcept {
