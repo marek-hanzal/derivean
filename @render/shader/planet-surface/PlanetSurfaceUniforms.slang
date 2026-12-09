@@ -21,8 +21,7 @@ struct PlanetSurfaceUniforms {
     float4 patchColumns[9]; // Emission and occupied top.
     float4 shearCarrierEmission;
     SurfaceVoxelFace voxelFaces[75];
-    uint4 regionalGeometry; // x: wall array offset in float4 words, y: vertical voxel layers per metre.
-    float4 regionalBoundaries[252]; // Six affine bisectors for each of the 42 regional columns.
+    uint4 regionalGeometry; // x: wall offset, y: layers per metre, z: mixed roofs, w: transition roofs. Offsets count float4 words.
 };
 
 struct PlanetSurfaceVertexOutput {
@@ -31,9 +30,8 @@ struct PlanetSurfaceVertexOutput {
     float3 materialCoordinatesMeters : TEXCOORD1;
     float3 heatingCoordinates : TEXCOORD2; // East and south numerators and gnomonic denominator.
     nointerpolation float materialRegion : TEXCOORD3;
-    nointerpolation uint wallGrain : TEXCOORD4;
-    nointerpolation uint terrainRegion : TEXCOORD5;
-    nointerpolation float terrainElevation : TEXCOORD6;
+    nointerpolation uint materialFaceAxis : TEXCOORD4;
+    nointerpolation float terrainElevation : TEXCOORD5;
 };
 
 struct PlanetSurfaceSkyUniforms {

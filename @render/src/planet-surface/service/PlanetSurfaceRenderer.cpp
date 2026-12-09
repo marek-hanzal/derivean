@@ -30,6 +30,7 @@ namespace {
 using namespace engine::surfaceExplorer;
 constexpr std::uint32_t verticesPerSide = cellsPerSurfaceChunkSide + 1U;
 constexpr std::uint32_t surfaceIndicesCount = cellsPerSurfaceChunkSide * cellsPerSurfaceChunkSide * 6U;
+constexpr std::uint32_t transitionVertexCount = surfaceIndicesCount + 4U * cellsPerSurfaceChunkSide * 3U;
 
 [[nodiscard]] constexpr auto buildSurfaceIndexGrid() noexcept {
     std::array<std::uint16_t, surfaceIndicesCount> indices{};
@@ -153,24 +154,37 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     if (pass == nullptr) {
         return false;
     }
-    if (regionalGeometry_.chunkCount != 0U) {
+    if (!regionalGeometry_.drawWords.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, surfacePipeline_);
         SDL_BindGPUVertexStorageBuffers(pass, 0U, &chunks_, 1U);
         const SDL_GPUBufferBinding indexBinding{indices_, 0U};
         SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        SDL_PushGPUVertexUniformData(commands, 0U, &surface, sizeof(surface));
-        SDL_PushGPUFragmentUniformData(commands, 0U, &surface, sizeof(surface));
-        SDL_DrawGPUIndexedPrimitives(pass, surfaceIndicesCount, regionalGeometry_.chunkCount, 0U, 0, 0U);
-        if (regionalGeometry_.wallCount != 0U) {
-            surface.surfaceGrid.w = 2U;
+        const auto uploadSurfaceUniforms = [&] {
             SDL_PushGPUVertexUniformData(commands, 0U, &surface, sizeof(surface));
             SDL_PushGPUFragmentUniformData(commands, 0U, &surface, sizeof(surface));
+        };
+        if (regionalGeometry_.chunkCount != 0U) {
+            uploadSurfaceUniforms();
+            SDL_DrawGPUIndexedPrimitives(pass, surfaceIndicesCount, regionalGeometry_.chunkCount, 0U, 0, 0U);
+        }
+        if (regionalGeometry_.transitionChunkCount != 0U) {
+            surface.surfaceGrid.w = 4U;
+            uploadSurfaceUniforms();
+            SDL_DrawGPUPrimitives(pass, transitionVertexCount, regionalGeometry_.transitionChunkCount, 0U, 0U);
+        }
+        if (regionalGeometry_.mixedChunkCount != 0U) {
+            surface.surfaceGrid.w = 3U;
+            uploadSurfaceUniforms();
+            SDL_DrawGPUPrimitives(pass, transitionVertexCount, regionalGeometry_.mixedChunkCount, 0U, 0U);
+        }
+        if (regionalGeometry_.wallCount != 0U) {
+            surface.surfaceGrid.w = 2U;
+            uploadSurfaceUniforms();
             SDL_DrawGPUPrimitives(pass, 6U, regionalGeometry_.wallCount, 0U, 0U);
         }
         if (voxelFaceCount != 0U) {
             surface.surfaceGrid.w = 1U;
-            SDL_PushGPUVertexUniformData(commands, 0U, &surface, sizeof(surface));
-            SDL_PushGPUFragmentUniformData(commands, 0U, &surface, sizeof(surface));
+            uploadSurfaceUniforms();
             SDL_DrawGPUIndexedPrimitives(pass, surfaceIndicesCount, voxelFaceCount, 0U, 0, 0U);
         }
     }

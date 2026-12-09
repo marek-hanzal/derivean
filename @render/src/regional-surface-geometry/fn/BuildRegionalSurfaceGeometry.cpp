@@ -1,13 +1,18 @@
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/schema/RegionalSurfaceCell.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
 namespace derivean::render::world {
@@ -16,87 +21,161 @@ namespace {
 
 using namespace engine::surfaceExplorer;
 using ::derivean::simulation::postImpact::postImpactPlanetRegionCount;
+constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 using RegionalCells = std::array<RegionalSurfaceCell, postImpactPlanetRegionCount>;
+using RoofElevations = std::array<float, cellsPerSide * cellsPerSide>;
 
-[[nodiscard]] RegionalCells projectRegions(PlanetSurfaceUniforms& uniforms,
-    const RegionalSurfaceRelief& relief, const SurfaceExplorer& explorer, double radiusMeters) {
+[[nodiscard]] RegionalCells describeRegions(const RegionalSurfaceRelief& relief,
+    const SurfaceExplorer& explorer, double radiusMeters) {
     const auto& grid = ::derivean::simulation::postImpact::postImpactPlanetGrid();
     RegionalCells cells{};
-    const auto direction = [&](std::size_t index) {
-        const auto value = grid.cellDirections[index];
-        return glm::dvec3{value.coordinateX, value.coordinateY, value.coordinateZ};
-    };
     for (std::size_t region = 0; region < cells.size(); ++region) {
-        auto& cell = cells[region];
-        cell.elevationMeters = surfaceVoxelColumnElevationMeters(relief.columns[region]);
-        cell.planeCount = grid.cellPolygonVertexCounts[region];
-        const auto center = direction(region);
-        for (std::size_t index = 0; index < cell.planeCount; ++index) {
-            const auto neighbor = grid.cellNeighborIndices[region][index];
-            const auto difference = direction(neighbor) - center;
-            const auto normal = glm::dvec2{glm::dot(difference, explorer.east), glm::dot(difference, explorer.south)};
-            const double offset = glm::dot(difference, explorer.up) * radiusMeters;
-            cell.planes[index] = {normal, offset, neighbor};
-            uniforms.regionalBoundaries[region * regionalSurfacePlanesPerCell + index] =
-                {glm::vec2{normal}, static_cast<float>(offset), static_cast<float>(neighbor + 1U)};
-        }
+        const auto direction = grid.cellDirections[region];
+        const glm::dvec3 worldDirection{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
+        cells[region] = {worldDirection,
+            {glm::dot(worldDirection, explorer.east) / radiusMeters, glm::dot(worldDirection, explorer.south) / radiusMeters},
+            static_cast<float>(surfaceVoxelColumnElevationMeters(relief.columns[region]))};
     }
     return cells;
 }
 
-[[nodiscard]] bool mayCoverChunk(const RegionalSurfaceCell& cell, glm::dvec2 center, double halfEdge) noexcept {
-    for (std::size_t index = 0; index < cell.planeCount; ++index) {
-        const auto& plane = cell.planes[index];
-        const double nearest = glm::dot(plane.normal, center) + plane.offsetMeters -
-            halfEdge * (std::abs(plane.normal.x) + std::abs(plane.normal.y));
-        if (nearest > 0.0) return false;
+[[nodiscard]] glm::dvec3 chartDirection(const SurfaceExplorer& explorer, glm::dvec2 positionMeters, double radiusMeters) noexcept {
+    const auto slope = positionMeters / radiusMeters;
+    return surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y});
+}
+
+[[nodiscard]] std::span<const std::size_t> findNearbyRegions(std::span<std::size_t> selection, const RegionalCells& regions,
+    glm::dvec3 centerDirection, double extentMeters) {
+    const auto center = ::derivean::simulation::postImpact::locatePostImpactPlanetRegion({
+        centerDirection.x, centerDirection.y, centerDirection.z});
+    std::size_t count = 0;
+    for (std::size_t index = 0; index < regions.size(); ++index) {
+        const auto offset = regions[index].worldDirection - regions[center].worldDirection;
+        const auto gradient = regions[index].scoreGradientPerMeter - regions[center].scoreGradientPerMeter;
+        const double maximumScore = glm::dot(offset, centerDirection) + extentMeters * (std::abs(gradient.x) + std::abs(gradient.y));
+        // Preserve possible ties despite round-off in the projected bound.
+        if (maximumScore >= -16.0 * std::numeric_limits<double>::epsilon()) selection[count++] = index;
     }
-    return true;
+    return selection.first(count);
 }
 
-[[nodiscard]] bool clipLine(glm::dvec2 origin, glm::dvec2 tangent, glm::dvec2 normal,
-    double offsetMeters, double& begin, double& end) noexcept {
-    const double slope = glm::dot(tangent, normal);
-    const double distance = glm::dot(origin, normal) + offsetMeters;
-    if (slope == 0.0) return distance <= 0.0;
-    const double crossing = -distance / slope;
-    if (slope > 0.0) end = std::min(end, crossing);
-    else begin = std::max(begin, crossing);
-    return end > begin;
-}
-
-void appendChunkWall(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const RegionalSurfaceCell& cell,
-    const RegionalSurfaceCell& neighbor, std::size_t planeIndex, double radiusMeters) {
-    const auto& plane = cell.planes[planeIndex];
-    const double lengthSquared = glm::dot(plane.normal, plane.normal);
-    if (lengthSquared <= std::numeric_limits<double>::epsilon()) return;
-    const auto origin = -plane.offsetMeters * plane.normal / lengthSquared;
-    const auto tangent = glm::dvec2{-plane.normal.y, plane.normal.x} / std::sqrt(lengthSquared);
-    double begin = -std::numeric_limits<double>::infinity();
-    double end = std::numeric_limits<double>::infinity();
-    if (!clipLine(origin, tangent, {-1.0, 0.0}, chunk.x, begin, end) ||
-        !clipLine(origin, tangent, {0.0, -1.0}, chunk.y, begin, end) ||
-        !clipLine(origin, tangent, {1.0, 0.0}, -static_cast<double>(chunk.x) - chunk.z, begin, end) ||
-        !clipLine(origin, tangent, {0.0, 1.0}, -static_cast<double>(chunk.y) - chunk.z, begin, end)) return;
-    for (std::size_t index = 0; index < cell.planeCount; ++index) {
-        if (index == planeIndex) continue;
-        const auto& other = cell.planes[index];
-        if (!clipLine(origin, tangent, other.normal, other.offsetMeters, begin, end)) return;
+[[nodiscard]] float sampleElevation(const RegionalCells& regions, std::span<const std::size_t> candidates, glm::dvec3 worldDirection) {
+    double nearestScore = -std::numeric_limits<double>::infinity();
+    float elevation = 0.0f;
+    for (const auto index : candidates) {
+        const auto& region = regions[index];
+        // Match the simulation's tie-breaking even for a cell center exactly on a bisector.
+        const double score = ::derivean::simulation::math::computeDotProduct(
+            {region.worldDirection.x, region.worldDirection.y, region.worldDirection.z},
+            {worldDirection.x, worldDirection.y, worldDirection.z});
+        if (score > nearestScore) {
+            nearestScore = score;
+            elevation = region.elevationMeters;
+        }
     }
-    auto start = origin + tangent * begin;
-    auto finish = origin + tangent * end;
-    const auto low = std::min(cell.elevationMeters, neighbor.elevationMeters);
-    const auto high = std::max(cell.elevationMeters, neighbor.elevationMeters);
-    // Orient the riser normal from the higher region toward the lower region.
-    if (cell.elevationMeters > neighbor.elevationMeters) std::swap(start, finish);
-    appendRegionalSurfaceWall(geometry.wallScratch, chunk, start, finish, {plane.normal, plane.offsetMeters},
-        low, high, radiusMeters);
+    return elevation;
 }
 
-void appendChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, double elevation, std::size_t clippedRegion = 0U) {
-    geometry.drawWords.push_back(chunk);
-    geometry.drawWords.emplace_back(static_cast<float>(elevation), static_cast<float>(clippedRegion), 0.0f, 0.0f);
-    ++geometry.chunkCount;
+void appendUniformRoof(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, float elevation) {
+    const bool joinsFinerRoof = static_cast<unsigned>(chunk.w) >> 4U;
+    auto& roofWords = joinsFinerRoof ? geometry.transitionRoofScratch : geometry.drawWords;
+    roofWords.push_back(chunk);
+    roofWords.emplace_back(elevation, 0.0f, 0.0f, 0.0f);
+    if (joinsFinerRoof) ++geometry.transitionChunkCount;
+    else ++geometry.chunkCount;
+}
+
+void appendRoof(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const RoofElevations& elevations) {
+    if (std::ranges::all_of(elevations, [&](float value) { return value == elevations.front(); })) {
+        appendUniformRoof(geometry, chunk, elevations.front());
+        return;
+    }
+    geometry.mixedRoofScratch.push_back(chunk);
+    for (std::size_t index = 0; index < elevations.size(); index += 4U) {
+        geometry.mixedRoofScratch.emplace_back(elevations[index], elevations[index + 1U], elevations[index + 2U], elevations[index + 3U]);
+    }
+    ++geometry.mixedChunkCount;
+}
+
+void appendRiser(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
+    float insideElevation, float outsideElevation) {
+    if (insideElevation == outsideElevation) return;
+    if (insideElevation < outsideElevation) std::swap(start, end);
+    const auto [lower, upper] = std::minmax(insideElevation, outsideElevation);
+    appendRegionalSurfaceWall(geometry.wallScratch, chunk, start, end, lower, upper);
+}
+
+void appendInteriorRisers(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const RoofElevations& elevations) {
+    for (int south = 0; south < cellsPerSide; ++south) {
+        for (int east = 0; east < cellsPerSide; ++east) {
+            const auto index = static_cast<std::size_t>(south * cellsPerSide + east);
+            if (east + 1 < cellsPerSide) {
+                appendRiser(geometry, chunk, {east + 1, south + 1}, {east + 1, south},
+                    elevations[index], elevations[index + 1U]);
+            }
+            if (south + 1 < cellsPerSide) {
+                appendRiser(geometry, chunk, {east, south + 1}, {east + 1, south + 1},
+                    elevations[index], elevations[index + cellsPerSide]);
+            }
+        }
+    }
+}
+
+template <typename ReadElevation>
+void appendBorderRisers(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const RoofElevations& elevations,
+    const ReadElevation& readElevation) {
+    const auto edgeFlags = static_cast<unsigned>(chunk.w);
+    const auto finerEdges = edgeFlags >> 4U;
+    const auto appendSide = [&](unsigned side, glm::ivec2 start, glm::ivec2 tangent, glm::dvec2 outward,
+                                int insideIndex, int insideStride) {
+        const bool coarseNeighbor = (edgeFlags & side) != 0;
+        const bool sameSizeOwner = side == eastCoarseEdge || side == southCoarseEdge;
+        // The fine side owns a 2:1 interface. Equal-sized tiles use east and south ownership.
+        if ((finerEdges & side) != 0 || (!coarseNeighbor && !sameSizeOwner)) return;
+        for (int offset = 0; offset < cellsPerSide; ++offset) {
+            const auto first = start + offset * tangent;
+            const auto second = first + tangent;
+            const auto outside = 0.5 * (glm::dvec2(first) + glm::dvec2(second)) + 0.25 * outward;
+            const float neighbor = readElevation(outside, coarseNeighbor ? 2.0 : 1.0);
+            appendRiser(geometry, chunk, first, second, elevations[insideIndex], neighbor);
+            insideIndex += insideStride;
+        }
+    };
+    appendSide(westCoarseEdge, {0, 0}, {0, 1}, {-1.0, 0.0}, 0, cellsPerSide);
+    appendSide(eastCoarseEdge, {cellsPerSide, cellsPerSide}, {0, -1}, {1.0, 0.0},
+        cellsPerSide * cellsPerSide - 1, -cellsPerSide);
+    appendSide(northCoarseEdge, {cellsPerSide, 0}, {-1, 0}, {0.0, -1.0}, cellsPerSide - 1, -1);
+    appendSide(southCoarseEdge, {0, cellsPerSide}, {1, 0}, {0.0, 1.0}, cellsPerSide * (cellsPerSide - 1), 1);
+}
+
+void appendRegionalChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const RegionalCells& regions,
+    const SurfaceExplorer& explorer, double radiusMeters) {
+    const double halfEdge = 0.5 * chunk.z;
+    const double spacing = static_cast<double>(chunk.z) / cellsPerSide;
+    const auto origin = glm::dvec2(chunk.x, chunk.y);
+    std::array<std::size_t, postImpactPlanetRegionCount> candidateStorage{};
+    // Include the neighboring cell centers used for exposed faces on tile boundaries.
+    const auto candidates = findNearbyRegions(candidateStorage, regions,
+        chartDirection(explorer, origin + glm::dvec2(halfEdge), radiusMeters), halfEdge + spacing);
+    const float firstElevation = regions[candidates.front()].elevationMeters;
+    if (std::ranges::all_of(candidates, [&](auto index) { return regions[index].elevationMeters == firstElevation; })) {
+        appendUniformRoof(geometry, chunk, firstElevation);
+        return;
+    }
+
+    const auto readElevation = [&](glm::dvec2 cellCoordinate, double scale) {
+        const double neighborSpacing = scale * spacing;
+        const auto meters = origin + cellCoordinate * spacing;
+        const auto center = (glm::floor(meters / neighborSpacing) + 0.5) * neighborSpacing;
+        return sampleElevation(regions, candidates, chartDirection(explorer, center, radiusMeters));
+    };
+    RoofElevations elevations{};
+    for (std::size_t index = 0; index < elevations.size(); ++index) {
+        elevations[index] = readElevation({index % cellsPerSide + 0.5, index / cellsPerSide + 0.5}, 1.0);
+    }
+    appendRoof(geometry, chunk, elevations);
+    appendInteriorRisers(geometry, chunk, elevations);
+    appendBorderRisers(geometry, chunk, elevations, readElevation);
 }
 
 } // namespace
@@ -104,49 +183,27 @@ void appendChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, double elev
 void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfaceUniforms& uniforms,
     std::span<const glm::vec4> chunks, const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief) {
     geometry.drawWords.clear();
+    geometry.transitionRoofScratch.clear();
+    geometry.mixedRoofScratch.clear();
     geometry.wallScratch.clear();
     geometry.drawWords.reserve(chunks.size() * surfaceChunkDrawWords);
-    geometry.chunkCount = geometry.wallCount = 0U;
-    if (!relief || !relief->regions) {
-        const double elevation = relief ? surfaceVoxelColumnElevationMeters(relief->reference) : 0.0;
-        for (const auto chunk : chunks) appendChunk(geometry, chunk, elevation);
-        return;
+    geometry.chunkCount = geometry.transitionChunkCount = geometry.mixedChunkCount = geometry.wallCount = 0U;
+    const auto* elevations = relief && relief->regions ? &relief->regions->columns : nullptr;
+    if (!elevations || std::ranges::all_of(*elevations, [&](const auto& column) {
+        return column.topLayer == elevations->front().topLayer;
+    })) {
+        const float elevation = elevations ? static_cast<float>(surfaceVoxelColumnElevationMeters(elevations->front())) :
+            relief ? static_cast<float>(surfaceVoxelColumnElevationMeters(relief->reference)) : 0.0f;
+        for (const auto chunk : chunks) appendUniformRoof(geometry, chunk, elevation);
+    } else {
+        const auto regions = describeRegions(*relief->regions, explorer, radiusMeters);
+        for (const auto chunk : chunks) appendRegionalChunk(geometry, chunk, regions, explorer, radiusMeters);
     }
-    const auto& regions = *relief->regions;
-    const double uniformElevation = surfaceVoxelColumnElevationMeters(regions.columns.front());
-    if (std::ranges::all_of(regions.columns, [&](const auto& column) {
-            return surfaceVoxelColumnElevationMeters(column) == uniformElevation;
-        })) {
-        for (const auto chunk : chunks) appendChunk(geometry, chunk, uniformElevation);
-        return;
-    }
-    const auto cells = projectRegions(uniforms, regions, explorer, radiusMeters);
-    for (const auto chunk : chunks) {
-        std::array<bool, postImpactPlanetRegionCount> candidates{};
-        const double halfEdge = 0.5 * chunk.z;
-        const auto center = glm::dvec2{chunk.x + halfEdge, chunk.y + halfEdge};
-        const auto direction = explorer.up + explorer.east * (center.x / radiusMeters) + explorer.south * (center.y / radiusMeters);
-        const double centerElevation = surfaceVoxelColumnElevationMeters(readRegionalSurfaceColumn(regions, direction));
-        bool mixed = false;
-        for (std::size_t region = 0; region < cells.size(); ++region) {
-            candidates[region] = mayCoverChunk(cells[region], center, halfEdge);
-            mixed |= candidates[region] && cells[region].elevationMeters != centerElevation;
-        }
-        if (!mixed) {
-            appendChunk(geometry, chunk, centerElevation);
-            continue;
-        }
-        for (std::size_t region = 0; region < cells.size(); ++region) {
-            if (!candidates[region]) continue;
-            const auto& cell = cells[region];
-            appendChunk(geometry, chunk, cell.elevationMeters, region + 1U);
-            for (std::size_t index = 0; index < cell.planeCount; ++index) {
-                const auto neighbor = cell.planes[index].neighbor;
-                if (neighbor <= region || !candidates[neighbor] || cells[neighbor].elevationMeters == cell.elevationMeters) continue;
-                appendChunkWall(geometry, chunk, cell, cells[neighbor], index, radiusMeters);
-            }
-        }
-    }
+
+    uniforms.regionalGeometry.w = static_cast<std::uint32_t>(geometry.drawWords.size());
+    geometry.drawWords.insert(geometry.drawWords.end(), geometry.transitionRoofScratch.begin(), geometry.transitionRoofScratch.end());
+    uniforms.regionalGeometry.z = static_cast<std::uint32_t>(geometry.drawWords.size());
+    geometry.drawWords.insert(geometry.drawWords.end(), geometry.mixedRoofScratch.begin(), geometry.mixedRoofScratch.end());
     uniforms.regionalGeometry.x = static_cast<std::uint32_t>(geometry.drawWords.size());
     geometry.wallCount = static_cast<std::uint32_t>(geometry.wallScratch.size() / surfaceWallDrawWords);
     geometry.drawWords.insert(geometry.drawWords.end(), geometry.wallScratch.begin(), geometry.wallScratch.end());

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
-#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "surface-voxel-mesh/schema/SurfaceVoxelFace.hpp"
 
 #include <array>
@@ -25,10 +24,9 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 shearCarrierEmission{};
     std::array<SurfaceVoxelFace, maximumSurfaceVoxelFaces + maximumSurfaceShearFaces + maximumSurfaceDropFaces +
         maximumSurfaceStripFaces> voxelFaces{};
-    glm::uvec4 regionalGeometry{}; // x: wall array offset in float4 words, y: vertical voxel layers per metre.
-    std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPlanetRegionCount * regionalSurfacePlanesPerCell> regionalBoundaries{};
+    glm::uvec4 regionalGeometry{}; // x: wall offset, y: layers per metre, z: mixed roofs, w: transition roofs. Offsets count float4 words.
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 6816U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 2784U);
 
 } // namespace derivean::render::world

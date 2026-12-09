@@ -4,6 +4,7 @@
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-voxel-box/fn/MakeSurfaceVoxelBox.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -52,8 +53,12 @@ glm::dvec3 surfaceDirectionToWorld(const SurfaceExplorer& explorer, glm::dvec3 d
 double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
     const SurfaceRelief* relief) noexcept {
     if (!relief) return 0.0;
-    return sampleSurfaceReliefElevationMeters(*relief,
-        surfaceDirectionToWorld(explorer, chartUp(explorer.chartMeters, radiusMeters)), radiusMeters);
+    const auto worldDirection = surfaceDirectionToWorld(explorer, chartUp(explorer.chartMeters, radiusMeters));
+    if (!relief->regions) return sampleSurfaceReliefElevationMeters(*relief, worldDirection, radiusMeters);
+    const auto cell = glm::ivec2(glm::floor(explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter)));
+    const auto center = readSurfaceVoxelCellCenterMeters(cell) / radiusMeters;
+    const auto voxelDirection = surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y});
+    return sampleSurfaceReliefElevationMeters(*relief, worldDirection, radiusMeters, voxelDirection);
 }
 
 SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, double radiusMeters,

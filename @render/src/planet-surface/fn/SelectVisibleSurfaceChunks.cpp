@@ -69,7 +69,7 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
             std::abs(glm::dot(relative, viewUp)) > depth * tangentOfHalfViewAngle + boundingRadius * verticalMarginScale) {
             continue;
         }
-        visible.emplace_back(chunk.westMeters, chunk.northMeters, chunk.edgeMeters, chunk.coarseEdges);
+        visible.emplace_back(chunk.westMeters, chunk.northMeters, chunk.edgeMeters, chunk.coarseEdges | (chunk.fineEdges << 4U));
     }
 }
 

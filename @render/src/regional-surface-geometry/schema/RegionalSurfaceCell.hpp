@@ -1,17 +1,14 @@
 #pragma once
 
-#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "regional-surface-geometry/schema/RegionalSurfacePlane.hpp"
-
-#include <array>
-#include <cstddef>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 
 namespace derivean::render::world {
 
 struct RegionalSurfaceCell {
-    std::array<RegionalSurfacePlane, regionalSurfacePlanesPerCell> planes;
-    std::size_t planeCount;
-    double elevationMeters;
+    glm::dvec3 worldDirection;
+    glm::dvec2 scoreGradientPerMeter;
+    float elevationMeters;
 };
 
 } // namespace derivean::render::world

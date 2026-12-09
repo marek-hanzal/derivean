@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 
@@ -61,10 +62,12 @@ namespace derivean::engine::surfaceExplorer {
 }
 
 [[nodiscard]] inline double sampleSurfaceReliefElevationMeters(const SurfaceRelief& relief,
-    glm::dvec3 surfaceDirection, double radiusMeters) noexcept {
+    glm::dvec3 surfaceDirection, double radiusMeters,
+    std::optional<glm::dvec3> regionalVoxelDirection = std::nullopt) noexcept {
     const double up = glm::dot(surfaceDirection, relief.up);
     const auto regionalElevation = [&] {
-        return surfaceVoxelColumnElevationMeters(relief.regions ? readRegionalSurfaceColumn(*relief.regions, surfaceDirection) : relief.reference);
+        return surfaceVoxelColumnElevationMeters(relief.regions ?
+            readRegionalSurfaceColumn(*relief.regions, regionalVoxelDirection.value_or(surfaceDirection)) : relief.reference);
     };
     if (up <= 0.0) return regionalElevation();
     const glm::dvec2 footprintMeters = radiusMeters / up *

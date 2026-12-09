@@ -1,4 +1,4 @@
-// Offscreen surface and streaming acceptance suite, 291 lines. Shared readback keeps motion and mesh checks on one renderer.
+// Offscreen surface and streaming acceptance suite, 294 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
 #include "VerifySurfaceWallTexels.hpp"
 
@@ -113,6 +113,7 @@ constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
         for (const auto& chunk : stream.chunks) {
             totalArea += std::uint64_t(chunk.edgeMeters) * chunk.edgeMeters;
             std::uint8_t expectedEdges = 0U;
+            std::uint8_t expectedFineEdges = 0U;
             const int east = chunk.westMeters + chunk.edgeMeters;
             const int south = chunk.northMeters + chunk.edgeMeters;
             for (const auto& other : stream.chunks) {
@@ -131,8 +132,9 @@ constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
                     return false;
                 }
                 if (other.edgeMeters > chunk.edgeMeters) expectedEdges |= static_cast<std::uint8_t>(edge);
+                if (other.edgeMeters < chunk.edgeMeters) expectedFineEdges |= static_cast<std::uint8_t>(edge);
             }
-            if (chunk.coarseEdges != expectedEdges) return false;
+            if (chunk.coarseEdges != expectedEdges || chunk.fineEdges != expectedFineEdges) return false;
             if (expectedEdges != 0U) ++stitched;
         }
         constexpr std::uint64_t chartWidth = 2 * outerSurfaceChartExtentMeters;
@@ -217,7 +219,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
             }
             return brightest - darkest;
         };
-        nearSurfaceContrast = measureContrast(5U * height / 6U);
+        nearSurfaceContrast = measureContrast(11U * height / 12U);
         distantSurfaceContrast = measureContrast(height * 53U / 100U);
         // Below the horizon the sphere covers every pixel. A sky pixel here exposes a seam.
         bool surfaceCovered = true;
@@ -286,6 +288,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     explorer.chartMeters.y = 0.5 / surfaceCellsPerMeter;
     explorer.yawRadians = 0.5 * std::numbers::pi;
     const double wallEastMeters = -radius * glm::dot(towardHigher, explorer.up) / glm::dot(towardHigher, explorer.east);
-    return sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, wallEastMeters);
+    const double snappedWall = std::round(wallEastMeters * surfaceCellsPerMeter) / surfaceCellsPerMeter;
+    return sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, snappedWall);
 }
 } // namespace derivean::application::test

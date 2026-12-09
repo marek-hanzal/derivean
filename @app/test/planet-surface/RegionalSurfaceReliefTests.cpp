@@ -4,6 +4,7 @@
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -96,7 +97,7 @@ using namespace render::world;
 [[nodiscard]] bool verifiesRegionalBoundary() {
     const auto& edge = postImpactPlanetGrid().edges.front();
     const auto direction = glm::normalize(vector(edge.voronoiStartDirection) + vector(edge.voronoiEndDirection));
-    const auto player = placeSurfaceExplorer(direction);
+    auto player = placeSurfaceExplorer(direction);
     constexpr double depthMeters = -32.0;
     const auto low = makeSurfaceVoxelColumn(depthMeters, surfaceRadiusMeters);
     const auto high = makeSurfaceVoxelColumn(0.0, surfaceRadiusMeters);
@@ -123,46 +124,67 @@ using namespace render::world;
     if (readSurfaceExplorerGroundElevationMeters(walker, surfaceRadiusMeters, &relief) != lowerGround ||
         walker.altitudeMeters <= 0.0 || walker.radialVelocityMetersPerSecond >= 0.0) return false;
 
-    const std::array<glm::vec4, 2> chunks{{{-8.0f, -8.0f, 16.0f, 0.0f},
-        {8.0f, -8.0f, 16.0f, 2.0f}}};
+    const auto tangent = glm::normalize(glm::cross(towardHigher, direction));
+    player.east = glm::normalize(towardHigher + tangent);
+    player.south = glm::cross(player.east, player.up);
+    const std::array<glm::vec4, 4> chunks{{{-2.0f, -2.0f, 2.0f, 0.0f}, {0.0f, -2.0f, 2.0f, 0.0f},
+        {-2.0f, 0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 2.0f, 0.0f}}};
     RegionalSurfaceGeometry geometry;
     PlanetSurfaceUniforms uniforms{};
     buildRegionalSurfaceGeometry(geometry, uniforms, chunks, player, surfaceRadiusMeters, &relief);
+    if (geometry.mixedChunkCount == 0U || geometry.chunkCount + geometry.mixedChunkCount != chunks.size() ||
+        geometry.drawWords.size() != uniforms.regionalGeometry.x + geometry.wallCount * surfaceWallDrawWords) return false;
+
+    constexpr std::size_t cellsPerSide = cellsPerSurfaceChunkSide;
+    constexpr double spacing = 1.0 / surfaceCellsPerMeter;
     bool sawLower = false;
     bool sawUpper = false;
-    for (std::size_t index = 0; index < uniforms.regionalGeometry.x; index += surfaceChunkDrawWords) {
-        const auto record = geometry.drawWords[index + 1U];
-        sawLower |= record.x == lowerGround && record.y == static_cast<float>(edge.firstCellIndex + 1U);
-        sawUpper |= record.x == upperGround && record.y == static_cast<float>(edge.secondCellIndex + 1U);
+    for (std::size_t index = 0; index < geometry.mixedChunkCount; ++index) {
+        const auto start = uniforms.regionalGeometry.z + index * mixedSurfaceChunkDrawWords;
+        const auto roof = geometry.drawWords[start];
+        for (std::size_t cell = 0; cell < cellsPerSide * cellsPerSide; ++cell) {
+            const float top = geometry.drawWords[start + 1U + cell / 4U][cell % 4U];
+            for (double offset : {0.05, 0.95}) {
+                player.chartMeters = glm::dvec2(roof) + spacing * glm::dvec2(
+                    cell % cellsPerSide + offset, cell / cellsPerSide + offset);
+                if (readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &relief) != top) return false;
+            }
+            sawLower |= top == lowerGround;
+            sawUpper |= top == upperGround;
+        }
     }
-    if (!sawLower || !sawUpper || geometry.wallCount == 0U ||
-        geometry.drawWords.size() != uniforms.regionalGeometry.x + geometry.wallCount * surfaceWallDrawWords) return false;
-    double wallLength = 0.0;
+
+    bool eastFace = false;
+    bool southFace = false;
     for (std::size_t index = uniforms.regionalGeometry.x; index < geometry.drawWords.size(); index += surfaceWallDrawWords) {
-        const auto lowerStart = glm::dvec3{geometry.drawWords[index]};
-        const auto lowerEnd = glm::dvec3{geometry.drawWords[index + 1U]};
-        const auto upperStart = glm::dvec3{geometry.drawWords[index + 2U]};
-        if (geometry.drawWords[index].w != lowerGround || geometry.drawWords[index + 1U].w != lowerGround ||
-            geometry.drawWords[index + 2U].w != upperGround || geometry.drawWords[index + 3U].w != upperGround) return false;
-        wallLength += glm::length(lowerEnd - lowerStart);
-        if (std::abs(glm::length(upperStart - lowerStart) - (upperGround - lowerGround)) > 1e-4) return false;
+        const auto edgeMeters = glm::dvec4(geometry.drawWords[index]);
+        const glm::dvec2 start{edgeMeters.x, edgeMeters.y};
+        const glm::dvec2 end{edgeMeters.z, edgeMeters.w};
+        const glm::dvec2 edge = end - start;
+        if (glm::length(edge) != spacing || (edge.x != 0.0 && edge.y != 0.0) ||
+            start / spacing != glm::floor(start / spacing) || end / spacing != glm::floor(end / spacing)) return false;
+        const auto across = glm::dvec2{-edge.y, edge.x} * 0.25;
+        const auto midpoint = 0.5 * (start + end);
+        player.chartMeters = midpoint + across;
+        const double firstGround = readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &relief);
+        player.chartMeters = midpoint - across;
+        const double secondGround = readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &relief);
+        const auto [lower, upper] = std::minmax(firstGround, secondGround);
+        if (lower != lowerGround || upper != upperGround ||
+            geometry.drawWords[index + 2U].x != lower || geometry.drawWords[index + 2U].y != upper) return false;
+        eastFace |= edge.x == 0.0;
+        southFace |= edge.y == 0.0;
     }
-    return wallLength >= 15.9;
+    return sawLower && sawUpper && eastFace && southFace;
 }
 
-[[nodiscard]] bool verifiesNearTileEdgeWall() {
-    // A nearly coincident bisector belongs to the tile containing its positive offset.
-    constexpr double offsetMeters = 1e-9;
-    constexpr double tileEdgeMeters = 16.0;
+[[nodiscard]] bool verifiesRegionalWallStitch() {
+    // One fine-piece endpoint shares the coarse roof's chord. The even vertex stays fixed.
+    constexpr float spacing = 1.0f / surfaceCellsPerMeter;
     std::vector<glm::vec4> wall;
-    appendRegionalSurfaceWall(wall, {0.0f, 0.0f, tileEdgeMeters, 0.0f},
-        {offsetMeters, 0.0}, {offsetMeters, tileEdgeMeters}, {1.0, 0.0, -offsetMeters},
-        -32.0, 0.0, surfaceRadiusMeters);
-    double length = 0.0;
-    for (std::size_t index = 0; index < wall.size(); index += surfaceWallDrawWords) {
-        length += glm::distance(glm::dvec3{wall[index]}, glm::dvec3{wall[index + 1U]});
-    }
-    return std::abs(length - tileEdgeMeters) < 1e-4;
+    appendRegionalSurfaceWall(wall, {-2.0f, 0.0f, 2.0f, eastCoarseEdge}, {16, 1}, {16, 0}, -2.0, 0.0);
+    return wall.size() == surfaceWallDrawWords && wall[0] == glm::vec4(0.0f, spacing, 0.0f, 0.0f) &&
+        wall[1] == glm::vec4(0.0f, spacing, 0.0f, 0.0f);
 }
 
 } // namespace
@@ -170,10 +192,10 @@ using namespace render::world;
 bool verifyRegionalSurfaceRelief() {
     const bool landing = verifiesRegionalLanding();
     const bool boundary = verifiesRegionalBoundary();
-    const bool nearTileEdge = verifiesNearTileEdgeWall();
-    std::printf("[regional-relief] landing, reset and roof sampling=%d boundary and risers=%d near tile edge=%d\n",
-        landing, boundary, nearTileEdge);
-    return landing && boundary && nearTileEdge;
+    const bool stitch = verifiesRegionalWallStitch();
+    std::printf("[regional-relief] landing, reset and roof sampling=%d right-angle risers match occupied columns=%d coarse edge chord=%d\n",
+        landing, boundary, stitch);
+    return landing && boundary && stitch;
 }
 
 } // namespace derivean::application::test

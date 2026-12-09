@@ -65,11 +65,22 @@ void updateSurfaceChunkStream(SurfaceChunkStream& stream, glm::dvec2 chartPositi
             return !shouldRefine(center, snapDown(east, coarseEdge), snapDown(south, coarseEdge), coarseEdge) &&
                 (coarseEdge == extent || shouldRefine(center, snapDown(east, parentEdge), snapDown(south, parentEdge), parentEdge));
         };
+        const auto hasFinerNeighbor = [&](int east, int south) {
+            return east >= -extent && east < extent && south >= -extent && south < extent &&
+                shouldRefine(center, snapDown(east, edge), snapDown(south, edge), edge);
+        };
         chunk.coarseEdges = static_cast<std::uint8_t>(
             (hasCoarserNeighbor(west - 1, north + edge / 2) ? westCoarseEdge : 0U) |
             (hasCoarserNeighbor(west + edge, north + edge / 2) ? eastCoarseEdge : 0U) |
             (hasCoarserNeighbor(west + edge / 2, north - 1) ? northCoarseEdge : 0U) |
             (hasCoarserNeighbor(west + edge / 2, north + edge) ? southCoarseEdge : 0U));
+        // A coarser leaf can contain this hypothetical same-size tile.
+        const auto finer = static_cast<std::uint8_t>(
+            (hasFinerNeighbor(west - 1, north + edge / 2) ? westCoarseEdge : 0U) |
+            (hasFinerNeighbor(west + edge, north + edge / 2) ? eastCoarseEdge : 0U) |
+            (hasFinerNeighbor(west + edge / 2, north - 1) ? northCoarseEdge : 0U) |
+            (hasFinerNeighbor(west + edge / 2, north + edge) ? southCoarseEdge : 0U));
+        chunk.fineEdges = finer & ~chunk.coarseEdges;
     }
 }
 
