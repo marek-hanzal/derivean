@@ -128,6 +128,8 @@ def verify_lab(binary):
 def verify_planet(binary):
     with open_game(binary) as client:
         assert "game_set_lab_profile" not in discover(client)
+        response = client.request("tools/call", {"name": "game_set_lab_profile", "arguments": {"profile": "flat"}})
+        assert response["error"]["code"] == -32602, response
         initial = client.call("game_get_state")
         assert initial["scene"] == "planet_surface" and initial["elapsedSeconds"] == 0
         physics = initial["physics"]
@@ -145,7 +147,30 @@ def verify_planet(binary):
         print("Planet surface MCP passed")
 
 
+def verify_backpressure_disconnect(binary):
+    # Keep stdout open and unread after initializing. A full outbound pipe must
+    # not prevent the window from shutting down when the input pipe is closed.
+    with subprocess.Popen([binary, "--mcp", "--free-surface-lab"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True, encoding="utf-8") as process:
+        try:
+            process.stdin.write('{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}\n')
+            process.stdin.flush()
+            responses = queue.Queue()
+            threading.Thread(target=lambda: responses.put(process.stdout.readline()), daemon=True).start()
+            assert "result" in json.loads(responses.get(timeout=15))
+            for identifier in range(1, 71):
+                process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": identifier, "method": "tools/list"},
+                                               separators=(",", ":")) + "\n")
+            process.stdin.close()
+            assert process.wait(timeout=10) == 0
+            print("MCP backpressure disconnect passed")
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
 if __name__ == "__main__":
     executable = Path(sys.argv[1] if len(sys.argv) > 1 else ".out/app/derivean").resolve()
     verify_lab(executable)
     verify_planet(executable)
+    verify_backpressure_disconnect(executable)

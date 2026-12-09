@@ -1,4 +1,4 @@
-// 321 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 325 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -166,6 +166,10 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     const McpTools mcpTools{
         .minimumStepSeconds = 1.0e-6,
         .maximumStepSeconds = 1'000'000.0 * orbit::secondsPerJulianYear,
+        .readingsDescription =
+            "The planet reports failed if the cooling worker rejects a step. Planet radiated and absorbed joules are cumulative since impact. "
+            "The temperature extremes cover the planet's regions. Player ground elevation is measured from the reference sphere, "
+            "and player altitude from the local ground.",
         .readState = [&] {
             return nlohmann::json{
                 {"scene", "planet_surface"},

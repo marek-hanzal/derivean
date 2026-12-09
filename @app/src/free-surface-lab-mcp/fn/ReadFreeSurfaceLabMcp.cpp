@@ -79,6 +79,8 @@ nlohmann::json readFreeSurfaceLabMcp(const simulation::layeredCoolingChannel::La
         {"initialReliefMeters", initialReliefMeters},
         {"reliefMeters", limits.max - limits.min},
         {"surfaceOffsetsMeters", surface.cellSurfaceOffsetsMeters},
+        {"cellLengthMeters", channelGeometry.cellLengthMeters},
+        {"referenceDepthMeters", channelGeometry.referenceDepthMeters},
         {"peakMobileSpeedMetersPerSecond", measurePeakMobileSpeedMetersPerSecond(state)},
         {"centerSurfaceTemperatureKelvin", temperature ? json(*temperature) : json(nullptr)},
         {"centerSolidSkinMeters", temperature ? json(readSolidSkinMeters(centerLayers, columnProperties, *temperature)) : json(nullptr)},

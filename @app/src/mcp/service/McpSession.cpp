@@ -18,7 +18,8 @@ bool McpSession::poll(const McpTools& tools) {
         const auto written = streams.write(pendingReply);
         if (written < 0) return false;
         pendingReply.erase(0, static_cast<std::size_t>(written));
-        if (!pendingReply.empty()) return true;
+        // A stopped reader must not keep the window alive after its input pipe disconnects.
+        if (!pendingReply.empty()) return written > 0 || !streams.inputDisconnected();
     }
 
     auto newline = input.find('\n');

@@ -1,6 +1,7 @@
 #include "mcp/fn/HandleMcpRequest.hpp"
 
 #include <cmath>
+#include <string>
 
 namespace derivean::application {
 namespace {
@@ -22,10 +23,10 @@ json toolError(const char* message) {
     return {{"content", json::array({{{"type", "text"}, {"text", message}}})}, {"isError", true}};
 }
 
-json toolDefinition(const char* name, const char* description, json properties = json::object(),
+json toolDefinition(const char* name, std::string description, json properties = json::object(),
     json required = json::array()) {
     return {
-        {"name", name}, {"description", description},
+        {"name", name}, {"description", std::move(description)},
         {"inputSchema", {{"type", "object"}, {"properties", std::move(properties)},
             {"required", std::move(required)}, {"additionalProperties", false}}},
     };
@@ -34,9 +35,9 @@ json toolDefinition(const char* name, const char* description, json properties =
 json listTools(const McpTools& tools) {
     auto definitions = json::array({
         toolDefinition("game_get_state",
-            "Read the accepted state of this DeRivean window, including scene, clock, and physical measurements in SI units. "
-            "elapsedSeconds is the accepted time. While status is computing, targetSeconds is the queued time. "
-            "Poll until computing ends after a step. The clock stops at solid in the free-surface lab."),
+            std::string("Read the accepted scene state and physical measurements in SI units. "
+                "elapsedSeconds is the age of the readings. When status is computing, targetSeconds is the queued age. "
+                "Poll until computing ends after a step. ") + tools.readingsDescription),
         toolDefinition("game_step",
             "Pause live time and queue an advance from the accepted time. Returns the current state and queued target. "
             "Poll game_get_state until complete before sending another step. The lab rounds to its nearest fixed tick "
@@ -66,7 +67,6 @@ json listTools(const McpTools& tools) {
 json callTool(const json& parameters, const McpTools& tools) {
     const auto& name = parameters.at("name");
     const auto arguments = parameters.value("arguments", json::object());
-    if (!arguments.is_object()) return toolError("Tool arguments must be an object.");
 
     if (name == "game_get_state" || name == "game_reset") {
         if (!arguments.empty()) return toolError("This tool takes no arguments.");
@@ -92,7 +92,7 @@ json callTool(const json& parameters, const McpTools& tools) {
         }
         tools.setLabProfile(arguments["profile"] == "flat");
     } else {
-        return toolError("Unknown tool in this scene. Discover available tools with tools/list.");
+        return nullptr;
     }
     return toolReply(tools.readState());
 }
@@ -128,7 +128,7 @@ nlohmann::json handleMcpRequest(std::string_view line, const McpTools& tools, bo
             return errorReply(*identifier, -32602, "initialize requires protocolVersion.");
         }
         auto protocolVersion = versionRequested->get<std::string>();
-        if (protocolVersion != "2025-11-25" && protocolVersion != "2025-06-18" && protocolVersion != "2025-03-26") {
+        if (protocolVersion != "2025-11-25" && protocolVersion != "2025-06-18") {
             protocolVersion = "2025-11-25";
         }
         result = {{"protocolVersion", protocolVersion}, {"capabilities", {{"tools", json::object()}}},
@@ -145,7 +145,14 @@ nlohmann::json handleMcpRequest(std::string_view line, const McpTools& tools, bo
         if (name == parameters.end() || !name->is_string()) {
             return errorReply(*identifier, -32602, "tools/call requires a tool name.");
         }
+        const auto arguments = parameters.find("arguments");
+        if (arguments != parameters.end() && !arguments->is_object()) {
+            return errorReply(*identifier, -32602, "Tool arguments must be an object.");
+        }
         result = callTool(parameters, tools);
+        if (result.is_null()) {
+            return errorReply(*identifier, -32602, "Unknown tool in this scene. Discover available tools with tools/list.");
+        }
     } else {
         return errorReply(*identifier, -32601, "Method not found.");
     }

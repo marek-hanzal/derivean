@@ -108,4 +108,14 @@ std::ptrdiff_t McpStandardStreams::write(std::string_view bytes) const {
 #endif
 }
 
+bool McpStandardStreams::inputDisconnected() const {
+#ifdef _WIN32
+    const auto input = nativeHandle(_fileno(stdin));
+    return GetFileType(input) == FILE_TYPE_PIPE && !PeekNamedPipe(input, nullptr, 0, nullptr, nullptr, nullptr);
+#else
+    pollfd input{.fd = STDIN_FILENO, .events = POLLIN, .revents = 0};
+    return poll(&input, 1, 0) > 0 && (input.revents & (POLLHUP | POLLERR | POLLNVAL));
+#endif
+}
+
 } // namespace derivean::application
