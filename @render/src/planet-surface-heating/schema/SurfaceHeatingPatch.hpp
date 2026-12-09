@@ -13,7 +13,7 @@ struct SurfaceHeatingPatch {
     std::array<glm::vec3, ::derivean::simulation::postImpact::postImpactPatchColumnCount> emission;
     // A standalone scene can supply occupied faces in this patch's chart for the current draw.
     std::span<const SurfaceVoxelFace> fixtureFaces{};
-    glm::vec3 fixtureEmission{};
+    std::span<const glm::vec3> fixtureCellEmissions{};
 };
 
 } // namespace derivean::render::world

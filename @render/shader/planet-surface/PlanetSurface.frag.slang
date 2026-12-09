@@ -30,12 +30,15 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
         }
     }
     float3 thermalRadiance = uniforms.emissionRadiance.xyz;
-    // The cutaway uses the liquid fixture temperature with a darker section fill.
     const uint liquidFixtureRegion = 10u;
-    const uint liquidCutawayRegion = liquidFixtureRegion + 1u;
-    const bool liquidCutaway = region == liquidCutawayRegion;
-    if (region == liquidFixtureRegion || liquidCutaway) {
+    const uint firstFixtureCellRegion = liquidFixtureRegion + 1u;
+    const uint firstCutawayCellRegion = firstFixtureCellRegion + 16u;
+    const bool liquidCutaway = region >= firstCutawayCellRegion;
+    if (region == liquidFixtureRegion) {
         thermalRadiance = uniforms.liquidFixtureEmission.xyz;
+    } else if (region >= firstFixtureCellRegion) {
+        const uint firstRegion = liquidCutaway ? firstCutawayCellRegion : firstFixtureCellRegion;
+        thermalRadiance = uniforms.fixtureCellEmissions[region - firstRegion].xyz;
     } else if (region != 0u) {
         thermalRadiance = uniforms.patchColumns[region - 1u].xyz;
     }

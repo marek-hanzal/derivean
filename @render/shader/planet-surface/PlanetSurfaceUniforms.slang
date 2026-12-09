@@ -23,6 +23,7 @@ struct PlanetSurfaceUniforms {
     SurfaceVoxelFace voxelFaces[75];
     uint4 regionalGeometry; // x: wall offset, y: layers per metre, z: mixed roofs, w: transition roofs. Offsets count float4 words.
     uint voxelGridVisible;
+    float4 fixtureCellEmissions[16];
 };
 
 struct PlanetSurfaceVertexOutput {

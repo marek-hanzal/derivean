@@ -44,7 +44,8 @@ namespace derivean::render::world {
     const auto faces = std::span{uniforms.voxelFaces};
     if (!patch.fixtureFaces.empty()) {
         std::ranges::copy(patch.fixtureFaces, faces.begin());
-        uniforms.liquidFixtureEmission = {patch.fixtureEmission, 0.0f};
+        std::ranges::transform(patch.fixtureCellEmissions, uniforms.fixtureCellEmissions.begin(),
+            [](glm::vec3 emission) { return glm::vec4(emission, 0.0f); });
         return static_cast<std::uint32_t>(patch.fixtureFaces.size());
     }
     auto faceCount = buildSurfaceVoxelFaces(relief, faces.first<maximumSurfaceVoxelFaces>()).size();

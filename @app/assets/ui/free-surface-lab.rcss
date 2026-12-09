@@ -1,0 +1,45 @@
+.free-surface-relief {
+    position: fixed;
+    bottom: 14dp;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 265dp;
+    max-width: 90%;
+}
+
+.free-surface-plot {
+    position: relative;
+    height: 39dp;
+    margin: 4dp 0;
+    background-color: #121926;
+    overflow: hidden;
+}
+
+.free-surface-profile-zero {
+    position: absolute;
+    top: 50%;
+    width: 100%;
+    height: 1dp;
+    background-color: #425675;
+}
+
+#free-surface-profile {
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+    height: 100%;
+}
+
+.profile-cell {
+    position: relative;
+    flex: 1;
+    height: 100%;
+}
+
+.profile-level {
+    position: absolute;
+    width: 100%;
+    height: 2dp;
+    transform: translateY(-50%);
+    background-color: #eba969;
+}

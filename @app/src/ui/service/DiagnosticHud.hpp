@@ -41,7 +41,7 @@
 #include <optional>
 #include <vector>
 
-namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceShearTrial; }
+namespace derivean::application { struct SurfaceCoolingReadings; struct SurfaceShearTrial; struct FreeSurfaceLabReading; }
 namespace derivean::engine::surfaceExplorer { struct SurfaceRelief; }
 namespace derivean::render::world { struct PlanetSurfaceMap; }
 namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; struct PostImpactPlanetOrigin; }
@@ -104,7 +104,7 @@ public:
     bool initializeElasticSamplePreview(ElasticSampleMode mode = ElasticSampleMode::Compression);
     bool initializeViscousMomentumPreview();
     bool initializeConnectedColumnPreview();
-    void publishFreeSurfaceLab(bool flatStart, double depthMeters, double massDriftKilograms, double energyDriftJoules);
+    void publishFreeSurfaceLab(const FreeSurfaceLabReading& reading);
     bool initializePlasticShearPreview();
     bool initializeInclinedShearPreview();
     bool initializeGranularSlopePreview();

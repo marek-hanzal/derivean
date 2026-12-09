@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cooling-channel/schema/CoolingChannelMaterial.hpp"
 #include "free-surface-channel/schema/FreeSurfaceChannelGeometry.hpp"
 #include "phase-change/constant/DryPeridotitePhaseChange.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
@@ -22,7 +23,11 @@ inline constexpr double channelHalfLengthMeters = 0.5 * channelCellCount * chann
 inline constexpr double channelHalfWidthMeters = 0.5 * channelGeometry.widthMeters;
 inline constexpr double crestDisplacementMeters = 0.1 * channelGeometry.referenceDepthMeters;
 inline constexpr double crestHalfWidthMeters = 6.0 * channelGeometry.referenceDepthMeters;
-inline constexpr double liquidTemperatureKelvin = simulation::phaseChange::dryPeridotitePhaseChange.liquidusKelvin;
+inline constexpr simulation::coolingChannel::CoolingChannelMaterial channelMaterial{
+    .phase = simulation::phaseChange::dryPeridotitePhaseChange,
+    .specificHeatCapacityJoulesPerKilogramKelvin = simulation::thermalSphere::referenceThermalSphere.specificHeatCapacityJoulesPerKilogramKelvin,
+    .emissivity = simulation::thermalSphere::referenceThermalSphere.emissivity,
+};
 inline constexpr double simulationStepSeconds = 1.0 / 120.0;
 
 } // namespace derivean::application::freeSurfaceLab

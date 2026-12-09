@@ -4,6 +4,7 @@
 #include "surface-voxel-mesh/schema/SurfaceVoxelFace.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
@@ -27,8 +28,10 @@ struct alignas(16) PlanetSurfaceUniforms {
         maximumSurfaceStripFaces> voxelFaces{};
     glm::uvec4 regionalGeometry{}; // x: wall offset, y: layers per metre, z: mixed roofs, w: transition roofs. Offsets count float4 words.
     std::uint32_t voxelGridVisible = 0U;
+    alignas(16) std::array<glm::vec4, maximumFixtureThermalCells> fixtureCellEmissions{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 2800U);
+static_assert(offsetof(PlanetSurfaceUniforms, fixtureCellEmissions) == 2800U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 3056U);
 
 } // namespace derivean::render::world

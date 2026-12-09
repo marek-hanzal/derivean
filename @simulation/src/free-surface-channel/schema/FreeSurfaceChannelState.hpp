@@ -7,7 +7,8 @@ namespace derivean::simulation::freeSurfaceChannel {
 struct FreeSurfaceChannelState {
     // Depth minus reference depth. Storing the difference retains precision near equilibrium.
     std::vector<double> cellSurfaceOffsetsMeters;
-    // One velocity per interior face. An end wall has zero normal flow by construction.
+    // Interior face velocity for full depth. A depth weight scales this coordinate by the
+    // square root of the mobile depth fraction. End walls have zero normal flow.
     std::vector<double> faceVelocitiesMetersPerSecond;
 };
 

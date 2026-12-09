@@ -12,23 +12,28 @@ namespace {
 }
 
 // Eliminate the midpoint depths from the linear shallow-water equations.
-// The remaining tridiagonal system has one unknown per interior face.
+// The unknown on each face is velocity times the square root of its mobile depth fraction.
+[[nodiscard]] double faceWeight(std::span<const double> weights, std::size_t face) noexcept {
+    return weights.empty() ? 1.0 : weights[face];
+}
 [[nodiscard]] std::vector<double> solveMidpointVelocities(
-    const FreeSurfaceChannelState& state, double pressureFactor, double coupling) {
+    const FreeSurfaceChannelState& state, double pressureFactor, double coupling, std::span<const double> weights) {
     const std::size_t count = state.faceVelocitiesMetersPerSecond.size();
-    const double diagonal = 1.0 + 2.0 * coupling;
     std::vector<double> upperFactors(count);
     std::vector<double> midpoint(count);
-    double previousFactor = 0.0;
-    double previousVelocity = 0.0;
+    double leftCoupling = 0.0;
     for (std::size_t face = 0; face < count; ++face) {
-        const double pivot = diagonal - coupling * previousFactor;
-        const double drivingVelocity = state.faceVelocitiesMetersPerSecond[face] - pressureFactor *
+        const double weight = faceWeight(weights, face);
+        const double rightCoupling = face + 1 < count ? coupling * weight * faceWeight(weights, face + 1) : 0.0;
+        const double previousFactor = face == 0 ? 0.0 : upperFactors[face - 1];
+        const double previousVelocity = face == 0 ? 0.0 : midpoint[face - 1];
+        const double diagonal = 1.0 + 2.0 * coupling * weight * weight;
+        const double pivot = diagonal - leftCoupling * previousFactor;
+        const double drivingVelocity = state.faceVelocitiesMetersPerSecond[face] - pressureFactor * weight *
             (state.cellSurfaceOffsetsMeters[face + 1] - state.cellSurfaceOffsetsMeters[face]);
-        upperFactors[face] = coupling / pivot;
-        midpoint[face] = (drivingVelocity + coupling * previousVelocity) / pivot;
-        previousFactor = upperFactors[face];
-        previousVelocity = midpoint[face];
+        upperFactors[face] = rightCoupling / pivot;
+        midpoint[face] = (drivingVelocity + leftCoupling * previousVelocity) / pivot;
+        leftCoupling = rightCoupling;
     }
     for (std::size_t right = count; right > 1; --right) {
         const std::size_t left = right - 2;
@@ -40,7 +45,8 @@ namespace {
 } // namespace
 
 std::optional<FreeSurfaceChannelState> advanceFreeSurfaceChannel(
-    const FreeSurfaceChannelGeometry& geometry, const FreeSurfaceChannelState& state, double stepSeconds) {
+    const FreeSurfaceChannelGeometry& geometry, const FreeSurfaceChannelState& state, double stepSeconds,
+    std::span<const double> faceDepthWeights) {
     const auto wetDepth = [&](double offsetMeters) { return positiveFinite(geometry.referenceDepthMeters + offsetMeters); };
     if (state.cellSurfaceOffsetsMeters.empty() || state.faceVelocitiesMetersPerSecond.size() != state.cellSurfaceOffsetsMeters.size() - 1 ||
         !positiveFinite(geometry.cellLengthMeters) || !positiveFinite(geometry.widthMeters) ||
@@ -48,6 +54,10 @@ std::optional<FreeSurfaceChannelState> advanceFreeSurfaceChannel(
         !positiveFinite(geometry.gravityMetersPerSecondSquared) || !std::isfinite(stepSeconds) || stepSeconds < 0.0 ||
         !std::ranges::all_of(state.cellSurfaceOffsetsMeters, wetDepth) ||
         !std::ranges::all_of(state.faceVelocitiesMetersPerSecond, [](double value) { return std::isfinite(value); })) {
+        return std::nullopt;
+    }
+    if (!faceDepthWeights.empty() && (faceDepthWeights.size() != state.faceVelocitiesMetersPerSecond.size() ||
+        !std::ranges::all_of(faceDepthWeights, [](double weight) { return weight >= 0.0 && weight <= 1.0; }))) {
         return std::nullopt;
     }
     if (stepSeconds == 0.0) return state;
@@ -58,10 +68,10 @@ std::optional<FreeSurfaceChannelState> advanceFreeSurfaceChannel(
     const double coupling = 0.5 * transportFactor * pressureFactor;
     // One cell traversal per time step limits temporal dispersion even for the implicit solver.
     if (!std::isfinite(coupling) || coupling > 0.25) return std::nullopt;
-    const auto midpoint = solveMidpointVelocities(state, pressureFactor, coupling);
+    const auto midpoint = solveMidpointVelocities(state, pressureFactor, coupling, faceDepthWeights);
     auto result = state;
     for (std::size_t face = 0; face < midpoint.size(); ++face) {
-        const double transferredDepth = transportFactor * midpoint[face];
+        const double transferredDepth = transportFactor * faceWeight(faceDepthWeights, face) * midpoint[face];
         result.cellSurfaceOffsetsMeters[face] -= transferredDepth;
         result.cellSurfaceOffsetsMeters[face + 1] += transferredDepth;
         result.faceVelocitiesMetersPerSecond[face] = 2.0 * midpoint[face] - state.faceVelocitiesMetersPerSecond[face];
