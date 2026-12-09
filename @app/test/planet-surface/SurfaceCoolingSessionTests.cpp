@@ -137,7 +137,7 @@ bool verifySurfaceCoolingSession() {
     const auto fractured = sampleSurfaceCooling(session, {100.0 * thousandYearsSeconds, MantleConvection::Enabled, true}, {}, executor);
     const auto fracturedReplay = evaluateSurfaceCooling({100.0 * thousandYearsSeconds, MantleConvection::Enabled, true});
     const bool faultReplay = fractured && fracturedReplay && sameThermalSample(*fractured, *fracturedReplay) &&
-        fractured->planet->lidDeformation && fractured->planet->lidDeformation->contact.bands.front().fractureAgeSeconds;
+        fractured->planet->lidDeformation && fractured->planet->lidDeformation->shear.contacts.front().bands.front().fractureAgeSeconds;
     const bool cancelled = verifySupersededRequest();
     const bool seedReplay = verifySeededReplay();
     const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled && loadedReplay && faultReplay;

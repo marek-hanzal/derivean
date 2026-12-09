@@ -2,6 +2,7 @@
 
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "post-impact-lid-deformation/constant/PostImpactLidDeformationGeometry.hpp"
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "shear-fracture/fn/AdvanceCoupledShear.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
 #include "ultramafic-fracture/constant/UltramaficShearFractureReference.hpp"
@@ -22,30 +23,35 @@ namespace {
 } // namespace
 
 PostImpactLidDeformation advancePostImpactLidDeformation(PostImpactLidDeformation previous,
-    PostImpactSurfaceContraction first, PostImpactSurfaceContraction second,
-    std::optional<double> fractureAgeSeconds) noexcept {
-    previous.sharedSolidDepthMeters = std::min(first.solidDepthMeters, second.solidDepthMeters);
-    // Volume per reference area is radial displacement to first order in displacement / planet radius.
-    previous.freeVerticalOffsetMeters = second.volumeChangeCubicMetersPerSquareMeter - first.volumeChangeCubicMetersPerSquareMeter;
-    if (previous.sharedSolidDepthMeters <= 0.0) {
-        previous.contact = shearFracture::unloadCoupledShear(previous.contact);
-        return previous;
+    PostImpactSurfaceContraction sharedBank, const std::array<PostImpactSurfaceContraction, 2>& outerBanks,
+    std::optional<double> fractureAgeSeconds, bool holdPrimaryContact) {
+    const auto& grid = postImpactPlanetGrid();
+    std::array<shearFracture::ShearContactLoading, 2> loading;
+    for (std::size_t index = 0; index < loading.size(); ++index) {
+        const auto& edge = grid.edges[previous.edgeIndices[index]];
+        const double direction = edge.firstCellIndex == previous.sharedRegionIndex ? 1.0 : -1.0;
+        const auto& outer = outerBanks[index];
+        const double depth = std::min(sharedBank.solidDepthMeters, outer.solidDepthMeters);
+        // Volume per reference area is radial displacement to first order in displacement / planet radius.
+        const double offset = direction *
+            (outer.volumeChangeCubicMetersPerSquareMeter - sharedBank.volumeChangeCubicMetersPerSquareMeter);
+        loading[index] = {depth, offset, direction, {dryFrictionPascals(0.25 * depth), dryFrictionPascals(0.75 * depth)}};
     }
 
-    // Half the old combined gauge deforms in the common support and half in each branch.
     const double stiffnessPascalsPerMeter = silicateElasticity::forsteriteShearModulusPascalsAt1200Kelvin /
         lidDeformationBankWidthMeters;
-    const std::array bandDepthMeters{0.25 * previous.sharedSolidDepthMeters, 0.75 * previous.sharedSolidDepthMeters};
-    const std::array frictionLimits{dryFrictionPascals(bandDepthMeters.front()), dryFrictionPascals(bandDepthMeters.back())};
-    const auto contact = shearFracture::advanceCoupledShear(previous.contact, previous.freeVerticalOffsetMeters,
-        stiffnessPascalsPerMeter, frictionLimits, ultramaficFracture::untreatedShearFractureEnergyJoulesPerSquareMeter,
-        fractureAgeSeconds);
-    for (std::size_t band = 0; band < contact.bands.size(); ++band) {
-        if (!previous.contact.bands[band].fractureAgeSeconds && contact.bands[band].fractureAgeSeconds) {
-            previous.fractureDepthMeters[band] = bandDepthMeters[band];
+    const auto shear = shearFracture::advanceCoupledShear(previous.shear, loading, stiffnessPascalsPerMeter,
+        ultramaficFracture::untreatedShearFractureEnergyJoulesPerSquareMeter, fractureAgeSeconds, holdPrimaryContact);
+    for (std::size_t index = 0; index < loading.size(); ++index) {
+        const auto& before = previous.shear.contacts[index].bands;
+        const auto& after = shear.contacts[index].bands;
+        for (std::size_t band = 0; band < after.size(); ++band) {
+            if (!before[band].fractureAgeSeconds && after[band].fractureAgeSeconds) {
+                previous.fractureDepthMeters[index][band] = (band == 0 ? 0.25 : 0.75) * loading[index].sharedSolidDepthMeters;
+            }
         }
     }
-    previous.contact = contact;
+    previous.shear = shear;
     return previous;
 }
 

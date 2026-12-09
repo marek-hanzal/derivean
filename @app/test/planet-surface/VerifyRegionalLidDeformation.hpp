@@ -5,6 +5,11 @@
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 
 #include <algorithm>
 #include <array>
@@ -13,14 +18,14 @@
 
 namespace derivean::application::test {
 
-[[nodiscard]] inline bool verifyRegionalLidDeformation(const simulation::postImpact::PostImpactPlanetCooling& cooling) {
+[[nodiscard]] inline bool verifyRegionalLidDeformation(const simulation::postImpact::PostImpactPlanetCooling& cooling, std::size_t contactIndex) {
     using namespace engine::surfaceExplorer;
     using namespace render::world;
     constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
-    if (!cooling.lidDeformation || !cooling.lidDeformation->contact.bands.front().fractureAgeSeconds) return false;
+    if (!cooling.lidDeformation || !cooling.lidDeformation->shear.contacts[contactIndex].bands.front().fractureAgeSeconds) return false;
     const auto regionalRelief = buildRegionalSurfaceRelief(cooling, radiusMeters);
-    if (!regionalRelief.lidDeformation) return false;
-    const auto& site = *regionalRelief.lidDeformation;
+    if (!regionalRelief.lidDeformations) return false;
+    const auto& site = (*regionalRelief.lidDeformations)[contactIndex];
     SurfaceRelief relief{site.east, site.up, site.south, 0, {}, {}};
     relief.regions = regionalRelief;
     SurfaceExplorer explorer{site.east, site.up, site.south};
@@ -52,15 +57,35 @@ namespace derivean::application::test {
         break;
     }
 
+    const bool highSecond = secondGround > firstGround;
+    const auto minimumCell = glm::ivec2{highSecond ? 0 : -static_cast<int>(cellsPerSurfaceChunkSide), 0};
+    const SurfacePlayerCollision collision; // Owns Jolt initialization for the production tile builder.
+    const auto shape = buildSurfaceCollisionTile(explorer, &relief, radiusMeters, minimumCell);
+    const auto castFromLowerBank = [&](double elevation, JPH::RayCastResult& hit) {
+        const float localEdge = highSecond ? 0.0f : static_cast<float>(smallestSurfaceChunkMeters);
+        const float towardWall = highSecond ? 1.0f : -1.0f;
+        const JPH::Vec3 origin{localEdge - towardWall * static_cast<float>(samplingDistance),
+            static_cast<float>(elevation), static_cast<float>(samplingDistance)};
+        const JPH::Vec3 direction{towardWall * static_cast<float>(2.0 * samplingDistance), 0.0f, 0.0f};
+        return shape->CastRay({origin - shape->GetCenterOfMass(), direction}, {}, hit);
+    };
+    const double upperGround = std::max(firstGround, secondGround);
+    const double lowerGround = std::min(firstGround, secondGround);
+    JPH::RayCastResult lowerHit, upperHit, aboveHit;
+    const bool matchingCollider =
+        castFromLowerBank(lowerGround + 0.5 * surfaceVoxelHeightMeters, lowerHit) && lowerHit.mFraction == 0.5f &&
+        castFromLowerBank(upperGround - 0.5 * surfaceVoxelHeightMeters, upperHit) && upperHit.mFraction == 0.5f &&
+        !castFromLowerBank(upperGround + 0.5 * surfaceVoxelHeightMeters, aboveHit);
+
     auto lockedCooling = cooling;
-    lockedCooling.lidDeformation->contact = {};
+    lockedCooling.lidDeformation->shear.contacts[contactIndex].bands = {};
     relief.regions = buildRegionalSurfaceRelief(lockedCooling, radiusMeters);
     const double lockedOffset = groundAt(samplingDistance) - groundAt(-samplingDistance);
     const double actualOffset = secondGround - firstGround;
     const bool visible = std::abs(actualOffset - lockedOffset) >= surfaceVoxelHeightMeters;
-    std::printf("[regional-lid-slip] occupied relief: %+.4f m locked, %+.4f m slipped, matching wall/support=%d\n",
-        lockedOffset, actualOffset, sawSharedRiser);
-    return visible && sawSharedRiser;
+    std::printf("[regional-lid-slip] contact %zu: %+.4f m locked, %+.4f m slipped, matching mesh=%d collider=%d\n",
+        contactIndex, lockedOffset, actualOffset, sawSharedRiser, matchingCollider);
+    return visible && sawSharedRiser && matchingCollider;
 }
 
 } // namespace derivean::application::test

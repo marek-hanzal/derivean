@@ -11,7 +11,7 @@ namespace derivean::engine::surfaceExplorer {
 
 struct RegionalSurfaceRelief {
     std::array<SurfaceVoxelColumn, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> columns;
-    std::optional<RegionalLidDeformation> lidDeformation{};
+    std::optional<std::array<RegionalLidDeformation, 2>> lidDeformations;
 };
 
 } // namespace derivean::engine::surfaceExplorer

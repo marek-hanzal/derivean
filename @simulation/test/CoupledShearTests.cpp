@@ -13,60 +13,61 @@ namespace {
 }
 
 [[nodiscard]] bool energyCloses(const shearFracture::CoupledShearReading& state) {
-    return near(state.drivingWorkJoulesPerSquareMeter, state.elasticEnergyJoulesPerSquareMeter +
-        state.fractureWorkJoulesPerSquareMeter + state.frictionHeatJoulesPerSquareMeter +
-        state.releasedMechanicalEnergyJoulesPerSquareMeter);
+    const auto& work = state.work;
+    return near(work.drivingWorkJoulesPerMeter + work.confinementWorkJoulesPerMeter,
+        work.elasticEnergyJoulesPerMeter + work.fractureWorkJoulesPerMeter + work.frictionHeatJoulesPerMeter +
+        work.releasedMechanicalEnergyJoulesPerMeter);
 }
 
 } // namespace
 
 int runCoupledShearTests() {
-    using shearFracture::advanceCoupledShear;
+    using namespace shearFracture;
     constexpr double stiffness = 100.0;
-    constexpr double toughness = 0.5;
-    constexpr std::array limits{10.0, 30.0};
-    const auto held = advanceCoupledShear({}, 0.4, stiffness, limits, toughness, std::nullopt);
-    const auto released = advanceCoupledShear({}, 0.4, stiffness, limits, toughness, 1.0);
-    // With the top at 10 Pa, the common support balances (10 + 100x) / 2 = 100(0.4 - x).
-    const bool transfer = !held.bands.front().fractureAgeSeconds && near(held.bands.back().stressPascals, 20.0) &&
-        released.bands.front().fractureAgeSeconds == 1.0 && !released.bands.back().fractureAgeSeconds &&
-        near(released.bands.front().stressPascals, 10.0) && near(released.bands.front().slipMeters, 2.0 / 15.0) &&
-        near(released.bands.back().stressPascals, 70.0 / 3.0) &&
-        near(released.deeperStressChangeAtShallowFracturePascals, 10.0 / 3.0) &&
-        near(released.drivingWorkJoulesPerSquareMeter, 4.0) &&
-        near(released.elasticEnergyJoulesPerSquareMeter, 3.0) &&
-        near(released.frictionHeatJoulesPerSquareMeter, 2.0 / 3.0) &&
-        near(released.fractureWorkJoulesPerSquareMeter, 0.25) &&
-        near(released.releasedMechanicalEnergyJoulesPerSquareMeter, 1.0 / 12.0);
+    constexpr double toughness = 0.01;
+    constexpr std::array loading{ShearContactLoading{2.0, 0.60, 1.0, {10.0, 80.0}},
+        ShearContactLoading{2.0, -0.45, -1.0, {11.0, 80.0}}};
+    const auto held = advanceCoupledShear({}, loading, stiffness, toughness, 1.0, true);
+    auto stronger = loading;
+    stronger[1].frictionLimitsPascals[0] = 12.5;
+    const auto belowSeparationWork = advanceCoupledShear({}, stronger, stiffness, toughness, 1.0);
+    const auto released = advanceCoupledShear({}, loading, stiffness, toughness, 1.0);
+    // Each band has unit area per metre of strike. Intact equilibrium gives 200u = 210 - 400u.
+    // After only primary shallow slip it gives 200u = 160 - 300u, leaving 13 Pa on the neighbor.
+    // Its separate 12.5 Pa case loses 0.0015625 J/m after friction, below the 0.01 J/m surface cost.
+    const bool transfer = near(held.supportOffsetMeters, 0.35) && near(held.contacts[1].bands[0].stressPascals, -10.0) &&
+        !held.contacts[0].bands[0].fractureAgeSeconds && !held.contacts[1].bands[0].fractureAgeSeconds &&
+        near(held.work.drivingWorkJoulesPerMeter, 19.5) &&
+        near(belowSeparationWork.supportOffsetMeters, 0.32) &&
+        near(belowSeparationWork.contacts[1].bands[0].stressPascals, -13.0) &&
+        !belowSeparationWork.contacts[1].bands[0].fractureAgeSeconds &&
+        near(belowSeparationWork.work.elasticEnergyJoulesPerMeter, 16.35) &&
+        near(belowSeparationWork.work.frictionHeatJoulesPerMeter, 1.8) &&
+        near(belowSeparationWork.work.releasedMechanicalEnergyJoulesPerMeter, 1.34);
 
-    const auto next = advanceCoupledShear(released, 0.45, stiffness, limits, toughness, 2.0);
-    const auto both = advanceCoupledShear(next, 0.8, stiffness, limits, toughness, 3.0);
-    const bool history = !next.bands.back().fractureAgeSeconds && next.bands.front().slipMeters > released.bands.front().slipMeters &&
-        both.bands.front().fractureAgeSeconds == 1.0 && both.bands.back().fractureAgeSeconds == 3.0 &&
-        near(both.bands.front().stressPascals, 10.0) && near(both.bands.back().stressPascals, 30.0) &&
-        near(both.fractureWorkJoulesPerSquareMeter, 0.5);
-
-    const auto reversed = advanceCoupledShear(both, -0.5, stiffness, limits, toughness, 4.0);
-    auto subdivided = both;
-    for (int step = 1; step <= 16; ++step) {
-        subdivided = advanceCoupledShear(subdivided, std::lerp(0.8, -0.5, step / 16.0), stiffness, limits, toughness, 4.0);
-    }
-    const auto relaxed = advanceCoupledShear(both, 0.8, stiffness, {5.0, 15.0}, toughness, 4.0);
-    const auto detached = shearFracture::unloadCoupledShear(relaxed);
-    const auto reattached = advanceCoupledShear(detached, -0.5, stiffness, limits, toughness, 5.0);
-    const bool balanced = energyCloses(held) && energyCloses(released) && energyCloses(next) && energyCloses(both) &&
-        energyCloses(reversed) && energyCloses(subdivided) && energyCloses(relaxed) && energyCloses(detached) &&
-        energyCloses(reattached) && near(reversed.bands.front().stressPascals, -10.0) &&
-        near(reversed.bands.back().stressPascals, -30.0) &&
-        near(reversed.frictionHeatJoulesPerSquareMeter, subdivided.frictionHeatJoulesPerSquareMeter) &&
-        near(reversed.bands.front().slipMeters, subdivided.bands.front().slipMeters) &&
-        near(reversed.bands.back().slipMeters, subdivided.bands.back().slipMeters) &&
-        near(relaxed.drivingWorkJoulesPerSquareMeter, both.drivingWorkJoulesPerSquareMeter) &&
-        relaxed.releasedMechanicalEnergyJoulesPerSquareMeter > both.releasedMechanicalEnergyJoulesPerSquareMeter &&
-        detached.elasticEnergyJoulesPerSquareMeter == 0.0 && reattached.bands.front().fractureAgeSeconds == 1.0 &&
-        reattached.bands.back().fractureAgeSeconds == 3.0;
-    std::printf("[coupled-shear] transfer=%d history=%d energy and reversal=%d\n", transfer, history, balanced);
-    return transfer && history && balanced ? 0 : 1;
+    const bool cascade = released.contacts[0].bands[0].fractureAgeSeconds == 1.0 &&
+        released.contacts[1].bands[0].fractureAgeSeconds == 1.0 &&
+        !released.contacts[0].bands[1].fractureAgeSeconds && !released.contacts[1].bands[1].fractureAgeSeconds &&
+        near(released.supportOffsetMeters, 0.315) && near(released.contacts[1].bands[0].stressPascals, -11.0) &&
+        near(released.contacts[1].bands[1].stressPascals, -13.5) &&
+        near(released.work.fractureWorkJoulesPerMeter, 2.0 * toughness);
+    const auto sampled = advanceCoupledShear({}, loading, stiffness, toughness, std::nullopt);
+    auto growing = loading;
+    growing[1].sharedSolidDepthMeters = 3.0;
+    growing[1].imposedOffsetMeters = -0.55;
+    const auto next = advanceCoupledShear(released, growing, stiffness, toughness, 2.0);
+    const auto detached = advanceCoupledShear(next, {}, stiffness, toughness, 3.0);
+    const auto reattached = advanceCoupledShear(detached, growing, stiffness, toughness, 4.0);
+    const bool history = sampled == held && next.contacts[1].bands[0].fractureAgeSeconds == 1.0 &&
+        next.contacts[1].bands[0].slipMeters < released.contacts[1].bands[0].slipMeters &&
+        detached.work.elasticEnergyJoulesPerMeter == 0.0 && detached.contacts[1].bands[0].stressPascals == 0.0 &&
+        reattached.contacts[1].bands[0].fractureAgeSeconds == 1.0 &&
+        reattached.work.fractureWorkJoulesPerMeter == released.work.fractureWorkJoulesPerMeter;
+    const bool balanced = energyCloses(held) && energyCloses(belowSeparationWork) && energyCloses(released) &&
+        energyCloses(next) && energyCloses(detached) && energyCloses(reattached);
+    std::printf("[coupled-shear] transfer=%d threshold and cascade=%d history=%d energy=%d\n",
+        transfer, cascade, history, balanced);
+    return transfer && cascade && history && balanced ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

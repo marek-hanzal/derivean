@@ -151,7 +151,7 @@ void appendBorderRisers(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, cons
 
 void appendRegionalChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const RegionalCells& regions,
     const SurfaceExplorer& explorer, double radiusMeters, const RegionalSurfaceRelief& relief,
-    const std::optional<glm::dvec4>& deformationBounds) {
+    const std::array<std::optional<glm::dvec4>, 2>& deformationBounds) {
     const double halfEdge = 0.5 * chunk.z;
     const double spacing = static_cast<double>(chunk.z) / cellsPerSide;
     const auto origin = glm::dvec2(chunk.x, chunk.y);
@@ -159,9 +159,10 @@ void appendRegionalChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, con
     // Include the neighboring cell centers used for exposed faces on tile boundaries.
     const auto candidates = findNearbyRegions(candidateStorage, regions,
         chartDirection(explorer, origin + glm::dvec2(halfEdge), radiusMeters), halfEdge + spacing);
-    const bool overlapsDeformation = deformationBounds &&
-        origin.x - spacing <= deformationBounds->z && origin.x + chunk.z + spacing >= deformationBounds->x &&
-        origin.y - spacing <= deformationBounds->w && origin.y + chunk.z + spacing >= deformationBounds->y;
+    const bool overlapsDeformation = std::ranges::any_of(deformationBounds, [&](const auto& bounds) {
+        return bounds && origin.x - spacing <= bounds->z && origin.x + chunk.z + spacing >= bounds->x &&
+            origin.y - spacing <= bounds->w && origin.y + chunk.z + spacing >= bounds->y;
+    });
     const float firstElevation = regions[candidates.front()].elevationMeters;
     if (!overlapsDeformation && std::ranges::all_of(candidates, [&](auto index) { return regions[index].elevationMeters == firstElevation; })) {
         appendUniformRoof(geometry, chunk, firstElevation);
@@ -197,9 +198,11 @@ void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfa
     geometry.drawWords.reserve(chunks.size() * surfaceChunkDrawWords);
     geometry.chunkCount = geometry.transitionChunkCount = geometry.mixedChunkCount = geometry.wallCount = 0U;
     const auto* elevations = relief && relief->regions ? &relief->regions->columns : nullptr;
-    const auto deformationBounds = elevations && relief->regions->lidDeformation ?
-        projectRegionalLidBounds(*relief->regions->lidDeformation, explorer, radiusMeters) : std::nullopt;
-    if (!elevations || (!deformationBounds && std::ranges::all_of(*elevations, [&](const auto& column) {
+    const auto deformationBounds = elevations && relief->regions->lidDeformations ?
+        std::array{projectRegionalLidBounds(relief->regions->lidDeformations->front(), explorer, radiusMeters),
+            projectRegionalLidBounds(relief->regions->lidDeformations->back(), explorer, radiusMeters)} :
+        std::array<std::optional<glm::dvec4>, 2>{};
+    if (!elevations || ((!deformationBounds.front() && !deformationBounds.back()) && std::ranges::all_of(*elevations, [&](const auto& column) {
         return column.topLayer == elevations->front().topLayer;
     }))) {
         const float elevation = elevations ? static_cast<float>(surfaceVoxelColumnElevationMeters(elevations->front())) :

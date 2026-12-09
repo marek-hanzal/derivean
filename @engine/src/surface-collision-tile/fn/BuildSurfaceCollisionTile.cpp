@@ -61,11 +61,14 @@ namespace {
     for (std::size_t corner = 1; corner < corners.size(); ++corner) {
         if (regionAt(corners[corner]) != region) return std::nullopt;
     }
-    const auto& deformation = relief->regions->lidDeformation;
-    if (deformation && (region == deformation->firstRegion || region == deformation->secondRegion)) {
+    if (relief->regions->lidDeformations) {
         const double bankWidth = ::derivean::simulation::postImpact::lidDeformationBankWidthMeters;
-        if (mayOverlapProjectedArea(corners, deformation->up, deformation->east, deformation->south,
-            {bankWidth, 0.5 * bankWidth}, radiusMeters)) return std::nullopt;
+        for (const auto& deformation : *relief->regions->lidDeformations) {
+            if (deformation.firstVolumeCorrectionCubicMetersPerSquareMeter == 0.0 ||
+                (region != deformation.firstRegion && region != deformation.secondRegion)) continue;
+            if (mayOverlapProjectedArea(corners, deformation.up, deformation.east, deformation.south,
+                {bankWidth, 0.5 * bankWidth}, radiusMeters)) return std::nullopt;
+        }
     }
     return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->regions->columns[region]));
 }

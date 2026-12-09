@@ -24,6 +24,7 @@ struct PostImpactPlanetSession {
     // The projected surface reports changes relative to this initialized volume.
     std::array<double, postImpactPlanetRegionCount> initialLidVolumeChangeCubicMetersPerSquareMeter{};
     PostImpactPlanetOrigin origin{};
+    bool holdPrimaryLidContact = false;
 };
 
 } // namespace derivean::simulation::postImpact

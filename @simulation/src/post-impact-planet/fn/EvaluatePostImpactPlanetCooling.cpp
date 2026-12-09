@@ -1,4 +1,5 @@
 #include "post-impact-lid-deformation/fn/AdvancePostImpactLidDeformation.hpp"
+#include "post-impact-lid-deformation/fn/SelectPostImpactLidDeformation.hpp"
 #include "post-impact-lid-load/fn/MeasurePostImpactLidBoundaryLoad.hpp"
 #include "post-impact-lid-strain/fn/BuildPostImpactLidStrainProfile.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
@@ -35,6 +36,21 @@ namespace {
     const auto volumeChange = measurePostImpactLidVolumeChange(shells, column.surfaceTemperatureKelvin, solidDepth);
     return {solidDepth, volumeChange.totalCubicMetersPerSquareMeter -
         session.initialLidVolumeChangeCubicMetersPerSquareMeter[region]};
+}
+
+void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& frame,
+    std::optional<double> fractureAgeSeconds) {
+    if (!frame.lidDeformation) return;
+    auto& lid = *frame.lidDeformation;
+    const auto& grid = postImpactPlanetGrid();
+    const auto measureOuterBank = [&](std::size_t edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        return measureRegionalContraction(session, frame,
+            edge.firstCellIndex == lid.sharedRegionIndex ? edge.secondCellIndex : edge.firstCellIndex);
+    };
+    lid = advancePostImpactLidDeformation(lid, measureRegionalContraction(session, frame, lid.sharedRegionIndex),
+        {measureOuterBank(lid.edgeIndices.front()), measureOuterBank(lid.edgeIndices.back())},
+        fractureAgeSeconds, session.holdPrimaryLidContact);
 }
 
 [[nodiscard]] bool advancePlanetTrial(PostImpactPlanetSession& session, const RegionalCoolingFrame& current,
@@ -76,13 +92,7 @@ namespace {
         trial.transferredHeatFromWarmRegionsJoules += *transferredHeat[region];
     }
     trial.lidDeformation = current.lidDeformation;
-    if (trial.lidDeformation) {
-        const auto& edge = grid.edges[trial.lidDeformation->edgeIndex];
-        trial.lidDeformation = advancePostImpactLidDeformation(*trial.lidDeformation,
-            measureRegionalContraction(session, trial, edge.firstCellIndex),
-            measureRegionalContraction(session, trial, edge.secondCellIndex),
-            sampling ? std::nullopt : std::optional{resultingAgeSeconds});
-    }
+    advanceRegionalLid(session, trial, sampling ? std::nullopt : std::optional{resultingAgeSeconds});
     return true;
 }
 
@@ -115,14 +125,6 @@ namespace {
         result.lidBoundaryLoads[edgeIndex] = measurePostImpactLidBoundaryLoad(
             lidStrainProfiles[edge.firstCellIndex], lidStrainProfiles[edge.secondCellIndex]);
     }
-    if (auto& deformation = result.lidDeformation) {
-        const auto& edge = grid.edges[deformation->edgeIndex];
-        const auto& first = result.surfaceContraction[edge.firstCellIndex];
-        const auto& second = result.surfaceContraction[edge.secondCellIndex];
-        deformation->sharedSolidDepthMeters = std::min(first.solidDepthMeters, second.solidDepthMeters);
-        deformation->freeVerticalOffsetMeters = second.volumeChangeCubicMetersPerSquareMeter -
-            first.volumeChangeCubicMetersPerSquareMeter;
-    }
     return result;
 }
 
@@ -140,17 +142,9 @@ std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool include
     if (!initial) return std::nullopt;
     const auto insolation = includeSunlight ? computePostImpactInsolation(grid) : std::array<double, postImpactPlanetRegionCount>{};
     if (impactSeed) {
-        const auto forcingContrast = [&](const auto& edge) {
-            const double persistent = std::abs(insolation[edge.secondCellIndex] - insolation[edge.firstCellIndex]);
-            const double initialTemperature = std::abs(initial->frame.columns[edge.secondCellIndex].surfaceTemperatureKelvin -
-                initial->frame.columns[edge.firstCellIndex].surfaceTemperatureKelvin);
-            return std::pair{persistent, initialTemperature};
-        };
-        // Choose the strongest sustained contrast, using the seeded impact temperature as the tie-break.
-        const auto edge = std::ranges::max_element(grid.edges, {}, forcingContrast);
-        if (forcingContrast(*edge) != std::pair{0.0, 0.0}) {
-            initial->frame.lidDeformation = PostImpactLidDeformation{static_cast<std::size_t>(edge - grid.edges.begin())};
-        }
+        std::array<double, postImpactPlanetRegionCount> initialTemperature;
+        std::ranges::transform(initial->frame.columns, initialTemperature.begin(), &RegionalCoolingColumn::surfaceTemperatureKelvin);
+        initial->frame.lidDeformation = selectPostImpactLidDeformation(insolation, initialTemperature);
     }
     auto adjacency = buildPlanetHeatAdjacency(grid, *setup);
     PostImpactPlanetSession session{std::move(*setup), std::move(adjacency), insolation,
@@ -158,6 +152,7 @@ std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool include
         initial->initialLidVolumeChangeCubicMetersPerSquareMeter, initial->origin};
     session.cursor.nextStepLimitSeconds = session.setup.firstStepSeconds;
     session.readingShells = session.setup.shells;
+    advanceRegionalLid(session, session.confirmed, std::nullopt);
     session.trial = session.confirmed;
     return session;
 }

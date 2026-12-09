@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <format>
 
 namespace derivean::application::test {
 
@@ -74,7 +75,9 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     const auto syntheticSubVoxel = events.empty() ? std::vector<PlanetEvent>{} :
         std::vector<PlanetEvent>{{"small", PlanetEventKind::TerrainMovement, "Small", events.front().surfaceDirection,
             {}, 0.0, 0.004, 0.0}};
-    const bool source = events.size() == 3 && events[0].occurredAtSeconds && events[1].occurredAtSeconds &&
+    const bool source = events.size() == 6 && events[0].occurredAtSeconds && events[1].occurredAtSeconds &&
+        events[3].surfaceDirection == relief.regions->lidDeformations->back().up &&
+        events[3].surfaceDirection != events[0].surfaceDirection &&
         events[0].depthMeters > 0.0 && events[1].depthMeters > events[0].depthMeters &&
         queryPlanetEvents(syntheticSubVoxel, 0.001, {}, false).size() == 1 &&
         queryPlanetEvents(syntheticSubVoxel, surfaceVoxelHeightMeters, {}, true).empty();
@@ -97,7 +100,8 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         inspector.publishPlanetEvents(navigation.opened, navigation.camera, reading);
         context->Update();
     };
-    const auto publish = [&] { publishReading(events); };
+    const std::span primaryEvents{events.data(), std::size_t{3}};
+    const auto publish = [&] { publishReading(primaryEvents); };
     const auto clickElement = [&](Rml::Element* element) {
         if (!element) return false;
         const auto center = (element->GetAbsoluteOffset(Rml::BoxArea::Border) +
@@ -135,10 +139,11 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         return lower->GetAbsoluteOffset(Rml::BoxArea::Border).y > upperBottom;
     };
     const auto details = popup->GetInnerRML();
+    const auto stepLabel = std::format("{:.4f} m", std::abs(events[0].surfaceVoxelStepMeters));
     const bool popupInterceptsClicks = clickElement(popup->GetChild(0)) && !inspector.takePlanetEventMapAction();
     const bool panelInput = panelInterceptsClicks && popupInterceptsClicks;
     const bool selection = details.find("Deep crust fracture") != std::string::npos &&
-        details.find("Depth at fracture") != std::string::npos && details.find("8.3125 m") != std::string::npos &&
+        details.find("Depth at fracture") != std::string::npos && details.find(stepLabel) != std::string::npos &&
         verticallySeparated(popup->GetChild(0), popup->GetChild(1)) &&
         verticallySeparated(popup->GetChild(3), document->GetElementById("planet-event-visit"));
     const bool independent = document->GetElementById("overlay-thermal-state")->IsClassSet("is-active") &&
@@ -150,10 +155,10 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     publish();
     const bool reselection = popup->GetChild(0)->GetInnerRML() == "Surface step" &&
         popup->GetChild(1)->GetChild(0)->GetInnerRML() == "Height" &&
-        popup->GetChild(1)->GetChild(1)->GetInnerRML() == "8.3125 m" &&
+        popup->GetChild(1)->GetChild(1)->GetInnerRML() == stepLabel &&
         verticallySeparated(popup->GetChild(0), popup->GetChild(1)) &&
         verticallySeparated(popup->GetChild(1), document->GetElementById("planet-event-visit"));
-    auto smallEvents = events;
+    std::vector smallEvents(primaryEvents.begin(), primaryEvents.end());
     for (auto& event : smallEvents) event.surfaceVoxelStepMeters = 0.125;
     if (!click("planet-event-threshold-1")) return false;
     publishReading(smallEvents);
@@ -173,10 +178,14 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         !navigation.opened && surfaceRadiusMeters * glm::length(surfaceExplorerDirection(explorer, surfaceRadiusMeters) -
             events.front().surfaceDirection) < 7.0;
     publish();
+    navigation.opened = true;
+    const bool visitedNeighbor = applyPlanetEventMapAction({PlanetEventMapAction::Kind::Visit, events[3].identifier}, events,
+        nullptr, navigation, controls, explorer, relief, surfaceRadiusMeters, aspectRatio) && !navigation.opened &&
+        surfaceRadiusMeters * glm::length(surfaceExplorerDirection(explorer, surfaceRadiusMeters) - events[3].surfaceDirection) < 7.0;
     const bool zoom = verifiesZoomAndProjection();
-    const bool passed = focused && selection && reselection && threshold && independent && panelInput && traveled && zoom;
-    std::printf("[planet-event-map] %s | focus=%d details=%d reselect=%d threshold=%d independent=%d panel input=%d visit=%d zoom and projections=%d\n",
-        passed ? "PASS" : "FAIL", focused, selection, reselection, threshold, independent, panelInput, traveled, zoom);
+    const bool passed = focused && selection && reselection && threshold && independent && panelInput && traveled && visitedNeighbor && zoom;
+    std::printf("[planet-event-map] %s | focus=%d details=%d reselect=%d threshold=%d independent=%d panel input=%d primary visit=%d neighbor visit=%d zoom and projections=%d\n",
+        passed ? "PASS" : "FAIL", focused, selection, reselection, threshold, independent, panelInput, traveled, visitedNeighbor, zoom);
     return passed;
 }
 

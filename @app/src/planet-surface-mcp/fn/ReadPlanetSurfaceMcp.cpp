@@ -17,25 +17,41 @@ namespace {
         {"failedAtSeconds", band.fractureAgeSeconds ? nlohmann::json(*band.fractureAgeSeconds) : nlohmann::json(nullptr)},
         {"shearStressPascals", band.stressPascals},
         {"slipMeters", band.slipMeters},
+        {"shearStressBeforeFracturePascals", band.stressBeforeFracturePascals},
+        {"availableFractureWorkJoulesPerMeter", band.availableFractureWorkJoulesPerMeter},
+        {"requiredFractureWorkJoulesPerMeter", band.requiredFractureWorkJoulesPerMeter},
     };
 }
 
 [[nodiscard]] nlohmann::json readLidContact(const simulation::postImpact::PostImpactLidDeformation& lid,
-    const engine::surfaceExplorer::RegionalSurfaceRelief& relief, double radiusMeters) {
-    const auto& contact = lid.contact;
+    const engine::surfaceExplorer::RegionalSurfaceRelief& relief, std::size_t contactIndex, double radiusMeters) {
+    const auto& contact = lid.shear.contacts[contactIndex];
+    const auto& site = (*relief.lidDeformations)[contactIndex];
     return {
-        {"edgeIndex", lid.edgeIndex},
-        {"sharedSolidDepthMeters", lid.sharedSolidDepthMeters},
-        {"freeVerticalOffsetMeters", lid.freeVerticalOffsetMeters},
-        {"voxelStepMeters", engine::surfaceExplorer::readRegionalLidVoxelStepMeters(relief, radiusMeters)},
+        {"edgeIndex", lid.edgeIndices[contactIndex]},
+        {"firstRegionIndex", site.firstRegion},
+        {"secondRegionIndex", site.secondRegion},
+        {"sharedSolidDepthMeters", contact.loading.sharedSolidDepthMeters},
+        {"freeVerticalOffsetMeters", contact.loading.imposedOffsetMeters},
+        {"voxelStepMeters", engine::surfaceExplorer::readRegionalLidVoxelStepMeters(relief, site, radiusMeters)},
         {"shallow", readShearBand(contact.bands.front())},
         {"deep", readShearBand(contact.bands.back())},
         {"deeperStressChangeAtShallowFracturePascals", contact.deeperStressChangeAtShallowFracturePascals},
-        {"drivingWorkJoulesPerSquareMeter", contact.drivingWorkJoulesPerSquareMeter},
-        {"elasticEnergyJoulesPerSquareMeter", contact.elasticEnergyJoulesPerSquareMeter},
-        {"fractureWorkJoulesPerSquareMeter", contact.fractureWorkJoulesPerSquareMeter},
-        {"frictionHeatJoulesPerSquareMeter", contact.frictionHeatJoulesPerSquareMeter},
-        {"releasedMechanicalEnergyJoulesPerSquareMeter", contact.releasedMechanicalEnergyJoulesPerSquareMeter},
+    };
+}
+
+[[nodiscard]] nlohmann::json readLidSupport(const simulation::postImpact::PostImpactLidDeformation& lid) {
+    const auto& work = lid.shear.work;
+    return {
+        {"sharedRegionIndex", lid.sharedRegionIndex},
+        {"supportOffsetMeters", lid.shear.supportOffsetMeters},
+        {"neighborShallowStressChangeAtPrimaryFracturePascals", lid.shear.neighborShallowStressChangeAtPrimaryFracturePascals},
+        {"drivingWorkJoulesPerMeter", work.drivingWorkJoulesPerMeter},
+        {"confinementWorkJoulesPerMeter", work.confinementWorkJoulesPerMeter},
+        {"elasticEnergyJoulesPerMeter", work.elasticEnergyJoulesPerMeter},
+        {"fractureWorkJoulesPerMeter", work.fractureWorkJoulesPerMeter},
+        {"frictionHeatJoulesPerMeter", work.frictionHeatJoulesPerMeter},
+        {"releasedMechanicalEnergyJoulesPerMeter", work.releasedMechanicalEnergyJoulesPerMeter},
     };
 }
 
@@ -52,8 +68,11 @@ nlohmann::json readPlanetSurfaceMcp(const simulation::postImpact::PostImpactPlan
         {"maximumSurfaceTemperatureKelvin", limits.max},
         {"planetRadiatedJoules", planet.radiatedEnergyJoules},
         {"planetAbsorbedJoules", planet.absorbedEnergyJoules},
-        {"lidContact", planet.lidDeformation && relief.lidDeformation ?
-            readLidContact(*planet.lidDeformation, relief, radiusMeters) : nlohmann::json(nullptr)},
+        {"lidContact", planet.lidDeformation && relief.lidDeformations ?
+            readLidContact(*planet.lidDeformation, relief, 0, radiusMeters) : nlohmann::json(nullptr)},
+        {"neighborLidContact", planet.lidDeformation && relief.lidDeformations ?
+            readLidContact(*planet.lidDeformation, relief, 1, radiusMeters) : nlohmann::json(nullptr)},
+        {"lidSupport", planet.lidDeformation ? readLidSupport(*planet.lidDeformation) : nlohmann::json(nullptr)},
         {"playerRegion", {
             {"index", regionIndex},
             {"surfaceTemperatureKelvin", planet.surfaceTemperaturesKelvin[regionIndex]},

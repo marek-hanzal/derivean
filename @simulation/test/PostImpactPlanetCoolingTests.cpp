@@ -188,9 +188,10 @@ int runPostImpactPlanetCoolingTests() {
         if (!cooling || !cooling->lidDeformation) return false;
         const auto& fault = *cooling->lidDeformation;
         std::printf("[post-impact-lid-slip] %.0f yr: edge %zu, free %+.6f m, slip %+.6f m, fracture %.2f yr\n",
-            years, fault.edgeIndex, fault.freeVerticalOffsetMeters, fault.contact.bands.front().slipMeters,
-            fault.contact.bands.front().fractureAgeSeconds.value_or(0.0) / julianYearSeconds);
-        if (years == 100000.0 && (!fault.contact.bands.front().fractureAgeSeconds || fault.contact.bands.front().slipMeters == 0.0)) return false;
+            years, fault.edgeIndices.front(), fault.shear.contacts.front().loading.imposedOffsetMeters,
+            fault.shear.contacts.front().bands.front().slipMeters,
+            fault.shear.contacts.front().bands.front().fractureAgeSeconds.value_or(0.0) / julianYearSeconds);
+        if (years == 100000.0 && (!fault.shear.contacts.front().bands.front().fractureAgeSeconds || fault.shear.contacts.front().bands.front().slipMeters == 0.0)) return false;
         const auto [low, high] = std::ranges::minmax(cooling->surfaceContraction, {},
             &PostImpactSurfaceContraction::volumeChangeCubicMetersPerSquareMeter);
         const auto& grid = postImpactPlanetGrid();

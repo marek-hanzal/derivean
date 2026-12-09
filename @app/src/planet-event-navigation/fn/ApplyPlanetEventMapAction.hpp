@@ -26,9 +26,15 @@ namespace derivean::application {
         return false;
     }
 
-    const bool atLidSeam = relief.regions && relief.regions->lidDeformation &&
-        relief.regions->lidDeformation->up == event->surfaceDirection;
-    if (!atLidSeam || !placeExplorerAtLidDeformation(explorer, relief, radiusMeters)) {
+    bool atLidSeam = false;
+    if (relief.regions && relief.regions->lidDeformations) {
+        const auto& sites = *relief.regions->lidDeformations;
+        const auto site = std::ranges::find(sites, event->surfaceDirection, &engine::surfaceExplorer::RegionalLidDeformation::up);
+        if (site != sites.end()) {
+            atLidSeam = placeExplorerAtLidDeformation(explorer, relief, radiusMeters, static_cast<std::size_t>(site - sites.begin()));
+        }
+    }
+    if (!atLidSeam) {
         explorer = engine::surfaceExplorer::relocateSurfaceExplorer(explorer, event->surfaceDirection, radiusMeters);
     }
     navigation.opened = false;

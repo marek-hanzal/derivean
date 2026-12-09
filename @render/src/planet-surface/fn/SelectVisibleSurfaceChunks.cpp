@@ -41,19 +41,21 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
         includeColumns(relief->columns);
         if (relief->regions) {
             includeColumns(relief->regions->columns);
-            if (const auto& deformation = relief->regions->lidDeformation) {
-                const double margin = std::abs(deformation->firstVolumeCorrectionCubicMetersPerSquareMeter);
-                const std::array corrected{
-                    engine::surfaceExplorer::makeSurfaceVoxelColumn(
-                        relief->regions->columns[deformation->firstRegion].volumeChangeCubicMetersPerSquareMeter + margin, planetRadiusMeters),
-                    engine::surfaceExplorer::makeSurfaceVoxelColumn(
-                        relief->regions->columns[deformation->firstRegion].volumeChangeCubicMetersPerSquareMeter - margin, planetRadiusMeters),
-                    engine::surfaceExplorer::makeSurfaceVoxelColumn(
-                        relief->regions->columns[deformation->secondRegion].volumeChangeCubicMetersPerSquareMeter + margin, planetRadiusMeters),
-                    engine::surfaceExplorer::makeSurfaceVoxelColumn(
-                        relief->regions->columns[deformation->secondRegion].volumeChangeCubicMetersPerSquareMeter - margin, planetRadiusMeters),
-                };
-                includeColumns(corrected);
+            if (const auto& deformations = relief->regions->lidDeformations) {
+                std::array<double, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> margins{};
+                for (const auto& deformation : *deformations) {
+                    const double margin = std::abs(deformation.firstVolumeCorrectionCubicMetersPerSquareMeter);
+                    margins[deformation.firstRegion] += margin;
+                    margins[deformation.secondRegion] += margin;
+                }
+                for (std::size_t region = 0; region < margins.size(); ++region) {
+                    if (margins[region] == 0.0) continue;
+                    const double volume = relief->regions->columns[region].volumeChangeCubicMetersPerSquareMeter;
+                    includeColumns(std::array{
+                        engine::surfaceExplorer::makeSurfaceVoxelColumn(volume + margins[region], planetRadiusMeters),
+                        engine::surfaceExplorer::makeSurfaceVoxelColumn(volume - margins[region], planetRadiusMeters),
+                    });
+                }
             }
         }
         if (relief->shearPlacement || relief->dropPlacement || relief->stripPlacement) {

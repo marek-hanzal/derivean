@@ -6,6 +6,7 @@
 namespace derivean::simulation::postImpact {
 
 [[nodiscard]] PostImpactLidDeformation advancePostImpactLidDeformation(PostImpactLidDeformation previous,
-    PostImpactSurfaceContraction first, PostImpactSurfaceContraction second, std::optional<double> fractureAgeSeconds) noexcept;
+    PostImpactSurfaceContraction sharedBank, const std::array<PostImpactSurfaceContraction, 2>& outerBanks,
+    std::optional<double> fractureAgeSeconds, bool holdPrimaryContact);
 
 } // namespace derivean::simulation::postImpact

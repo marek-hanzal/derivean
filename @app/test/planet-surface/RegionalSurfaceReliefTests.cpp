@@ -95,7 +95,7 @@ using namespace render::world;
         }
     }
     std::printf("[regional-relief] 100k yr: two occupied surfaces %.3f / %.3f m\n", lowerElevation, higherElevation);
-    return verifyRegionalLidDeformation(*cooled->planet);
+    return verifyRegionalLidDeformation(*cooled->planet, 0) && verifyRegionalLidDeformation(*cooled->planet, 1);
 }
 
 [[nodiscard]] bool verifiesRegionalBoundary() {

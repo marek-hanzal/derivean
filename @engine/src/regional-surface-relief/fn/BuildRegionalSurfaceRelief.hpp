@@ -13,7 +13,10 @@ namespace derivean::engine::surfaceExplorer {
         result.columns[region] = makeSurfaceVoxelColumn(
             cooling.surfaceContraction[region].volumeChangeCubicMetersPerSquareMeter, radiusMeters);
     }
-    result.lidDeformation = buildRegionalLidDeformation(cooling);
+    if (cooling.lidDeformation) {
+        result.lidDeformations = std::array{buildRegionalLidDeformation(*cooling.lidDeformation, 0),
+            buildRegionalLidDeformation(*cooling.lidDeformation, 1)};
+    }
     return result;
 }
 
