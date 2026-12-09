@@ -64,10 +64,13 @@ constexpr double stepSeconds = 1.0 / 120.0;
     const double initialMass = measureFreeSurfaceChannel(geometry,
         readLayeredChannelSurface(state, massPerMeter, geometry.referenceDepthMeters)).massKilograms;
     constexpr int stepsPerMinute = 120 * 60;
+    LayeredCoolingChannelState trial;
+    LayeredCoolingChannelWorkspace workspace;
+    if (advanceLayeredChannel(geometry, properties, state, 100.0, trial, workspace)) return false;
     for (int step = 1; step <= 10 * stepsPerMinute; ++step) {
-        auto after = advanceLayeredChannel(geometry, properties, state, stepSeconds);
-        if (!after || after->radiatedJoules <= state.radiatedJoules) return false;
-        state = std::move(*after);
+        if (!advanceLayeredChannel(geometry, properties, state, stepSeconds, trial, workspace) ||
+            trial.radiatedJoules <= state.radiatedJoules) return false;
+        std::swap(state, trial);
         if (step % stepsPerMinute == 0) {
             const auto view = readLayeredChannelSurface(state, massPerMeter, geometry.referenceDepthMeters);
             const auto balance = measureFreeSurfaceChannel(geometry, view);

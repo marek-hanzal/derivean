@@ -1,3 +1,4 @@
+// 252 lines. Own the native event loop and publish only accepted channel states.
 #include "free-surface-lab/fn/RunFreeSurfaceLab.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -68,6 +69,8 @@ int runFreeSurfaceLab(SDL_Window* window) {
 
     bool flatStart = false;
     auto state = initializeLayeredChannel(makeFreeSurfaceLabState(flatStart), channelGeometry.referenceDepthMeters, columnProperties);
+    LayeredCoolingChannelState trial;
+    LayeredCoolingChannelWorkspace workspace;
     const auto relief = [&] {
         const auto surface = readLayeredChannelSurface(state, channelMassPerMeter, channelGeometry.referenceDepthMeters);
         const auto limits = std::ranges::minmax(surface.cellSurfaceOffsetsMeters);
@@ -192,12 +195,11 @@ int runFreeSurfaceLab(SDL_Window* window) {
         const auto simulationStart = SDL_GetTicksNS();
         while ((pendingJumpSteps > 0 || pendingLiveSeconds >= simulationStepSeconds) &&
             SDL_GetTicksNS() - simulationStart < jumpBudgetNanoseconds) {
-            auto next = advanceLayeredChannel(channelGeometry, columnProperties, state, simulationStepSeconds);
-            if (!next) {
+            if (!advanceLayeredChannel(channelGeometry, columnProperties, state, simulationStepSeconds, trial, workspace)) {
                 std::fprintf(stderr, "[free surface] The cooling step could not be completed.\n");
                 return 1;
             }
-            state = std::move(*next);
+            std::swap(state, trial);
             if (pendingJumpSteps > 0) {
                 --pendingJumpSteps;
             } else {
