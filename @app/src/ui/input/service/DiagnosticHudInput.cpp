@@ -75,7 +75,8 @@ bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
     }
     Rml::Element* hoveredElement = context_->GetHoverElement();
     while (hoveredElement != nullptr) {
-        if (hoveredElement->GetTagName() == "button") {
+        if (hoveredElement->GetTagName() == "button" || hoveredElement->GetId() == "surface-map-layers" ||
+            hoveredElement->GetId() == "surface-temperature-legend") {
             return true;
         }
         hoveredElement = hoveredElement->GetParentNode();

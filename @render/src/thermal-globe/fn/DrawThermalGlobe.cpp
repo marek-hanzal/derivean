@@ -4,6 +4,7 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
+#include "planet-temperature-map/schema/PlanetTemperatureMap.hpp"
 #include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
@@ -82,7 +83,7 @@ bool drawThermalGlobe(
     float viewportAspectRatio,
     float temperatureKelvin,
     float emissivity,
-    std::optional<glm::dvec3> playerDirection
+    std::optional<glm::dvec3> playerDirection, const PlanetTemperatureMap* regionalMap, bool showSurfaceTemperature
 ) {
     const auto projection = engine::camera::computeReversedZProjectionMatrix(
         camera.verticalFieldOfViewRadians, viewportAspectRatio, 0.08f, 100.0f
@@ -91,7 +92,7 @@ bool drawThermalGlobe(
     static const SpaceSkyLayout spaceSky = buildPreviewSpaceSkyLayout();
     const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(camera);
     const auto observer = engine::camera::computeActiveCameraPosition(camera);
-    const ThermalGlobeUniforms uniforms{
+    ThermalGlobeUniforms uniforms{
         .inverseViewProjection = glm::inverse(viewProjection),
         .cameraPositionAndRadius = {observer, engine::globe::orbitalGlobeRenderRadius},
         .temperatureEmissivityAndMapCenter = {
@@ -100,7 +101,13 @@ bool drawThermalGlobe(
         .mapScaleAndVisibility = {mapScale.x, mapScale.y, camera.orbitalFlatMapEnabled ? 1.0f : 0.0f, camera.orbitalUnlitEnabled ? 1.0f : 0.0f},
         .spaceSky = spaceSky,
         .surfaceLocationArrow = projectSurfaceLocation(camera, observer, viewProjection, mapScale, playerDirection),
+        .regionalMapOptions = {}, .regionalDirections = {}, .regionalColors = {},
     };
+    if (regionalMap != nullptr) {
+        uniforms.regionalMapOptions = {1.0f, showSurfaceTemperature ? 1.0f : 0.0f, 0.0f, 0.0f};
+        uniforms.regionalDirections = regionalMap->directions;
+        uniforms.regionalColors = showSurfaceTemperature ? regionalMap->temperatureColors : regionalMap->emissionColors;
+    }
     SDL_GPUColorTargetInfo target{};
     target.texture = colorTarget;
     target.clear_color = {0.015f, 0.014f, 0.022f, 1.0f};

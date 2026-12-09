@@ -27,7 +27,7 @@ namespace {
 
 [[nodiscard]] std::optional<double> prepareTemperatureResponse(
     std::span<const MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
-    double surfaceResistance, double emissivity, double stepSeconds
+    double surfaceResistance, double emissivity, double stepSeconds, double absorbedPowerWattsPerSquareMeter
 ) noexcept {
     double inwardResponse = 0.0;
     double inwardUnforcedTemperatureKelvin = 0.0;
@@ -56,8 +56,9 @@ namespace {
         inwardUnforcedTemperatureKelvin = trial.unforcedTemperatureKelvin;
         inwardResponse = trial.outwardFluxResponseSquareMeterKelvinsPerWatt;
     }
-    return radiatingSurface::solveRadiatingSurfaceTemperature(iteration.front().unforcedTemperatureKelvin,
-        surfaceResistance + iteration.front().outwardFluxResponseSquareMeterKelvinsPerWatt, emissivity);
+    const double resistance = surfaceResistance + iteration.front().outwardFluxResponseSquareMeterKelvinsPerWatt;
+    return radiatingSurface::solveRadiatingSurfaceTemperature(
+        iteration.front().unforcedTemperatureKelvin + resistance * absorbedPowerWattsPerSquareMeter, resistance, emissivity);
 }
 
 [[nodiscard]] std::optional<bool> confirmEnthalpyTransfers(
@@ -111,7 +112,8 @@ namespace {
 std::optional<double> advanceMixtureRadialCooling(
     const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
     std::span<MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
-    double surfaceResistanceSquareMeterKelvinsPerWatt, double emissivity, double stepSeconds
+    double surfaceResistanceSquareMeterKelvinsPerWatt, double emissivity, double stepSeconds,
+    double absorbedPowerWattsPerSquareMeter
 ) noexcept {
     constexpr int maximumIterations = 2 * std::numeric_limits<double>::digits;
     for (std::size_t shellIndex = 0; shellIndex < shells.size(); ++shellIndex) {
@@ -123,12 +125,13 @@ std::optional<double> advanceMixtureRadialCooling(
     }
     for (int attempt = 0; attempt < maximumIterations; ++attempt) {
         const auto surfaceTemperature = prepareTemperatureResponse(
-            shells, iteration, surfaceResistanceSquareMeterKelvinsPerWatt, emissivity, stepSeconds);
+            shells, iteration, surfaceResistanceSquareMeterKelvinsPerWatt, emissivity, stepSeconds, absorbedPowerWattsPerSquareMeter);
         if (!surfaceTemperature) {
             return std::nullopt;
         }
         const double outgoingFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, *surfaceTemperature, 0.0);
-        const auto converged = confirmEnthalpyTransfers(enthalpyTable, shells, iteration, outgoingFlux, stepSeconds);
+        const auto converged = confirmEnthalpyTransfers(enthalpyTable, shells, iteration,
+            outgoingFlux - absorbedPowerWattsPerSquareMeter, stepSeconds);
         if (!converged) {
             return std::nullopt;
         }

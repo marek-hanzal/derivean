@@ -1,0 +1,86 @@
+#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
+
+#include "material/fn/BlackbodyRadiation.hpp"
+#include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
+#include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
+#include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
+#include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "post-impact-planet-heat/fn/ExchangePostImpactPlanetHeat.hpp"
+#include "post-impact-planet-insolation/fn/ComputePostImpactInsolation.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace derivean::simulation::postImpact {
+
+namespace {
+
+using Columns = std::array<PostImpactPlanetColumn, postImpactPlanetRegionCount>;
+using RegionalFluxes = std::array<double, postImpactPlanetRegionCount>;
+
+[[nodiscard]] bool advanceColumns(const PostImpactCoolingSetup& setup, Columns& trial,
+    std::span<mixtureRadialCooling::MixtureCoolingIteration> scratch, const RegionalFluxes& insolation, double stepSeconds) {
+    for (std::size_t region = 0; region < trial.size(); ++region) {
+        auto& column = trial[region];
+        preparePostImpactConvection(column.shells, column.surfaceTemperatureKelvin);
+        const auto temperature = mixtureRadialCooling::advanceMixtureRadialCooling(setup.enthalpyTable,
+            column.shells, scratch, setup.surfaceResistance, bareSurfaceEmissivity, stepSeconds, insolation[region]);
+        if (!temperature) return false;
+        column.surfaceTemperatureKelvin = *temperature;
+    }
+    return true;
+}
+
+} // namespace
+
+std::optional<PostImpactPlanetCooling> evaluatePostImpactPlanetCooling(double elapsedSeconds, bool includeSunlight) {
+    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
+    PostImpactPlanetCooling result{};
+    result.surfaceTemperaturesKelvin.fill(mantlePotentialTemperatureKelvin);
+    if (elapsedSeconds == 0.0) return result;
+
+    const auto& grid = postImpactPlanetGrid();
+    if (grid.cellDirections.size() != postImpactPlanetRegionCount) return std::nullopt;
+    auto setup = buildPostImpactCoolingSetup(coolingSamplesPerDoubling);
+    if (!setup) return std::nullopt;
+    initializeMantleAdiabat(setup->shells);
+    Columns columns;
+    columns.fill({setup->shells, mantlePotentialTemperatureKelvin});
+    Columns trial = columns;
+    const auto insolation = includeSunlight ? computePostImpactInsolation(grid) : RegionalFluxes{};
+    std::vector<mixtureRadialCooling::MixtureCoolingIteration> scratch(setup->shells.size());
+
+    double ageSeconds = 0.0;
+    while (ageSeconds < elapsedSeconds) {
+        double step = std::min(elapsedSeconds - ageSeconds, std::max(setup->firstStepSeconds, ageSeconds * setup->stepGrowth));
+        while (true) {
+            if (ageSeconds + step <= ageSeconds) return std::nullopt;
+            trial = columns;
+            const auto exchanged = exchangePostImpactPlanetHeat(grid, setup->enthalpyTable, trial, step);
+            if (exchanged && advanceColumns(*setup, trial, scratch, insolation, step)) {
+                result.transferredHeatFromWarmRegionsJoules += *exchanged;
+                break;
+            }
+            step *= 0.5;
+        }
+        columns.swap(trial);
+        for (std::size_t region = 0; region < columns.size(); ++region) {
+            const double radiation = material::computeRadiativeHeatFluxWattsPerSquareMeter(
+                bareSurfaceEmissivity, columns[region].surfaceTemperatureKelvin, 0.0);
+            result.radiatedEnergyJoules += radiation * grid.cellAreasSquareMeters[region] * step;
+        }
+        ageSeconds += step;
+    }
+    for (std::size_t region = 0; region < columns.size(); ++region) {
+        const double area = grid.cellAreasSquareMeters[region];
+        result.surfaceTemperaturesKelvin[region] = columns[region].surfaceTemperatureKelvin;
+        result.absorbedEnergyJoules += insolation[region] * area * elapsedSeconds;
+        for (const auto& shell : columns[region].shells) {
+            result.storedEnergyLossJoules -= shell.enthalpyChangeJoulesPerSquareMeter * area;
+        }
+    }
+    return result;
+}
+
+} // namespace derivean::simulation::postImpact

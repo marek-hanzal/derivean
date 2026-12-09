@@ -3,6 +3,7 @@
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
 #include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
+#include "planet-temperature-map/schema/PlanetTemperatureMap.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
@@ -99,8 +100,19 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
         document->GetElementById("surface-drop-state")->GetInnerRML() == "Landed" &&
         document->GetElementById("surface-drop-layers")->GetInnerRML() == "1 (6.25 cm)" &&
         document->GetElementById("surface-drop-heat")->GetInnerRML() == "2.705 J";
+    using enum engine::camera::OrbitalDiagnosticOverlayMode;
+    render::world::PlanetTemperatureMap legend{};
+    legend.minimumKelvin = 100.0;
+    legend.maximumKelvin = 110.0;
+    inspector.publishPlanetMap(true, NaturalSurface, legend, 102.0);
+    const bool thermalSelect = click("overlay-thermal-state") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == ThermalState;
+    inspector.publishPlanetMap(true, ThermalState, legend, 102.0);
+    const bool mapReadout = thermalSelect && document->GetElementById("overlay-thermal-state")->IsClassSet("is-active") &&
+        document->GetElementById("surface-map-temperature-range")->GetInnerRML() == "Δ 10.000 K" &&
+        document->GetElementById("surface-map-temperature-here")->GetInnerRML() == "Here 102.000 K" &&
+        click("overlay-natural-surface") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == NaturalSurface;
     const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
-        dropReadout && contractionReadout && propagationReadout;
+        dropReadout && contractionReadout && propagationReadout && mapReadout;
     std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d fracture=%d ledge=%d)\n",
         passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout);
     return passed;

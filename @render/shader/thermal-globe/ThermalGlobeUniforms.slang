@@ -2,6 +2,9 @@
 
 #include "space-sky/SpaceSkyLayout.slang"
 
+// Matches PostImpactPlanetResolution.hpp and ThermalGlobeUniforms.hpp.
+static const int postImpactPlanetRegionCount = 42;
+
 struct ThermalGlobeUniforms {
     float4x4 inverseViewProjection;
     float4 cameraPositionAndRadius;
@@ -9,6 +12,9 @@ struct ThermalGlobeUniforms {
     float4 mapScaleAndVisibility;
     SpaceSkyLayout spaceSky;
     float4 surfaceLocationArrow;
+    float4 regionalMapOptions;
+    float4 regionalDirections[postImpactPlanetRegionCount];
+    float4 regionalColors[postImpactPlanetRegionCount];
 };
 
 struct ThermalGlobeVertexOutput {

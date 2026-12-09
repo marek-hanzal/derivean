@@ -1,5 +1,7 @@
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "thermal-globe/ThermalGlobeUniforms.slang"
+#include "thermal-globe/SampleThermalGlobeRegions.slang"
+#include "thermal-globe/ThermalGlobeExposure.slang"
 #include "thermal-globe/SurfaceLocationArrow.slang"
 #include "world/CameraDisplayTransform.slang"
 
@@ -13,6 +15,8 @@ ConstantBuffer<ThermalGlobeUniforms> uniforms;
 float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
     const float exposure = 0.94;
     const float2 pixelSize = max(fwidth(input.clipCoordinates), float2(0.00001));
+    const bool regionalMap = uniforms.regionalMapOptions.x > 0.5;
+    const bool temperatureMap = uniforms.regionalMapOptions.y > 0.5;
     if (uniforms.mapScaleAndVisibility.z > 0.5) {
         const float2 normalizedCoordinates = input.clipCoordinates / uniforms.mapScaleAndVisibility.xy;
         const float2 degreesAtPixel =
@@ -21,9 +25,17 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
         const float2 graticuleWidth = fwidth(degreesAtPixel);
         const bool insideMap = abs(normalizedCoordinates.x) <= 1.0 && abs(degreesAtPixel.y) <= 90.0;
         const float2 lineWeight = 1.0 - smoothstep(float2(0.0), graticuleWidth, graticuleDistance);
-        const float3 linearEmission = applyAgxToneMapping(input.previewEmissionRadiance + float3(0.09, 0.10, 0.12), exposure);
-        const float3 mapColor = lerp(linearEmission, float3(0.45, 0.58, 0.72), max(lineWeight.x, lineWeight.y) * 0.14);
-        const float3 displayColor = insideMap ? encodeLinearToSrgb(mapColor) : float3(0.015, 0.014, 0.022);
+        float3 displayColor = float3(0.015, 0.014, 0.022);
+        if (insideMap) {
+            const float3 regionColor = regionalMap ? sampleThermalGlobeRegion(directionFromThermalMapCoordinates(degreesAtPixel), uniforms) : float3(0.0);
+            if (temperatureMap) {
+                displayColor = regionColor;
+            } else {
+                const float3 emission = regionalMap ? compressThermalGlobeHighlights(regionColor) : input.previewEmissionRadiance;
+                const float3 linearColor = applyAgxToneMapping(emission + float3(0.09, 0.10, 0.12), exposure);
+                displayColor = encodeLinearToSrgb(lerp(linearColor, float3(0.45, 0.58, 0.72), max(lineWeight.x, lineWeight.y) * 0.14));
+            }
+        }
         return float4(drawSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.surfaceLocationArrow), 1.0);
     }
 
@@ -43,18 +55,27 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
     if (planetCoverage > 0.0) {
         const float distanceToSurface = projectedDistance - sqrt(max(signedDistanceSquared, 0.0));
         const float3 normal = normalize(cameraPosition + ray * distanceToSurface);
-        const float sunlight = saturate(dot(normal, uniforms.spaceSky.sunDirection.xyz));
-        const float previewFill = 0.017 + 0.020 * saturate(dot(normal, -ray));
-        const float reflectedLight = uniforms.mapScaleAndVisibility.w > 0.5 ? 0.20 : previewFill + 0.44 * sunlight;
-        globeColor = applyAgxToneMapping(input.previewEmissionRadiance + float3(0.86, 0.91, 1.0) * reflectedLight, exposure);
+        const float3 regionColor = regionalMap ? sampleThermalGlobeRegion(normal, uniforms) : float3(0.0);
+        if (temperatureMap) {
+            globeColor = regionColor;
+        } else {
+            const float sunlight = saturate(dot(normal, uniforms.spaceSky.sunDirection.xyz));
+            const float previewFill = 0.017 + 0.020 * saturate(dot(normal, -ray));
+            const float reflectedLight = uniforms.mapScaleAndVisibility.w > 0.5 ? 0.20 : previewFill + 0.44 * sunlight;
+            const float3 emission = regionalMap ? compressThermalGlobeHighlights(regionColor) : input.previewEmissionRadiance;
+            globeColor = applyAgxToneMapping(emission + float3(0.86, 0.91, 1.0) * reflectedLight, exposure);
+        }
     }
     if (planetCoverage >= 1.0) {
-        return float4(drawSurfaceLocationArrow(encodeLinearToSrgb(globeColor), input.clipCoordinates, pixelSize, uniforms.surfaceLocationArrow), 1.0);
+        const float3 displayColor = temperatureMap ? globeColor : encodeLinearToSrgb(globeColor);
+        return float4(drawSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.surfaceLocationArrow), 1.0);
     }
 
     // Only the uncovered fraction of a limb pixel can receive light from the distant sky.
     const float3 skyRadiance = evaluatePreviewSpaceSky(input.worldRay, rightRayStep, downRayStep, uniforms.spaceSky);
     const float3 skyColor = applyAgxToneMapping(skyRadiance, exposure);
-    return float4(drawSurfaceLocationArrow(encodeLinearToSrgb(lerp(skyColor, globeColor, planetCoverage)),
+    const float3 displayColor = temperatureMap ? lerp(encodeLinearToSrgb(skyColor), globeColor, planetCoverage) :
+        encodeLinearToSrgb(lerp(skyColor, globeColor, planetCoverage));
+    return float4(drawSurfaceLocationArrow(displayColor,
         input.clipCoordinates, pixelSize, uniforms.surfaceLocationArrow), 1.0);
 }

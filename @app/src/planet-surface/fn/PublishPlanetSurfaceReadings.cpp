@@ -11,7 +11,7 @@ void DiagnosticHud::publishPlanetSurfaceReadings(double temperatureKelvin, doubl
     if (auto* inspector = document_->GetElementById("surface-inspector")) {
         inspector->SetProperty("display", navigationOpen ? "none" : "flex");
     }
-    setDocumentElementNumber(*document_, "surface-temperature", "%.1f K", temperatureKelvin);
+    setDocumentElementNumber(*document_, "surface-temperature", "%.3f K", temperatureKelvin);
     setDocumentElementNumber(*document_, "surface-ground-elevation", "%+.3f m", groundElevationMeters);
     setDocumentElementNumber(*document_, "surface-altitude", "%.1f m", altitudeMeters);
     setDocumentElementText(*document_, "surface-motion", flying ? "Flight" : "Ground");

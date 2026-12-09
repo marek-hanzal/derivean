@@ -13,7 +13,9 @@
 #include "planet-surface-shear/fn/AdvanceSurfaceShearTrial.hpp"
 #include "planet-surface-strip/fn/PlaceSurfaceStrip.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "planet-temperature-map/fn/BuildPlanetTemperatureMap.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -60,8 +62,8 @@ int runPlanetSurface(SDL_Window* window) {
         return 1;
     }
 
-    const auto initialPlanet = evaluateSurfaceCooling({0.0, MantleConvection::Enabled});
-    if (!initialPlanet) {
+    const auto initialPlanet = evaluateSurfaceCooling({0.0, MantleConvection::Enabled, true});
+    if (!initialPlanet || !initialPlanet->planet) {
         std::fprintf(stderr, "[surface] Could not initialize the post-impact planet.\n");
         return 1;
     }
@@ -72,6 +74,7 @@ int runPlanetSurface(SDL_Window* window) {
     SurfaceNavigation navigation;
     SurfaceCoolingWorker coolingWorker;
     auto coolingReadings = *initialPlanet;
+    auto temperatureMap = render::world::buildPlanetTemperatureMap(*coolingReadings.planet);
     auto heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
     auto shearTrial = makeSurfaceShearTrial(coolingReadings.patch.centerLidBond.fractureAgeSeconds);
     inspector.publishSurfaceShear(shearTrial);
@@ -83,6 +86,7 @@ int runPlanetSurface(SDL_Window* window) {
     const auto publishCooling = [&](const SurfaceCoolingReadings& readings) {
         const double previousGround = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief);
         coolingReadings = readings;
+        temperatureMap = render::world::buildPlanetTemperatureMap(*readings.planet);
         heatingPatch = buildSurfaceHeatingPatch(heatingSite, coolingReadings);
         if (shearTrial.fractureAgeSeconds != readings.patch.centerLidBond.fractureAgeSeconds) {
             shearTrial = makeSurfaceShearTrial(readings.patch.centerLidBond.fractureAgeSeconds);
@@ -109,7 +113,7 @@ int runPlanetSurface(SDL_Window* window) {
     const auto requestCooling = [&](double seconds) {
         computing = true;
         failed = false;
-        coolingWorker.request({seconds, requestedCenterConvection});
+        coolingWorker.request({seconds, requestedCenterConvection, true});
     };
     // Keep the entire geometric horizon inside the streamed chart, even just before reanchoring.
     const double chartHorizonMeters = outerSurfaceChartExtentMeters - reanchorDistanceMeters - surfaceStreamAnchorStepMeters;
@@ -145,6 +149,7 @@ int runPlanetSurface(SDL_Window* window) {
             }
             if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) continue;
             const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
+            if (const auto mode = inspector.consumePendingOrbitalDiagnosticOverlayMode()) navigation.mapMode = *mode;
             if (const auto run = inspector.takeSurfaceShearRunRequest()) startSurfaceShearTrial(shearTrial, *run);
             if (const auto selection = inspector.takeSurfaceHeatingSelection(); selection && *selection != requestedCenterConvection) {
                 requestedCenterConvection = *selection;
@@ -211,11 +216,15 @@ int runPlanetSurface(SDL_Window* window) {
             .isSimulationPaused = !runningClock,
             .worldElapsedSimulationClock = simulation::time::makeSimulationClock(confirmedSeconds),
         });
-        inspector.publishPlanetSurfaceReadings(coolingReadings.referenceTemperatureKelvin, explorer.altitudeMeters,
+        const auto direction = surfaceExplorerDirection(explorer, radiusMeters);
+        const auto region = simulation::postImpact::locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
+        const double localTemperature = coolingReadings.planet->surfaceTemperaturesKelvin[region];
+        inspector.publishPlanetMap(navigation.opened, navigation.mapMode, temperatureMap, localTemperature);
+        inspector.publishPlanetSurfaceReadings(localTemperature, explorer.altitudeMeters,
             readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &heatingPatch.relief), explorer.flying,
             runningClock, computing, failed, renderer.visibleChunkCount(), navigation.opened);
         if (!renderSurfaceFrame(window, graphicsDevice, renderer, inspector, explorer, stream, navigation,
-                static_cast<float>(coolingReadings.referenceTemperatureKelvin), heatingPatch)) {
+                static_cast<float>(localTemperature), heatingPatch, temperatureMap)) {
             std::fprintf(stderr, "[surface] Could not draw the frame: %s\n", SDL_GetError());
             return 1;
         }

@@ -32,3 +32,45 @@
 .simulation-time-actions {
     flex-wrap: wrap;
 }
+
+.surface-map-layers {
+    display: none;
+    position: fixed;
+    top: 14dp;
+    right: 14dp;
+    width: 188dp;
+}
+
+.map-layer-button {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+    margin-top: 5dp;
+}
+
+.surface-temperature-legend {
+    display: none;
+    position: fixed;
+    bottom: 14dp;
+    left: 50%;
+    width: 326dp;
+    max-width: 86%;
+    transform: translateX(-50%);
+}
+
+.surface-temperature-ramp {
+    display: flex;
+    height: 9dp;
+    margin: 7dp 0 4dp;
+}
+
+.surface-temperature-ramp span {
+    display: block;
+    flex-grow: 1;
+    height: 100%;
+}
+
+.surface-temperature-labels {
+    justify-content: space-between;
+}

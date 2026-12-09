@@ -3,6 +3,7 @@
 #include "planet-surface-bond/constant/SurfaceLidBondGeometry.hpp"
 #include "planet-surface-drop/constant/SurfaceDropFixture.hpp"
 #include "post-impact-ledge/fn/EvaluatePostImpactLedge.hpp"
+#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "surface-strip-fixture/constant/SurfaceStripFixtureDimensions.hpp"
 
 #include <algorithm>
@@ -35,7 +36,9 @@ std::optional<SurfaceCoolingReadings> evaluateSurfaceCooling(SurfaceCoolingReque
         referenceTemperature = reference->surfaceTemperatureKelvin;
         referenceVolumeChange = reference->volumeChangeCubicMetersPerSquareMeter;
     }
-    return SurfaceCoolingReadings{referenceTemperature, *patch, request.centerConvection, referenceVolumeChange, *ledge, *strip};
+    const auto planet = request.includePlanetCooling ? evaluatePostImpactPlanetCooling(request.seconds) : std::nullopt;
+    if (request.includePlanetCooling && !planet) return std::nullopt;
+    return SurfaceCoolingReadings{referenceTemperature, *patch, request.centerConvection, referenceVolumeChange, *ledge, *strip, planet};
 }
 
 } // namespace derivean::application

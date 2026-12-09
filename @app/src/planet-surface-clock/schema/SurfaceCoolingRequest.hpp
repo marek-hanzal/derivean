@@ -7,6 +7,7 @@ namespace derivean::application {
 struct SurfaceCoolingRequest {
     double seconds;
     simulation::postImpact::MantleConvection centerConvection;
+    bool includePlanetCooling = false;
 };
 
 } // namespace derivean::application

@@ -13,7 +13,8 @@ namespace derivean::simulation::mixtureRadialCooling {
 [[nodiscard]] std::optional<double> advanceMixtureRadialCooling(
     const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
     std::span<MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
-    double surfaceResistanceSquareMeterKelvinsPerWatt, double emissivity, double stepSeconds
+    double surfaceResistanceSquareMeterKelvinsPerWatt, double emissivity, double stepSeconds,
+    double absorbedPowerWattsPerSquareMeter = 0.0
 ) noexcept;
 
 } // namespace derivean::simulation::mixtureRadialCooling

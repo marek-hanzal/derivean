@@ -6,9 +6,9 @@ namespace derivean::render::world {
 
 bool PlanetSurfaceRenderer::drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
     const engine::camera::CameraState& camera, float aspectRatio, float temperatureKelvin,
-    float emissivity, glm::dvec3 playerDirection) {
+    float emissivity, glm::dvec3 playerDirection, const PlanetTemperatureMap& map, bool showSurfaceTemperature) {
     return drawThermalGlobe(commands, colorTarget, globePipeline_, sky_, camera, aspectRatio,
-                            temperatureKelvin, emissivity, playerDirection);
+                            temperatureKelvin, emissivity, playerDirection, &map, showSurfaceTemperature);
 }
 
 } // namespace derivean::render::world
