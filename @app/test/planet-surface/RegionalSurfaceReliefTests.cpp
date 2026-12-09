@@ -1,4 +1,4 @@
-// 266 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
+// 269 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
 #include "GpuContractTests.hpp"
 #include "VerifyRegionalLidDeformation.hpp"
 
@@ -118,8 +118,10 @@ using namespace render::world;
     walker.yawRadians = std::atan2(glm::dot(towardHigher, walker.east), -glm::dot(towardHigher, walker.south));
     advanceSurfaceExplorer(walker, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared,
         1000.0, 0.5, &relief);
-    if (glm::length(walker.chartMeters) < 0.3 || walker.altitudeMeters != 0.0 ||
+    const double traveledToWall = glm::length(walker.chartMeters);
+    if (traveledToWall < 0.1 || traveledToWall > 0.5 + 0.125 - wallApproachClearanceMeters || walker.altitudeMeters != 0.0 ||
         readSurfaceExplorerGroundElevationMeters(walker, surfaceRadiusMeters, &relief) != lowerGround) return false;
+    const auto stoppedAtWall = walker.chartMeters;
     auto flyer = walker;
     flyer.flying = true;
     flyer.pitchRadians = 0.0;
@@ -134,7 +136,8 @@ using namespace render::world;
         return player.altitudeMeters == 0.0 &&
             readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &relief) == lowerGround;
     };
-    if (!stoppedOnLowSide(walker) || !stoppedOnLowSide(flyer)) return false;
+    if (!stoppedOnLowSide(walker) || !stoppedOnLowSide(flyer) ||
+        glm::distance(stoppedAtWall, walker.chartMeters) > 1e-8) return false;
     auto lookingUp = flyer;
     lookingUp.pitchRadians = 0.4;
     for (int repeat = 0; repeat < 20; ++repeat) intoWall(lookingUp, {.forward = 1.0});

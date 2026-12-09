@@ -56,7 +56,7 @@ bool verifySurfaceDrop() {
     std::array<render::world::SurfaceVoxelFace, render::world::maximumSurfaceDropFaces> faces{};
     const bool ledgeHeld = blockBefore.lowerElevationMeters == surfaceDropClearanceMeters &&
         blockBefore.upperElevationMeters == 2.0 * surfaceDropClearanceMeters &&
-        sampleElevation(blockCenter) == blockBefore.upperElevationMeters && stepWest() == 0.0 &&
+        sampleElevation(blockCenter) == blockBefore.upperElevationMeters && stepWest() == blockBefore.upperElevationMeters &&
         render::world::buildSurfaceDropFaces(relief, faces) == 11 && faces[10].elevationsAndMaterial.z == -2.0f;
     const double impactSeconds = std::sqrt(2.0 * surfaceDropClearanceMeters / gravity);
     const auto inFlight = evaluatePostImpactLedge(true, bond.fractureAgeSeconds, *bond.fractureAgeSeconds + impactSeconds / 2.0,

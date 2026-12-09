@@ -1,10 +1,10 @@
 #include "post-impact-lid-deformation/fn/AdvancePostImpactLidDeformation.hpp"
 
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
-#include "post-impact-lid-bond/constant/OlivineCleavage.hpp"
 #include "post-impact-lid-deformation/constant/PostImpactLidDeformationGeometry.hpp"
 #include "shear-fracture/fn/AdvanceShearFracture.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
+#include "ultramafic-fracture/constant/UltramaficShearFractureReference.hpp"
 
 #include <algorithm>
 
@@ -24,7 +24,8 @@ PostImpactLidDeformation advancePostImpactLidDeformation(PostImpactLidDeformatio
     // Byerlee (1978), Fig. 7. Use mean lithostatic pressure as a dry compressive normal-stress proxy.
     const double frictionStressPascals = std::min(0.85 * normalStressPascals, 50e6 + 0.60 * normalStressPascals);
     previous.contact = shearFracture::advanceShearFracture(previous.contact, previous.freeVerticalOffsetMeters,
-        stiffnessPascalsPerMeter, frictionStressPascals, 2.0 * olivineSingleCleavageSurfaceEnergyJoulesPerSquareMeter, ageSeconds);
+        stiffnessPascalsPerMeter, frictionStressPascals,
+        ultramaficFracture::untreatedShearFractureEnergyJoulesPerSquareMeter, ageSeconds);
     return previous;
 }
 

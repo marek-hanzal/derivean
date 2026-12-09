@@ -123,17 +123,24 @@ void advanceSurfaceExplorer(SurfaceExplorer& explorer, SurfaceMotion motion, dou
     };
 
     double allowedFraction = 1.0;
-    if (relief) {
+    const auto displacement = proposedChart - previousChart;
+    const double distanceMeters = glm::length(displacement);
+    if (relief && distanceMeters > 0.0) {
+        const double sweepMeters = distanceMeters + wallApproachClearanceMeters;
+        const double sweepScale = sweepMeters / distanceMeters;
         const auto blocksMovement = [&](glm::dvec2 position, double fraction) {
             auto sample = explorer;
             sample.chartMeters = position;
             const double heightChange = readSurfaceExplorerGroundElevationMeters(sample, radiusMeters, relief) - groundElevation;
+            const double elapsed = seconds * std::min(1.0, fraction * sweepScale);
             // Flat ground supports the feet during a descent. Higher cells require actual clearance.
-            return heightChange > std::max(0.0, feetAbovePreviousGround(seconds * fraction)) + stepHeight;
+            return heightChange > std::max(0.0, feetAbovePreviousGround(elapsed)) + stepHeight;
         };
-        allowedFraction = findSurfaceVoxelMovementLimit(previousChart, proposedChart, blocksMovement);
+        const double limit = findSurfaceVoxelMovementLimit(previousChart, previousChart + displacement * sweepScale, blocksMovement);
+        const double distanceToContact = limit * sweepMeters;
+        allowedFraction = std::clamp((distanceToContact - wallApproachClearanceMeters) / distanceMeters, 0.0, 1.0);
     }
-    explorer.chartMeters = previousChart + (proposedChart - previousChart) * allowedFraction;
+    explorer.chartMeters = previousChart + displacement * allowedFraction;
     const double heightChange = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) - groundElevation;
     if (explorer.flying) {
         // The rejected part of forward flight cannot carry the player upward. Space and Ctrl still act on their own.

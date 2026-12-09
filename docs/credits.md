@@ -39,7 +39,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 ## Shear bond fracture
 
 - **Kolawole, O., Ngoma, M. C., & Olorode, O. (2025).** *Experimental and Computational Insights into the Nanomechanical Characterization of Ultramafic Rocks for Geologic Hydrogen Production and Storage.* Rock Mechanics and Rock Engineering, 58, 10595–10612. [DOI](https://doi.org/10.1007/s00603-025-04654-x).
-  - **Informs:** Untreated specimen Y0 nanoindentation modulus and shear-dominated toughness (Tables 1–2 and §4.2), and the homogenized Poisson ratio (§4.3), for the [guided shear fracture](architecture.md#a-guided-shear-fracture).
+  - **Informs:** Untreated specimen Y0 nanoindentation modulus and shear-dominated toughness (Tables 1–2 and §4.2), and the homogenized Poisson ratio (§4.3), for the [guided shear fracture](architecture.md#a-guided-shear-fracture). The same shear fracture work acts as a proxy in the [regional cooling contact](architecture.md#regional-shear-fracture-and-slip).
 - **Hug, L., Potten, M., Stockinger, G., Thuro, K., & Kollmannsberger, S. (2022).** *A three-field phase-field model for mixed-mode fracture in rock based on experimental determination of the mode II fracture toughness.* Engineering with Computers, 38, 5563–5581. [DOI](https://doi.org/10.1007/s00366-022-01684-9).
   - **Informs:** Equation 24 for the plane-stress conversion from shear fracture toughness to fracture energy in `@simulation/src/ultramafic-fracture/constant/UltramaficShearFractureReference.hpp`. The discrete contact uses linear elastic shear work and a one-event release.
 

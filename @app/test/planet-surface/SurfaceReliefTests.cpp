@@ -214,9 +214,10 @@ bool verifySurfaceRelief() {
     const bool rendersBelowReference = !visible.empty();
 
     explorer.yawRadians = explorer.pitchRadians = 0.0;
-    explorer.chartMeters = {-99.9, 0.0};
+    explorer.chartMeters = {-99.5, 0.0};
     advanceSurfaceExplorer(explorer, {.lateral = -1.0}, radius, 9.81, 100000.0, 0.1, &relief);
-    const bool wallStopsWalking = explorer.chartMeters.x == -99.9 && explorer.altitudeMeters == 0.0;
+    const bool wallStopsWalking = std::abs(explorer.chartMeters.x + 100.0 - wallApproachClearanceMeters) < 1e-5 &&
+        explorer.altitudeMeters == 0.0 && localGround() == eastElevation;
     explorer.chartMeters = {-100.1, 0.0};
     advanceSurfaceExplorer(explorer, {.lateral = 1.0}, radius, 9.81, 100000.0, 0.1, &relief);
     const bool dropsWithGravity = localGround() == eastElevation && explorer.altitudeMeters > 1.9 &&
