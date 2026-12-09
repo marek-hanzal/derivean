@@ -1,4 +1,4 @@
-// Offscreen surface and streaming acceptance suite, 355 lines. Shared readback keeps motion and mesh checks on one renderer.
+// Offscreen surface and streaming acceptance suite, 370 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
 #include "SurfaceFlightControlsTests.hpp"
 #include "SurfaceCollisionStreamingTests.hpp"
@@ -18,6 +18,7 @@
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-voxel-box/constant/SurfaceFixtureLayerHeight.hpp"
 
 #include <algorithm>
 #include <array>
@@ -207,7 +208,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     const auto sampleFrame = [&](double temperature, bool readback, double& elapsedMilliseconds, std::array<int, 2>& brightness,
                                  const render::world::SurfaceHeatingPatch* terrain = nullptr,
                                  std::optional<double> probeWallEastMeters = std::nullopt, bool showVoxelGrid = false,
-                                 SurfaceVoxelGridProbe* gridProbe = nullptr) {
+                                 SurfaceVoxelGridProbe* gridProbe = nullptr, double wallLayerHeightMeters = surfaceVoxelHeightMeters) {
         const auto start = std::chrono::steady_clock::now();
         auto* commands = SDL_AcquireGPUCommandBuffer(device);
         if (!commands) return false;
@@ -259,7 +260,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
             surfaceCovered = surfaceCovered && color[0] + color[1] + color[2] > 45;
         }
         const bool voxelTexels = !probeWallEastMeters || verifySurfaceWallTexels(luminance,
-            readSurfaceExplorerView(explorer, radius, &terrain->relief), *probeWallEastMeters, width, height);
+            readSurfaceExplorerView(explorer, radius, &terrain->relief), *probeWallEastMeters, wallLayerHeightMeters, width, height);
         if (gridProbe) {
             readSurfaceVoxelGridProbe(*gridProbe, luminance,
                 readSurfaceExplorerView(explorer, radius, terrain ? &terrain->relief : nullptr), width, height);
@@ -342,6 +343,17 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         {snappedWall, middle, halfCellMeters},
     }};
     if (!verifyGrid("wall", wallProbe, &terrain)) return false;
+
+    explorer = {};
+    explorer.chartMeters.y = halfCellMeters;
+    explorer.yawRadians = 0.5 * std::numbers::pi;
+    constexpr float fixtureWallEastMeters = 0.375f;
+    const std::array fixtureFaces{render::world::SurfaceVoxelFace{
+        {fixtureWallEastMeters, -4.0f, fixtureWallEastMeters, 4.0f}, {0.0f, 2.0f, -1.0f, 0.0f}}};
+    render::world::SurfaceHeatingPatch fixture{{explorer.east, explorer.up, explorer.south, 0, {}, {}}, {}};
+    fixture.fixtureFaces = fixtureFaces;
+    if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &fixture, fixtureWallEastMeters,
+            false, nullptr, surfaceFixtureLayerHeightMeters)) return false;
 
     explorer = {};
     explorer.chartMeters = {halfCellMeters, halfCellMeters};

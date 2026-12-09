@@ -26,12 +26,16 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 liquidFixtureEmission{};
     std::array<SurfaceVoxelFace, maximumSurfaceVoxelFaces + maximumSurfaceShearFaces + maximumSurfaceDropFaces +
         maximumSurfaceStripFaces> voxelFaces{};
-    glm::uvec4 regionalGeometry{}; // x: wall offset, y: layers per metre, z: mixed roofs, w: transition roofs. Offsets count float4 words.
+    glm::uvec4 regionalGeometry{}; // x: wall offset, y: reserved, z: mixed roofs, w: transition roofs. Offsets count float4 words.
     std::uint32_t voxelGridVisible = 0U;
+    std::uint32_t firstFixtureFaceIndex = 0U;
+    float fixtureLayersPerMeter = 0.0f;
     alignas(16) std::array<glm::vec4, maximumFixtureThermalCells> fixtureCellEmissions{};
 };
 
 static_assert(offsetof(PlanetSurfaceUniforms, fixtureCellEmissions) == 2800U);
+static_assert(offsetof(PlanetSurfaceUniforms, firstFixtureFaceIndex) == 2788U);
+static_assert(offsetof(PlanetSurfaceUniforms, fixtureLayersPerMeter) == 2792U);
 static_assert(sizeof(PlanetSurfaceUniforms) == 3056U);
 
 } // namespace derivean::render::world

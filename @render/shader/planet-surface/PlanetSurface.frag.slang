@@ -44,7 +44,7 @@ float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
     }
     const float3 emission = compressThermalGlobeHighlights(thermalRadiance);
     const float3 displayLinear = applyAgxToneMapping(reflected + emission, 0.94);
-    const float3 voxelsPerMeter = float3(uniforms.surfaceGrid.z, uniforms.regionalGeometry.y, uniforms.surfaceGrid.z);
+    const float3 voxelsPerMeter = float3(uniforms.surfaceGrid.z, input.materialLayersPerMeter, uniforms.surfaceGrid.z);
     const uint2 originCells = uniforms.surfaceGrid.w == 1u ? uint2(0u) : uniforms.surfaceGrid.xy;
     const float3 voxelCoordinates = input.materialCoordinatesMeters * voxelsPerMeter;
     const float2 faceCoordinates = readSurfaceFaceCoordinates(voxelCoordinates, input.materialFaceAxis);

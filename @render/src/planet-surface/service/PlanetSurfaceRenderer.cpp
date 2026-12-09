@@ -11,7 +11,6 @@
 #include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-voxel-mesh/fn/ConfigureSurfaceVoxelMesh.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
@@ -141,7 +140,6 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         heatingPatch->fixtureCellEmissions.size() > surface.fixtureCellEmissions.size())) return false;
     const auto voxelFaceCount = heatingPatch != nullptr ?
         configureSurfaceVoxelMesh(surface, explorer, radiusMeters, *heatingPatch) : 0U;
-    surface.regionalGeometry.y = surfaceVoxelLayersPerMeter;
     buildRegionalSurfaceGeometry(regionalGeometry_, surface, visibleChunks_, explorer, radiusMeters, relief);
     if (!uploadSurfaceGeometry(commands)) return false;
     const PlanetSurfaceSkyUniforms sky{

@@ -441,7 +441,7 @@ def verify_planet_lid(binary):
             for band in ("shallow", "deep"):
                 assert contact[band]["failedAtSeconds"] == previous[band]["failedAtSeconds"], contact
             voxel_step = contact["voxelStepMeters"]
-            assert voxel_step * 16 == round(voxel_step * 16) and abs(voxel_step) > abs(previous["voxelStepMeters"]), contact
+            assert voxel_step * 8 == round(voxel_step * 8) and abs(voxel_step) > abs(previous["voxelStepMeters"]), contact
         assert len(transport) == 7
         volume = [column["substrateVolumeChangeCubicMeters"] for column in transport]
         mass = [column["substrateMassChangeKilograms"] for column in transport]
@@ -450,7 +450,7 @@ def verify_planet_lid(binary):
             assert abs(sum(changes)) <= 1e-12 * max(changes), changes
         for column in transport:
             assert column["solidBaseElevationMeters"] < column["surfaceElevationMeters"], column
-            assert column["surfaceElevationMeters"] * 16 == round(column["surfaceElevationMeters"] * 16), column
+            assert column["surfaceElevationMeters"] * 8 == round(column["surfaceElevationMeters"] * 8), column
         by_region = {column["regionIndex"]: column for column in transport}
         for contact in later:
             first = by_region[contact["firstRegionIndex"]]["surfaceElevationMeters"]

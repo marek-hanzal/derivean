@@ -8,6 +8,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-shear-mesh/fn/BuildSurfaceShearFaces.hpp"
 #include "surface-strip-mesh/fn/BuildSurfaceStripFaces.hpp"
+#include "surface-voxel-box/constant/SurfaceFixtureLayerHeight.hpp"
 #include "surface-voxel-mesh/fn/BuildSurfaceVoxelFaces.hpp"
 
 #include <algorithm>
@@ -42,13 +43,16 @@ namespace derivean::render::world {
             static_cast<float>(surfaceVoxelColumnElevationMeters(relief.columns[column]))};
     }
     const auto faces = std::span{uniforms.voxelFaces};
+    uniforms.fixtureLayersPerMeter = static_cast<float>(1.0 / surfaceFixtureLayerHeightMeters);
     if (!patch.fixtureFaces.empty()) {
+        uniforms.firstFixtureFaceIndex = 0U;
         std::ranges::copy(patch.fixtureFaces, faces.begin());
         std::ranges::transform(patch.fixtureCellEmissions, uniforms.fixtureCellEmissions.begin(),
             [](glm::vec3 emission) { return glm::vec4(emission, 0.0f); });
         return static_cast<std::uint32_t>(patch.fixtureFaces.size());
     }
     auto faceCount = buildSurfaceVoxelFaces(relief, faces.first<maximumSurfaceVoxelFaces>()).size();
+    uniforms.firstFixtureFaceIndex = static_cast<std::uint32_t>(faceCount);
     if (relief.shearPlacement) {
         static const auto carrierEmission = computeSurfaceEmissionRadiance(
             ::derivean::simulation::phaseChange::dryPeridotitePhaseChange.liquidusKelvin);

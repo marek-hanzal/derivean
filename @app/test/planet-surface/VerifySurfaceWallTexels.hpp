@@ -2,7 +2,6 @@
 
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
-#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 
 #include <array>
 #include <cmath>
@@ -14,16 +13,16 @@ namespace derivean::application::test {
 
 template <typename ReadLuminance>
 [[nodiscard]] bool verifySurfaceWallTexels(const ReadLuminance& luminance, const engine::surfaceExplorer::SurfaceExplorerView& view,
-    double wallEastMeters, unsigned width, unsigned height) {
+    double wallEastMeters, double layerHeightMeters, unsigned width, unsigned height) {
     using namespace engine::surfaceExplorer;
     constexpr double voxelWidthMeters = 1.0 / surfaceCellsPerMeter;
     constexpr unsigned texelsPerAxis = 8U;
-    const double bottomMeters = std::floor(view.eyeMeters.y / surfaceVoxelHeightMeters) * surfaceVoxelHeightMeters;
+    const double bottomMeters = std::floor(view.eyeMeters.y / layerHeightMeters) * layerHeightMeters;
     const double northMeters = std::floor(view.eyeMeters.z / voxelWidthMeters) * voxelWidthMeters;
     const double focalLengthPixels = 0.5 * height / std::tan(31.0 * std::numbers::pi / 180.0);
     const auto cameraUp = glm::cross(view.right, view.look);
     const auto read = [&](double column, double row) {
-        const auto relative = glm::dvec3{wallEastMeters, bottomMeters + row * surfaceVoxelHeightMeters / texelsPerAxis,
+        const auto relative = glm::dvec3{wallEastMeters, bottomMeters + row * layerHeightMeters / texelsPerAxis,
             northMeters + column * voxelWidthMeters / texelsPerAxis} - view.eyeMeters;
         const double scale = focalLengthPixels / glm::dot(relative, view.look);
         const auto pixelColumn = static_cast<unsigned>(0.5 * width + scale * glm::dot(relative, view.right));
@@ -45,8 +44,8 @@ template <typename ReadLuminance>
         }
     }
     const bool passed = constantInteriors == texelsPerAxis * texelsPerAxis && horizontalChanges > 20U && verticalChanges > 20U;
-    std::printf("[planet-surface] eight texels per axis on one wall voxel: %s (%u/%u transitions, %u/64 flat interiors)\n",
-        passed ? "PASS" : "FAIL", horizontalChanges, verticalChanges, constantInteriors);
+    std::printf("[planet-surface] eight texels per axis on a %.4f m × %.4f m wall face: %s (%u/%u transitions, %u/64 flat interiors)\n",
+        voxelWidthMeters, layerHeightMeters, passed ? "PASS" : "FAIL", horizontalChanges, verticalChanges, constantInteriors);
     return passed;
 }
 

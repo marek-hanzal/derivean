@@ -1,7 +1,7 @@
 #pragma once
 
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
-#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-voxel-box/constant/SurfaceFixtureLayerHeight.hpp"
 #include "surface-voxel-box/schema/SurfaceVoxelBox.hpp"
 
 namespace derivean::engine::surfaceExplorer {
@@ -14,8 +14,8 @@ namespace derivean::engine::surfaceExplorer {
     double referenceElevationMeters, int baseLayer, int layerCount) noexcept {
     return {glm::dvec2{minimumCell} / static_cast<double>(surfaceCellsPerMeter),
         glm::dvec2{minimumCell + extentCells} / static_cast<double>(surfaceCellsPerMeter),
-        referenceElevationMeters + baseLayer * surfaceVoxelHeightMeters,
-        referenceElevationMeters + (baseLayer + layerCount) * surfaceVoxelHeightMeters};
+        referenceElevationMeters + baseLayer * surfaceFixtureLayerHeightMeters,
+        referenceElevationMeters + (baseLayer + layerCount) * surfaceFixtureLayerHeightMeters};
 }
 
 [[nodiscard]] inline bool footprintContains(const SurfaceVoxelBox& box, glm::dvec2 point) noexcept {

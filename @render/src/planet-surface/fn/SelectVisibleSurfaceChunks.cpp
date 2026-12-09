@@ -3,6 +3,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-voxel-box/constant/SurfaceFixtureLayerHeight.hpp"
 
 #include <algorithm>
 #include <array>
@@ -59,7 +60,7 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
             }
         }
         if (relief->shearPlacement || relief->dropPlacement || relief->stripPlacement) {
-            maximumElevation += 2.0 * engine::surfaceExplorer::surfaceVoxelHeightMeters;
+            maximumElevation += 2.0 * engine::surfaceExplorer::surfaceFixtureLayerHeightMeters;
         }
     }
     const double occluderRadius = planetRadiusMeters + minimumElevation;

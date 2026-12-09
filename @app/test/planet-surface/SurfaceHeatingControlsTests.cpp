@@ -64,7 +64,7 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     }
     const auto patch = buildSurfaceHeatingPatch(engine::surfaceExplorer::SurfaceExplorer{}, *cooling);
     inspector.publishSurfaceHeating(*cooling, patch.relief);
-    const bool contractionReadout = document->GetElementById("surface-center-rim-elevation")->GetInnerRML() == "-0.0625 m" &&
+    const bool contractionReadout = document->GetElementById("surface-center-rim-elevation")->GetInnerRML() == "+0.0000 m" &&
         document->GetElementById("surface-center-solid-shrinkage")->GetInnerRML() == "0.0219 m³/m²";
     const bool propagationReadout = document->GetElementById("crust-fracture-depth")->GetInnerRML() == "12.50 / 12.50 cm" &&
         document->GetElementById("crust-fracture-ages")->GetInnerRML() == "6.19 d / 23.71 d" &&

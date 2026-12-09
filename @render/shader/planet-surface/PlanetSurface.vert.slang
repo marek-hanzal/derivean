@@ -41,8 +41,10 @@ PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint i
     output.radialNormal = eastFacing ? siteEast * layers.z : southFacing ? siteSouth * layers.z : radialNormal;
     const float3 faceNormal = eastFacing ? float3(layers.z, 0.0, 0.0) :
         southFacing ? float3(0.0, 0.0, layers.z) : float3(0.0, layers.z == -2.0 ? -1.0 : 1.0, 0.0);
-    const float3 voxelSizeMeters = 1.0 / float3(uniforms.surfaceGrid.z, uniforms.regionalGeometry.y, uniforms.surfaceGrid.z);
-    // Use this fixture's original lattice. Sample the occupied voxel at an exact face boundary.
+    output.materialLayersPerMeter = instanceIdentifier >= uniforms.firstFixtureFaceIndex ?
+        uniforms.fixtureLayersPerMeter : float(uniforms.surfaceGrid.z);
+    const float3 voxelSizeMeters = 1.0 / float3(uniforms.surfaceGrid.z, output.materialLayersPerMeter, uniforms.surfaceGrid.z);
+    // Sample the occupied side of the face on its own lattice.
     output.materialCoordinatesMeters = float3(coordinate.x, elevation, coordinate.y) - faceNormal * (0.5 * voxelSizeMeters);
     output.heatingCoordinates = float3(coordinate, 1.0);
     output.materialRegion = layers.w;
@@ -94,6 +96,7 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     output.materialRegion = 0.0;
     output.materialFaceAxis = eastFacing ? 0u : 2u;
     output.terrainElevation = elevation;
+    output.materialLayersPerMeter = float(uniforms.surfaceGrid.z);
     return output;
 }
 
@@ -115,13 +118,14 @@ PlanetSurfaceVertexOutput drawSurfaceRoof(float2 grid, float2 coarseChordOffset,
     output.radialNormal = outward;
     output.clipPosition = projectStitchedSurface(chart, stitch, elevation, radius);
     output.materialCoordinatesMeters = float3(chart.x,
-        elevation - 0.5 / float(uniforms.regionalGeometry.y), chart.y);
+        elevation - 0.5 / float(uniforms.surfaceGrid.z), chart.y);
     output.heatingCoordinates = float3(dot(position, uniforms.heatingPatchEast.xyz) + uniforms.heatingPatchEast.w,
         dot(position, uniforms.heatingPatchSouth.xyz) + uniforms.heatingPatchSouth.w,
         uniforms.heatingPatchUp.y + dot(position / radius, uniforms.heatingPatchUp.xyz));
     output.materialRegion = 0.0;
     output.materialFaceAxis = 1u;
     output.terrainElevation = elevation;
+    output.materialLayersPerMeter = float(uniforms.surfaceGrid.z);
     return output;
 }
 

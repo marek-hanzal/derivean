@@ -36,24 +36,27 @@ bool verifySurfaceContraction() {
     using namespace engine::surfaceExplorer;
     using namespace simulation::postImpact;
     constexpr double hundredDays = 100.0 * 86400.0;
+    constexpr double twentyFiveYears = 25.0 * 365.25 * 86400.0;
     const auto warm = evaluateSurfaceCooling({hundredDays, MantleConvection::Enabled});
     const auto cold = evaluateSurfaceCooling({hundredDays, MantleConvection::Disabled});
-    const auto older = evaluateSurfaceCooling({10.0 * 365.25 * 86400.0, MantleConvection::Disabled});
+    const auto older = evaluateSurfaceCooling({twentyFiveYears, MantleConvection::Disabled});
     if (!warm || !cold || !older) return false;
     constexpr SurfaceExplorer site{};
     const auto uniform = buildSurfaceHeatingPatch(site, *warm);
-    const auto depression = buildSurfaceHeatingPatch(site, *cold);
+    const auto early = buildSurfaceHeatingPatch(site, *cold);
     const auto deeper = buildSurfaceHeatingPatch(site, *older);
-    const auto& relief = depression.relief;
+    const auto& relief = deeper.relief;
     const auto& centralReading = cold->patch.columns[postImpactPatchCenterIndex];
     const double phaseOnly = centralReading.volumeChangeCubicMetersPerSquareMeter -
         centralReading.solidCoolingVolumeChangeCubicMetersPerSquareMeter;
     const auto center = relief.columns[postImpactPatchCenterIndex];
     const auto rim = relief.columns[postImpactPatchSideIndex];
+    const auto earlyCenter = early.relief.columns[postImpactPatchCenterIndex];
+    const auto earlyRim = early.relief.columns[postImpactPatchSideIndex];
     const bool changesTerrain = uniform.relief.columns[postImpactPatchCenterIndex].topLayer == uniform.relief.reference.topLayer &&
-        makeSurfaceVoxelColumn(phaseOnly, surfaceRadiusMeters).topLayer == rim.topLayer &&
-        rim.topLayer - center.topLayer == 1 &&
-        deeper.relief.columns[postImpactPatchSideIndex].topLayer - deeper.relief.columns[postImpactPatchCenterIndex].topLayer == 5;
+        centralReading.volumeChangeCubicMetersPerSquareMeter < phaseOnly &&
+        makeSurfaceVoxelColumn(phaseOnly, surfaceRadiusMeters).topLayer == earlyRim.topLayer &&
+        earlyCenter.topLayer == earlyRim.topLayer && rim.topLayer > center.topLayer;
 
     std::array<render::world::SurfaceVoxelFace, render::world::maximumSurfaceVoxelFaces> storage{};
     const auto faces = render::world::buildSurfaceVoxelFaces(relief, storage);
@@ -74,7 +77,9 @@ bool verifySurfaceContraction() {
     const bool startsOnRim = ground() == rimElevation;
     advanceSurfaceExplorer(collision, explorer, {.forward = 1.0}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared, 100000.0, 0.12, &relief);
     const bool fallsAtRim = ground() == centerElevation && explorer.altitudeMeters > 0.0 && explorer.radialVelocityMetersPerSecond < 0.0;
-    advanceSurfaceExplorer(collision, explorer, {}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared, 100000.0, 0.2, &relief);
+    for (int step = 0; step < 60 && explorer.altitudeMeters > 0.0; ++step) {
+        advanceSurfaceExplorer(collision, explorer, {}, surfaceRadiusMeters, surfaceGravityMetersPerSecondSquared, 100000.0, 1.0 / 120.0, &relief);
+    }
     const bool landsOnCenter = ground() == centerElevation && explorer.altitudeMeters == 0.0;
     const bool subvoxelOpening = verifiesSubvoxelOpening();
     std::printf("[surface-contraction] extra shrinkage=%d mesh=%d walking=%d subvoxel opening=%d | center %.4f m, rim %.4f m\n",
