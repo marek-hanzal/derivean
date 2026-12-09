@@ -44,14 +44,17 @@
     background-color: #eba969;
 }
 
-#free-surface-depth-colors {
-    position: relative;
+.thermal-depth-strip {
+    display: block;
     height: 8dp;
-    background-color: #121926;
-    margin: 8dp 0 3dp;
+    background-color: #e79c5f;
+    margin-top: 6dp;
+    margin-bottom: 4dp;
 }
 
-.thermal-layer-sample {
-    position: absolute;
-    height: 100%;
+.thermal-solid-band {
+    display: block;
+    width: 0%;
+    height: 8dp;
+    background-color: #5799d2;
 }

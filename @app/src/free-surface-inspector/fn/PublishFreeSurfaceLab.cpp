@@ -39,28 +39,14 @@ void publishThermalLayers(Rml::ElementDocument& document, const FreeSurfaceLabRe
     setDocumentElementNumber(document, "free-surface-skin", "%.2f mm", 1000.0 * skin);
     setDocumentElementNumber(document, "free-surface-liquid", "%.2f%%", 100.0 * liquidMass / columnMassKilograms(layers));
 
-    auto* profile = document.GetElementById("free-surface-depth-colors");
-    if (!profile) return;
     constexpr double initialPlotDepthMeters = 0.02;
     const double plotDepth = std::min(reading.centerDepthMeters, std::max(initialPlotDepthMeters, 2.0 * skin));
     setDocumentElementNumber(document, "free-surface-depth-scale", "%.0f mm deep", 1000.0 * plotDepth);
-    double depth = 0.0;
-    Rml::String markup;
-    for (const auto& layer : layers) {
-        const double lowerDepth = std::min(plotDepth, depth + layerThicknessMeters(layer, properties));
-        const double liquid = layerLiquidMassKilograms(layer, properties) / layer.massKilograms;
-        char band[150];
-        std::snprintf(band, sizeof(band),
-            "<div class=\"thermal-layer-sample\" style=\"left:%.5f%%;width:%.5f%%;background-color:#%02x%02x%02x\"/>",
-            100.0 * depth / plotDepth, 100.0 * (lowerDepth - depth) / plotDepth,
-            static_cast<unsigned int>(std::lerp(69.0, 237.0, liquid)),
-            static_cast<unsigned int>(std::lerp(127.0, 166.0, liquid)),
-            static_cast<unsigned int>(std::lerp(177.0, 94.0, liquid)));
-        markup += band;
-        depth = lowerDepth;
-        if (depth >= plotDepth) break;
+    if (auto* solidBand = document.GetElementById("free-surface-solid-band")) {
+        char width[24];
+        std::snprintf(width, sizeof(width), "%.5f%%", 100.0 * std::clamp(skin / plotDepth, 0.0, 1.0));
+        solidBand->SetProperty("width", width);
     }
-    profile->SetInnerRML(markup);
 }
 
 } // namespace
@@ -70,7 +56,9 @@ void DiagnosticHud::publishFreeSurfaceLab(const FreeSurfaceLabReading& reading) 
     const auto offsets = reading.surfaceOffsetsMeters;
     const auto extremes = std::ranges::minmax(offsets);
     const double reliefMeters = extremes.max - extremes.min;
-    const double halfScaleMeters = std::max(std::abs(extremes.min), std::abs(extremes.max));
+    const double maximumOffsetMeters = std::max(std::abs(extremes.min), std::abs(extremes.max));
+    constexpr double halfDisplayIncrementMeters = 0.005 / 1000.0;
+    const double halfScaleMeters = maximumOffsetMeters < halfDisplayIncrementMeters ? 0.0 : maximumOffsetMeters;
     const double elapsed = reading.elapsedSeconds;
     if (elapsed < 60.0) {
         setDocumentElementNumber(*document_, "free-surface-clock", "%.1f s", elapsed);

@@ -38,7 +38,7 @@
             <div class="metric-row"><span class="metric-label">Lowest layer</span><span id="free-surface-bottom-temperature" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Solid skin</span><span id="free-surface-skin" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Liquid by mass</span><span id="free-surface-liquid" class="metric-value"></span></div>
-            <div id="free-surface-depth-colors"></div>
+            <div class="thermal-depth-strip"><div id="free-surface-solid-band" class="thermal-solid-band"></div></div>
             <div class="metric-row surface-map-labels">
                 <span class="metric-label">Surface</span><span id="free-surface-depth-scale" class="metric-value"></span>
             </div>
