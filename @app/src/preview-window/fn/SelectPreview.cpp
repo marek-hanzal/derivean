@@ -6,7 +6,7 @@ namespace {
 
 constexpr PreviewWindow previewWindows[] = {
     {Preview::Surface, "--surface", "DeRivean · Planet surface", "ui/planet-surface.rml"},
-    {Preview::FreeSurface, "--free-surface-lab", "DeRivean · Layered cooling", "ui/free-surface-lab.rml"},
+    {Preview::FreeSurface, "--free-surface-lab", "DeRivean · Elastic skin", "ui/free-surface-lab.rml"},
     {Preview::Globe, "--thermal-globe", "DeRivean", "ui/thermal-globe.rml"},
     {Preview::Segregation, "--segregation", "DeRivean · Metal segregation", "ui/segregation.rml"},
     {Preview::Mixture, "--mixture", "DeRivean · Mixture cooling", "ui/mixture-cooling.rml", false},

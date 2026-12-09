@@ -417,6 +417,12 @@ The discretization uses centered second differences for curvature and minimizes 
 
 The cutaway and lower profile still read the actual cooling inventory. The elastic card shows the difference between the calculated static displacement and the equilibrium $p_i/(\rho g)$ for the same pressure with zero flexural rigidity. Unload (N) solves the same elastic equilibrium with zero pressure, returning the trial displacement to its flat reference. Resuming the clock clears the trial. Fracture and feedback of this trial on the time-dependent wave are separate couplings. [Elastic skin references](credits.md#elastic-skin-bending)
 
+#### Tensile stress from bending
+
+The same interior curvature samples that store bending energy also give the longitudinal surface stress. For upward-positive displacement $w$ and depth coordinate $z$ measured upward from the mid-plane, the cylindrical-bending strain is $-z\kappa$, with $\kappa=\Delta^2 w/\Delta x^2$. Multiplying by $E/(1-\nu^2)$ gives the stress. The upper and lower fibres sit at $z=+h/2$ and $z=-h/2$, so their normal stresses have opposite signs. This calculation uses the local thickness at the same sample as the bending law. The plate's free edges carry zero moment. The chart leaves the outer two cell-center slots empty because the interior stencil does not sample them.
+
+The elastic card reports the peak tension on each face and the positions measured from the west end of the channel. The plot is signed upper-face stress, so values above zero mark upper-face tension and values below zero mark lower-face tension. Positions that match at the displayed stress precision can share a peak. A flat control and the unloaded strip both give zero bending stress. The reported stress is the result of the static wave load and the existing elastic material proxy. The diagnostic applies no fracture threshold or material damage. [Elastic skin references](credits.md#elastic-skin-bending)
+
 #### Well-mixed reference
 
 The prior comparison uses one enthalpy per well-mixed 2 m column, the same latent heat and top radiation, and no vertical conduction. It remains a simulation reference and is covered by the fixed-depth analytical cooling test. The layered bench uses the same mass inventory and initial relief to isolate the effect of resolving depth.

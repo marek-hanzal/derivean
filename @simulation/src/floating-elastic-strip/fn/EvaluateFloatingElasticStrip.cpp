@@ -68,8 +68,8 @@ std::optional<FloatingElasticStripResponse> evaluateFloatingElasticStrip(const F
 
     const double cellLengthSquared = geometry.cellLengthMeters * geometry.cellLengthMeters;
     const double hydrostaticScale = geometry.hydrostaticStiffnessPascalsPerMeter;
-    const double curvatureWeightFactor = geometry.youngModulusPascals / (12.0 * (1.0 - geometry.poissonRatio * geometry.poissonRatio)) /
-        (hydrostaticScale * cellLengthSquared * cellLengthSquared);
+    const double cylindricalModulus = geometry.youngModulusPascals / (1.0 - geometry.poissonRatio * geometry.poissonRatio);
+    const double curvatureWeightFactor = (cylindricalModulus / 12.0) / (hydrostaticScale * cellLengthSquared * cellLengthSquared);
     const auto curvatureWeight = [&](std::size_t row) {
         const double thickness = thicknessesMeters[row];
         return curvatureWeightFactor * thickness * thickness * thickness;
@@ -79,7 +79,10 @@ std::optional<FloatingElasticStripResponse> evaluateFloatingElasticStrip(const F
     for (std::size_t sample = 1; sample + 1 < count; ++sample) {
         addCurvatureEnergy(std::span<StripMatrixRow, 3>{rows.data() + sample - 1, 3}, curvatureWeight(sample));
     }
-    FloatingElasticStripResponse response{.deflectionsMeters = std::vector<double>(count)};
+    FloatingElasticStripResponse response{
+        .deflectionsMeters = std::vector<double>(count),
+        .upperBendingStressPascals = std::vector<double>(count - 2),
+    };
     std::ranges::transform(appliedPressuresPascals, response.deflectionsMeters.begin(),
         [hydrostaticScale](double pressure) { return pressure / hydrostaticScale; });
     if (!solveStripEquilibrium(rows, response.deflectionsMeters)) return std::nullopt;
@@ -91,9 +94,14 @@ std::optional<FloatingElasticStripResponse> evaluateFloatingElasticStrip(const F
         response.appliedWorkJoules += halfCellArea * appliedPressuresPascals[cell] * displacement[cell];
     }
     for (std::size_t sample = 1; sample + 1 < count; ++sample) {
-        const double curvature = (displacement[sample + 1] - displacement[sample]) -
+        const double secondDifference = (displacement[sample + 1] - displacement[sample]) -
             (displacement[sample] - displacement[sample - 1]);
-        response.bendingEnergyJoules += halfCellArea * hydrostaticScale * curvatureWeight(sample) * curvature * curvature;
+        response.bendingEnergyJoules += halfCellArea * hydrostaticScale * curvatureWeight(sample) * secondDifference * secondDifference;
+        // The upper fibre is compressed by positive (sagging) curvature in the upward-positive chart.
+        const double curvaturePerMeter = secondDifference / cellLengthSquared;
+        const double stress = -cylindricalModulus * (0.5 * thicknessesMeters[sample]) * curvaturePerMeter;
+        if (!std::isfinite(stress)) return std::nullopt;
+        response.upperBendingStressPascals[sample - 1] = stress;
     }
     if (!std::isfinite(response.bendingEnergyJoules) || !std::isfinite(response.buoyancyEnergyJoules) ||
         !std::isfinite(response.appliedWorkJoules)) return std::nullopt;

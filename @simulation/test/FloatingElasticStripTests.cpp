@@ -27,8 +27,18 @@ constexpr FloatingElasticStripGeometry geometry{3.0, 8.0, 170.0e9, 0.25, 30'000.
     // The curvature vector [-1, 2, -1] is an eigenvector of its own outer product with eigenvalue six.
     const double ratio = 6.0 * rigidityNewtonsMeters(thicknessMeters) /
         (geometry.hydrostaticStiffnessPascalsPerMeter * std::pow(geometry.cellLengthMeters, 4.0));
-    return response && std::ranges::equal(response->deflectionsMeters, shape,
-        [ratio](double actual, double unrestrained) { return std::abs(actual - unrestrained / (1.0 + ratio)) < 1.0e-14; });
+    if (!response || response->upperBendingStressPascals.size() != 1) return false;
+    const double centerMeters = shape[1] / (1.0 + ratio);
+    const double endMeters = shape[0] / (1.0 + ratio);
+    const double expectedStress = 12.0 * rigidityNewtonsMeters(thicknessMeters) * (centerMeters - endMeters) /
+        (thicknessMeters * thicknessMeters * geometry.cellLengthMeters * geometry.cellLengthMeters);
+    std::ranges::transform(pressures, pressures.begin(), [](double pressure) { return -pressure; });
+    const auto reversed = evaluateFloatingElasticStrip(geometry, thicknesses, pressures);
+    return response->upperBendingStressPascals.front() > 0.0 &&
+        std::abs(response->upperBendingStressPascals.front() / expectedStress - 1.0) < 1.0e-13 &&
+        reversed && reversed->upperBendingStressPascals.front() == -response->upperBendingStressPascals.front() &&
+        std::ranges::equal(response->deflectionsMeters, shape,
+            [ratio](double actual, double unrestrained) { return std::abs(actual - unrestrained / (1.0 + ratio)) < 1.0e-14; });
 }
 
 [[nodiscard]] bool matchesVariableThicknessEquilibrium() {
@@ -38,6 +48,7 @@ constexpr FloatingElasticStripGeometry geometry{3.0, 8.0, 170.0e9, 0.25, 30'000.
     std::ranges::transform(deflections, loads.begin(),
         [](double displacement) { return geometry.hydrostaticStiffnessPascalsPerMeter * displacement; });
     double expectedBendingEnergy = 0.0;
+    std::array<double, deflections.size() - 2> expectedUpperStress{};
     for (std::size_t sample = 1; sample + 1 < deflections.size(); ++sample) {
         const double curvature = (deflections[sample - 1] - 2.0 * deflections[sample] + deflections[sample + 1]) /
             std::pow(geometry.cellLengthMeters, 2.0);
@@ -46,6 +57,8 @@ constexpr FloatingElasticStripGeometry geometry{3.0, 8.0, 170.0e9, 0.25, 30'000.
         loads[sample - 1] += pressure;
         loads[sample] -= 2.0 * pressure;
         loads[sample + 1] += pressure;
+        const double thickness = thicknesses[sample];
+        expectedUpperStress[sample - 1] = -6.0 * moment / (thickness * thickness);
         expectedBendingEnergy += 0.5 * moment * curvature * geometry.widthMeters * geometry.cellLengthMeters;
     }
     const auto response = evaluateFloatingElasticStrip(geometry, thicknesses, loads);
@@ -56,6 +69,9 @@ constexpr FloatingElasticStripGeometry geometry{3.0, 8.0, 170.0e9, 0.25, 30'000.
     const double expectedDisplacementSum = std::accumulate(loads.begin(), loads.end(), 0.0) / geometry.hydrostaticStiffnessPascalsPerMeter;
     return released && released->bendingEnergyJoules == 0.0 &&
         std::ranges::all_of(released->deflectionsMeters, [](double displacement) { return displacement == 0.0; }) &&
+        std::ranges::all_of(released->upperBendingStressPascals, [](double stress) { return stress == 0.0; }) &&
+        std::ranges::equal(response->upperBendingStressPascals, expectedUpperStress,
+            [](double actual, double expected) { return std::abs(actual - expected) < 1.0e-4; }) &&
         std::ranges::equal(response->deflectionsMeters, deflections,
             [](double actual, double expected) { return std::abs(actual - expected) < 1.0e-13; }) &&
         std::abs(response->bendingEnergyJoules - expectedBendingEnergy) < 1.0e-12 &&
@@ -71,6 +87,7 @@ constexpr FloatingElasticStripGeometry geometry{3.0, 8.0, 170.0e9, 0.25, 30'000.
         [](double value) { return geometry.hydrostaticStiffnessPascalsPerMeter * value; });
     const auto response = evaluateFloatingElasticStrip(geometry, thicknesses, pressures);
     return response && response->bendingEnergyJoules < 1.0e-18 &&
+        std::ranges::all_of(response->upperBendingStressPascals, [](double stress) { return std::abs(stress) < 1.0e-3; }) &&
         std::ranges::equal(response->deflectionsMeters, affine,
             [](double actual, double expected) { return std::abs(actual - expected) < 1.0e-14; });
 }
@@ -82,7 +99,7 @@ int runFloatingElasticStripTests() {
     const bool varyingThickness = matchesVariableThicknessEquilibrium();
     const bool freeEnds = matchesFreeTranslationAndTilt();
     const bool invalid = !evaluateFloatingElasticStrip(geometry, std::array{0.01, 0.0, 0.01}, std::array{1.0, 1.0, 1.0});
-    std::printf("[floating elastic strip] analytic mode=%d, varying thickness and work=%d, free ends=%d, open strip rejected=%d\n",
+    std::printf("[floating elastic strip] analytic mode and stress sign=%d, varying thickness, stress and work=%d, free ends=%d, open strip rejected=%d\n",
         threeCells, varyingThickness, freeEnds, invalid);
     return !(threeCells && varyingThickness && freeEnds && invalid);
 }

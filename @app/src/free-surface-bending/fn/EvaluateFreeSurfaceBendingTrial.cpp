@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <numeric>
+#include <utility>
 
 namespace derivean::application {
 
@@ -46,13 +47,14 @@ FreeSurfaceBendingTrial evaluateFreeSurfaceBendingTrial(
         std::ranges::transform(offsets, pressures.begin(),
             [meanElevation](double offset) { return hydrostaticStiffness * (offset - meanElevation); });
     }
-    const auto response = evaluateFloatingElasticStrip(stripGeometry, skinThicknesses, pressures);
+    auto response = evaluateFloatingElasticStrip(stripGeometry, skinThicknesses, pressures);
     if (!response) return {.status = Status::Invalid};
 
     const auto skinRange = std::ranges::minmax(skinThicknesses);
     FreeSurfaceBendingTrial trial{
         .status = loaded ? Status::Loaded : Status::Unloaded,
         .stiffnessOffsetsMeters = std::vector<double>(offsets.size()),
+        .upperBendingStressPascals = std::move(response->upperBendingStressPascals),
         .minimumSkinMeters = skinRange.min,
         .maximumSkinMeters = skinRange.max,
         .bendingEnergyJoules = response->bendingEnergyJoules,

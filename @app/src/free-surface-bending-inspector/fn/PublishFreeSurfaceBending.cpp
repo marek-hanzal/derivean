@@ -1,7 +1,9 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "free-surface-bending/schema/FreeSurfaceBendingTrial.hpp"
+#include "free-surface-bending-inspector/fn/PublishFreeSurfaceBendingStress.hpp"
 #include "free-surface-inspector/fn/PublishStripProfile.hpp"
+#include "free-surface-lab/constant/FreeSurfaceLabFixture.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 
 #include <cstdio>
@@ -58,6 +60,7 @@ void DiagnosticHud::publishFreeSurfaceBending(const FreeSurfaceBendingTrial& tri
     const double scale = trial.peakStiffnessOffsetMeters < halfDisplayIncrementMeters ? 0.0 : trial.peakStiffnessOffsetMeters;
     setDocumentElementNumber(document, "free-surface-bending-scale", "±%.3f mm", 1000.0 * scale);
     publishStripProfile(document, "free-surface-bending-profile", trial.stiffnessOffsetsMeters, scale);
+    publishFreeSurfaceBendingStress(document, trial.upperBendingStressPascals, freeSurfaceLab::channelGeometry.cellLengthMeters);
 }
 
 } // namespace derivean::application::ui

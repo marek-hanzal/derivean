@@ -1,6 +1,6 @@
 <rml>
 <head>
-    <title>DeRivean · Layered cooling</title>
+    <title>DeRivean · Elastic skin</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="thermal-globe.rcss"/>
     <link type="text/rcss" href="free-surface-lab.rcss"/>
@@ -41,6 +41,20 @@
             <div class="free-surface-plot">
                 <div class="free-surface-profile-zero"></div>
                 <div id="free-surface-bending-profile"></div>
+            </div>
+            <div class="elastic-stress">
+                <div class="metric-row"><span class="metric-label">Upper tension</span><span id="free-surface-upper-tension" class="metric-value"></span></div>
+                <div class="metric-row"><span class="metric-label">Lower tension</span><span id="free-surface-lower-tension" class="metric-value"></span></div>
+                <div class="metric-row simulation-time-heading">
+                    <span class="metric-label">Upper + / lower −</span><span id="free-surface-stress-scale" class="metric-value"></span>
+                </div>
+                <div class="free-surface-plot">
+                    <div class="free-surface-profile-zero"></div>
+                    <div id="free-surface-stress-profile"></div>
+                </div>
+                <div class="metric-row surface-map-labels">
+                    <span class="metric-label">West</span><span class="metric-label">East</span>
+                </div>
             </div>
         </div>
     </div>

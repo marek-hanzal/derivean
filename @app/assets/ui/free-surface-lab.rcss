@@ -24,7 +24,8 @@
 }
 
 #free-surface-profile,
-#free-surface-bending-profile {
+#free-surface-bending-profile,
+#free-surface-stress-profile {
     display: flex;
     flex-direction: row;
     width: 100%;
@@ -75,4 +76,14 @@
 
 #free-surface-bending-profile .profile-level {
     background-color: #75bdec;
+}
+
+.elastic-stress {
+    margin-top: 9dp;
+    padding-top: 5dp;
+    border-top: 1dp #34435a;
+}
+
+#free-surface-stress-profile .profile-level {
+    background-color: #efad86;
 }

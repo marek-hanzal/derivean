@@ -9,6 +9,7 @@ struct FreeSurfaceBendingTrial {
 
     Status status = Status::Ready;
     std::vector<double> stiffnessOffsetsMeters;
+    std::vector<double> upperBendingStressPascals;
     double minimumSkinMeters = 0.0;
     double maximumSkinMeters = 0.0;
     double peakLoadPascals = 0.0;
