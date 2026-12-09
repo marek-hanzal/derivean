@@ -116,7 +116,7 @@ The surface face breaks at about 6.19 days and increases tension in the neighbor
 
 ### Shear-driven motion of two bonded voxels
 
-The fracture gates a separate replayable fixture at the near rim of the central surface column. With Center conduction, advance ten days and select **Run shear** or press **B**. The fixture runs on its own clock and can be replayed while the planetary clock is paused. Its material inventory is initialized separately from the cooling column.
+The fracture gates a separate replayable fixture at the near rim of the central surface column. With Center conduction, advance ten days and select **Run shear** on the 3D surface or press **B** there. The navigation globe hides the fixture's card. The fixture runs on its own clock and can be replayed while the planetary clock is paused. Its material inventory is initialized separately from the cooling column.
 
 Two 1/8 m by 1/8 m by 1/16 m solid voxels share a north–south contact and move east. The three liquid voxels occupy an east–west row under just the southern solid voxel. The extra liquid cells keep its entire bottom face in contact throughout the replay. Masses follow from the volumes and reference phase densities. A vertical guide holds the solids at fixed height and rules out rotation. The guide applies no force along the motion. The solids start at rest and the liquid starts at 0.1 m/s, the earlier flow-driven shear preset. Constant dynamic viscosity of 10 Pa·s couples the liquid to the driven voxel across half the liquid thickness. [Viscous loading references](credits.md#viscous-loading)
 

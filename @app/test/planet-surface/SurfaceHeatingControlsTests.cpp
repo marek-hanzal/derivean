@@ -104,17 +104,24 @@ bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphics
     render::world::PlanetTemperatureMap legend{};
     legend.minimumKelvin = 100.0;
     legend.maximumKelvin = 110.0;
+    const auto* shearCard = document->GetElementById("surface-shear-card");
+    if (!shearCard) return false;
     inspector.publishPlanetMap(true, NaturalSurface, legend, 102.0);
     const bool thermalSelect = click("overlay-thermal-state") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == ThermalState;
+    const bool shearHiddenOnSurfaceMap = !shearCard->IsVisible();
     inspector.publishPlanetMap(true, ThermalState, legend, 102.0);
     const bool mapReadout = thermalSelect && document->GetElementById("overlay-thermal-state")->IsClassSet("is-active") &&
         document->GetElementById("surface-map-temperature-range")->GetInnerRML() == "Δ 10.000 K" &&
         document->GetElementById("surface-map-temperature-here")->GetInnerRML() == "Here 102.000 K" &&
         click("overlay-natural-surface") && inspector.consumePendingOrbitalDiagnosticOverlayMode() == NaturalSurface;
+    const bool shearHiddenOnThermalMap = !shearCard->IsVisible();
+    inspector.publishPlanetMap(false, NaturalSurface, legend, 102.0);
+    context->Update();
+    const bool shearCardVisibility = shearHiddenOnSurfaceMap && shearHiddenOnThermalMap && shearCard->IsVisible();
     const bool passed = hotAndCold && tensionReadout && bondReadout && resetSelection && shearReadout && fractureReadout &&
-        dropReadout && contractionReadout && propagationReadout && mapReadout;
-    std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d fracture=%d ledge=%d)\n",
-        passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout);
+        dropReadout && contractionReadout && propagationReadout && mapReadout && shearCardVisibility;
+    std::printf("[surface-heating] Clicks and distinct surface readouts: %s (shear=%d fracture=%d ledge=%d shear card visibility=%d)\n",
+        passed ? "PASS" : "FAIL", shearReadout, fractureReadout, dropReadout, shearCardVisibility);
     return passed;
 }
 

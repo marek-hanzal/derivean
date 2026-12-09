@@ -41,7 +41,7 @@
             <span id="surface-map-temperature-maximum" class="metric-value"></span>
         </div>
     </div>
-    <div class="diagnostic-card" style="position: fixed; bottom: 14dp; left: 14dp; width: 272dp; max-width: 90%;">
+    <div id="surface-shear-card" class="diagnostic-card" style="position: fixed; bottom: 14dp; left: 14dp; width: 272dp; max-width: 90%;">
         <div class="panel-heading">Bonded voxel shear</div>
         <div class="time-jump-group">
             <button id="run-surface-shear" class="time-jump-button">Run shear</button>

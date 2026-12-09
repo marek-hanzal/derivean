@@ -18,6 +18,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const bool thermal = mode == engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
     layers->SetProperty("display", navigationOpen ? "block" : "none");
     legend->SetProperty("display", navigationOpen && thermal ? "block" : "none");
+    if (auto* shearCard = document_->GetElementById("surface-shear-card")) {
+        shearCard->SetProperty("display", navigationOpen ? "none" : "block");
+    }
     if (!navigationOpen) return;
     document_->GetElementById("overlay-natural-surface")->SetClass("is-active", !thermal);
     document_->GetElementById("overlay-thermal-state")->SetClass("is-active", thermal);
