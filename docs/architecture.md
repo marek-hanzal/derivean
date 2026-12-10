@@ -12,7 +12,7 @@ The shipping binary can serve [MCP over stdio](credits.md#third-party-libraries-
 codex mcp add derivean -- /absolute/path/to/derivean --mcp
 ```
 
-The game opens the post-impact planet surface directly.
+The default `derivean` launch starts on the live orbitable globe in `Generating` mode (`0 → 4.5 billion Julian years`) without streaming 3D voxel chunks or stepping Jolt collision until generation completes. When the clock reaches `4.5 Gyr` (21 December 0000, 00:00:00), the same globe unlocks into `ChooseLanding`, letting the player inspect layers and pick any landing site before entering 3D `LivePlay` (with `Tab` opening the same globe as `WorldMap` with sandbox teleport, overlays, and map events). Launch `derivean --generation-inspector` to open the same globe paused at year zero with geological time-jump controls (`+100 yr` through `→ 4.5 Gyr`), clickable Cell Probe, Conservation Ledger, and step wall-time benchmark metrics. Adding `--mcp` starts paused at year zero for deterministic client control and exposes `sessionStage`, `generationInspector`, `eon`, `generationProgressFraction`, `conservationLedger`, `benchmark`, and `probedCell` in `game_get_state`.
 
 - `game_get_state` reports the latest accepted simulation time and physical readings. `status: "computing"` means a queued step is still underway. `targetSeconds` is the current requested age, and `elapsedSeconds` is the age of the readings.
 - `game_step` queues a duration in simulation seconds and pauses live time. Poll `game_get_state` for completion. The planet reports `failed` if its worker rejects the advance.

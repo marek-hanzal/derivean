@@ -6,7 +6,7 @@ namespace derivean::render::world {
 
 bool PlanetSurfaceRenderer::drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
     const engine::camera::CameraState& camera, float aspectRatio, float temperatureKelvin,
-    float emissivity, const SurfaceLocationMarker& playerMarker, const PlanetSurfaceMap& map,
+    float emissivity, std::optional<SurfaceLocationMarker> playerMarker, const PlanetSurfaceMap& map,
     engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid, const SpaceSkyLayout& skyLayout) {
     return drawThermalGlobe(commands, colorTarget, globePipeline_, sky_, camera, aspectRatio,
                             temperatureKelvin, emissivity, skyLayout, playerMarker, &map, mapMode, showRegionGrid);

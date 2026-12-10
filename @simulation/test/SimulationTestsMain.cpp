@@ -7,6 +7,7 @@ namespace derivean::simulation::test {
 int runVoronoiAndGeographyTests();
 int runMaterialPropertiesTests();
 int runRadiogenicAndPhaseEquilibriumTests();
+int runPlanetConservationAndEonTests();
 int runPostImpactInitialStateTests();
 int runPostImpactCoolingTests();
 int runPostImpactConvectionTests();
@@ -36,6 +37,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {"voronoiAndGeography", derivean::simulation::test::runVoronoiAndGeographyTests},
     {"materialProperties", derivean::simulation::test::runMaterialPropertiesTests},
     {"radiogenicAndPhaseEquilibrium", derivean::simulation::test::runRadiogenicAndPhaseEquilibriumTests},
+    {"planetConservationAndEon", derivean::simulation::test::runPlanetConservationAndEonTests},
     {"mixtureCooling", derivean::simulation::test::runMixtureCoolingTests},
     {"postImpactInitialState", derivean::simulation::test::runPostImpactInitialStateTests},
     {"postImpactCooling", derivean::simulation::test::runPostImpactCoolingTests},

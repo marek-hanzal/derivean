@@ -1,4 +1,5 @@
 #include "mcp/service/McpSession.hpp"
+#include "planet-session/schema/PlanetLaunchMode.hpp"
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 
 #include <SDL3/SDL.h>
@@ -8,12 +9,15 @@
 
 int main(int argumentCount, char** argumentValues) {
     bool enableMcp = false;
+    auto launchMode = derivean::application::PlanetLaunchMode::Player;
     for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
         const std::string_view option = argumentValues[argumentIndex];
         if (option == "--mcp" && !enableMcp) {
             enableMcp = true;
+        } else if (option == "--generation-inspector" && launchMode == derivean::application::PlanetLaunchMode::Player) {
+            launchMode = derivean::application::PlanetLaunchMode::GenerationInspector;
         } else {
-            std::fprintf(stderr, "Usage: derivean [--mcp]\n");
+            std::fprintf(stderr, "Usage: derivean [--generation-inspector] [--mcp]\n");
             return 1;
         }
     }
@@ -32,7 +36,7 @@ int main(int argumentCount, char** argumentValues) {
         SDL_Quit();
         return 1;
     }
-    const int exitCode = derivean::application::runPlanetSurface(mainWindow, enableMcp ? &mcp : nullptr);
+    const int exitCode = derivean::application::runPlanetSurface(mainWindow, launchMode, enableMcp ? &mcp : nullptr);
     SDL_DestroyWindow(mainWindow);
     SDL_Quit();
     return exitCode;

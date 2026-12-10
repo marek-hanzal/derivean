@@ -64,6 +64,7 @@ bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
             hoveredElement->GetId() == "surface-inspector" ||
             hoveredElement->GetId() == "surface-time-controls" ||
             hoveredElement->GetId() == "surface-map-scale" ||
+            hoveredElement->GetId() == "planet-generation-banner" ||
             hoveredElement->GetId() == "planet-event-panel" ||
             hoveredElement->GetId() == "planet-event-popup") {
             return true;

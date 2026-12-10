@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/vec4.hpp>
+#include <optional>
 #include <vector>
 
 namespace derivean::render::world {
@@ -34,7 +35,7 @@ public:
         bool showVoxelGrid = false);
     [[nodiscard]] bool drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
         const engine::camera::CameraState& camera, float aspectRatio, float temperatureKelvin,
-        float emissivity, const SurfaceLocationMarker& playerMarker, const PlanetSurfaceMap& map,
+        float emissivity, std::optional<SurfaceLocationMarker> playerMarker, const PlanetSurfaceMap& map,
         engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid, const SpaceSkyLayout& skyLayout);
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept { return visibleChunks_.size(); }
 

@@ -92,6 +92,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The representative 850 J/(kg·K) sensible heat capacity of liquid iron (§5).
 - **Anzellini, S., Dewaele, A., Mezouar, M., Loubeyre, P., & Morard, G. (2013).** *Melting of iron at Earth's inner core boundary based on fast X-ray diffraction.* Science, 340(6131), 464–466. [DOI](https://doi.org/10.1126/science.1233514).
   - **Informs:** The high-pressure melting-temperature comparison for the hot liquid-core endmember.
+- **Cohen, K. M., Finney, S. C., Gibbard, P. L., & Fan, J.-X. (2013; updated ICS 2024/12).** *The ICS International Chronostratigraphic Chart.* Episodes, 36(3), 199–204. https://doi.org/10.18814/epiiugs/2013/v36i3/002 ([v2024/12 chart](https://stratigraphy.org/ICSchart/ChronostratChart2024-12.pdf))
+  - **Informs:** Geological eon boundaries (Hadean/Archean at 4,031 ± 3 Ma before present, Archean/Proterozoic at 2,500 Ma before present, Proterozoic/Phanerozoic at 538.8 Ma before present) anchored to DeRivean's 4.500 Gyr generation horizon in `@simulation/src/planet-chronology/constant/GeologicalEonBoundaries.hpp` and `@simulation/src/planet-chronology/fn/ClassifyGeologicalEon.hpp`.
 
 ## Thermal buoyancy
 

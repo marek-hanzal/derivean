@@ -6,6 +6,7 @@
     <link type="text/rcss" href="surface-crosshair.rcss"/>
     <link type="text/rcss" href="planet-events.rcss"/>
     <link type="text/rcss" href="planet-surface-hud.rcss"/>
+    <link type="text/rcss" href="planet-generation-banner.rcss"/>
 </head>
 <body>
     <div id="planet-event-pins"></div>
@@ -27,8 +28,14 @@
                     <button id="jump-hundred-days" class="time-jump-button">+2400 h</button>
                     <button id="jump-one-year" class="time-jump-button" style="display: none">+1 yr</button>
                     <button id="jump-ten-years" class="time-jump-button">+10 yr</button>
+                    <button id="jump-hundred-years" class="time-jump-button" style="display: none">+100 yr</button>
                     <button id="jump-thousand-years" class="time-jump-button">+1000 yr</button>
+                    <button id="jump-ten-thousand-years" class="time-jump-button" style="display: none">+10 kyr</button>
                     <button id="jump-hundred-thousand-years" class="time-jump-button">+100k yr</button>
+                    <button id="jump-million-years" class="time-jump-button" style="display: none">+1 Myr</button>
+                    <button id="jump-ten-million-years" class="time-jump-button" style="display: none">+10 Myr</button>
+                    <button id="jump-hundred-million-years" class="time-jump-button" style="display: none">+100 Myr</button>
+                    <button id="jump-five-hundred-million-years" class="time-jump-button" style="display: none">+500 Myr</button>
                 </div>
                 <div class="surface-time-playback">
                     <button id="live-time" class="time-jump-button">Run</button>
@@ -63,6 +70,28 @@
                 </div>
                 <div id="surface-inspector-scroll" class="surface-inspector-scroll">
                     <div id="surface-inspector-location" class="surface-inspector-page">
+                        <div id="surface-cell-probe" class="surface-inspector-section" style="display: none;">
+                            <div class="panel-heading">Cell probe</div>
+                            <div class="metric-row"><span class="metric-label">Region cell</span><span id="probe-cell-region" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="probe-cell-temperature" class="metric-warm"></span></div>
+                            <div class="metric-row"><span class="metric-label">Solid lid depth</span><span id="probe-cell-solid-depth" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Surface elevation</span><span id="probe-cell-elevation" class="metric-value"></span></div>
+                            <button id="probe-enter-surface" class="time-jump-button map-layer-button">Enter 3D surface here</button>
+                        </div>
+                        <div id="surface-conservation-ledger" class="surface-inspector-section" style="display: none;">
+                            <div class="panel-heading">Conservation ledger</div>
+                            <div class="metric-row"><span class="metric-label">Geological eon</span><span id="ledger-geological-eon" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Radiated energy</span><span id="ledger-radiated-energy" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Absorbed solar</span><span id="ledger-absorbed-energy" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Stored energy loss</span><span id="ledger-stored-loss" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Relative residual</span><span id="ledger-relative-residual" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Min / mean / max</span><span id="ledger-temperature-range" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Solid volume shift</span><span id="ledger-solid-volume-change" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Last step wall time</span><span id="benchmark-last-step" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Total generation time</span><span id="benchmark-total-time" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Completed steps</span><span id="benchmark-step-count" class="metric-value"></span></div>
+                        </div>
                         <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
                         <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="surface-local-solar-time" class="metric-value"></span></div>
                         <div class="metric-row"><span class="metric-label">Mean solar day</span><span id="surface-solar-day-length" class="metric-value"></span></div>
@@ -120,25 +149,60 @@
             </div>
         </div>
     </div>
-    <div id="surface-map-scale" class="diagnostic-card surface-map-scale">
-        <div class="panel-heading simulation-time-heading">
-            <span id="surface-map-scale-title"></span><span id="surface-map-range" class="metric-value"></span>
+    <div class="bottom-center-overlay-stack">
+        <div id="surface-map-scale" class="diagnostic-card surface-map-scale">
+            <div class="panel-heading simulation-time-heading">
+                <span id="surface-map-scale-title"></span><span id="surface-map-range" class="metric-value"></span>
+            </div>
+            <div id="surface-map-ramp" class="surface-map-ramp">
+                <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <div class="metric-row surface-map-labels">
+                <span id="surface-map-minimum" class="metric-value"></span>
+                <span id="surface-map-here" class="metric-label"></span>
+                <span id="surface-map-maximum" class="metric-value"></span>
+            </div>
+            <div id="surface-lid-load-details" style="display: none; margin-top: 8dp;">
+                <div class="panel-heading" id="surface-lid-load-heading"></div>
+                <div id="surface-lid-load-readings">
+                    <div class="metric-row"><span class="metric-label">Shared solid depth</span><span id="surface-lid-load-depth" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Stress here</span><span id="surface-lid-load-here" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Stress in neighbor</span><span id="surface-lid-load-neighbor" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Elastic energy per area</span><span id="surface-lid-load-energy" class="metric-value"></span></div>
+                </div>
+            </div>
         </div>
-        <div id="surface-map-ramp" class="surface-map-ramp">
-            <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-        </div>
-        <div class="metric-row surface-map-labels">
-            <span id="surface-map-minimum" class="metric-value"></span>
-            <span id="surface-map-here" class="metric-label"></span>
-            <span id="surface-map-maximum" class="metric-value"></span>
-        </div>
-        <div id="surface-lid-load-details" style="display: none; margin-top: 8dp;">
-            <div class="panel-heading" id="surface-lid-load-heading"></div>
-            <div id="surface-lid-load-readings">
-                <div class="metric-row"><span class="metric-label">Shared solid depth</span><span id="surface-lid-load-depth" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Stress here</span><span id="surface-lid-load-here" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Stress in neighbor</span><span id="surface-lid-load-neighbor" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Elastic energy per area</span><span id="surface-lid-load-energy" class="metric-value"></span></div>
+        <div id="planet-generation-banner" class="diagnostic-card planet-generation-banner" style="display: none;">
+            <div id="generation-loading-section" class="generation-banner-section" style="display: none;">
+                <div class="generation-banner-header">
+                    <span id="generation-banner-eon" class="generation-banner-title"></span>
+                    <span id="generation-banner-age" class="metric-value"></span>
+                    <span id="generation-banner-progress" class="metric-warm"></span>
+                </div>
+                <div class="generation-progress-track">
+                    <div id="generation-progress-fill" class="generation-progress-fill"></div>
+                </div>
+                <div class="generation-banner-footer">
+                    <span class="surface-clock-status">Seed <span id="generation-banner-seed" class="metric-value"></span> · Elapsed <span id="generation-banner-wall-time" class="metric-value"></span></span>
+                    <span id="generation-banner-status" class="surface-clock-status">Drag to orbit · Scroll to zoom · Landing unlocks at 4.50 billion years</span>
+                    <button id="retry-planet-generation" class="time-jump-button landing-confirm-button" style="display: none;">Retry generation</button>
+                </div>
+            </div>
+            <div id="choose-landing-section" class="generation-banner-section" style="display: none;">
+                <div class="generation-banner-header">
+                    <span class="generation-banner-title">Choose landing site</span>
+                    <span id="landing-site-coordinates" class="metric-value"></span>
+                    <span class="surface-clock-status">21 Dec 0000 · Local solar <span id="landing-site-solar-time" class="metric-value"></span></span>
+                </div>
+                <div class="generation-banner-metrics">
+                    <span class="metric-label">Elevation <span id="landing-site-elevation" class="metric-value"></span></span>
+                    <span class="metric-label">Temperature <span id="landing-site-temperature" class="metric-warm"></span></span>
+                    <span class="metric-label">Solid layer <span id="landing-site-solid-depth" class="metric-value"></span></span>
+                </div>
+                <div class="generation-banner-footer">
+                    <span class="surface-clock-status">Click anywhere on the globe to preview a landing site · Press Enter or click Land here</span>
+                    <button id="confirm-landing-site" class="time-jump-button landing-confirm-button">Land here</button>
+                </div>
             </div>
         </div>
     </div>

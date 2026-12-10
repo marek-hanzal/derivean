@@ -11,11 +11,27 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <SDL3/SDL.h>
+#include <cmath>
 #include <glm/geometric.hpp>
+#include <optional>
 
 namespace derivean::application {
 
 using namespace engine::surfaceExplorer;
+
+namespace {
+
+[[nodiscard]] render::world::SurfaceLocationMarker buildNorthHeadingMarker(const glm::dvec3& unitDirection) noexcept {
+    const glm::dvec3 normalizedDirection = glm::normalize(unitDirection);
+    const glm::dvec3 poleReference = std::abs(normalizedDirection.y) < 0.999
+        ? glm::dvec3{0.0, 1.0, 0.0}
+        : glm::dvec3{1.0, 0.0, 0.0};
+    const glm::dvec3 localNorth = glm::normalize(
+        poleReference - normalizedDirection * glm::dot(poleReference, normalizedDirection));
+    return render::world::SurfaceLocationMarker{normalizedDirection, localNorth};
+}
+
+} // namespace
 
 bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& graphicsDevice,
     render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector, const SurfaceExplorer& explorer,
@@ -39,11 +55,20 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
     if (screen != nullptr) {
         const float aspectRatio = input::computeDrawableAspectRatio(width, height);
         if (navigation.opened) {
-            const auto view = readSurfaceExplorerView(explorer, radiusMeters);
-            const render::world::SurfaceLocationMarker marker{
-                surfaceDirectionToWorld(explorer, view.radialUp),
-                surfaceDirectionToWorld(explorer, glm::cross(view.radialUp, view.right)),
-            };
+            std::optional<render::world::SurfaceLocationMarker> marker;
+            if (navigation.sessionStage == PlanetSessionStage::Generating) {
+                marker = std::nullopt;
+            } else if ((navigation.sessionStage == PlanetSessionStage::ChooseLanding ||
+                        navigation.sessionStage == PlanetSessionStage::GenerationInspector) &&
+                       navigation.pickedSurfaceDirection) {
+                marker = buildNorthHeadingMarker(*navigation.pickedSurfaceDirection);
+            } else {
+                const auto view = readSurfaceExplorerView(explorer, radiusMeters);
+                marker = render::world::SurfaceLocationMarker{
+                    surfaceDirectionToWorld(explorer, view.radialUp),
+                    surfaceDirectionToWorld(explorer, glm::cross(view.radialUp, view.right)),
+                };
+            }
             drawn = renderer.drawNavigationGlobe(commands, screen, navigation.camera, aspectRatio, temperatureKelvin,
                 static_cast<float>(simulation::postImpact::bareSurfaceEmissivity), marker,
                 surfaceMap, navigation.mapMode, navigation.showRegionGrid, skyLayout);

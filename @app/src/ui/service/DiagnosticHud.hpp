@@ -4,6 +4,9 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "orbit/time/type/DesktopTimeControl.hpp"
 #include "planet-event-map/service/PlanetEventMapControls.hpp"
+#include "planet-landing-controls/service/PlanetLandingControls.hpp"
+#include "planet-session/schema/PlanetLaunchMode.hpp"
+#include "planet-session/schema/PlanetSessionStage.hpp"
 #include "planet-surface-inspector/service/PlanetSurfaceInspectorControls.hpp"
 #include "post-impact-origin-inspector/service/ImpactSeedControls.hpp"
 #include "ui/schema/HudClockTelemetry.hpp"
@@ -21,7 +24,7 @@
 #include <span>
 #include <vector>
 
-namespace derivean::application { struct PlanetSurfaceInspectorReading; struct SurfaceSkyObservation; }
+namespace derivean::application { struct PlanetGenerationDiagnosticsReading; struct PlanetSurfaceInspectorReading; struct SurfaceSkyObservation; }
 namespace derivean::render::world { struct PlanetSurfaceMap; }
 namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; struct PostImpactPlanetOrigin; }
 namespace derivean::simulation::astronomy { struct PlanetaryAstronomyState; struct LunarObservation; }
@@ -70,7 +73,13 @@ public:
     void publishSurfaceMoon(const simulation::astronomy::LunarObservation& moon);
     void publishSurfaceEclipse(const SurfaceSkyObservation& observation, bool observingFromSurface);
     void publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed,
-        bool livePlay = false, double fastForwardRemainingSeconds = 0.0);
+        bool livePlay = false, double fastForwardRemainingSeconds = 0.0,
+        PlanetSessionStage sessionStage = PlanetSessionStage::LivePlay,
+        PlanetLaunchMode launchMode = PlanetLaunchMode::Player);
+    bool initializePlanetLandingControls();
+    [[nodiscard]] bool takeLandingConfirmationRequested() noexcept;
+    [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
+    void publishPlanetGenerationDiagnostics(const PlanetGenerationDiagnosticsReading& reading);
     bool initializeImpactSeedControls();
     std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;
     void publishPostImpactPlanetOrigin(const simulation::postImpact::PostImpactPlanetOrigin& origin);
@@ -123,6 +132,7 @@ private:
     std::unique_ptr<PlanetSurfaceInspectorControls> planetSurfaceInspector_;
     std::unique_ptr<PlanetEventMapControls> planetEventControls_;
     std::unique_ptr<ImpactSeedControls> impactSeedControls_;
+    std::unique_ptr<PlanetLandingControls> planetLandingControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;
     std::vector<std::unique_ptr<OverlayModeButtonListener>> overlayModeListeners_;
     bool interfaceLibraryInitialized_ = false;

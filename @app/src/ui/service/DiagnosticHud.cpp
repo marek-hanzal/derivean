@@ -86,6 +86,7 @@ bool DiagnosticHud::initialize(
 }
 
 void DiagnosticHud::shutdown() noexcept {
+    planetLandingControls_.reset();
     impactSeedControls_.reset();
     planetEventControls_.reset();
     planetSurfaceInspector_.reset();

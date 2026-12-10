@@ -8,6 +8,7 @@ bool verifyRegionalSurfaceRelief();
 bool verifySurfaceCoolingSession();
 bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice);
 bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyEclipseOptics(const render::device::GraphicsDevice& graphicsDevice);

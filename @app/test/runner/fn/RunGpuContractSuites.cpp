@@ -27,6 +27,7 @@ constexpr GpuContractSuite suites[]{
     {"hud-upload-retry", "hudUploadRecovery", runDeviceContract<verifyHudUploadRecovery>},
     {"flat-map-longitude", "flatMapLongitude", [](const GpuContractContext&) { return verifyLongitudeSignFastContracts138(); }},
     {"surface-hud-layout", "surfaceHudLayout", runDeviceContract<verifySurfaceHudLayout>},
+    {"generation-lifecycle", "generationLifecycle", runDeviceContract<verifyGenerationLifecycleHud>},
     {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
     {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
     {"eclipse-optics", "eclipseOptics", runDeviceContract<verifyEclipseOptics>},

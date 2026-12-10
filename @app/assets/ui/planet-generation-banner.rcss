@@ -1,0 +1,74 @@
+.bottom-center-overlay-stack {
+    position: fixed;
+    left: 14dp;
+    right: 14dp;
+    bottom: 14dp;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10dp;
+    pointer-events: none;
+    z-index: 3;
+}
+
+.planet-generation-banner {
+    width: 560dp;
+    max-width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8dp;
+    padding: 12dp 16dp;
+    box-sizing: border-box;
+    pointer-events: auto;
+}
+
+.generation-banner-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8dp;
+    width: 100%;
+}
+
+.generation-banner-header,
+.generation-banner-metrics,
+.generation-banner-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10dp;
+}
+
+.generation-banner-title {
+    color: #e6f0ff;
+    font-weight: bold;
+    font-size: 13dp;
+}
+
+.generation-progress-track {
+    width: 100%;
+    height: 7dp;
+    background-color: #162234;
+    border: 1dp #344a6a;
+    border-radius: 4dp;
+    overflow: hidden;
+}
+
+.generation-progress-fill {
+    width: 0%;
+    height: 100%;
+    background-color: #e2954e;
+}
+
+.landing-confirm-button {
+    padding: 6dp 14dp;
+    font-weight: bold;
+    background-color: #274d7a;
+    border-color: #6ea2de;
+    color: #f4f9ff;
+}
+
+#generation-banner-status.is-warning,
+#ledger-relative-residual.is-warning {
+    color: #ff9c6e;
+}

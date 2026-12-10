@@ -63,12 +63,10 @@
 
 .surface-map-scale {
     display: none;
-    position: fixed;
-    bottom: 14dp;
-    left: 50%;
     width: 326dp;
     max-width: 86%;
-    transform: translateX(-50%);
+    box-sizing: border-box;
+    pointer-events: auto;
 }
 
 .surface-map-ramp {

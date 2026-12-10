@@ -5,6 +5,7 @@
 #include "threading/fn/PreferredNativeWorkerCount.hpp"
 #include "threading/service/NativeThreadPool.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <exception>
 
@@ -75,14 +76,17 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
         lock.unlock();
         if (reset) session = {};
         std::optional<simulation::postImpact::PostImpactPlanetCooling> result;
+        const auto stepStartTime = std::chrono::steady_clock::now();
         try {
             result = sampleSurfaceCooling(session, request, cancellation, executor);
         } catch (const std::exception& failure) {
             std::fprintf(stderr, "[surface] Cooling request failed: %s\n", failure.what());
         }
+        const double computeWallMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStartTime).count();
         lock.lock();
         if (revision == revision_ && !stop.stop_requested()) {
-            ready_ = SurfaceCoolingSnapshot{request.clock, std::move(result)};
+            ready_ = SurfaceCoolingSnapshot{request.clock, std::move(result), computeWallMilliseconds};
         }
     }
 }

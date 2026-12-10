@@ -6,19 +6,45 @@
 namespace derivean::application::ui {
 
 void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed,
-    bool livePlay, double fastForwardRemainingSeconds) {
+    bool livePlay, double fastForwardRemainingSeconds, PlanetSessionStage sessionStage, PlanetLaunchMode launchMode) {
     if (!document_) return;
-    if (auto* crosshair = document_->GetElementById("surface-crosshair")) {
-        crosshair->SetProperty("display", lookCaptured && !navigationOpen ? "block" : "none");
-    }
-    for (const char* identifier : {"jump-ten-years", "jump-thousand-years", "jump-hundred-thousand-years", "finish-planet-generation"}) {
-        if (auto* button = document_->GetElementById(identifier)) {
-            button->SetProperty("display", livePlay ? "none" : "inline-block");
+    const auto setDisplay = [&](const char* identifier, const char* displayValue) {
+        if (auto* element = document_->GetElementById(identifier)) {
+            element->SetProperty("display", displayValue);
         }
+    };
+
+    const bool playerGenerating = sessionStage == PlanetSessionStage::Generating;
+    const bool choosingLanding = sessionStage == PlanetSessionStage::ChooseLanding;
+    const bool generationInspectorMode =
+        launchMode == PlanetLaunchMode::GenerationInspector || sessionStage == PlanetSessionStage::GenerationInspector;
+
+    setDisplay("surface-crosshair", lookCaptured && !navigationOpen ? "block" : "none");
+    setDisplay("surface-time-controls", (playerGenerating || choosingLanding) ? "none" : "flex");
+    setDisplay("surface-clock", playerGenerating ? "none" : "flex");
+    setDisplay("surface-inspect-toggle", playerGenerating ? "none" : "inline-block");
+
+    const bool showInspectorGeologicalJumps = generationInspectorMode && !livePlay;
+    const bool showDefaultGenerationJumps = !generationInspectorMode && !livePlay;
+    for (const char* identifier : {"jump-one-hour", "jump-one-day", "jump-ten-days", "jump-hundred-days"}) {
+        setDisplay(identifier, showInspectorGeologicalJumps ? "none" : "inline-block");
     }
-    if (auto* liveJump = document_->GetElementById("jump-one-year")) {
-        liveJump->SetProperty("display", livePlay ? "inline-block" : "none");
+    for (const char* identifier : {"jump-ten-years", "jump-thousand-years", "jump-hundred-thousand-years"}) {
+        setDisplay(identifier, showDefaultGenerationJumps ? "inline-block" : "none");
     }
+    for (const char* identifier : {
+             "jump-hundred-years",
+             "jump-ten-thousand-years",
+             "jump-million-years",
+             "jump-ten-million-years",
+             "jump-hundred-million-years",
+             "jump-five-hundred-million-years",
+         }) {
+        setDisplay(identifier, showInspectorGeologicalJumps ? "inline-block" : "none");
+    }
+    setDisplay("finish-planet-generation", livePlay ? "none" : "inline-block");
+    setDisplay("jump-one-year", livePlay ? "inline-block" : "none");
+
     if (auto* status = document_->GetElementById("surface-clock-state")) {
         status->SetClass("is-warning", failed || computing);
         const std::string label = failed ? "Step failed" : fastForwardRemainingSeconds > 0.0

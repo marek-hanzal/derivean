@@ -10,6 +10,7 @@ namespace derivean::application {
 struct SurfaceCoolingSnapshot {
     simulation::time::SimulationClock clock;
     std::optional<simulation::postImpact::PostImpactPlanetCooling> cooling;
+    double computeWallMilliseconds = 0.0;
 };
 
 } // namespace derivean::application

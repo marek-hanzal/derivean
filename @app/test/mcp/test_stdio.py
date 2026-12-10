@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (376 lines).
+"""Exercise the released game through its MCP stdio entry point (401 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -101,6 +101,7 @@ def verify_planet(binary):
         assert response["error"]["code"] == -32602, response
         initial = client.call("game_get_state")
         assert initial["scene"] == "planet_surface" and initial["elapsedSeconds"] == 0
+        assert initial["sessionStage"] == "live_play" and initial["generationInspector"] is False
         physics = initial["physics"]
         assert 0 <= physics["playerRegion"]["index"] < physics["regionCount"]
         assert physics["maximumSurfaceTemperatureKelvin"] > physics["minimumSurfaceTemperatureKelvin"]
@@ -365,10 +366,34 @@ def verify_backpressure_shutdown(binary, *, close_input):
                 process.kill()
 
 
+def verify_generation_inspector_mcp(binary):
+    year_seconds = 365.25 * 86400
+    with open_game(binary, "--generation-inspector") as client:
+        discover(client)
+        initial = client.call("game_get_state")
+        assert initial["generationInspector"] is True, initial
+        assert initial["sessionStage"] == "generation_inspector", initial
+        assert initial["eon"] == "Hadean" and initial["generationProgressFraction"] == 0.0, initial
+        assert initial["conservationLedger"]["energyBalanceWithinTolerance"] is True
+        assert initial["benchmark"]["completedStepCount"] == 0
+        assert 0 <= initial["probedCell"]["regionIndex"] < initial["physics"]["regionCount"]
+
+        client.call("game_step", {"seconds": 1_000_000 * year_seconds})
+        stepped = client.await_step()
+        assert stepped["status"] == "ready" and stepped["sessionStage"] == "generation_inspector"
+        assert stepped["benchmark"]["completedStepCount"] >= 1
+        assert stepped["benchmark"]["cumulativeGenerationWallMilliseconds"] > 0.0
+        assert stepped["conservationLedger"]["energyBalanceWithinTolerance"] is True
+        assert stepped["conservationLedger"]["radiatedEnergyJoules"] > 0.0
+        assert stepped["generationProgressFraction"] > 0.0
+        print(f"Generation inspector MCP passed (1 Myr in {stepped['benchmark']['cumulativeGenerationWallMilliseconds']:.1f} ms)")
+
+
 if __name__ == "__main__":
     executable = Path(sys.argv[1] if len(sys.argv) > 1 else ".out/app/derivean").resolve()
     verify_planet(executable)
     verify_planet_generation_boundary(executable)
+    verify_generation_inspector_mcp(executable)
     verify_planet_melt_transfer(executable)
     verify_planet_lid(executable)
     verify_planet_events(executable)
