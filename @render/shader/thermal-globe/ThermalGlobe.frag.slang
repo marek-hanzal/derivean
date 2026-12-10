@@ -82,8 +82,11 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
         if (diagnosticMap) {
             globeColor = regionColor;
         } else {
-            const float sunlight = saturate(dot(normal, uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz)) *
+            float sunlight = saturate(dot(normal, uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz)) *
                 uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
+            if (sunlight > 0.0 && uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5) {
+                sunlight *= evaluatePlanetSolarVisibility(normal, uniforms.spaceSky.eclipseGeometry);
+            }
             const float previewFill = 0.017 + 0.020 * saturate(dot(normal, -ray));
             const float reflectedLight = uniforms.mapScaleAndVisibility.w > 0.5 ? 0.20 : previewFill + 0.44 * sunlight;
             const float3 emission = regionalMap ? compressThermalGlobeHighlights(regionColor) : input.previewEmissionRadiance;
@@ -103,14 +106,13 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
     }
 
     // Only the uncovered fraction of a limb pixel can receive light from the distant sky.
-    const float3 skyBackground = evaluateSpaceSkyBackground(input.worldRay, rightRayStep, downRayStep, uniforms.spaceSky);
-    const float3 skyRadiance = foregroundMoon ? skyBackground : lerp(skyBackground, moon.radiance, moon.coverage);
+    const float3 skyRadiance = compositeSpaceSky(input.worldRay, rightRayStep, downRayStep, pixelAngle, moon, uniforms.spaceSky);
     const float3 skyColor = applyAgxToneMapping(skyRadiance, exposure);
     float3 shadedColor;
     if (foregroundMoon) {
         const float3 globeLinear = diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor;
-        const float3 displayLinear = lerp(skyColor, globeLinear, planetCoverage);
-        shadedColor = encodeLinearToSrgb(lerp(displayLinear, foregroundMoonColor, moon.coverage));
+        const float3 planetAndMoon = lerp(globeLinear, foregroundMoonColor, moon.coverage);
+        shadedColor = encodeLinearToSrgb(lerp(skyColor, planetAndMoon, planetCoverage));
     } else {
         shadedColor = diagnosticMap ? lerp(encodeLinearToSrgb(skyColor), globeColor, planetCoverage) :
             encodeLinearToSrgb(lerp(skyColor, globeColor, planetCoverage));

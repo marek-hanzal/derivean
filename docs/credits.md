@@ -378,6 +378,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** Separable tent filtering and pixel integration for procedural point sources in `@render/shader/world/SiderealStarfield.slang`.
 - **van Oosterom, A., & Strackee, J. (1983).** *The Solid Angle of a Plane Triangle.* IEEE Transactions on Biomedical Engineering, 30(2), 125–126. https://doi.org/10.1109/TBME.1983.325207
   - **Informs:** Solid angle of each ray triangle of a perspective pixel for flux normalization in `@render/shader/world/SiderealStarfield.slang`.
+- **Pharr, M., Jakob, W., & Humphreys, G. (2023).** *Physically Based Rendering: From Theory to Implementation* (4th ed., §6.2). MIT Press. https://www.pbr-book.org/4ed/Shapes/Spheres
+  - **Informs:** Spherical ray intersection and the impact-parameter form of its discriminant in `@render/shader/space-sky/SolarPhotosphere.slang`. The solar limb profile uses the Eddington source below.
 - **Sobotka, T. (2023).** *AgX Image Formation / Display Transform (16.5 EV).* Blender 4.0 Color Management. https://github.com/sobotka/AgX
   - **Informs:** Hue-preserving Rec.2020 inset/outset 16.5 EV AgX tone mapping in `@render/shader/world/CameraDisplayTransform.slang` and the calibrated frame exposure (`0.94` at midday to `1.48` at night) in `@render/src/world/fn/RecordWorldColor.cpp`. The existing radiance calibrations use a `4.60` direct solar scale and `0.54` blackbody reference luminance at `1800 K`.
 - **Eddington, A. S. (1926).** *The Internal Constitution of the Stars.* Cambridge University Press; **Hestroffer, D., & Magnan, C. (1998).** *Wavelength dependency of the Solar limb darkening.* Astronomy & Astrophysics, 333, 338–342; and **Cox, A. N. (Ed.) (2000).** *Allen's Astrophysical Quantities* (4th ed., Chapter 14: *Sun*). AIP Press / Springer. https://doi.org/10.1007/978-1-4612-1186-0
@@ -441,7 +443,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Espenak, F. (2009).** *Key to Visibility of Lunar Eclipses.* NASA Goddard Space Flight Center. https://eclipse.gsfc.nasa.gov/LEvis/LEviskey.html
   - **Informs:** Penumbral, partial umbral and total umbral classes in `EvaluateLunarEclipse.cpp`, derived from the tangent cones of the modeled Sun and Earth spheres.
 - **Weisstein, E. W.** *Circle-Circle Intersection.* MathWorld, Wolfram Research. https://mathworld.wolfram.com/Circle-CircleIntersection.html
-  - **Informs:** The sum of the two circular segments used for apparent solar disk coverage in `ComputeSolarDiscOccultation.cpp`.
+  - **Informs:** The sum of the two circular segments used for apparent solar disk coverage in `ComputeSolarDiscOccultation.cpp` and direct-light visibility in `@render/shader/eclipse-light/SolarDiscVisibility.slang`.
 - **U.S. Naval Observatory, Astronomical Applications Department.** *Phases of the Moon and Percent of the Moon Illuminated.* https://aa.usno.navy.mil/faq/moon_phases
   - **Informs:** Geocentric ecliptic elongation for the phase names and the geometrically illuminated fraction seen by a specified observer.
 - **International Astronomical Union (2012).** *Resolution B2. On the re-definition of the astronomical unit of length.* XXVIII General Assembly, Beijing. https://www.iau.org/static/resolutions/IAU2012_English.pdf#page=3

@@ -1,0 +1,137 @@
+#pragma once
+
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
+#include "lunar-eclipse/fn/EvaluateLunarEclipse.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
+#include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
+#include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
+#include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
+#include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
+
+#include <array>
+#include <cmath>
+#include <optional>
+
+namespace derivean::application::test {
+
+struct EclipseSkyScene {
+    simulation::math::Vector3Double observer;
+    SurfaceSkyObservation observation;
+    render::world::SpaceSkyLayout layout;
+};
+
+inline std::optional<simulation::math::Vector3Double> findSolarShadowAxisObserver(
+    const simulation::astronomy::PlanetSkyAstronomyState& sky) {
+    using namespace simulation::math;
+    constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
+    const auto& moon = sky.moon.earthCenteredPositionMeters;
+    const auto shadowDirection = normalizeVector(subtractVectors(moon, sky.earthCenteredSunPositionMeters));
+    if (computeDotProduct(moon, shadowDirection) >= 0.0) return std::nullopt;
+    const auto closest = projectOntoTangentPlane(moon, shadowDirection);
+    const double squaredDistance = computeVectorLengthSquared(closest);
+    if (squaredDistance >= radius * radius) return std::nullopt;
+    return subtractVectors(closest, scaleVector(shadowDirection, std::sqrt(radius * radius - squaredDistance)));
+}
+
+inline EclipseSkyScene makeEclipseScene(const simulation::astronomy::PlanetSkyAstronomyState& sky,
+    const simulation::math::Vector3Double& observer) {
+    constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
+    const auto observation = observeSurfaceSky(sky, observer, radius);
+    return {observer, observation, render::world::buildPlanetSpaceSkyLayout(sky, observation.moon,
+        observation.solarEclipse, observation.lunarEclipse, radius)};
+}
+
+inline std::optional<std::array<EclipseSkyScene, 3>> findSolarEclipseScenes() {
+    using namespace simulation::astronomy;
+    using namespace simulation::math;
+    constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
+    const auto configuration = makePostImpactOrbitConfiguration();
+    const auto stateAtHour = [&](double hour) {
+        return evaluatePlanetSkyAstronomy(configuration, {simulation::chronology::planetGenerationEnd.epochSeconds, hour * 3600.0});
+    };
+    const auto totalSky = stateAtHour(7177.0);
+    const auto totalObserver = findSolarShadowAxisObserver(totalSky);
+    if (!totalObserver) return std::nullopt;
+    const auto total = makeEclipseScene(totalSky, *totalObserver);
+    if (total.observation.solarEclipse.kind != SolarDiscOccultationKind::Total) return std::nullopt;
+
+    const auto up = normalizeVector(*totalObserver);
+    const auto sideways = normalizeVector(computeCrossProduct({0.0, 1.0, 0.0}, up));
+    std::optional<EclipseSkyScene> partial;
+    for (int step = 1; step <= 60; ++step) {
+        const double angle = 0.005 * step;
+        const auto observer = scaleVector(addVectors(scaleVector(up, std::cos(angle)), scaleVector(sideways, std::sin(angle))), radius);
+        const auto scene = makeEclipseScene(totalSky, observer);
+        const double obscuration = scene.observation.solarEclipse.obscuredSolarDiscFraction;
+        if (scene.observation.solarEclipse.kind == SolarDiscOccultationKind::Partial && obscuration >= 0.25 && obscuration <= 0.70) {
+            partial = scene;
+            break;
+        }
+    }
+    if (!partial) return std::nullopt;
+
+    // Locate an annular event in the same live orbit used by the game.
+    constexpr int searchHours = 12 * 366 * 24;
+    for (int hour = 0; hour < searchHours; ++hour) {
+        const auto sky = stateAtHour(hour);
+        const auto observer = findSolarShadowAxisObserver(sky);
+        if (!observer) continue;
+        const auto scene = makeEclipseScene(sky, *observer);
+        if (scene.observation.solarEclipse.kind == SolarDiscOccultationKind::Annular &&
+            scene.observation.solarEclipse.obscuredSolarDiscFraction < 0.97) {
+            return std::array{*partial, scene, total};
+        }
+    }
+    return std::nullopt;
+}
+
+inline std::optional<std::array<EclipseSkyScene, 3>> findLunarEclipseScenes() {
+    using namespace simulation::astronomy;
+    using namespace simulation::math;
+    constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
+    const auto configuration = makePostImpactOrbitConfiguration();
+    const auto sceneAtHour = [&](double hour) {
+        const auto sky = evaluatePlanetSkyAstronomy(configuration,
+            {simulation::chronology::planetGenerationEnd.epochSeconds, hour * 3600.0});
+        return makeEclipseScene(sky, scaleVector(normalizeVector(sky.moon.earthCenteredPositionMeters), radius));
+    };
+    const auto total = sceneAtHour(3277.5);
+    if (total.observation.lunarEclipse != LunarEclipseKind::Total) return std::nullopt;
+    std::optional<EclipseSkyScene> partial;
+    std::optional<EclipseSkyScene> penumbral;
+    for (int step = 1; step <= 120; ++step) {
+        const auto scene = sceneAtHour(3277.5 - step * 0.05);
+        if (scene.observation.lunarEclipse == LunarEclipseKind::Partial) partial = scene;
+        if (scene.observation.lunarEclipse == LunarEclipseKind::Penumbral) {
+            penumbral = scene;
+            // Move farther into the partial phase for an easily visible umbral edge.
+            const auto stronger = sceneAtHour(3277.5 - step * 0.05 + 0.30);
+            if (stronger.observation.lunarEclipse == LunarEclipseKind::Partial) partial = stronger;
+            break;
+        }
+    }
+    if (!partial || !penumbral) return std::nullopt;
+    return std::array{*penumbral, *partial, total};
+}
+
+inline std::optional<double> findLunarTotalityFromSpawn() {
+    using namespace simulation::astronomy;
+    using namespace simulation::math;
+    const auto spawn = buildSurfaceSpawn();
+    const Vector3Double up{spawn.up.x, spawn.up.y, spawn.up.z};
+    constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
+    const auto configuration = makePostImpactOrbitConfiguration();
+    constexpr int searchIntervals = 2 * 366 * 24 * 4;
+    for (int interval = 0; interval < searchIntervals; ++interval) {
+        const double seconds = 900.0 * interval;
+        const auto sky = evaluatePlanetSkyAstronomy(configuration, {simulation::chronology::planetGenerationEnd.epochSeconds, seconds});
+        if (evaluateLunarEclipse(sky, radius) == LunarEclipseKind::Total &&
+            computeDotProduct(up, normalizeVector(sky.moon.earthCenteredPositionMeters)) > 0.3) return seconds;
+    }
+    return std::nullopt;
+}
+
+} // namespace derivean::application::test

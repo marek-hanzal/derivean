@@ -1,5 +1,7 @@
 #pragma once
 
+#include "eclipse-light/SolarDiscVisibility.slang"
+
 struct SpaceSkyLayout {
     float4 sunDirectionAndIrradianceScale;
     float4 moonDirectionAndAngularRadius;
@@ -9,4 +11,6 @@ struct SpaceSkyLayout {
     float4 galacticAxisCenter;
     float4 galacticAxisEast;
     float4 galacticAxisNorth;
+    EclipseGeometry eclipseGeometry;
+    float4 solarDiscAndEclipseModes;
 };

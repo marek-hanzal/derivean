@@ -1,5 +1,7 @@
 #pragma once
 
+#include "eclipse-light/schema/EclipseGeometry.hpp"
+
 #include <glm/vec4.hpp>
 
 namespace derivean::render::world {
@@ -13,8 +15,10 @@ struct alignas(16) SpaceSkyLayout {
     glm::vec4 galacticAxisCenter;
     glm::vec4 galacticAxisEast;
     glm::vec4 galacticAxisNorth;
+    EclipseGeometry eclipseGeometry{};
+    glm::vec4 solarDiscAndEclipseModes{}; // Sine of solar angular radius, total occultation, lunar eclipse, planet shadow possible.
 };
 
-static_assert(sizeof(SpaceSkyLayout) == 128U);
+static_assert(sizeof(SpaceSkyLayout) == 176U);
 
 } // namespace derivean::render::world

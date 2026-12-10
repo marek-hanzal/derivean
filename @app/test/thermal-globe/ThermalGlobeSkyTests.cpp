@@ -1,8 +1,9 @@
-// 269 lines. All probes share the same offscreen globe pipeline and readback.
+// 285 lines. All probes share the same offscreen globe pipeline and readback.
 #include "GpuContractTests.hpp"
 #include "LunarDiscChecks.hpp"
 #include "ThermalGlobeMapChecks.hpp"
 #include "ThermalGlobeMarkerChecks.hpp"
+#include "eclipse/CenteredSolarShadow.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
@@ -10,6 +11,7 @@
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
+#include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
@@ -230,8 +232,14 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     equatorialView.orbitalElevationRadians = 0.0f;
     const auto postImpactNoon = simulation::astronomy::evaluatePlanetSkyAstronomy({}, {});
     const auto postImpactNight = simulation::astronomy::evaluatePlanetSkyAstronomy({}, {postImpactNoon.planet.solarDaySeconds / 2.0});
-    const auto daySky = render::world::buildPlanetSpaceSkyLayout(postImpactNoon, {});
-    const auto nightSky = render::world::buildPlanetSpaceSkyLayout(postImpactNight, {});
+    constexpr double planetRadiusMeters = 6'371'000.0;
+    const auto buildGlobeSky = [](const simulation::astronomy::PlanetSkyAstronomyState& sky) {
+        const auto observation = observeSurfaceSky(sky, {}, planetRadiusMeters);
+        return render::world::buildPlanetSpaceSkyLayout(sky, {}, observation.solarEclipse,
+            observation.lunarEclipse, planetRadiusMeters);
+    };
+    const auto daySky = buildGlobeSky(postImpactNoon);
+    const auto nightSky = buildGlobeSky(postImpactNight);
     const auto measurePlanetCenter = [&](const render::world::SpaceSkyLayout& sky) {
         if (!renderFrame(equatorialView, 181.0f, nullptr, false, std::nullopt,
                 engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, &sky)) return -1;
@@ -241,6 +249,13 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     };
     const int noonRed = measurePlanetCenter(daySky);
     const int midnightRed = measurePlanetCenter(nightSky);
+    auto eclipseSky = daySky;
+    eclipseSky.solarDiscAndEclipseModes.w = 1.0f;
+    eclipseSky.eclipseGeometry = centerSolarShadowOn({1.0f, 0.0f, 0.0f}, glm::vec3(daySky.sunDirectionAndIrradianceScale));
+    const int eclipseRed = measurePlanetCenter(eclipseSky);
+    const bool eclipseBlocksSun = eclipseRed >= 0 && std::abs(eclipseRed - midnightRed) <= 1;
+    std::printf("[thermal-globe-eclipse] Greenwich daylight %d, eclipse %d, night %d (%s).\n",
+        noonRed, eclipseRed, midnightRed, eclipseBlocksSun ? "PASS" : "FAIL");
     const bool daylightMoves = midnightRed >= 0 && noonRed > midnightRed + 30;
     std::printf("[thermal-globe-daylight] Greenwich at noon %d, midnight %d (%s).\n", noonRed, midnightRed,
         daylightMoves ? "PASS" : "FAIL");
@@ -263,7 +278,8 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         "limb Sun %.1f/%.1f and Moon %.1f/%.1f | 1440x900 submit-to-fence %.2f ms (%s).\n",
         litRim, nightSide, sun, zoomedSun, moon, zoomedMoon, ribbon, darkSky, coveredSun, visibleSun, coveredMoon, visibleMoon,
         initialFrameMilliseconds, passed ? "PASS" : "FAIL");
-    return verifyGlobeCameraMoonClearance() && passed && lunarPhases && daylightMoves && hotSurfaceKeepsColor && surfaceGlowFades && regionalMap && globeAxis && playerMarker;
+    return verifyGlobeCameraMoonClearance() && passed && lunarPhases && daylightMoves && eclipseBlocksSun &&
+        hotSurfaceKeepsColor && surfaceGlowFades && regionalMap && globeAxis && playerMarker;
 }
 
 } // namespace derivean::application::test

@@ -2,13 +2,20 @@
 
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 
-namespace derivean::simulation::astronomy { struct PlanetSkyAstronomyState; struct LunarObservation; }
+namespace derivean::simulation::astronomy {
+struct PlanetSkyAstronomyState;
+struct LunarObservation;
+struct SolarDiscOccultation;
+enum class LunarEclipseKind;
+}
 
 namespace derivean::render::world {
 
 [[nodiscard]] SpaceSkyLayout buildPlanetSpaceSkyLayout(
     const ::derivean::simulation::astronomy::PlanetSkyAstronomyState& sky,
-    const ::derivean::simulation::astronomy::LunarObservation& moon
+    const ::derivean::simulation::astronomy::LunarObservation& moon,
+    const ::derivean::simulation::astronomy::SolarDiscOccultation& solar,
+    ::derivean::simulation::astronomy::LunarEclipseKind lunarEclipse, double planetRadiusMeters
 ) noexcept;
 
 } // namespace derivean::render::world

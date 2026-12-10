@@ -1,4 +1,4 @@
-// 499 lines. The surface loop publishes the clock, seed, map, terrain and collision from one accepted snapshot.
+// 512 lines. The surface loop coordinates native input and publishes the clock, sky, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -9,9 +9,9 @@
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "eclipse-hud/constant/EclipseNames.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "lunar-hud/constant/LunarPhaseNames.hpp"
-#include "lunar-observation/fn/ObserveMoon.hpp"
 #include "mcp/service/McpSession.hpp"
 #include "mcp/type/McpTools.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
@@ -23,6 +23,7 @@
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-surface-astronomy/fn/ComputePlanetSkyObserverPosition.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
+#include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
 #include "planet-surface-drop/fn/PlaceSurfaceLedge.hpp"
@@ -45,6 +46,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-eclipse-look/fn/LookTowardEclipse.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
@@ -162,9 +164,9 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     SimulationClock astronomyClock{};
     const auto orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
     auto astronomy = simulation::astronomy::evaluatePlanetSkyAstronomy(orbitConfiguration, astronomyClock);
-    const auto observeSkyMoon = [&](const simulation::astronomy::PlanetSkyAstronomyState& sky) {
-        return simulation::astronomy::observeMoon(sky,
-            computePlanetSkyObserverPosition(explorer, heatingPatch.relief, navigation, radiusMeters));
+    const auto readSky = [&] {
+        return observeSurfaceSky(astronomy,
+            computePlanetSkyObserverPosition(explorer, heatingPatch.relief, navigation, radiusMeters), radiusMeters);
     };
     const auto synchronizeAstronomy = [&] {
         if (areSimulationClocksEqual(confirmedClock, astronomyClock)) return;
@@ -276,7 +278,8 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
             physics["coveredMeltFlow"] = coveredMeltFlow ? readPlanetCoveredMeltMcp(*coveredMeltFlow) : nlohmann::json(nullptr);
             const auto& reportedTarget = advancing ? targetClock : computing ? requestedClock : confirmedClock;
             const auto calendar = readPlanetCalendarDate(confirmedClock);
-            const auto moon = observeSkyMoon(astronomy);
+            const auto sky = readSky();
+            const auto& moon = sky.moon;
             return nlohmann::json{
                 {"scene", "planet_surface"},
                 {"status", failed ? "failed" : (computing || advancing) ? "computing" : "ready"},
@@ -297,6 +300,10 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                 {"moon", {{"phase", ui::nameOfLunarPhase(moon.phase)}, {"illuminatedFraction", moon.illuminatedFraction},
                     {"distanceMeters", moon.distanceMeters}, {"angularRadiusRadians", moon.angularRadiusRadians},
                     {"directionUnit", {moon.directionUnit.coordinateX, moon.directionUnit.coordinateY, moon.directionUnit.coordinateZ}}}},
+                {"eclipse", {{"solarKind", ui::nameOfSolarEclipse(sky.solarEclipse.kind)},
+                    {"obscuredSolarDiscFraction", sky.solarEclipse.obscuredSolarDiscFraction},
+                    {"solarAngularRadiusRadians", sky.solarEclipse.solarAngularRadiusRadians},
+                    {"lunarKind", ui::nameOfLunarEclipse(sky.lunarEclipse)}, {"moonAboveHorizon", sky.moonAboveHorizon}}},
                 {"physics", std::move(physics)},
             };
         },
@@ -344,6 +351,10 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
                     viewport = resized;
                     inspector.resizeViewport(resized->pixelWidth, resized->pixelHeight, input::computeWindowPixelDensity(*resized));
                 }
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_E && !event.key.repeat && !navigation.opened) {
+                if (lookTowardEclipse(explorer, readSky(), radiusMeters)) teleport.cancel();
+                continue;
             }
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_J && !event.key.repeat && !navigation.opened) {
                 if (placeExplorerAtLidDeformation(explorer, heatingPatch.relief, radiusMeters)) teleport.cancel();
@@ -459,10 +470,12 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
         const auto playerDirection = surfaceExplorerDirection(explorer, radiusMeters);
         const auto playerCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(
             {playerDirection.x, playerDirection.y, playerDirection.z});
-        const auto moon = observeSkyMoon(astronomy);
-        const auto skyLayout = render::world::buildPlanetSpaceSkyLayout(astronomy, moon);
+        const auto sky = readSky();
+        const auto skyLayout = render::world::buildPlanetSpaceSkyLayout(astronomy, sky.moon, sky.solarEclipse,
+            sky.lunarEclipse, radiusMeters);
         inspector.publishSurfaceSolarClock(confirmedClock, playerCoordinates.longitudeDegrees, astronomy.planet);
-        inspector.publishSurfaceMoon(moon);
+        inspector.publishSurfaceMoon(sky.moon);
+        inspector.publishSurfaceEclipse(sky, !navigation.opened);
         const auto region = currentRegion();
         const double localTemperature = coolingReadings.planet->surfaceTemperaturesKelvin[region];
         inspector.publishPlanetMap(navigation.opened, navigation.mapMode, surfaceMap, region);

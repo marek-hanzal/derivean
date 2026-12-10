@@ -20,6 +20,7 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
 bool verifySurfaceHeatingControls(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice);
 bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyEclipseOptics(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySegregationInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyMixtureInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyCoupledSettlingInspector(const render::device::GraphicsDevice& graphicsDevice);

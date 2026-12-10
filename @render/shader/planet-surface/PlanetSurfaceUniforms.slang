@@ -26,6 +26,7 @@ struct PlanetSurfaceUniforms {
     uint firstFixtureFaceIndex;
     float fixtureLayersPerMeter;
     float4 fixtureCellEmissions[16];
+    EclipseGeometry localEclipseGeometry;
 };
 
 struct PlanetSurfaceVertexOutput {
@@ -38,6 +39,7 @@ struct PlanetSurfaceVertexOutput {
     nointerpolation float terrainElevation : TEXCOORD5;
     nointerpolation float materialLayersPerMeter : TEXCOORD6;
     float solarAltitudeSine : TEXCOORD7;
+    float3 planetCenteredPosition : TEXCOORD8;
 };
 
 struct PlanetSurfaceSkyUniforms {

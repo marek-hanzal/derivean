@@ -83,6 +83,7 @@ constexpr GpuContractSuite suites[]{
     {"surface-hud-layout", "surfaceHudLayout", runDeviceContract<verifySurfaceHudLayout>},
     {"surface-heating", "surfaceHeating", runDeviceContract<verifySurfaceHeatingControls>},
     {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
+    {"eclipse-optics", "eclipseOptics", runDeviceContract<verifyEclipseOptics>},
     {"thermal-globe-time", {}, runDeviceContract<verifyThermalGlobeTime>},
     {"segregation-inspector", {}, runDeviceContract<verifySegregationInspector>},
     {"mixture-inspector", {}, runDeviceContract<verifyMixtureInspector>},

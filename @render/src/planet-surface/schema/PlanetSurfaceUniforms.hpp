@@ -1,5 +1,6 @@
 #pragma once
 
+#include "eclipse-light/schema/EclipseGeometry.hpp"
 #include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
 #include "surface-voxel-mesh/schema/SurfaceVoxelFace.hpp"
 
@@ -31,11 +32,13 @@ struct alignas(16) PlanetSurfaceUniforms {
     std::uint32_t firstFixtureFaceIndex = 0U;
     float fixtureLayersPerMeter = 0.0f;
     alignas(16) std::array<glm::vec4, maximumFixtureThermalCells> fixtureCellEmissions{};
+    EclipseGeometry localEclipseGeometry{};
 };
 
 static_assert(offsetof(PlanetSurfaceUniforms, fixtureCellEmissions) == 2800U);
 static_assert(offsetof(PlanetSurfaceUniforms, firstFixtureFaceIndex) == 2788U);
 static_assert(offsetof(PlanetSurfaceUniforms, fixtureLayersPerMeter) == 2792U);
-static_assert(sizeof(PlanetSurfaceUniforms) == 3056U);
+static_assert(offsetof(PlanetSurfaceUniforms, localEclipseGeometry) == 3056U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 3088U);
 
 } // namespace derivean::render::world

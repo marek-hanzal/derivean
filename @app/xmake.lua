@@ -131,6 +131,7 @@ target("derivean-gpu-tests")
         "src/thermal-circulation-inspector/**.cpp",
         "src/post-impact-inspector/**.cpp", "src/post-impact-cooling-inspector/**.cpp",
         "src/planet-surface-astronomy/**.cpp", "src/planet-surface-heating/**.cpp",
+        "src/surface-eclipse-look/**.cpp", "src/eclipse-hud/**.cpp",
         "src/planet-surface-clock/**.cpp", "src/planet-surface-inspector/**.cpp",
         "src/planet-melt-transfer-inspector/**.cpp", "src/planet-covered-melt-inspector/**.cpp",
         "src/free-surface-inspector/fn/PublishStripProfile.cpp",

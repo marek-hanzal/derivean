@@ -32,11 +32,13 @@ PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint i
     const float3 siteSouth = uniforms.heatingPatchSouth.xyz;
     const float3 siteUp = uniforms.heatingPatchUp.xyz;
     const float3 outward = normalize(siteUp + siteEast * (coordinate.x / radius) + siteSouth * (coordinate.y / radius));
-    const float3 point = uniforms.heatingPatchOrigin.xyz + siteEast * sitePoint.x + siteUp * sitePoint.y + siteSouth * sitePoint.z;
+    const float3 point = uniforms.heatingPatchOrigin.xyz + siteEast * sitePoint.x + siteUp * sitePoint.y +
+        siteSouth * sitePoint.z + outward * elevation;
 
     PlanetSurfaceVertexOutput output;
     output.clipPosition = mul(uniforms.viewProjection,
-        float4(point + outward * elevation - uniforms.eyeMetersAndRadius.xyz, 1.0));
+        float4(point - uniforms.eyeMetersAndRadius.xyz, 1.0));
+    output.planetCenteredPosition = point / radius + float3(0.0, 1.0, 0.0);
     const float3 radialNormal = layers.z == -2.0 ? -outward : outward;
     output.radialNormal = eastFacing ? siteEast * layers.z : southFacing ? siteSouth * layers.z : radialNormal;
     const float3 faceNormal = eastFacing ? float3(layers.z, 0.0, 0.0) :
@@ -58,17 +60,21 @@ float3 projectElevatedRoof(float2 chart, float elevation, float radius) {
     return projectChart(chart, radius) + normalize(float3(chart.x / radius, 1.0, chart.y / radius)) * elevation;
 }
 
-float4 projectSurfaceClip(float2 chart, float elevation, float radius) {
-    return mul(uniforms.viewProjection,
-        float4(projectElevatedRoof(chart, elevation, radius) - uniforms.eyeMetersAndRadius.xyz, 1.0));
+float4 projectSurfaceClip(float3 point) {
+    return mul(uniforms.viewProjection, float4(point - uniforms.eyeMetersAndRadius.xyz, 1.0));
 }
 
-float4 projectStitchedSurface(float2 chart, float2 offset, float elevation, float radius) {
-    if (all(offset == 0.0)) return projectSurfaceClip(chart, elevation, radius);
+float4 projectStitchedSurface(float2 chart, float2 offset, float elevation, float radius, out float3 point) {
+    if (all(offset == 0.0)) {
+        point = projectElevatedRoof(chart, elevation, radius);
+        return projectSurfaceClip(point);
+    }
     // Interpolate the actual clip-space endpoints used by the adjacent coarse roof.
     // The odd vertex keeps its own texture address on the chord.
-    return 0.5 * (projectSurfaceClip(chart - offset, elevation, radius) +
-        projectSurfaceClip(chart + offset, elevation, radius));
+    const float3 first = projectElevatedRoof(chart - offset, elevation, radius);
+    const float3 second = projectElevatedRoof(chart + offset, elevation, radius);
+    point = 0.5 * (first + second);
+    return 0.5 * (projectSurfaceClip(first) + projectSurfaceClip(second));
 }
 
 PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceIdentifier, float radius) {
@@ -90,7 +96,9 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     const float3 tangent = float3(edgeDirection.x, 0.0, edgeDirection.y);
 
     PlanetSurfaceVertexOutput output;
-    output.clipPosition = projectStitchedSurface(chart, stitch, elevation, radius);
+    float3 point;
+    output.clipPosition = projectStitchedSurface(chart, stitch, elevation, radius, point);
+    output.planetCenteredPosition = point / radius + float3(0.0, 1.0, 0.0);
     output.radialNormal = normalize(cross(tangent, outward));
     output.materialCoordinatesMeters = float3(occupiedCell.x, elevation, occupiedCell.y);
     output.heatingCoordinates = 0.0;
@@ -118,7 +126,9 @@ PlanetSurfaceVertexOutput drawSurfaceRoof(float2 grid, float2 coarseChordOffset,
     const float2 stitch = (float2(stitchEast, stitchSouth) + coarseChordOffset) * spacing;
     PlanetSurfaceVertexOutput output;
     output.radialNormal = outward;
-    output.clipPosition = projectStitchedSurface(chart, stitch, elevation, radius);
+    float3 point;
+    output.clipPosition = projectStitchedSurface(chart, stitch, elevation, radius, point);
+    output.planetCenteredPosition = point / radius + float3(0.0, 1.0, 0.0);
     output.materialCoordinatesMeters = float3(chart.x,
         elevation - 0.5 / float(uniforms.surfaceGrid.z), chart.y);
     output.heatingCoordinates = float3(dot(position, uniforms.heatingPatchEast.xyz) + uniforms.heatingPatchEast.w,
