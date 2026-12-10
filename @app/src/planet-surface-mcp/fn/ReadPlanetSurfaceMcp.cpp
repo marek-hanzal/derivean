@@ -140,14 +140,23 @@ namespace {
     };
 }
 
-[[nodiscard]] nlohmann::json readMeltCooling(const std::optional<simulation::postImpact::PostImpactMeltCoolingReading>& cooling) {
+[[nodiscard]] nlohmann::json readMeltCooling(const std::optional<simulation::postImpact::PostImpactMeltCoolingReading>& cooling,
+    const engine::surfaceExplorer::RegionalSurfaceRelief& relief) {
     if (!cooling) return nullptr;
+    const auto& first = relief.columns[cooling->regions[0]];
+    const auto& second = relief.columns[cooling->regions[1]];
     return {
+        {"edgeIndex", cooling->edgeIndex},
         {"regions", cooling->regions},
+        {"pressureAnomaliesPascals", cooling->pressureAnomaliesPascals},
+        {"coverDisplacementsMeters", cooling->coverDisplacementsMeters},
+        {"coverGravitationalEnergyJoules", cooling->coverGravitationalEnergyJoules},
+        {"occupiedTopLayers", {first.topLayer, second.topLayer}},
         {"massesKilograms", cooling->massesKilograms},
         {"enthalpiesJoules", cooling->enthalpiesJoules},
         {"startAgeSeconds", cooling->startAgeSeconds},
         {"finishAgeSeconds", cooling->finishAgeSeconds},
+        {"durationSeconds", cooling->durationSeconds},
         {"netMassTowardSecondKilograms", cooling->netMassTowardSecondKilograms},
         {"netEnthalpyTowardSecondJoules", cooling->netEnthalpyTowardSecondJoules},
         {"preparationWorkJoules", cooling->preparationWorkJoules},
@@ -185,7 +194,7 @@ nlohmann::json readPlanetSurfaceMcp(const simulation::postImpact::PostImpactPlan
         {"lidSupport", planet.lidDeformation ? readLidSupport(*planet.lidDeformation) : nlohmann::json(nullptr)},
         {"lidTransport", planet.lidTransport ? readLidTransport(*planet.lidTransport, relief) : nlohmann::json(nullptr)},
         {"meltConnection", planet.meltConnection ? readMeltConnection(*planet.meltConnection) : nlohmann::json(nullptr)},
-        {"meltCooling", readMeltCooling(planet.meltCooling)},
+        {"meltCooling", readMeltCooling(planet.meltCooling, relief)},
         {"playerRegion", {
             {"index", regionIndex},
             {"surfaceTemperatureKelvin", planet.surfaceTemperaturesKelvin[regionIndex]},

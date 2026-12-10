@@ -1,8 +1,8 @@
 #include "granular-material/constant/AquariumSandReference.hpp"
-#include "granular-surface-lab/constant/GranularSurfaceLabReference.hpp"
-#include "granular-surface-lab/fn/MakeGranularLabBed.hpp"
-#include "granular-surface-lab/fn/MakeGranularSurfaceLab.hpp"
-#include "granular-surface-lab/fn/MeasureAxialCellEast.hpp"
+#include "granular-surface-fixture/constant/GranularSurfaceLabReference.hpp"
+#include "granular-surface-fixture/fn/MakeGranularLabBed.hpp"
+#include "granular-surface-fixture/fn/MakeGranularSurfaceLab.hpp"
+#include "granular-surface-fixture/fn/MeasureAxialCellEast.hpp"
 #include "granular-surface/fn/MeasureGranularSurface.hpp"
 #include "granular-surface/fn/RelaxGranularSurface.hpp"
 

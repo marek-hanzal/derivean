@@ -26,6 +26,25 @@ namespace {
     return enthalpyTowardSecondJoules;
 }
 
+void measurePressureAndCover(PostImpactCoveredMeltReading& reading, const PostImpactCoveredMeltFlow& flow,
+    double remainingOffsetKilograms) noexcept {
+    const auto& layer = flow.layer;
+    const double restoringPressurePerMeter = layer.referenceDensityKilogramsPerCubicMeter * layer.gravityMetersPerSecondSquared;
+    reading.compressionEnergyJoules = 0.0;
+    reading.coverGravitationalEnergyJoules = 0.0;
+    for (std::size_t side = 0; side < layer.regions.size(); ++side) {
+        const double signedMass = side == 0 ? remainingOffsetKilograms : -remainingOffsetKilograms;
+        const double pressure = signedMass * flow.pressureSensitivityPascalsPerKilogram[side];
+        const double displacement = pressure / restoringPressurePerMeter;
+        const double referenceVolume = layer.massesKilograms[side] / layer.referenceDensityKilogramsPerCubicMeter;
+        reading.pressureAnomaliesPascals[side] = pressure;
+        reading.coverDisplacementsMeters[side] = displacement;
+        reading.compressionEnergyJoules += 0.5 * pressure * (pressure / flow.bulkModulusPascals) * referenceVolume;
+        reading.coverGravitationalEnergyJoules += 0.5 * pressure * displacement * layer.surfaceAreasSquareMeters[side];
+    }
+    reading.pressureDifferencePascals = reading.pressureAnomaliesPascals[0] - reading.pressureAnomaliesPascals[1];
+}
+
 } // namespace
 
 std::optional<PostImpactCoveredMeltFlow> startPostImpactCoveredMeltFlow(
@@ -33,14 +52,21 @@ std::optional<PostImpactCoveredMeltFlow> startPostImpactCoveredMeltFlow(
     if (!std::isfinite(preparedFirstCellMassFraction) || std::abs(preparedFirstCellMassFraction) > coveredMeltControlMassFraction ||
         !(layer.crossSectionSquareMeters > 0) || !(layer.centerDistanceMeters > 0) ||
         !(layer.referenceDensityKilogramsPerCubicMeter > 0) ||
+        !(layer.gravityMetersPerSecondSquared > 0) ||
+        !(layer.surfaceAreasSquareMeters[0] > 0 && layer.surfaceAreasSquareMeters[1] > 0) ||
         !(layer.referencePressurePascals >= 0 && layer.referencePressurePascals <= dryPeridotiteMeltMeasuredPressureLimitPascals) ||
         !(layer.massesKilograms[0] > 0 && layer.massesKilograms[1] > 0) ||
         !(layer.enthalpiesJoules[0] > 0 && layer.enthalpiesJoules[1] > 0)) return std::nullopt;
 
     const double bulkModulus = dryPeridotiteMeltBulkModulusAtZeroPressurePascals +
         dryPeridotiteMeltBulkModulusPressureDerivative * layer.referencePressurePascals;
-    // At fixed volumes, each side's pressure responds to its own fractional change in mass.
-    const double pressureChangePerKilogram = bulkModulus * (1.0 / layer.massesKilograms[0] + 1.0 / layer.massesKilograms[1]);
+    // Added mass compresses the melt and lifts its cover. Both volume responses share the same pressure anomaly.
+    std::array<double, 2> pressureSensitivity{};
+    for (std::size_t side = 0; side < layer.regions.size(); ++side) {
+        pressureSensitivity[side] = bulkModulus / (layer.massesKilograms[side] +
+            bulkModulus * layer.surfaceAreasSquareMeters[side] / layer.gravityMetersPerSecondSquared);
+    }
+    const double pressureChangePerKilogram = pressureSensitivity[0] + pressureSensitivity[1];
     const double angularFrequency = std::sqrt(pressureChangePerKilogram * layer.crossSectionSquareMeters / layer.centerDistanceMeters);
     const double duration = (0.5 * std::numbers::pi) / angularFrequency;
     const double smallerMass = std::min(layer.massesKilograms[0], layer.massesKilograms[1]);
@@ -50,14 +76,16 @@ std::optional<PostImpactCoveredMeltFlow> startPostImpactCoveredMeltFlow(
     if (!std::isfinite(duration) || duration <= 0.0 || !std::isfinite(initialOffset) ||
         std::abs(equilibriumOffset) > coveredMeltControlMassFraction * smallerMass) return std::nullopt;
 
-    PostImpactCoveredMeltReading initial{.elapsedSeconds = 0.0, .massesKilograms = layer.massesKilograms,
-        .enthalpiesJoules = layer.enthalpiesJoules, .pressureDifferencePascals = pressureChangePerKilogram * initialOffset};
-    if (!exchangeLiquid(initial, -preparedMass)) return std::nullopt;
-    initial.compressionEnergyJoules = 0.5 * initial.pressureDifferencePascals * initialOffset /
-        layer.referenceDensityKilogramsPerCubicMeter;
-    if (!std::isfinite(initial.compressionEnergyJoules)) return std::nullopt;
-    return PostImpactCoveredMeltFlow{layer, initial, initial, initialOffset, pressureChangePerKilogram, angularFrequency,
+    auto flow = PostImpactCoveredMeltFlow{layer, {}, {}, initialOffset, pressureSensitivity, bulkModulus, angularFrequency,
         duration, preparedFirstCellMassFraction};
+    auto& initial = flow.initial;
+    initial.massesKilograms = layer.massesKilograms;
+    initial.enthalpiesJoules = layer.enthalpiesJoules;
+    if (!exchangeLiquid(initial, -preparedMass)) return std::nullopt;
+    measurePressureAndCover(initial, flow, initialOffset);
+    if (!std::isfinite(initial.compressionEnergyJoules + initial.coverGravitationalEnergyJoules)) return std::nullopt;
+    flow.accepted = initial;
+    return flow;
 }
 
 bool advancePostImpactCoveredMeltFlow(PostImpactCoveredMeltFlow& flow, double seconds) noexcept {
@@ -82,13 +110,12 @@ bool advancePostImpactCoveredMeltFlow(PostImpactCoveredMeltFlow& flow, double se
 
     const auto& layer = flow.layer;
     const double massPerFaceTravel = layer.referenceDensityKilogramsPerCubicMeter * layer.crossSectionSquareMeters;
-    reading.pressureDifferencePascals = flow.pressureChangePerTransferredKilogram * remainingOffset;
+    measurePressureAndCover(reading, flow, remainingOffset);
     reading.faceVelocityMetersPerSecond = -motion->displacementRatePerSecond / massPerFaceTravel;
     reading.kineticEnergyJoules = 0.5 * massPerFaceTravel * layer.centerDistanceMeters *
         reading.faceVelocityMetersPerSecond * reading.faceVelocityMetersPerSecond;
-    reading.compressionEnergyJoules = 0.5 * reading.pressureDifferencePascals * remainingOffset /
-        layer.referenceDensityKilogramsPerCubicMeter;
-    if (!std::isfinite(reading.kineticEnergyJoules + reading.compressionEnergyJoules)) return false;
+    if (!std::isfinite(reading.kineticEnergyJoules + reading.compressionEnergyJoules +
+        reading.coverGravitationalEnergyJoules)) return false;
     flow.accepted = reading;
     return true;
 }

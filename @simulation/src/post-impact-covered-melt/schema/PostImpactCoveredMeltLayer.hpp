@@ -17,6 +17,8 @@ struct PostImpactCoveredMeltLayer {
     double referencePressurePascals;
     std::array<double, 2> massesKilograms;
     std::array<double, 2> enthalpiesJoules;
+    std::array<double, 2> surfaceAreasSquareMeters;
+    double gravityMetersPerSecondSquared;
     double referencePressureDifferencePascals = 0.0;
 };
 

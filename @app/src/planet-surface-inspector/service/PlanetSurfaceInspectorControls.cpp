@@ -19,8 +19,8 @@ bool PlanetSurfaceInspectorControls::attach(Rml::ElementDocument& document) {
     inspector_ = document.GetElementById("surface-inspector");
     scroll_ = document.GetElementById("surface-inspector-scroll");
     toggleButton_ = document.GetElementById("surface-inspect-toggle");
-    constexpr std::array tabNames{"surface-inspect-location", "surface-inspect-planet", "surface-inspect-experiments"};
-    constexpr std::array pageNames{"surface-inspector-location", "surface-inspector-planet", "surface-inspector-experiments"};
+    constexpr std::array tabNames{"surface-inspect-location", "surface-inspect-planet"};
+    constexpr std::array pageNames{"surface-inspector-location", "surface-inspector-planet"};
     for (std::size_t index = 0; index < tabs_.size(); ++index) {
         tabs_[index] = document.GetElementById(tabNames[index]);
         pages_[index] = document.GetElementById(pageNames[index]);

@@ -17,43 +17,6 @@ float3 projectChart(float2 chartMeters, float radiusMeters) {
         chartMeters.y / length);
 }
 
-PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint instanceIdentifier, float radius) {
-    const SurfaceVoxelFace face = uniforms.voxelFaces[instanceIdentifier];
-    const float4 bounds = face.footprintMeters;
-    const float4 layers = face.elevationsAndMaterial;
-    const float2 fraction = float2(grid) / float(cellsPerChunkSide);
-    const bool wall = abs(layers.z) == 1.0;
-    const bool eastFacing = wall && bounds.x == bounds.z;
-    const bool southFacing = wall && !eastFacing;
-    const float2 coordinate = lerp(bounds.xy, bounds.zw, fraction);
-    const float elevation = lerp(layers.x, layers.y, eastFacing ? fraction.x : fraction.y);
-    const float3 sitePoint = projectChart(coordinate, radius);
-    const float3 siteEast = uniforms.heatingPatchEast.xyz;
-    const float3 siteSouth = uniforms.heatingPatchSouth.xyz;
-    const float3 siteUp = uniforms.heatingPatchUp.xyz;
-    const float3 outward = normalize(siteUp + siteEast * (coordinate.x / radius) + siteSouth * (coordinate.y / radius));
-    const float3 point = uniforms.heatingPatchOrigin.xyz + siteEast * sitePoint.x + siteUp * sitePoint.y + siteSouth * sitePoint.z;
-
-    PlanetSurfaceVertexOutput output;
-    output.clipPosition = mul(uniforms.viewProjection,
-        float4(point + outward * elevation - uniforms.eyeMetersAndRadius.xyz, 1.0));
-    const float3 radialNormal = layers.z == -2.0 ? -outward : outward;
-    output.radialNormal = eastFacing ? siteEast * layers.z : southFacing ? siteSouth * layers.z : radialNormal;
-    const float3 faceNormal = eastFacing ? float3(layers.z, 0.0, 0.0) :
-        southFacing ? float3(0.0, 0.0, layers.z) : float3(0.0, layers.z == -2.0 ? -1.0 : 1.0, 0.0);
-    output.materialLayersPerMeter = instanceIdentifier >= uniforms.firstFixtureFaceIndex ?
-        uniforms.fixtureLayersPerMeter : float(uniforms.surfaceGrid.z);
-    const float3 voxelSizeMeters = 1.0 / float3(uniforms.surfaceGrid.z, output.materialLayersPerMeter, uniforms.surfaceGrid.z);
-    // Sample the occupied side of the face on its own lattice.
-    output.materialCoordinatesMeters = float3(coordinate.x, elevation, coordinate.y) - faceNormal * (0.5 * voxelSizeMeters);
-    output.heatingCoordinates = float3(coordinate, 1.0);
-    output.materialRegion = layers.w;
-    output.materialFaceAxis = eastFacing ? 0u : southFacing ? 2u : 1u;
-    output.terrainElevation = elevation;
-    output.solarAltitudeSine = dot(outward, uniforms.localSunAndCellsPerSide.xyz);
-    return output;
-}
-
 float3 projectElevatedRoof(float2 chart, float elevation, float radius) {
     return projectChart(chart, radius) + normalize(float3(chart.x / radius, 1.0, chart.y / radius)) * elevation;
 }
@@ -93,11 +56,7 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     output.clipPosition = projectStitchedSurface(chart, stitch, elevation, radius);
     output.radialNormal = normalize(cross(tangent, outward));
     output.materialCoordinatesMeters = float3(occupiedCell.x, elevation, occupiedCell.y);
-    output.heatingCoordinates = 0.0;
-    output.materialRegion = 0.0;
     output.materialFaceAxis = eastFacing ? 0u : 2u;
-    output.terrainElevation = elevation;
-    output.materialLayersPerMeter = float(uniforms.surfaceGrid.z);
     output.solarAltitudeSine = dot(outward, uniforms.localSunAndCellsPerSide.xyz);
     return output;
 }
@@ -113,7 +72,6 @@ PlanetSurfaceVertexOutput drawSurfaceRoof(float2 grid, float2 coarseChordOffset,
         ((grid.y == 0 && (coarseEdges & 4u) != 0) || (grid.y == cellsPerChunkSide && (coarseEdges & 8u) != 0));
     const float spacing = chunk.z / float(cellsPerChunkSide);
     const float2 chart = chunk.xy + float2(grid) * spacing;
-    const float3 position = projectChart(chart, radius);
     const float3 outward = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
     const float2 stitch = (float2(stitchEast, stitchSouth) + coarseChordOffset) * spacing;
     PlanetSurfaceVertexOutput output;
@@ -121,13 +79,7 @@ PlanetSurfaceVertexOutput drawSurfaceRoof(float2 grid, float2 coarseChordOffset,
     output.clipPosition = projectStitchedSurface(chart, stitch, elevation, radius);
     output.materialCoordinatesMeters = float3(chart.x,
         elevation - 0.5 / float(uniforms.surfaceGrid.z), chart.y);
-    output.heatingCoordinates = float3(dot(position, uniforms.heatingPatchEast.xyz) + uniforms.heatingPatchEast.w,
-        dot(position, uniforms.heatingPatchSouth.xyz) + uniforms.heatingPatchSouth.w,
-        uniforms.heatingPatchUp.y + dot(position / radius, uniforms.heatingPatchUp.xyz));
-    output.materialRegion = 0.0;
     output.materialFaceAxis = 1u;
-    output.terrainElevation = elevation;
-    output.materialLayersPerMeter = float(uniforms.surfaceGrid.z);
     output.solarAltitudeSine = dot(outward, uniforms.localSunAndCellsPerSide.xyz);
     return output;
 }
@@ -150,7 +102,6 @@ PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint insta
         return drawSurfaceRoof(vertex.grid, vertex.coarseChordOffset, cellsPerChunkSide, chunk, elevation, radius);
     }
     const int2 grid = int2(vertexIdentifier % (cellsPerChunkSide + 1), vertexIdentifier / (cellsPerChunkSide + 1));
-    if (uniforms.surfaceGrid.w == 1u) return drawVoxelFace(grid, cellsPerChunkSide, instanceIdentifier, radius);
     return drawSurfaceRoof(float2(grid), float2(0.0), cellsPerChunkSide, surfaceGeometry[2u * instanceIdentifier],
         surfaceGeometry[2u * instanceIdentifier + 1u].x, radius);
 }

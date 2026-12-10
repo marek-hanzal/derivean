@@ -11,8 +11,13 @@ namespace derivean::engine::surfaceExplorer {
     RegionalSurfaceRelief result{};
     for (std::size_t region = 0; region < result.columns.size(); ++region) {
         const auto& contraction = cooling.surfaceContraction[region];
-        const double substrate = cooling.lidTransport ?
+        double substrate = cooling.lidTransport ?
             cooling.lidTransport->substrateVolumeChangeCubicMetersPerSquareMeter[region] : 0.0;
+        if (const auto& melt = cooling.meltCooling) {
+            for (std::size_t side = 0; side < melt->regions.size(); ++side) {
+                if (region == melt->regions[side]) substrate += melt->coverDisplacementsMeters[side];
+            }
+        }
         result.columns[region] = makeLidVoxelColumn(contraction.volumeChangeCubicMetersPerSquareMeter,
             contraction.solidDepthMeters, substrate, radiusMeters);
     }

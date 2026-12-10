@@ -17,7 +17,8 @@ bool verifyRelease() {
     const PostImpactCoveredMeltLayer layer{.edgeIndex = 5, .regions = {2, 4}, .shallowDepthMeters = 200,
         .deepDepthMeters = 210, .crossSectionSquareMeters = 20, .centerDistanceMeters = 100,
         .referenceDensityKilogramsPerCubicMeter = 4000, .referencePressurePascals = 1e9,
-        .massesKilograms = {1e7, 2e7}, .enthalpiesJoules = {2e13, 6e13}};
+        .massesKilograms = {1e7, 2e7}, .enthalpiesJoules = {2e13, 6e13},
+        .surfaceAreasSquareMeters = {250, 500}, .gravityMetersPerSecondSquared = 10.0};
     auto equal = startPostImpactCoveredMeltFlow(layer, 0.0);
     auto loaded = startPostImpactCoveredMeltFlow(layer, 1e-5);
     auto reverse = startPostImpactCoveredMeltFlow(layer, -1e-5);
@@ -30,6 +31,19 @@ bool verifyRelease() {
         !agrees(initial.enthalpiesJoules[0] - layer.enthalpiesJoules[0], 300'000'000) ||
         !advancePostImpactCoveredMeltFlow(*equal, duration) || equal->accepted.transferredMassKilograms != 0 ||
         equal->accepted.pressureDifferencePascals != 0 || equal->accepted.enthalpiesJoules != layer.enthalpiesJoules) return false;
+
+    const double restoringPressurePerMeter = layer.referenceDensityKilogramsPerCubicMeter * layer.gravityMetersPerSecondSquared;
+    const auto supportsAddedMass = [&](std::size_t side, double addedMass) {
+        const double pressure = initial.pressureAnomaliesPascals[side];
+        const double displacement = initial.coverDisplacementsMeters[side];
+        const double addedVolume = layer.surfaceAreasSquareMeters[side] * displacement;
+        constexpr double bulkModulusPascals = 31.3e9;
+        const double compressedVolume = layer.massesKilograms[side] / layer.referenceDensityKilogramsPerCubicMeter *
+            pressure / bulkModulusPascals;
+        return agrees(pressure, restoringPressurePerMeter * displacement) &&
+            agrees(addedVolume + compressedVolume, addedMass / layer.referenceDensityKilogramsPerCubicMeter);
+    };
+    if (!supportsAddedMass(0, 100.0) || !supportsAddedMass(1, -100.0)) return false;
 
     auto replay = *loaded;
     if (!advancePostImpactCoveredMeltFlow(*loaded, duration) ||
@@ -48,7 +62,8 @@ bool verifyRelease() {
         agrees(opposite.transferredEnthalpyJoules, -100 * reverseDonorEnthalpy) &&
         agrees(accepted.massesKilograms[0] + accepted.massesKilograms[1], 3e7) &&
         agrees(accepted.enthalpiesJoules[0] + accepted.enthalpiesJoules[1], 8e13) &&
-        agrees(accepted.kineticEnergyJoules + accepted.compressionEnergyJoules, initial.compressionEnergyJoules) &&
+        agrees(accepted.kineticEnergyJoules + accepted.compressionEnergyJoules + accepted.coverGravitationalEnergyJoules,
+            initial.compressionEnergyJoules + initial.coverGravitationalEnergyJoules) &&
         !startPostImpactCoveredMeltFlow(layer, 1.0);
 }
 

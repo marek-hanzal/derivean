@@ -1,8 +1,6 @@
-// 258 lines. Owns the RmlUi context and resource lifetimes shared by every diagnostic view.
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
-#include "granular-surface-view/service/GranularSurfaceView.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/fn/ApplyHudTelemetry.hpp"
@@ -69,7 +67,6 @@ bool DiagnosticHud::initialize(
     }
     context_->SetDensityIndependentPixelRatio(displayDensityScale_);
 
-    registerGranularSurfaceView();
     document_ = context_->LoadDocument(documentPath);
     if (document_ == nullptr) {
         std::fprintf(stderr, "[interface] Failed to load embedded %s.\n", documentPath);
@@ -90,33 +87,12 @@ bool DiagnosticHud::initialize(
     for (const auto& selector : orbitalOverlaySelectors) {
         attachOverlayModeButton(selector.elementIdentifier, selector.overlayMode);
     }
-    using HeatAction = MixtureHeatControl::Action;
-    attachMixtureHeatButton("reset-mixture", {HeatAction::Reset});
-    attachMixtureHeatButton("withdraw-heat-25-kilojoules", {HeatAction::Remove, 25'000.0});
-    attachMixtureHeatButton("withdraw-heat-100-kilojoules", {HeatAction::Remove, 100'000.0});
     document_->Show();
     return true;
 }
 
 void DiagnosticHud::shutdown() noexcept {
-    surfaceHeatingControls_.reset();
-    planetMeltTransferControls_.reset();
-    planetCoveredMeltControls_.reset();
-    surfaceShearControls_.reset();
     impactSeedControls_.reset();
-    thermalCirculationControls_.reset();
-    thermalBuoyancyControls_.reset();
-    thermalColumnPairControls_.reset();
-    granularSurfaceControls_.reset();
-    granularSlopeControls_.reset();
-    granularPileControls_.reset();
-    inclinedShearControls_.reset();
-    plasticShearControls_.reset();
-    connectedColumnControls_.reset();
-    freeSurfaceBendingControls_.reset();
-    freeSurfaceCrackContactControls_.reset();
-    viscousMomentumControls_.reset();
-    elasticSampleControls_.reset();
     planetEventControls_.reset();
     planetSurfaceInspector_.reset();
     if (document_ != nullptr) {
@@ -134,8 +110,6 @@ void DiagnosticHud::shutdown() noexcept {
     }
     timeControlListeners_.clear();
     pendingTimeControl_.reset();
-    mixtureHeatListeners_.clear();
-    pendingMixtureHeatControl_.reset();
     observedOrbitalTimeJump_.reset();
     overlayModeListeners_.clear();
     renderBackend_.shutdown();
@@ -196,49 +170,6 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
         observedOrbitalTimeJump_.reset();
     }
     applyTelemetryReportToDocument(*document_, report, estimatedWaitSeconds);
-}
-
-void DiagnosticHud::updateSegregation(const simulation::radialSegregation::RadialSegregationState& uniform,
-    const simulation::radialSegregation::RadialSegregationState& seeded) {
-    if (document_ != nullptr) {
-        applySegregationComparison(*document_, uniform, seeded);
-    }
-}
-
-void DiagnosticHud::updateMixtureCooling(const simulation::mixtureCooling::MixtureCoolingState& state) {
-    if (document_ != nullptr) {
-        applyMixtureReadings(*document_, state);
-    }
-}
-
-void DiagnosticHud::updateClosedSettling(const simulation::settlingEnthalpy::SettlingRegion& region) {
-    if (document_ != nullptr) {
-        applyClosedSettlingReadings(*document_, region);
-    }
-}
-
-void DiagnosticHud::updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling) {
-    if (document_ != nullptr) {
-        applySettledCoolingReadings(*document_, cooling);
-    }
-}
-
-void DiagnosticHud::updateCoolingSettlingSphere(const simulation::coolingSettlingSphere::CoupledSphereState& state) {
-    if (document_ != nullptr) {
-        applyCoolingSettlingReadings(*document_, state);
-    }
-}
-
-void DiagnosticHud::updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state) {
-    if (document_ != nullptr) {
-        applySettlingInterfaceReadings(*document_, state);
-    }
-}
-
-void DiagnosticHud::updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state) {
-    if (document_ != nullptr) {
-        applyCoupledSettlingReadings(*document_, state);
-    }
 }
 
 void DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture) {
