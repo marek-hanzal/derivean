@@ -21,7 +21,7 @@ struct PlanetSurfaceUniforms {
     float4 patchColumns[9]; // Emission and occupied top.
     float4 liquidFixtureEmission;
     SurfaceVoxelFace voxelFaces[75];
-    uint4 regionalGeometry; // x: wall offset, y: reserved, z: mixed roofs, w: transition roofs. Offsets count float4 words.
+    uint4 regionalGeometry; // x: wall offset, y: solar shadow possible, z: mixed roofs, w: transition roofs. Offsets count float4 words.
     uint voxelGridVisible;
     uint firstFixtureFaceIndex;
     float fixtureLayersPerMeter;
@@ -38,8 +38,7 @@ struct PlanetSurfaceVertexOutput {
     nointerpolation uint materialFaceAxis : TEXCOORD4;
     nointerpolation float terrainElevation : TEXCOORD5;
     nointerpolation float materialLayersPerMeter : TEXCOORD6;
-    float solarAltitudeSine : TEXCOORD7;
-    float3 planetCenteredPosition : TEXCOORD8;
+    float3 planetCenteredPosition : TEXCOORD7;
 };
 
 struct PlanetSurfaceSkyUniforms {

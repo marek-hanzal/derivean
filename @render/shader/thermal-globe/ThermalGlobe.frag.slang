@@ -82,10 +82,12 @@ float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
         if (diagnosticMap) {
             globeColor = regionColor;
         } else {
-            float sunlight = saturate(dot(normal, uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz)) *
-                uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
+            const float3 sunDirection = uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.w > 0.0 ?
+                normalize(uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.xyz - normal) :
+                uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
+            float sunlight = saturate(dot(normal, sunDirection)) * uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
             if (sunlight > 0.0 && uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5) {
-                sunlight *= evaluatePlanetSolarVisibility(normal, uniforms.spaceSky.eclipseGeometry);
+                sunlight *= evaluatePlanetSolarVisibility(normal, normal, uniforms.spaceSky.eclipseGeometry);
             }
             const float previewFill = 0.017 + 0.020 * saturate(dot(normal, -ray));
             const float reflectedLight = uniforms.mapScaleAndVisibility.w > 0.5 ? 0.20 : previewFill + 0.44 * sunlight;

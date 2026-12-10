@@ -52,7 +52,6 @@ PlanetSurfaceVertexOutput drawVoxelFace(int2 grid, int cellsPerChunkSide, uint i
     output.materialRegion = layers.w;
     output.materialFaceAxis = eastFacing ? 0u : southFacing ? 2u : 1u;
     output.terrainElevation = elevation;
-    output.solarAltitudeSine = dot(outward, uniforms.localSunAndCellsPerSide.xyz);
     return output;
 }
 
@@ -106,7 +105,6 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     output.materialFaceAxis = eastFacing ? 0u : 2u;
     output.terrainElevation = elevation;
     output.materialLayersPerMeter = float(uniforms.surfaceGrid.z);
-    output.solarAltitudeSine = dot(outward, uniforms.localSunAndCellsPerSide.xyz);
     return output;
 }
 
@@ -138,7 +136,6 @@ PlanetSurfaceVertexOutput drawSurfaceRoof(float2 grid, float2 coarseChordOffset,
     output.materialFaceAxis = 1u;
     output.terrainElevation = elevation;
     output.materialLayersPerMeter = float(uniforms.surfaceGrid.z);
-    output.solarAltitudeSine = dot(outward, uniforms.localSunAndCellsPerSide.xyz);
     return output;
 }
 

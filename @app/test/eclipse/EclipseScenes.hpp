@@ -117,21 +117,27 @@ inline std::optional<std::array<EclipseSkyScene, 3>> findLunarEclipseScenes() {
     return std::array{*penumbral, *partial, total};
 }
 
-inline std::optional<double> findLunarTotalityFromSpawn() {
+inline std::optional<double> findVisibleLunarEclipseFromSpawn() {
     using namespace simulation::astronomy;
     using namespace simulation::math;
     const auto spawn = buildSurfaceSpawn();
     const Vector3Double up{spawn.up.x, spawn.up.y, spawn.up.z};
     constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
     const auto configuration = makePostImpactOrbitConfiguration();
-    constexpr int searchIntervals = 2 * 366 * 24 * 4;
+    constexpr int searchIntervals = 366 * 24 * 4;
+    std::optional<double> visible;
+    auto deepest = LunarEclipseKind::None;
     for (int interval = 0; interval < searchIntervals; ++interval) {
         const double seconds = 900.0 * interval;
         const auto sky = evaluatePlanetSkyAstronomy(configuration, {simulation::chronology::planetGenerationEnd.epochSeconds, seconds});
-        if (evaluateLunarEclipse(sky, radius) == LunarEclipseKind::Total &&
-            computeDotProduct(up, normalizeVector(sky.moon.earthCenteredPositionMeters)) > 0.3) return seconds;
+        const auto eclipse = evaluateLunarEclipse(sky, radius);
+        if (eclipse > deepest && computeDotProduct(up, normalizeVector(sky.moon.earthCenteredPositionMeters)) > 0.3) {
+            visible = seconds;
+            deepest = eclipse;
+            if (eclipse == LunarEclipseKind::Total) break;
+        }
     }
-    return std::nullopt;
+    return visible;
 }
 
 } // namespace derivean::application::test

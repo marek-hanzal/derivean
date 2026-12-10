@@ -1,4 +1,4 @@
-// Offscreen surface and streaming acceptance suite, 399 lines. Shared readback keeps motion and mesh checks on one renderer.
+// Offscreen surface and streaming acceptance suite, 421 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
 #include "SurfaceFlightControlsTests.hpp"
 #include "SurfaceCollisionStreamingTests.hpp"
@@ -372,6 +372,28 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     std::printf("[planet-surface-eclipse] Wall daylight %d, eclipse %d, night %d (%s).\n",
         dayWall, eclipsedWall, nightWall, eclipseBlocksSun ? "PASS" : "FAIL");
     if (!eclipseBlocksSun) return false;
+
+    // At sunrise a partial overlap entirely below the local horizon cannot darken this wall.
+    constexpr double sunriseAltitude = 0.001;
+    const glm::vec3 sunriseDirection(glm::normalize(-explorer.east + std::tan(sunriseAltitude) * explorer.up));
+    const int clearSunrise = sampleWallAtSolarElevation(std::tan(sunriseAltitude));
+    skyLayout.eclipseGeometry = centerSolarShadowOn(wallPosition, sunriseDirection);
+    skyLayout.solarDiscAndEclipseModes.w = 1.0f;
+    const auto sampleHorizonOccultation = [&](double lunarAltitude) {
+        const auto lunarDirection = glm::normalize(-explorer.east + std::tan(lunarAltitude) * explorer.up);
+        const float moonRadius = skyLayout.eclipseGeometry.moonCenterAndRadius.w;
+        const float moonDistance = moonRadius / std::sin(0.00452f);
+        skyLayout.eclipseGeometry.moonCenterAndRadius = {wallPosition + glm::vec3(lunarDirection) * moonDistance, moonRadius};
+        return sampleWallAtSolarElevation(std::tan(sunriseAltitude));
+    };
+    const int hiddenOccultation = sampleHorizonOccultation(-0.00472);
+    const int visibleOccultation = sampleHorizonOccultation(0.0030);
+    skyLayout = previewSkyLayout;
+    const bool clipsOccultation = hiddenOccultation >= 0 && std::abs(clearSunrise - hiddenOccultation) <= 1 &&
+        visibleOccultation >= 0 && visibleOccultation < clearSunrise - 15;
+    std::printf("[planet-surface-eclipse-horizon] Wall clear %d, hidden overlap %d, visible overlap %d (%s).\n",
+        clearSunrise, hiddenOccultation, visibleOccultation, clipsOccultation ? "PASS" : "FAIL");
+    if (!clipsOccultation) return false;
 
     explorer = {};
     explorer.chartMeters.y = halfCellMeters;

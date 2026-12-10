@@ -129,8 +129,8 @@ bool verifyEclipseOptics(const render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
     if (std::getenv("DERIVEAN_ECLIPSE_CAPTURE_DIRECTORY")) {
-        const auto visible = findLunarTotalityFromSpawn();
-        if (visible) std::printf("[eclipse-optics] Lunar totality from spawn %.0f seconds after generation.\n", *visible);
+        const auto visible = findVisibleLunarEclipseFromSpawn();
+        if (visible) std::printf("[eclipse-optics] Lunar eclipse from spawn %.0f seconds after generation.\n", *visible);
     }
     return verifySolarPhotosphere(capture, solar->back().layout) && verifySolarImages(capture, *solar) &&
         verifyLunarImages(capture, *lunar) && verifyEclipseLook(solar->back(), true) && verifyEclipseLook(lunar->back(), false);

@@ -135,7 +135,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         {emissionRadiance_, skyLayout.sunDirectionAndIrradianceScale.w},
         {explorer.surfaceGridOriginCells, surfaceCellsPerMeter, 0U},
     };
-    if (skyLayout.solarDiscAndEclipseModes.w > 0.5f) {
+    if (skyLayout.eclipseGeometry.sunCenterAndRadius.w > 0.0f) {
         const auto localSphere = [&explorer](glm::vec4 worldSphere) {
             const glm::dvec3 point(worldSphere);
             return glm::vec4(glm::dvec4{glm::dot(point, explorer.east), glm::dot(point, explorer.up),
@@ -144,6 +144,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         surface.localEclipseGeometry = {localSphere(skyLayout.eclipseGeometry.sunCenterAndRadius),
             localSphere(skyLayout.eclipseGeometry.moonCenterAndRadius)};
     }
+    surface.regionalGeometry.y = skyLayout.solarDiscAndEclipseModes.w > 0.5f ? 1U : 0U;
     surface.voxelGridVisible = showVoxelGrid;
     if (depthProjection) *depthProjection = {surface.viewProjection, view.eyeMeters};
     if (heatingPatch && (heatingPatch->fixtureFaces.size() > surface.voxelFaces.size() ||
