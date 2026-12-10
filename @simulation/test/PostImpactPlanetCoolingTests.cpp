@@ -1,3 +1,5 @@
+#include "SharedPostImpactSessionFixture.hpp"
+#include "TestParallelExecutor.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
 #include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
@@ -125,16 +127,17 @@ int runPostImpactPlanetCoolingTests() {
     constexpr double tenDays = 10.0 * 86400.0;
     constexpr double julianYearSeconds = 365.25 * 86400.0;
     constexpr double solidControlAgeSeconds = 1000.0 * julianYearSeconds;
-    const auto start = evaluatePostImpactPlanetCooling(0.0, false, std::nullopt);
-    const auto uniform = evaluatePostImpactPlanetCooling(tenDays, false, std::nullopt);
+    const auto executor = makeTestParallelExecutor();
+    const auto start = evaluatePostImpactPlanetCooling(0.0, false, std::nullopt, executor);
+    const auto uniform = evaluatePostImpactPlanetCooling(tenDays, false, std::nullopt, executor);
     const auto radial = evaluatePostImpactCooling(tenDays, coolingSamplesPerDoubling, bareSurfaceEmissivity,
         MantleConvection::Enabled, PostImpactPhaseLaw::PressureDependent);
-    const auto sunlit = evaluatePostImpactPlanetCooling(tenDays, true, std::nullopt);
-    const auto seeded = evaluatePostImpactPlanetCooling(0.0);
-    const auto replayed = evaluatePostImpactPlanetCooling(0.0);
-    const auto anotherSeed = evaluatePostImpactPlanetCooling(0.0, true, referenceImpactThermalSeed + 1U);
-    const auto cooledSeed = evaluatePostImpactPlanetCooling(tenDays);
-    const auto solidUniform = evaluatePostImpactPlanetCooling(solidControlAgeSeconds, false, std::nullopt);
+    const auto sunlit = evaluatePostImpactPlanetCooling(tenDays, true, std::nullopt, executor);
+    const auto seeded = evaluatePostImpactPlanetCooling(0.0, true, referenceImpactThermalSeed, executor);
+    const auto replayed = evaluatePostImpactPlanetCooling(0.0, true, referenceImpactThermalSeed, executor);
+    const auto anotherSeed = evaluatePostImpactPlanetCooling(0.0, true, referenceImpactThermalSeed + 1U, executor);
+    const auto cooledSeed = evaluatePostImpactPlanetCooling(tenDays, true, referenceImpactThermalSeed, executor);
+    const auto solidUniform = evaluatePostImpactPlanetCooling(solidControlAgeSeconds, false, std::nullopt, executor);
     const auto solidRadial = evaluatePostImpactCooling(solidControlAgeSeconds, coolingSamplesPerDoubling, bareSurfaceEmissivity,
         MantleConvection::Enabled, PostImpactPhaseLaw::PressureDependent);
     if (!start || !uniform || !radial || !sunlit || !seeded || !replayed || !anotherSeed || !cooledSeed ||
@@ -185,8 +188,10 @@ int runPostImpactPlanetCoolingTests() {
             return contraction.solidDepthMeters == solidRadial->solidSurfaceDepthMeters &&
                 contraction.volumeChangeCubicMetersPerSquareMeter == solidRadial->volumeChangeCubicMetersPerSquareMeter;
     });
-    const auto measureContractionAtYears = [](double years, bool expectRegionalRelief) {
-        const auto cooling = evaluatePostImpactPlanetCooling(years * julianYearSeconds);
+    auto reliefSession = buildPostImpactPlanetSession(true, referenceImpactThermalSeed);
+    if (!reliefSession) return 1;
+    const auto measureContractionAtYears = [&](double years, bool expectRegionalRelief) {
+        const auto cooling = samplePostImpactPlanetCooling(*reliefSession, years * julianYearSeconds, executor);
         if (!cooling || !cooling->lidDeformation) return false;
         const auto& fault = *cooling->lidDeformation;
         std::printf("[post-impact-lid-slip] %.0f yr: edge %zu, free %+.6f m, slip %+.6f m, fracture %.2f yr\n",
@@ -218,6 +223,9 @@ int runPostImpactPlanetCoolingTests() {
         return valid && verifiesRegionalLoads(*cooling, expectRegionalRelief);
     };
     const bool tenYearRelief = measureContractionAtYears(10.0, false);
+    const auto& shared700Session = sharedDefaultSeedSessionAt700Years();
+    if (!shared700Session) return 1;
+    reliefSession = *shared700Session;
     const bool thousandYearRelief = measureContractionAtYears(1000.0, true);
     const bool hundredThousandYearRelief = measureContractionAtYears(100000.0, true);
     const bool relief = contractionAtReset && uniformContraction && tenYearRelief && thousandYearRelief && hundredThousandYearRelief;

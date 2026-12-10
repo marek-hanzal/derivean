@@ -8,15 +8,12 @@
 
 int main(int argumentCount, char** argumentValues) {
     bool enableMcp = false;
-    bool surfaceSelected = false;
     for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
         const std::string_view option = argumentValues[argumentIndex];
         if (option == "--mcp" && !enableMcp) {
             enableMcp = true;
-        } else if (option == "--surface" && !surfaceSelected) {
-            surfaceSelected = true;
         } else {
-            std::fprintf(stderr, "Usage: derivean [--surface] [--mcp]\n");
+            std::fprintf(stderr, "Usage: derivean [--mcp]\n");
             return 1;
         }
     }

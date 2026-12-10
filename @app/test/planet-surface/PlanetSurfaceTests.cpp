@@ -8,7 +8,7 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
+#include "thermal-globe/PreviewSpaceSkyFixture.hpp"
 #include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
@@ -204,7 +204,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     SurfaceChunkStream stream{};
     SurfaceExplorer explorer;
     updateSurfaceChunkStream(stream, explorer.chartMeters);
-    const auto previewSkyLayout = render::world::buildPreviewSpaceSkyLayout();
+    const auto previewSkyLayout = buildPreviewSpaceSkyLayout();
     auto skyLayout = previewSkyLayout;
     int nearSurfaceContrast = 0;
     int distantSurfaceContrast = 0;

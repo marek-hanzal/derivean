@@ -1,4 +1,3 @@
-#include "planet/fn/ComputeElevationHistogram.hpp"
 #include "planet/distribution/fn/CollectAreaWeightedFieldSummary.hpp"
 
 #include <algorithm>
@@ -174,17 +173,6 @@ FieldDistributionSummary computeFieldSummaryAndCollectSamples(
         summary.percentile90Value = upperPartition.quantileValue;
     }
     return summary;
-}
-
-FieldDistributionSummary computeAreaWeightedFieldSummary(
-    std::span<const double> cellValues,
-    std::span<const double> cellAreasSquareMeters
-) noexcept {
-    std::vector<WeightedScalarSample> samplesBuffer;
-    double totalAreaSquareMeters = 0.0;
-    return computeFieldSummaryAndCollectSamples(
-        cellValues, cellAreasSquareMeters, samplesBuffer, totalAreaSquareMeters
-    );
 }
 
 } // namespace derivean::simulation::planet

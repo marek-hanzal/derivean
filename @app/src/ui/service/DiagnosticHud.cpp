@@ -78,9 +78,6 @@ bool DiagnosticHud::initialize(
     for (const auto& preset : orbit::desktopTimeJumpPresets) {
         attachTimeControlButton(preset.elementIdentifier, {TimeAction::Jump, preset.durationSeconds});
     }
-    for (const auto& preset : orbit::desktopShortTimeJumpPresets) {
-        attachTimeControlButton(preset.elementIdentifier, {TimeAction::Jump, preset.durationSeconds});
-    }
     for (const auto& selector : orbitalOverlaySelectors) {
         attachOverlayModeButton(selector.elementIdentifier, selector.overlayMode);
     }

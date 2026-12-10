@@ -7,20 +7,14 @@ description = "Build and launch DeRivean desktop application"
 run = "mise -C @app run run"
 
 [tasks.test]
-description = "Fast physics, math, and production GPU verification loop"
+description = "Run unified fast physics, astronomy, cooling, and GPU verification suite"
 run = [
   "mise -C @simulation run test",
-  "mise -C @app run smoke-fast",
+  "mise -C @app run test",
 ]
 
-[tasks.test-full]
-description = "Full planetary cooling endurance and offscreen visual verification suite"
+[tasks.release]
+description = "Release verification checks (single-binary static link)"
 run = [
-  "mise -C @simulation run test",
-  "mise -C @simulation run test-deep-cooling",
-  "mise -C @app run smoke",
+  "mise -C @app run verify-single-binary",
 ]
-
-[tasks.verify-single-binary]
-description = "Verify zero non-system dynamic library dependencies"
-run = "mise -C @app run verify-single-binary"

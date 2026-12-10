@@ -117,7 +117,7 @@ def verify_planet(binary):
 
 
 def verify_planet_generation_boundary(binary):
-    with open_game(binary, "--surface") as client:
+    with open_game(binary) as client:
         discover(client)
         initial = client.call("game_get_state")
         year_seconds = 365.25 * 86400
@@ -140,7 +140,7 @@ def verify_planet_generation_boundary(binary):
 
 def verify_planet_melt_transfer(binary):
     year_seconds = 365.25 * 86400
-    with open_game(binary, "--surface") as client:
+    with open_game(binary) as client:
         tools = discover(client)
         assert not {"game_set_lab_profile", "game_set_melt_transfer_profile", "game_set_covered_melt_profile"} & tools.keys()
         client.call("game_apply_covered_melt", {"massFraction": 1e-5}, expect_error=True)
@@ -227,7 +227,7 @@ def verify_planet_melt_transfer(binary):
 
 def verify_planet_lid(binary):
     year = 365.25 * 86400
-    with open_game(binary, "--surface") as client:
+    with open_game(binary) as client:
         discover(client)
 
         def readings(state):
@@ -344,7 +344,7 @@ def verify_planet_events(binary):
 def verify_backpressure_shutdown(binary, *, close_input):
     # Keep stdout open and unread after initializing. Verify shutdown on input
     # disconnect and also when both streams stay open and the client stops reading.
-    with subprocess.Popen([binary, "--mcp", "--surface"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    with subprocess.Popen([binary, "--mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as process:
         try:
             process.stdin.write('{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}\n')

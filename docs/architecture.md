@@ -12,7 +12,7 @@ The shipping binary can serve [MCP over stdio](credits.md#third-party-libraries-
 codex mcp add derivean -- /absolute/path/to/derivean --mcp
 ```
 
-The game opens the post-impact planet surface. Optional `--surface` selects it explicitly.
+The game opens the post-impact planet surface directly.
 
 - `game_get_state` reports the latest accepted simulation time and physical readings. `status: "computing"` means a queued step is still underway. `targetSeconds` is the current requested age, and `elapsedSeconds` is the age of the readings.
 - `game_step` queues a duration in simulation seconds and pauses live time. Poll `game_get_state` for completion. The planet reports `failed` if its worker rejects the advance.
@@ -74,7 +74,7 @@ Use **4,000 K** as the potential temperature of the mantle, from Lebrun et al. (
 
 Both regions start with a liquid volume fraction of one in this hot case. Lebrun et al.'s 4,000 K potential-temperature scenario melts the mantle down to the core–mantle boundary. The calculated core is hot relative to pure iron melting at comparable pressures. Canup's impact simulations show most retained impactor iron accumulating near the original core. The two-material approximation puts the entire **1.941 × 10²⁴ kg** modeled metallic inventory in the core. The **4.031 × 10²⁴ kg** bulk silicate mantle starts with zero separate metallic iron. Chemically bound iron is part of the bulk silicate material. The core uses metallic iron as a proxy for the iron-rich alloy.
 
-Use `post-impact-initial-state` as the owner of the profile and material inventories. Launch `derivean --year-zero` to see the sampled initial condition. Launch `derivean --post-impact-cooling` to evolve the conduction control from this profile. [Post-impact references](credits.md#post-impact-initial-state)
+Use `post-impact-initial-state` as the owner of the profile and material inventories. [Post-impact references](credits.md#post-impact-initial-state)
 
 The exploration session builds its initial thermal frame, regional enthalpy reference, and initial lid volume together from that profile and the selected impact seed. At zero age the phase and load diagnostics read the physical frame through the ordinary sampling path. Stored energy loss, radiated and absorbed energy, and surface shift are measured from the initialized frame. A state can contain a solid layer at zero age and still have zero change in volume since start. In the fully molten scenario the lid itself has zero depth, so there is no shared load-bearing layer.
 

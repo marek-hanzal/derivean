@@ -13,7 +13,7 @@
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
-#include "space-sky/fn/BuildPreviewSpaceSkyLayout.hpp"
+#include "thermal-globe/PreviewSpaceSkyFixture.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 
@@ -57,7 +57,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         return false;
     }
 
-    const auto previewSkyLayout = render::world::buildPreviewSpaceSkyLayout();
+    const auto previewSkyLayout = buildPreviewSpaceSkyLayout();
     double elapsedMilliseconds = 0.0;
     const std::uint8_t* pixels = nullptr;
     const auto renderFrame = [&](const engine::camera::CameraState& camera, float temperatureKelvin = 181.0f,
@@ -155,7 +155,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         const auto clip = projection * engine::camera::computeCameraViewMatrix(observer) * glm::vec4{direction, 0.0f};
         return brightness(0.5f + 0.5f * clip.x / clip.w, 0.5f - 0.5f * clip.y / clip.w, 0U);
     };
-    const auto layout = render::world::buildPreviewSpaceSkyLayout();
+    const auto layout = buildPreviewSpaceSkyLayout();
     const glm::vec3 solarDirection(layout.sunDirectionAndIrradianceScale);
     const glm::vec3 lunarDirection(layout.moonDirectionAndAngularRadius);
     const glm::vec3 illuminatedMoonDirection = glm::normalize(solarDirection - lunarDirection * glm::dot(lunarDirection, solarDirection));

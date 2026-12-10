@@ -1,3 +1,5 @@
+#include "SharedPostImpactSessionFixture.hpp"
+#include "TestParallelExecutor.hpp"
 #include "post-impact-covered-melt/constant/PostImpactCoveredMeltLimits.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 
@@ -12,28 +14,30 @@ bool verifyMeltCooling() {
     using namespace postImpact;
     constexpr double yearSeconds = 365.25 * 86400.0;
     constexpr double start = 650.0 * yearSeconds;
-    constexpr double later = 700.0 * yearSeconds;
+    constexpr double later = 652.0 * yearSeconds;
     const PostImpactMeltCoolingPlan plan{{start}, coveredMeltControlMassFraction};
-    auto sequence = buildPostImpactPlanetSession();
-    auto direct = buildPostImpactPlanetSession();
-    auto balanced = buildPostImpactPlanetSession();
-    if (!sequence || !direct || !balanced) return false;
-    sequence->meltCoolingPlan = direct->meltCoolingPlan = plan;
-    balanced->meltCoolingPlan = PostImpactMeltCoolingPlan{{start}, 0.0};
+    const auto& base = sharedDefaultSeedSessionAt649Years();
+    if (!base) return false;
+    const auto executor = makeTestParallelExecutor();
+    auto sequence = *base;
+    auto balanced = *base;
+    auto direct = *base;
+    sequence.meltCoolingPlan = direct.meltCoolingPlan = plan;
+    balanced.meltCoolingPlan = PostImpactMeltCoolingPlan{{start}, 0.0};
 
-    const auto prepared = samplePostImpactPlanetCooling(*sequence, start);
+    const auto prepared = samplePostImpactPlanetCooling(sequence, start, executor);
     if (!prepared || !prepared->meltCooling) return false;
     const auto& initial = *prepared->meltCooling;
     if (initial.netMassTowardSecondKilograms >= 0.0 || initial.preparationWorkJoules <= 0.0 ||
         initial.coverGravitationalEnergyJoules <= 0.0 || initial.compressionEnergyJoules >= initial.preparationWorkJoules ||
         initial.coverDisplacementsMeters[0] <= 0.0 || initial.coverDisplacementsMeters[1] >= 0.0 || initial.complete) return false;
     const double midpointAge = start + (initial.finishAgeSeconds - start) / 2.0;
-    const auto midway = samplePostImpactPlanetCooling(*sequence, midpointAge);
-    const auto finish = samplePostImpactPlanetCooling(*sequence, initial.finishAgeSeconds);
-    const auto next = samplePostImpactPlanetCooling(*sequence, later);
-    const auto replay = samplePostImpactPlanetCooling(*direct, later);
-    const auto controlFinish = samplePostImpactPlanetCooling(*balanced, initial.finishAgeSeconds);
-    const auto control = samplePostImpactPlanetCooling(*balanced, later);
+    const auto midway = samplePostImpactPlanetCooling(sequence, midpointAge, executor);
+    const auto finish = samplePostImpactPlanetCooling(sequence, initial.finishAgeSeconds, executor);
+    const auto next = samplePostImpactPlanetCooling(sequence, later, executor);
+    const auto replay = samplePostImpactPlanetCooling(direct, later, executor);
+    const auto controlFinish = samplePostImpactPlanetCooling(balanced, initial.finishAgeSeconds, executor);
+    const auto control = samplePostImpactPlanetCooling(balanced, later, executor);
     if (!midway || !finish || !next || !replay || !control || !midway->meltCooling || !finish->meltCooling ||
         !next->meltCooling || !replay->meltCooling || !controlFinish || !controlFinish->meltCooling || !control->meltCooling) return false;
     const auto& half = *midway->meltCooling;

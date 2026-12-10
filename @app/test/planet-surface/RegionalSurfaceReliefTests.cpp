@@ -1,5 +1,6 @@
 // 270 lines. Regional roof, wall and ground checks share the same occupied columns.
 #include "GpuContractTests.hpp"
+#include "SharedPlanetCoolingFixture.hpp"
 #include "VerifyRegionalLidDeformation.hpp"
 #include "VerifyTranslatedCrustColumn.hpp"
 
@@ -34,9 +35,8 @@ using namespace render::world;
 }
 
 [[nodiscard]] bool verifiesRegionalLanding() {
-    constexpr double hundredThousandYears = 100000.0 * 365.25 * 86400.0;
-    const auto cooled = evaluateSurfaceCooling({{hundredThousandYears}});
-    const auto initial = evaluateSurfaceCooling({{0.0}});
+    const auto& cooled = sharedHundredThousandYearCooling();
+    const auto initial = evaluateSurfaceCoolingParallel({{0.0}});
     if (!cooled || !initial) return false;
     const SurfaceRelief cooledTerrain{.regions = buildRegionalSurfaceRelief(*cooled, surfaceRadiusMeters)};
     const SurfaceRelief initialTerrain{.regions = buildRegionalSurfaceRelief(*initial, surfaceRadiusMeters)};

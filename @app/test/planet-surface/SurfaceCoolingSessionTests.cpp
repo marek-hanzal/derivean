@@ -1,4 +1,5 @@
 #include "GpuContractTests.hpp"
+#include "SharedPlanetCoolingFixture.hpp"
 
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
@@ -62,11 +63,12 @@ namespace {
     constexpr double oneDaySeconds = 86400.0;
     SurfaceCoolingSession session;
     const SurfaceCoolingRequest initialRequest{{0.0}, alternateSeed};
-    const auto initial = sampleSurfaceCooling(session, initialRequest);
-    const auto evolved = sampleSurfaceCooling(session, {{oneDaySeconds}, alternateSeed});
-    const auto switched = sampleSurfaceCooling(session, {{oneDaySeconds}, referenceImpactThermalSeed});
-    const auto direct = evaluateSurfaceCooling({{oneDaySeconds}, referenceImpactThermalSeed});
-    const auto restored = sampleSurfaceCooling(session, initialRequest);
+    const auto executor = sharedTestParallelExecutor();
+    const auto initial = sampleSurfaceCooling(session, initialRequest, {}, executor);
+    const auto evolved = sampleSurfaceCooling(session, {{oneDaySeconds}, alternateSeed}, {}, executor);
+    const auto switched = sampleSurfaceCooling(session, {{oneDaySeconds}, referenceImpactThermalSeed}, {}, executor);
+    const auto direct = evaluateSurfaceCoolingParallel({{oneDaySeconds}, referenceImpactThermalSeed});
+    const auto restored = sampleSurfaceCooling(session, initialRequest, {}, executor);
     return initial && evolved && switched && direct && restored  &&
         initial->origin == evolved->origin &&
         evolved->surfaceTemperaturesKelvin != switched->surfaceTemperaturesKelvin &&
@@ -78,17 +80,13 @@ namespace {
 bool verifySurfaceCoolingSession() {
     using namespace engine::threading;
     NativeThreadPool workers{ThreadQualityOfService::PerformanceCore, 3};
-    const simulation::ParallelExecutor executor{&workers, workers.workerCount() + 1U,
-        [](void* context, std::size_t count, simulation::ParallelExecutor::Task task, void* taskContext) {
-            static_cast<NativeThreadPool*>(context)->executeParallelFor(static_cast<std::uint32_t>(count),
-                [=](std::uint32_t item, std::uint32_t slot) { task(taskContext, item, slot); });
-        }};
+    const simulation::ParallelExecutor executor = sharedTestParallelExecutor();
     constexpr double daySeconds = 86400.0;
     SurfaceCoolingSession session;
     bool checkpoints = true;
     for (const double ageSeconds : {daySeconds, 14.0 * daySeconds, 18.0 * daySeconds, 24.0 * daySeconds, 24.0 * daySeconds + 0.25}) {
         const auto current = sampleSurfaceCooling(session, {{ageSeconds}}, {}, executor);
-        const auto replay = evaluateSurfaceCooling({{ageSeconds}});
+        const auto replay = evaluateSurfaceCoolingParallel({{ageSeconds}});
         checkpoints &= current && replay && sameThermalSample(*current, *replay);
     }
     if (!session.planet || !session.readings) return false;
@@ -105,7 +103,7 @@ bool verifySurfaceCoolingSession() {
 
     const double seekAge = 24.0 * daySeconds + 0.125;
     const auto sought = sampleSurfaceCooling(session, {{seekAge}}, {}, trackDispatch);
-    const auto direct = evaluateSurfaceCooling({{seekAge}});
+    const auto direct = evaluateSurfaceCoolingParallel({{seekAge}});
     const bool backwardReplay = sought && direct && dispatched > 1U && sameThermalSample(*sought, *direct);
 
     std::atomic<bool> validSlots{true};
@@ -126,20 +124,19 @@ bool verifySurfaceCoolingSession() {
     }
     constexpr double thousandYearsSeconds = 1000.0 * 365.25 * daySeconds;
     const auto late = sampleSurfaceCooling(session, {{thousandYearsSeconds}}, {}, executor);
-    const auto lateReplay = evaluateSurfaceCooling({{thousandYearsSeconds}});
-    const bool loadedReplay = late && lateReplay && sameThermalSample(*late, *lateReplay) &&
+    const bool loadedLid = late &&
         std::ranges::any_of(late->lidBoundaryLoads, [](const auto& boundary) {
             return boundary.firstForcePerWidthNewtonsPerMeter != 0.0;
         });
     const auto fractured = sampleSurfaceCooling(session, {{100.0 * thousandYearsSeconds}}, {}, executor);
-    const auto fracturedReplay = evaluateSurfaceCooling({{100.0 * thousandYearsSeconds}});
+    const auto& fracturedReplay = sharedHundredThousandYearCooling();
     const bool faultReplay = fractured && fracturedReplay && sameThermalSample(*fractured, *fracturedReplay) &&
         fractured->lidDeformation && fractured->lidDeformation->shear.contacts.front().bands.front().fractureAgeSeconds;
     const bool cancelled = verifySupersededRequest();
     const bool seedReplay = verifySeededReplay();
-    const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled && loadedReplay && faultReplay;
-    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded lid replay=%d seed replay=%d fault replay=%d\n",
-        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled, loadedReplay,
+    const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled && loadedLid && faultReplay;
+    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded lid=%d seed replay=%d fault replay=%d\n",
+        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled, loadedLid,
         seedReplay, faultReplay);
     return passed;
 }

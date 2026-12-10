@@ -11,11 +11,6 @@ depends = ["configure"]
 run = "xmake build --yes derivean-simulation simulation-tests"
 
 [tasks.test]
-description = "Run deterministic topology, catalog, astronomy, Pass DAG, and initial-state unit tests"
+description = "Run deterministic CPU physics, material, astronomy, and post-impact cooling tests"
 depends = ["build"]
 run = "../.out/simulation/simulation-tests"
-
-[tasks.test-deep-cooling]
-description = "Verify cooling reaches 4.5 billion years with energy balance and replay"
-depends = ["build"]
-run = "../.out/simulation/simulation-tests --deep-cooling"

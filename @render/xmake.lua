@@ -28,7 +28,6 @@ target("derivean-render")
         local slangCompiler = os.getenv("SLANGC") or "slangc"
         local renderDirectory = os.scriptdir()
         local shaderIncludeDirectory = path.join(renderDirectory, "shader")
-        local simulationIncludeDirectory = path.join(renderDirectory, "../@simulation/src")
         local compiledOutputRoot = path.join(renderDirectory, "../.out/shaders")
         local embeddedOutputPath = path.join(renderDirectory, "../.out/embedded/RenderResources.cpp")
 
@@ -82,7 +81,6 @@ target("derivean-render")
                     local arguments = {
                         sourcePath,
                         "-I", shaderIncludeDirectory,
-                        "-I", simulationIncludeDirectory,
                         "-matrix-layout-column-major",
                         "-target", targetFormat,
                         "-entry", entryPointName,

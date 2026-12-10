@@ -1,4 +1,5 @@
 #include "GpuContractTests.hpp"
+#include "SharedPlanetCoolingFixture.hpp"
 
 #include "globe/fn/ProjectOrbitalMapPoint.hpp"
 #include "planet-event-cluster/fn/ClusterPlanetEvents.hpp"
@@ -63,11 +64,10 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     using namespace engine::planetEvent;
     using namespace engine::surfaceExplorer;
     using namespace simulation::postImpact;
-    constexpr double yearSeconds = 365.25 * 86400.0;
     constexpr float density = 2.0f;
     constexpr input::DesktopViewport viewport{800, 600, 1600, 1200};
     constexpr float aspectRatio = 4.0f / 3.0f;
-    const auto cooling = evaluatePostImpactPlanetCooling(100000.0 * yearSeconds);
+    const auto& cooling = sharedHundredThousandYearCooling();
     if (!cooling) return false;
     SurfaceRelief relief{};
     relief.regions = buildRegionalSurfaceRelief(*cooling, surfaceRadiusMeters);

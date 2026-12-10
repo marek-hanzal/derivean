@@ -5,12 +5,13 @@
 #include "post-impact-pressure-phase/schema/PostImpactPhaseLaw.hpp"
 
 #include <cmath>
+#include <optional>
+#include <stop_token>
 
 namespace derivean::simulation::postImpact {
 
 [[nodiscard]] std::optional<PostImpactRadialSession> buildPostImpactRadialSession(std::uint32_t samplesPerDoubling,
-    double emissivity, MantleConvection convection, std::optional<LidBondGeometry> bondGeometry = std::nullopt,
-    PostImpactPhaseLaw phaseLaw = PostImpactPhaseLaw::ShallowReference);
+    double emissivity, MantleConvection convection, PostImpactPhaseLaw phaseLaw = PostImpactPhaseLaw::ShallowReference);
 
 [[nodiscard]] bool advancePostImpactRadialTrial(PostImpactRadialSession& session, const PostImpactRadialFrame& current,
     PostImpactRadialFrame& trial, double stepSeconds, double startAgeSeconds, double convectionDecisionStepSeconds);

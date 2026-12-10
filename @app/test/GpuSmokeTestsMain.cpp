@@ -11,11 +11,8 @@
 int main(int argumentCount, char** argumentValues) {
     using namespace derivean;
     const char* onlySuite = nullptr;
-    bool runFastMode = false;
     for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
-        if (std::strcmp(argumentValues[argumentIndex], "--fast") == 0) {
-            runFastMode = true;
-        } else if (std::strcmp(argumentValues[argumentIndex], "--only") == 0 && argumentIndex + 1 < argumentCount) {
+        if (std::strcmp(argumentValues[argumentIndex], "--only") == 0 && argumentIndex + 1 < argumentCount) {
             onlySuite = argumentValues[++argumentIndex];
         }
     }
@@ -39,9 +36,8 @@ int main(int argumentCount, char** argumentValues) {
         return 1;
     }
 
-    const char* selector = runFastMode ? "fast" : onlySuite;
-    const bool passed = selector != nullptr
-        ? application::test::runSelectedGpuContract(selector, {graphicsDevice, hiddenWindow})
+    const bool passed = onlySuite != nullptr
+        ? application::test::runSelectedGpuContract(onlySuite, {graphicsDevice, hiddenWindow})
         : application::test::runGpuSmokeBenchmark(graphicsDevice, hiddenWindow);
     graphicsDevice.shutdown();
     SDL_DestroyWindow(hiddenWindow);

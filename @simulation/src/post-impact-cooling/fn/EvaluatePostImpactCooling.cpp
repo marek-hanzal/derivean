@@ -61,7 +61,7 @@ std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
     double elapsedSeconds, std::uint32_t samplesPerDoubling, double emissivity, MantleConvection convection,
     PostImpactPhaseLaw phaseLaw) {
     if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
-    auto session = buildPostImpactRadialSession(samplesPerDoubling, emissivity, convection, std::nullopt, phaseLaw);
+    auto session = buildPostImpactRadialSession(samplesPerDoubling, emissivity, convection, phaseLaw);
     return session ? samplePostImpactCooling(*session, elapsedSeconds) : std::nullopt;
 }
 

@@ -68,28 +68,4 @@ ElevationHistogram computeAreaWeightedElevationHistogram(
     return histogram;
 }
 
-ElevationHistogram computePlanetElevationHistogram(
-    const sphere::VoronoiSphereGrid& grid,
-    const PlanetConfiguration& configuration,
-    const PlanetState& state
-) noexcept {
-    const std::size_t cellCount = std::min<std::size_t>(
-        grid.totalCellCount,
-        std::min(state.bedrockElevationMeters.size(), state.fluidDepthMeters.size())
-    );
-    if (cellCount == 0U) {
-        return ElevationHistogram{};
-    }
-    std::vector<double> surfaceElevationsMeters(cellCount, 0.0);
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        surfaceElevationsMeters[cellIndex] =
-            (state.bedrockElevationMeters[cellIndex] + state.fluidDepthMeters[cellIndex]) -
-            configuration.referenceFluidDepthMeters;
-    }
-    return computeAreaWeightedElevationHistogram(
-        surfaceElevationsMeters,
-        std::span<const double>(grid.cellAreasSquareMeters.data(), cellCount)
-    );
-}
-
 } // namespace derivean::simulation::planet

@@ -14,16 +14,12 @@ description = "Build and launch native DeRivean desktop application"
 depends = ["build"]
 run = "../.out/app/derivean"
 
-[tasks.smoke-fast]
-description = "Build and run fast production GPU & surface contract loop (never linked into derivean)"
-run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-gpu-tests && ../.out/app/derivean-gpu-tests --fast"
-
-[tasks.smoke]
-description = "Build and run full production GPU and visual verification suite"
+[tasks.test]
+description = "Build and run unified production GPU, surface, globe, eclipse, and HUD verification suite"
 run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-gpu-tests && ../.out/app/derivean-gpu-tests"
 
 [tasks.verify-single-binary]
-description = "Verify zero non-system dynamic library dependencies on macOS"
+description = "Release check: verify zero non-system dynamic library dependencies on macOS"
 depends = ["build"]
 run = """
 ls -lh ../.out/app/derivean

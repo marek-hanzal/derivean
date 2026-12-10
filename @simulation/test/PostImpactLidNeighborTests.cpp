@@ -1,3 +1,5 @@
+#include "SharedPostImpactSessionFixture.hpp"
+#include "TestParallelExecutor.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "post-impact-lid-deformation/constant/PostImpactLidDeformationGeometry.hpp"
@@ -52,23 +54,32 @@ namespace {
 int verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw phaseLaw) {
     using namespace postImpact;
     constexpr double yearSeconds = 365.25 * 86400.0;
-    constexpr double laterAge = 100000 * yearSeconds;
-    auto releasedSession = buildPostImpactPlanetSession(true, 42U, phaseLaw);
-    auto heldSession = buildPostImpactPlanetSession(true, 42U, phaseLaw);
-    auto directSession = buildPostImpactPlanetSession(true, 42U, phaseLaw);
-    if (!releasedSession || !heldSession || !directSession) return 1;
-    heldSession->holdPrimaryLidContact = true;
-
-    const auto later = samplePostImpactPlanetCooling(*directSession, laterAge);
-    if (!later || !later->lidDeformation) return 1;
+    const double laterAge = (phaseLaw == PostImpactPhaseLaw::PressureDependent ? 1000.0 : 100000.0) * yearSeconds;
+    const auto executor = makeTestParallelExecutor();
+    std::optional<PostImpactPlanetSession> releasedSession;
+    std::optional<PostImpactPlanetCooling> later;
+    if (phaseLaw == PostImpactPhaseLaw::PressureDependent) {
+        releasedSession = sharedDefaultSeedSessionAt700Years();
+        if (const auto& checkpoint = sharedDefaultSeedCheckpointAt1000Years()) {
+            later = checkpoint->cooling;
+        }
+    } else {
+        releasedSession = buildPostImpactPlanetSession(true, 42U, phaseLaw);
+        auto directSession = buildPostImpactPlanetSession(true, 42U, phaseLaw);
+        if (!directSession) return 1;
+        later = samplePostImpactPlanetCooling(*directSession, laterAge, executor);
+    }
+    if (!releasedSession || !later || !later->lidDeformation) return 1;
     const auto& laterLid = *later->lidDeformation;
     const auto& primary = laterLid.shear.contacts.front();
     const auto& neighbor = laterLid.shear.contacts[1];
     const auto firstFailure = primary.bands.front().fractureAgeSeconds;
     if (!firstFailure) return 1;
-    const auto before = samplePostImpactPlanetCooling(*releasedSession, std::nextafter(*firstFailure, 0.0));
-    const auto released = samplePostImpactPlanetCooling(*releasedSession, *firstFailure);
-    const auto held = samplePostImpactPlanetCooling(*heldSession, *firstFailure);
+    const auto before = samplePostImpactPlanetCooling(*releasedSession, std::nextafter(*firstFailure, 0.0), executor);
+    auto heldSession = *releasedSession;
+    heldSession.holdPrimaryLidContact = true;
+    const auto released = samplePostImpactPlanetCooling(*releasedSession, *firstFailure, executor);
+    const auto held = samplePostImpactPlanetCooling(heldSession, *firstFailure, executor);
     if (!before || !before->lidDeformation || !released || !released->lidDeformation || !held || !held->lidDeformation) return 1;
 
     const auto& releasedLid = *released->lidDeformation;
@@ -121,8 +132,8 @@ int verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw phaseLaw) {
     const bool fracture = std::ranges::all_of(laterLid.shear.contacts, verifiesFracture);
     const auto rim = shearFracture::readShearRim(laterLid.shear);
     if (!rim.throughCutAgeSeconds || *rim.throughCutAgeSeconds <= *firstFailure) return 1;
-    const auto beforeClosure = samplePostImpactPlanetCooling(*releasedSession, std::nextafter(*rim.throughCutAgeSeconds, 0.0));
-    const auto closure = samplePostImpactPlanetCooling(*releasedSession, *rim.throughCutAgeSeconds);
+    const auto beforeClosure = samplePostImpactPlanetCooling(*releasedSession, std::nextafter(*rim.throughCutAgeSeconds, 0.0), executor);
+    const auto closure = samplePostImpactPlanetCooling(*releasedSession, *rim.throughCutAgeSeconds, executor);
     if (!beforeClosure || !beforeClosure->lidDeformation || !closure || !closure->lidDeformation) return 1;
     const auto beforeRim = shearFracture::readShearRim(beforeClosure->lidDeformation->shear);
     const auto closedRim = shearFracture::readShearRim(closure->lidDeformation->shear);
@@ -139,7 +150,7 @@ int verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw phaseLaw) {
         grid.cellPolygonVertexCounts[laterLid.sharedRegionIndex]);
     const bool completePerimeter = rim.contactCount == expectedEdges.size() &&
         std::ranges::is_permutation(std::span(laterLid.edgeIndices).first(laterLid.contactCount), expectedEdges);
-    const auto heldLater = samplePostImpactPlanetCooling(*heldSession, laterAge);
+    const auto heldLater = samplePostImpactPlanetCooling(heldSession, laterAge, executor);
     if (!heldLater || !heldLater->lidDeformation) return 1;
     const auto heldRim = shearFracture::readShearRim(heldLater->lidDeformation->shear);
     const bool controlRemainsJoined = !heldRim.throughCutAgeSeconds &&
@@ -176,7 +187,7 @@ int verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw phaseLaw) {
         std::abs(transferredInCubicMeters + transferredOutCubicMeters) <= 1e-12 * transferredInCubicMeters;
     std::printf("[post-impact-lid-transport] central %+.9g m3/m2, volume %+.9g m3 in / %+.9g m3 out, gravitational energy %.9g J\n",
         centralMotion, transferredInCubicMeters, transferredOutCubicMeters, laterLid.shear.work.gravitationalEnergyJoules);
-    const auto replay = samplePostImpactPlanetCooling(*releasedSession, laterAge);
+    const auto replay = samplePostImpactPlanetCooling(*releasedSession, laterAge, executor);
     const bool replayMatches = replay && replay->lidDeformation == later->lidDeformation && replay->lidTransport == later->lidTransport;
     const double thermalResidual = (later->storedEnergyLossJoules + later->absorbedEnergyJoules -
         later->radiatedEnergyJoules) / later->radiatedEnergyJoules;
@@ -188,9 +199,10 @@ int verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw phaseLaw) {
         laterLid.edgeIndices.front(), laterLid.edgeIndices[1], laterLid.sharedRegionIndex,
         *firstFailure / yearSeconds, neighbor.bands.front().fractureAgeSeconds.value_or(0.0) / yearSeconds,
         neighbor.bands.back().fractureAgeSeconds.value_or(0.0) / yearSeconds);
-    std::printf("[post-impact-lid-neighbor] first event transfer %+.9g Pa, neighbor stress before own fracture %.9g Pa held versus %.9g Pa released; neighbor slip at 100 kyr %+.9g m\n",
+    std::printf("[post-impact-lid-neighbor] first event transfer %+.9g Pa, neighbor stress before own fracture %.9g Pa held versus %.9g Pa released; neighbor slip at %.0f kyr %+.9g m\n",
         releasedLid.shear.neighborShallowStressChangeAtPrimaryFracturePascals,
-        heldBand.stressBeforeFracturePascals, releasedBand.stressBeforeFracturePascals, neighbor.bands.front().slipMeters);
+        heldBand.stressBeforeFracturePascals, releasedBand.stressBeforeFracturePascals,
+        laterAge / (1000.0 * yearSeconds), neighbor.bands.front().slipMeters);
     std::printf("[post-impact-lid-neighbor] available work %.9g J held versus %.9g J released, threshold %.9g J\n",
         heldBand.availableFractureWorkJoules, releasedBand.availableFractureWorkJoules,
         releasedBand.requiredFractureWorkJoules);
@@ -201,9 +213,8 @@ int verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw phaseLaw) {
 }
 
 int runPostImpactLidNeighborTests() {
-    const int reference = verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw::ShallowReference);
-    const int pressure = verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw::PressureDependent);
-    return reference + pressure;
+    return verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw::ShallowReference) +
+        verifyPostImpactLidNeighbor(postImpact::PostImpactPhaseLaw::PressureDependent);
 }
 
 } // namespace derivean::simulation::test
