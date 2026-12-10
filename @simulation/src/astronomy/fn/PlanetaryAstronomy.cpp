@@ -9,6 +9,7 @@
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "astronomy/fn/TidalSpin.hpp"
 #include "lunar-orbit/fn/EvaluateLunarOrbit.hpp"
+#include "solar-corona/fn/EvaluateSolarCorona.hpp"
 #include "tidal-orbit/schema/LunarTidalTrajectory.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -146,8 +147,13 @@ PlanetSkyAstronomyState evaluatePlanetSkyAstronomy(const PlanetaryOrbitConfigura
     const time::SimulationClock& elapsedSimulationClock) noexcept {
     LunarTidalTrajectory trajectory{};
     const auto planet = evaluatePlanetaryGeometry(configuration, elapsedSimulationClock, &trajectory);
-    return {planet, evaluateLunarOrbit(trajectory, planet.earthMoonDistanceMeters, configuration.axialObliquityRadians,
-        planet.wrappedSpinPhaseRadians), math::scaleVector(planet.sunDirectionUnit, astronomicalUnitMeters)};
+    return {
+        .planet = planet,
+        .moon = evaluateLunarOrbit(trajectory, planet.earthMoonDistanceMeters, configuration.axialObliquityRadians,
+            planet.wrappedSpinPhaseRadians),
+        .earthCenteredSunPositionMeters = math::scaleVector(planet.sunDirectionUnit, astronomicalUnitMeters),
+        .solarCorona = evaluateSolarCorona(elapsedSimulationClock, planet.wrappedSpinPhaseRadians),
+    };
 }
 
 PlanetaryAstronomyState evaluatePlanetaryAstronomy(

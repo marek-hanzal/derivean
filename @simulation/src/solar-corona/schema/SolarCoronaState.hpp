@@ -1,0 +1,19 @@
+#pragma once
+
+#include "math/type/Vector3Double.hpp"
+
+namespace derivean::simulation::astronomy {
+
+enum class SolarCoronaDensityModel { Unavailable, SaitoQuietSun };
+
+struct SolarCoronaState {
+    // Basis columns for solar-centered heliographic Cartesian vectors in the
+    // planet-fixed frame. Positive longitude goes from the prime axis to the 90-degree axis.
+    math::Vector3Double primeMeridianDirectionUnit{1.0, 0.0, 0.0};
+    math::Vector3Double positiveLongitudeDirectionUnit{0.0, 0.0, -1.0};
+    math::Vector3Double northDirectionUnit{0.0, 1.0, 0.0};
+    double wrappedPrimeMeridianAngleRadians = 0.0;
+    SolarCoronaDensityModel densityModel = SolarCoronaDensityModel::Unavailable;
+};
+
+} // namespace derivean::simulation::astronomy
