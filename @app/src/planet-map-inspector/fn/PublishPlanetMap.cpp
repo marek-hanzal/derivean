@@ -39,6 +39,18 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         mantleButton->SetProperty("display", showSecularThermalLayers ? "block" : "none");
         mantleButton->SetClass("is-active", mode == MantlePotentialTemperature);
     }
+    if (auto* convectionButton = document_->GetElementById("overlay-mantle-convection")) {
+        convectionButton->SetProperty("display", showSecularThermalLayers ? "block" : "none");
+        convectionButton->SetClass("is-active", mode == MantleConvection);
+    }
+    if (auto* vectorsButton = document_->GetElementById("planet-grid-toggle-vectors")) {
+        const char* label = (mode == MantleConvection || mode == MantlePotentialTemperature)
+            ? "Mantle flow [V]"
+            : "Thermal gradient [V]";
+        if (vectorsButton->GetInnerRML() != label) {
+            vectorsButton->SetInnerRML(label);
+        }
+    }
     if (!layer) return;
     if (mode == LidLoad) {
         publishRegionalLidLoadLegend(*document_, *layer, localRegion);
@@ -47,7 +59,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         const double displayScale = highFluxWatts ? 1.0e-3 : 1.0;
         const char* valueFormat = highFluxWatts ? "%.1f W/m²" : "%.2f mW/m²";
         const char* rangeFormat = highFluxWatts ? "Δ %.1f W/m²" : "Δ %.2f mW/m²";
-        const char* locationFormat = highFluxWatts ? "Here %.1f W/m²" : "Here %.2f mW/m²";
+        const char* locationFormat = map.secularLayersInterpolated
+            ? (highFluxWatts ? "Interpolated %.1f W/m²" : "Interpolated %.2f mW/m²")
+            : (highFluxWatts ? "Here %.1f W/m²" : "Here %.2f mW/m²");
         const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
         setDocumentElementText(*document_, "surface-map-scale-title", "Geothermal heat flux");
         setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum * displayScale);
@@ -56,11 +70,20 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue * displayScale);
     } else if (mode == MantlePotentialTemperature) {
         const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        const char* locationFormat = map.secularLayersInterpolated ? "Interpolated %.1f K" : "Here %.1f K";
         setDocumentElementText(*document_, "surface-map-scale-title", "Mantle potential temperature");
         setDocumentElementNumber(*document_, "surface-map-minimum", "%.1f K", layer->minimum);
         setDocumentElementNumber(*document_, "surface-map-maximum", "%.1f K", layer->maximum);
         setDocumentElementNumber(*document_, "surface-map-range", "Δ %.1f K", layer->maximum - layer->minimum);
-        setDocumentElementNumber(*document_, "surface-map-here", "Here %.1f K", localValue);
+        setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue);
+    } else if (mode == MantleConvection) {
+        const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        const char* locationFormat = map.secularLayersInterpolated ? "Interpolated %+.2f cm/yr" : "Here %+.2f cm/yr";
+        setDocumentElementText(*document_, "surface-map-scale-title", "Mantle upwelling / downwelling");
+        setDocumentElementNumber(*document_, "surface-map-minimum", "%+.2f cm/yr", layer->minimum);
+        setDocumentElementNumber(*document_, "surface-map-maximum", "%+.2f cm/yr", layer->maximum);
+        setDocumentElementNumber(*document_, "surface-map-range", "±%.2f cm/yr", std::abs(layer->maximum));
+        setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue);
     } else {
         const bool elevation = mode == CoolingRelief;
         const bool fineElevation = elevation && std::abs(layer->minimum) < 1.0 && std::abs(layer->maximum) < 1.0;
@@ -79,7 +102,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     for (int swatchIndex = 0; swatchIndex < swatchCount; ++swatchIndex) {
         const double fraction = layer->maximum > layer->minimum && swatchCount > 1 ?
             static_cast<double>(swatchIndex) / (swatchCount - 1) : 0.5;
-        const auto color = render::world::surfaceMapColor(fraction) * 255.0f;
+        const auto color = (mode == MantleConvection
+            ? render::world::divergingConvectionColor(fraction)
+            : render::world::surfaceMapColor(fraction)) * 255.0f;
         char background[8];
         std::snprintf(background, sizeof(background), "#%02x%02x%02x", static_cast<unsigned>(std::lround(color.r)),
             static_cast<unsigned>(std::lround(color.g)), static_cast<unsigned>(std::lround(color.b)));

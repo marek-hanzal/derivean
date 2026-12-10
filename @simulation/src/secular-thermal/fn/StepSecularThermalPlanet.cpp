@@ -1,5 +1,6 @@
-// 306 lines. Cohesive canonical secular thermal time integrator coupling 4-isotope radiogenic decay,
-// Gough (1981) solar evolution, implicit radiative skin balance, and per-contact 2nd-law iron-core transfer.
+// 390 lines. Cohesive canonical secular thermal and two-layer spherical mantle convection integrator
+// coupling 4-isotope radiogenic decay, Gough (1981) solar evolution, implicit radiative skin balance,
+// per-contact 2nd-law iron-core transfer, and conservative SCVT Boussinesq overturning transport.
 #include "secular-thermal/fn/StepSecularThermalPlanet.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -7,13 +8,16 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/fn/ApplyMantleConvectiveTransport.hpp"
 #include "secular-thermal/fn/EvaluateCoreEnthalpy.hpp"
+#include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "secular-thermal/fn/SolveCoupledCoreMantleTransfer.hpp"
 #include "secular-thermal/fn/SolveImplicitSurfaceSkin.hpp"
 #include "secular-thermal/fn/SummarizeSecularThermalPlanet.hpp"
 #include "secular-thermal/schema/ImplicitSurfaceSkinSolution.hpp"
+#include "secular-thermal/schema/MantleConvectionWorkspace.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -24,19 +28,30 @@ namespace derivean::simulation::secularThermal {
 namespace {
 
 struct SubstepScratchBuffers {
-    std::vector<double> preCoreMantleEnthalpies;
-    std::vector<double> cellMeltFractions;
-    std::vector<double> preCoreTemperatures;
+    std::vector<double> upperMantleEnthalpies;
+    std::vector<double> lowerMantleEnthalpies;
+    std::vector<double> upperMantleTemperatures;
+    std::vector<double> lowerMantleTemperatures;
+    std::vector<double> lowerMeltFractions;
+    std::vector<double> preCoreLowerTemperatures;
     std::vector<double> coreFluxes;
     std::vector<double> absorbedSolarFluxes;
+    std::vector<double> startConvectionPotentials;
+    std::vector<double> startDynamicViscosities;
     std::vector<ImplicitSurfaceSkinSolution> skinSolutions;
+    MantleConvectionWorkspace convectionWorkspace{};
 
     explicit SubstepScratchBuffers(std::size_t cellCount)
-        : preCoreMantleEnthalpies(cellCount, 0.0),
-          cellMeltFractions(cellCount, 0.0),
-          preCoreTemperatures(cellCount, 0.0),
+        : upperMantleEnthalpies(cellCount, 0.0),
+          lowerMantleEnthalpies(cellCount, 0.0),
+          upperMantleTemperatures(cellCount, 0.0),
+          lowerMantleTemperatures(cellCount, 0.0),
+          lowerMeltFractions(cellCount, 0.0),
+          preCoreLowerTemperatures(cellCount, 0.0),
           coreFluxes(cellCount, 0.0),
           absorbedSolarFluxes(cellCount, 0.0),
+          startConvectionPotentials(cellCount, 0.0),
+          startDynamicViscosities(cellCount, 0.0),
           skinSolutions(cellCount) {}
 };
 
@@ -46,6 +61,12 @@ struct SubstepScratchBuffers {
 ) noexcept {
     return state.grid != nullptr &&
         state.grid->totalSurfaceAreaSquareMeters > 0.0 &&
+        std::isfinite(state.grid->planetRadiusMeters) &&
+        state.grid->planetRadiusMeters > minimumSupportedPlanetRadiusMeters &&
+        std::isfinite(state.configuration.planetRadiusMeters) &&
+        state.configuration.planetRadiusMeters > minimumSupportedPlanetRadiusMeters &&
+        std::isfinite(state.configuration.surfaceGravityMetersPerSecondSquared) &&
+        state.configuration.surfaceGravityMetersPerSecondSquared >= 0.0 &&
         state.cells.size() == state.grid->totalCellCount &&
         state.cellInsolationWeightFactors.size() == state.grid->totalCellCount &&
         std::isfinite(state.configuration.maximumSecularStepYears) &&
@@ -54,7 +75,9 @@ struct SubstepScratchBuffers {
         targetElapsedSeconds >= state.elapsedSeconds;
 }
 
-[[nodiscard]] double selectCanonicalSubstepDurationSeconds(const SecularThermalPlanetState& state) noexcept {
+[[nodiscard]] double selectCanonicalSubstepDurationSeconds(
+    const SecularThermalPlanetState& state
+) noexcept {
     const double secondsPerYear = chronology::secondsPerJulianYear;
     const double ageYears = state.elapsedSeconds / secondsPerYear;
     double limitSeconds = state.configuration.maximumSecularStepYears * secondsPerYear;
@@ -63,20 +86,26 @@ struct SubstepScratchBuffers {
         limitSeconds = std::min(limitSeconds, 1.0e6 * secondsPerYear);
     }
 
-    // Physical cooling-rate bound: keep mantle cooling <= 35 K per canonical substep (geothermal flux
-    // decreases as mantle cools, so start-of-step peak flux is an upper bound on actual step cooling).
+    // Physical cooling-rate bound: keep upper-mantle cooling <= 35 K per canonical substep.
     double maximumGeothermalFlux = 0.0;
     for (const auto& cell : state.cells) {
         maximumGeothermalFlux = std::max(maximumGeothermalFlux, cell.geothermalHeatFluxWattsPerSquareMeter);
     }
     if (maximumGeothermalFlux > 1.0) {
-        const double mantleColumnHeatCapacity =
+        const double upperMantleColumnHeatCapacity =
+            upperMantleMassFraction *
             (mantleTotalMassKilograms / state.grid->totalSurfaceAreaSquareMeters) *
             mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
         constexpr double maximumMantleCoolingPerSubstepKelvin = 35.0;
         const double thermalStepSeconds =
-            (maximumMantleCoolingPerSubstepKelvin * mantleColumnHeatCapacity) / maximumGeothermalFlux;
+            (maximumMantleCoolingPerSubstepKelvin * upperMantleColumnHeatCapacity) / maximumGeothermalFlux;
         limitSeconds = std::min(limitSeconds, std::max(thermalStepSeconds, 1.0));
+    }
+
+    // Macro convective overturning step bound (cell-level Courant & diffusion stability enforced internally).
+    const double convectiveStepSeconds = computeConvectiveOverturningSubstepLimitSeconds(state);
+    if (std::isfinite(convectiveStepSeconds) && convectiveStepSeconds > 0.0) {
+        limitSeconds = std::min(limitSeconds, std::max(convectiveStepSeconds, 1.0));
     }
 
     return limitSeconds;
@@ -89,7 +118,7 @@ struct SubstepScratchBuffers {
     const astronomy::PlanetaryOrbitConfiguration& orbitConfiguration,
     const interior::PlanetInteriorConfiguration& interiorConfiguration,
     SubstepScratchBuffers& scratch
-) noexcept {
+) {
     if (!std::isfinite(stepDeltaSeconds) || stepDeltaSeconds <= 0.0 ||
         !std::isfinite(exactEndElapsedSeconds) || exactEndElapsedSeconds <= state.elapsedSeconds) {
         return false;
@@ -98,13 +127,19 @@ struct SubstepScratchBuffers {
     const auto& grid = *state.grid;
     const std::size_t cellCount = state.cells.size();
     const double mantleColumnMass = mantleTotalMassKilograms / grid.totalSurfaceAreaSquareMeters;
+    const double upperMantleColumnMass = upperMantleMassFraction * mantleColumnMass;
+    const double lowerMantleColumnMass = lowerMantleMassFraction * mantleColumnMass;
     const double actualCoreToSurfaceAreaRatio = computeCoreToSurfaceAreaRatio(grid.totalSurfaceAreaSquareMeters);
-    const double minimumMantleEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
-        minimumPhysicalTemperatureKelvin, mantleColumnMass);
+    const double minimumUpperMantleEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
+        minimumPhysicalTemperatureKelvin, upperMantleColumnMass);
 
-    const double radiogenicEnergyPerSquareMeter = mantleColumnMass *
+    const double totalRadiogenicEnergyPerSquareMeter = mantleColumnMass *
         interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
             interiorConfiguration, state.elapsedSeconds, stepDeltaSeconds);
+    const double upperRadiogenicEnergyPerSquareMeter =
+        upperMantleMassFraction * totalRadiogenicEnergyPerSquareMeter;
+    const double lowerRadiogenicEnergyPerSquareMeter =
+        totalRadiogenicEnergyPerSquareMeter - upperRadiogenicEnergyPerSquareMeter;
 
     const double midpointAgeSeconds = state.configuration.enableEvolvingSolarConstant
         ? (state.elapsedSeconds + 0.5 * stepDeltaSeconds)
@@ -112,15 +147,15 @@ struct SubstepScratchBuffers {
     const double solarConstant =
         astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, midpointAgeSeconds).solarConstantWattsPerSquareMeter;
 
-    // 1. Solve implicit radiative surface skin & geothermal flux for every cell.
+    // 1. Solve implicit radiative surface skin & upper-mantle geothermal heat flux for every cell.
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& cell = state.cells[cellIndex];
         const double absorbedSolarFlux =
             (1.0 - bareSilicateBondAlbedo) * solarConstant * state.cellInsolationWeightFactors[cellIndex];
-        const double availableEnthalpyBeforeCore =
-            cell.mantleColumnEnthalpyJoulesPerSquareMeter + radiogenicEnergyPerSquareMeter;
+        const double availableUpperEnthalpy =
+            cell.upperMantleColumnEnthalpyJoulesPerSquareMeter + upperRadiogenicEnergyPerSquareMeter;
         const double maximumAllowableGeothermalFlux =
-            std::max(0.0, (availableEnthalpyBeforeCore - minimumMantleEnthalpy) / stepDeltaSeconds);
+            std::max(0.0, (availableUpperEnthalpy - minimumUpperMantleEnthalpy) / stepDeltaSeconds);
 
         const auto skinSolution = solveImplicitSurfaceSkinTemperatureKelvin(
             cell.surfaceTemperatureKelvin,
@@ -135,31 +170,74 @@ struct SubstepScratchBuffers {
         }
         scratch.absorbedSolarFluxes[cellIndex] = absorbedSolarFlux;
         scratch.skinSolutions[cellIndex] = skinSolution;
-        scratch.cellMeltFractions[cellIndex] = cell.mantleMeltFraction;
-        scratch.preCoreMantleEnthalpies[cellIndex] =
-            availableEnthalpyBeforeCore - skinSolution.geothermalHeatFluxWattsPerSquareMeter * stepDeltaSeconds;
+        scratch.upperMantleEnthalpies[cellIndex] =
+            availableUpperEnthalpy - skinSolution.geothermalHeatFluxWattsPerSquareMeter * stepDeltaSeconds;
+        scratch.lowerMantleEnthalpies[cellIndex] =
+            cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter + lowerRadiogenicEnergyPerSquareMeter;
+        scratch.upperMantleTemperatures[cellIndex] = cell.mantlePotentialTemperatureKelvin;
+        scratch.lowerMantleTemperatures[cellIndex] = cell.lowerMantlePotentialTemperatureKelvin;
+        scratch.preCoreLowerTemperatures[cellIndex] = cell.lowerMantlePotentialTemperatureKelvin;
+        scratch.lowerMeltFractions[cellIndex] = computeMantleMeltFraction(cell.lowerMantlePotentialTemperatureKelvin);
+        scratch.startConvectionPotentials[cellIndex] = cell.mantleConvectionPotentialPascals;
+        scratch.startDynamicViscosities[cellIndex] = cell.mantleDynamicViscosityPascalSeconds;
     }
 
-    // 2. Solve implicit per-contact 2nd-law coupled core-mantle transfer.
+    // 2. Solve implicit per-contact 2nd-law coupled core-to-lower-mantle heat transfer.
     double stepCoreTransferredEnergyJoules = 0.0;
     if (state.configuration.enableCoreHeatFlux) {
         stepCoreTransferredEnergyJoules = solveCoupledCoreMantleTransferJoules(
             state.core.coreMantleBoundaryTemperatureKelvin,
             state.core.coreEnthalpyJoules,
-            scratch.preCoreMantleEnthalpies,
-            scratch.cellMeltFractions,
+            scratch.lowerMantleEnthalpies,
+            scratch.lowerMeltFractions,
             grid.cellAreasSquareMeters,
-            mantleColumnMass,
+            lowerMantleColumnMass,
             actualCoreToSurfaceAreaRatio,
             stepDeltaSeconds,
-            scratch.preCoreTemperatures,
+            scratch.preCoreLowerTemperatures,
             scratch.coreFluxes
         );
     } else {
         std::fill(scratch.coreFluxes.begin(), scratch.coreFluxes.end(), 0.0);
     }
 
-    // 3. Commit cells, iron core, and energy ledger atomically using genuine physical fluxes.
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        scratch.lowerMantleEnthalpies[cellIndex] += scratch.coreFluxes[cellIndex] * stepDeltaSeconds;
+    }
+
+    // 3. Apply conservative 2-layer Boussinesq convection advection, lateral diffusion, and vertical mixing.
+    if (!applyConservativeMantleTransport(
+            grid,
+            state.configuration,
+            stepDeltaSeconds,
+            state.rootMeanSquareMantleSpeedMetersPerSecond,
+            upperMantleColumnMass,
+            lowerMantleColumnMass,
+            scratch.startConvectionPotentials,
+            scratch.startDynamicViscosities,
+            scratch.upperMantleEnthalpies,
+            scratch.lowerMantleEnthalpies,
+            scratch.upperMantleTemperatures,
+            scratch.lowerMantleTemperatures,
+            scratch.convectionWorkspace)) {
+        return false;
+    }
+
+    // Validate all candidate step results atomically before mutating state.
+    if (!std::isfinite(stepCoreTransferredEnergyJoules)) {
+        return false;
+    }
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (!std::isfinite(scratch.upperMantleEnthalpies[cellIndex]) ||
+            !std::isfinite(scratch.lowerMantleEnthalpies[cellIndex]) ||
+            !std::isfinite(scratch.upperMantleTemperatures[cellIndex]) ||
+            !std::isfinite(scratch.lowerMantleTemperatures[cellIndex]) ||
+            !std::isfinite(scratch.coreFluxes[cellIndex])) {
+            return false;
+        }
+    }
+
+    // 4. Commit cells, iron core, energy ledger, and updated buoyancy-driven convection velocity field.
     double stepRadiogenicEnergyJoules = 0.0;
     double stepSolarAbsorbedEnergyJoules = 0.0;
     double stepRadiatedEnergyJoules = 0.0;
@@ -172,13 +250,17 @@ struct SubstepScratchBuffers {
         const double absorbedSolarFlux = scratch.absorbedSolarFluxes[cellIndex];
         const auto& skinSolution = scratch.skinSolutions[cellIndex];
 
-        const double nextMantleEnthalpy = scratch.preCoreMantleEnthalpies[cellIndex] + coreFlux * stepDeltaSeconds;
-        const double nextMantleTemperature = invertMantleTemperatureFromEnthalpyKelvin(
-            nextMantleEnthalpy, mantleColumnMass, cell.mantlePotentialTemperatureKelvin);
-        const double nextMeltFraction = computeMantleMeltFraction(nextMantleTemperature);
+        const double nextUpperEnthalpy = scratch.upperMantleEnthalpies[cellIndex];
+        const double nextLowerEnthalpy = scratch.lowerMantleEnthalpies[cellIndex];
+        const double nextUpperTemperature = scratch.upperMantleTemperatures[cellIndex];
+        const double nextLowerTemperature = scratch.lowerMantleTemperatures[cellIndex];
+        const double nextMeltFraction = computeMantleMeltFraction(nextUpperTemperature);
 
-        cell.mantleColumnEnthalpyJoulesPerSquareMeter = nextMantleEnthalpy;
-        cell.mantlePotentialTemperatureKelvin = nextMantleTemperature;
+        cell.upperMantleColumnEnthalpyJoulesPerSquareMeter = nextUpperEnthalpy;
+        cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter = nextLowerEnthalpy;
+        cell.mantleColumnEnthalpyJoulesPerSquareMeter = nextUpperEnthalpy + nextLowerEnthalpy;
+        cell.mantlePotentialTemperatureKelvin = nextUpperTemperature;
+        cell.lowerMantlePotentialTemperatureKelvin = nextLowerTemperature;
         cell.mantleMeltFraction = nextMeltFraction;
         cell.surfaceTemperatureKelvin = skinSolution.surfaceTemperatureKelvin;
         cell.geothermalHeatFluxWattsPerSquareMeter = skinSolution.geothermalHeatFluxWattsPerSquareMeter;
@@ -186,9 +268,9 @@ struct SubstepScratchBuffers {
         cell.absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux;
         cell.outgoingLongwaveFluxWattsPerSquareMeter = skinSolution.outgoingLongwaveFluxWattsPerSquareMeter;
         cell.thermalLithosphereThicknessMeters = computeThermalLithosphereThicknessMeters(
-            nextMantleTemperature, skinSolution.surfaceTemperatureKelvin, skinSolution.geothermalHeatFluxWattsPerSquareMeter);
+            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, skinSolution.geothermalHeatFluxWattsPerSquareMeter);
 
-        stepRadiogenicEnergyJoules += radiogenicEnergyPerSquareMeter * cellArea;
+        stepRadiogenicEnergyJoules += totalRadiogenicEnergyPerSquareMeter * cellArea;
         stepSolarAbsorbedEnergyJoules += absorbedSolarFlux * cellArea * stepDeltaSeconds;
         stepRadiatedEnergyJoules += skinSolution.outgoingLongwaveFluxWattsPerSquareMeter * cellArea * stepDeltaSeconds;
         stepMeltFractionAreaSum += nextMeltFraction * cellArea;
@@ -206,6 +288,8 @@ struct SubstepScratchBuffers {
     state.ledger.cumulativeCoreToMantleEnergyJoules += stepCoreTransferredEnergyJoules;
     state.elapsedSeconds = exactEndElapsedSeconds;
     ++state.completedSubstepCount;
+
+    solveMantleConvectionVelocityField(state, scratch.convectionWorkspace);
 
     state.meanMantleMeltFraction = stepMeltFractionAreaSum / grid.totalSurfaceAreaSquareMeters;
     state.isMagmaOceanLockedUp = state.meanMantleMeltFraction <= magmaOceanRheologicalLockupMeltFraction;
@@ -299,7 +383,7 @@ SecularThermalPlanetState evaluateSecularThermalPlanetAtAge(
     std::shared_ptr<const sphere::VoronoiSphereGrid> grid
 ) {
     SecularThermalPlanetState state = initializeSecularThermalPlanet(configuration, std::move(grid));
-    static_cast<void>(advanceSecularThermalPlanet(state, std::max(0.0, targetElapsedSeconds)));
+    (void)advanceSecularThermalPlanet(state, targetElapsedSeconds);
     return state;
 }
 

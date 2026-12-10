@@ -1,0 +1,221 @@
+#include "secular-thermal/fn/ApplyMantleLateralDiffusion.hpp"
+
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/fn/SolveBrinkmanConvectionPotential.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+namespace derivean::simulation::secularThermal {
+
+namespace {
+
+// Exact conservative slack-proportional projection onto [globalMinimumEnthalpy, globalMaximumEnthalpy].
+// Eliminates O(1e-12) CG stopping-tolerance undershoots on far-field zero cells without blocking
+// multi-hop implicit transport or breaking exact area-weighted enthalpy conservation.
+void projectEnthalpyFieldOntoPhysicalBounds(
+    const sphere::VoronoiSphereGrid& grid,
+    double globalMinimumEnthalpy,
+    double globalMaximumEnthalpy,
+    std::span<double> layerEnthalpiesInOut
+) noexcept {
+    const std::size_t cellCount = grid.totalCellCount;
+    double residualEnergyJoules = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double rawValue = layerEnthalpiesInOut[cellIndex];
+        const double clampedValue = std::clamp(rawValue, globalMinimumEnthalpy, globalMaximumEnthalpy);
+        if (clampedValue != rawValue) {
+            residualEnergyJoules += (rawValue - clampedValue) * grid.cellAreasSquareMeters[cellIndex];
+            layerEnthalpiesInOut[cellIndex] = clampedValue;
+        }
+    }
+
+    if (residualEnergyJoules < 0.0) {
+        double totalLowerSlackJoules = 0.0;
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            totalLowerSlackJoules +=
+                (layerEnthalpiesInOut[cellIndex] - globalMinimumEnthalpy) * grid.cellAreasSquareMeters[cellIndex];
+        }
+        if (totalLowerSlackJoules > 0.0) {
+            const double reductionFraction = std::clamp((-residualEnergyJoules) / totalLowerSlackJoules, 0.0, 1.0);
+            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double slack = layerEnthalpiesInOut[cellIndex] - globalMinimumEnthalpy;
+                layerEnthalpiesInOut[cellIndex] = std::max(
+                    globalMinimumEnthalpy, layerEnthalpiesInOut[cellIndex] - reductionFraction * slack);
+            }
+        }
+    } else if (residualEnergyJoules > 0.0) {
+        double totalUpperSlackJoules = 0.0;
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            totalUpperSlackJoules +=
+                (globalMaximumEnthalpy - layerEnthalpiesInOut[cellIndex]) * grid.cellAreasSquareMeters[cellIndex];
+        }
+        if (totalUpperSlackJoules > 0.0) {
+            const double additionFraction = std::clamp(residualEnergyJoules / totalUpperSlackJoules, 0.0, 1.0);
+            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double slack = globalMaximumEnthalpy - layerEnthalpiesInOut[cellIndex];
+                layerEnthalpiesInOut[cellIndex] = std::min(
+                    globalMaximumEnthalpy, layerEnthalpiesInOut[cellIndex] + additionFraction * slack);
+            }
+        }
+    }
+}
+
+[[nodiscard]] bool applyImplicitLateralEnthalpyDiffusion(
+    const sphere::VoronoiSphereGrid& grid,
+    double diffusionLengthSquaredMetersSquared,
+    double fourierNumber,
+    std::span<double> layerEnthalpiesInOut,
+    MantleConvectionWorkspace& workspace
+) noexcept {
+    const std::size_t cellCount = grid.totalCellCount;
+    if (cellCount == 0U || diffusionLengthSquaredMetersSquared <= 0.0) {
+        return true;
+    }
+
+    double globalMinimumEnthalpy = layerEnthalpiesInOut[0U];
+    double globalMaximumEnthalpy = globalMinimumEnthalpy;
+    double weightedMeanEnthalpy = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double value = layerEnthalpiesInOut[cellIndex];
+        if (!std::isfinite(value)) {
+            return false;
+        }
+        globalMinimumEnthalpy = std::min(globalMinimumEnthalpy, value);
+        globalMaximumEnthalpy = std::max(globalMaximumEnthalpy, value);
+        weightedMeanEnthalpy += value * grid.cellAreasSquareMeters[cellIndex];
+    }
+    weightedMeanEnthalpy /= grid.totalSurfaceAreaSquareMeters;
+
+    if (globalMaximumEnthalpy <= globalMinimumEnthalpy) {
+        return true;
+    }
+
+    // For extreme diffusion lengths exceeding floating-point stiffness, exact steady-state limit is global mean.
+    if (!std::isfinite(fourierNumber) || fourierNumber > 1.0e10) {
+        std::fill(layerEnthalpiesInOut.begin(), layerEnthalpiesInOut.end(), weightedMeanEnthalpy);
+        return true;
+    }
+
+    // Solve M-matrix backward-Euler system (A - L^2 * Laplacian) * phi = A * (H - mean) in zero-mean space;
+    // initialize at 0.0 when Fo > 1 so initial residual stays O(1).
+    const double initialGuessScale = fourierNumber > 1.0 ? 0.0 : 1.0;
+    double rightHandSideNormSquared = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double anomaly = layerEnthalpiesInOut[cellIndex] - weightedMeanEnthalpy;
+        const double weightedAnomaly = grid.cellAreasSquareMeters[cellIndex] * anomaly;
+        workspace.brinkmanRightHandSide[cellIndex] = weightedAnomaly;
+        workspace.brinkmanPotential[cellIndex] = initialGuessScale * anomaly;
+        rightHandSideNormSquared += weightedAnomaly * weightedAnomaly;
+    }
+    if (rightHandSideNormSquared <= 0.0) {
+        return true;
+    }
+
+    const bool converged = solveScreenedSphericalHelmholtz(
+        grid,
+        workspace,
+        diffusionLengthSquaredMetersSquared,
+        mantleImplicitDiffusionRelativeTolerance,
+        mantleImplicitDiffusionMaximumIterations,
+        workspace.brinkmanRightHandSide,
+        rightHandSideNormSquared,
+        workspace.brinkmanPotential
+    );
+    if (!converged) {
+        return false;
+    }
+
+    // Reconstruct exact conservative edge fluxes from the converged backward-Euler potential.
+    std::fill(workspace.upperEnergyDeltasJoules.begin(), workspace.upperEnergyDeltasJoules.end(), 0.0);
+    for (const auto& edge : workspace.compactEdges) {
+        const double fluxJoules = diffusionLengthSquaredMetersSquared * edge.edgeGeometryRatio *
+            (workspace.brinkmanPotential[edge.firstCellIndex] - workspace.brinkmanPotential[edge.secondCellIndex]);
+        workspace.upperEnergyDeltasJoules[edge.firstCellIndex] -= fluxJoules;
+        workspace.upperEnergyDeltasJoules[edge.secondCellIndex] += fluxJoules;
+    }
+
+    bool requiresBoundProjection = false;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double updatedValue = layerEnthalpiesInOut[cellIndex] +
+            workspace.upperEnergyDeltasJoules[cellIndex] * grid.cellInverseAreasPerSquareMeter[cellIndex];
+        if (!std::isfinite(updatedValue)) {
+            return false;
+        }
+        layerEnthalpiesInOut[cellIndex] = updatedValue;
+        if (updatedValue < globalMinimumEnthalpy || updatedValue > globalMaximumEnthalpy) {
+            requiresBoundProjection = true;
+        }
+    }
+
+    if (requiresBoundProjection) {
+        projectEnthalpyFieldOntoPhysicalBounds(
+            grid, globalMinimumEnthalpy, globalMaximumEnthalpy, layerEnthalpiesInOut);
+    }
+    return true;
+}
+
+} // namespace
+
+bool applyConservativeMantleLateralDiffusion(
+    const sphere::VoronoiSphereGrid& grid,
+    double diffusionLengthSquaredMetersSquared,
+    std::span<double> upperMantleEnthalpiesInOut,
+    std::span<double> lowerMantleEnthalpiesInOut,
+    MantleConvectionWorkspace& workspace
+) noexcept {
+    const std::size_t cellCount = grid.totalCellCount;
+    if (cellCount == 0U || grid.totalSurfaceAreaSquareMeters <= 0.0 ||
+        upperMantleEnthalpiesInOut.size() != cellCount ||
+        lowerMantleEnthalpiesInOut.size() != cellCount ||
+        workspace.preparedGridPointer != &grid ||
+        !std::isfinite(diffusionLengthSquaredMetersSquared) ||
+        diffusionLengthSquaredMetersSquared < 0.0) {
+        return false;
+    }
+    if (diffusionLengthSquaredMetersSquared == 0.0) {
+        return true;
+    }
+
+    const double fourierNumber =
+        diffusionLengthSquaredMetersSquared * workspace.maximumDiffusionGeometryFactorPerSquareMeter;
+    constexpr double maximumExplicitFourierNumber = 6.0 * mantleConvectionMaximumCourantNumber;
+    if (!std::isfinite(fourierNumber) || fourierNumber > maximumExplicitFourierNumber) {
+        return applyImplicitLateralEnthalpyDiffusion(
+                   grid, diffusionLengthSquaredMetersSquared, fourierNumber, upperMantleEnthalpiesInOut, workspace) &&
+            applyImplicitLateralEnthalpyDiffusion(
+                grid, diffusionLengthSquaredMetersSquared, fourierNumber, lowerMantleEnthalpiesInOut, workspace);
+    }
+
+    const std::size_t explicitSubcycles = fourierNumber > 0.0
+        ? std::max<std::size_t>(
+              1U,
+              static_cast<std::size_t>(std::ceil(fourierNumber / mantleConvectionMaximumCourantNumber))
+          )
+        : 1U;
+    const double subcycleLengthSquared = diffusionLengthSquaredMetersSquared / static_cast<double>(explicitSubcycles);
+    for (std::size_t subcycle = 0U; subcycle < explicitSubcycles; ++subcycle) {
+        std::fill(workspace.upperEnergyDeltasJoules.begin(), workspace.upperEnergyDeltasJoules.end(), 0.0);
+        std::fill(workspace.lowerEnergyDeltasJoules.begin(), workspace.lowerEnergyDeltasJoules.end(), 0.0);
+        for (const auto& edge : workspace.compactEdges) {
+            const double transferFactor = subcycleLengthSquared * edge.edgeGeometryRatio;
+            const double upperFlux = transferFactor *
+                (upperMantleEnthalpiesInOut[edge.firstCellIndex] - upperMantleEnthalpiesInOut[edge.secondCellIndex]);
+            const double lowerFlux = transferFactor *
+                (lowerMantleEnthalpiesInOut[edge.firstCellIndex] - lowerMantleEnthalpiesInOut[edge.secondCellIndex]);
+            workspace.upperEnergyDeltasJoules[edge.firstCellIndex] -= upperFlux;
+            workspace.upperEnergyDeltasJoules[edge.secondCellIndex] += upperFlux;
+            workspace.lowerEnergyDeltasJoules[edge.firstCellIndex] -= lowerFlux;
+            workspace.lowerEnergyDeltasJoules[edge.secondCellIndex] += lowerFlux;
+        }
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double inverseArea = grid.cellInverseAreasPerSquareMeter[cellIndex];
+            upperMantleEnthalpiesInOut[cellIndex] += workspace.upperEnergyDeltasJoules[cellIndex] * inverseArea;
+            lowerMantleEnthalpiesInOut[cellIndex] += workspace.lowerEnergyDeltasJoules[cellIndex] * inverseArea;
+        }
+    }
+    return true;
+}
+
+} // namespace derivean::simulation::secularThermal

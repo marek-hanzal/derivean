@@ -37,6 +37,8 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
 
     const auto secularThermalReadings = input.secularThermal != nullptr ? nlohmann::json{
         {"meanMantlePotentialTemperatureKelvin", input.secularThermal->meanMantlePotentialTemperatureKelvin},
+        {"meanLowerMantlePotentialTemperatureKelvin", input.secularThermal->meanLowerMantlePotentialTemperatureKelvin},
+        {"mantlePotentialTemperatureContrastKelvin", input.secularThermal->mantlePotentialTemperatureContrastKelvin},
         {"meanSurfaceTemperatureKelvin", input.secularThermal->meanSurfaceTemperatureKelvin},
         {"meanGeothermalHeatFluxWattsPerSquareMeter", input.secularThermal->meanGeothermalHeatFluxWattsPerSquareMeter},
         {"totalGeothermalPowerWatts", input.secularThermal->totalGeothermalPowerWatts},
@@ -46,6 +48,14 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"coreMantleBoundaryTotalPowerWatts", input.secularThermal->coreMantleBoundaryTotalPowerWatts},
         {"innerCoreRadiusMeters", input.secularThermal->innerCoreRadiusMeters},
         {"solarConstantWattsPerSquareMeter", input.secularThermal->solarConstantWattsPerSquareMeter},
+        {"rootMeanSquareMantleSpeedMetersPerSecond", input.secularThermal->rootMeanSquareMantleSpeedMetersPerSecond},
+        {"maximumMantleSpeedMetersPerSecond", input.secularThermal->maximumMantleSpeedMetersPerSecond},
+        {"maximumMantleUpwellingVelocityMetersPerSecond",
+            input.secularThermal->maximumMantleUpwellingVelocityMetersPerSecond},
+        {"maximumMantleDownwellingVelocityMetersPerSecond",
+            input.secularThermal->maximumMantleDownwellingVelocityMetersPerSecond},
+        {"upwellingAreaFraction", input.secularThermal->upwellingAreaFraction},
+        {"activePlumeCount", input.secularThermal->activePlumeCount},
         {"relativeEnergyBalanceResidual", input.secularThermal->relativeEnergyBalanceResidual},
         {"energyBalanceWithinTolerance", input.secularThermal->energyBalanceWithinTolerance},
         {"isMagmaOceanLockedUp", input.secularThermal->isMagmaOceanLockedUp},
@@ -54,9 +64,15 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"innerCoreNucleationAgeYears", input.secularThermal->innerCoreNucleationAgeYears
             ? nlohmann::json(*input.secularThermal->innerCoreNucleationAgeYears) : nlohmann::json(nullptr)},
         {"probedMantlePotentialTemperatureKelvin", input.secularThermal->probedMantlePotentialTemperatureKelvin},
+        {"probedLowerMantlePotentialTemperatureKelvin",
+            input.secularThermal->probedLowerMantlePotentialTemperatureKelvin},
         {"probedGeothermalHeatFluxWattsPerSquareMeter", input.secularThermal->probedGeothermalHeatFluxWattsPerSquareMeter},
         {"probedMantleMeltFraction", input.secularThermal->probedMantleMeltFraction},
         {"probedThermalLithosphereThicknessMeters", input.secularThermal->probedThermalLithosphereThicknessMeters},
+        {"probedMantleDynamicViscosityPascalSeconds", input.secularThermal->probedMantleDynamicViscosityPascalSeconds},
+        {"probedMantleHorizontalSpeedMetersPerSecond", input.secularThermal->probedMantleHorizontalSpeedMetersPerSecond},
+        {"probedMantleUpwellingVelocityMetersPerSecond",
+            input.secularThermal->probedMantleUpwellingVelocityMetersPerSecond},
     } : nlohmann::json(nullptr);
 
     return nlohmann::json{

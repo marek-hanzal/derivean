@@ -10,6 +10,8 @@ namespace derivean::simulation::secularThermal {
 //   q_i > 0  ==>  T_base_i_next < T_CMB_next, and T_base_i_next >= T_CMB_next ==> q_i == 0.
 // Writes converged per-cell surface-projected core heat fluxes [W/m^2] into coreFluxesOut and
 // returns total energy extracted from the iron core [J].
+// scratchPreCoreTemperaturesKelvin is read on entry as an optional warm-start guess (0.0 falls back
+// safely to midpoint search) and overwritten with exact pre-core temperatures.
 [[nodiscard]] double solveCoupledCoreMantleTransferJoules(
     double initialCoreTemperatureKelvin,
     double initialCoreEnthalpyJoules,

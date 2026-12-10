@@ -1,4 +1,4 @@
-// 398 lines. Cohesive desktop HUD lifecycle, input isolation, cell probe invariance, secular thermal diagnostics, and SCVT grid control verification suite.
+// 482 lines. Cohesive desktop HUD lifecycle, input isolation, cell probe invariance, secular thermal diagnostics, and SCVT grid control verification suite.
 #include "GpuContractTests.hpp"
 
 #include "astronomy/type/PlanetaryAstronomyState.hpp"
@@ -11,6 +11,7 @@
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
 #include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
@@ -24,7 +25,10 @@
 
 #include <RmlUi/Core/Box.h>
 #include <RmlUi/Core/Core.h>
+#include <cmath>
 #include <cstdio>
+#include <glm/geometric.hpp>
+#include <limits>
 
 namespace derivean::application::test {
 namespace {
@@ -221,6 +225,8 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     };
     reading.secularThermal = SecularThermalDiagnosticsReading{
         .meanMantlePotentialTemperatureKelvin = 1580.1,
+        .meanLowerMantlePotentialTemperatureKelvin = 1625.0,
+        .mantlePotentialTemperatureContrastKelvin = 221.4,
         .meanSurfaceTemperatureKelvin = 274.5,
         .meanGeothermalHeatFluxWattsPerSquareMeter = 0.0792,
         .totalGeothermalPowerWatts = 40.4e12,
@@ -230,6 +236,12 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         .coreMantleBoundaryTotalPowerWatts = 12.2e12,
         .innerCoreRadiusMeters = 1218100.0,
         .solarConstantWattsPerSquareMeter = 1352.9,
+        .rootMeanSquareMantleSpeedMetersPerSecond = 5.0e-10,
+        .maximumMantleSpeedMetersPerSecond = 1.0e-9,
+        .maximumMantleUpwellingVelocityMetersPerSecond = 1.4e-9,
+        .maximumMantleDownwellingVelocityMetersPerSecond = 4.0e-10,
+        .upwellingAreaFraction = 0.31,
+        .activePlumeCount = 14U,
         .relativeEnergyBalanceResidual = 1.5e-15,
         .energyBalanceWithinTolerance = true,
         .isMagmaOceanLockedUp = true,
@@ -237,9 +249,13 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         .innerCoreNucleationAgeYears = 3.29e9,
         .completedSubstepCount = 1071U,
         .probedMantlePotentialTemperatureKelvin = 1584.2,
+        .probedLowerMantlePotentialTemperatureKelvin = 1628.0,
         .probedGeothermalHeatFluxWattsPerSquareMeter = 0.0815,
         .probedMantleMeltFraction = 0.0,
         .probedThermalLithosphereThicknessMeters = 48200.0,
+        .probedMantleDynamicViscosityPascalSeconds = 2.5e21,
+        .probedMantleHorizontalSpeedMetersPerSecond = 6.0e-10,
+        .probedMantleUpwellingVelocityMetersPerSecond = 8.0e-10,
     };
     hud.togglePlanetSurfaceInspector();
     hud.publishPlanetSurfaceOverlay(true, false, false, false, false, false, 0.0,
@@ -319,16 +335,84 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     const bool locationOnlyShowsProbeOnGlobe =
         element("surface-cell-probe")->IsVisible(true) &&
         !element("surface-explorer-readings")->IsVisible(true) &&
-        element("probe-cell-mantle-temperature")->GetInnerRML() == "1584.2 K";
+        element("surface-map-scale-title")->GetInnerRML() == "Geothermal heat flux" &&
+        element("planet-grid-toggle-vectors")->GetInnerRML() == "Thermal gradient [V]" &&
+        element("probe-cell-mantle-temperature")->GetInnerRML() == "1584.2 K" &&
+        element("probe-cell-mantle-flow")->GetInnerRML().find("cm/yr") != std::string::npos &&
+        element("probe-cell-mantle-viscosity")->GetInnerRML().find("Pa·s") != std::string::npos;
+    const bool convectionOverlayClicked = clickElement("overlay-mantle-convection");
+    const auto convectionOverlaySelected = hud.consumePendingOrbitalDiagnosticOverlayMode();
+    render::world::refreshPlanetSurfaceMapGradientOverlays(
+        engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, projectedFineMap);
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection,
+        projectedFineMap, probedFine.gridCellIndex, probedFine.regionIndex, true);
+    context->Update();
+    auto* rampElement = element("surface-map-ramp");
+    const auto nanSequentialColor = render::world::surfaceMapColor(std::numeric_limits<double>::quiet_NaN());
+    const auto nanDivergingColor = render::world::divergingConvectionColor(std::numeric_limits<double>::quiet_NaN());
+    const bool paletteNanSafe =
+        std::isfinite(nanSequentialColor.r) && std::isfinite(nanSequentialColor.g) && std::isfinite(nanSequentialColor.b) &&
+        std::isfinite(nanDivergingColor.r) && std::isfinite(nanDivergingColor.g) && std::isfinite(nanDivergingColor.b);
+    const bool vikPaletteEndpointsMatch = paletteNanSafe && rampElement && rampElement->GetNumChildren() == 9 &&
+        rampElement->GetChild(0)->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(2, 10, 39, 255) &&
+        rampElement->GetChild(4)->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(246, 245, 244, 255) &&
+        rampElement->GetChild(8)->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(39, 4, 8, 255);
+    bool flowVectorsAlignedWithVelocity = false;
+    bool zeroDivergenceBoundaryHighlighted = false;
+    for (std::size_t cellIndex = 0U; cellIndex < projectedFineMap.tangentVectorsAndStrengths.size(); ++cellIndex) {
+        const glm::vec4 arrow = projectedFineMap.tangentVectorsAndStrengths[cellIndex];
+        const glm::vec3 velocity = projectedFineMap.mantleHorizontalVelocitiesMetersPerSecond[cellIndex];
+        const float speed = glm::length(velocity);
+        if (arrow.w > 0.1f && speed > 1.0e-18f) {
+            const auto& direction = fineGrid->cellDirections[cellIndex];
+            const float normalDot = std::abs(
+                arrow.x * static_cast<float>(direction.coordinateX) +
+                arrow.y * static_cast<float>(direction.coordinateY) +
+                arrow.z * static_cast<float>(direction.coordinateZ));
+            const float alignmentDot = glm::dot(glm::vec3{arrow.x, arrow.y, arrow.z}, velocity / speed);
+            if (normalDot < 1.0e-3f && alignmentDot > 0.999f) {
+                flowVectorsAlignedWithVelocity = true;
+                break;
+            }
+        }
+    }
+    for (std::size_t edgeIndex = 0U; edgeIndex < fineGrid->edges.size(); ++edgeIndex) {
+        const auto& edge = fineGrid->edges[edgeIndex];
+        const double firstValue = projectedFineMap.mantleConvection.values[edge.firstCellIndex];
+        const double secondValue = projectedFineMap.mantleConvection.values[edge.secondCellIndex];
+        if (((firstValue > 0.0 && secondValue <= 0.0) || (firstValue <= 0.0 && secondValue > 0.0)) &&
+            projectedFineMap.edgeOverlayColorsAndWeights[edgeIndex].w > 0.5f) {
+            zeroDivergenceBoundaryHighlighted = true;
+            break;
+        }
+    }
+    const bool exactHereLabel = !projectedFineMap.secularLayersInterpolated &&
+        element("surface-map-here")->GetInnerRML().find("Here ") == 0U;
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection,
+        highDetailSecularMap, 0U, probedFine.regionIndex, true);
+    context->Update();
+    const bool interpolatedHereLabel = highDetailSecularMap.secularLayersInterpolated &&
+        element("surface-map-here")->GetInnerRML().find("Interpolated ") == 0U;
+    const bool convectionOverlayValid = convectionOverlayClicked &&
+        convectionOverlaySelected == engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection &&
+        element("surface-map-scale-title")->GetInnerRML() == "Mantle upwelling / downwelling" &&
+        exactHereLabel && interpolatedHereLabel &&
+        element("planet-grid-toggle-vectors")->GetInnerRML() == "Mantle flow [V]" &&
+        vikPaletteEndpointsMatch && flowVectorsAlignedWithVelocity && zeroDivergenceBoundaryHighlighted &&
+        projectedFineMap.mantleConvection.minimum < 0.0 &&
+        projectedFineMap.mantleConvection.maximum > 0.0 &&
+        projectedFineMap.mantleConvection.minimum == -projectedFineMap.mantleConvection.maximum &&
+        !projectedFineMap.mantleHorizontalVelocitiesMetersPerSecond.empty();
     const bool simulationTabClicked = clickElement("surface-inspect-simulation");
     context->Update();
     const bool secularLayerLegendValid = secularOverlayClicked && refinementPreservedRange &&
-        locationOnlyShowsProbeOnGlobe && simulationTabClicked &&
+        locationOnlyShowsProbeOnGlobe && convectionOverlayValid && simulationTabClicked &&
         secularOverlaySelected == engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux &&
-        element("surface-map-scale-title")->GetInnerRML() == "Geothermal heat flux" &&
         element("surface-secular-thermal")->IsVisible(true) &&
         element("surface-conservation-ledger")->IsVisible(true) &&
-        element("secular-mantle-temperature")->GetInnerRML() == "1580.1 K";
+        element("secular-mantle-temperature")->GetInnerRML() == "1580.1 K" &&
+        element("secular-lower-mantle-contrast")->GetInnerRML() == "1625.0 K · Δ221.4 K" &&
+        element("secular-mantle-convection")->GetInnerRML().find("· 14") != std::string::npos;
     // Switch back to Location tab so subsequent 3D transition checks see explorer readings cleanly.
     const bool backToLocationTab = clickElement("surface-inspect-location");
     context->Update();

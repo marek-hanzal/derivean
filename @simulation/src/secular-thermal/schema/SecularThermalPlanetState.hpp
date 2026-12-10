@@ -24,12 +24,20 @@ struct SecularThermalPlanetState {
     SecularThermalEnergyLedger ledger{};
 
     double meanMantlePotentialTemperatureKelvin = 0.0;
+    double meanLowerMantlePotentialTemperatureKelvin = 0.0;
+    double mantlePotentialTemperatureContrastKelvin = 0.0;
     double meanSurfaceTemperatureKelvin = 0.0;
     double meanGeothermalHeatFluxWattsPerSquareMeter = 0.0;
     double totalGeothermalPowerWatts = 0.0;
     double meanMantleMeltFraction = 0.0;
     double radiogenicPowerWatts = 0.0;
     double solarConstantWattsPerSquareMeter = 0.0;
+    double rootMeanSquareMantleSpeedMetersPerSecond = 0.0;
+    double maximumMantleSpeedMetersPerSecond = 0.0;
+    double maximumMantleUpwellingVelocityMetersPerSecond = 0.0;
+    double maximumMantleDownwellingVelocityMetersPerSecond = 0.0;
+    double upwellingAreaFraction = 0.0;
+    std::uint32_t activePlumeCount = 0U;
     bool isMagmaOceanLockedUp = false;
     std::optional<double> magmaOceanLockupAgeYears;
     std::optional<double> innerCoreNucleationAgeYears;

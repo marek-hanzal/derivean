@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (413 lines).
+"""Exercise the released game through its MCP stdio entry point (422 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -141,6 +141,15 @@ def verify_planet_generation_boundary(binary):
         assert abs(secular["relativeEnergyBalanceResidual"]) < 1e-10, secular
         assert secular["isMagmaOceanLockedUp"] is True, secular
         assert 1450.0 <= secular["meanMantlePotentialTemperatureKelvin"] <= 1750.0, secular
+        assert secular["meanLowerMantlePotentialTemperatureKelvin"] > secular["meanMantlePotentialTemperatureKelvin"], secular
+        assert 80.0 <= secular["mantlePotentialTemperatureContrastKelvin"] <= 450.0, secular
+        assert secular["rootMeanSquareMantleSpeedMetersPerSecond"] > 0.0, secular
+        assert secular["maximumMantleSpeedMetersPerSecond"] >= secular["rootMeanSquareMantleSpeedMetersPerSecond"], secular
+        assert 0.15 <= secular["upwellingAreaFraction"] <= 0.65, secular
+        assert secular["activePlumeCount"] >= 4, secular
+        assert secular["probedMantleDynamicViscosityPascalSeconds"] > 0.0, secular
+        assert secular["probedMantleHorizontalSpeedMetersPerSecond"] >= 0.0, secular
+        assert isinstance(secular["probedMantleUpwellingVelocityMetersPerSecond"], (int, float)), secular
         assert 1.0e6 <= secular["innerCoreRadiusMeters"] <= 1.35e6, secular
         assert 1300.0 <= secular["solarConstantWattsPerSquareMeter"] <= 1370.0, secular
         print(f"Planet generation reached 4.5 billion years with thermal residual {residual:+.3e}")

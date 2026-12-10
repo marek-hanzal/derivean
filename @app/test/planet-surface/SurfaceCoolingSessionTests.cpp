@@ -85,7 +85,10 @@ namespace {
         }
         for (std::size_t cellIndex = 0U; cellIndex < first.cells.size(); ++cellIndex) {
             if (first.cells[cellIndex].surfaceTemperatureKelvin != second.cells[cellIndex].surfaceTemperatureKelvin ||
-                first.cells[cellIndex].mantlePotentialTemperatureKelvin != second.cells[cellIndex].mantlePotentialTemperatureKelvin) {
+                first.cells[cellIndex].mantlePotentialTemperatureKelvin != second.cells[cellIndex].mantlePotentialTemperatureKelvin ||
+                first.cells[cellIndex].lowerMantlePotentialTemperatureKelvin != second.cells[cellIndex].lowerMantlePotentialTemperatureKelvin ||
+                first.cells[cellIndex].mantleConvectionPotentialPascals != second.cells[cellIndex].mantleConvectionPotentialPascals ||
+                first.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond != second.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond) {
                 return false;
             }
         }

@@ -5,6 +5,7 @@
 #include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <memory>
 #include <optional>
@@ -21,6 +22,11 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer lidLoad;
     PlanetSurfaceMapLayer geothermalHeatFlux;
     PlanetSurfaceMapLayer mantlePotentialTemperature;
+    PlanetSurfaceMapLayer mantleConvection;
+    // True when secular layers were barycentrically resampled from a different-resolution simulation grid.
+    bool secularLayersInterpolated = false;
+    // Authoritative physical horizontal mantle flow velocities (m/s) resampled onto surfaceMap.grid.
+    std::vector<glm::vec3> mantleHorizontalVelocitiesMetersPerSecond;
     std::vector<std::optional<RegionalLidLoad>> strongestLidLoads;
     // Per-cell unit world-space tangent vector (xyz) and normalized visual strength in [0, 1] (w).
     std::vector<glm::vec4> tangentVectorsAndStrengths;

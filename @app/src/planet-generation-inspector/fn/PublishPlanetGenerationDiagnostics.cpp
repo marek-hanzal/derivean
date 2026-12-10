@@ -1,5 +1,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
@@ -125,6 +126,8 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
 
     if (reading.secularThermal) {
         const auto& secular = *reading.secularThermal;
+        constexpr double metersPerSecondToCentimetersPerYear =
+            100.0 * simulation::chronology::secondsPerJulianYear;
         setDocumentElementNumber(document, "probe-cell-mantle-temperature", "%.1f K",
             secular.probedMantlePotentialTemperatureKelvin);
         const std::string probedFluxText = secular.probedGeothermalHeatFluxWattsPerSquareMeter >= 1.0
@@ -135,6 +138,15 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
             secular.probedMantleMeltFraction * 100.0,
             secular.probedThermalLithosphereThicknessMeters * 1.0e-3);
         setDocumentElementText(document, "probe-cell-melt-lithosphere", probedMeltText.c_str());
+        const double probedSpeedCentimetersPerYear =
+            secular.probedMantleHorizontalSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear;
+        const double probedUpwellingCentimetersPerYear =
+            secular.probedMantleUpwellingVelocityMetersPerSecond * metersPerSecondToCentimetersPerYear;
+        const std::string probedFlowText = std::format("{:.2f} cm/yr · {:+.2f}",
+            probedSpeedCentimetersPerYear, probedUpwellingCentimetersPerYear);
+        setDocumentElementText(document, "probe-cell-mantle-flow", probedFlowText.c_str());
+        setDocumentElementNumber(document, "probe-cell-mantle-viscosity", "%.2e Pa·s",
+            secular.probedMantleDynamicViscosityPascalSeconds);
 
         const std::string regimeText = secular.isMagmaOceanLockedUp
             ? (secular.magmaOceanLockupAgeYears
@@ -144,6 +156,15 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         setDocumentElementText(document, "secular-thermal-regime", regimeText.c_str());
         setDocumentElementNumber(document, "secular-mantle-temperature", "%.1f K",
             secular.meanMantlePotentialTemperatureKelvin);
+        const std::string lowerContrastText = std::format("{:.1f} K · Δ{:.1f} K",
+            secular.meanLowerMantlePotentialTemperatureKelvin,
+            secular.mantlePotentialTemperatureContrastKelvin);
+        setDocumentElementText(document, "secular-lower-mantle-contrast", lowerContrastText.c_str());
+        const std::string convectionSummaryText = std::format("{:.2f} / {:.2f} cm/yr · {}",
+            secular.rootMeanSquareMantleSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear,
+            secular.maximumMantleSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear,
+            secular.activePlumeCount);
+        setDocumentElementText(document, "secular-mantle-convection", convectionSummaryText.c_str());
         const std::string meanFluxText = secular.meanGeothermalHeatFluxWattsPerSquareMeter >= 1.0
             ? std::format("{:.1f} W/m² · {:.1f} TW",
                 secular.meanGeothermalHeatFluxWattsPerSquareMeter,
@@ -171,6 +192,8 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         setDocumentElementText(document, "probe-cell-mantle-temperature", "--");
         setDocumentElementText(document, "probe-cell-geothermal-flux", "--");
         setDocumentElementText(document, "probe-cell-melt-lithosphere", "--");
+        setDocumentElementText(document, "probe-cell-mantle-flow", "--");
+        setDocumentElementText(document, "probe-cell-mantle-viscosity", "--");
     }
 
     const auto& ledger = reading.conservationLedger;

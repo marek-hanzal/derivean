@@ -13,6 +13,7 @@ namespace derivean::render::world {
     if (mode == LidLoad) return &map.lidLoad;
     if (mode == GeothermalHeatFlux) return &map.geothermalHeatFlux;
     if (mode == MantlePotentialTemperature) return &map.mantlePotentialTemperature;
+    if (mode == MantleConvection) return &map.mantleConvection;
     return nullptr;
 }
 

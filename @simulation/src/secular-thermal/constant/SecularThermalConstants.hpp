@@ -2,6 +2,7 @@
 
 #include "material/constant/ThermodynamicConstants.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <numbers>
 
@@ -27,6 +28,25 @@ inline constexpr double innerCoreReferenceDensityKilogramsPerCubicMeter = 12'900
 inline constexpr double mantleSpecificHeatCapacityJoulesPerKilogramKelvin = 1'250.0;
 inline constexpr double mantleSilicateLatentHeatJoulesPerKilogram = 6.0e5;
 inline constexpr double magmaOceanRheologicalLockupMeltFraction = 0.40; // Solomatov (2000) critical crystal fraction ~0.6.
+
+// Two-layer spherical mantle geometry & convection properties (Dziewonski & Anderson 1981 PREM 670 km boundary;
+// Turcotte & Schubert 2014 Ch. 6; Schubert, Turcotte & Olson 2001; Mitrovica & Forte 2004).
+inline constexpr double upperMantleMassFraction = 0.27;
+inline constexpr double lowerMantleMassFraction = 1.0 - upperMantleMassFraction;
+inline constexpr double upperMantleThicknessMeters = 670'000.0;
+inline constexpr double minimumSupportedPlanetRadiusMeters =
+    coreMantleBoundaryRadiusMeters + upperMantleThicknessMeters;
+inline constexpr double mantleTotalThicknessMeters =
+    planetReferenceRadiusMeters - coreMantleBoundaryRadiusMeters;
+inline constexpr double upperMantleReferenceDensityKilogramsPerCubicMeter = 3'550.0;
+inline constexpr double mantleThermalExpansivityPerKelvin = 3.0e-5;
+inline constexpr double mantleReferenceDynamicViscosityPascalSeconds = 2.0e21;
+// Effective model-closure bounds on solid-state/mush viscosity (preventing unphysical runaway
+// speeds in hot Hadean/Archean plumes or numerical stalling in cold roots).
+inline constexpr double mantleMinimumConvectiveViscosityPascalSeconds = 2.5e20;
+inline constexpr double mantleMaximumConvectiveViscosityPascalSeconds = 1.0e24;
+inline constexpr double mantleThermalConductivityWattsPerMeterKelvin = 4.0;
+inline constexpr double mantleMolecularThermalDiffusivitySquareMetersPerSecond = 1.0e-6;
 
 // Solid-state mantle convection reference scale (Korenaga 2008; Schubert, Turcotte & Olson 2001;
 // Pollack, Hurter & Johnson 1993: 44.2 TW / 87 mW/m^2; Davies & Davies 2010: 47 +/- 2 TW / ~92 mW/m^2).
@@ -87,11 +107,37 @@ inline constexpr double coreMantleBoundaryMagmaOceanTransferBoostFactor = 2.0;
 // giving a physically well-posed surface heat capacity for implicit backward-Euler radiative balance.
 inline constexpr double surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin = 2.9e7;
 
+// Two-layer spherical mantle convection closure parameters:
+// - Critical Rayleigh-Benard number Ra_c = 27 * pi^4 / 4 for idealized stress-free, isothermal
+//   boundaries (Rayleigh 1916; Chandrasekhar 1961 Ch. II Sec. 15) with Malkus-Veronis (1958)
+//   crossover scaling for sub-grid vertical boundary-layer exchange across the 670 km interface.
+// - Scalar spherical Brinkman screened-Helmholtz length scale (~D_m / 2.5; Brinkman 1949;
+//   Chandrasekhar 1961) selecting planetary-scale convective cells independently of SCVT spacing.
+// - Prandtl mixing-length sub-grid eddy diffusivity (Prandtl 1925) damping unresolved harmonics
+//   while vanishing identically at zero flow.
+// - Buoyancy-driven magma-ocean turbulent vertical mixing smoothly couples upper/lower mantle above lockup.
+inline constexpr double criticalRayleighBenardNumber =
+    27.0 * std::numbers::pi * std::numbers::pi * std::numbers::pi * std::numbers::pi / 4.0;
+inline constexpr double subgridVerticalNusseltPrefactor = 12.0;
+inline constexpr double mantleViscousShearLengthScaleMeters = 1'150'000.0;
+inline constexpr double mantleEddyDiffusivityMixingCoefficient = 0.25;
+inline constexpr double magmaOceanVerticalMixingCoefficientWattsPerSquareMeterKelvin = 20.0;
+inline constexpr double mantleConvectionMaximumCourantNumber = 0.45;
+inline constexpr std::size_t mantleMaximumAdvectionSubcycles = 1'024U;
+inline constexpr double mantleConvectionPotentialRelativeTolerance = 1.0e-7;
+inline constexpr double mantleImplicitDiffusionRelativeTolerance = 1.0e-11;
+inline constexpr std::uint32_t mantleConvectionPotentialMaximumIterations = 96U;
+inline constexpr std::uint32_t mantleImplicitDiffusionMaximumIterations = 2'048U;
+inline constexpr double activePlumeMinimumExcessTemperatureKelvin = 20.0;
+inline constexpr double activePlumePeakUpwellingShareThreshold = 0.25;
+inline constexpr double activePlumeMinimumSeparationMeters = 1'200'000.0;
+
 // --- 3. Deterministic Year-0 Post-Theia Initial Condition & Numerical Tolerances ---
 
 inline constexpr double initialPostImpactMeanMantleTemperatureKelvin = 3'600.0;
 inline constexpr double initialPostImpactDipoleAmplitudeKelvin = 220.0;
 inline constexpr double initialPostImpactHarmonicAmplitudeKelvin = 75.0;
+inline constexpr double initialPostImpactConvectionSeedAmplitudeKelvin = 24.0;
 
 inline constexpr double secularEnergyBalanceRelativeTolerance = 1.0e-9;
 

@@ -7,6 +7,8 @@ namespace derivean::application {
 
 struct SecularThermalDiagnosticsReading {
     double meanMantlePotentialTemperatureKelvin = 0.0;
+    double meanLowerMantlePotentialTemperatureKelvin = 0.0;
+    double mantlePotentialTemperatureContrastKelvin = 0.0;
     double meanSurfaceTemperatureKelvin = 0.0;
     double meanGeothermalHeatFluxWattsPerSquareMeter = 0.0;
     double totalGeothermalPowerWatts = 0.0;
@@ -16,6 +18,12 @@ struct SecularThermalDiagnosticsReading {
     double coreMantleBoundaryTotalPowerWatts = 0.0;
     double innerCoreRadiusMeters = 0.0;
     double solarConstantWattsPerSquareMeter = 0.0;
+    double rootMeanSquareMantleSpeedMetersPerSecond = 0.0;
+    double maximumMantleSpeedMetersPerSecond = 0.0;
+    double maximumMantleUpwellingVelocityMetersPerSecond = 0.0;
+    double maximumMantleDownwellingVelocityMetersPerSecond = 0.0;
+    double upwellingAreaFraction = 0.0;
+    std::uint32_t activePlumeCount = 0U;
     double relativeEnergyBalanceResidual = 0.0;
     bool energyBalanceWithinTolerance = true;
     bool isMagmaOceanLockedUp = false;
@@ -25,9 +33,13 @@ struct SecularThermalDiagnosticsReading {
 
     // Local values at the currently probed surface direction.
     double probedMantlePotentialTemperatureKelvin = 0.0;
+    double probedLowerMantlePotentialTemperatureKelvin = 0.0;
     double probedGeothermalHeatFluxWattsPerSquareMeter = 0.0;
     double probedMantleMeltFraction = 0.0;
     double probedThermalLithosphereThicknessMeters = 0.0;
+    double probedMantleDynamicViscosityPascalSeconds = 0.0;
+    double probedMantleHorizontalSpeedMetersPerSecond = 0.0;
+    double probedMantleUpwellingVelocityMetersPerSecond = 0.0;
 };
 
 } // namespace derivean::application

@@ -6,8 +6,10 @@
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/EvaluateCoreEnthalpy.hpp"
+#include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
 #include "secular-thermal/fn/SummarizeSecularThermalPlanet.hpp"
+#include "secular-thermal/schema/MantleConvectionWorkspace.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <algorithm>
@@ -61,15 +63,25 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
     const SecularThermalConfiguration& configuration,
     std::shared_ptr<const sphere::VoronoiSphereGrid> grid
 ) {
+    SecularThermalPlanetState state{};
+    state.configuration = configuration;
+    if (!std::isfinite(configuration.planetRadiusMeters) ||
+        configuration.planetRadiusMeters <= minimumSupportedPlanetRadiusMeters ||
+        !std::isfinite(configuration.surfaceGravityMetersPerSecondSquared) ||
+        configuration.surfaceGravityMetersPerSecondSquared < 0.0) {
+        return state;
+    }
     if (grid == nullptr) {
         grid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
             configuration.subdivisionLevel,
             configuration.planetRadiusMeters
         );
     }
+    if (grid == nullptr || !std::isfinite(grid->planetRadiusMeters) ||
+        grid->planetRadiusMeters <= minimumSupportedPlanetRadiusMeters) {
+        return state;
+    }
 
-    SecularThermalPlanetState state{};
-    state.configuration = configuration;
     state.grid = std::move(grid);
     state.elapsedSeconds = 0.0;
 
@@ -121,13 +133,20 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
     const double initialSolarConstant =
         astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, 0.0).solarConstantWattsPerSquareMeter;
     const double mantleColumnMass = mantleTotalMassKilograms / mesh.totalSurfaceAreaSquareMeters;
+    const double upperMantleColumnMass = upperMantleMassFraction * mantleColumnMass;
+    const double lowerMantleColumnMass = lowerMantleMassFraction * mantleColumnMass;
     const double actualCoreToSurfaceAreaRatio = computeCoreToSurfaceAreaRatio(mesh.totalSurfaceAreaSquareMeters);
 
-    // Deterministic post-Theia hemispheric dipole + low-degree spherical harmonics (zero-mean on S^2).
+    // Deterministic post-Theia hemispheric dipole + low-degree harmonics + smooth grid-independent
+    // degree-4..6 Legendre convective seeds (zero-mean on S^2, identical physical pattern on L=4 and L=5).
     const math::Vector3Double impactAxis = sampleDeterministicUnitDirection(configuration.impactSeed, 11ULL);
     const math::Vector3Double secondHarmonicAxisA = sampleDeterministicUnitDirection(configuration.impactSeed, 23ULL);
     const math::Vector3Double secondHarmonicAxisB = sampleDeterministicUnitDirection(configuration.impactSeed, 37ULL);
     const math::Vector3Double thirdHarmonicAxis = sampleDeterministicUnitDirection(configuration.impactSeed, 53ULL);
+    const math::Vector3Double fourthHarmonicAxisA = sampleDeterministicUnitDirection(configuration.impactSeed, 71ULL);
+    const math::Vector3Double fourthHarmonicAxisB = sampleDeterministicUnitDirection(configuration.impactSeed, 89ULL);
+    const math::Vector3Double fifthHarmonicAxis = sampleDeterministicUnitDirection(configuration.impactSeed, 107ULL);
+    const math::Vector3Double sixthHarmonicAxis = sampleDeterministicUnitDirection(configuration.impactSeed, 131ULL);
 
     std::vector<double> rawAnomalies(cellCount, 0.0);
     double anomalyAreaSum = 0.0;
@@ -137,10 +156,31 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
         const double quadrupoleA = math::computeDotProduct(direction, secondHarmonicAxisA);
         const double quadrupoleB = math::computeDotProduct(direction, secondHarmonicAxisB);
         const double octupole = math::computeDotProduct(direction, thirdHarmonicAxis);
+        const double fourthAxisDotA = math::computeDotProduct(direction, fourthHarmonicAxisA);
+        const double fourthAxisDotB = math::computeDotProduct(direction, fourthHarmonicAxisB);
+        const double fifthAxisDot = math::computeDotProduct(direction, fifthHarmonicAxis);
+        const double sixthAxisDot = math::computeDotProduct(direction, sixthHarmonicAxis);
+
+        const double fourthDotSquaredA = fourthAxisDotA * fourthAxisDotA;
+        const double fourthLegendreA =
+            0.125 * (35.0 * fourthDotSquaredA * fourthDotSquaredA - 30.0 * fourthDotSquaredA + 3.0);
+        const double fourthDotSquaredB = fourthAxisDotB * fourthAxisDotB;
+        const double fourthLegendreB =
+            0.125 * (35.0 * fourthDotSquaredB * fourthDotSquaredB - 30.0 * fourthDotSquaredB + 3.0);
+        const double fifthDotSquared = fifthAxisDot * fifthAxisDot;
+        const double fifthLegendre =
+            0.125 * fifthAxisDot * (63.0 * fifthDotSquared * fifthDotSquared - 70.0 * fifthDotSquared + 15.0);
+        const double sixthDotSquared = sixthAxisDot * sixthAxisDot;
+        const double sixthLegendre =
+            0.0625 * (231.0 * sixthDotSquared * sixthDotSquared * sixthDotSquared -
+                      315.0 * sixthDotSquared * sixthDotSquared + 105.0 * sixthDotSquared - 5.0);
+
         const double anomaly =
             initialPostImpactDipoleAmplitudeKelvin * dipole +
             initialPostImpactHarmonicAmplitudeKelvin * (quadrupoleA * quadrupoleB) +
-            0.6 * initialPostImpactHarmonicAmplitudeKelvin * (octupole * octupole * octupole - 0.6 * octupole);
+            0.6 * initialPostImpactHarmonicAmplitudeKelvin * (octupole * octupole * octupole - 0.6 * octupole) +
+            initialPostImpactConvectionSeedAmplitudeKelvin *
+                (0.55 * fourthLegendreA - 0.45 * fourthLegendreB + 0.50 * fifthLegendre + 0.40 * sixthLegendre);
         rawAnomalies[cellIndex] = anomaly;
         anomalyAreaSum += anomaly * mesh.cellAreasSquareMeters[cellIndex];
     }
@@ -172,11 +212,17 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
                   meltFraction,
                   actualCoreToSurfaceAreaRatio)
             : 0.0;
+        const double upperEnthalpy =
+            computeMantleColumnEnthalpyJoulesPerSquareMeter(mantleTemperature, upperMantleColumnMass);
+        const double lowerEnthalpy =
+            computeMantleColumnEnthalpyJoulesPerSquareMeter(mantleTemperature, lowerMantleColumnMass);
 
         state.cells[cellIndex] = SecularThermalCellState{
             .mantlePotentialTemperatureKelvin = mantleTemperature,
-            .mantleColumnEnthalpyJoulesPerSquareMeter =
-                computeMantleColumnEnthalpyJoulesPerSquareMeter(mantleTemperature, mantleColumnMass),
+            .lowerMantlePotentialTemperatureKelvin = mantleTemperature,
+            .mantleColumnEnthalpyJoulesPerSquareMeter = upperEnthalpy + lowerEnthalpy,
+            .upperMantleColumnEnthalpyJoulesPerSquareMeter = upperEnthalpy,
+            .lowerMantleColumnEnthalpyJoulesPerSquareMeter = lowerEnthalpy,
             .surfaceTemperatureKelvin = surfaceTemperature,
             .mantleMeltFraction = meltFraction,
             .geothermalHeatFluxWattsPerSquareMeter = geothermalFlux,
@@ -185,9 +231,12 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
             .outgoingLongwaveFluxWattsPerSquareMeter = outgoingFlux,
             .thermalLithosphereThicknessMeters =
                 computeThermalLithosphereThicknessMeters(mantleTemperature, surfaceTemperature, geothermalFlux),
+            .mantleDynamicViscosityPascalSeconds = computeMantleDynamicViscosityPascalSeconds(mantleTemperature),
         };
     }
 
+    MantleConvectionWorkspace workspace{};
+    solveMantleConvectionVelocityField(state, workspace);
     summarizeSecularThermalPlanet(state, true);
     return state;
 }

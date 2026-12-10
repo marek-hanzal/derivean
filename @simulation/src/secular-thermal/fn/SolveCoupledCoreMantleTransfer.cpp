@@ -1,4 +1,4 @@
-// 283 lines. Cohesive implicit per-contact 2nd-law core-mantle thermal transfer solver using
+// 284 lines. Cohesive implicit per-contact 2nd-law core-mantle thermal transfer solver using
 // warm-started mantle enthalpy inversion and cubically convergent Halley cube-root refinement.
 #include "secular-thermal/fn/SolveCoupledCoreMantleTransfer.hpp"
 
@@ -191,7 +191,8 @@ double solveCoupledCoreMantleTransferJoules(
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double mantleTemperature = invertMantleTemperatureFastKelvin(
             preCoreMantleEnthalpiesJoulesPerSquareMeter[cellIndex], mantleColumnMassKilogramsPerSquareMeter,
-            solidusEnthalpy, liquidusEnthalpy, totalLatentHeat, inverseColumnSensibleCapacity, 0.0);
+            solidusEnthalpy, liquidusEnthalpy, totalLatentHeat, inverseColumnSensibleCapacity,
+            scratchPreCoreTemperaturesKelvin[cellIndex]);
         scratchPreCoreTemperaturesKelvin[cellIndex] = mantleTemperature;
         const double baseTemperature = mantleTemperature * mantleAdiabaticBaseTemperatureRatio;
         const double initialJump = initialCoreTemperatureKelvin - baseTemperature;

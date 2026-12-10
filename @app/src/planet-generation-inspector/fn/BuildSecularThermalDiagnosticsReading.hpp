@@ -15,6 +15,8 @@ namespace derivean::application {
 ) noexcept {
     SecularThermalDiagnosticsReading reading{
         .meanMantlePotentialTemperatureKelvin = state.meanMantlePotentialTemperatureKelvin,
+        .meanLowerMantlePotentialTemperatureKelvin = state.meanLowerMantlePotentialTemperatureKelvin,
+        .mantlePotentialTemperatureContrastKelvin = state.mantlePotentialTemperatureContrastKelvin,
         .meanSurfaceTemperatureKelvin = state.meanSurfaceTemperatureKelvin,
         .meanGeothermalHeatFluxWattsPerSquareMeter = state.meanGeothermalHeatFluxWattsPerSquareMeter,
         .totalGeothermalPowerWatts = state.totalGeothermalPowerWatts,
@@ -24,6 +26,12 @@ namespace derivean::application {
         .coreMantleBoundaryTotalPowerWatts = state.core.coreMantleBoundaryTotalPowerWatts,
         .innerCoreRadiusMeters = state.core.innerCoreRadiusMeters,
         .solarConstantWattsPerSquareMeter = state.solarConstantWattsPerSquareMeter,
+        .rootMeanSquareMantleSpeedMetersPerSecond = state.rootMeanSquareMantleSpeedMetersPerSecond,
+        .maximumMantleSpeedMetersPerSecond = state.maximumMantleSpeedMetersPerSecond,
+        .maximumMantleUpwellingVelocityMetersPerSecond = state.maximumMantleUpwellingVelocityMetersPerSecond,
+        .maximumMantleDownwellingVelocityMetersPerSecond = state.maximumMantleDownwellingVelocityMetersPerSecond,
+        .upwellingAreaFraction = state.upwellingAreaFraction,
+        .activePlumeCount = state.activePlumeCount,
         .relativeEnergyBalanceResidual = state.ledger.relativeEnergyBalanceResidual,
         .energyBalanceWithinTolerance = state.ledger.energyBalanceWithinTolerance,
         .isMagmaOceanLockedUp = state.isMagmaOceanLockedUp,
@@ -39,9 +47,13 @@ namespace derivean::application {
         if (cellIndex < state.cells.size()) {
             const auto& cell = state.cells[cellIndex];
             reading.probedMantlePotentialTemperatureKelvin = cell.mantlePotentialTemperatureKelvin;
+            reading.probedLowerMantlePotentialTemperatureKelvin = cell.lowerMantlePotentialTemperatureKelvin;
             reading.probedGeothermalHeatFluxWattsPerSquareMeter = cell.geothermalHeatFluxWattsPerSquareMeter;
             reading.probedMantleMeltFraction = cell.mantleMeltFraction;
             reading.probedThermalLithosphereThicknessMeters = cell.thermalLithosphereThicknessMeters;
+            reading.probedMantleDynamicViscosityPascalSeconds = cell.mantleDynamicViscosityPascalSeconds;
+            reading.probedMantleHorizontalSpeedMetersPerSecond = cell.mantleHorizontalSpeedMetersPerSecond;
+            reading.probedMantleUpwellingVelocityMetersPerSecond = cell.mantleUpwellingVelocityMetersPerSecond;
         }
     }
     return reading;

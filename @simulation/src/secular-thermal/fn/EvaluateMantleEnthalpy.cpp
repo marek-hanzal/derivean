@@ -19,15 +19,6 @@ namespace {
     return normalized * normalized * (3.0 - 2.0 * normalized);
 }
 
-[[nodiscard]] double evaluateSmoothstepDerivative(double lowerEdge, double upperEdge, double value) noexcept {
-    if (upperEdge <= lowerEdge || value <= lowerEdge || value >= upperEdge) {
-        return 0.0;
-    }
-    const double span = upperEdge - lowerEdge;
-    const double normalized = (value - lowerEdge) / span;
-    return (6.0 * normalized * (1.0 - normalized)) / span;
-}
-
 } // namespace
 
 double computeMantleMeltFraction(double mantlePotentialTemperatureKelvin) noexcept {
@@ -87,11 +78,16 @@ double invertMantleTemperatureFromEnthalpyKelvin(
     double estimate = (initialGuessKelvin > lowTemperature && initialGuessKelvin < highTemperature)
         ? initialGuessKelvin
         : 0.5 * (lowTemperature + highTemperature);
+    constexpr double inverseMushSpan =
+        1.0 / (mantleEffectiveLiquidusTemperatureKelvin - mantleEffectiveSolidusTemperatureKelvin);
+    const double tolerance = 1.0e-13 * mantleColumnEnthalpyJoulesPerSquareMeter;
 
     for (int iteration = 0; iteration < 32; ++iteration) {
-        const double value = computeMantleColumnEnthalpyJoulesPerSquareMeter(
-            estimate, mantleColumnMassKilogramsPerSquareMeter) - mantleColumnEnthalpyJoulesPerSquareMeter;
-        if (std::abs(value) <= 1.0e-13 * mantleColumnEnthalpyJoulesPerSquareMeter) {
+        const double normalized = (estimate - mantleEffectiveSolidusTemperatureKelvin) * inverseMushSpan;
+        const double meltFraction = normalized * normalized * (3.0 - 2.0 * normalized);
+        const double value = (columnHeatCapacity * estimate + totalLatentHeat * meltFraction) -
+            mantleColumnEnthalpyJoulesPerSquareMeter;
+        if (std::abs(value) <= tolerance) {
             break;
         }
         if (value < 0.0) {
@@ -99,11 +95,8 @@ double invertMantleTemperatureFromEnthalpyKelvin(
         } else {
             highTemperature = estimate;
         }
-        const double derivative = columnHeatCapacity + totalLatentHeat * evaluateSmoothstepDerivative(
-            mantleEffectiveSolidusTemperatureKelvin,
-            mantleEffectiveLiquidusTemperatureKelvin,
-            estimate
-        );
+        const double meltDerivative = (6.0 * normalized * (1.0 - normalized)) * inverseMushSpan;
+        const double derivative = columnHeatCapacity + totalLatentHeat * meltDerivative;
         const double newtonCandidate = estimate - value / derivative;
         estimate = (newtonCandidate > lowTemperature && newtonCandidate < highTemperature)
             ? newtonCandidate
