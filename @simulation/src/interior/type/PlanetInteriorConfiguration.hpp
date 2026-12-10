@@ -23,8 +23,9 @@ struct PlanetInteriorConfiguration {
     double minimumMantleTemperatureKelvin = material::cosmicMicrowaveBackgroundTemperatureKelvin;
 
     // Present-day (t_ref = 4.568 Gyr) Bulk Silicate Earth 4-isotope radiogenic specific powers [W/kg]
-    // and half-lives [s] (Turcotte & Schubert 2014 Table 4.2; Dye 2012; Korenaga 2008):
-    // Present-day total = 5.218e-12 W/kg (~20.9 TW); Year-0 (4.568 Ga) = ~26.1e-12 W/kg (~105 TW).
+    // and half-lives [s] (Turcotte & Schubert 2014 Table 4.2; Steiger & Jager 1977 K-40 half-life 1.251 Gyr;
+    // Dye 2012 BSE ~20 TW total budget; Korenaga 2008):
+    // Present-day total = 5.218e-12 W/kg (~20.9 TW at 4.568 Gyr, ~21.2 TW at 4.500 Gyr); Year-0 = ~104.6 TW.
     double radiogenicReferenceAgeSeconds = 4.568e9 * 365.25 * 86400.0;
     double uranium238PresentPowerWattsPerKilogram = 2.02e-12;
     double uranium238HalfLifeSeconds = 4.468e9 * 365.25 * 86400.0;

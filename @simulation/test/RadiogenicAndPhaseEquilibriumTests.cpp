@@ -43,11 +43,49 @@ void verifyRadiogenicHeating(int& failureCount) {
     const double radiogenicSemigroupError =
         std::abs((energyFirstHundredMillionYears + energySecondHundredMillionYears) - energyFullTwoHundredMillionYears) /
         energyFullTwoHundredMillionYears;
+
+    // Direct low-level checks: single-isotope exact half-life doubling, derivative of interval integral,
+    // Taylor-to-expm1 continuity across lambda*dt = 1e-7, enable toggle, invalid inputs, and dT = dE / c_p.
+    interior::PlanetInteriorConfiguration singleIsotopeConfiguration{};
+    singleIsotopeConfiguration.uranium238PresentPowerWattsPerKilogram = 0.0;
+    singleIsotopeConfiguration.uranium235PresentPowerWattsPerKilogram = 0.0;
+    singleIsotopeConfiguration.thorium232PresentPowerWattsPerKilogram = 0.0;
+    singleIsotopeConfiguration.potassium40PresentPowerWattsPerKilogram = 1.0e-12;
+    const double oneHalfLifeEarlier =
+        singleIsotopeConfiguration.radiogenicReferenceAgeSeconds - singleIsotopeConfiguration.potassium40HalfLifeSeconds;
+    const double doubledPower = interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(
+        singleIsotopeConfiguration, oneHalfLifeEarlier);
+    const double decayConstant = std::numbers::ln2 / singleIsotopeConfiguration.potassium40HalfLifeSeconds;
+    const double crossoverDeltaBelow = 0.99e-7 / decayConstant;
+    const double crossoverDeltaAbove = 1.01e-7 / decayConstant;
+    const double integralBelow = interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
+        singleIsotopeConfiguration, 0.0, crossoverDeltaBelow);
+    const double integralAbove = interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
+        singleIsotopeConfiguration, 0.0, crossoverDeltaAbove);
+    const double analyticBelow = interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(
+        singleIsotopeConfiguration, 0.0) * (-std::expm1(-decayConstant * crossoverDeltaBelow) / decayConstant);
+    const double analyticAbove = interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(
+        singleIsotopeConfiguration, 0.0) * (-std::expm1(-decayConstant * crossoverDeltaAbove) / decayConstant);
+
+    interior::PlanetInteriorConfiguration disabledRadiogenicConfiguration = interiorConfiguration;
+    disabledRadiogenicConfiguration.enableRadiogenicDecay = false;
+    const double deltaTemperature = interior::computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
+        interiorConfiguration, 0.0, 100.0e6 * secondsPerJulianYear);
+    const double expectedDeltaTemperature =
+        energyFirstHundredMillionYears / interiorConfiguration.mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
+    const bool lowLevelRadiogenicValid =
+        std::abs(doubledPower - 2.0e-12) < 1.0e-26 &&
+        std::abs(integralBelow - analyticBelow) < 1.0e-12 * analyticBelow &&
+        std::abs(integralAbove - analyticAbove) < 1.0e-12 * analyticAbove &&
+        interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(disabledRadiogenicConfiguration, 0.0) == 0.0 &&
+        interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(interiorConfiguration, 0.0, 0.0) == 0.0 &&
+        interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(interiorConfiguration, 0.0, -10.0) == 0.0 &&
+        std::abs(deltaTemperature - expectedDeltaTemperature) < 1.0e-12 * expectedDeltaTemperature;
     requireCondition(failureCount,
         powerYear0Terawatts > 90.0 && powerYear0Terawatts < 130.0 &&
             powerPresentTerawatts > 18.0 && powerPresentTerawatts < 24.0 &&
-            radiogenicSemigroupError < 1.0e-14,
-        "4-isotope BSE radiogenic power (~105 TW -> ~20.9 TW) and closed-form integral are semigroup-exact (< 1e-14)");
+            radiogenicSemigroupError < 1.0e-14 && lowLevelRadiogenicValid,
+        "4-isotope BSE radiogenic power (~105 TW -> ~20.9 TW), half-life law, Taylor/expm1 continuity, and dE/c_p hold");
 }
 
 void verifyPhaseEquilibriumInvariants(int& failureCount) {

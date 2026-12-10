@@ -1,4 +1,4 @@
-// 292 lines. Cohesive exact implicit backward-Euler two-layer vertical mantle mixing solver
+// 300 lines. Cohesive exact implicit backward-Euler two-layer vertical mantle mixing solver
 // coupling Fourier conduction, supercritical Rayleigh-Benard exchange, and magma-ocean mixing.
 #include "secular-thermal/fn/ApplyMantleVerticalMixing.hpp"
 
@@ -167,6 +167,14 @@ bool applyConservativeMantleVerticalMixing(
         upperMantleTemperaturesInOut.size() != cellCount ||
         lowerMantleTemperaturesInOut.size() != cellCount) {
         return false;
+    }
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (!std::isfinite(upperMantleEnthalpiesInOut[cellIndex]) ||
+            !std::isfinite(lowerMantleEnthalpiesInOut[cellIndex]) ||
+            !std::isfinite(upperMantleTemperaturesInOut[cellIndex]) ||
+            !std::isfinite(lowerMantleTemperaturesInOut[cellIndex])) {
+            return false;
+        }
     }
 
     constexpr double conductiveVerticalConductance =

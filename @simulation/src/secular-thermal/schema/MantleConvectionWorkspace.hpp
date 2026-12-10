@@ -24,14 +24,14 @@ struct MantleConvectionWorkspace {
     std::vector<std::uint32_t> cellStencilNeighbors;
     std::vector<double> cellStencilEdgeRatios;
     std::vector<double> cellEdgeRatioSums;
-    std::vector<double> brinkmanDiagonal;
-    std::vector<double> brinkmanInverseDiagonal;
-    std::vector<double> brinkmanPotential;
-    std::vector<double> brinkmanRightHandSide;
-    std::vector<double> brinkmanResidual;
-    std::vector<double> brinkmanPreconditionedResidual;
-    std::vector<double> brinkmanSearchDirection;
-    std::vector<double> brinkmanOperatorDirection;
+    std::vector<double> helmholtzDiagonal;
+    std::vector<double> helmholtzInverseDiagonal;
+    std::vector<double> helmholtzSolution;
+    std::vector<double> helmholtzRightHandSide;
+    std::vector<double> helmholtzResidual;
+    std::vector<double> helmholtzPreconditionedResidual;
+    std::vector<double> helmholtzSearchDirection;
+    std::vector<double> helmholtzOperatorDirection;
 
     std::vector<double> upperSpecificEnthalpies;
     std::vector<double> lowerSpecificEnthalpies;
@@ -39,8 +39,8 @@ struct MantleConvectionWorkspace {
     std::vector<double> lowerEnergyDeltasJoules;
     std::vector<double> netUpperOutflowFluxPerDepthSquareMetersPerSecond;
     std::vector<double> edgeHorizontalVelocitiesMetersPerSecond;
-    std::vector<double> cellOutflowUpperRatesPerSecond;
-    std::vector<double> cellOutflowLowerRatesPerSecond;
+    std::vector<double> cellOutflowUpperFluxPerDepthSquareMetersPerSecond;
+    std::vector<double> cellOutflowLowerFluxPerDepthSquareMetersPerSecond;
 };
 
 } // namespace derivean::simulation::secularThermal

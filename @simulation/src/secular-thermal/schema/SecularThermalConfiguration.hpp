@@ -11,8 +11,9 @@
 namespace derivean::simulation::secularThermal {
 
 // Configuration for the Earth-structure secular planetary thermal and mantle convection model.
-// The internal shell masses, 670 km upper-mantle depth, and 3,480 km iron-core radius follow PREM Earth values,
-// so planetRadiusMeters must strictly exceed minimumSupportedPlanetRadiusMeters (4,150 km = core + upper mantle).
+// The internal shell masses, 2,891 km whole-mantle depth (670 km upper + 2,221 km lower), and 3,480 km
+// iron-core radius follow PREM Earth values, so planetRadiusMeters must be >= minimumSupportedPlanetRadiusMeters
+// (6,371 km) and must match any caller-supplied VoronoiSphereGrid radius.
 struct SecularThermalConfiguration {
     std::uint64_t impactSeed = postImpact::referenceImpactThermalSeed;
     std::uint32_t subdivisionLevel = sphere::standardPlanetarySubdivisionLevel;

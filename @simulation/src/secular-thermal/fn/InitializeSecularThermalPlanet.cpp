@@ -1,3 +1,5 @@
+// 255 lines. Cohesive Year-0 post-Theia secular planet initialization: Berger (1978) obliquity
+// insolation quadrature, zero-mean Legendre harmonic thermal anomalies, and radiative equilibrium skin.
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -66,9 +68,10 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
     SecularThermalPlanetState state{};
     state.configuration = configuration;
     if (!std::isfinite(configuration.planetRadiusMeters) ||
-        configuration.planetRadiusMeters <= minimumSupportedPlanetRadiusMeters ||
+        configuration.planetRadiusMeters < minimumSupportedPlanetRadiusMeters ||
         !std::isfinite(configuration.surfaceGravityMetersPerSecondSquared) ||
         configuration.surfaceGravityMetersPerSecondSquared < 0.0) {
+        state.lastAdvanceSucceeded = false;
         return state;
     }
     if (grid == nullptr) {
@@ -78,7 +81,10 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
         );
     }
     if (grid == nullptr || !std::isfinite(grid->planetRadiusMeters) ||
-        grid->planetRadiusMeters <= minimumSupportedPlanetRadiusMeters) {
+        grid->planetRadiusMeters < minimumSupportedPlanetRadiusMeters ||
+        std::abs(grid->planetRadiusMeters - configuration.planetRadiusMeters) >
+            1.0e-6 * configuration.planetRadiusMeters) {
+        state.lastAdvanceSucceeded = false;
         return state;
     }
 
@@ -236,8 +242,13 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
     }
 
     MantleConvectionWorkspace workspace{};
-    solveMantleConvectionVelocityField(state, workspace);
+    if (!solveMantleConvectionVelocityField(state, workspace)) {
+        state.cells.clear();
+        state.lastAdvanceSucceeded = false;
+        return state;
+    }
     summarizeSecularThermalPlanet(state, true);
+    state.lastAdvanceSucceeded = true;
     return state;
 }
 

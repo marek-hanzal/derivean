@@ -1,3 +1,4 @@
+// 261 lines. Cohesive conservative 2-layer Boussinesq mantle advection and lateral/vertical transport driver.
 #include "secular-thermal/fn/ApplyMantleConvectiveTransport.hpp"
 
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
@@ -18,16 +19,16 @@ namespace {
     const sphere::VoronoiSphereGrid& grid,
     const std::vector<CompactConvectionEdge>& compactEdges,
     std::span<const double> edgeVelocities,
-    std::vector<double>& cellUpperOutflowRates,
-    std::vector<double>& cellLowerOutflowRates,
+    double upperToLowerMassRatio,
+    std::vector<double>& cellUpperOutflowFluxPerDepth,
+    std::vector<double>& cellLowerOutflowFluxPerDepth,
     std::vector<double>& netUpperDivergenceFluxPerDepth
 ) noexcept {
     const std::size_t cellCount = grid.totalCellCount;
     const std::size_t edgeCount = compactEdges.size();
-    constexpr double upperToLowerMassRatio = upperMantleMassFraction / lowerMantleMassFraction;
 
-    std::fill(cellUpperOutflowRates.begin(), cellUpperOutflowRates.end(), 0.0);
-    std::fill(cellLowerOutflowRates.begin(), cellLowerOutflowRates.end(), 0.0);
+    std::fill(cellUpperOutflowFluxPerDepth.begin(), cellUpperOutflowFluxPerDepth.end(), 0.0);
+    std::fill(cellLowerOutflowFluxPerDepth.begin(), cellLowerOutflowFluxPerDepth.end(), 0.0);
     std::fill(netUpperDivergenceFluxPerDepth.begin(), netUpperDivergenceFluxPerDepth.end(), 0.0);
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
@@ -36,12 +37,12 @@ namespace {
         netUpperDivergenceFluxPerDepth[edge.firstCellIndex] += volumeFluxPerDepth;
         netUpperDivergenceFluxPerDepth[edge.secondCellIndex] -= volumeFluxPerDepth;
         if (volumeFluxPerDepth >= 0.0) {
-            cellUpperOutflowRates[edge.firstCellIndex] += volumeFluxPerDepth;
-            cellLowerOutflowRates[edge.secondCellIndex] += volumeFluxPerDepth * upperToLowerMassRatio;
+            cellUpperOutflowFluxPerDepth[edge.firstCellIndex] += volumeFluxPerDepth;
+            cellLowerOutflowFluxPerDepth[edge.secondCellIndex] += volumeFluxPerDepth * upperToLowerMassRatio;
         } else {
             const double magnitude = -volumeFluxPerDepth;
-            cellUpperOutflowRates[edge.secondCellIndex] += magnitude;
-            cellLowerOutflowRates[edge.firstCellIndex] += magnitude * upperToLowerMassRatio;
+            cellUpperOutflowFluxPerDepth[edge.secondCellIndex] += magnitude;
+            cellLowerOutflowFluxPerDepth[edge.firstCellIndex] += magnitude * upperToLowerMassRatio;
         }
     }
 
@@ -49,15 +50,15 @@ namespace {
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double verticalFlux = netUpperDivergenceFluxPerDepth[cellIndex];
         if (verticalFlux > 0.0) {
-            cellLowerOutflowRates[cellIndex] += verticalFlux * upperToLowerMassRatio;
+            cellLowerOutflowFluxPerDepth[cellIndex] += verticalFlux * upperToLowerMassRatio;
         } else if (verticalFlux < 0.0) {
-            cellUpperOutflowRates[cellIndex] += -verticalFlux;
+            cellUpperOutflowFluxPerDepth[cellIndex] += -verticalFlux;
         }
         const double inverseArea = grid.cellInverseAreasPerSquareMeter[cellIndex];
         maximumOutflowRatePerSecond = std::max({
             maximumOutflowRatePerSecond,
-            cellUpperOutflowRates[cellIndex] * inverseArea,
-            cellLowerOutflowRates[cellIndex] * inverseArea,
+            cellUpperOutflowFluxPerDepth[cellIndex] * inverseArea,
+            cellLowerOutflowFluxPerDepth[cellIndex] * inverseArea,
         });
     }
     return maximumOutflowRatePerSecond;
@@ -109,10 +110,22 @@ bool applyConservativeMantleTransport(
         lowerMantleTemperaturesInOut.size() != cellCount) {
         return false;
     }
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (!std::isfinite(startConvectionPotentialsPascals[cellIndex]) ||
+            !std::isfinite(startDynamicViscositiesPascalSeconds[cellIndex]) ||
+            !std::isfinite(upperMantleEnthalpiesInOut[cellIndex]) ||
+            !std::isfinite(lowerMantleEnthalpiesInOut[cellIndex]) ||
+            !std::isfinite(upperMantleTemperaturesInOut[cellIndex]) ||
+            !std::isfinite(lowerMantleTemperaturesInOut[cellIndex])) {
+            return false;
+        }
+    }
 
     prepareMantleConvectionWorkspace(grid, workspace);
     const double inverseUpperColumnMass = 1.0 / upperMantleColumnMassKilogramsPerSquareMeter;
     const double inverseLowerColumnMass = 1.0 / lowerMantleColumnMassKilogramsPerSquareMeter;
+    const double upperToLowerMassRatio =
+        upperMantleColumnMassKilogramsPerSquareMeter * inverseLowerColumnMass;
     const bool convectionActive = configuration.enableMantleConvection &&
         std::isfinite(configuration.surfaceGravityMetersPerSecondSquared) &&
         configuration.surfaceGravityMetersPerSecondSquared > 0.0;
@@ -135,8 +148,9 @@ bool applyConservativeMantleTransport(
             grid,
             workspace.compactEdges,
             workspace.edgeHorizontalVelocitiesMetersPerSecond,
-            workspace.cellOutflowUpperRatesPerSecond,
-            workspace.cellOutflowLowerRatesPerSecond,
+            upperToLowerMassRatio,
+            workspace.cellOutflowUpperFluxPerDepthSquareMetersPerSecond,
+            workspace.cellOutflowLowerFluxPerDepthSquareMetersPerSecond,
             workspace.netUpperOutflowFluxPerDepthSquareMetersPerSecond
         );
         if (!std::isfinite(maximumAdvectionRate)) {
@@ -203,14 +217,29 @@ bool applyConservativeMantleTransport(
         }
     }
 
-    // 2. Conservative Fourier + Prandtl eddy lateral thermal diffusion across orthogonal SCVT edges.
-    const double effectiveDiffusivity = computeMantleEffectiveLateralDiffusivitySquareMetersPerSecond(
+    // 2a. Conservative Fourier molecular lateral thermal conduction (true temperature gradient, mush-safe).
+    if (!applyConservativeMantleMolecularLateralConduction(
+            grid,
+            stepDeltaSeconds,
+            upperMantleColumnMassKilogramsPerSquareMeter,
+            lowerMantleColumnMassKilogramsPerSquareMeter,
+            upperMantleEnthalpiesInOut,
+            lowerMantleEnthalpiesInOut,
+            upperMantleTemperaturesInOut,
+            lowerMantleTemperaturesInOut,
+            workspace)) {
+        return false;
+    }
+
+    // 2b. Conservative Prandtl mixing-length eddy enthalpy diffusion (vanishes identically at zero flow).
+    const double eddyDiffusivity = computeMantleEddyLateralDiffusivitySquareMetersPerSecond(
         rootMeanSquareMantleSpeedMetersPerSecond,
         configuration.enableMantleConvection,
         configuration.surfaceGravityMetersPerSecondSquared
     );
-    if (!applyConservativeMantleLateralDiffusion(
-            grid, effectiveDiffusivity * stepDeltaSeconds, upperMantleEnthalpiesInOut, lowerMantleEnthalpiesInOut, workspace)) {
+    if (eddyDiffusivity > 0.0 &&
+        !applyConservativeMantleLateralDiffusion(
+            grid, eddyDiffusivity * stepDeltaSeconds, upperMantleEnthalpiesInOut, lowerMantleEnthalpiesInOut, workspace)) {
         return false;
     }
 

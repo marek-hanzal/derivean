@@ -1,4 +1,4 @@
-// 390 lines. Cohesive canonical secular thermal and two-layer spherical mantle convection integrator
+// 451 lines. Cohesive canonical secular thermal and two-layer spherical mantle convection integrator
 // coupling 4-isotope radiogenic decay, Gough (1981) solar evolution, implicit radiative skin balance,
 // per-contact 2nd-law iron-core transfer, and conservative SCVT Boussinesq overturning transport.
 #include "secular-thermal/fn/StepSecularThermalPlanet.hpp"
@@ -62,9 +62,11 @@ struct SubstepScratchBuffers {
     return state.grid != nullptr &&
         state.grid->totalSurfaceAreaSquareMeters > 0.0 &&
         std::isfinite(state.grid->planetRadiusMeters) &&
-        state.grid->planetRadiusMeters > minimumSupportedPlanetRadiusMeters &&
+        state.grid->planetRadiusMeters >= minimumSupportedPlanetRadiusMeters &&
         std::isfinite(state.configuration.planetRadiusMeters) &&
-        state.configuration.planetRadiusMeters > minimumSupportedPlanetRadiusMeters &&
+        state.configuration.planetRadiusMeters >= minimumSupportedPlanetRadiusMeters &&
+        std::abs(state.grid->planetRadiusMeters - state.configuration.planetRadiusMeters) <=
+            1.0e-6 * state.configuration.planetRadiusMeters &&
         std::isfinite(state.configuration.surfaceGravityMetersPerSecondSquared) &&
         state.configuration.surfaceGravityMetersPerSecondSquared >= 0.0 &&
         state.cells.size() == state.grid->totalCellCount &&
@@ -289,7 +291,9 @@ struct SubstepScratchBuffers {
     state.elapsedSeconds = exactEndElapsedSeconds;
     ++state.completedSubstepCount;
 
-    solveMantleConvectionVelocityField(state, scratch.convectionWorkspace);
+    if (!solveMantleConvectionVelocityField(state, scratch.convectionWorkspace)) {
+        return false;
+    }
 
     state.meanMantleMeltFraction = stepMeltFractionAreaSum / grid.totalSurfaceAreaSquareMeters;
     state.isMagmaOceanLockedUp = state.meanMantleMeltFraction <= magmaOceanRheologicalLockupMeltFraction;
@@ -310,9 +314,13 @@ bool advanceSecularThermalCanonicalSteps(
     double targetElapsedSeconds,
     std::stop_token cancellationToken
 ) {
-    if (!validateStateAndTarget(canonicalState, targetElapsedSeconds)) return false;
+    if (!validateStateAndTarget(canonicalState, targetElapsedSeconds)) {
+        canonicalState.lastAdvanceSucceeded = false;
+        return false;
+    }
     if (targetElapsedSeconds == canonicalState.elapsedSeconds) {
         summarizeSecularThermalPlanet(canonicalState, false);
+        canonicalState.lastAdvanceSucceeded = true;
         return true;
     }
 
@@ -324,22 +332,40 @@ bool advanceSecularThermalCanonicalSteps(
     while (canonicalState.elapsedSeconds < targetElapsedSeconds) {
         if (cancellationToken.stop_requested()) {
             summarizeSecularThermalPlanet(canonicalState, false);
+            canonicalState.lastAdvanceSucceeded = false;
             return false;
         }
-        const double canonicalStepSeconds = selectCanonicalSubstepDurationSeconds(canonicalState);
-        const double nextElapsed = canonicalState.elapsedSeconds + canonicalStepSeconds;
+        double candidateStepSeconds = selectCanonicalSubstepDurationSeconds(canonicalState);
+        double nextElapsed = canonicalState.elapsedSeconds + candidateStepSeconds;
         if (nextElapsed <= canonicalState.elapsedSeconds) {
             summarizeSecularThermalPlanet(canonicalState, false);
+            canonicalState.lastAdvanceSucceeded = false;
             return false;
         }
         if (nextElapsed > targetElapsedSeconds) break;
-        if (!executeConservativeSubstep(canonicalState, canonicalStepSeconds, nextElapsed,
-                orbitConfiguration, interiorConfiguration, scratch)) {
+
+        // Deterministic substep halving fallback when advection subcycle budget or solver tolerance rejects a step.
+        bool stepSucceeded = false;
+        for (int halvingAttempt = 0; halvingAttempt <= 8; ++halvingAttempt) {
+            if (executeConservativeSubstep(canonicalState, candidateStepSeconds, nextElapsed,
+                    orbitConfiguration, interiorConfiguration, scratch)) {
+                stepSucceeded = true;
+                break;
+            }
+            candidateStepSeconds *= 0.5;
+            nextElapsed = canonicalState.elapsedSeconds + candidateStepSeconds;
+            if (candidateStepSeconds <= 0.0 || nextElapsed <= canonicalState.elapsedSeconds) {
+                break;
+            }
+        }
+        if (!stepSucceeded) {
             summarizeSecularThermalPlanet(canonicalState, false);
+            canonicalState.lastAdvanceSucceeded = false;
             return false;
         }
     }
     summarizeSecularThermalPlanet(canonicalState, false);
+    canonicalState.lastAdvanceSucceeded = true;
     return true;
 }
 
@@ -351,19 +377,51 @@ bool advanceSecularThermalPlanet(
     if (!advanceSecularThermalCanonicalSteps(state, targetElapsedSeconds, cancellationToken)) return false;
     const double remainingSeconds = targetElapsedSeconds - state.elapsedSeconds;
     if (remainingSeconds > 0.0) {
-        if (cancellationToken.stop_requested()) return false;
+        if (cancellationToken.stop_requested()) {
+            state.lastAdvanceSucceeded = false;
+            return false;
+        }
         const auto orbitConfiguration = astronomy::makePostImpactOrbitConfiguration();
         auto interiorConfiguration = state.configuration.interiorConfiguration;
         interiorConfiguration.enableRadiogenicDecay = state.configuration.enableRadiogenicHeating;
         SubstepScratchBuffers scratch(state.cells.size());
-        if (!executeConservativeSubstep(state, remainingSeconds, targetElapsedSeconds,
-                orbitConfiguration, interiorConfiguration, scratch)) {
-            summarizeSecularThermalPlanet(state, false);
-            return false;
+
+        // Advance final remainder with deterministic halving fallback if a direct remainder hits subcycle budgets.
+        double remainingToTarget = remainingSeconds;
+        int halvingSplitsRemaining = 8;
+        while (remainingToTarget > 0.0) {
+            if (cancellationToken.stop_requested()) {
+                summarizeSecularThermalPlanet(state, false);
+                state.lastAdvanceSucceeded = false;
+                return false;
+            }
+            const double candidateStep = remainingToTarget;
+            const double nextElapsed =
+                (candidateStep == (targetElapsedSeconds - state.elapsedSeconds))
+                    ? targetElapsedSeconds
+                    : (state.elapsedSeconds + candidateStep);
+            if (executeConservativeSubstep(state, candidateStep, nextElapsed,
+                    orbitConfiguration, interiorConfiguration, scratch)) {
+                remainingToTarget = targetElapsedSeconds - state.elapsedSeconds;
+                continue;
+            }
+            if (halvingSplitsRemaining <= 0) {
+                summarizeSecularThermalPlanet(state, false);
+                state.lastAdvanceSucceeded = false;
+                return false;
+            }
+            remainingToTarget *= 0.5;
+            --halvingSplitsRemaining;
+            if (remainingToTarget <= 0.0 || (state.elapsedSeconds + remainingToTarget) <= state.elapsedSeconds) {
+                summarizeSecularThermalPlanet(state, false);
+                state.lastAdvanceSucceeded = false;
+                return false;
+            }
         }
         summarizeSecularThermalPlanet(state, false);
     }
-    return state.elapsedSeconds == targetElapsedSeconds;
+    state.lastAdvanceSucceeded = (state.elapsedSeconds == targetElapsedSeconds);
+    return state.lastAdvanceSucceeded;
 }
 
 bool sampleSecularThermalPlanetAtTarget(
@@ -383,7 +441,10 @@ SecularThermalPlanetState evaluateSecularThermalPlanetAtAge(
     std::shared_ptr<const sphere::VoronoiSphereGrid> grid
 ) {
     SecularThermalPlanetState state = initializeSecularThermalPlanet(configuration, std::move(grid));
-    (void)advanceSecularThermalPlanet(state, targetElapsedSeconds);
+    if (!state.lastAdvanceSucceeded) {
+        return state;
+    }
+    state.lastAdvanceSucceeded = advanceSecularThermalPlanet(state, targetElapsedSeconds);
     return state;
 }
 

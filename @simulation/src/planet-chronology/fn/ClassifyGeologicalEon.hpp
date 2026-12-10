@@ -5,6 +5,7 @@
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <string_view>
 
 namespace derivean::simulation::chronology {
@@ -36,7 +37,7 @@ namespace derivean::simulation::chronology {
     return "Hadean";
 }
 
-[[nodiscard]] constexpr double computePlanetGenerationProgressFraction(const time::SimulationClock& elapsedClock) noexcept {
+[[nodiscard]] inline double computePlanetGenerationProgressFraction(const time::SimulationClock& elapsedClock) noexcept {
     if (time::compareSimulationClocks(elapsedClock, {}) <= 0) {
         return 0.0;
     }
@@ -44,7 +45,8 @@ namespace derivean::simulation::chronology {
         return 1.0;
     }
     const double fraction = time::toTotalSeconds(elapsedClock) / planetGenerationEnd.epochSeconds;
-    return std::clamp(fraction, 0.0, 1.0);
+    // Never report exact 1.0 while elapsedClock is strictly before planetGenerationEnd (double rounding near 4.5 Gyr).
+    return std::clamp(fraction, 0.0, std::nextafter(1.0, 0.0));
 }
 
 } // namespace derivean::simulation::chronology

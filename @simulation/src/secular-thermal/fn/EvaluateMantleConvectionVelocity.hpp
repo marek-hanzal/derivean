@@ -62,9 +62,8 @@ namespace derivean::simulation::secularThermal {
     return std::sqrt(speedSquaredAreaSum / totalSurfaceAreaSquareMeters);
 }
 
-// Effective lateral thermal diffusivity combining molecular silicate diffusivity with
-// Prandtl mixing-length sub-grid convective eddy diffusivity (vanishes identically at zero flow).
-[[nodiscard]] inline double computeMantleEffectiveLateralDiffusivitySquareMetersPerSecond(
+// Prandtl mixing-length sub-grid convective eddy thermal diffusivity (vanishes identically at zero flow).
+[[nodiscard]] inline double computeMantleEddyLateralDiffusivitySquareMetersPerSecond(
     double rootMeanSquareMantleSpeedMetersPerSecond,
     bool enableMantleConvection,
     double surfaceGravityMetersPerSecondSquared
@@ -74,11 +73,24 @@ namespace derivean::simulation::secularThermal {
         surfaceGravityMetersPerSecondSquared <= 0.0 ||
         !std::isfinite(rootMeanSquareMantleSpeedMetersPerSecond) ||
         rootMeanSquareMantleSpeedMetersPerSecond <= 0.0) {
-        return mantleMolecularThermalDiffusivitySquareMetersPerSecond;
+        return 0.0;
     }
+    return mantleEddyDiffusivityMixingCoefficient *
+        rootMeanSquareMantleSpeedMetersPerSecond * upperMantleThicknessMeters;
+}
+
+// Combined effective lateral diffusivity (molecular + Prandtl eddy).
+[[nodiscard]] inline double computeMantleEffectiveLateralDiffusivitySquareMetersPerSecond(
+    double rootMeanSquareMantleSpeedMetersPerSecond,
+    bool enableMantleConvection,
+    double surfaceGravityMetersPerSecondSquared
+) noexcept {
     return mantleMolecularThermalDiffusivitySquareMetersPerSecond +
-        mantleEddyDiffusivityMixingCoefficient *
-            rootMeanSquareMantleSpeedMetersPerSecond * upperMantleThicknessMeters;
+        computeMantleEddyLateralDiffusivitySquareMetersPerSecond(
+            rootMeanSquareMantleSpeedMetersPerSecond,
+            enableMantleConvection,
+            surfaceGravityMetersPerSecondSquared
+        );
 }
 
 void prepareMantleConvectionWorkspace(
@@ -86,7 +98,8 @@ void prepareMantleConvectionWorkspace(
     MantleConvectionWorkspace& workspace
 );
 
-void solveMantleConvectionVelocityField(
+// Solves the spherical Brinkman velocity field and updates state velocities only on convergence.
+[[nodiscard]] bool solveMantleConvectionVelocityField(
     SecularThermalPlanetState& state,
     MantleConvectionWorkspace& workspace
 );

@@ -60,6 +60,9 @@ double computeCoreEnthalpyJoules(double coreMantleBoundaryTemperatureKelvin) noe
 }
 
 double computeCoreEnthalpyDerivativeJoulesPerKelvin(double coreMantleBoundaryTemperatureKelvin) noexcept {
+    if (coreMantleBoundaryTemperatureKelvin < minimumPhysicalTemperatureKelvin) {
+        return 0.0;
+    }
     return coreSensibleHeatCapacityJoulesPerKelvin -
         innerCoreCrystallizationEnergyJoulesPerKilogram *
             computeInnerCoreMassDerivativeKilogramsPerKelvin(coreMantleBoundaryTemperatureKelvin);
@@ -120,25 +123,45 @@ double computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(
     double coreToSurfaceAreaRatio,
     double* temperatureJumpDerivativeOut
 ) noexcept {
-    const double mantleBaseTemperatureKelvin = mantlePotentialTemperatureKelvin * mantleAdiabaticBaseTemperatureRatio;
-    const double temperatureJumpKelvin = coreMantleBoundaryTemperatureKelvin - mantleBaseTemperatureKelvin;
-    if (temperatureJumpKelvin <= 0.0 || coreToSurfaceAreaRatio <= 0.0) {
+    if (!std::isfinite(coreMantleBoundaryTemperatureKelvin) ||
+        !std::isfinite(mantlePotentialTemperatureKelvin) ||
+        !std::isfinite(coreToSurfaceAreaRatio) ||
+        coreToSurfaceAreaRatio <= 0.0) {
         if (temperatureJumpDerivativeOut != nullptr) {
             *temperatureJumpDerivativeOut = 0.0;
         }
         return 0.0;
     }
-    const double normalizedJump = temperatureJumpKelvin / coreMantleBoundaryReferenceTemperatureDifferenceKelvin;
-    const double cubeRootJump = std::cbrt(normalizedJump);
-    const double magmaBoost = 1.0 + (coreMantleBoundaryMagmaOceanTransferBoostFactor - 1.0) *
-        std::clamp(mantleMeltFraction, 0.0, 1.0);
-    const double fluxAtCoreMantleBoundary =
-        coreMantleBoundarySolidHeatTransferCoefficientWattsPerSquareMeterKelvin *
-        magmaBoost * temperatureJumpKelvin * cubeRootJump;
-    const double fluxAtSurface = fluxAtCoreMantleBoundary * coreToSurfaceAreaRatio;
+
+    const double mantleBaseTemperatureKelvin = mantlePotentialTemperatureKelvin * mantleAdiabaticBaseTemperatureRatio;
+    const double temperatureJumpKelvin = coreMantleBoundaryTemperatureKelvin - mantleBaseTemperatureKelvin;
+
+    // Bidirectional Fourier conductive heat exchange across the D'' thermal boundary layer (2nd law for both signs).
+    const double conductiveFluxAtCoreMantleBoundary =
+        coreMantleBoundaryConductiveTransferCoefficientWattsPerSquareMeterKelvin * temperatureJumpKelvin;
+    double convectiveFluxAtCoreMantleBoundary = 0.0;
+    double convectiveDerivativeAtCoreMantleBoundary = 0.0;
+
+    // Unidirectional supercritical convective boundary-layer transfer strictly for unstable bottom-heated dT > 0.
+    if (temperatureJumpKelvin > 0.0) {
+        const double normalizedJump = temperatureJumpKelvin / coreMantleBoundaryReferenceTemperatureDifferenceKelvin;
+        const double cubeRootJump = std::cbrt(normalizedJump);
+        const double magmaBoost = 1.0 + (coreMantleBoundaryMagmaOceanTransferBoostFactor - 1.0) *
+            std::clamp(mantleMeltFraction, 0.0, 1.0);
+        convectiveFluxAtCoreMantleBoundary =
+            coreMantleBoundaryConvectiveTransferCoefficientWattsPerSquareMeterKelvin *
+            magmaBoost * temperatureJumpKelvin * cubeRootJump;
+        // q_conv proportional to dT^(4/3), so dq_conv / d(dT) = (4/3) * q_conv / dT (vanishes continuously at dT = 0+).
+        convectiveDerivativeAtCoreMantleBoundary =
+            (4.0 / 3.0) * convectiveFluxAtCoreMantleBoundary / temperatureJumpKelvin;
+    }
+
+    const double fluxAtSurface =
+        (conductiveFluxAtCoreMantleBoundary + convectiveFluxAtCoreMantleBoundary) * coreToSurfaceAreaRatio;
     if (temperatureJumpDerivativeOut != nullptr) {
-        // q proportional to dT^(4/3), so dq / d(dT) = (4/3) * q / dT.
-        *temperatureJumpDerivativeOut = (4.0 / 3.0) * fluxAtSurface / temperatureJumpKelvin;
+        *temperatureJumpDerivativeOut =
+            (coreMantleBoundaryConductiveTransferCoefficientWattsPerSquareMeterKelvin +
+             convectiveDerivativeAtCoreMantleBoundary) * coreToSurfaceAreaRatio;
     }
     return fluxAtSurface;
 }

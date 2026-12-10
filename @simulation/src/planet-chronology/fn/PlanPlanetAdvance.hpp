@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-chronology/constant/GeologicalEonBoundaries.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -44,14 +45,14 @@ namespace derivean::simulation::chronology {
         1'000'000.0,
         10'000'000.0,
         100'000'000.0,
-        470'000'000.0,
+        archeanStartYears,
         1'000'000'000.0,
         1'500'000'000.0,
-        2'000'000'000.0,
+        proterozoicStartYears,
         2'500'000'000.0,
         3'000'000'000.0,
         3'500'000'000.0,
-        3'962'000'000.0,
+        phanerozoicStartYears,
         4'250'000'000.0,
     };
     for (const double milestoneYears : generationMilestoneYears) {

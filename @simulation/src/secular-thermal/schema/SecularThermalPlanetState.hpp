@@ -39,6 +39,7 @@ struct SecularThermalPlanetState {
     double upwellingAreaFraction = 0.0;
     std::uint32_t activePlumeCount = 0U;
     bool isMagmaOceanLockedUp = false;
+    bool lastAdvanceSucceeded = true;
     std::optional<double> magmaOceanLockupAgeYears;
     std::optional<double> innerCoreNucleationAgeYears;
 };

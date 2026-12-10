@@ -1,4 +1,4 @@
-// 257 lines. Cohesive spherical mantle convection velocity solver: SCVT workspace preparation,
+// 261 lines. Cohesive spherical mantle convection velocity solver: SCVT workspace preparation,
 // scalar Brinkman momentum solve, and Perot (2000) / Ringler (2010) tangent velocity reconstruction.
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
 
@@ -55,14 +55,14 @@ void prepareMantleConvectionWorkspace(
     workspace.cellStencilNeighbors.assign(cellCount * 6U, 0U);
     workspace.cellStencilEdgeRatios.assign(cellCount * 6U, 0.0);
     workspace.cellEdgeRatioSums.assign(cellCount, 0.0);
-    workspace.brinkmanDiagonal.assign(cellCount, 0.0);
-    workspace.brinkmanInverseDiagonal.assign(cellCount, 0.0);
-    workspace.brinkmanPotential.assign(cellCount, 0.0);
-    workspace.brinkmanRightHandSide.assign(cellCount, 0.0);
-    workspace.brinkmanResidual.assign(cellCount, 0.0);
-    workspace.brinkmanPreconditionedResidual.assign(cellCount, 0.0);
-    workspace.brinkmanSearchDirection.assign(cellCount, 0.0);
-    workspace.brinkmanOperatorDirection.assign(cellCount, 0.0);
+    workspace.helmholtzDiagonal.assign(cellCount, 0.0);
+    workspace.helmholtzInverseDiagonal.assign(cellCount, 0.0);
+    workspace.helmholtzSolution.assign(cellCount, 0.0);
+    workspace.helmholtzRightHandSide.assign(cellCount, 0.0);
+    workspace.helmholtzResidual.assign(cellCount, 0.0);
+    workspace.helmholtzPreconditionedResidual.assign(cellCount, 0.0);
+    workspace.helmholtzSearchDirection.assign(cellCount, 0.0);
+    workspace.helmholtzOperatorDirection.assign(cellCount, 0.0);
 
     workspace.upperSpecificEnthalpies.assign(cellCount, 0.0);
     workspace.lowerSpecificEnthalpies.assign(cellCount, 0.0);
@@ -70,8 +70,8 @@ void prepareMantleConvectionWorkspace(
     workspace.lowerEnergyDeltasJoules.assign(cellCount, 0.0);
     workspace.netUpperOutflowFluxPerDepthSquareMetersPerSecond.assign(cellCount, 0.0);
     workspace.edgeHorizontalVelocitiesMetersPerSecond.assign(edgeCount, 0.0);
-    workspace.cellOutflowUpperRatesPerSecond.assign(cellCount, 0.0);
-    workspace.cellOutflowLowerRatesPerSecond.assign(cellCount, 0.0);
+    workspace.cellOutflowUpperFluxPerDepthSquareMetersPerSecond.assign(cellCount, 0.0);
+    workspace.cellOutflowLowerFluxPerDepthSquareMetersPerSecond.assign(cellCount, 0.0);
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
         const auto& edge = grid.edges[edgeIndex];
@@ -114,13 +114,13 @@ void prepareMantleConvectionWorkspace(
     workspace.maximumDiffusionGeometryFactorPerSquareMeter = maximumDiffusionGeometryFactor;
 }
 
-void solveMantleConvectionVelocityField(
+bool solveMantleConvectionVelocityField(
     SecularThermalPlanetState& state,
     MantleConvectionWorkspace& workspace
 ) {
     if (state.grid == nullptr || state.cells.size() != state.grid->totalCellCount ||
         state.grid->totalSurfaceAreaSquareMeters <= 0.0) {
-        return;
+        return false;
     }
 
     const auto& grid = *state.grid;
@@ -136,7 +136,7 @@ void solveMantleConvectionVelocityField(
     const double surfaceGravity = state.configuration.surfaceGravityMetersPerSecondSquared;
     if (!state.configuration.enableMantleConvection || !std::isfinite(surfaceGravity) || surfaceGravity <= 0.0) {
         clearConvectionVelocities(state);
-        return;
+        return true;
     }
 
     prepareMantleConvectionWorkspace(grid, workspace);
@@ -159,7 +159,7 @@ void solveMantleConvectionVelocityField(
         mantleTotalThicknessMeters;
     if (!std::isfinite(buoyancyPressurePerKelvin) || buoyancyPressurePerKelvin <= 0.0) {
         clearConvectionVelocities(state);
-        return;
+        return true;
     }
 
     double rightHandSideNormSquared = 0.0;
@@ -172,36 +172,39 @@ void solveMantleConvectionVelocityField(
         const double buoyancyPascals = buoyancyPressurePerKelvin * (bulkTemperature - meanBulkTemperatureKelvin);
         maximumBuoyancyMagnitudePascals = std::max(maximumBuoyancyMagnitudePascals, std::abs(buoyancyPascals));
         const double weightedSource = grid.cellAreasSquareMeters[cellIndex] * buoyancyPascals;
-        workspace.brinkmanRightHandSide[cellIndex] = weightedSource;
-        workspace.brinkmanPotential[cellIndex] = cell.mantleConvectionPotentialPascals;
+        workspace.helmholtzRightHandSide[cellIndex] = weightedSource;
+        workspace.helmholtzSolution[cellIndex] = cell.mantleConvectionPotentialPascals;
         rightHandSideNormSquared += weightedSource * weightedSource;
     }
 
     if (maximumBuoyancyMagnitudePascals <= 1.0e-9 ||
         !std::isfinite(rightHandSideNormSquared) || rightHandSideNormSquared <= 0.0) {
         clearConvectionVelocities(state);
-        return;
+        return true;
     }
 
     // 2. Solve SPD spherical scalar Brinkman momentum balance (A - L_visc^2 * Laplacian) * Phi = A * B.
     constexpr double shearLengthSquared =
         mantleViscousShearLengthScaleMeters * mantleViscousShearLengthScaleMeters;
-    static_cast<void>(solveScreenedSphericalHelmholtz(
+    const bool converged = solveScreenedSphericalHelmholtz(
         grid,
         workspace,
         shearLengthSquared,
         mantleConvectionPotentialRelativeTolerance,
         mantleConvectionPotentialMaximumIterations,
-        workspace.brinkmanRightHandSide,
+        workspace.helmholtzRightHandSide,
         rightHandSideNormSquared,
-        workspace.brinkmanPotential
-    ));
+        workspace.helmholtzSolution
+    );
+    if (!converged) {
+        return false;
+    }
 
     // 3. Reconstruct SCVT edge velocities, exact discrete upwelling divergence, and Perot (2000) / Ringler (2010)
     // cell-center tangent velocity vectors using the single-owner edge-velocity helper.
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         auto& cell = state.cells[cellIndex];
-        cell.mantleConvectionPotentialPascals = workspace.brinkmanPotential[cellIndex];
+        cell.mantleConvectionPotentialPascals = workspace.helmholtzSolution[cellIndex];
         cell.mantleHorizontalVelocityMetersPerSecond = math::Vector3Double{0.0, 0.0, 0.0};
         cell.mantleUpwellingVelocityMetersPerSecond = 0.0;
     }
@@ -252,6 +255,7 @@ void solveMantleConvectionVelocityField(
     state.rootMeanSquareMantleSpeedMetersPerSecond = computeAreaWeightedRootMeanSquareSpeedMetersPerSecond(
         speedSquaredAreaSum, grid.totalSurfaceAreaSquareMeters);
     state.maximumMantleSpeedMetersPerSecond = maximumSpeed;
+    return true;
 }
 
 } // namespace derivean::simulation::secularThermal

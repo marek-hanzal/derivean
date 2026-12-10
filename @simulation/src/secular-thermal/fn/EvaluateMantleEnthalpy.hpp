@@ -27,10 +27,15 @@ namespace derivean::simulation::secularThermal {
 ) noexcept;
 
 // Exact derivative dH_col / dT_m [J/(m^2*K)] including silicate latent heat across [solidus, liquidus].
+// Returns 0 below minimumPhysicalTemperatureKelvin where computeMantleColumnEnthalpyJoulesPerSquareMeter is clamped.
 [[nodiscard]] inline double computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
     double mantlePotentialTemperatureKelvin,
     double mantleColumnMassKilogramsPerSquareMeter
 ) noexcept {
+    if (mantleColumnMassKilogramsPerSquareMeter <= 0.0 ||
+        mantlePotentialTemperatureKelvin < minimumPhysicalTemperatureKelvin) {
+        return 0.0;
+    }
     const double sensibleCapacity =
         mantleColumnMassKilogramsPerSquareMeter * mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
     if (mantlePotentialTemperatureKelvin <= mantleEffectiveSolidusTemperatureKelvin ||
@@ -104,9 +109,9 @@ namespace derivean::simulation::secularThermal {
         return 0.0;
     }
 
+    const double normalizedDifference = temperatureDifference * parameters.inverseReferenceTemperatureDifferenceKelvin;
     const double solidFlux = parameters.solidFluxPrefactorWattsPerSquareMeter *
-        std::pow(temperatureDifference * parameters.inverseReferenceTemperatureDifferenceKelvin,
-            parameters.solidFluxExponent);
+        std::pow(normalizedDifference, parameters.solidFluxExponent);
     const double magmaFlux = parameters.magmaConvectiveSlopeWattsPerSquareMeterKelvin * temperatureDifference;
     const double rawFlux = solidFlux + magmaFlux;
     if (rawFlux >= maximumAllowableFluxWattsPerSquareMeter) {
@@ -117,9 +122,13 @@ namespace derivean::simulation::secularThermal {
     }
 
     if (negativeSurfaceTemperatureDerivativeOut != nullptr) {
+        // Exact analytical derivative for all dT > 0 (since solidFluxExponent = 1.24 > 1, d/dT is finite as dT -> 0+).
+        const double solidDerivative = parameters.solidFluxExponent *
+            parameters.solidFluxPrefactorWattsPerSquareMeter *
+            std::pow(normalizedDifference, parameters.solidFluxExponent - 1.0) *
+            parameters.inverseReferenceTemperatureDifferenceKelvin;
         *negativeSurfaceTemperatureDerivativeOut =
-            parameters.solidFluxExponent * solidFlux / std::max(temperatureDifference, 1.0) +
-            parameters.magmaConvectiveSlopeWattsPerSquareMeterKelvin;
+            solidDerivative + parameters.magmaConvectiveSlopeWattsPerSquareMeterKelvin;
     }
     return rawFlux;
 }

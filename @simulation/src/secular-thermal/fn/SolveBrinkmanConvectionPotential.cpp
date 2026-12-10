@@ -104,8 +104,8 @@ bool solveScreenedSphericalHelmholtz(
     if (cellCount == 0U ||
         workspace.preparedGridPointer != &grid ||
         workspace.preparedCellCount != cellCount ||
-        workspace.brinkmanDiagonal.size() != cellCount ||
-        workspace.brinkmanInverseDiagonal.size() != cellCount ||
+        workspace.helmholtzDiagonal.size() != cellCount ||
+        workspace.helmholtzInverseDiagonal.size() != cellCount ||
         workspace.cellStencilNeighbors.size() != cellCount * 6U ||
         workspace.cellStencilEdgeRatios.size() != cellCount * 6U ||
         rightHandSide.size() != cellCount ||
@@ -121,8 +121,8 @@ bool solveScreenedSphericalHelmholtz(
             const double diagonal =
                 grid.cellAreasSquareMeters[cellIndex] +
                 operatorLengthSquaredMetersSquared * workspace.cellEdgeRatioSums[cellIndex];
-            workspace.brinkmanDiagonal[cellIndex] = diagonal;
-            workspace.brinkmanInverseDiagonal[cellIndex] = diagonal > 0.0 ? (1.0 / diagonal) : 0.0;
+            workspace.helmholtzDiagonal[cellIndex] = diagonal;
+            workspace.helmholtzInverseDiagonal[cellIndex] = diagonal > 0.0 ? (1.0 / diagonal) : 0.0;
         }
         workspace.cachedDiagonalLengthSquared = operatorLengthSquaredMetersSquared;
     }
@@ -132,14 +132,14 @@ bool solveScreenedSphericalHelmholtz(
         }
     }
 
-    const double* diagonalPointer = workspace.brinkmanDiagonal.data();
-    const double* inverseDiagonalPointer = workspace.brinkmanInverseDiagonal.data();
+    const double* diagonalPointer = workspace.helmholtzDiagonal.data();
+    const double* inverseDiagonalPointer = workspace.helmholtzInverseDiagonal.data();
     const std::uint32_t* neighborPointer = workspace.cellStencilNeighbors.data();
     const double* edgeRatioPointer = workspace.cellStencilEdgeRatios.data();
-    double* residualPointer = workspace.brinkmanResidual.data();
-    double* preconditionedPointer = workspace.brinkmanPreconditionedResidual.data();
-    double* searchPointer = workspace.brinkmanSearchDirection.data();
-    double* operatorPointer = workspace.brinkmanOperatorDirection.data();
+    double* residualPointer = workspace.helmholtzResidual.data();
+    double* preconditionedPointer = workspace.helmholtzPreconditionedResidual.data();
+    double* searchPointer = workspace.helmholtzSearchDirection.data();
+    double* operatorPointer = workspace.helmholtzOperatorDirection.data();
     double* solutionPointer = solutionInOut.data();
 
     double preconditionedDot = 0.0;
