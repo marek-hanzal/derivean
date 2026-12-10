@@ -1,20 +1,84 @@
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 
+#include "astronomy/constant/AstronomicalUnit.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
+#include "astronomy/solar/constant/NominalSolarRadius.hpp"
+#include "coronal-density-texture/constant/PredictiveScienceCoronaVolume.hpp"
+#include "lunar-eclipse/schema/LunarEclipseKind.hpp"
 #include "lunar-observation/schema/LunarObservation.hpp"
+#include "lunar-orbit/constant/LunarOrbitReference.hpp"
 #include "lighting/fn/AtmosphericOpticalDepth.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
+#include "solar-eclipse/schema/SolarDiscOccultation.hpp"
+#include "solar-corona/constant/SaitoQuietSunDensity.hpp"
 
 #include <cmath>
+#include <numbers>
 
 namespace derivean::render::world {
 
 SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy::PlanetSkyAstronomyState& sky,
-    const ::derivean::simulation::astronomy::LunarObservation& moon) noexcept {
+    const ::derivean::simulation::astronomy::LunarObservation& moon,
+    const ::derivean::simulation::astronomy::SolarDiscOccultation& solar,
+    ::derivean::simulation::astronomy::LunarEclipseKind lunarEclipse, double planetRadiusMeters) noexcept {
+    using namespace ::derivean::simulation::astronomy;
+    using namespace ::derivean::simulation::math;
     const auto& astronomy = sky.planet;
     const auto packDirection = [](const ::derivean::simulation::math::Vector3Double& direction, double value) {
         return glm::vec4{static_cast<float>(direction.coordinateX), static_cast<float>(direction.coordinateY),
             static_cast<float>(direction.coordinateZ), static_cast<float>(value)};
     };
+    const float irradianceScale = static_cast<float>(computeAuthoritativeSolarIrradianceScale(
+        astronomy.solarConstantWattsPerSquareMeter
+    ));
+    SolarOpticsLayout solarOptics{};
+    solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.y = static_cast<float>(nominalSolarRadiusMeters);
+    // Normalize the linear limb law to the same irradiance reference as the terrain.
+    // The projected disk solid angle at one AU gives the center radiance.
+    constexpr double limbDarkening = 0.5;
+    constexpr double referenceSineRadius = nominalSolarRadiusMeters / astronomicalUnitMeters;
+    constexpr double projectedSolidAngleAtOneAstronomicalUnit = std::numbers::pi * referenceSineRadius * referenceSineRadius;
+    const double centerRadiance = irradianceScale / (projectedSolidAngleAtOneAstronomicalUnit * (1.0 - limbDarkening / 3.0));
+    if (irradianceScale > 0.0f) {
+        // A blackbody at the effective temperature gives the broadband photospheric chromaticity.
+        using namespace ::derivean::simulation::material;
+        const double surfaceFluxWattsPerSquareMeter = astronomy.solarConstantWattsPerSquareMeter /
+            (referenceSineRadius * referenceSineRadius);
+        const double effectiveTemperatureKelvin = std::sqrt(std::sqrt(surfaceFluxWattsPerSquareMeter /
+            stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth));
+        const auto color = computeBlackbodyLinearRgb(effectiveTemperatureKelvin);
+        const double luminance = 0.2126 * color.redChannel + 0.7152 * color.greenChannel + 0.0722 * color.blueChannel;
+        if (luminance > 0.0) {
+            const double radianceScale = centerRadiance / luminance;
+            solarOptics.photosphereCenterRadianceAndLimbDarkening = {
+                static_cast<float>(color.redChannel * radianceScale), static_cast<float>(color.greenChannel * radianceScale),
+                static_cast<float>(color.blueChannel * radianceScale), static_cast<float>(limbDarkening)};
+        }
+    }
+    if (sky.solarCorona.densityModel == SolarCoronaDensityModel::PredictiveScienceEclipse2020) {
+        solarOptics.coronaNorthAndMinimumRadius = packDirection(sky.solarCorona.northDirectionUnit, coronalDensityMinimumSolarRadii);
+        solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x = coronalDensityMaximumSolarRadii;
+        solarOptics.coronaPrimeAndVolumeEnabled = packDirection(sky.solarCorona.primeMeridianDirectionUnit, 1.0);
+        solarOptics.coronaPositiveLongitudeAndDensityScale = packDirection(
+            sky.solarCorona.positiveLongitudeDirectionUnit, coronalDensityReferenceElectronsPerCubicMeter);
+        static const float inverseLogRadialRange = 1.0f / std::log((coronalDensityMaximumSolarRadii - 1.0f) /
+            (coronalDensityMinimumSolarRadii - 1.0f));
+        solarOptics.densityVolumeSizeAndInverseLogRadialRange = {static_cast<float>(coronalDensityRadiusSampleCount),
+            static_cast<float>(coronalDensityColatitudeSampleCount), static_cast<float>(coronalDensityLongitudeSampleCount),
+            inverseLogRadialRange};
+    } else if (sky.solarCorona.densityModel == SolarCoronaDensityModel::SaitoQuietSun) {
+        solarOptics.coronaNorthAndMinimumRadius = packDirection(sky.solarCorona.northDirectionUnit, saitoMinimumRadiusInSolarRadii);
+        solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x = static_cast<float>(saitoMaximumRadiusInSolarRadii);
+        static_assert(solarOptics.electronDensityTerms.size() == saitoQuietSunDensityTerms.size());
+        for (std::size_t termIndex = 0; termIndex < saitoQuietSunDensityTerms.size(); ++termIndex) {
+            const auto& term = saitoQuietSunDensityTerms[termIndex];
+            solarOptics.electronDensityTerms[termIndex] = {static_cast<float>(term.equatorialElectronsPerCubicMeter),
+                static_cast<float>(term.inverseRadiusExponent), static_cast<float>(term.latitudeReduction),
+                static_cast<float>(term.latitudeSineExponent)};
+        }
+    }
     const double cosineSpinPhase = std::cos(astronomy.wrappedSpinPhaseRadians);
     const double sineSpinPhase = std::sin(astronomy.wrappedSpinPhaseRadians);
     const auto projectGalacticAxis = [&](double equatorialX, double equatorialY, double equatorialZ) {
@@ -27,12 +91,14 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
             0.0f,
         };
     };
-    const float irradianceScale = static_cast<float>(computeAuthoritativeSolarIrradianceScale(
-        astronomy.solarConstantWattsPerSquareMeter
-    ));
+    const double inversePlanetRadius = 1.0 / planetRadiusMeters;
+    const auto& sunPosition = sky.earthCenteredSunPositionMeters;
+    const auto& moonPosition = sky.moon.earthCenteredPositionMeters;
+    // At opposition the bodies are on opposite sides of the rendered surface.
+    const bool planetShadowPossible = computeDotProduct(sunPosition, moonPosition) > 0.0;
     // IAU Galactic axis directions in J2000, from the original DeRivean sky (see credits).
     return {
-        .sunDirectionAndIrradianceScale = packDirection(astronomy.sunDirectionUnit, irradianceScale),
+        .sunDirectionAndIrradianceScale = packDirection(solar.sunDirectionUnit, irradianceScale),
         .moonDirectionAndAngularRadius = packDirection(moon.directionUnit, moon.angularRadiusRadians),
         .moonSunwardDirectionAndIrradianceScale = packDirection(moon.sunwardDirectionUnit,
             computeAuthoritativeSolarIrradianceScale(moon.incidentSolarWattsPerSquareMeter)),
@@ -41,6 +107,12 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
         .galacticAxisCenter = projectGalacticAxis(-0.05487556, -0.87343709, -0.48383502),
         .galacticAxisEast = projectGalacticAxis(0.49410943, -0.44482963, 0.74698224),
         .galacticAxisNorth = projectGalacticAxis(-0.86766615, -0.19807637, 0.45598378),
+        .eclipseGeometry = {packDirection(scaleVector(sunPosition, inversePlanetRadius), nominalSolarRadiusMeters * inversePlanetRadius),
+            packDirection(scaleVector(moonPosition, inversePlanetRadius), lunarMeanRadiusMeters * inversePlanetRadius)},
+        .solarDiscAndEclipseModes = {static_cast<float>(std::sin(solar.solarAngularRadiusRadians)),
+            solar.kind == SolarDiscOccultationKind::Total ? 1.0f : 0.0f,
+            lunarEclipse == LunarEclipseKind::None ? 0.0f : 1.0f, planetShadowPossible ? 1.0f : 0.0f},
+        .solarOptics = solarOptics,
     };
 }
 

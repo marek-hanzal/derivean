@@ -11,7 +11,7 @@
 namespace derivean::simulation::astronomy {
 
 SolarCoronaState evaluateSolarCorona(const time::SimulationClock& confirmedClock,
-    double wrappedEarthSpinPhaseRadians) noexcept {
+    double wrappedEarthSpinPhaseRadians, SolarCoronaDensityModel modernDensityModel) noexcept {
     using namespace math;
     constexpr double radiansPerDegree = std::numbers::pi / 180.0;
     // IAU Sun north pole and rigid Carrington rotation (Archinal et al. 2018).
@@ -53,7 +53,7 @@ SolarCoronaState evaluateSolarCorona(const time::SimulationClock& confirmedClock
         .northDirectionUnit = toPlanetFixed(celestialNorth),
         .wrappedPrimeMeridianAngleRadians = primeMeridianAngle,
         .densityModel = chronology::isPlanetGenerationComplete(confirmedClock) ?
-            SolarCoronaDensityModel::SaitoQuietSun : SolarCoronaDensityModel::Unavailable,
+            modernDensityModel : SolarCoronaDensityModel::Unavailable,
     };
 }
 

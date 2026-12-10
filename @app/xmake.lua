@@ -118,6 +118,7 @@ target("derivean-gpu-tests")
     add_rules("embed-application-resources")
     add_files("test/**.cpp", "src/frame/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "src/cooling-telemetry/**.cpp",
         "src/planet-surface-astronomy/**.cpp", "src/planet-surface-clock/**.cpp", "src/planet-surface-inspector/**.cpp",
+        "src/surface-eclipse-look/**.cpp", "src/eclipse-hud/**.cpp",
         "src/planet-surface-navigation/**.cpp", "src/planet-surface-input/**.cpp", "src/planet-surface-teleport/**.cpp",
         "src/planet-event-map/**.cpp", "src/planet-event-cluster/**.cpp",
         "src/planet-map-inspector/**.cpp", "src/regional-lid-load-inspector/**.cpp", "src/post-impact-origin-inspector/**.cpp",

@@ -12,6 +12,6 @@ PlanetSurfaceSkyVertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const float2 point = coordinates[vertexIdentifier];
     PlanetSurfaceSkyVertexOutput output;
     output.clipPosition = float4(point, 0.0, 1.0);
-    output.worldRay = uniforms.worldLook.xyz + uniforms.worldRight.xyz * point.x + uniforms.worldUp.xyz * point.y;
+    output.worldRay = uniforms.worldLookAndExposure.xyz + uniforms.worldRight.xyz * point.x + uniforms.worldUp.xyz * point.y;
     return output;
 }

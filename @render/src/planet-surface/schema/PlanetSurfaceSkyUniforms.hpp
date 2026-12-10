@@ -7,12 +7,12 @@
 namespace derivean::render::world {
 
 struct alignas(16) PlanetSurfaceSkyUniforms {
-    glm::vec4 worldLook;
+    glm::vec4 worldLookAndExposure;
     glm::vec4 worldRight;
     glm::vec4 worldUp;
     SpaceSkyLayout layout;
 };
 
-static_assert(sizeof(PlanetSurfaceSkyUniforms) == 176U);
+static_assert(sizeof(PlanetSurfaceSkyUniforms) == 368U);
 
 } // namespace derivean::render::world

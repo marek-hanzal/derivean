@@ -47,6 +47,7 @@
                     <span id="surface-solar-calendar" class="surface-clock-status"></span>
                 </div>
                 <div id="surface-lunar-phase" class="surface-clock-status"></div>
+                <div id="surface-eclipse" class="surface-clock-status"></div>
                 <div id="surface-clock-state" class="surface-clock-status"></div>
                 <button id="finish-planet-generation" class="time-jump-button">Finish generation</button>
             </div>

@@ -21,7 +21,7 @@
 #include <optional>
 #include <vector>
 
-namespace derivean::application { struct PlanetSurfaceInspectorReading; }
+namespace derivean::application { struct PlanetSurfaceInspectorReading; struct SurfaceSkyObservation; }
 namespace derivean::render::world { struct PlanetSurfaceMap; }
 namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; struct PostImpactPlanetOrigin; }
 
@@ -69,6 +69,7 @@ public:
     void publishSurfaceSolarClock(const simulation::time::SimulationClock& ageSinceImpact,
         double longitudeDegrees, const simulation::astronomy::PlanetaryAstronomyState& astronomy);
     void publishSurfaceMoon(const simulation::astronomy::LunarObservation& moon);
+    void publishSurfaceEclipse(const SurfaceSkyObservation& observation, bool observingFromSurface);
     void publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed,
         bool livePlay = false, double fastForwardRemainingSeconds = 0.0);
     bool initializeImpactSeedControls();

@@ -78,6 +78,7 @@ constexpr GpuContractSuite suites[]{
     {"planet-event-map", "planetEventMap", runDeviceContract<verifyPlanetEventMap>},
     {"surface-hud-layout", "surfaceHudLayout", runDeviceContract<verifySurfaceHudLayout>},
     {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
+    {"eclipse-optics", "eclipseOptics", runDeviceContract<verifyEclipseOptics>},
     {"planet-inspection", {}, runDeviceContract<verifyBlockingPlanetInspectionPreservesAsyncSnapshot>},
     {"radiogenic", {}, runDeviceContract<verifyIndependentRadiogenicHeating>},
     {"ablation-submission", {}, runDeviceContract<verifyAblationFrameSubmission282>},

@@ -1,9 +1,10 @@
-// Offscreen surface and streaming acceptance suite, 376 lines. Shared readback keeps motion and mesh checks on one renderer.
+// Offscreen surface and streaming acceptance suite, 409 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
 #include "SurfaceFlightControlsTests.hpp"
 #include "SurfaceCollisionStreamingTests.hpp"
 #include "SurfaceVoxelGridProbe.hpp"
 #include "VerifySurfaceWallTexels.hpp"
+#include "eclipse/CenteredSolarShadow.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
@@ -355,11 +356,43 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     };
     const int dayWall = sampleWallAtSolarElevation(1.0);
     const int nightWall = sampleWallAtSolarElevation(-1.0);
+    const glm::vec3 wallPosition(surfaceDirectionToWorld(explorer,
+        wallProbe.pointsMeters[2] / radius + glm::dvec3{0.0, 1.0, 0.0}));
+    const glm::vec3 sunDirection(glm::normalize(-explorer.east + explorer.up));
+    skyLayout.eclipseGeometry = centerSolarShadowOn(wallPosition, sunDirection);
+    skyLayout.solarDiscAndEclipseModes.w = 1.0f;
+    const int eclipsedWall = sampleWallAtSolarElevation(1.0);
     skyLayout = previewSkyLayout;
     const bool planetBlocksSun = nightWall >= 0 && dayWall > nightWall + 20;
     std::printf("[planet-surface-horizon] Wall in daylight %d, Sun below the horizon %d (%s).\n",
         dayWall, nightWall, planetBlocksSun ? "PASS" : "FAIL");
     if (!planetBlocksSun) return false;
+    const bool eclipseBlocksSun = eclipsedWall >= 0 && std::abs(eclipsedWall - nightWall) <= 1;
+    std::printf("[planet-surface-eclipse] Wall daylight %d, eclipse %d, night %d (%s).\n",
+        dayWall, eclipsedWall, nightWall, eclipseBlocksSun ? "PASS" : "FAIL");
+    if (!eclipseBlocksSun) return false;
+
+    // At sunrise a partial overlap entirely below the local horizon cannot darken this wall.
+    constexpr double sunriseAltitude = 0.001;
+    const glm::vec3 sunriseDirection(glm::normalize(-explorer.east + std::tan(sunriseAltitude) * explorer.up));
+    const int clearSunrise = sampleWallAtSolarElevation(std::tan(sunriseAltitude));
+    skyLayout.eclipseGeometry = centerSolarShadowOn(wallPosition, sunriseDirection);
+    skyLayout.solarDiscAndEclipseModes.w = 1.0f;
+    const auto sampleHorizonOccultation = [&](double lunarAltitude) {
+        const auto lunarDirection = glm::normalize(-explorer.east + std::tan(lunarAltitude) * explorer.up);
+        const float moonRadius = skyLayout.eclipseGeometry.moonCenterAndRadius.w;
+        const float moonDistance = moonRadius / std::sin(0.00452f);
+        skyLayout.eclipseGeometry.moonCenterAndRadius = {wallPosition + glm::vec3(lunarDirection) * moonDistance, moonRadius};
+        return sampleWallAtSolarElevation(std::tan(sunriseAltitude));
+    };
+    const int hiddenOccultation = sampleHorizonOccultation(-0.00472);
+    const int visibleOccultation = sampleHorizonOccultation(0.0030);
+    skyLayout = previewSkyLayout;
+    const bool clipsOccultation = hiddenOccultation >= 0 && std::abs(clearSunrise - hiddenOccultation) <= 1 &&
+        visibleOccultation >= 0 && visibleOccultation < clearSunrise - 15;
+    std::printf("[planet-surface-eclipse-horizon] Wall clear %d, hidden overlap %d, visible overlap %d (%s).\n",
+        clearSunrise, hiddenOccultation, visibleOccultation, clipsOccultation ? "PASS" : "FAIL");
+    if (!clipsOccultation) return false;
 
     explorer = {};
     explorer.chartMeters = {halfCellMeters, halfCellMeters};

@@ -13,9 +13,15 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 
 [shader("fragment")]
 float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
+    const float3 radialUp = normalize(input.planetCenteredPosition);
+    const float3 sunDirection = uniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0 ?
+        normalize(uniforms.localEclipseGeometry.sunCenterAndRadius.xyz - input.planetCenteredPosition) :
+        uniforms.localSunAndCellsPerSide.xyz;
     // A wall's normal can face a Sun occluded by the planet. Test the radial horizon first.
-    const float sunlight = input.solarAltitudeSine > 0.0 ?
-        saturate(dot(normalize(input.radialNormal), uniforms.localSunAndCellsPerSide.xyz)) : 0.0;
+    float sunlight = dot(radialUp, sunDirection) > 0.0 ? saturate(dot(normalize(input.radialNormal), sunDirection)) : 0.0;
+    if (sunlight > 0.0 && uniforms.regionalGeometry.y != 0u) {
+        sunlight *= evaluatePlanetSolarVisibility(input.planetCenteredPosition, radialUp, uniforms.localEclipseGeometry);
+    }
     const float3 reflected = float3(0.88, 0.89, 0.92) * (0.034 + 0.33 * sunlight * uniforms.emissionRadianceAndSolarIrradianceScale.w);
     const float3 emission = compressThermalGlobeHighlights(uniforms.emissionRadianceAndSolarIrradianceScale.xyz);
     const float3 displayLinear = applyAgxToneMapping(reflected + emission, 0.94);

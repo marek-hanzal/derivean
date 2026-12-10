@@ -8,7 +8,8 @@ struct PlanetSurfaceUniforms {
     float4 localSunAndCellsPerSide;
     float4 emissionRadianceAndSolarIrradianceScale;
     uint4 surfaceGrid; // xy: origin in cells, z: cells per metre, w: terrain pass.
-    uint4 regionalGeometry; // x: wall offset, y: reserved, z: mixed roofs, w: transition roofs. Offsets count float4 words.
+    uint4 regionalGeometry; // x: wall offset, y: solar shadow possible, z: mixed roofs, w: transition roofs. Offsets count float4 words.
+    EclipseGeometry localEclipseGeometry;
     uint voxelGridVisible;
 };
 
@@ -17,11 +18,11 @@ struct PlanetSurfaceVertexOutput {
     float3 radialNormal : TEXCOORD0;
     float3 materialCoordinatesMeters : TEXCOORD1;
     nointerpolation uint materialFaceAxis : TEXCOORD4;
-    float solarAltitudeSine : TEXCOORD7;
+    float3 planetCenteredPosition : TEXCOORD7;
 };
 
 struct PlanetSurfaceSkyUniforms {
-    float4 worldLook;
+    float4 worldLookAndExposure;
     float4 worldRight;
     float4 worldUp;
     SpaceSkyLayout layout;
