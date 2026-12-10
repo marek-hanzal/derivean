@@ -6,7 +6,7 @@
 
 namespace derivean::application {
 
-inline constexpr std::array<PlanetCellQueryFieldDescriptor, 16> planetCellQueryFieldDescriptors{{
+inline constexpr std::array<PlanetCellQueryFieldDescriptor, 20> planetCellQueryFieldDescriptors{{
     {PlanetCellQueryField::MantlePotentialTemperatureKelvin, "mantlePotentialTemperatureKelvin", "K"},
     {PlanetCellQueryField::LowerMantlePotentialTemperatureKelvin, "lowerMantlePotentialTemperatureKelvin", "K"},
     {PlanetCellQueryField::MantleColumnEnthalpyJoulesPerSquareMeter, "mantleColumnEnthalpyJoulesPerSquareMeter",
@@ -27,6 +27,10 @@ inline constexpr std::array<PlanetCellQueryFieldDescriptor, 16> planetCellQueryF
     {PlanetCellQueryField::MantleConvectionPotentialPascals, "mantleConvectionPotentialPascals", "Pa"},
     {PlanetCellQueryField::MantleHorizontalSpeedMetersPerSecond, "mantleHorizontalSpeedMetersPerSecond", "m/s"},
     {PlanetCellQueryField::MantleUpwellingVelocityMetersPerSecond, "mantleUpwellingVelocityMetersPerSecond", "m/s"},
+    {PlanetCellQueryField::LithosphereStressPascals, "lithosphereStressPascals", "Pa"},
+    {PlanetCellQueryField::LithosphereYieldStrengthPascals, "lithosphereYieldStrengthPascals", "Pa"},
+    {PlanetCellQueryField::LithosphereDamage, "lithosphereDamage", "1"},
+    {PlanetCellQueryField::PlateSpeedMetersPerSecond, "plateSpeedMetersPerSecond", "m/s"},
 }};
 
 } // namespace derivean::application

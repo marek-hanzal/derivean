@@ -82,6 +82,8 @@
                             <div class="metric-row"><span class="metric-label">Melt / lithosphere</span><span id="probe-cell-melt-lithosphere" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Mantle flow</span><span id="probe-cell-mantle-flow" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Mantle viscosity</span><span id="probe-cell-mantle-viscosity" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Plate / speed</span><span id="probe-cell-tectonic-plate" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Stress / damage</span><span id="probe-cell-lithosphere-stress" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Solid lid depth</span><span id="probe-cell-solid-depth" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface elevation</span><span id="probe-cell-elevation" class="metric-value"></span></div>
                         </div>
@@ -129,6 +131,8 @@
                             <div class="metric-row"><span class="metric-label">Mantle potential</span><span id="secular-mantle-temperature" class="metric-warm"></span></div>
                             <div class="metric-row"><span class="metric-label">Lower / lateral span</span><span id="secular-lower-mantle-contrast" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Convection / plumes</span><span id="secular-mantle-convection" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Tectonic plates</span><span id="secular-tectonic-plates" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Plate boundaries</span><span id="secular-plate-boundaries" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Geothermal flux</span><span id="secular-geothermal-flux" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Radiogenic power</span><span id="secular-radiogenic-power" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Core boundary / inner</span><span id="secular-core-state" class="metric-value"></span></div>
@@ -161,6 +165,8 @@
                     <button id="overlay-geothermal-heat-flux" class="time-jump-button map-layer-button" style="display: none;">Geothermal flux</button>
                     <button id="overlay-mantle-potential-temperature" class="time-jump-button map-layer-button" style="display: none;">Mantle temperature</button>
                     <button id="overlay-mantle-convection" class="time-jump-button map-layer-button" style="display: none;">Mantle convection</button>
+                    <button id="overlay-tectonic-plates" class="time-jump-button map-layer-button" style="display: none;">Tectonic plates</button>
+                    <button id="overlay-lithosphere-stress" class="time-jump-button map-layer-button" style="display: none;">Lithosphere stress</button>
                     <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
                     <button id="overlay-lid-load" class="time-jump-button map-layer-button">Lid load</button>
                 </div>

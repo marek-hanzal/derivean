@@ -38,6 +38,19 @@ struct SecularThermalDiagnosticsReading {
     std::optional<double> innerCoreNucleationAgeYears = std::nullopt;
     std::uint64_t completedSubstepCount = 0U;
 
+    std::uint32_t activePlateCount = 0U;
+    double rootMeanSquarePlateSpeedMetersPerSecond = 0.0;
+    double maximumPlateSpeedMetersPerSecond = 0.0;
+    double netLithosphereRotationRadiansPerSecond = 0.0;
+    double divergentBoundaryLengthMeters = 0.0;
+    double convergentBoundaryLengthMeters = 0.0;
+    double transformBoundaryLengthMeters = 0.0;
+    double meanLithosphereStressPascals = 0.0;
+    double maximumLithosphereStressPascals = 0.0;
+    double meanLithosphereDamage = 0.0;
+    double rupturedEdgeFraction = 0.0;
+    std::optional<double> plateTectonicsOnsetAgeYears = std::nullopt;
+
     // Local values at the currently probed surface direction and their authoritative secular source cell identity.
     std::optional<std::uint32_t> probedSecularCellIndex = std::nullopt;
     std::uint32_t secularTotalCellCount = 0U;
@@ -49,6 +62,11 @@ struct SecularThermalDiagnosticsReading {
     double probedMantleDynamicViscosityPascalSeconds = 0.0;
     double probedMantleHorizontalSpeedMetersPerSecond = 0.0;
     double probedMantleUpwellingVelocityMetersPerSecond = 0.0;
+    std::uint32_t probedPlateIdentifier = 0U;
+    double probedPlateSpeedMetersPerSecond = 0.0;
+    double probedLithosphereStressPascals = 0.0;
+    double probedLithosphereYieldStrengthPascals = 0.0;
+    double probedLithosphereDamage = 0.0;
 };
 
 } // namespace derivean::application

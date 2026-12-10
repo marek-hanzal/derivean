@@ -12,6 +12,7 @@
 #include "secular-thermal/fn/SummarizeSecularThermalPlanet.hpp"
 #include "secular-thermal/schema/MantleConvectionWorkspace.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "tectonic-plates/fn/AdvanceTectonicPlates.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -207,6 +208,7 @@ SecularThermalPlanetState initializeSecularThermalPlanet(const SecularThermalCon
         state.lastAdvanceSucceeded = false;
         return state;
     }
+    state.tectonicPlates = tectonicPlates::initializeTectonicPlatePlanetState(*state.grid);
     summarizeSecularThermalPlanet(state, true);
     state.lastAdvanceSucceeded = true;
     return state;

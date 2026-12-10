@@ -5,6 +5,7 @@
 #include "secular-thermal/schema/SecularThermalCoreState.hpp"
 #include "secular-thermal/schema/SecularThermalEnergyLedger.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
+#include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -22,6 +23,7 @@ struct SecularThermalPlanetState {
     std::vector<double> cellInsolationWeightFactors;
     SecularThermalCoreState core{};
     SecularThermalEnergyLedger ledger{};
+    tectonicPlates::TectonicPlatePlanetState tectonicPlates{};
 
     double meanMantlePotentialTemperatureKelvin = 0.0;
     double meanLowerMantlePotentialTemperatureKelvin = 0.0;

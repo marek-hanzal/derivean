@@ -3,6 +3,7 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/PopulateMantleFlowOverlays.hpp"
+#include "planet-surface-map/fn/PopulateTectonicPlateOverlays.hpp"
 #include "planet-surface-map/fn/PopulateThermalGradientOverlays.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
@@ -45,8 +46,13 @@ void refreshPlanetSurfaceMapGradientOverlays(engine::camera::OrbitalDiagnosticOv
     }
     const auto& targetGrid = *surfaceMap.grid;
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
-    if ((activeOverlayMode == MantleConvection || activeOverlayMode == MantlePotentialTemperature) &&
-        !surfaceMap.mantleHorizontalVelocitiesMetersPerSecond.empty() && !surfaceMap.mantleConvection.values.empty()) {
+    if (activeOverlayMode == TectonicPlates && !surfaceMap.tectonicPlates.values.empty()) {
+        populateTectonicPlateOverlays(targetGrid, surfaceMap);
+    } else if (activeOverlayMode == LithosphereStress && !surfaceMap.lithosphereStress.values.empty()) {
+        populateLithosphereStressOverlays(targetGrid, surfaceMap);
+    } else if ((activeOverlayMode == MantleConvection || activeOverlayMode == MantlePotentialTemperature) &&
+               !surfaceMap.mantleHorizontalVelocitiesMetersPerSecond.empty() &&
+               !surfaceMap.mantleConvection.values.empty()) {
         populateMantleFlowOverlays(targetGrid, surfaceMap.mantleHorizontalVelocitiesMetersPerSecond,
                                    surfaceMap.mantleConvection.values, surfaceMap);
     } else if (activeOverlayMode == GeothermalHeatFlux && !surfaceMap.geothermalHeatFlux.values.empty()) {
@@ -74,6 +80,7 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
         surfaceMap.mantlePotentialTemperature = {};
         surfaceMap.mantleConvection = {};
         surfaceMap.mantleHorizontalVelocitiesMetersPerSecond.clear();
+        clearTectonicPlateLayers(surfaceMap);
         surfaceMap.secularLayersInterpolated = false;
         refreshPlanetSurfaceMapGradientOverlays(activeOverlayMode, surfaceMap);
         return;
@@ -144,6 +151,7 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
     colorSequentialPlanetSurfaceMapLayer(surfaceMap.geothermalHeatFlux);
     colorSequentialPlanetSurfaceMapLayer(surfaceMap.mantlePotentialTemperature);
     colorDivergingConvectionLayer(surfaceMap.mantleConvection);
+    attachTectonicPlateLayers(secularState, surfaceMap);
     refreshPlanetSurfaceMapGradientOverlays(activeOverlayMode, surfaceMap);
 }
 

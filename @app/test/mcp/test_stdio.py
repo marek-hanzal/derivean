@@ -14,6 +14,7 @@ from verify_planet_timeline_mcp import (
     verify_planet_events,
     verify_planet_generation_boundary,
 )
+from verify_tectonic_plates_mcp import verify_tectonic_plates_mcp
 
 
 if __name__ == "__main__":
@@ -22,6 +23,7 @@ if __name__ == "__main__":
     verify_planet_generation_boundary(executable)
     verify_generation_inspector_mcp(executable)
     verify_planet_cells_and_snapshot_identity(executable)
+    verify_tectonic_plates_mcp(executable)
     verify_planet_melt_transfer(executable)
     verify_planet_lid(executable)
     verify_planet_events(executable)

@@ -21,6 +21,8 @@ inline void clearSecularCellProbe(Rml::ElementDocument& document) {
     setDocumentElementText(document, "probe-cell-melt-lithosphere", "--");
     setDocumentElementText(document, "probe-cell-mantle-flow", "--");
     setDocumentElementText(document, "probe-cell-mantle-viscosity", "--");
+    setDocumentElementText(document, "probe-cell-tectonic-plate", "--");
+    setDocumentElementText(document, "probe-cell-lithosphere-stress", "--");
 }
 
 [[nodiscard]] inline std::string formatSecularThermalRegime(const SecularThermalDiagnosticsReading& secular) {
@@ -79,6 +81,21 @@ inline void publishSecularThermalDiagnostics(Rml::ElementDocument& document,
         setDocumentElementText(document, "probe-cell-mantle-flow", probedFlowText.c_str());
         setDocumentElementNumber(document, "probe-cell-mantle-viscosity", "%.2e Pa·s",
                                  secular.probedMantleDynamicViscosityPascalSeconds);
+        const std::string probedPlateText =
+            secular.probedPlateIdentifier == 0U
+                ? std::string("Molten (0 plates)")
+                : (secular.activePlateCount == 1U
+                       ? std::string("Stagnant lid · 0.00 cm/yr")
+                       : std::format("Plate #{} · {:.2f} cm/yr", secular.probedPlateIdentifier,
+                                     secular.probedPlateSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear));
+        setDocumentElementText(document, "probe-cell-tectonic-plate", probedPlateText.c_str());
+        const std::string probedStressText =
+            secular.probedLithosphereYieldStrengthPascals > 0.0
+                ? std::format("{:.1f} / {:.1f} MPa · {:.0f}%", secular.probedLithosphereStressPascals * 1.0e-6,
+                              secular.probedLithosphereYieldStrengthPascals * 1.0e-6,
+                              secular.probedLithosphereDamage * 100.0)
+                : std::string("0.0 MPa (molten)");
+        setDocumentElementText(document, "probe-cell-lithosphere-stress", probedStressText.c_str());
     } else {
         clearSecularCellProbe(document);
     }
@@ -96,6 +113,23 @@ inline void publishSecularThermalDiagnostics(Rml::ElementDocument& document,
         secular.rootMeanSquareMantleSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear,
         secular.maximumMantleSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear, secular.activePlumeCount);
     setDocumentElementText(document, "secular-mantle-convection", convectionSummaryText.c_str());
+    const std::string tectonicSummaryText =
+        secular.activePlateCount == 0U
+            ? std::string("Molten (0 plates)")
+            : (secular.activePlateCount == 1U
+                   ? std::format("Stagnant lid · {:.0f}% ruptured", secular.rupturedEdgeFraction * 100.0)
+                   : std::format("{} plates · {:.2f} / {:.2f} cm/yr", secular.activePlateCount,
+                                 secular.rootMeanSquarePlateSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear,
+                                 secular.maximumPlateSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear));
+    setDocumentElementText(document, "secular-tectonic-plates", tectonicSummaryText.c_str());
+    const std::string boundariesSummaryText =
+        secular.activePlateCount >= 2U
+            ? std::format("D {:.0f}k · C {:.0f}k · T {:.0f}k km", secular.divergentBoundaryLengthMeters * 1.0e-6,
+                          secular.convergentBoundaryLengthMeters * 1.0e-6,
+                          secular.transformBoundaryLengthMeters * 1.0e-6)
+            : std::format("{:.1f} MPa · {:.0f}% damage", secular.meanLithosphereStressPascals * 1.0e-6,
+                          secular.meanLithosphereDamage * 100.0);
+    setDocumentElementText(document, "secular-plate-boundaries", boundariesSummaryText.c_str());
     const std::string meanFluxText =
         secular.meanGeothermalHeatFluxWattsPerSquareMeter >= 1.0
             ? std::format("{:.1f} W/m² · {:.1f} TW", secular.meanGeothermalHeatFluxWattsPerSquareMeter,

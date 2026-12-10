@@ -8,6 +8,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <format>
+#include <string>
 
 namespace derivean::application::ui {
 
@@ -51,11 +53,22 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         convectionButton->SetProperty("display", showSecularThermalLayers ? "block" : "none");
         convectionButton->SetClass("is-active", mode == MantleConvection);
     }
+    if (auto* platesButton = document_->GetElementById("overlay-tectonic-plates")) {
+        platesButton->SetProperty("display", showSecularThermalLayers ? "block" : "none");
+        platesButton->SetClass("is-active", mode == TectonicPlates);
+    }
+    if (auto* stressButton = document_->GetElementById("overlay-lithosphere-stress")) {
+        stressButton->SetProperty("display", showSecularThermalLayers ? "block" : "none");
+        stressButton->SetClass("is-active", mode == LithosphereStress);
+    }
     if (auto* vectorsButton = document_->GetElementById("planet-grid-toggle-vectors")) {
-        const bool showMantleFlow = (mode == MantleConvection || mode == MantlePotentialTemperature) &&
-                                    !map.mantleHorizontalVelocitiesMetersPerSecond.empty() &&
-                                    !map.mantleConvection.values.empty();
-        const char* label = showMantleFlow ? "Mantle flow [V]"
+        const bool showPlateVelocity = mode == TectonicPlates && !map.tectonicPlates.values.empty();
+        const bool showMantleFlow =
+            ((mode == MantleConvection || mode == MantlePotentialTemperature) &&
+             !map.mantleHorizontalVelocitiesMetersPerSecond.empty() && !map.mantleConvection.values.empty()) ||
+            (mode == LithosphereStress && !map.lithosphereStress.values.empty());
+        const char* label = showPlateVelocity ? "Plate velocity [V]"
+                            : showMantleFlow  ? "Mantle flow [V]"
                             : (mode == MantlePotentialTemperature && !map.mantlePotentialTemperature.values.empty())
                                 ? "Mantle thermal gradient [V]"
                             : (mode == GeothermalHeatFlux && !map.geothermalHeatFlux.values.empty())
@@ -101,6 +114,34 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementNumber(*document_, "surface-map-maximum", "%+.2f cm/yr", layer->maximum);
         setDocumentElementNumber(*document_, "surface-map-range", "±%.2f cm/yr", std::abs(layer->maximum));
         setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue);
+    } else if (mode == TectonicPlates) {
+        const double localSpeed = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        const std::uint32_t localPlateIdentifier =
+            localRegion < map.cellPlateIdentifiers.size() ? map.cellPlateIdentifiers[localRegion] : 0U;
+        const std::string countText =
+            map.activeTectonicPlateCount == 0U
+                ? std::string("Magma ocean")
+                : (map.activeTectonicPlateCount == 1U ? std::string("Stagnant lid")
+                                                      : std::format("{} plates", map.activeTectonicPlateCount));
+        const std::string localPlateText =
+            localPlateIdentifier == 0U
+                ? std::string("Molten · 0.00 cm/yr")
+                : (map.activeTectonicPlateCount == 1U
+                       ? std::string("Stagnant lid · 0.00 cm/yr")
+                       : std::format("Here Plate #{} · {:.2f} cm/yr", localPlateIdentifier, localSpeed));
+        setDocumentElementText(*document_, "surface-map-scale-title", "Tectonic plates");
+        setDocumentElementNumber(*document_, "surface-map-minimum", "%.2f cm/yr", layer->minimum);
+        setDocumentElementNumber(*document_, "surface-map-maximum", "%.2f cm/yr", layer->maximum);
+        setDocumentElementText(*document_, "surface-map-range", countText.c_str());
+        setDocumentElementText(*document_, "surface-map-here", localPlateText.c_str());
+    } else if (mode == LithosphereStress) {
+        const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        const char* locationFormat = map.secularLayersInterpolated ? "Interpolated %.1f MPa" : "Here %.1f MPa";
+        setDocumentElementText(*document_, "surface-map-scale-title", "Lithosphere stress");
+        setDocumentElementNumber(*document_, "surface-map-minimum", "%.1f MPa", layer->minimum);
+        setDocumentElementNumber(*document_, "surface-map-maximum", "%.1f MPa", layer->maximum);
+        setDocumentElementNumber(*document_, "surface-map-range", "Δ %.1f MPa", layer->maximum - layer->minimum);
+        setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue);
     } else {
         const bool elevation = mode == CoolingRelief;
         const bool fineElevation = elevation && std::abs(layer->minimum) < 1.0 && std::abs(layer->maximum) < 1.0;
@@ -124,9 +165,11 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         const double fraction = layer->maximum > layer->minimum && swatchCount > 1
                                     ? static_cast<double>(swatchIndex) / (swatchCount - 1)
                                     : 0.5;
-        const auto color = (mode == MantleConvection ? render::world::divergingConvectionColor(fraction)
-                                                     : render::world::surfaceMapColor(fraction)) *
-                           255.0f;
+        const auto color =
+            (mode == TectonicPlates ? render::world::tectonicPlateColor(static_cast<std::uint32_t>(swatchIndex + 1))
+                                    : (mode == MantleConvection ? render::world::divergingConvectionColor(fraction)
+                                                                : render::world::surfaceMapColor(fraction))) *
+            255.0f;
         char background[8];
         std::snprintf(background, sizeof(background), "#%02x%02x%02x", static_cast<unsigned>(std::lround(color.r)),
                       static_cast<unsigned>(std::lround(color.g)), static_cast<unsigned>(std::lround(color.b)));

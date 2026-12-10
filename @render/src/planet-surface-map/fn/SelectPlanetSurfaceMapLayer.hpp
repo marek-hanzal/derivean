@@ -29,6 +29,12 @@ namespace derivean::render::world {
     if (mode == MantleConvection) {
         return available(map.mantleConvection);
     }
+    if (mode == TectonicPlates) {
+        return available(map.tectonicPlates);
+    }
+    if (mode == LithosphereStress) {
+        return available(map.lithosphereStress);
+    }
     return nullptr;
 }
 

@@ -5,6 +5,7 @@
 #include "planet-cell-mcp/schema/PlanetCellQueryOrder.hpp"
 #include "planet-cell-mcp/schema/PlanetCellVerticalFlowFilter.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
+#include "tectonic-plates/schema/TectonicPlateCellState.hpp"
 
 #include <optional>
 #include <string_view>
@@ -38,8 +39,9 @@ namespace derivean::application {
     return "K";
 }
 
-[[nodiscard]] inline double readPlanetCellFieldValue(const simulation::secularThermal::SecularThermalCellState& cell,
-                                                     PlanetCellQueryField field) noexcept {
+[[nodiscard]] inline double readPlanetCellFieldValue(
+    const simulation::secularThermal::SecularThermalCellState& cell,
+    const simulation::tectonicPlates::TectonicPlateCellState* plateCell, PlanetCellQueryField field) noexcept {
     switch (field) {
     case PlanetCellQueryField::MantlePotentialTemperatureKelvin:
         return cell.mantlePotentialTemperatureKelvin;
@@ -73,6 +75,14 @@ namespace derivean::application {
         return cell.mantleHorizontalSpeedMetersPerSecond;
     case PlanetCellQueryField::MantleUpwellingVelocityMetersPerSecond:
         return cell.mantleUpwellingVelocityMetersPerSecond;
+    case PlanetCellQueryField::LithosphereStressPascals:
+        return plateCell != nullptr ? plateCell->lithosphereStressPascals : 0.0;
+    case PlanetCellQueryField::LithosphereYieldStrengthPascals:
+        return plateCell != nullptr ? plateCell->lithosphereYieldStrengthPascals : 0.0;
+    case PlanetCellQueryField::LithosphereDamage:
+        return plateCell != nullptr ? plateCell->lithosphereDamage : 0.0;
+    case PlanetCellQueryField::PlateSpeedMetersPerSecond:
+        return plateCell != nullptr ? plateCell->plateSpeedMetersPerSecond : 0.0;
     }
     return cell.mantlePotentialTemperatureKelvin;
 }

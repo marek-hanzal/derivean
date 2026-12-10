@@ -2,13 +2,16 @@
 
 #include "secular-thermal/schema/ImplicitSurfaceSkinSolution.hpp"
 #include "secular-thermal/schema/MantleConvectionWorkspace.hpp"
+#include "secular-thermal/schema/SecularThermalCellState.hpp"
+#include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
 
 #include <cstddef>
 #include <vector>
 
 namespace derivean::simulation::secularThermal {
 
-// Reusable per-run scratch buffers owned by the secular integrator across canonical substeps.
+// Reusable per-run scratch buffers owned by the secular integrator across canonical substeps, including
+// full candidate cell and tectonic buffers so every substep validates atomically before mutating planet state.
 struct SecularThermalSubstepWorkspace {
     std::vector<double> upperMantleEnthalpies;
     std::vector<double> lowerMantleEnthalpies;
@@ -21,6 +24,8 @@ struct SecularThermalSubstepWorkspace {
     std::vector<double> startConvectionPotentials;
     std::vector<double> startDynamicViscosities;
     std::vector<ImplicitSurfaceSkinSolution> skinSolutions;
+    std::vector<SecularThermalCellState> candidateCells;
+    tectonicPlates::TectonicPlatePlanetState candidateTectonicPlates{};
     MantleConvectionWorkspace convectionWorkspace{};
 
     explicit SecularThermalSubstepWorkspace(std::size_t cellCount)
@@ -28,7 +33,7 @@ struct SecularThermalSubstepWorkspace {
           upperMantleTemperatures(cellCount, 0.0), lowerMantleTemperatures(cellCount, 0.0),
           lowerMeltFractions(cellCount, 0.0), preCoreLowerTemperatures(cellCount, 0.0), coreFluxes(cellCount, 0.0),
           absorbedSolarFluxes(cellCount, 0.0), startConvectionPotentials(cellCount, 0.0),
-          startDynamicViscosities(cellCount, 0.0), skinSolutions(cellCount) {
+          startDynamicViscosities(cellCount, 0.0), skinSolutions(cellCount), candidateCells(cellCount) {
     }
 };
 

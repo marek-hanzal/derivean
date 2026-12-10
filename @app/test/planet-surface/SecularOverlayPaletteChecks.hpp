@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SecularDiagnosticsContractChecks.hpp"
+#include "TectonicOverlayChecks.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
@@ -145,14 +146,20 @@ template <typename ElementLookup, typename ClickElement>
     const bool contractsValid =
         verifySecularDiagnosticsAndFallbackContracts(hud, context, secularSample, projectedFineMap, reading,
                                                      probedFineGridCellIndex, probedFineRegionIndex, element);
+    const bool tectonicOverlaysValid = verifyTectonicPlateAndStressOverlays(
+        hud, context, fineGrid, secularSample, projectedFineMap, highDetailSecularMap, probedFineGridCellIndex,
+        probedFineRegionIndex, element, clickElement);
 
     const bool simulationTabReadoutsValid =
-        simulationTabClicked && contractsValid && element("surface-secular-thermal")->IsVisible(true) &&
+        simulationTabClicked && contractsValid && tectonicOverlaysValid &&
+        element("surface-secular-thermal")->IsVisible(true) &&
         element("surface-conservation-ledger")->IsVisible(true) &&
         element("secular-thermal-regime")->GetInnerRML() == "Solid mantle (lockup 0.91 Myr)" &&
         element("secular-mantle-temperature")->GetInnerRML() == "1580.1 K" &&
         element("secular-lower-mantle-contrast")->GetInnerRML() == "1625.0 K · Δ221.4 K" &&
         element("secular-mantle-convection")->GetInnerRML().find("· 14") != std::string::npos &&
+        element("secular-tectonic-plates")->GetInnerRML() == "Molten (0 plates)" &&
+        element("secular-plate-boundaries")->GetInnerRML().find("MPa") != std::string::npos &&
         element("secular-step-energy-drift")->GetInnerRML() == "3.00e-15 · 9.00e-15";
     const bool backToLocationTab = clickElement("surface-inspect-location");
     context->Update();

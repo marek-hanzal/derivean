@@ -82,11 +82,37 @@ int runSecularThermalAtomicityTests() {
                                       interiorConfiguration, substepScratch);
     const bool extremeSkinBitUnchanged = areSecularStatesBitIdentical(extremeSkinFailState, extremeSkinReference);
 
+    // Late tectonic overflow (locked nonuniform lid + g=1e308, convection off, representable 1.0 s step > 0.0625 s ULP)
+    // must pass with tectonics off, and reject inside tectonics while leaving state bit-identical when tectonics is on.
+    auto tectonicOverflowReference = initializeSecularThermalPlanet(
+        {.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel, .enableMantleConvection = false});
+    const bool reachedLockedLid =
+        advanceSecularThermalPlanet(tectonicOverflowReference, 10.0e6 * chronology::secondsPerJulianYear) &&
+        tectonicOverflowReference.isMagmaOceanLockedUp;
+    tectonicOverflowReference.configuration.surfaceGravityMetersPerSecondSquared = 1.0e308;
+    constexpr double lateStepSeconds = 1.0;
+    const double lateEndSeconds = tectonicOverflowReference.elapsedSeconds + lateStepSeconds;
+    SecularThermalSubstepWorkspace overflowScratch(tectonicOverflowReference.cells.size());
+    auto disabledTectonicsControl = tectonicOverflowReference;
+    disabledTectonicsControl.configuration.enableTectonicPlates = false;
+    const bool disabledTectonicsPassed =
+        executeSecularThermalSubstep(disabledTectonicsControl, lateStepSeconds, lateEndSeconds, orbitConfiguration,
+                                     interiorConfiguration, overflowScratch);
+    auto tectonicOverflowTrial = tectonicOverflowReference;
+    const bool tectonicOverflowRejected =
+        !executeSecularThermalSubstep(tectonicOverflowTrial, lateStepSeconds, lateEndSeconds, orbitConfiguration,
+                                      interiorConfiguration, overflowScratch);
+    const bool tectonicOverflowBitUnchanged =
+        areSecularStatesBitIdentical(tectonicOverflowTrial, tectonicOverflowReference);
+
     requireSimulationCondition(
         failureCount,
         thermalStagesSucceeded && convectionSubstepRejected && substepBitUnchanged && directVelocityRejected &&
-            directVelocityBitUnchanged && extremeSkinRejected && extremeSkinBitUnchanged,
-        "Rejected convection and skin-overflow substeps leave SecularThermalPlanetState bit-identical");
+            directVelocityBitUnchanged && extremeSkinRejected && extremeSkinBitUnchanged && reachedLockedLid &&
+            lateEndSeconds > tectonicOverflowReference.elapsedSeconds && disabledTectonicsPassed &&
+            tectonicOverflowRejected && tectonicOverflowBitUnchanged,
+        "Rejected convection, skin-overflow, and late tectonic-overflow substeps leave SecularThermalPlanetState "
+        "bit-identical");
 
     // 2. Provably trigger both remainder and canonical substep halving and verify bit-identity to clean half-steps.
     const SecularThermalConfiguration coarseConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel};

@@ -68,6 +68,7 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     }
 
     const auto& grid = *state.grid;
+    const bool hasTectonicCells = state.tectonicPlates.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
     std::vector<MatchedPlanetCellSample> matchedSamples;
     matchedSamples.reserve(grid.totalCellCount);
     double matchingAreaSquareMeters = 0.0;
@@ -77,7 +78,8 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         if (!matchesVerticalFlowFilter(cell.mantleUpwellingVelocityMetersPerSecond, request.verticalFlowFilter)) {
             continue;
         }
-        const double fieldValue = readPlanetCellFieldValue(cell, request.field);
+        const auto* plateCell = hasTectonicCells ? &state.tectonicPlates.cells[cellIndex] : nullptr;
+        const double fieldValue = readPlanetCellFieldValue(cell, plateCell, request.field);
         const double areaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
         if (!std::isfinite(fieldValue) || !std::isfinite(areaSquareMeters) || areaSquareMeters <= 0.0) {
             continue;
@@ -161,6 +163,9 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
                 const auto& cell = state.cells[sample.cellIndex];
                 const auto coordinates =
                     simulation::sphere::computeGeographicCoordinatesDegrees(grid.cellDirections[sample.cellIndex]);
+                const simulation::tectonicPlates::TectonicPlateCellState plateCell =
+                    hasTectonicCells ? state.tectonicPlates.cells[sample.cellIndex]
+                                     : simulation::tectonicPlates::TectonicPlateCellState{};
                 selectedCells.push_back({
                     {"cellIndex", sample.cellIndex},
                     {"value", sample.value},
@@ -172,6 +177,10 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
                     {"geothermalHeatFluxWattsPerSquareMeter", cell.geothermalHeatFluxWattsPerSquareMeter},
                     {"mantleHorizontalSpeedMetersPerSecond", cell.mantleHorizontalSpeedMetersPerSecond},
                     {"mantleUpwellingVelocityMetersPerSecond", cell.mantleUpwellingVelocityMetersPerSecond},
+                    {"plateIdentifier", plateCell.plateIdentifier},
+                    {"plateSpeedMetersPerSecond", plateCell.plateSpeedMetersPerSecond},
+                    {"lithosphereStressPascals", plateCell.lithosphereStressPascals},
+                    {"lithosphereDamage", plateCell.lithosphereDamage},
                 });
             }
         }

@@ -44,6 +44,18 @@ namespace derivean::application {
         .magmaOceanLockupAgeYears = state.magmaOceanLockupAgeYears,
         .innerCoreNucleationAgeYears = state.innerCoreNucleationAgeYears,
         .completedSubstepCount = state.completedSubstepCount,
+        .activePlateCount = state.tectonicPlates.activePlateCount,
+        .rootMeanSquarePlateSpeedMetersPerSecond = state.tectonicPlates.rootMeanSquarePlateSpeedMetersPerSecond,
+        .maximumPlateSpeedMetersPerSecond = state.tectonicPlates.maximumPlateSpeedMetersPerSecond,
+        .netLithosphereRotationRadiansPerSecond = state.tectonicPlates.netLithosphereRotationRadiansPerSecond,
+        .divergentBoundaryLengthMeters = state.tectonicPlates.divergentBoundaryLengthMeters,
+        .convergentBoundaryLengthMeters = state.tectonicPlates.convergentBoundaryLengthMeters,
+        .transformBoundaryLengthMeters = state.tectonicPlates.transformBoundaryLengthMeters,
+        .meanLithosphereStressPascals = state.tectonicPlates.meanLithosphereStressPascals,
+        .maximumLithosphereStressPascals = state.tectonicPlates.maximumLithosphereStressPascals,
+        .meanLithosphereDamage = state.tectonicPlates.meanLithosphereDamage,
+        .rupturedEdgeFraction = state.tectonicPlates.rupturedEdgeFraction,
+        .plateTectonicsOnsetAgeYears = state.tectonicPlates.plateTectonicsOnsetAgeYears,
         .probedSecularCellIndex = std::nullopt,
         .secularTotalCellCount = 0U,
     };
@@ -66,6 +78,14 @@ namespace derivean::application {
                 reading.probedMantleDynamicViscosityPascalSeconds = cell.mantleDynamicViscosityPascalSeconds;
                 reading.probedMantleHorizontalSpeedMetersPerSecond = cell.mantleHorizontalSpeedMetersPerSecond;
                 reading.probedMantleUpwellingVelocityMetersPerSecond = cell.mantleUpwellingVelocityMetersPerSecond;
+                if (cellIndex < state.tectonicPlates.cells.size()) {
+                    const auto& cellPlate = state.tectonicPlates.cells[cellIndex];
+                    reading.probedPlateIdentifier = cellPlate.plateIdentifier;
+                    reading.probedPlateSpeedMetersPerSecond = cellPlate.plateSpeedMetersPerSecond;
+                    reading.probedLithosphereStressPascals = cellPlate.lithosphereStressPascals;
+                    reading.probedLithosphereYieldStrengthPascals = cellPlate.lithosphereYieldStrengthPascals;
+                    reading.probedLithosphereDamage = cellPlate.lithosphereDamage;
+                }
             }
         }
     }

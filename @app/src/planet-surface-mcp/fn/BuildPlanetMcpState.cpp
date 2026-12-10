@@ -80,6 +80,27 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"probedMantleHorizontalSpeedMetersPerSecond", input.secularThermal->probedMantleHorizontalSpeedMetersPerSecond},
         {"probedMantleUpwellingVelocityMetersPerSecond",
             input.secularThermal->probedMantleUpwellingVelocityMetersPerSecond},
+        {"tectonicPlates", {
+            {"activePlateCount", input.secularThermal->activePlateCount},
+            {"rootMeanSquarePlateSpeedMetersPerSecond",
+                input.secularThermal->rootMeanSquarePlateSpeedMetersPerSecond},
+            {"maximumPlateSpeedMetersPerSecond", input.secularThermal->maximumPlateSpeedMetersPerSecond},
+            {"netLithosphereRotationRadiansPerSecond", input.secularThermal->netLithosphereRotationRadiansPerSecond},
+            {"divergentBoundaryLengthMeters", input.secularThermal->divergentBoundaryLengthMeters},
+            {"convergentBoundaryLengthMeters", input.secularThermal->convergentBoundaryLengthMeters},
+            {"transformBoundaryLengthMeters", input.secularThermal->transformBoundaryLengthMeters},
+            {"meanLithosphereStressPascals", input.secularThermal->meanLithosphereStressPascals},
+            {"maximumLithosphereStressPascals", input.secularThermal->maximumLithosphereStressPascals},
+            {"meanLithosphereDamage", input.secularThermal->meanLithosphereDamage},
+            {"rupturedEdgeFraction", input.secularThermal->rupturedEdgeFraction},
+            {"plateTectonicsOnsetAgeYears", input.secularThermal->plateTectonicsOnsetAgeYears
+                ? nlohmann::json(*input.secularThermal->plateTectonicsOnsetAgeYears) : nlohmann::json(nullptr)},
+            {"probedPlateIdentifier", input.secularThermal->probedPlateIdentifier},
+            {"probedPlateSpeedMetersPerSecond", input.secularThermal->probedPlateSpeedMetersPerSecond},
+            {"probedLithosphereStressPascals", input.secularThermal->probedLithosphereStressPascals},
+            {"probedLithosphereYieldStrengthPascals", input.secularThermal->probedLithosphereYieldStrengthPascals},
+            {"probedLithosphereDamage", input.secularThermal->probedLithosphereDamage},
+        }},
     } : nlohmann::json(nullptr);
 
     return nlohmann::json{

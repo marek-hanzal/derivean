@@ -13,6 +13,8 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     GeothermalHeatFlux = 12U,
     MantlePotentialTemperature = 13U,
     MantleConvection = 14U,
+    TectonicPlates = 15U,
+    LithosphereStress = 16U,
 };
 
 } // namespace derivean::engine::camera

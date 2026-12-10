@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <glm/vec3.hpp>
 
 namespace derivean::render::world {
@@ -36,6 +37,21 @@ namespace derivean::render::world {
     const auto first = std::min(static_cast<std::size_t>(position), colors.size() - 2);
     const float weight = static_cast<float>(position - first);
     return colors[first] + weight * (colors[first + 1] - colors[first]);
+}
+
+// Categorical muted-geological sRGB palette for distinct tectonic plate identifiers (0 = molten magma ocean).
+// Chosen for clear visual separation beneath white velocity arrows and red/blue/gold plate boundary lines.
+[[nodiscard]] inline glm::vec3 tectonicPlateColor(std::uint32_t plateIdentifier) noexcept {
+    if (plateIdentifier == 0U) {
+        return glm::vec3{0.18f, 0.16f, 0.20f};
+    }
+    constexpr std::array palette{
+        glm::vec3{0.31f, 0.49f, 0.62f}, glm::vec3{0.69f, 0.49f, 0.34f}, glm::vec3{0.38f, 0.58f, 0.45f},
+        glm::vec3{0.58f, 0.41f, 0.60f}, glm::vec3{0.71f, 0.62f, 0.36f}, glm::vec3{0.32f, 0.56f, 0.56f},
+        glm::vec3{0.64f, 0.38f, 0.42f}, glm::vec3{0.46f, 0.55f, 0.36f}, glm::vec3{0.41f, 0.43f, 0.64f},
+        glm::vec3{0.66f, 0.53f, 0.44f}, glm::vec3{0.36f, 0.51f, 0.49f}, glm::vec3{0.57f, 0.47f, 0.52f},
+    };
+    return palette[(plateIdentifier - 1U) % palette.size()];
 }
 
 } // namespace derivean::render::world

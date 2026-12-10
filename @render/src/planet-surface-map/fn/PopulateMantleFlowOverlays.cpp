@@ -1,8 +1,9 @@
 #include "planet-surface-map/fn/PopulateMantleFlowOverlays.hpp"
 
+#include "planet-surface-map/fn/PopulateNormalizedVelocityArrows.hpp"
+
 #include <algorithm>
 #include <cmath>
-#include <glm/geometric.hpp>
 
 namespace derivean::render::world {
 
@@ -12,36 +13,15 @@ void populateMantleFlowOverlays(const simulation::sphere::VoronoiSphereGrid& gri
                                 PlanetSurfaceMap& surfaceMap) {
     const std::size_t cellCount = grid.totalCellCount;
     const std::size_t edgeCount = grid.edges.size();
-    surfaceMap.tangentVectorsAndStrengths.assign(cellCount, glm::vec4{0.0f});
     surfaceMap.edgeOverlayColorsAndWeights.assign(edgeCount, glm::vec4{0.0f});
     if (cellCount == 0U || mantleHorizontalVelocitiesMetersPerSecond.size() != cellCount ||
         mantleUpwellingCentimetersPerYear.size() != cellCount) {
+        surfaceMap.tangentVectorsAndStrengths.assign(cellCount, glm::vec4{0.0f});
         return;
     }
 
-    float maximumHorizontalSpeed = 0.0f;
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const float speed = glm::length(mantleHorizontalVelocitiesMetersPerSecond[cellIndex]);
-        maximumHorizontalSpeed = std::max(maximumHorizontalSpeed, speed);
-    }
-
-    if (maximumHorizontalSpeed > 1.0e-18f) {
-        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const glm::vec3 velocity = mantleHorizontalVelocitiesMetersPerSecond[cellIndex];
-            const float speed = glm::length(velocity);
-            const float normalizedStrength = speed / maximumHorizontalSpeed;
-            if (normalizedStrength < 0.04f) {
-                continue;
-            }
-            const glm::vec3 unitDirection = velocity / speed;
-            surfaceMap.tangentVectorsAndStrengths[cellIndex] = glm::vec4{
-                unitDirection.x,
-                unitDirection.y,
-                unitDirection.z,
-                std::clamp(normalizedStrength, 0.0f, 1.0f),
-            };
-        }
-    }
+    populateNormalizedVelocityArrows(cellCount, mantleHorizontalVelocitiesMetersPerSecond,
+                                     surfaceMap.tangentVectorsAndStrengths);
 
     double maximumUpwelling = 0.0;
     double maximumDownwelling = 0.0;

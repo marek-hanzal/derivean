@@ -30,7 +30,7 @@ def verify_planet_cells_and_snapshot_identity(binary):
         assert "game_get_planet_cell" in tools and "game_query_planet_cells" in tools, tools.keys()
         assert len(tools["game_get_planet_cell"].get("oneOf", [])) == 2, tools["game_get_planet_cell"]
         query_schema = tools["game_query_planet_cells"]["properties"]
-        assert len(query_schema["field"]["enum"]) == 16 and query_schema["limit"]["maximum"] == 32
+        assert len(query_schema["field"]["enum"]) == 20 and query_schema["limit"]["maximum"] == 32
 
         # Input validation checks for game_get_planet_cell (including fractions, booleans, overflow, mixed selectors).
         for bad_lookup in (

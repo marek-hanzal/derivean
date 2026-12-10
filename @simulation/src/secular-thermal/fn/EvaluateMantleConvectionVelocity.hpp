@@ -80,6 +80,14 @@ namespace derivean::simulation::secularThermal {
     std::span<const double> initialConvectionPotentialsPascals, MantleConvectionWorkspace& workspace,
     bool& hasActiveFlowOut);
 
+// Reconstructs Arrhenius viscosities and SCVT convection velocities into candidateCells from a matching preceding
+// evaluateCandidateMantleConvectionPotential call without mutating any committed planet state.
+void reconstructMantleConvectionVelocityField(const sphere::VoronoiSphereGrid& grid,
+                                              const MantleConvectionWorkspace& workspace, bool hasActiveFlow,
+                                              std::span<SecularThermalCellState> candidateCells,
+                                              double& rootMeanSquareSpeedMetersPerSecondOut,
+                                              double& maximumSpeedMetersPerSecondOut) noexcept;
+
 // Commits Arrhenius viscosities and reconstructed SCVT convection velocities from a matching preceding
 // evaluateCandidateMantleConvectionPotential call on the same *state.grid and workspace.
 void commitMantleConvectionVelocityField(SecularThermalPlanetState& state, const MantleConvectionWorkspace& workspace,

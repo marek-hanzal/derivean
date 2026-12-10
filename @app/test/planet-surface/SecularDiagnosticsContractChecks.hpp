@@ -61,7 +61,8 @@ template <typename ElementLookup>
         emptyReading.secularTotalCellCount == 0U && !emptyReading.probedSecularCellIndex.has_value() &&
         mismatchedReading.secularTotalCellCount == 0U && !mismatchedReading.probedSecularCellIndex.has_value();
 
-    // 2. Engaged secularThermal reading without a valid probed cell must clear ALL six probe-cell secular rows to "--".
+    // 2. Engaged secularThermal reading without a valid probed cell must clear ALL eight probe-cell secular rows to
+    // "--".
     auto missingProbeHudReading = baseReading;
     missingProbeHudReading.secularThermal = buildSecularThermalDiagnosticsReading(secularSample, glm::dvec3{0.0});
     hud.publishPlanetGenerationDiagnostics(missingProbeHudReading);
@@ -71,7 +72,9 @@ template <typename ElementLookup>
                                             element("probe-cell-geothermal-flux")->GetInnerRML() == "--" &&
                                             element("probe-cell-melt-lithosphere")->GetInnerRML() == "--" &&
                                             element("probe-cell-mantle-flow")->GetInnerRML() == "--" &&
-                                            element("probe-cell-mantle-viscosity")->GetInnerRML() == "--";
+                                            element("probe-cell-mantle-viscosity")->GetInnerRML() == "--" &&
+                                            element("probe-cell-tectonic-plate")->GetInnerRML() == "--" &&
+                                            element("probe-cell-lithosphere-stress")->GetInnerRML() == "--";
 
     // 3. Transitioning a previously populated secular map onto an empty/mismatched secular state clears all stale
     // secular arrays, hides unavailable secular legends, and falls back to surface temperature gradients.
@@ -86,7 +89,11 @@ template <typename ElementLookup>
         staleTransitionMap.mantlePotentialTemperature.values.empty() &&
         staleTransitionMap.mantleConvection.values.empty() &&
         staleTransitionMap.mantleHorizontalVelocitiesMetersPerSecond.empty() &&
+        staleTransitionMap.tectonicPlates.values.empty() && staleTransitionMap.lithosphereStress.values.empty() &&
+        staleTransitionMap.cellPlateIdentifiers.empty() && staleTransitionMap.activeTectonicPlateCount == 0U &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, GeothermalHeatFlux) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, TectonicPlates) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, LithosphereStress) == nullptr &&
         staleTransitionMap.tangentVectorsAndStrengths == surfaceGradientReference.tangentVectorsAndStrengths &&
         staleTransitionMap.edgeOverlayColorsAndWeights == surfaceGradientReference.edgeOverlayColorsAndWeights;
 
@@ -98,7 +105,12 @@ template <typename ElementLookup>
         mismatchedTransitionMap.mantlePotentialTemperature.values.empty() &&
         mismatchedTransitionMap.mantleConvection.values.empty() &&
         mismatchedTransitionMap.mantleHorizontalVelocitiesMetersPerSecond.empty() &&
+        mismatchedTransitionMap.tectonicPlates.values.empty() &&
+        mismatchedTransitionMap.lithosphereStress.values.empty() &&
+        mismatchedTransitionMap.cellPlateIdentifiers.empty() &&
+        mismatchedTransitionMap.activeTectonicPlateCount == 0U &&
         render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, MantleConvection) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, TectonicPlates) == nullptr &&
         mismatchedTransitionMap.tangentVectorsAndStrengths == surfaceGradientReference.tangentVectorsAndStrengths &&
         mismatchedTransitionMap.edgeOverlayColorsAndWeights == surfaceGradientReference.edgeOverlayColorsAndWeights;
 
@@ -109,7 +121,7 @@ template <typename ElementLookup>
         !element("surface-map-scale")->IsVisible(true) &&
         element("planet-grid-toggle-vectors")->GetInnerRML() == "Surface thermal gradient [V]";
 
-    // 4. Remaining vector-toggle bijection branches: MantlePotentialTemperature with flow vs without flow.
+    // 4. Remaining vector-toggle bijection branches: MantlePotentialTemperature, TectonicPlates, and LithosphereStress.
     hud.publishPlanetMap(true, MantlePotentialTemperature, populatedSecularMap, probedFineGridCellIndex,
                          probedFineRegionIndex, true);
     context->Update();
@@ -122,6 +134,15 @@ template <typename ElementLookup>
     context->Update();
     const bool mantleTemperatureGradientFallbackLabel =
         element("planet-grid-toggle-vectors")->GetInnerRML() == "Mantle thermal gradient [V]";
+    hud.publishPlanetMap(true, TectonicPlates, populatedSecularMap, probedFineGridCellIndex, probedFineRegionIndex,
+                         true);
+    context->Update();
+    const bool tectonicPlateVelocityLabel =
+        element("planet-grid-toggle-vectors")->GetInnerRML() == "Plate velocity [V]";
+    hud.publishPlanetMap(true, LithosphereStress, populatedSecularMap, probedFineGridCellIndex, probedFineRegionIndex,
+                         true);
+    context->Update();
+    const bool lithosphereStressFlowLabel = element("planet-grid-toggle-vectors")->GetInnerRML() == "Mantle flow [V]";
 
     // 5. Thermal regime threshold labels: solid (0%), trace mush (<1% at 0.0049), locked mush (28%), and magma ocean.
     auto regimeReading = baseReading;
@@ -159,8 +180,9 @@ template <typename ElementLookup>
     context->Update();
     return validProbeMatched && invalidDirectionsRejected && invalidStatesHandled && missingProbeClearedAllRows &&
            emptyClearedStale && mismatchedClearedStale && emptyGeothermalHidesLegendAndFallsBack &&
-           mantleTemperatureWithFlowLabel && mantleTemperatureGradientFallbackLabel && solidLabel && traceMushLabel &&
-           exactHalfPercentLabel && lockedMushLabel && magmaOceanLabel;
+           mantleTemperatureWithFlowLabel && mantleTemperatureGradientFallbackLabel && tectonicPlateVelocityLabel &&
+           lithosphereStressFlowLabel && solidLabel && traceMushLabel && exactHalfPercentLabel && lockedMushLabel &&
+           magmaOceanLabel;
 }
 
 } // namespace derivean::application::test

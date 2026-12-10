@@ -4,6 +4,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "tectonic-plates/fn/PlateBoundaryKindOperations.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <cmath>
@@ -69,6 +70,15 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         simulation::math::computeDotProduct(cell.mantleHorizontalVelocityMetersPerSecond, eastTangent);
     const double mantleNorthVelocityMetersPerSecond =
         simulation::math::computeDotProduct(cell.mantleHorizontalVelocityMetersPerSecond, northTangent);
+    const bool hasTectonicCells = state.tectonicPlates.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
+    const bool hasTectonicEdges = state.tectonicPlates.edges.size() == grid.edges.size();
+    const simulation::tectonicPlates::TectonicPlateCellState plateCell =
+        hasTectonicCells ? state.tectonicPlates.cells[resolvedCellIndex]
+                         : simulation::tectonicPlates::TectonicPlateCellState{};
+    const double plateEastVelocityMetersPerSecond =
+        simulation::math::computeDotProduct(plateCell.plateVelocityMetersPerSecond, eastTangent);
+    const double plateNorthVelocityMetersPerSecond =
+        simulation::math::computeDotProduct(plateCell.plateVelocityMetersPerSecond, northTangent);
 
     auto neighbors = nlohmann::json::array();
     for (std::uint8_t slot = 0U; slot < polygonSideCount; ++slot) {
@@ -91,6 +101,11 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
                 inverseCenterDistancePerMeter);
         const double outwardNormalVelocityMetersPerSecond =
             static_cast<double>(incidentEdgeSign) * edgeVelocityFromFirstMetersPerSecond;
+        const std::uint32_t neighborPlateIdentifier =
+            hasTectonicCells ? state.tectonicPlates.cells[neighborCellIndex].plateIdentifier : 0U;
+        const simulation::tectonicPlates::TectonicPlateEdgeState plateEdge =
+            hasTectonicEdges ? state.tectonicPlates.edges[edgeIndex]
+                             : simulation::tectonicPlates::TectonicPlateEdgeState{};
 
         neighbors.push_back({
             {"cellIndex", neighborCellIndex},
@@ -111,6 +126,13 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
             {"mantleConvectionPotentialDifferencePascals",
              neighborCell.mantleConvectionPotentialPascals - cell.mantleConvectionPotentialPascals},
             {"outwardNormalVelocityMetersPerSecond", outwardNormalVelocityMetersPerSecond},
+            {"plateIdentifier", neighborPlateIdentifier},
+            {"edgeStressPascals", plateEdge.stressPascals},
+            {"edgeYieldStrengthPascals", plateEdge.yieldStrengthPascals},
+            {"edgeDamage", plateEdge.damage},
+            {"boundaryKind", std::string(simulation::tectonicPlates::plateBoundaryKindName(plateEdge.boundaryKind))},
+            {"normalConvergenceMetersPerSecond", plateEdge.normalConvergenceMetersPerSecond},
+            {"tangentialSlipMetersPerSecond", plateEdge.tangentialSlipMetersPerSecond},
         });
     }
 
@@ -159,6 +181,19 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
              {"mantleEastVelocityMetersPerSecond", mantleEastVelocityMetersPerSecond},
              {"mantleNorthVelocityMetersPerSecond", mantleNorthVelocityMetersPerSecond},
              {"mantleUpwellingVelocityMetersPerSecond", cell.mantleUpwellingVelocityMetersPerSecond},
+             {"plateIdentifier", plateCell.plateIdentifier},
+             {"lithosphereStressPascals", plateCell.lithosphereStressPascals},
+             {"lithosphereYieldStrengthPascals", plateCell.lithosphereYieldStrengthPascals},
+             {"lithosphereDamage", plateCell.lithosphereDamage},
+             {"plateVelocityMetersPerSecond",
+              {
+                  plateCell.plateVelocityMetersPerSecond.coordinateX,
+                  plateCell.plateVelocityMetersPerSecond.coordinateY,
+                  plateCell.plateVelocityMetersPerSecond.coordinateZ,
+              }},
+             {"plateSpeedMetersPerSecond", plateCell.plateSpeedMetersPerSecond},
+             {"plateEastVelocityMetersPerSecond", plateEastVelocityMetersPerSecond},
+             {"plateNorthVelocityMetersPerSecond", plateNorthVelocityMetersPerSecond},
          }},
         {"neighbors", std::move(neighbors)},
     };

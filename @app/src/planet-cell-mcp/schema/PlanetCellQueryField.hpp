@@ -19,6 +19,10 @@ enum class PlanetCellQueryField {
     MantleConvectionPotentialPascals,
     MantleHorizontalSpeedMetersPerSecond,
     MantleUpwellingVelocityMetersPerSecond,
+    LithosphereStressPascals,
+    LithosphereYieldStrengthPascals,
+    LithosphereDamage,
+    PlateSpeedMetersPerSecond,
 };
 
 } // namespace derivean::application
