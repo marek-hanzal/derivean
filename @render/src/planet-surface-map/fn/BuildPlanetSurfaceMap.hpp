@@ -4,9 +4,14 @@
 #include "post-impact-planet/schema/PostImpactPlanetCooling.hpp"
 #include "regional-surface-relief/schema/RegionalSurfaceRelief.hpp"
 
+#include <cstdint>
+
 namespace derivean::render::world {
 
-[[nodiscard]] PlanetSurfaceMap buildPlanetSurfaceMap(const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling,
-    const engine::surfaceExplorer::RegionalSurfaceRelief& relief);
+[[nodiscard]] PlanetSurfaceMap buildPlanetSurfaceMap(
+    const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling,
+    const engine::surfaceExplorer::RegionalSurfaceRelief& relief,
+    std::uint64_t visualRevision = 0U
+);
 
 } // namespace derivean::render::world

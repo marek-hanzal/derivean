@@ -71,7 +71,9 @@
                     <div id="surface-inspector-location" class="surface-inspector-page">
                         <div id="surface-cell-probe" class="surface-inspector-section" style="display: none;">
                             <div class="panel-heading">Cell probe</div>
-                            <div class="metric-row"><span class="metric-label">Region cell</span><span id="probe-cell-region" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Voronoi cell</span><span id="probe-cell-grid-index" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Cell area</span><span id="probe-cell-area" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Cooling region</span><span id="probe-cell-region" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="probe-cell-temperature" class="metric-warm"></span></div>
                             <div class="metric-row"><span class="metric-label">Solid lid depth</span><span id="probe-cell-solid-depth" class="metric-value"></span></div>
@@ -132,6 +134,18 @@
                     <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
                     <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
                     <button id="overlay-lid-load" class="time-jump-button map-layer-button">Lid load</button>
+                </div>
+                <div id="planet-grid-panel" class="diagnostic-card surface-map-panel" style="display: none;">
+                    <div class="panel-heading">Voronoi mesh</div>
+                    <div id="planet-grid-summary" class="surface-clock-status"></div>
+                    <div class="time-jump-group">
+                        <button id="planet-grid-level-coarse" class="time-jump-button">42</button>
+                        <button id="planet-grid-level-standard" class="time-jump-button">2 562</button>
+                        <button id="planet-grid-level-high-detail" class="time-jump-button">10 242</button>
+                    </div>
+                    <button id="planet-grid-toggle-mesh" class="time-jump-button map-layer-button">Voronoi grid [G]</button>
+                    <button id="planet-grid-toggle-vectors" class="time-jump-button map-layer-button">Thermal gradient [V]</button>
+                    <button id="planet-grid-toggle-edges" class="time-jump-button map-layer-button">Boundary edges [B]</button>
                 </div>
                 <div id="planet-event-panel" class="diagnostic-card surface-map-panel">
                     <div class="panel-heading">Map events</div>

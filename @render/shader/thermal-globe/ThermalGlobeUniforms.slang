@@ -2,9 +2,34 @@
 
 #include "space-sky/SpaceSkyLayout.slang"
 
-// Matches PostImpactPlanetResolution.hpp and ThermalGlobeUniforms.hpp.
-static const int postImpactPlanetRegionCount = 42;
-static const int regionNeighborGroupsPerCell = 2;
+// Matches GlobeVoronoiCellRecord.hpp, GlobeDelaunayTriangleRecord.hpp, GlobeHierarchyNodeRecord.hpp,
+// GlobeCellVisualRecord.hpp, GlobeEdgeOverlayRecord.hpp, and ThermalGlobeUniforms.hpp.
+struct GlobeVoronoiCellRecord {
+    float4 directionAndAngularRadius;
+    uint4 neighborCellsLow;
+    uint4 neighborCellsHighAndCount;
+    uint4 incidentEdgesLow;
+    uint4 incidentEdgesHigh;
+};
+
+struct GlobeDelaunayTriangleRecord {
+    uint4 vertexIndicesAndPadding;
+    uint4 neighborTriangleIndicesAndPadding;
+};
+
+struct GlobeHierarchyNodeRecord {
+    float4 centroidAndLeafFlag;
+    uint4 childOrLeafIndices;
+};
+
+struct GlobeCellVisualRecord {
+    float4 colorAndScalar;
+    float4 tangentVectorAndStrength;
+};
+
+struct GlobeEdgeOverlayRecord {
+    float4 colorAndWeight;
+};
 
 struct ThermalGlobeUniforms {
     float4x4 inverseViewProjection;
@@ -17,9 +42,8 @@ struct ThermalGlobeUniforms {
     float4 globeMarkerHeadingAndProjectionScale;
     float4 projectedGlobeAxis;
     float4 regionalMapOptionsAndMetersPerOrbitalUnit;
-    float4 regionalDirections[postImpactPlanetRegionCount];
-    float4 regionalColors[postImpactPlanetRegionCount];
-    uint4 regionalNeighborGroups[regionNeighborGroupsPerCell * postImpactPlanetRegionCount];
+    uint4 regionalGridCountsAndFlags;
+    uint4 rootHierarchyNodeIndices[5];
 };
 
 struct ThermalGlobeVertexOutput {

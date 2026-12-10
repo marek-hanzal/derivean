@@ -12,7 +12,8 @@
 namespace derivean::application::ui {
 
 void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
-    const render::world::PlanetSurfaceMap& map, std::size_t localRegion) {
+    const render::world::PlanetSurfaceMap& map, std::size_t localRegion,
+    std::optional<std::size_t> authoritativeCoolingRegion) {
     if (document_ == nullptr) return;
     auto* panels = document_->GetElementById("surface-map-panels");
     auto* legend = document_->GetElementById("surface-map-scale");
@@ -21,7 +22,10 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
     panels->SetProperty("display", navigationOpen ? "block" : "none");
     legend->SetProperty("display", navigationOpen && layer ? "block" : "none");
-    publishRegionalLidLoad(*document_, navigationOpen && mode == LidLoad, localRegion, map.strongestLidLoads[localRegion]);
+    const std::size_t lidLoadRegion = authoritativeCoolingRegion.value_or(localRegion);
+    const std::optional<render::world::RegionalLidLoad> localLidLoad =
+        lidLoadRegion < map.strongestLidLoads.size() ? map.strongestLidLoads[lidLoadRegion] : std::nullopt;
+    publishRegionalLidLoad(*document_, navigationOpen && mode == LidLoad, lidLoadRegion, localLidLoad);
     if (!navigationOpen) return;
     document_->GetElementById("overlay-natural-surface")->SetClass("is-active", mode == NaturalSurface);
     document_->GetElementById("overlay-thermal-state")->SetClass("is-active", mode == ThermalState);
@@ -36,11 +40,12 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         const char* valueFormat = elevation ? (fineElevation ? "%.6f m" : "%.2f m") : "%.3f K";
         const char* rangeFormat = elevation ? (fineElevation ? "Span %.6f m" : "Span %.2f m") : "Δ %.3f K";
         const char* locationFormat = elevation ? (fineElevation ? "Here %.6f m" : "Here %.2f m") : "Here %.3f K";
+        const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
         setDocumentElementText(*document_, "surface-map-scale-title", elevation ? "Surface shift since start" : "Surface temperature");
         setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum);
         setDocumentElementNumber(*document_, "surface-map-maximum", valueFormat, layer->maximum);
         setDocumentElementNumber(*document_, "surface-map-range", rangeFormat, layer->maximum - layer->minimum);
-        setDocumentElementNumber(*document_, "surface-map-here", locationFormat, layer->values[localRegion]);
+        setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue);
     }
     auto* ramp = document_->GetElementById("surface-map-ramp");
     const int swatchCount = ramp->GetNumChildren();

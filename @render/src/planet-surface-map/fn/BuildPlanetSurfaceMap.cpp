@@ -1,18 +1,26 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
 #include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
+#include "planet-surface-map/fn/PopulateThermalGradientOverlays.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace derivean::render::world {
 
 namespace {
 
 void colorLayer(PlanetSurfaceMapLayer& layer) {
+    layer.colors.resize(layer.values.size());
+    if (layer.values.empty()) {
+        layer.minimum = 0.0;
+        layer.maximum = 0.0;
+        return;
+    }
     const auto [low, high] = std::ranges::minmax(layer.values);
     layer.minimum = low;
     layer.maximum = high;
@@ -22,23 +30,39 @@ void colorLayer(PlanetSurfaceMapLayer& layer) {
     }
 }
 
+[[nodiscard]] std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> borrowPostImpactPlanetGrid() noexcept {
+    static const std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> sharedGrid(
+        &::derivean::simulation::postImpact::postImpactPlanetGrid(),
+        [](const simulation::sphere::VoronoiSphereGrid*) noexcept {}
+    );
+    return sharedGrid;
+}
+
 } // namespace
 
-PlanetSurfaceMap buildPlanetSurfaceMap(const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling,
-    const engine::surfaceExplorer::RegionalSurfaceRelief& relief) {
-    const auto& grid = ::derivean::simulation::postImpact::postImpactPlanetGrid();
+PlanetSurfaceMap buildPlanetSurfaceMap(
+    const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling,
+    const engine::surfaceExplorer::RegionalSurfaceRelief& relief,
+    std::uint64_t visualRevision
+) {
+    const auto sharedGrid = borrowPostImpactPlanetGrid();
+    const auto& grid = *sharedGrid;
+    const std::size_t cellCount = grid.totalCellCount;
+
     PlanetSurfaceMap map{};
-    map.temperature.values = cooling.surfaceTemperaturesKelvin;
-    for (std::size_t region = 0; region < map.directions.size(); ++region) {
-        const auto& direction = grid.cellDirections[region];
+    map.grid = sharedGrid;
+    map.visualRevision = visualRevision;
+    map.emissionColors.resize(cellCount);
+    map.temperature.values.assign(
+        cooling.surfaceTemperaturesKelvin.begin(),
+        cooling.surfaceTemperaturesKelvin.end()
+    );
+    map.elevation.values.resize(cellCount);
+    map.lidLoad.values.assign(cellCount, 0.0);
+    map.strongestLidLoads.resize(cellCount);
+
+    for (std::size_t region = 0; region < cellCount; ++region) {
         const double kelvin = cooling.surfaceTemperaturesKelvin[region];
-        const auto neighborCount = grid.cellPolygonVertexCounts[region];
-        map.directions[region] = {glm::vec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ},
-            static_cast<float>(neighborCount)};
-        for (std::size_t neighbor = 0; neighbor < neighborCount; ++neighbor) {
-            auto& group = map.neighborGroups[region * regionNeighborGroupsPerCell + neighbor / 4U];
-            group[static_cast<glm::length_t>(neighbor % 4U)] = grid.cellNeighborIndices[region][neighbor];
-        }
         map.emissionColors[region] = {computeSurfaceEmissionRadiance(kelvin), 1.0f};
         map.elevation.values[region] = engine::surfaceExplorer::surfaceVoxelColumnElevationMeters(relief.columns[region]);
     }
@@ -59,6 +83,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(const ::derivean::simulation::postImpact:
     colorLayer(map.temperature);
     colorLayer(map.elevation);
     colorLayer(map.lidLoad);
+    populateThermalGradientOverlays(grid, map.temperature.values, map);
     return map;
 }
 

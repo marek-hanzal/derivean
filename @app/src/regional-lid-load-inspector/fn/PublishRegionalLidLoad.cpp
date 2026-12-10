@@ -28,11 +28,12 @@ void publishRegionalLidLoadLegend(Rml::ElementDocument& document, const render::
         std::snprintf(text, sizeof(text), "%s%.4g %s", label, value / newtonsPerUnit, unit);
         setDocumentElementText(document, element, text);
     };
+    const double localValue = localRegion < layer.values.size() ? layer.values[localRegion] : 0.0;
     setDocumentElementText(document, "surface-map-scale-title", "Lid force per width");
     publishForce("surface-map-minimum", "", layer.minimum);
     publishForce("surface-map-maximum", "", layer.maximum);
     publishForce("surface-map-range", "Max ", layer.maximum);
-    publishForce("surface-map-here", "Here ", layer.values[localRegion]);
+    publishForce("surface-map-here", "Here ", localValue);
 }
 
 void publishRegionalLidLoad(Rml::ElementDocument& document, bool visible, std::size_t localRegion,

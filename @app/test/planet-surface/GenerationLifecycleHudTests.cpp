@@ -1,14 +1,23 @@
+// 329 lines. Cohesive desktop HUD lifecycle, input isolation, cell probe invariance, and SCVT grid control verification suite.
 #include "GpuContractTests.hpp"
 
+#include "astronomy/type/PlanetaryAstronomyState.hpp"
 #include "planet-chronology/schema/GeologicalEon.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
+#include "planet-session/fn/BuildProbedPlanetCell.hpp"
 #include "planet-session/fn/PlanetSessionInputGuard.hpp"
 #include "planet-session/fn/PlanetSessionStageName.hpp"
 #include "planet-session/fn/ResolvePlanetSessionStage.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
+#include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
+#include "sphere/constant/PlanetaryGridResolution.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
@@ -41,7 +50,8 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     constexpr input::DesktopViewport viewport{1440, 900, 2880, 1800};
     ui::DiagnosticHud hud;
     if (!hud.initialize(graphicsDevice, viewport.pixelWidth, viewport.pixelHeight, pixelDensity, "ui/planet-surface.rml") ||
-        !hud.initializePlanetSurfaceInspector() || !hud.initializePlanetLandingControls()) {
+        !hud.initializePlanetSurfaceInspector() || !hud.initializePlanetLandingControls() ||
+        !hud.initializePlanetGridControls()) {
         return false;
     }
 
@@ -131,7 +141,19 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     reading.computing = false;
     reading.failed = false;
     reading.probedCell = {
-        {1.0, 0.0, 0.0}, 7U, 12.5, -45.25, 288.4, 4200.0, -152.5, 36000.0, true,
+        .unitDirection = {1.0, 0.0, 0.0},
+        .regionIndex = 7U,
+        .gridCellIndex = 1234U,
+        .gridTotalCellCount = 2562U,
+        .gridPolygonSideCount = 6U,
+        .gridCellAreaSquareKilometers = 199050.0,
+        .latitudeDegrees = 12.5,
+        .longitudeDegrees = -45.25,
+        .surfaceTemperatureKelvin = 288.4,
+        .solidDepthMeters = 4200.0,
+        .elevationMeters = -152.5,
+        .localSolarSecondOfDay = 36000.0,
+        .hasLocalSolarTime = true,
     };
     const render::world::PlanetSurfaceMap map{};
     hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::LidLoad, map, 7U);
@@ -200,11 +222,70 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     hud.togglePlanetSurfaceInspector();
     hud.publishPlanetSurfaceOverlay(true, false, false, false, false, false, 0.0,
         PlanetSessionStage::GenerationInspector, PlanetLaunchMode::GenerationInspector);
+    hud.publishPlanetGridControls(true, simulation::sphere::standardPlanetarySubdivisionLevel, 2562U, 7680U,
+        true, true, false);
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
 
+    const bool gridPanelVisible = element("planet-grid-panel")->IsVisible(true) &&
+        element("planet-grid-summary")->GetInnerRML() == "2562 cells · 7680 edges";
+    // Clicking non-button text inside #planet-grid-panel must NOT fall through onto the globe.
     navigation.sessionStage = PlanetSessionStage::GenerationInspector;
     navigation.pickedSurfaceDirection.reset();
+    const auto gridSummaryPoint = elementCenter(*element("planet-grid-summary")) / pixelDensity;
+    SDL_Event gridSummaryDown{};
+    gridSummaryDown.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_LEFT, .x = gridSummaryPoint.x, .y = gridSummaryPoint.y};
+    SDL_Event gridSummaryUp{};
+    gridSummaryUp.button = {.type = SDL_EVENT_MOUSE_BUTTON_UP, .button = SDL_BUTTON_LEFT, .x = gridSummaryPoint.x, .y = gridSummaryPoint.y};
+    static_cast<void>(handleSurfaceNavigation(gridSummaryDown, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
+    static_cast<void>(handleSurfaceNavigation(gridSummaryUp, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
+    const bool gridPanelSwallowedClick = !navigation.pickedSurfaceDirection.has_value();
+
+    // Projected 2,562-cell map keeps authoritative cooling-region temperature invariant and lid-load details visible.
+    const auto baseCooling = simulation::postImpact::evaluatePostImpactPlanetCooling(0.0);
+    if (!baseCooling) return false;
+    auto loadedCooling = *baseCooling;
+    const auto& coarseGrid = simulation::postImpact::postImpactPlanetGrid();
+    loadedCooling.lidBoundaryLoads[0] = {2.0, 0.0, 6.0e6, 12.0e6, 210.0};
+    const auto loadedRelief = engine::surfaceExplorer::buildRegionalSurfaceRelief(loadedCooling, radiusMeters);
+    const auto fineGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        simulation::sphere::standardPlanetarySubdivisionLevel, radiusMeters);
+    const auto projectedFineMap = render::world::buildProjectedPlanetSurfaceMap(fineGrid, loadedCooling, loadedRelief, 1U);
+    const std::size_t loadedCoarseRegion = coarseGrid.edges[0].firstCellIndex;
+    const auto& loadedDirection = coarseGrid.cellDirections[loadedCoarseRegion];
+    const glm::dvec3 probeVector{loadedDirection.coordinateX, loadedDirection.coordinateY, loadedDirection.coordinateZ};
+    const simulation::astronomy::PlanetaryAstronomyState defaultAstronomy{};
+    const auto probedCoarse = buildProbedPlanetCell(probeVector, loadedCooling, loadedRelief, {}, defaultAstronomy, radiusMeters);
+    const auto probedFine = buildProbedPlanetCell(
+        probeVector, loadedCooling, loadedRelief, {}, defaultAstronomy, radiusMeters,
+        projectedFineMap.grid.get(), projectedFineMap.temperature.values);
+    const bool authoritativeTemperatureInvariant =
+        probedCoarse.regionIndex == probedFine.regionIndex &&
+        probedCoarse.surfaceTemperatureKelvin == probedFine.surfaceTemperatureKelvin &&
+        probedFine.gridTotalCellCount == fineGrid->totalCellCount;
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::LidLoad,
+        projectedFineMap, probedFine.gridCellIndex, probedFine.regionIndex);
+    context->Update();
+    const bool projectedLidLoadDetailsVisible = element("surface-lid-load-readings")->IsVisible(true) &&
+        element("surface-lid-load-heading")->GetInnerRML().find("Strongest border") != std::string::npos;
+
+    const bool clickedHighDetailGrid = clickElement("planet-grid-level-high-detail");
+    const auto gridControlAction = hud.takePlanetGridControlAction();
+    const bool highDetailRequested = clickedHighDetailGrid && gridControlAction &&
+        gridControlAction->targetSubdivisionLevel == simulation::sphere::highDetailPlanetarySubdivisionLevel;
+
+    navigation.sessionStage = PlanetSessionStage::GenerationInspector;
+    navigation.pickedSurfaceDirection.reset();
+    SDL_Event vectorKey{};
+    vectorKey.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_V};
+    SDL_Event edgeKey{};
+    edgeKey.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_B};
+    const bool previousVectors = navigation.showVectorOverlay;
+    const bool previousEdges = navigation.showEdgeOverlay;
+    static_cast<void>(handleSurfaceNavigation(vectorKey, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
+    static_cast<void>(handleSurfaceNavigation(edgeKey, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
+    const bool overlayHotkeysToggled =
+        navigation.showVectorOverlay != previousVectors && navigation.showEdgeOverlay != previousEdges;
     static_cast<void>(handleSurfaceNavigation(centerDown, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
     static_cast<void>(handleSurfaceNavigation(centerUp, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
     const bool pickedInInspector = navigation.pickedSurfaceDirection.has_value();
@@ -218,7 +299,10 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         PlanetSessionStage::LivePlay, PlanetLaunchMode::GenerationInspector);
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
-    const bool inspectorValid = pickedInInspector && tabClearedStalePick &&
+    const bool inspectorValid = gridPanelVisible && gridPanelSwallowedClick &&
+        authoritativeTemperatureInvariant && projectedLidLoadDetailsVisible &&
+        highDetailRequested && overlayHotkeysToggled &&
+        pickedInInspector && tabClearedStalePick &&
         !element("planet-generation-banner")->IsVisible(true) &&
         element("surface-cell-probe")->IsVisible(true) &&
         element("surface-conservation-ledger")->IsVisible(true) &&
@@ -228,6 +312,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         element("jump-million-years")->IsVisible(true) &&
         element("jump-five-hundred-million-years")->IsVisible(true) &&
         !element("jump-one-hour")->IsVisible(true) &&
+        element("probe-cell-grid-index")->GetInnerRML() == "1234 / 2562 (6-gon)" &&
         element("probe-cell-region")->GetInnerRML() == "7" &&
         element("benchmark-step-count")->GetInnerRML() == "6" &&
         inspectorClickJump && inspectorTimeControl &&

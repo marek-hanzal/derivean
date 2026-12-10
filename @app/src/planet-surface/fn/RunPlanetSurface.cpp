@@ -1,4 +1,4 @@
-// 545 lines. Cohesive desktop frame loop coordinating the single confirmed simulation snapshot across the unified globe, cooling worker, MCP bridge, HUD, and 3D explorer; pure lifecycle, guard, transition, and MCP-serialization rules live in dedicated microdomains.
+// 599 lines. Cohesive desktop frame loop coordinating the single confirmed simulation snapshot across the unified globe, cooling worker, MCP bridge, HUD, and 3D explorer; pure lifecycle, guard, transition, and MCP-serialization rules live in dedicated microdomains.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -38,6 +38,7 @@
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "post-impact-covered-melt/fn/ControlPostImpactCoveredMeltFlow.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
@@ -45,6 +46,8 @@
 #include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
 #include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
+#include "sphere/constant/PlanetaryGridResolution.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -63,6 +66,7 @@
 #include <exception>
 #include <limits>
 #include <numbers>
+#include <thread>
 #include <utility>
 
 namespace derivean::application {
@@ -92,7 +96,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         !inspector.initialize(graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
                               input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
         !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls() ||
-        !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetLandingControls()) {
+        !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetLandingControls() ||
+        !inspector.initializePlanetGridControls()) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
@@ -114,7 +119,20 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         coolingReadings, simulation::postImpact::postImpactPlanetGrid());
     SurfaceRelief terrain{};
     terrain.regions = buildRegionalSurfaceRelief(coolingReadings, radiusMeters);
-    auto surfaceMap = render::world::buildPlanetSurfaceMap(coolingReadings, *terrain.regions);
+    std::uint64_t nextSurfaceMapRevision = 1U;
+    const auto buildActiveSurfaceMap = [&](
+        const simulation::postImpact::PostImpactPlanetCooling& readings,
+        const RegionalSurfaceRelief& regionalRelief
+    ) {
+        const std::uint64_t revision = nextSurfaceMapRevision++;
+        if (navigation.globeSubdivisionLevel == simulation::sphere::coarsePostImpactSubdivisionLevel) {
+            return render::world::buildPlanetSurfaceMap(readings, regionalRelief, revision);
+        }
+        auto targetGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+            navigation.globeSubdivisionLevel, radiusMeters);
+        return render::world::buildProjectedPlanetSurfaceMap(std::move(targetGrid), readings, regionalRelief, revision);
+    };
+    auto surfaceMap = buildActiveSurfaceMap(coolingReadings, *terrain.regions);
     auto planetEvents = engine::planetEvent::readRegionalLidEvents(coolingReadings, *terrain.regions, radiusMeters);
     inspector.publishPlanetSize(coolingReadings);
     inspector.publishPostImpactPlanetOrigin(coolingReadings.origin);
@@ -125,7 +143,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             coolingReadings, simulation::postImpact::postImpactPlanetGrid());
         terrain.regions = buildRegionalSurfaceRelief(coolingReadings, radiusMeters);
         if (refreshPlanet) {
-            surfaceMap = render::world::buildPlanetSurfaceMap(readings, *terrain.regions);
+            surfaceMap = buildActiveSurfaceMap(readings, *terrain.regions);
             inspector.publishPlanetSize(readings);
         }
         planetEvents = engine::planetEvent::readRegionalLidEvents(readings, *terrain.regions, radiusMeters);
@@ -242,8 +260,13 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         const glm::dvec3 probeDirection = usesGlobePick
             ? navigation.pickedSurfaceDirection.value_or(surfaceExplorerDirection(explorer, radiusMeters))
             : surfaceExplorerDirection(explorer, radiusMeters);
+        const simulation::sphere::VoronoiSphereGrid* activeGrid =
+            navigation.opened ? surfaceMap.grid.get() : nullptr;
+        const std::span<const double> displayTemperatures = navigation.opened
+            ? std::span<const double>(surfaceMap.temperature.values)
+            : std::span<const double>{};
         return buildProbedPlanetCell(probeDirection, coolingReadings, *terrain.regions,
-            confirmedClock, astronomy.planet, radiusMeters);
+            confirmedClock, astronomy.planet, radiusMeters, activeGrid, displayTemperatures);
     };
     const auto applyCoveredMelt = [&](double massFraction, double releaseFraction) -> const char* {
         if (computing || advancing) return "Wait for the current planet step.";
@@ -322,10 +345,20 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         resetToOrigin(true);
     };
 
+    std::jthread highDetailGridPrewarmThread;
     if (launchMode == PlanetLaunchMode::GenerationInspector) {
         const float aspectRatio = input::computeDrawableAspectRatio(viewport->pixelWidth, viewport->pixelHeight);
         navigation.opened = true;
         navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
+        navigation.globeSubdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel;
+        navigation.showRegionGrid = true;
+        navigation.showVectorOverlay = true;
+        navigation.showEdgeOverlay = true;
+        surfaceMap = buildActiveSurfaceMap(coolingReadings, *terrain.regions);
+        highDetailGridPrewarmThread = std::jthread([] {
+            static_cast<void>(simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+                simulation::sphere::highDetailPlanetarySubdivisionLevel, radiusMeters));
+        });
         centerSurfaceNavigationOn(navigation.camera, surfaceExplorerDirection(explorer, radiusMeters), aspectRatio);
         keepGlobeCameraOutsideMoon(navigation.camera, astronomy.moon, radiusMeters);
         if (!inspector.planetSurfaceInspectorVisible()) inspector.togglePlanetSurfaceInspector();
@@ -413,6 +446,17 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             if (!controls.lookCaptured) teleport.cancel();
             if (std::exchange(controls.teleportRequested, false)) teleport.request();
             if (const auto mode = inspector.consumePendingOrbitalDiagnosticOverlayMode()) navigation.mapMode = *mode;
+            if (const auto gridAction = inspector.takePlanetGridControlAction();
+                gridAction && launchMode == PlanetLaunchMode::GenerationInspector) {
+                if (gridAction->targetSubdivisionLevel &&
+                    *gridAction->targetSubdivisionLevel != navigation.globeSubdivisionLevel) {
+                    navigation.globeSubdivisionLevel = *gridAction->targetSubdivisionLevel;
+                    surfaceMap = buildActiveSurfaceMap(coolingReadings, *terrain.regions);
+                }
+                if (gridAction->toggleVoronoiGrid) navigation.showRegionGrid = !navigation.showRegionGrid;
+                if (gridAction->toggleVectorOverlay) navigation.showVectorOverlay = !navigation.showVectorOverlay;
+                if (gridAction->toggleEdgeOverlay) navigation.showEdgeOverlay = !navigation.showEdgeOverlay;
+            }
             if (const auto step = inspector.takeImpactSeedStep()) {
                 switchImpactSeed(*step);
                 continue;
@@ -496,7 +540,17 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         const auto region = currentRegion();
         const double localTemperature = coolingReadings.surfaceTemperaturesKelvin[region];
         const bool showMapInterface = navigation.opened && sessionStage != PlanetSessionStage::Generating;
-        inspector.publishPlanetMap(showMapInterface, navigation.mapMode, surfaceMap, probedCell.regionIndex);
+        inspector.publishPlanetMap(showMapInterface, navigation.mapMode, surfaceMap,
+            probedCell.gridCellIndex, probedCell.regionIndex);
+        inspector.publishPlanetGridControls(
+            showMapInterface && launchMode == PlanetLaunchMode::GenerationInspector,
+            navigation.globeSubdivisionLevel,
+            surfaceMap.grid != nullptr ? surfaceMap.grid->totalCellCount : 0U,
+            surfaceMap.grid != nullptr ? surfaceMap.grid->edges.size() : 0U,
+            navigation.showRegionGrid,
+            navigation.showVectorOverlay,
+            navigation.showEdgeOverlay
+        );
         inspector.publishPlanetEvents(showMapInterface, navigation.camera, planetEvents);
         inspector.publishPlanetSurfaceOverlay(navigation.opened, controls.lookCaptured, runningClock,
             computing || advancing, failed, isPlanetGenerationComplete(confirmedClock),

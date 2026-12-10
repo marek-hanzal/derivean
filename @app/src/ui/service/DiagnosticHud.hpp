@@ -4,6 +4,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "orbit/time/type/DesktopTimeControl.hpp"
 #include "planet-event-map/service/PlanetEventMapControls.hpp"
+#include "planet-grid-controls/service/PlanetGridControls.hpp"
 #include "planet-landing-controls/service/PlanetLandingControls.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
 #include "planet-session/schema/PlanetSessionStage.hpp"
@@ -79,13 +80,25 @@ public:
     bool initializePlanetLandingControls();
     [[nodiscard]] bool takeLandingConfirmationRequested() noexcept;
     [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
+    bool initializePlanetGridControls();
+    [[nodiscard]] std::optional<PlanetGridControlAction> takePlanetGridControlAction() noexcept;
+    void publishPlanetGridControls(
+        bool visible,
+        std::uint32_t activeSubdivisionLevel,
+        std::size_t cellCount,
+        std::size_t edgeCount,
+        bool showRegionGrid,
+        bool showVectorOverlay,
+        bool showEdgeOverlay
+    );
     void publishPlanetGenerationDiagnostics(const PlanetGenerationDiagnosticsReading& reading);
     bool initializeImpactSeedControls();
     std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;
     void publishPostImpactPlanetOrigin(const simulation::postImpact::PostImpactPlanetOrigin& origin);
     void publishPlanetSize(const simulation::postImpact::PostImpactPlanetCooling& cooling);
     void publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
-        const render::world::PlanetSurfaceMap& map, std::size_t localRegion);
+        const render::world::PlanetSurfaceMap& map, std::size_t localRegion,
+        std::optional<std::size_t> authoritativeCoolingRegion = std::nullopt);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 
@@ -133,6 +146,7 @@ private:
     std::unique_ptr<PlanetEventMapControls> planetEventControls_;
     std::unique_ptr<ImpactSeedControls> impactSeedControls_;
     std::unique_ptr<PlanetLandingControls> planetLandingControls_;
+    std::unique_ptr<PlanetGridControls> planetGridControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;
     std::vector<std::unique_ptr<OverlayModeButtonListener>> overlayModeListeners_;
     bool interfaceLibraryInitialized_ = false;

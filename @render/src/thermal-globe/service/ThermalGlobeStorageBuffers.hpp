@@ -1,0 +1,99 @@
+#pragma once
+
+#include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "thermal-globe/schema/GlobeCellVisualRecord.hpp"
+#include "thermal-globe/schema/GlobeEdgeOverlayRecord.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <array>
+#include <cstdint>
+#include <glm/vec4.hpp>
+#include <memory>
+#include <vector>
+
+namespace derivean::render::world {
+
+// RAII owner for read-only fragment storage buffers backing arbitrary-resolution SCVT globe
+// rendering: static topology (cells, Delaunay triangles, icosahedral hierarchy) and dynamic
+// per-step visual fields (colors, tangent vectors, and Voronoi edge overlays).
+// Upload cache state commits only when finishSubmission(true) confirms GPU command submission.
+class ThermalGlobeStorageBuffers {
+public:
+    ThermalGlobeStorageBuffers() = default;
+    ~ThermalGlobeStorageBuffers();
+
+    ThermalGlobeStorageBuffers(const ThermalGlobeStorageBuffers&) = delete;
+    ThermalGlobeStorageBuffers& operator=(const ThermalGlobeStorageBuffers&) = delete;
+
+    [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
+    void release() noexcept;
+
+    [[nodiscard]] bool prepareForMap(
+        SDL_GPUCommandBuffer* commandBuffer,
+        const PlanetSurfaceMap* regionalMap,
+        engine::camera::OrbitalDiagnosticOverlayMode mapMode,
+        bool showVectorOverlay,
+        bool showEdgeOverlay
+    );
+
+    void finishSubmission(bool wasSubmitted) noexcept;
+    void bind(SDL_GPURenderPass* renderPass) const noexcept;
+
+    [[nodiscard]] const std::array<glm::uvec4, 5U>& rootHierarchyNodeIndices() const noexcept {
+        return hasPendingTopologyUpload_ ? pendingRootHierarchyNodeIndices_ : rootHierarchyNodeIndices_;
+    }
+
+private:
+    struct ResizableStorageBuffer {
+        SDL_GPUBuffer* buffer = nullptr;
+        SDL_GPUTransferBuffer* transfer = nullptr;
+        std::uint32_t capacityBytes = 0U;
+    };
+
+    [[nodiscard]] bool ensureBufferCapacity(
+        ResizableStorageBuffer& slot,
+        std::uint32_t requiredBytes,
+        bool& reallocatedOut
+    );
+    [[nodiscard]] bool stageUploadBytes(
+        ResizableStorageBuffer& slot,
+        const void* sourceData,
+        std::uint32_t byteCount,
+        bool cycleTransfer,
+        bool& reallocatedOut
+    );
+    void releaseSlot(ResizableStorageBuffer& slot) noexcept;
+
+    SDL_GPUDevice* graphicsDeviceHandle_ = nullptr;
+    ResizableStorageBuffer cellTopology_{};
+    ResizableStorageBuffer delaunayTriangles_{};
+    ResizableStorageBuffer hierarchyNodes_{};
+    ResizableStorageBuffer cellVisuals_{};
+    ResizableStorageBuffer edgeOverlays_{};
+
+    std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> uploadedGrid_;
+    std::array<glm::uvec4, 5U> rootHierarchyNodeIndices_{};
+    std::uint64_t uploadedVisualRevision_ = 0U;
+    engine::camera::OrbitalDiagnosticOverlayMode uploadedMapMode_ =
+        engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
+    bool uploadedVectorOverlay_ = false;
+    bool uploadedEdgeOverlay_ = false;
+    bool hasUploadedVisuals_ = false;
+
+    std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> pendingGrid_;
+    std::array<glm::uvec4, 5U> pendingRootHierarchyNodeIndices_{};
+    std::uint64_t pendingVisualRevision_ = 0U;
+    engine::camera::OrbitalDiagnosticOverlayMode pendingMapMode_ =
+        engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
+    bool pendingVectorOverlay_ = false;
+    bool pendingEdgeOverlay_ = false;
+    bool hasPendingTopologyUpload_ = false;
+    bool hasPendingUpload_ = false;
+
+    std::vector<GlobeCellVisualRecord> scratchCellVisuals_;
+    std::vector<GlobeEdgeOverlayRecord> scratchEdgeOverlays_;
+};
+
+} // namespace derivean::render::world

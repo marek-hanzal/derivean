@@ -30,6 +30,7 @@ constexpr GpuContractSuite suites[]{
     {"generation-lifecycle", "generationLifecycle", runDeviceContract<verifyGenerationLifecycleHud>},
     {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
     {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
+    {"voronoi-globe", "voronoiGlobe", runDeviceContract<verifyVoronoiGlobeStorage>},
     {"eclipse-optics", "eclipseOptics", runDeviceContract<verifyEclipseOptics>},
     {"regional-relief", "regionalRelief", [](const GpuContractContext&) { return verifyRegionalSurfaceRelief(); }},
     {"surface-cooling-session", "surfaceCoolingSession", [](const GpuContractContext&) { return verifySurfaceCoolingSession(); }},

@@ -48,6 +48,15 @@
     width: 100%;
 }
 
+#planet-grid-panel {
+    margin-top: 8dp;
+    pointer-events: auto;
+}
+
+#planet-grid-summary {
+    margin: 4dp 0 6dp;
+}
+
 .surface-planet-size,
 #surface-impact-origin {
     margin-top: 8dp;

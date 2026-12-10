@@ -1,7 +1,6 @@
 #pragma once
 
 #include "space-sky/schema/SpaceSkyLayout.hpp"
-#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 
 #include <array>
 #include <glm/mat4x4.hpp>
@@ -9,6 +8,7 @@
 
 namespace derivean::render::world {
 
+// Matches ThermalGlobeUniforms in ThermalGlobeUniforms.slang.
 struct alignas(16) ThermalGlobeUniforms {
     glm::mat4 inverseViewProjection;
     glm::vec4 cameraPositionAndRadius;
@@ -20,11 +20,9 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 globeMarkerHeadingAndProjectionScale;
     glm::vec4 projectedGlobeAxis;
     glm::vec4 regionalMapOptionsAndMetersPerOrbitalUnit;
-    std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> regionalDirections;
-    std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> regionalColors;
-    std::array<glm::uvec4, regionNeighborGroupsPerCell * ::derivean::simulation::postImpact::postImpactPlanetRegionCount> regionalNeighborGroups;
+    glm::uvec4 regionalGridCountsAndFlags;
+    std::array<glm::uvec4, 5U> rootHierarchyNodeIndices;
 };
-static_assert(sizeof(ThermalGlobeUniforms) == 512U +
-    (32U + 16U * regionNeighborGroupsPerCell) * ::derivean::simulation::postImpact::postImpactPlanetRegionCount);
+static_assert(sizeof(ThermalGlobeUniforms) == 608U);
 
 } // namespace derivean::render::world

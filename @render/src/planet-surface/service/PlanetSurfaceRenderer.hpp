@@ -7,6 +7,7 @@
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
+#include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/vec4.hpp>
@@ -36,7 +37,9 @@ public:
     [[nodiscard]] bool drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
         const engine::camera::CameraState& camera, float aspectRatio, float temperatureKelvin,
         float emissivity, std::optional<SurfaceLocationMarker> playerMarker, const PlanetSurfaceMap& map,
-        engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid, const SpaceSkyLayout& skyLayout);
+        engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid, const SpaceSkyLayout& skyLayout,
+        bool showVectorOverlay = false, bool showEdgeOverlay = false);
+    void finishFrameSubmission(bool wasSubmitted) noexcept { globeStorageBuffers_.finishSubmission(wasSubmitted); }
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept { return visibleChunks_.size(); }
 
 private:
@@ -51,6 +54,7 @@ private:
     SDL_GPUTransferBuffer* transfer_ = nullptr;
     std::uint32_t chunkCapacityBytes_ = 0U;
     SpaceSkyTextures sky_;
+    ThermalGlobeStorageBuffers globeStorageBuffers_;
     std::vector<glm::vec4> visibleChunks_;
     RegionalSurfaceGeometry regionalGeometry_;
     float previousSurfaceTemperatureKelvin_ = -1.0f;

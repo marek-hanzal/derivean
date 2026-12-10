@@ -68,7 +68,8 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     globePipeline_ = acquireThermalGlobePipeline(graphicsDevice);
     constexpr auto indices = buildSurfaceIndexGrid();
     indices_ = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_INDEX, indices.data(), sizeof(indices));
-    return surfacePipeline_ != nullptr && skyPipeline_ != nullptr && globePipeline_ != nullptr && indices_ != nullptr && sky_.initialize(graphicsDevice);
+    return surfacePipeline_ != nullptr && skyPipeline_ != nullptr && globePipeline_ != nullptr &&
+        indices_ != nullptr && sky_.initialize(graphicsDevice) && globeStorageBuffers_.initialize(graphicsDevice);
 }
 
 bool PlanetSurfaceRenderer::uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands) {

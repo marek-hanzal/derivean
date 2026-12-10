@@ -9,6 +9,7 @@
 namespace derivean::render::world {
 
 class SpaceSkyTextures;
+class ThermalGlobeStorageBuffers;
 struct PlanetSurfaceMap;
 struct SpaceSkyLayout;
 
@@ -19,6 +20,7 @@ bool drawThermalGlobe(
     SDL_GPUTexture* colorTarget,
     SDL_GPUGraphicsPipeline* pipeline,
     const SpaceSkyTextures& skyTextures,
+    ThermalGlobeStorageBuffers& storageBuffers,
     const engine::camera::CameraState& camera,
     float viewportAspectRatio,
     float temperatureKelvin,
@@ -27,7 +29,9 @@ bool drawThermalGlobe(
     std::optional<SurfaceLocationMarker> playerMarker = std::nullopt,
     const PlanetSurfaceMap* regionalMap = nullptr,
     engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface,
-    bool showRegionGrid = false
+    bool showRegionGrid = false,
+    bool showVectorOverlay = false,
+    bool showEdgeOverlay = false
 );
 
 } // namespace derivean::render::world

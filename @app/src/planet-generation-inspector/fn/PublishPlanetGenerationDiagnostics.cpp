@@ -104,6 +104,11 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     if (auto* enterSurfaceButton = document.GetElementById("probe-enter-surface")) {
         enterSurfaceButton->SetProperty("display", reading.navigationOpen ? "block" : "none");
     }
+    const std::string gridCellLabel = cell.gridTotalCellCount > 0U
+        ? std::format("{} / {} ({}-gon)", cell.gridCellIndex, cell.gridTotalCellCount, cell.gridPolygonSideCount)
+        : std::to_string(cell.regionIndex);
+    setDocumentElementText(document, "probe-cell-grid-index", gridCellLabel.c_str());
+    setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
     setDocumentElementText(document, "probe-cell-region", std::to_string(cell.regionIndex).c_str());
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
     setDocumentElementNumber(document, "probe-cell-temperature", "%.3f K", cell.surfaceTemperatureKelvin);

@@ -1,15 +1,13 @@
 #pragma once
 
-#include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
-
-#include <array>
 #include <glm/vec4.hpp>
+#include <vector>
 
 namespace derivean::render::world {
 
 struct PlanetSurfaceMapLayer {
-    std::array<double, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> values{};
-    std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> colors{};
+    std::vector<double> values;
+    std::vector<glm::vec4> colors;
     double minimum = 0.0;
     double maximum = 0.0;
 };

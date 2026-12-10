@@ -1,4 +1,4 @@
-// 285 lines. All probes share the same offscreen globe pipeline and readback.
+// 289 lines. All probes share the same offscreen globe pipeline and readback.
 #include "GpuContractTests.hpp"
 #include "LunarDiscChecks.hpp"
 #include "ThermalGlobeMapChecks.hpp"
@@ -16,6 +16,7 @@
 #include "thermal-globe/PreviewSpaceSkyFixture.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
+#include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
 #include <array>
 #include <chrono>
@@ -33,7 +34,8 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     auto* const device = graphicsDevice.deviceHandle();
     auto* const pipeline = render::world::acquireThermalGlobePipeline(graphicsDevice);
     render::world::SpaceSkyTextures textures;
-    if (pipeline == nullptr || !textures.initialize(graphicsDevice)) {
+    render::world::ThermalGlobeStorageBuffers storageBuffers;
+    if (pipeline == nullptr || !textures.initialize(graphicsDevice) || !storageBuffers.initialize(graphicsDevice)) {
         std::fprintf(stderr, "[thermal-globe-sky] Initialization failed: %s\n", SDL_GetError());
         return false;
     }
@@ -69,13 +71,15 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         if (drawCommands == nullptr) {
             return false;
         }
-        if (!render::world::drawThermalGlobe(drawCommands, color.get(), pipeline, textures, camera,
+        if (!render::world::drawThermalGlobe(drawCommands, color.get(), pipeline, textures, storageBuffers, camera,
                 static_cast<float>(width) / height, temperatureKelvin, 1.0f, planetSky ? *planetSky : previewSkyLayout, playerMarker, map, mapMode, showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
+            storageBuffers.finishSubmission(false);
             return false;
         }
         const auto started = std::chrono::steady_clock::now();
         auto* drawFence = SDL_SubmitGPUCommandBufferAndAcquireFence(drawCommands);
+        storageBuffers.finishSubmission(drawFence != nullptr);
         if (drawFence == nullptr) {
             return false;
         }

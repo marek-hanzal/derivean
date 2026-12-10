@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <glm/vec3.hpp>
 
 namespace derivean::application {
@@ -8,9 +9,14 @@ namespace derivean::application {
 struct ProbedPlanetCell {
     glm::dvec3 unitDirection{1.0, 0.0, 0.0};
     std::size_t regionIndex = 0U;
+    std::size_t gridCellIndex = 0U;
+    std::size_t gridTotalCellCount = 0U;
+    std::uint8_t gridPolygonSideCount = 0U;
+    double gridCellAreaSquareKilometers = 0.0;
     double latitudeDegrees = 0.0;
     double longitudeDegrees = 0.0;
     double surfaceTemperatureKelvin = 0.0;
+    double projectedSurfaceTemperatureKelvin = 0.0;
     double solidDepthMeters = 0.0;
     double elevationMeters = 0.0;
     double localSolarSecondOfDay = 0.0;

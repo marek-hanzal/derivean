@@ -1,14 +1,17 @@
+// 339 lines. Cohesive sphere Voronoi geometry, geodesic subdivision invariants, and geographic coordinate verification suite.
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "geography/type/GeographicCoordinatesDegrees.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "math/type/Vector3Double.hpp"
+#include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "sphere/type/DelaunayBarycentricLocation.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -129,6 +132,104 @@ void verifyVoronoiSphereGeometry(int& failureCount) {
         "Delaunay hierarchical + walk locator matches exact brute-force nearest Voronoi cell");
 }
 
+void verifyPlanetarySubdivisionLevels(int& failureCount) {
+    constexpr double planetRadiusMeters = 6371000.0;
+    const double analyticalSphereArea = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
+    constexpr std::uint32_t testedLevels[] = {
+        sphere::coarsePostImpactSubdivisionLevel,
+        sphere::standardPlanetarySubdivisionLevel,
+        sphere::highDetailPlanetarySubdivisionLevel,
+    };
+
+    for (const std::uint32_t subdivisionLevel : testedLevels) {
+        const auto startedAt = std::chrono::steady_clock::now();
+        const auto sharedGrid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+            subdivisionLevel, planetRadiusMeters, sphere::defaultPlanetaryLloydRelaxationIterations);
+        const double buildMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+        const auto cachedSharedGrid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+            subdivisionLevel, planetRadiusMeters, sphere::defaultPlanetaryLloydRelaxationIterations);
+
+        const std::uint32_t expectedCells = sphere::computeIcosahedralCellCount(subdivisionLevel);
+        const std::uint32_t expectedTriangles = sphere::computeIcosahedralTriangleCount(subdivisionLevel);
+        const std::uint32_t expectedEdges = sphere::computeIcosahedralEdgeCount(subdivisionLevel);
+
+        const bool countsMatch = sharedGrid != nullptr && sharedGrid.get() == cachedSharedGrid.get() &&
+            sharedGrid->totalCellCount == expectedCells &&
+            sharedGrid->triangles.size() == expectedTriangles &&
+            sharedGrid->edges.size() == expectedEdges;
+
+        const double relativeAreaError = sharedGrid != nullptr
+            ? std::abs(sharedGrid->totalSurfaceAreaSquareMeters - analyticalSphereArea) / analyticalSphereArea
+            : 1.0;
+
+        bool incidentEdgesConsistent = sharedGrid != nullptr;
+        std::uint32_t pentagonCount = 0U;
+        if (sharedGrid != nullptr) {
+            for (std::uint32_t cellIndex = 0U; cellIndex < sharedGrid->totalCellCount; ++cellIndex) {
+                const std::uint8_t neighborCount = sharedGrid->cellPolygonVertexCounts[cellIndex];
+                if (neighborCount == 5U) {
+                    ++pentagonCount;
+                } else if (neighborCount != 6U) {
+                    incidentEdgesConsistent = false;
+                }
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t edgeIndex = sharedGrid->cellIncidentEdgeIndices[cellIndex][slot];
+                    if (edgeIndex >= sharedGrid->edges.size()) {
+                        incidentEdgesConsistent = false;
+                        break;
+                    }
+                    const sphere::VoronoiSphereEdge& edge = sharedGrid->edges[edgeIndex];
+                    if (edge.firstCellIndex != cellIndex && edge.secondCellIndex != cellIndex) {
+                        incidentEdgesConsistent = false;
+                        break;
+                    }
+                }
+            }
+        }
+
+        bool locatorMatchesBruteForce = sharedGrid != nullptr;
+        if (sharedGrid != nullptr) {
+            const std::uint64_t seed = 9001ULL + subdivisionLevel * 101ULL;
+            for (std::uint64_t sampleIndex = 0ULL; sampleIndex < 128ULL; ++sampleIndex) {
+                const math::Vector3Double probeDirection = math::normalizeVector(math::Vector3Double{
+                    math::sampleDeterministicSignedUnit(seed, sampleIndex * 3ULL + 1ULL),
+                    math::sampleDeterministicSignedUnit(seed, sampleIndex * 3ULL + 2ULL),
+                    math::sampleDeterministicSignedUnit(seed, sampleIndex * 3ULL + 3ULL),
+                });
+                const std::uint32_t locatedCell = sphere::locateVoronoiCell(*sharedGrid, probeDirection);
+                std::uint32_t bruteForceNearest = 0U;
+                double bestDot = -2.0;
+                for (std::uint32_t cellIndex = 0U; cellIndex < sharedGrid->totalCellCount; ++cellIndex) {
+                    const double alignment = math::computeDotProduct(probeDirection, sharedGrid->cellDirections[cellIndex]);
+                    if (alignment > bestDot) {
+                        bestDot = alignment;
+                        bruteForceNearest = cellIndex;
+                    }
+                }
+                if (locatedCell != bruteForceNearest) {
+                    locatorMatchesBruteForce = false;
+                    break;
+                }
+            }
+        }
+
+        const bool levelPassed = countsMatch && relativeAreaError < 1.0e-12 &&
+            pentagonCount == 12U && incidentEdgesConsistent && locatorMatchesBruteForce;
+        std::printf("[%s] Subdivision level=%u (%u cells, %u edges, %u triangles, build %.1f ms, areaError=%.2e)\n",
+            levelPassed ? "PASS" : "FAIL",
+            subdivisionLevel,
+            expectedCells,
+            expectedEdges,
+            expectedTriangles,
+            buildMilliseconds,
+            relativeAreaError);
+        if (!levelPassed) {
+            ++failureCount;
+        }
+    }
+}
+
 void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
     const math::Vector3Double primeMeridianDirection = sphere::computeDirectionFromGeographicDegrees(0.0, 0.0);
     const math::Vector3Double eastNinetyDirection = sphere::computeDirectionFromGeographicDegrees(0.0, 90.0);
@@ -230,6 +331,7 @@ void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
 int runVoronoiAndGeographyTests() {
     int failureCount = 0;
     verifyVoronoiSphereGeometry(failureCount);
+    verifyPlanetarySubdivisionLevels(failureCount);
     verifyGeographicLongitudeConventionAndRoundTrip(failureCount);
     return failureCount;
 }

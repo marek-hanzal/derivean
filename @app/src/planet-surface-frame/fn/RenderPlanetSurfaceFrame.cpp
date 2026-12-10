@@ -69,7 +69,8 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
             }
             drawn = renderer.drawNavigationGlobe(commands, screen, navigation.camera, aspectRatio, temperatureKelvin,
                 static_cast<float>(simulation::postImpact::bareSurfaceEmissivity), marker,
-                surfaceMap, navigation.mapMode, navigation.showRegionGrid, skyLayout);
+                surfaceMap, navigation.mapMode, navigation.showRegionGrid, skyLayout,
+                navigation.showVectorOverlay, navigation.showEdgeOverlay);
         } else {
             auto* depth = graphicsDevice.prepareDepthTarget(width, height);
             drawn = depth != nullptr && renderer.draw(commands, screen, depth, explorer, stream,
@@ -84,6 +85,7 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
     }
     // A command buffer with a swapchain attachment must be submitted even on draw failure.
     const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+    renderer.finishFrameSubmission(submitted);
     inspector.finishFrameSubmission(submitted);
     if (drawn && submitted && pickableDepth) {
         teleport.rememberPresentedDepth(pickableDepth, {width, height}, depthProjection, explorer, radiusMeters);
