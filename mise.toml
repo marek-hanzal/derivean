@@ -6,6 +6,10 @@ run = "mise -C @app run build"
 description = "Build and launch DeRivean desktop application"
 run = "mise -C @app run run"
 
+[tasks.inspect]
+description = "Build and launch DeRivean desktop application in planet generation inspector mode"
+run = "mise -C @app run inspect"
+
 [tasks.test]
 description = "Run unified fast physics, astronomy, cooling, and GPU verification suite"
 run = [
