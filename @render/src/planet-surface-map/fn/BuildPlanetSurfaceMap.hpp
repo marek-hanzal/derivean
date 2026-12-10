@@ -10,6 +10,7 @@ namespace derivean::render::world {
 
 [[nodiscard]] PlanetSurfaceMap buildPlanetSurfaceMap(
     const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling,
-    const engine::surfaceExplorer::RegionalSurfaceRelief& relief, std::uint64_t visualRevision = 0U);
+    const engine::surfaceExplorer::RegionalSurfaceRelief& relief, std::uint64_t visualRevision = 0U,
+    bool populateDefaultOverlays = true);
 
 } // namespace derivean::render::world

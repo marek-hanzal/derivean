@@ -102,6 +102,8 @@ def verify_planet_generation_boundary(binary):
         assert 0.15 <= secular["upwellingAreaFraction"] <= 0.65, secular
         assert secular["activePlumeCount"] >= 4, secular
         assert secular["probedMantleDynamicViscosityPascalSeconds"] > 0.0, secular
+        assert secular["secularTotalCellCount"] == 2562, secular
+        assert 0 <= secular["probedSecularCellIndex"] < secular["secularTotalCellCount"], secular
         assert secular["probedMantleHorizontalSpeedMetersPerSecond"] >= 0.0, secular
         assert isinstance(secular["probedMantleUpwellingVelocityMetersPerSecond"], (int, float)), secular
         assert 1.0e6 <= secular["innerCoreRadiusMeters"] <= 1.35e6, secular
@@ -121,6 +123,8 @@ def verify_generation_inspector_mcp(binary):
         assert initial["benchmark"]["completedStepCount"] == 0
         assert 0 <= initial["probedCell"]["regionIndex"] < initial["physics"]["regionCount"]
         assert initial["secularThermal"]["isMagmaOceanLockedUp"] is False
+        assert initial["secularThermal"]["secularTotalCellCount"] == 2562
+        assert 0 <= initial["secularThermal"]["probedSecularCellIndex"] < 2562
         assert initial["secularThermal"]["meanMantlePotentialTemperatureKelvin"] > 3500.0
 
         client.call("game_step", {"seconds": 1_000_000 * year_seconds})

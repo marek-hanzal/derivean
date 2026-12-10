@@ -10,7 +10,7 @@
 namespace derivean::application::ui {
 
 void publishRegionalLidLoadLegend(Rml::ElementDocument& document, const render::world::PlanetSurfaceMapLayer& layer,
-                                  std::size_t localRegion) {
+                                  std::size_t localRegion, bool interpolated) {
     double newtonsPerUnit = 1.0;
     const char* unit = "N/m";
     if (layer.maximum >= 1e9) {
@@ -33,7 +33,7 @@ void publishRegionalLidLoadLegend(Rml::ElementDocument& document, const render::
     publishForce("surface-map-minimum", "", layer.minimum);
     publishForce("surface-map-maximum", "", layer.maximum);
     publishForce("surface-map-range", "Max ", layer.maximum);
-    publishForce("surface-map-here", "Here ", localValue);
+    publishForce("surface-map-here", interpolated ? "Interpolated " : "Here ", localValue);
 }
 
 void publishRegionalLidLoad(Rml::ElementDocument& document, bool visible, std::size_t localRegion,

@@ -56,14 +56,26 @@ void refreshPlanetSurfaceMapGradientOverlays(engine::camera::OrbitalDiagnosticOv
         populateThermalGradientOverlays(targetGrid, surfaceMap.mantlePotentialTemperature.values, surfaceMap);
     } else if (!surfaceMap.temperature.values.empty()) {
         populateThermalGradientOverlays(targetGrid, surfaceMap.temperature.values, surfaceMap);
+    } else {
+        surfaceMap.tangentVectorsAndStrengths.clear();
+        surfaceMap.edgeOverlayColorsAndWeights.clear();
     }
 }
 
 void attachSecularThermalLayers(const simulation::secularThermal::SecularThermalPlanetState& secularState,
                                 engine::camera::OrbitalDiagnosticOverlayMode activeOverlayMode,
                                 PlanetSurfaceMap& surfaceMap) {
-    if (surfaceMap.grid == nullptr || secularState.grid == nullptr || secularState.cells.empty() ||
+    if (surfaceMap.grid == nullptr) {
+        return;
+    }
+    if (secularState.grid == nullptr || secularState.cells.empty() ||
         secularState.cells.size() != secularState.grid->totalCellCount) {
+        surfaceMap.geothermalHeatFlux = {};
+        surfaceMap.mantlePotentialTemperature = {};
+        surfaceMap.mantleConvection = {};
+        surfaceMap.mantleHorizontalVelocitiesMetersPerSecond.clear();
+        surfaceMap.secularLayersInterpolated = false;
+        refreshPlanetSurfaceMapGradientOverlays(activeOverlayMode, surfaceMap);
         return;
     }
 

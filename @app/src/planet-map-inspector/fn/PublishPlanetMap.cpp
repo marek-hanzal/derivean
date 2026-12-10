@@ -30,7 +30,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const std::size_t lidLoadRegion = authoritativeCoolingRegion.value_or(localRegion);
     const std::optional<render::world::RegionalLidLoad> localLidLoad =
         lidLoadRegion < map.strongestLidLoads.size() ? map.strongestLidLoads[lidLoadRegion] : std::nullopt;
-    publishRegionalLidLoad(*document_, navigationOpen && mode == LidLoad, lidLoadRegion, localLidLoad);
+    publishRegionalLidLoad(*document_, navigationOpen && layer != nullptr && mode == LidLoad, lidLoadRegion,
+                           localLidLoad);
     if (!navigationOpen) {
         return;
     }
@@ -51,8 +52,15 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         convectionButton->SetClass("is-active", mode == MantleConvection);
     }
     if (auto* vectorsButton = document_->GetElementById("planet-grid-toggle-vectors")) {
-        const char* label = (mode == MantleConvection || mode == MantlePotentialTemperature) ? "Mantle flow [V]"
-                                                                                             : "Thermal gradient [V]";
+        const bool showMantleFlow = (mode == MantleConvection || mode == MantlePotentialTemperature) &&
+                                    !map.mantleHorizontalVelocitiesMetersPerSecond.empty() &&
+                                    !map.mantleConvection.values.empty();
+        const char* label = showMantleFlow ? "Mantle flow [V]"
+                            : (mode == MantlePotentialTemperature && !map.mantlePotentialTemperature.values.empty())
+                                ? "Mantle thermal gradient [V]"
+                            : (mode == GeothermalHeatFlux && !map.geothermalHeatFlux.values.empty())
+                                ? "Heat flux gradient [V]"
+                                : "Surface thermal gradient [V]";
         if (vectorsButton->GetInnerRML() != label) {
             vectorsButton->SetInnerRML(label);
         }
@@ -61,7 +69,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         return;
     }
     if (mode == LidLoad) {
-        publishRegionalLidLoadLegend(*document_, *layer, localRegion);
+        publishRegionalLidLoadLegend(*document_, *layer, localRegion, map.regionalLayersInterpolated);
     } else if (mode == GeothermalHeatFlux) {
         const bool highFluxWatts = std::abs(layer->maximum) >= 1000.0;
         const double displayScale = highFluxWatts ? 1.0e-3 : 1.0;
@@ -98,10 +106,13 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         const bool fineElevation = elevation && std::abs(layer->minimum) < 1.0 && std::abs(layer->maximum) < 1.0;
         const char* valueFormat = elevation ? (fineElevation ? "%.6f m" : "%.2f m") : "%.3f K";
         const char* rangeFormat = elevation ? (fineElevation ? "Span %.6f m" : "Span %.2f m") : "Δ %.3f K";
-        const char* locationFormat = elevation ? (fineElevation ? "Here %.6f m" : "Here %.2f m") : "Here %.3f K";
+        const char* locationFormat =
+            map.regionalLayersInterpolated
+                ? (elevation ? (fineElevation ? "Interpolated %.6f m" : "Interpolated %.2f m") : "Interpolated %.3f K")
+                : (elevation ? (fineElevation ? "Here %.6f m" : "Here %.2f m") : "Here %.3f K");
         const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
         setDocumentElementText(*document_, "surface-map-scale-title",
-                               elevation ? "Surface shift since start" : "Surface temperature");
+                               elevation ? "Cooling relief (surface shift)" : "Surface temperature");
         setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum);
         setDocumentElementNumber(*document_, "surface-map-maximum", valueFormat, layer->maximum);
         setDocumentElementNumber(*document_, "surface-map-range", rangeFormat, layer->maximum - layer->minimum);

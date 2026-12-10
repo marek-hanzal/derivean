@@ -34,11 +34,13 @@ struct SecularThermalDiagnosticsReading {
     bool allSubstepsWithinEnergyTolerance = true;
     bool energyBalanceWithinTolerance = true;
     bool isMagmaOceanLockedUp = false;
-    std::optional<double> magmaOceanLockupAgeYears;
-    std::optional<double> innerCoreNucleationAgeYears;
+    std::optional<double> magmaOceanLockupAgeYears = std::nullopt;
+    std::optional<double> innerCoreNucleationAgeYears = std::nullopt;
     std::uint64_t completedSubstepCount = 0U;
 
-    // Local values at the currently probed surface direction.
+    // Local values at the currently probed surface direction and their authoritative secular source cell identity.
+    std::optional<std::uint32_t> probedSecularCellIndex = std::nullopt;
+    std::uint32_t secularTotalCellCount = 0U;
     double probedMantlePotentialTemperatureKelvin = 0.0;
     double probedLowerMantlePotentialTemperatureKelvin = 0.0;
     double probedGeothermalHeatFluxWattsPerSquareMeter = 0.0;

@@ -7,24 +7,27 @@ namespace derivean::render::world {
 
 [[nodiscard]] inline const PlanetSurfaceMapLayer* selectPlanetSurfaceMapLayer(
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    const auto available = [](const PlanetSurfaceMapLayer& layer) noexcept -> const PlanetSurfaceMapLayer* {
+        return (!layer.values.empty() && !layer.colors.empty()) ? &layer : nullptr;
+    };
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
     if (mode == ThermalState) {
-        return &map.temperature;
+        return available(map.temperature);
     }
     if (mode == CoolingRelief) {
-        return &map.elevation;
+        return available(map.elevation);
     }
     if (mode == LidLoad) {
-        return &map.lidLoad;
+        return available(map.lidLoad);
     }
     if (mode == GeothermalHeatFlux) {
-        return &map.geothermalHeatFlux;
+        return available(map.geothermalHeatFlux);
     }
     if (mode == MantlePotentialTemperature) {
-        return &map.mantlePotentialTemperature;
+        return available(map.mantlePotentialTemperature);
     }
     if (mode == MantleConvection) {
-        return &map.mantleConvection;
+        return available(map.mantleConvection);
     }
     return nullptr;
 }

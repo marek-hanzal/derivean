@@ -79,8 +79,12 @@ namespace derivean::application::test {
         simulation::sphere::coarsePostImpactSubdivisionLevel, simulation::postImpact::surfaceRadiusMeters, 0U);
     const auto unrelaxedProjected =
         render::world::buildProjectedPlanetSurfaceMap(unrelaxedCoarseGrid, loadedCooling, relief, 100U);
+    const auto deferredOverlayMap =
+        render::world::buildProjectedPlanetSurfaceMap(standardGrid, loadedCooling, relief, 100U, false);
     const bool keepsDistinctCoarseGrid =
-        unrelaxedProjected.grid.get() == unrelaxedCoarseGrid.get() && unrelaxedProjected.grid.get() != &coarseGrid;
+        unrelaxedProjected.grid.get() == unrelaxedCoarseGrid.get() && unrelaxedProjected.grid.get() != &coarseGrid &&
+        unrelaxedProjected.regionalLayersInterpolated && deferredOverlayMap.regionalLayersInterpolated &&
+        deferredOverlayMap.tangentVectorsAndStrengths.empty() && deferredOverlayMap.edgeOverlayColorsAndWeights.empty();
 
     const auto started = std::chrono::steady_clock::now();
     projectedStandardOut = render::world::buildProjectedPlanetSurfaceMap(standardGrid, loadedCooling, relief, 101U);

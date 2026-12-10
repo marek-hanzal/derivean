@@ -17,18 +17,19 @@ namespace derivean::render::world {
 PlanetSurfaceMap buildProjectedPlanetSurfaceMap(std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> targetGrid,
                                                 const simulation::postImpact::PostImpactPlanetCooling& cooling,
                                                 const engine::surfaceExplorer::RegionalSurfaceRelief& relief,
-                                                std::uint64_t visualRevision) {
+                                                std::uint64_t visualRevision, bool populateDefaultOverlays) {
     const auto& sourceGrid = simulation::postImpact::postImpactPlanetGrid();
     if (targetGrid == nullptr || targetGrid.get() == &sourceGrid) {
-        return buildPlanetSurfaceMap(cooling, relief, visualRevision);
+        return buildPlanetSurfaceMap(cooling, relief, visualRevision, populateDefaultOverlays);
     }
 
-    const auto coarseMap = buildPlanetSurfaceMap(cooling, relief, 0U);
+    const auto coarseMap = buildPlanetSurfaceMap(cooling, relief, 0U, false);
     const std::size_t cellCount = targetGrid->totalCellCount;
 
     PlanetSurfaceMap projectedMap{};
     projectedMap.grid = std::move(targetGrid);
     projectedMap.visualRevision = visualRevision;
+    projectedMap.regionalLayersInterpolated = true;
     projectedMap.emissionColors.resize(cellCount);
     projectedMap.temperature.values.resize(cellCount);
     projectedMap.elevation.values.resize(cellCount);
@@ -62,7 +63,9 @@ PlanetSurfaceMap buildProjectedPlanetSurfaceMap(std::shared_ptr<const simulation
     colorSequentialPlanetSurfaceMapLayer(projectedMap.temperature);
     colorSequentialPlanetSurfaceMapLayer(projectedMap.elevation);
     colorSequentialPlanetSurfaceMapLayer(projectedMap.lidLoad);
-    populateThermalGradientOverlays(*projectedMap.grid, projectedMap.temperature.values, projectedMap);
+    if (populateDefaultOverlays) {
+        populateThermalGradientOverlays(*projectedMap.grid, projectedMap.temperature.values, projectedMap);
+    }
     return projectedMap;
 }
 

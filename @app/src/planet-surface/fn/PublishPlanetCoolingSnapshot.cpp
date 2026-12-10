@@ -43,7 +43,7 @@ render::world::PlanetSurfaceMap buildActivePlanetSurfaceMap(
     auto targetGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
         session.navigation.globeSubdivisionLevel, planetSurfaceRadiusMeters);
     auto builtMap =
-        render::world::buildProjectedPlanetSurfaceMap(std::move(targetGrid), readings, regionalRelief, revision);
+        render::world::buildProjectedPlanetSurfaceMap(std::move(targetGrid), readings, regionalRelief, revision, false);
     render::world::attachSecularThermalLayers(session.secularThermalState, session.navigation.mapMode, builtMap);
     return builtMap;
 }

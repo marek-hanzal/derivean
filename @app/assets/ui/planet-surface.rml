@@ -74,6 +74,7 @@
                             <div class="metric-row"><span class="metric-label">Voronoi cell</span><span id="probe-cell-grid-index" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Cell area</span><span id="probe-cell-area" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Cooling region</span><span id="probe-cell-region" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Secular cell</span><span id="probe-cell-secular-index" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="probe-cell-temperature" class="metric-warm"></span></div>
                             <div class="metric-row"><span class="metric-label">Mantle potential</span><span id="probe-cell-mantle-temperature" class="metric-warm"></span></div>
@@ -171,7 +172,7 @@
                         <button id="planet-grid-level-high-detail" class="time-jump-button">10 242</button>
                     </div>
                     <button id="planet-grid-toggle-mesh" class="time-jump-button map-layer-button">Voronoi grid [G]</button>
-                    <button id="planet-grid-toggle-vectors" class="time-jump-button map-layer-button">Thermal gradient [V]</button>
+                    <button id="planet-grid-toggle-vectors" class="time-jump-button map-layer-button">Surface thermal gradient [V]</button>
                     <button id="planet-grid-toggle-edges" class="time-jump-button map-layer-button">Boundary edges [B]</button>
                 </div>
                 <div id="planet-event-panel" class="diagnostic-card surface-map-panel">

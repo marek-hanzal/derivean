@@ -67,6 +67,9 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             ? nlohmann::json(*input.secularThermal->magmaOceanLockupAgeYears) : nlohmann::json(nullptr)},
         {"innerCoreNucleationAgeYears", input.secularThermal->innerCoreNucleationAgeYears
             ? nlohmann::json(*input.secularThermal->innerCoreNucleationAgeYears) : nlohmann::json(nullptr)},
+        {"probedSecularCellIndex", input.secularThermal->probedSecularCellIndex
+            ? nlohmann::json(*input.secularThermal->probedSecularCellIndex) : nlohmann::json(nullptr)},
+        {"secularTotalCellCount", input.secularThermal->secularTotalCellCount},
         {"probedMantlePotentialTemperatureKelvin", input.secularThermal->probedMantlePotentialTemperatureKelvin},
         {"probedLowerMantlePotentialTemperatureKelvin",
             input.secularThermal->probedLowerMantlePotentialTemperatureKelvin},

@@ -26,7 +26,7 @@ namespace {
 
 PlanetSurfaceMap buildPlanetSurfaceMap(const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling,
                                        const engine::surfaceExplorer::RegionalSurfaceRelief& relief,
-                                       std::uint64_t visualRevision) {
+                                       std::uint64_t visualRevision, bool populateDefaultOverlays) {
     const auto sharedGrid = borrowPostImpactPlanetGrid();
     const auto& grid = *sharedGrid;
     const std::size_t cellCount = grid.totalCellCount;
@@ -34,6 +34,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(const ::derivean::simulation::postImpact:
     PlanetSurfaceMap map{};
     map.grid = sharedGrid;
     map.visualRevision = visualRevision;
+    map.regionalLayersInterpolated = false;
     map.emissionColors.resize(cellCount);
     map.temperature.values.assign(cooling.surfaceTemperaturesKelvin.begin(), cooling.surfaceTemperaturesKelvin.end());
     map.elevation.values.resize(cellCount);
@@ -67,7 +68,9 @@ PlanetSurfaceMap buildPlanetSurfaceMap(const ::derivean::simulation::postImpact:
     colorSequentialPlanetSurfaceMapLayer(map.temperature);
     colorSequentialPlanetSurfaceMapLayer(map.elevation);
     colorSequentialPlanetSurfaceMapLayer(map.lidLoad);
-    populateThermalGradientOverlays(grid, map.temperature.values, map);
+    if (populateDefaultOverlays) {
+        populateThermalGradientOverlays(grid, map.temperature.values, map);
+    }
     return map;
 }
 

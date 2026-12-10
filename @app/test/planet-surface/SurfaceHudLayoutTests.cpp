@@ -172,7 +172,9 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
                           element("surface-visible-chunks")->GetInnerRML() == "1234";
 
     using engine::camera::OrbitalDiagnosticOverlayMode;
-    const render::world::PlanetSurfaceMap map{};
+    render::world::PlanetSurfaceMap map{};
+    map.temperature.values = {300.0};
+    map.temperature.colors = {glm::vec4{1.0f}};
     inspector.publishPlanetMap(true, OrbitalDiagnosticOverlayMode::ThermalState, map, 0);
     inspector.publishPlanetSurfaceOverlay(true, false, false, true, false);
     context->Update();

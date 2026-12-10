@@ -79,6 +79,8 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         .magmaOceanLockupAgeYears = 0.91e6,
         .innerCoreNucleationAgeYears = 3.29e9,
         .completedSubstepCount = 1071U,
+        .probedSecularCellIndex = 718U,
+        .secularTotalCellCount = 2562U,
         .probedMantlePotentialTemperatureKelvin = 1584.2,
         .probedLowerMantlePotentialTemperatureKelvin = 1628.0,
         .probedGeothermalHeatFluxWattsPerSquareMeter = 0.0815,
@@ -125,7 +127,10 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     const auto loadedRelief = engine::surfaceExplorer::buildRegionalSurfaceRelief(loadedCooling, radiusMeters);
     const auto fineGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
         simulation::sphere::standardPlanetarySubdivisionLevel, radiusMeters);
-    auto projectedFineMap = render::world::buildProjectedPlanetSurfaceMap(fineGrid, loadedCooling, loadedRelief, 1U);
+    auto projectedFineMap =
+        render::world::buildProjectedPlanetSurfaceMap(fineGrid, loadedCooling, loadedRelief, 1U, false);
+    const bool deferredOverlaysValid = verifyDeferredOverlayAndEmptySecularFallback(projectedFineMap);
+
     auto secularSample = simulation::secularThermal::initializeSecularThermalPlanet(
         {.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}, fineGrid);
     render::world::attachSecularThermalLayers(
@@ -133,10 +138,11 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     const auto highDetailGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
         simulation::sphere::highDetailPlanetarySubdivisionLevel, radiusMeters);
     auto highDetailSecularMap =
-        render::world::buildProjectedPlanetSurfaceMap(highDetailGrid, loadedCooling, loadedRelief, 2U);
+        render::world::buildProjectedPlanetSurfaceMap(highDetailGrid, loadedCooling, loadedRelief, 2U, false);
     render::world::attachSecularThermalLayers(
         secularSample, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, highDetailSecularMap);
     const bool refinementPreservedRange =
+        deferredOverlaysValid &&
         highDetailSecularMap.geothermalHeatFlux.values.size() == highDetailGrid->totalCellCount &&
         highDetailSecularMap.geothermalHeatFlux.minimum >= projectedFineMap.geothermalHeatFlux.minimum - 1.0 &&
         highDetailSecularMap.geothermalHeatFlux.maximum <= projectedFineMap.geothermalHeatFlux.maximum + 1.0;
@@ -167,12 +173,17 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
             lidReadings->GetChild(0)->GetAbsoluteOffset(Rml::BoxArea::Border).x;
     const bool projectedLidLoadDetailsVisible =
         lidReadings && lidReadings->IsVisible(true) && lidLoadTwoColumnCompact &&
+        element("surface-map-here")->GetInnerRML().find("Interpolated ") == 0U &&
+        element("planet-grid-toggle-vectors")->GetInnerRML() == "Surface thermal gradient [V]" &&
         element("surface-lid-load-heading")->GetInnerRML().find("Strongest border") != std::string::npos;
 
+    const auto nativeCoarseMap =
+        render::world::buildProjectedPlanetSurfaceMap(nullptr, loadedCooling, loadedRelief, 3U);
     const bool secularLayerLegendValid =
-        refinementPreservedRange && verifySecularOverlayAndSimulationTabHud(
-                                        hud, context, *fineGrid, projectedFineMap, highDetailSecularMap,
-                                        probedFine.gridCellIndex, probedFine.regionIndex, element, clickElement);
+        refinementPreservedRange && !nativeCoarseMap.regionalLayersInterpolated &&
+        verifySecularOverlayAndSimulationTabHud(
+            hud, context, *fineGrid, secularSample, projectedFineMap, highDetailSecularMap, nativeCoarseMap, reading,
+            probedFine.gridCellIndex, probedFine.regionIndex, element, clickElement);
 
     const bool coarseButtonRemoved = element("planet-grid-level-coarse") == nullptr;
     const bool gridHeadingSeparated =

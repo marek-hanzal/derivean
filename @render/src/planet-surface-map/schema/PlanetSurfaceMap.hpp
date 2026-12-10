@@ -23,6 +23,8 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer geothermalHeatFlux;
     PlanetSurfaceMapLayer mantlePotentialTemperature;
     PlanetSurfaceMapLayer mantleConvection;
+    // True when 42-region cooling/relief/lid-load layers were barycentrically resampled onto a different grid.
+    bool regionalLayersInterpolated = false;
     // True when secular layers were barycentrically resampled from a different-resolution simulation grid.
     bool secularLayersInterpolated = false;
     // Authoritative physical horizontal mantle flow velocities (m/s) resampled onto surfaceMap.grid.

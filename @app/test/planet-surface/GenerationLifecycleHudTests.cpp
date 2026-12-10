@@ -159,7 +159,10 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         .localSolarSecondOfDay = 36000.0,
         .hasLocalSolarTime = true,
     };
-    const render::world::PlanetSurfaceMap map{};
+    render::world::PlanetSurfaceMap map{};
+    map.lidLoad.values.assign(8U, 1.0e6);
+    map.lidLoad.colors.assign(8U, glm::vec4{1.0f});
+    map.lidLoad.maximum = 1.0e6;
     hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::LidLoad, map, 7U);
     hud.publishPlanetSurfaceOverlay(true, false, false, false, false, true, 0.0, PlanetSessionStage::ChooseLanding,
                                     PlanetLaunchMode::Player);
@@ -199,6 +202,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     const bool doubleClickConfirmedLanding = navigation.landingConfirmedByAction;
     navigation.landingConfirmedByAction = false;
     const bool legendAboveBanner =
+        element("surface-map-scale")->IsVisible(true) &&
         boxesSeparatedVertically(*element("surface-map-scale"), *element("planet-generation-banner"));
     const bool landHereButtonRemoved = element("confirm-landing-site") == nullptr;
     const bool chooseLandingValid = singleClickStaysOnGlobe && doubleClickConfirmedLanding && bannerSwallowedClick &&

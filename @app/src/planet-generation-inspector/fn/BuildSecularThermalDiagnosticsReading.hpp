@@ -4,6 +4,7 @@
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
 
+#include <cmath>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 
@@ -43,21 +44,29 @@ namespace derivean::application {
         .magmaOceanLockupAgeYears = state.magmaOceanLockupAgeYears,
         .innerCoreNucleationAgeYears = state.innerCoreNucleationAgeYears,
         .completedSubstepCount = state.completedSubstepCount,
+        .probedSecularCellIndex = std::nullopt,
+        .secularTotalCellCount = 0U,
     };
-    if (state.grid != nullptr && !state.cells.empty() && glm::dot(probeUnitDirection, probeUnitDirection) > 0.0) {
-        const glm::dvec3 normalized = glm::normalize(probeUnitDirection);
-        const std::uint32_t cellIndex =
-            simulation::sphere::locateVoronoiCell(*state.grid, {normalized.x, normalized.y, normalized.z});
-        if (cellIndex < state.cells.size()) {
-            const auto& cell = state.cells[cellIndex];
-            reading.probedMantlePotentialTemperatureKelvin = cell.mantlePotentialTemperatureKelvin;
-            reading.probedLowerMantlePotentialTemperatureKelvin = cell.lowerMantlePotentialTemperatureKelvin;
-            reading.probedGeothermalHeatFluxWattsPerSquareMeter = cell.geothermalHeatFluxWattsPerSquareMeter;
-            reading.probedMantleMeltFraction = cell.mantleMeltFraction;
-            reading.probedThermalLithosphereThicknessMeters = cell.thermalLithosphereThicknessMeters;
-            reading.probedMantleDynamicViscosityPascalSeconds = cell.mantleDynamicViscosityPascalSeconds;
-            reading.probedMantleHorizontalSpeedMetersPerSecond = cell.mantleHorizontalSpeedMetersPerSecond;
-            reading.probedMantleUpwellingVelocityMetersPerSecond = cell.mantleUpwellingVelocityMetersPerSecond;
+    if (state.grid != nullptr && !state.cells.empty() && state.cells.size() == state.grid->totalCellCount) {
+        reading.secularTotalCellCount = static_cast<std::uint32_t>(state.cells.size());
+        const double lengthSquared = glm::dot(probeUnitDirection, probeUnitDirection);
+        if (std::isfinite(probeUnitDirection.x) && std::isfinite(probeUnitDirection.y) &&
+            std::isfinite(probeUnitDirection.z) && std::isfinite(lengthSquared) && lengthSquared > 0.0) {
+            const glm::dvec3 normalized = glm::normalize(probeUnitDirection);
+            const std::uint32_t cellIndex =
+                simulation::sphere::locateVoronoiCell(*state.grid, {normalized.x, normalized.y, normalized.z});
+            if (cellIndex < state.cells.size()) {
+                const auto& cell = state.cells[cellIndex];
+                reading.probedSecularCellIndex = cellIndex;
+                reading.probedMantlePotentialTemperatureKelvin = cell.mantlePotentialTemperatureKelvin;
+                reading.probedLowerMantlePotentialTemperatureKelvin = cell.lowerMantlePotentialTemperatureKelvin;
+                reading.probedGeothermalHeatFluxWattsPerSquareMeter = cell.geothermalHeatFluxWattsPerSquareMeter;
+                reading.probedMantleMeltFraction = cell.mantleMeltFraction;
+                reading.probedThermalLithosphereThicknessMeters = cell.thermalLithosphereThicknessMeters;
+                reading.probedMantleDynamicViscosityPascalSeconds = cell.mantleDynamicViscosityPascalSeconds;
+                reading.probedMantleHorizontalSpeedMetersPerSecond = cell.mantleHorizontalSpeedMetersPerSecond;
+                reading.probedMantleUpwellingVelocityMetersPerSecond = cell.mantleUpwellingVelocityMetersPerSecond;
+            }
         }
     }
     return reading;
