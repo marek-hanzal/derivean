@@ -85,9 +85,10 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "Lid support work and energy are in joules across the whole rim. Lid transport reports the balanced "
             "substrate "
             "volume and mass exchange and the translated occupied columns after the rim closes. Melt cooling reads the "
-            "accepted planetary pressure, cover displacement and energy accounts. Conservation ledger, geological eon, "
-            "probed cell, secularThermal deep-interior balance, session stage, and wall-time benchmark metrics are "
-            "exposed on every state poll. "
+            "accepted planetary pressure, cover displacement and energy accounts. Regional 42-cell conservationLedger "
+            "and independent 2,562-cell secularThermal deep-interior balance (no cross-model energy transfer), "
+            "geological eon, probed cell, session stage, and wall-time benchmark metrics are exposed on every state "
+            "poll. "
             "Generation stops at generationEndSeconds. Live fast-forward publishes intermediate samples and has a "
             "lower maximumAdvanceSeconds.",
         .readState =

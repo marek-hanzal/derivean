@@ -124,7 +124,7 @@
                     </div>
                     <div id="surface-inspector-simulation" class="surface-inspector-page" style="display: none;">
                         <div id="surface-secular-thermal" class="surface-inspector-section" style="display: none;">
-                            <div class="panel-heading">Deep thermal engine</div>
+                            <div class="panel-heading">Secular thermal engine (2 562)</div>
                             <div class="metric-row"><span class="metric-label">Thermal regime</span><span id="secular-thermal-regime" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Mantle potential</span><span id="secular-mantle-temperature" class="metric-warm"></span></div>
                             <div class="metric-row"><span class="metric-label">Lower / lateral span</span><span id="secular-lower-mantle-contrast" class="metric-value"></span></div>
@@ -138,7 +138,7 @@
                             <div class="metric-row"><span class="metric-label">Step max / L1 drift</span><span id="secular-step-energy-drift" class="metric-value"></span></div>
                         </div>
                         <div id="surface-conservation-ledger" class="surface-inspector-section" style="display: none;">
-                            <div class="panel-heading">Conservation ledger</div>
+                            <div class="panel-heading">Regional cooling ledger (42)</div>
                             <div class="metric-row"><span class="metric-label">Geological eon</span><span id="ledger-geological-eon" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Radiated energy</span><span id="ledger-radiated-energy" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Absorbed solar</span><span id="ledger-absorbed-energy" class="metric-value"></span></div>

@@ -1,6 +1,9 @@
-# World authority and conservative surface transfer
+# World authority and conservative surface transfer (Archived GPU Design Reference)
 
-This is the contract for the fixed surface in [#362](https://github.com/marek-hanzal/derivean/issues/362). The [current runtime](architecture.md) and [surface cut archive](surface-cut-reference.md) establish the starting point. The [#363 geometry contract](sphere-surface-geometry.md) owns spatial identity, chart transitions, physical cell areas and face metrics.
+> [!WARNING]
+> **Archived design reference — not the active runtime contract.** This document captures the historical GPU planetary simulation design from [#362](https://github.com/marek-hanzal/derivean/issues/362) (`GpuSimulationEngine`, `GpuPlanetCellState`, 40,962 SCVT cells, `4.568 Gyr` horizon). The GPU simulation runtime has since been retired; authoritative planetary physics now runs on the CPU under the [CPU simulation contract](architecture.md#cpu-simulation-contract) and [Secular thermal and mantle convection authority](architecture.md#secular-thermal-and-mantle-convection-authority) on the `0 → 4.500 Gyr` horizon. Retained strictly for historical provenance of conceptual ideas (such as `worldRunIdentifier`, snapshot versioning, and conservative donor-limited transfer) and bibliography anchors in [docs/credits.md](credits.md#world-authority).
+
+This is the archived contract for the fixed surface in [#362](https://github.com/marek-hanzal/derivean/issues/362). The [current runtime](architecture.md) and [surface cut archive](surface-cut-reference.md) establish the starting point. The [#363 geometry contract](sphere-surface-geometry.md) owns spatial identity, chart transitions, physical cell areas and face metrics.
 
 ## Publish one world version
 
