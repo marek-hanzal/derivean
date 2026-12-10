@@ -48,6 +48,10 @@
     width: 100%;
 }
 
+.surface-map-panel .panel-heading {
+    display: block;
+}
+
 #planet-grid-panel {
     margin-top: 8dp;
     pointer-events: auto;

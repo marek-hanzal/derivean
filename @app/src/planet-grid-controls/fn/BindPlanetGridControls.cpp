@@ -39,9 +39,6 @@ void DiagnosticHud::publishPlanetGridControls(
     const auto summary = std::format("{} cells · {} edges", cellCount, edgeCount);
     setDocumentElementText(*document_, "planet-grid-summary", summary.c_str());
 
-    if (auto* button = document_->GetElementById("planet-grid-level-coarse")) {
-        button->SetClass("is-active", activeSubdivisionLevel == simulation::sphere::coarsePostImpactSubdivisionLevel);
-    }
     if (auto* button = document_->GetElementById("planet-grid-level-standard")) {
         button->SetClass("is-active", activeSubdivisionLevel == simulation::sphere::standardPlanetarySubdivisionLevel);
     }

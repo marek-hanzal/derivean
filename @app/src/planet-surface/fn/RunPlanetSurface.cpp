@@ -1,4 +1,4 @@
-// 645 lines. Cohesive desktop frame loop coordinating the single confirmed simulation snapshot across the unified globe, cooling worker, MCP bridge, HUD, and 3D explorer; pure lifecycle, guard, transition, and MCP-serialization rules live in dedicated microdomains.
+// 634 lines. Cohesive desktop frame loop coordinating the single confirmed simulation snapshot across the unified globe, cooling worker, MCP bridge, HUD, and 3D explorer; pure lifecycle, guard, transition, and MCP-serialization rules live in dedicated microdomains.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -39,7 +39,6 @@
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "post-impact-covered-melt/fn/ControlPostImpactCoveredMeltFlow.hpp"
@@ -136,14 +135,10 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         const RegionalSurfaceRelief& regionalRelief
     ) {
         const std::uint64_t revision = nextSurfaceMapRevision++;
-        render::world::PlanetSurfaceMap builtMap{};
-        if (navigation.globeSubdivisionLevel == simulation::sphere::coarsePostImpactSubdivisionLevel) {
-            builtMap = render::world::buildPlanetSurfaceMap(readings, regionalRelief, revision);
-        } else {
-            auto targetGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-                navigation.globeSubdivisionLevel, radiusMeters);
-            builtMap = render::world::buildProjectedPlanetSurfaceMap(std::move(targetGrid), readings, regionalRelief, revision);
-        }
+        auto targetGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+            navigation.globeSubdivisionLevel, radiusMeters);
+        auto builtMap = render::world::buildProjectedPlanetSurfaceMap(
+            std::move(targetGrid), readings, regionalRelief, revision);
         render::world::attachSecularThermalLayers(secularThermalState, navigation.mapMode, builtMap);
         return builtMap;
     };
@@ -445,12 +440,6 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             const auto timeControl = handlePlanetSurfaceInput(event, window, inspector, explorer, controls);
             if (inspector.takeRetryGenerationRequested() && navigation.sessionStage == PlanetSessionStage::Generating) {
                 resetToOrigin(true);
-                continue;
-            }
-            if (inspector.takeLandingConfirmationRequested() &&
-                (navigation.sessionStage == PlanetSessionStage::ChooseLanding ||
-                 navigation.sessionStage == PlanetSessionStage::GenerationInspector)) {
-                confirmPlanetLandingAtSite(window, inspector, navigation, controls, teleport, explorer, radiusMeters, hasLanded);
                 continue;
             }
             if (const auto visible = inspector.takePlanetSurfaceInspectorVisibilityChange()) {

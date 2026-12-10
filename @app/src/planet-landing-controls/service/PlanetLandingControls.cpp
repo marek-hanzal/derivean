@@ -7,15 +7,12 @@
 namespace derivean::application::ui {
 
 PlanetLandingControls::~PlanetLandingControls() {
-    if (probeEnterSurfaceButton_) probeEnterSurfaceButton_->RemoveEventListener(Rml::EventId::Click, this);
     if (retryGenerationButton_) retryGenerationButton_->RemoveEventListener(Rml::EventId::Click, this);
 }
 
 bool PlanetLandingControls::attach(Rml::ElementDocument& document) {
-    probeEnterSurfaceButton_ = document.GetElementById("probe-enter-surface");
     retryGenerationButton_ = document.GetElementById("retry-planet-generation");
-    if (!probeEnterSurfaceButton_ || !retryGenerationButton_) return false;
-    probeEnterSurfaceButton_->AddEventListener(Rml::EventId::Click, this);
+    if (!retryGenerationButton_) return false;
     retryGenerationButton_->AddEventListener(Rml::EventId::Click, this);
     return true;
 }
@@ -23,13 +20,7 @@ bool PlanetLandingControls::attach(Rml::ElementDocument& document) {
 void PlanetLandingControls::ProcessEvent(Rml::Event& event) {
     if (event.GetCurrentElement() == retryGenerationButton_) {
         retryGenerationRequested_ = true;
-    } else {
-        landingConfirmationRequested_ = true;
     }
-}
-
-bool PlanetLandingControls::takeLandingConfirmationRequested() noexcept {
-    return std::exchange(landingConfirmationRequested_, false);
 }
 
 bool PlanetLandingControls::takeRetryGenerationRequested() noexcept {

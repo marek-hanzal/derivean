@@ -1,4 +1,4 @@
-// 384 lines. Cohesive desktop HUD lifecycle, input isolation, cell probe invariance, secular thermal diagnostics, and SCVT grid control verification suite.
+// 398 lines. Cohesive desktop HUD lifecycle, input isolation, cell probe invariance, secular thermal diagnostics, and SCVT grid control verification suite.
 #include "GpuContractTests.hpp"
 
 #include "astronomy/type/PlanetaryAstronomyState.hpp"
@@ -10,7 +10,6 @@
 #include "planet-session/fn/ResolvePlanetSessionStage.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
@@ -278,16 +277,16 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         {.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}, fineGrid);
     render::world::attachSecularThermalLayers(
         secularSample, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, projectedFineMap);
-    // Verify conservative area-weighted coarsening (2,562 -> 42) preserves a localized fine anomaly's flux * area contribution.
-    for (auto& cell : secularSample.cells) cell.geothermalHeatFluxWattsPerSquareMeter = 0.080;
-    const std::size_t spikeFineCell = fineGrid->totalCellCount / 2U;
-    secularSample.cells[spikeFineCell].geothermalHeatFluxWattsPerSquareMeter = 10.080;
-    auto coarseSecularMap = render::world::buildPlanetSurfaceMap(loadedCooling, loadedRelief, 2U);
+    // Verify smooth barycentric refinement (2,562 -> 10,242) preserves geothermal range cleanly.
+    const auto highDetailGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        simulation::sphere::highDetailPlanetarySubdivisionLevel, radiusMeters);
+    auto highDetailSecularMap = render::world::buildProjectedPlanetSurfaceMap(highDetailGrid, loadedCooling, loadedRelief, 2U);
     render::world::attachSecularThermalLayers(
-        secularSample, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, coarseSecularMap);
-    const bool coarseningPreservedAnomaly =
-        coarseSecularMap.geothermalHeatFlux.maximum > 85.0 &&
-        coarseSecularMap.geothermalHeatFlux.minimum >= 79.99;
+        secularSample, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, highDetailSecularMap);
+    const bool refinementPreservedRange =
+        highDetailSecularMap.geothermalHeatFlux.values.size() == highDetailGrid->totalCellCount &&
+        highDetailSecularMap.geothermalHeatFlux.minimum >= projectedFineMap.geothermalHeatFlux.minimum - 1.0 &&
+        highDetailSecularMap.geothermalHeatFlux.maximum <= projectedFineMap.geothermalHeatFlux.maximum + 1.0;
     const std::size_t loadedCoarseRegion = coarseGrid.edges[0].firstCellIndex;
     const auto& loadedDirection = coarseGrid.cellDirections[loadedCoarseRegion];
     const glm::dvec3 probeVector{loadedDirection.coordinateX, loadedDirection.coordinateY, loadedDirection.coordinateZ};
@@ -317,12 +316,26 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux,
         projectedFineMap, probedFine.gridCellIndex, probedFine.regionIndex, true);
     context->Update();
-    const bool secularLayerLegendValid = secularOverlayClicked && coarseningPreservedAnomaly &&
+    const bool locationOnlyShowsProbeOnGlobe =
+        element("surface-cell-probe")->IsVisible(true) &&
+        !element("surface-explorer-readings")->IsVisible(true) &&
+        element("probe-cell-mantle-temperature")->GetInnerRML() == "1584.2 K";
+    const bool simulationTabClicked = clickElement("surface-inspect-simulation");
+    context->Update();
+    const bool secularLayerLegendValid = secularOverlayClicked && refinementPreservedRange &&
+        locationOnlyShowsProbeOnGlobe && simulationTabClicked &&
         secularOverlaySelected == engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux &&
         element("surface-map-scale-title")->GetInnerRML() == "Geothermal heat flux" &&
         element("surface-secular-thermal")->IsVisible(true) &&
-        element("secular-mantle-temperature")->GetInnerRML() == "1580.1 K" &&
-        element("probe-cell-mantle-temperature")->GetInnerRML() == "1584.2 K";
+        element("surface-conservation-ledger")->IsVisible(true) &&
+        element("secular-mantle-temperature")->GetInnerRML() == "1580.1 K";
+    // Switch back to Location tab so subsequent 3D transition checks see explorer readings cleanly.
+    const bool backToLocationTab = clickElement("surface-inspect-location");
+    context->Update();
+
+    const bool coarseButtonRemoved = element("planet-grid-level-coarse") == nullptr;
+    const bool gridHeadingSeparated = boxesSeparatedVertically(
+        *element("planet-grid-panel")->GetChild(0), *element("planet-grid-summary"));
 
     const bool clickedHighDetailGrid = clickElement("planet-grid-level-high-detail");
     const auto gridControlAction = hud.takePlanetGridControlAction();
@@ -355,13 +368,14 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
     const bool inspectorValid = gridPanelVisible && gridPanelSwallowedClick &&
+        coarseButtonRemoved && gridHeadingSeparated && backToLocationTab &&
         authoritativeTemperatureInvariant && projectedLidLoadDetailsVisible && secularLayerLegendValid &&
         highDetailRequested && overlayHotkeysToggled &&
         pickedInInspector && tabClearedStalePick &&
         !element("planet-generation-banner")->IsVisible(true) &&
-        element("surface-cell-probe")->IsVisible(true) &&
-        element("surface-conservation-ledger")->IsVisible(true) &&
-        !element("probe-enter-surface")->IsVisible(true) &&
+        !element("surface-cell-probe")->IsVisible(true) &&
+        element("surface-explorer-readings")->IsVisible(true) &&
+        element("probe-enter-surface") == nullptr &&
         element("jump-hundred-years")->IsVisible(true) &&
         element("jump-ten-thousand-years")->IsVisible(true) &&
         element("jump-million-years")->IsVisible(true) &&

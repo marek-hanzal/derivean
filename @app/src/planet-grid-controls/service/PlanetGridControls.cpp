@@ -9,7 +9,6 @@
 namespace derivean::application::ui {
 
 PlanetGridControls::~PlanetGridControls() {
-    if (coarseLevelButton_) coarseLevelButton_->RemoveEventListener(Rml::EventId::Click, this);
     if (standardLevelButton_) standardLevelButton_->RemoveEventListener(Rml::EventId::Click, this);
     if (highDetailLevelButton_) highDetailLevelButton_->RemoveEventListener(Rml::EventId::Click, this);
     if (toggleVoronoiGridButton_) toggleVoronoiGridButton_->RemoveEventListener(Rml::EventId::Click, this);
@@ -18,17 +17,15 @@ PlanetGridControls::~PlanetGridControls() {
 }
 
 bool PlanetGridControls::attach(Rml::ElementDocument& document) {
-    coarseLevelButton_ = document.GetElementById("planet-grid-level-coarse");
     standardLevelButton_ = document.GetElementById("planet-grid-level-standard");
     highDetailLevelButton_ = document.GetElementById("planet-grid-level-high-detail");
     toggleVoronoiGridButton_ = document.GetElementById("planet-grid-toggle-mesh");
     toggleVectorOverlayButton_ = document.GetElementById("planet-grid-toggle-vectors");
     toggleEdgeOverlayButton_ = document.GetElementById("planet-grid-toggle-edges");
-    if (!coarseLevelButton_ || !standardLevelButton_ || !highDetailLevelButton_ ||
+    if (!standardLevelButton_ || !highDetailLevelButton_ ||
         !toggleVoronoiGridButton_ || !toggleVectorOverlayButton_ || !toggleEdgeOverlayButton_) {
         return false;
     }
-    coarseLevelButton_->AddEventListener(Rml::EventId::Click, this);
     standardLevelButton_->AddEventListener(Rml::EventId::Click, this);
     highDetailLevelButton_->AddEventListener(Rml::EventId::Click, this);
     toggleVoronoiGridButton_->AddEventListener(Rml::EventId::Click, this);
@@ -39,11 +36,7 @@ bool PlanetGridControls::attach(Rml::ElementDocument& document) {
 
 void PlanetGridControls::ProcessEvent(Rml::Event& event) {
     auto* source = event.GetCurrentElement();
-    if (source == coarseLevelButton_) {
-        pendingAction_ = PlanetGridControlAction{
-            .targetSubdivisionLevel = simulation::sphere::coarsePostImpactSubdivisionLevel,
-        };
-    } else if (source == standardLevelButton_) {
+    if (source == standardLevelButton_) {
         pendingAction_ = PlanetGridControlAction{
             .targetSubdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel,
         };

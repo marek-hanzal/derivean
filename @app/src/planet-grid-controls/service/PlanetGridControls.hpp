@@ -17,7 +17,6 @@ public:
     [[nodiscard]] std::optional<PlanetGridControlAction> takeAction() noexcept;
 
 private:
-    Rml::Element* coarseLevelButton_ = nullptr;
     Rml::Element* standardLevelButton_ = nullptr;
     Rml::Element* highDetailLevelButton_ = nullptr;
     Rml::Element* toggleVoronoiGridButton_ = nullptr;

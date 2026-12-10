@@ -11,13 +11,10 @@ public:
     ~PlanetLandingControls() override;
     bool attach(Rml::ElementDocument& document);
     void ProcessEvent(Rml::Event& event) override;
-    [[nodiscard]] bool takeLandingConfirmationRequested() noexcept;
     [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
 
 private:
-    Rml::Element* probeEnterSurfaceButton_ = nullptr;
     Rml::Element* retryGenerationButton_ = nullptr;
-    bool landingConfirmationRequested_ = false;
     bool retryGenerationRequested_ = false;
 };
 

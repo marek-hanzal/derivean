@@ -93,8 +93,15 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     }
 
     const bool showInspectorDiagnostics = reading.launchMode == PlanetLaunchMode::GenerationInspector;
+    if (auto* simulationTab = document.GetElementById("surface-inspect-simulation")) {
+        simulationTab->SetProperty("display", showInspectorDiagnostics ? "inline-block" : "none");
+    }
     if (auto* probeSection = document.GetElementById("surface-cell-probe")) {
-        probeSection->SetProperty("display", showInspectorDiagnostics ? "block" : "none");
+        probeSection->SetProperty("display", showInspectorDiagnostics && reading.navigationOpen ? "block" : "none");
+    }
+    if (auto* explorerReadingsSection = document.GetElementById("surface-explorer-readings")) {
+        explorerReadingsSection->SetProperty("display",
+            showInspectorDiagnostics && reading.navigationOpen ? "none" : "block");
     }
     if (auto* secularSection = document.GetElementById("surface-secular-thermal")) {
         secularSection->SetProperty("display",
@@ -105,9 +112,6 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     }
     if (!showInspectorDiagnostics) return;
 
-    if (auto* enterSurfaceButton = document.GetElementById("probe-enter-surface")) {
-        enterSurfaceButton->SetProperty("display", reading.navigationOpen ? "block" : "none");
-    }
     const std::string gridCellLabel = cell.gridTotalCellCount > 0U
         ? std::format("{} / {} ({}-gon)", cell.gridCellIndex, cell.gridTotalCellCount, cell.gridPolygonSideCount)
         : std::to_string(cell.regionIndex);

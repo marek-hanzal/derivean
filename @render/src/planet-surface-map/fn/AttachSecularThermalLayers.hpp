@@ -8,8 +8,7 @@ namespace derivean::render::world {
 
 // Populates the geothermal heat flux (mW/m^2) and mantle potential temperature (K) diagnostic
 // layers on surfaceMap from the authoritative secular thermal state. Uses 1:1 copy on matching
-// grids, area-weighted conservative aggregation when coarsening (preserving flux * area totals),
-// and barycentric interpolation when refining. Also refreshes gradient vector/edge overlays.
+// grids (2,562 -> 2,562) and barycentric refinement on finer grids (2,562 -> 10,242).
 void attachSecularThermalLayers(
     const simulation::secularThermal::SecularThermalPlanetState& secularState,
     engine::camera::OrbitalDiagnosticOverlayMode activeOverlayMode,

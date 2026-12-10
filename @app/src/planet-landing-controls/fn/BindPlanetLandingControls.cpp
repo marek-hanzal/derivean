@@ -13,10 +13,6 @@ bool DiagnosticHud::initializePlanetLandingControls() {
     return true;
 }
 
-bool DiagnosticHud::takeLandingConfirmationRequested() noexcept {
-    return planetLandingControls_ && planetLandingControls_->takeLandingConfirmationRequested();
-}
-
 bool DiagnosticHud::takeRetryGenerationRequested() noexcept {
     return planetLandingControls_ && planetLandingControls_->takeRetryGenerationRequested();
 }

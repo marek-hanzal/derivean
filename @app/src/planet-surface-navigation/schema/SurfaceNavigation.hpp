@@ -16,7 +16,7 @@ struct SurfaceNavigation {
     engine::camera::CameraState camera;
     engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     PlanetSessionStage sessionStage = PlanetSessionStage::WorldMap;
-    std::uint32_t globeSubdivisionLevel = simulation::sphere::coarsePostImpactSubdivisionLevel;
+    std::uint32_t globeSubdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel;
     std::optional<glm::vec2> pressedAt;
     std::optional<glm::vec2> lastClickPositionPixels;
     std::uint64_t lastClickTimestampNanoseconds = 0U;

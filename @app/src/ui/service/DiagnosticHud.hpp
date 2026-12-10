@@ -78,7 +78,6 @@ public:
         PlanetSessionStage sessionStage = PlanetSessionStage::LivePlay,
         PlanetLaunchMode launchMode = PlanetLaunchMode::Player);
     bool initializePlanetLandingControls();
-    [[nodiscard]] bool takeLandingConfirmationRequested() noexcept;
     [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
     bool initializePlanetGridControls();
     [[nodiscard]] std::optional<PlanetGridControlAction> takePlanetGridControlAction() noexcept;

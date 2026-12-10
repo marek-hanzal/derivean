@@ -65,6 +65,7 @@
                 <div class="surface-inspector-tabs">
                     <button id="surface-inspect-location" class="time-jump-button is-active">Location</button>
                     <button id="surface-inspect-planet" class="time-jump-button">Planet</button>
+                    <button id="surface-inspect-simulation" class="time-jump-button" style="display: none;">Simulation</button>
                 </div>
                 <div id="surface-inspector-scroll" class="surface-inspector-scroll">
                     <div id="surface-inspector-location" class="surface-inspector-page">
@@ -80,8 +81,45 @@
                             <div class="metric-row"><span class="metric-label">Melt / lithosphere</span><span id="probe-cell-melt-lithosphere" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Solid lid depth</span><span id="probe-cell-solid-depth" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface elevation</span><span id="probe-cell-elevation" class="metric-value"></span></div>
-                            <button id="probe-enter-surface" class="time-jump-button map-layer-button">Enter 3D surface here</button>
                         </div>
+                        <div id="surface-explorer-readings" class="surface-inspector-section">
+                            <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="surface-local-solar-time" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Region</span><span id="surface-region" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Regional temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
+                            <div class="metric-row"><span class="metric-label">Regional solid layer</span><span id="surface-solid-depth" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Height above ground</span><span id="surface-altitude" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
+                            <div id="surface-vertical-speed-row" class="metric-row"><span class="metric-label">Vertical speed</span><span id="surface-vertical-speed" class="metric-value"></span></div>
+                            <div id="surface-cruise-speed-row" class="metric-row"><span class="metric-label">Cruise speed</span><span id="surface-cruise-speed" class="metric-value"></span></div>
+                            <div id="surface-visible-chunks-row" class="metric-row"><span class="metric-label">Visible terrain chunks</span><span id="surface-visible-chunks" class="metric-value"></span></div>
+                        </div>
+                    </div>
+                    <div id="surface-inspector-planet" class="surface-inspector-page" style="display: none;">
+                        <div id="surface-planet-size" class="surface-inspector-section">
+                            <div class="panel-heading">Planet size</div>
+                            <div class="metric-row"><span class="metric-label">Reference radius</span><span id="planet-reference-radius" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Equivalent radius</span><span id="planet-equivalent-radius" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Equiv. circumference</span><span id="planet-equivalent-circumference" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Circ. change since start</span><span id="planet-circumference-change" class="metric-value"></span></div>
+                        </div>
+                        <div id="surface-planet-astronomy" class="surface-inspector-section">
+                            <div class="panel-heading">Orbit and Moon</div>
+                            <div class="metric-row"><span class="metric-label">Mean solar day</span><span id="surface-solar-day-length" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Moon diameter / distance</span><span id="surface-lunar-size" class="metric-value"></span></div>
+                        </div>
+                        <div id="surface-impact-origin" class="surface-inspector-section">
+                            <div class="panel-heading">After Theia</div>
+                            <div class="metric-row"><span class="metric-label">Initial surface</span><span id="impact-initial-surface-temperature" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Inherited iron core</span><span id="impact-core-mass-share" class="metric-value"></span></div>
+                            <div class="time-jump-group">
+                                <button id="previous-impact-seed" class="time-jump-button">Prev seed</button>
+                                <button id="next-impact-seed" class="time-jump-button">Next seed</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="surface-inspector-simulation" class="surface-inspector-page" style="display: none;">
                         <div id="surface-secular-thermal" class="surface-inspector-section" style="display: none;">
                             <div class="panel-heading">Deep thermal engine</div>
                             <div class="metric-row"><span class="metric-label">Thermal regime</span><span id="secular-thermal-regime" class="metric-value"></span></div>
@@ -106,37 +144,6 @@
                             <div class="metric-row"><span class="metric-label">Total generation time</span><span id="benchmark-total-time" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Completed steps</span><span id="benchmark-step-count" class="metric-value"></span></div>
                         </div>
-                        <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
-                        <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="surface-local-solar-time" class="metric-value"></span></div>
-                        <div class="metric-row"><span class="metric-label">Mean solar day</span><span id="surface-solar-day-length" class="metric-value"></span></div>
-                        <div class="metric-row"><span class="metric-label">Moon diameter / distance</span><span id="surface-lunar-size" class="metric-value"></span></div>
-                        <div class="metric-row"><span class="metric-label">Region</span><span id="surface-region" class="metric-value"></span></div>
-                        <div class="metric-row"><span class="metric-label">Regional temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
-                        <div class="metric-row"><span class="metric-label">Regional solid layer</span><span id="surface-solid-depth" class="metric-value"></span></div>
-                        <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>
-                        <div class="metric-row"><span class="metric-label">Height above ground</span><span id="surface-altitude" class="metric-value"></span></div>
-                        <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
-                        <div id="surface-vertical-speed-row" class="metric-row"><span class="metric-label">Vertical speed</span><span id="surface-vertical-speed" class="metric-value"></span></div>
-                        <div id="surface-cruise-speed-row" class="metric-row"><span class="metric-label">Cruise speed</span><span id="surface-cruise-speed" class="metric-value"></span></div>
-                        <div id="surface-visible-chunks-row" class="metric-row"><span class="metric-label">Visible terrain chunks</span><span id="surface-visible-chunks" class="metric-value"></span></div>
-                    </div>
-                    <div id="surface-inspector-planet" class="surface-inspector-page" style="display: none;">
-                        <div id="surface-planet-size" class="surface-inspector-section">
-                            <div class="panel-heading">Planet size</div>
-                            <div class="metric-row"><span class="metric-label">Reference radius</span><span id="planet-reference-radius" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Equivalent radius</span><span id="planet-equivalent-radius" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Equiv. circumference</span><span id="planet-equivalent-circumference" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Circ. change since start</span><span id="planet-circumference-change" class="metric-value"></span></div>
-                        </div>
-                        <div id="surface-impact-origin" class="surface-inspector-section">
-                            <div class="panel-heading">After Theia</div>
-                            <div class="metric-row"><span class="metric-label">Initial surface</span><span id="impact-initial-surface-temperature" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Inherited iron core</span><span id="impact-core-mass-share" class="metric-value"></span></div>
-                            <div class="time-jump-group">
-                                <button id="previous-impact-seed" class="time-jump-button">Prev seed</button>
-                                <button id="next-impact-seed" class="time-jump-button">Next seed</button>
-                            </div>
-                        </div>
                     </div>
                 </div>
             </div>
@@ -154,7 +161,6 @@
                     <div class="panel-heading">Voronoi mesh</div>
                     <div id="planet-grid-summary" class="surface-clock-status"></div>
                     <div class="time-jump-group">
-                        <button id="planet-grid-level-coarse" class="time-jump-button">42</button>
                         <button id="planet-grid-level-standard" class="time-jump-button">2 562</button>
                         <button id="planet-grid-level-high-detail" class="time-jump-button">10 242</button>
                     </div>

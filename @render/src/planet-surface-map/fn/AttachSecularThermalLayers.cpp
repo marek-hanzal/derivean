@@ -5,7 +5,6 @@
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
-#include <vector>
 
 namespace derivean::render::world {
 
@@ -25,27 +24,6 @@ void colorSecularLayer(PlanetSurfaceMapLayer& layer) {
         const double fraction = high > low ? (layer.values[cellIndex] - low) / (high - low) : 0.5;
         layer.colors[cellIndex] = {surfaceMapColor(fraction), 1.0f};
     }
-}
-
-void sampleCellBarycentric(
-    const simulation::secularThermal::SecularThermalPlanetState& secularState,
-    const simulation::math::Vector3Double& targetDirection,
-    std::uint32_t& hintTriangleIndex,
-    double& fluxMilliwattsOut,
-    double& mantleKelvinOut
-) noexcept {
-    const auto location = simulation::sphere::locateDelaunayBarycentricWithHint(
-        *secularState.grid, targetDirection, hintTriangleIndex);
-    double fluxMilliwatts = 0.0;
-    double mantleKelvin = 0.0;
-    for (std::size_t cornerSlot = 0U; cornerSlot < 3U; ++cornerSlot) {
-        const auto& sourceCell = secularState.cells[location.vertexCellIndices[cornerSlot]];
-        const double weight = location.barycentricWeights[cornerSlot];
-        fluxMilliwatts += weight * (sourceCell.geothermalHeatFluxWattsPerSquareMeter * 1.0e3);
-        mantleKelvin += weight * sourceCell.mantlePotentialTemperatureKelvin;
-    }
-    fluxMilliwattsOut = fluxMilliwatts;
-    mantleKelvinOut = mantleKelvin;
 }
 
 } // namespace
@@ -79,13 +57,11 @@ void attachSecularThermalLayers(
     }
 
     const auto& targetGrid = *surfaceMap.grid;
-    const auto& sourceGrid = *secularState.grid;
     const std::size_t targetCellCount = targetGrid.totalCellCount;
-    const std::size_t sourceCellCount = sourceGrid.totalCellCount;
     surfaceMap.geothermalHeatFlux.values.resize(targetCellCount);
     surfaceMap.mantlePotentialTemperature.values.resize(targetCellCount);
 
-    if (surfaceMap.grid.get() == secularState.grid.get() && sourceCellCount == targetCellCount) {
+    if (surfaceMap.grid.get() == secularState.grid.get() && secularState.cells.size() == targetCellCount) {
         for (std::size_t cellIndex = 0U; cellIndex < targetCellCount; ++cellIndex) {
             const auto& cell = secularState.cells[cellIndex];
             surfaceMap.geothermalHeatFlux.values[cellIndex] =
@@ -93,40 +69,21 @@ void attachSecularThermalLayers(
             surfaceMap.mantlePotentialTemperature.values[cellIndex] =
                 cell.mantlePotentialTemperatureKelvin;
         }
-    } else if (targetCellCount < sourceCellCount) {
-        // Conservative area-weighted coarsening: aggregate every fine cell into its owning coarse
-        // Voronoi cell so localized geothermal anomalies and global flux * area power are preserved.
-        std::vector<double> fluxAreaNumerator(targetCellCount, 0.0);
-        std::vector<double> mantleAreaNumerator(targetCellCount, 0.0);
-        std::vector<double> aggregatedAreaDenominator(targetCellCount, 0.0);
-        for (std::size_t fineIndex = 0U; fineIndex < sourceCellCount; ++fineIndex) {
-            const std::uint32_t coarseIndex = simulation::sphere::locateVoronoiCell(
-                targetGrid, sourceGrid.cellDirections[fineIndex]);
-            const double fineArea = sourceGrid.cellAreasSquareMeters[fineIndex];
-            const auto& sourceCell = secularState.cells[fineIndex];
-            fluxAreaNumerator[coarseIndex] += (sourceCell.geothermalHeatFluxWattsPerSquareMeter * 1.0e3) * fineArea;
-            mantleAreaNumerator[coarseIndex] += sourceCell.mantlePotentialTemperatureKelvin * fineArea;
-            aggregatedAreaDenominator[coarseIndex] += fineArea;
-        }
-        std::uint32_t hintTriangleIndex = 0U;
-        for (std::size_t coarseIndex = 0U; coarseIndex < targetCellCount; ++coarseIndex) {
-            if (aggregatedAreaDenominator[coarseIndex] > 0.0) {
-                surfaceMap.geothermalHeatFlux.values[coarseIndex] =
-                    fluxAreaNumerator[coarseIndex] / aggregatedAreaDenominator[coarseIndex];
-                surfaceMap.mantlePotentialTemperature.values[coarseIndex] =
-                    mantleAreaNumerator[coarseIndex] / aggregatedAreaDenominator[coarseIndex];
-            } else {
-                sampleCellBarycentric(secularState, targetGrid.cellDirections[coarseIndex], hintTriangleIndex,
-                    surfaceMap.geothermalHeatFlux.values[coarseIndex],
-                    surfaceMap.mantlePotentialTemperature.values[coarseIndex]);
-            }
-        }
     } else {
         std::uint32_t hintTriangleIndex = 0U;
         for (std::size_t cellIndex = 0U; cellIndex < targetCellCount; ++cellIndex) {
-            sampleCellBarycentric(secularState, targetGrid.cellDirections[cellIndex], hintTriangleIndex,
-                surfaceMap.geothermalHeatFlux.values[cellIndex],
-                surfaceMap.mantlePotentialTemperature.values[cellIndex]);
+            const auto location = simulation::sphere::locateDelaunayBarycentricWithHint(
+                *secularState.grid, targetGrid.cellDirections[cellIndex], hintTriangleIndex);
+            double fluxMilliwatts = 0.0;
+            double mantleKelvin = 0.0;
+            for (std::size_t cornerSlot = 0U; cornerSlot < 3U; ++cornerSlot) {
+                const auto& sourceCell = secularState.cells[location.vertexCellIndices[cornerSlot]];
+                const double weight = location.barycentricWeights[cornerSlot];
+                fluxMilliwatts += weight * (sourceCell.geothermalHeatFluxWattsPerSquareMeter * 1.0e3);
+                mantleKelvin += weight * sourceCell.mantlePotentialTemperatureKelvin;
+            }
+            surfaceMap.geothermalHeatFlux.values[cellIndex] = fluxMilliwatts;
+            surfaceMap.mantlePotentialTemperature.values[cellIndex] = mantleKelvin;
         }
     }
 
