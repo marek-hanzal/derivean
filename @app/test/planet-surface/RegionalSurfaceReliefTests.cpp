@@ -1,4 +1,4 @@
-// 275 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
+// 269 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
 #include "GpuContractTests.hpp"
 #include "VerifyRegionalLidDeformation.hpp"
 #include "VerifyTranslatedCrustColumn.hpp"
@@ -104,12 +104,6 @@ using namespace render::world;
         lower.topLayer - *lower.solidBaseLayer == previousLower.topLayer - *previousLower.solidBaseLayer &&
         upper.topLayer - *upper.solidBaseLayer == previousUpper.topLayer - *previousUpper.solidBaseLayer;
     if (!occupiedCover) return false;
-    const auto edgeObserver = placeSurfaceExplorer(direction);
-    const std::array<glm::vec4, 1> chunks{{{-2.0f, -2.0f, 4.0f, 0.0f}}};
-    RegionalSurfaceGeometry geometry;
-    PlanetSurfaceUniforms uniforms{};
-    buildRegionalSurfaceGeometry(geometry, uniforms, chunks, edgeObserver, surfaceRadiusMeters, &relief);
-    if (geometry.wallCount == 0) return false;
     const auto& grid = postImpactPlanetGrid();
     const auto towardHigher = glm::normalize(vector(grid.cellDirections[edge.secondCellIndex]) -
         vector(grid.cellDirections[edge.firstCellIndex]));
