@@ -76,9 +76,23 @@
                             <div class="metric-row"><span class="metric-label">Cooling region</span><span id="probe-cell-region" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="probe-cell-temperature" class="metric-warm"></span></div>
+                            <div class="metric-row"><span class="metric-label">Mantle potential</span><span id="probe-cell-mantle-temperature" class="metric-warm"></span></div>
+                            <div class="metric-row"><span class="metric-label">Geothermal flux</span><span id="probe-cell-geothermal-flux" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Melt / lithosphere</span><span id="probe-cell-melt-lithosphere" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Solid lid depth</span><span id="probe-cell-solid-depth" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface elevation</span><span id="probe-cell-elevation" class="metric-value"></span></div>
                             <button id="probe-enter-surface" class="time-jump-button map-layer-button">Enter 3D surface here</button>
+                        </div>
+                        <div id="surface-secular-thermal" class="surface-inspector-section" style="display: none;">
+                            <div class="panel-heading">Deep thermal engine</div>
+                            <div class="metric-row"><span class="metric-label">Thermal regime</span><span id="secular-thermal-regime" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Mantle potential</span><span id="secular-mantle-temperature" class="metric-warm"></span></div>
+                            <div class="metric-row"><span class="metric-label">Geothermal flux</span><span id="secular-geothermal-flux" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Radiogenic power</span><span id="secular-radiogenic-power" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Core boundary / inner</span><span id="secular-core-state" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Core boundary flux</span><span id="secular-core-boundary-power" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Solar constant</span><span id="secular-solar-constant" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Secular energy drift</span><span id="secular-energy-drift" class="metric-value"></span></div>
                         </div>
                         <div id="surface-conservation-ledger" class="surface-inspector-section" style="display: none;">
                             <div class="panel-heading">Conservation ledger</div>
@@ -132,6 +146,8 @@
                     <div class="panel-heading">Map layers</div>
                     <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Surface</button>
                     <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
+                    <button id="overlay-geothermal-heat-flux" class="time-jump-button map-layer-button" style="display: none;">Geothermal flux</button>
+                    <button id="overlay-mantle-potential-temperature" class="time-jump-button map-layer-button" style="display: none;">Mantle temperature</button>
                     <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
                     <button id="overlay-lid-load" class="time-jump-button map-layer-button">Lid load</button>
                 </div>

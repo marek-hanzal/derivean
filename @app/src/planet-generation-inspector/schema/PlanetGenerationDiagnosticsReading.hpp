@@ -2,12 +2,14 @@
 
 #include "planet-chronology/schema/GeologicalEon.hpp"
 #include "planet-conservation/schema/PlanetConservationLedger.hpp"
+#include "planet-generation-inspector/schema/SecularThermalDiagnosticsReading.hpp"
 #include "planet-session/schema/GenerationBenchmarkMetrics.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
 #include "planet-session/schema/PlanetSessionStage.hpp"
 #include "planet-session/schema/ProbedPlanetCell.hpp"
 
 #include <cstdint>
+#include <optional>
 
 namespace derivean::application {
 
@@ -24,6 +26,7 @@ struct PlanetGenerationDiagnosticsReading {
     simulation::planetConservation::PlanetConservationLedger conservationLedger{};
     GenerationBenchmarkMetrics benchmark{};
     ProbedPlanetCell probedCell{};
+    std::optional<SecularThermalDiagnosticsReading> secularThermal;
 };
 
 } // namespace derivean::application

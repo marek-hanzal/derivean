@@ -13,7 +13,7 @@ namespace derivean::application::ui {
 
 void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
     const render::world::PlanetSurfaceMap& map, std::size_t localRegion,
-    std::optional<std::size_t> authoritativeCoolingRegion) {
+    std::optional<std::size_t> authoritativeCoolingRegion, bool showSecularThermalLayers) {
     if (document_ == nullptr) return;
     auto* panels = document_->GetElementById("surface-map-panels");
     auto* legend = document_->GetElementById("surface-map-scale");
@@ -31,9 +31,36 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     document_->GetElementById("overlay-thermal-state")->SetClass("is-active", mode == ThermalState);
     document_->GetElementById("overlay-cooling-relief")->SetClass("is-active", mode == CoolingRelief);
     document_->GetElementById("overlay-lid-load")->SetClass("is-active", mode == LidLoad);
+    if (auto* geothermalButton = document_->GetElementById("overlay-geothermal-heat-flux")) {
+        geothermalButton->SetProperty("display", showSecularThermalLayers ? "block" : "none");
+        geothermalButton->SetClass("is-active", mode == GeothermalHeatFlux);
+    }
+    if (auto* mantleButton = document_->GetElementById("overlay-mantle-potential-temperature")) {
+        mantleButton->SetProperty("display", showSecularThermalLayers ? "block" : "none");
+        mantleButton->SetClass("is-active", mode == MantlePotentialTemperature);
+    }
     if (!layer) return;
     if (mode == LidLoad) {
         publishRegionalLidLoadLegend(*document_, *layer, localRegion);
+    } else if (mode == GeothermalHeatFlux) {
+        const bool highFluxWatts = std::abs(layer->maximum) >= 1000.0;
+        const double displayScale = highFluxWatts ? 1.0e-3 : 1.0;
+        const char* valueFormat = highFluxWatts ? "%.1f W/m²" : "%.2f mW/m²";
+        const char* rangeFormat = highFluxWatts ? "Δ %.1f W/m²" : "Δ %.2f mW/m²";
+        const char* locationFormat = highFluxWatts ? "Here %.1f W/m²" : "Here %.2f mW/m²";
+        const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        setDocumentElementText(*document_, "surface-map-scale-title", "Geothermal heat flux");
+        setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum * displayScale);
+        setDocumentElementNumber(*document_, "surface-map-maximum", valueFormat, layer->maximum * displayScale);
+        setDocumentElementNumber(*document_, "surface-map-range", rangeFormat, (layer->maximum - layer->minimum) * displayScale);
+        setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue * displayScale);
+    } else if (mode == MantlePotentialTemperature) {
+        const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        setDocumentElementText(*document_, "surface-map-scale-title", "Mantle potential temperature");
+        setDocumentElementNumber(*document_, "surface-map-minimum", "%.1f K", layer->minimum);
+        setDocumentElementNumber(*document_, "surface-map-maximum", "%.1f K", layer->maximum);
+        setDocumentElementNumber(*document_, "surface-map-range", "Δ %.1f K", layer->maximum - layer->minimum);
+        setDocumentElementNumber(*document_, "surface-map-here", "Here %.1f K", localValue);
     } else {
         const bool elevation = mode == CoolingRelief;
         const bool fineElevation = elevation && std::abs(layer->minimum) < 1.0 && std::abs(layer->maximum) < 1.0;

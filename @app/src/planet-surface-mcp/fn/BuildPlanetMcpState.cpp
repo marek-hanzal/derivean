@@ -35,6 +35,30 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);
     const double progressFraction = computePlanetGenerationProgressFraction(input.confirmedClock);
 
+    const auto secularThermalReadings = input.secularThermal != nullptr ? nlohmann::json{
+        {"meanMantlePotentialTemperatureKelvin", input.secularThermal->meanMantlePotentialTemperatureKelvin},
+        {"meanSurfaceTemperatureKelvin", input.secularThermal->meanSurfaceTemperatureKelvin},
+        {"meanGeothermalHeatFluxWattsPerSquareMeter", input.secularThermal->meanGeothermalHeatFluxWattsPerSquareMeter},
+        {"totalGeothermalPowerWatts", input.secularThermal->totalGeothermalPowerWatts},
+        {"meanMantleMeltFraction", input.secularThermal->meanMantleMeltFraction},
+        {"radiogenicPowerWatts", input.secularThermal->radiogenicPowerWatts},
+        {"coreMantleBoundaryTemperatureKelvin", input.secularThermal->coreMantleBoundaryTemperatureKelvin},
+        {"coreMantleBoundaryTotalPowerWatts", input.secularThermal->coreMantleBoundaryTotalPowerWatts},
+        {"innerCoreRadiusMeters", input.secularThermal->innerCoreRadiusMeters},
+        {"solarConstantWattsPerSquareMeter", input.secularThermal->solarConstantWattsPerSquareMeter},
+        {"relativeEnergyBalanceResidual", input.secularThermal->relativeEnergyBalanceResidual},
+        {"energyBalanceWithinTolerance", input.secularThermal->energyBalanceWithinTolerance},
+        {"isMagmaOceanLockedUp", input.secularThermal->isMagmaOceanLockedUp},
+        {"magmaOceanLockupAgeYears", input.secularThermal->magmaOceanLockupAgeYears
+            ? nlohmann::json(*input.secularThermal->magmaOceanLockupAgeYears) : nlohmann::json(nullptr)},
+        {"innerCoreNucleationAgeYears", input.secularThermal->innerCoreNucleationAgeYears
+            ? nlohmann::json(*input.secularThermal->innerCoreNucleationAgeYears) : nlohmann::json(nullptr)},
+        {"probedMantlePotentialTemperatureKelvin", input.secularThermal->probedMantlePotentialTemperatureKelvin},
+        {"probedGeothermalHeatFluxWattsPerSquareMeter", input.secularThermal->probedGeothermalHeatFluxWattsPerSquareMeter},
+        {"probedMantleMeltFraction", input.secularThermal->probedMantleMeltFraction},
+        {"probedThermalLithosphereThicknessMeters", input.secularThermal->probedThermalLithosphereThicknessMeters},
+    } : nlohmann::json(nullptr);
+
     return nlohmann::json{
         {"scene", "planet_surface"},
         {"status", input.failed ? "failed" : input.computing ? "computing" : "ready"},
@@ -119,6 +143,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"lunarKind", ui::nameOfLunarEclipse(input.skyObservation.lunarEclipse)},
             {"moonAboveHorizon", input.skyObservation.moonAboveHorizon},
         }},
+        {"secularThermal", secularThermalReadings},
         {"physics", std::move(physics)},
     };
 }

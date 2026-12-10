@@ -3,6 +3,7 @@
 
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
+#include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "threading/service/NativeThreadPool.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -55,6 +56,78 @@ namespace {
         std::this_thread::sleep_for(1ms);
     }
     return false;
+}
+
+[[nodiscard]] bool verifySecularWorkerPathIndependence() {
+    using namespace std::chrono_literals;
+    constexpr double yearSeconds = 365.25 * 86400.0;
+    SurfaceCoolingWorker worker;
+    const auto waitForSnapshot = [&](const SurfaceCoolingRequest& request) -> std::optional<SurfaceCoolingSnapshot> {
+        worker.request(request);
+        const auto deadline = std::chrono::steady_clock::now() + 10s;
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (auto snapshot = worker.takeReady()) {
+                return snapshot;
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        return std::nullopt;
+    };
+    const auto sameSecular = [](
+        const simulation::secularThermal::SecularThermalPlanetState& first,
+        const simulation::secularThermal::SecularThermalPlanetState& second
+    ) {
+        if (first.elapsedSeconds != second.elapsedSeconds ||
+            first.cells.size() != second.cells.size() ||
+            first.core.coreMantleBoundaryTemperatureKelvin != second.core.coreMantleBoundaryTemperatureKelvin ||
+            first.ledger.relativeEnergyBalanceResidual != second.ledger.relativeEnergyBalanceResidual) {
+            return false;
+        }
+        for (std::size_t cellIndex = 0U; cellIndex < first.cells.size(); ++cellIndex) {
+            if (first.cells[cellIndex].surfaceTemperatureKelvin != second.cells[cellIndex].surfaceTemperatureKelvin ||
+                first.cells[cellIndex].mantlePotentialTemperatureKelvin != second.cells[cellIndex].mantlePotentialTemperatureKelvin) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    const SurfaceCoolingRequest oneThousandYears{
+        {1000.0 * yearSeconds},
+        simulation::postImpact::referenceImpactThermalSeed,
+        std::nullopt,
+        true,
+        simulation::sphere::coarsePostImpactSubdivisionLevel,
+    };
+    const SurfaceCoolingRequest fiveHundredYears{
+        {500.0 * yearSeconds},
+        simulation::postImpact::referenceImpactThermalSeed,
+        std::nullopt,
+        true,
+        simulation::sphere::coarsePostImpactSubdivisionLevel,
+    };
+
+    const auto direct = waitForSnapshot(oneThousandYears);
+    const auto midpoint = waitForSnapshot(fiveHundredYears);
+    const auto viaMidpoint = waitForSnapshot(oneThousandYears);
+
+    // Supersede a long 4.5 Gyr secular request mid-flight and confirm the replacement target matches identically.
+    worker.request({
+        {4.5e9 * yearSeconds},
+        simulation::postImpact::referenceImpactThermalSeed,
+        std::nullopt,
+        true,
+        simulation::sphere::coarsePostImpactSubdivisionLevel,
+    });
+    std::this_thread::sleep_for(2ms);
+    const auto afterCancel = waitForSnapshot(oneThousandYears);
+
+    return direct && direct->cooling && direct->secularThermal &&
+        midpoint && midpoint->cooling && midpoint->secularThermal &&
+        viaMidpoint && viaMidpoint->cooling && viaMidpoint->secularThermal &&
+        afterCancel && afterCancel->cooling && afterCancel->secularThermal &&
+        sameSecular(*direct->secularThermal, *viaMidpoint->secularThermal) &&
+        sameSecular(*direct->secularThermal, *afterCancel->secularThermal);
 }
 
 [[nodiscard]] bool verifySeededReplay() {
@@ -134,10 +207,12 @@ bool verifySurfaceCoolingSession() {
         fractured->lidDeformation && fractured->lidDeformation->shear.contacts.front().bands.front().fractureAgeSeconds;
     const bool cancelled = verifySupersededRequest();
     const bool seedReplay = verifySeededReplay();
-    const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled && loadedLid && faultReplay;
-    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded lid=%d seed replay=%d fault replay=%d\n",
+    const bool secularPathIndependent = verifySecularWorkerPathIndependence();
+    const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots &&
+        cancelled && loadedLid && faultReplay && secularPathIndependent;
+    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded lid=%d seed replay=%d fault replay=%d secular path=%d\n",
         passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled, loadedLid,
-        seedReplay, faultReplay);
+        seedReplay, faultReplay, secularPathIndependent);
     return passed;
 }
 

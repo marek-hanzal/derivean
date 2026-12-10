@@ -1,9 +1,12 @@
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
 
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
+#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
+#include "secular-thermal/fn/StepSecularThermalPlanet.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "threading/fn/PreferredNativeWorkerCount.hpp"
 #include "threading/service/NativeThreadPool.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -66,6 +69,7 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
             }};
     }
     SurfaceCoolingSession session;
+    std::optional<simulation::secularThermal::SecularThermalPlanetState> secularCanonicalSession;
     std::unique_lock lock(mutex_);
     while (wake_.wait(lock, stop, [&] { return pendingRequest_.has_value(); }) && !stop.stop_requested()) {
         const auto request = *std::exchange(pendingRequest_, std::nullopt);
@@ -74,19 +78,57 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
         activeRequest_ = std::stop_source{};
         const auto cancellation = activeRequest_.get_token();
         lock.unlock();
-        if (reset) session = {};
+        if (reset) {
+            session = {};
+            secularCanonicalSession.reset();
+        }
         std::optional<simulation::postImpact::PostImpactPlanetCooling> result;
+        std::optional<simulation::secularThermal::SecularThermalPlanetState> secularResult;
         const auto stepStartTime = std::chrono::steady_clock::now();
         try {
             result = sampleSurfaceCooling(session, request, cancellation, executor);
+            if (result && request.evaluateSecularThermal && !cancellation.stop_requested()) {
+                const double targetSeconds = std::max(0.0, simulation::time::toTotalSeconds(request.clock));
+                const bool needsReinitialize = !secularCanonicalSession ||
+                    secularCanonicalSession->configuration.impactSeed != request.impactSeed ||
+                    secularCanonicalSession->configuration.subdivisionLevel != request.secularSubdivisionLevel ||
+                    targetSeconds < secularCanonicalSession->elapsedSeconds;
+                if (needsReinitialize) {
+                    simulation::secularThermal::SecularThermalConfiguration configuration{};
+                    configuration.impactSeed = request.impactSeed;
+                    configuration.subdivisionLevel = request.secularSubdivisionLevel;
+                    secularCanonicalSession = simulation::secularThermal::initializeSecularThermalPlanet(configuration);
+                }
+                simulation::secularThermal::SecularThermalPlanetState sampledState{};
+                const bool canonicalAdvanced = simulation::secularThermal::advanceSecularThermalCanonicalSteps(
+                    *secularCanonicalSession, targetSeconds, cancellation);
+                const bool sampled = canonicalAdvanced &&
+                    simulation::secularThermal::sampleSecularThermalPlanetAtTarget(
+                        *secularCanonicalSession, targetSeconds, sampledState, cancellation);
+                if (sampled) {
+                    secularResult = std::move(sampledState);
+                } else {
+                    if (!cancellation.stop_requested()) {
+                        std::fprintf(stderr, "[surface] Secular thermal step failed for target %.3f s\n", targetSeconds);
+                    }
+                    result.reset();
+                }
+            }
         } catch (const std::exception& failure) {
+            result.reset();
+            secularResult.reset();
             std::fprintf(stderr, "[surface] Cooling request failed: %s\n", failure.what());
         }
         const double computeWallMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStartTime).count();
         lock.lock();
         if (revision == revision_ && !stop.stop_requested()) {
-            ready_ = SurfaceCoolingSnapshot{request.clock, std::move(result), computeWallMilliseconds};
+            ready_ = SurfaceCoolingSnapshot{
+                request.clock,
+                std::move(result),
+                computeWallMilliseconds,
+                std::move(secularResult),
+            };
         }
     }
 }

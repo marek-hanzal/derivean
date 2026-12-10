@@ -10,6 +10,8 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     ThermalState = 2U,
     CoolingRelief = 10U,
     LidLoad = 11U,
+    GeothermalHeatFlux = 12U,
+    MantlePotentialTemperature = 13U,
 };
 
 } // namespace derivean::engine::camera

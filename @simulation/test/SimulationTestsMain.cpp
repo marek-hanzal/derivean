@@ -8,6 +8,7 @@ int runVoronoiAndGeographyTests();
 int runMaterialPropertiesTests();
 int runRadiogenicAndPhaseEquilibriumTests();
 int runPlanetConservationAndEonTests();
+int runSecularThermalPlanetTests();
 int runPostImpactInitialStateTests();
 int runPostImpactCoolingTests();
 int runPostImpactConvectionTests();
@@ -38,6 +39,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {"materialProperties", derivean::simulation::test::runMaterialPropertiesTests},
     {"radiogenicAndPhaseEquilibrium", derivean::simulation::test::runRadiogenicAndPhaseEquilibriumTests},
     {"planetConservationAndEon", derivean::simulation::test::runPlanetConservationAndEonTests},
+    {"secularThermalPlanet", derivean::simulation::test::runSecularThermalPlanetTests},
     {"mixtureCooling", derivean::simulation::test::runMixtureCoolingTests},
     {"postImpactInitialState", derivean::simulation::test::runPostImpactInitialStateTests},
     {"postImpactCooling", derivean::simulation::test::runPostImpactCoolingTests},

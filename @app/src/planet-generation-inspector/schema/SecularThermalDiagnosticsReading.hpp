@@ -1,0 +1,33 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+
+namespace derivean::application {
+
+struct SecularThermalDiagnosticsReading {
+    double meanMantlePotentialTemperatureKelvin = 0.0;
+    double meanSurfaceTemperatureKelvin = 0.0;
+    double meanGeothermalHeatFluxWattsPerSquareMeter = 0.0;
+    double totalGeothermalPowerWatts = 0.0;
+    double meanMantleMeltFraction = 0.0;
+    double radiogenicPowerWatts = 0.0;
+    double coreMantleBoundaryTemperatureKelvin = 0.0;
+    double coreMantleBoundaryTotalPowerWatts = 0.0;
+    double innerCoreRadiusMeters = 0.0;
+    double solarConstantWattsPerSquareMeter = 0.0;
+    double relativeEnergyBalanceResidual = 0.0;
+    bool energyBalanceWithinTolerance = true;
+    bool isMagmaOceanLockedUp = false;
+    std::optional<double> magmaOceanLockupAgeYears;
+    std::optional<double> innerCoreNucleationAgeYears;
+    std::uint64_t completedSubstepCount = 0U;
+
+    // Local values at the currently probed surface direction.
+    double probedMantlePotentialTemperatureKelvin = 0.0;
+    double probedGeothermalHeatFluxWattsPerSquareMeter = 0.0;
+    double probedMantleMeltFraction = 0.0;
+    double probedThermalLithosphereThicknessMeters = 0.0;
+};
+
+} // namespace derivean::application

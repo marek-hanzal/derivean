@@ -1,4 +1,4 @@
-// 599 lines. Cohesive desktop frame loop coordinating the single confirmed simulation snapshot across the unified globe, cooling worker, MCP bridge, HUD, and 3D explorer; pure lifecycle, guard, transition, and MCP-serialization rules live in dedicated microdomains.
+// 632 lines. Cohesive desktop frame loop coordinating the single confirmed simulation snapshot across the unified globe, cooling worker, MCP bridge, HUD, and 3D explorer; pure lifecycle, guard, transition, and MCP-serialization rules live in dedicated microdomains.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -17,6 +17,7 @@
 #include "planet-conservation/fn/ComputePlanetConservationLedger.hpp"
 #include "planet-event-mcp/fn/ReadPlanetEventsMcp.hpp"
 #include "planet-event-navigation/fn/ApplyPlanetEventMapAction.hpp"
+#include "planet-generation-inspector/fn/BuildSecularThermalDiagnosticsReading.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-session/fn/BuildProbedPlanetCell.hpp"
 #include "planet-session/fn/PlanetSessionInputGuard.hpp"
@@ -37,6 +38,7 @@
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
@@ -45,6 +47,7 @@
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
 #include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
+#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -119,18 +122,29 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         coolingReadings, simulation::postImpact::postImpactPlanetGrid());
     SurfaceRelief terrain{};
     terrain.regions = buildRegionalSurfaceRelief(coolingReadings, radiusMeters);
+    const auto makeInitialSecularThermalState = [&](std::uint64_t seed) {
+        simulation::secularThermal::SecularThermalConfiguration configuration{};
+        configuration.impactSeed = seed;
+        configuration.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel;
+        return simulation::secularThermal::initializeSecularThermalPlanet(configuration);
+    };
+    auto secularThermalState = makeInitialSecularThermalState(activeImpactSeed);
     std::uint64_t nextSurfaceMapRevision = 1U;
     const auto buildActiveSurfaceMap = [&](
         const simulation::postImpact::PostImpactPlanetCooling& readings,
         const RegionalSurfaceRelief& regionalRelief
     ) {
         const std::uint64_t revision = nextSurfaceMapRevision++;
+        render::world::PlanetSurfaceMap builtMap{};
         if (navigation.globeSubdivisionLevel == simulation::sphere::coarsePostImpactSubdivisionLevel) {
-            return render::world::buildPlanetSurfaceMap(readings, regionalRelief, revision);
+            builtMap = render::world::buildPlanetSurfaceMap(readings, regionalRelief, revision);
+        } else {
+            auto targetGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+                navigation.globeSubdivisionLevel, radiusMeters);
+            builtMap = render::world::buildProjectedPlanetSurfaceMap(std::move(targetGrid), readings, regionalRelief, revision);
         }
-        auto targetGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-            navigation.globeSubdivisionLevel, radiusMeters);
-        return render::world::buildProjectedPlanetSurfaceMap(std::move(targetGrid), readings, regionalRelief, revision);
+        render::world::attachSecularThermalLayers(secularThermalState, navigation.mapMode, builtMap);
+        return builtMap;
     };
     auto surfaceMap = buildActiveSurfaceMap(coolingReadings, *terrain.regions);
     auto planetEvents = engine::planetEvent::readRegionalLidEvents(coolingReadings, *terrain.regions, radiusMeters);
@@ -191,7 +205,13 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         requestedClock = clock;
         computing = true;
         failed = false;
-        coolingWorker.request({clock, activeImpactSeed, meltCoolingPlan});
+        coolingWorker.request({
+            clock,
+            activeImpactSeed,
+            meltCoolingPlan,
+            true,
+            simulation::sphere::standardPlanetarySubdivisionLevel,
+        });
     };
     const auto requestNextAdvance = [&] {
         requestCooling(nextPlanetAdvancePublication(confirmedClock, targetClock));
@@ -222,6 +242,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         navigation.pickedSurfaceDirection.reset();
         navigation.lastClickPositionPixels.reset();
         navigation.landingConfirmedByAction = false;
+        secularThermalState = makeInitialSecularThermalState(activeImpactSeed);
         publishCooling(*initialPlanet, refreshPlanet || coolingReadings.meltCooling.has_value());
         targetClock = confirmedClock = {};
         synchronizeAstronomy();
@@ -294,11 +315,13 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             "Lid support work and energy are in joules across the whole rim. Lid transport reports the balanced substrate "
             "volume and mass exchange and the translated occupied columns after the rim closes. Melt cooling reads the "
             "accepted planetary pressure, cover displacement and energy accounts. Conservation ledger, geological eon, "
-            "probed cell, session stage, and wall-time benchmark metrics are exposed on every state poll. "
+            "probed cell, secularThermal deep-interior balance, session stage, and wall-time benchmark metrics are exposed on every state poll. "
             "Generation stops at generationEndSeconds. Live fast-forward publishes intermediate samples and has a lower maximumAdvanceSeconds.",
         .readState = [&] {
             const auto& reportedTarget = advancing ? targetClock : computing ? requestedClock : confirmedClock;
             const PlanetSessionStage sessionStage = currentSessionStage();
+            const auto probed = currentProbedCell(sessionStage);
+            const auto secularReading = buildSecularThermalDiagnosticsReading(secularThermalState, probed.unitDirection);
             return buildPlanetMcpState({
                 .coolingReadings = coolingReadings,
                 .regionalRelief = *terrain.regions,
@@ -308,7 +331,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
                 .confirmedClock = confirmedClock,
                 .reportedTargetClock = reportedTarget,
                 .benchmark = benchmark,
-                .probedCell = currentProbedCell(sessionStage),
+                .probedCell = probed,
+                .secularThermal = &secularReading,
                 .launchMode = launchMode,
                 .sessionStage = sessionStage,
                 .activeImpactSeed = activeImpactSeed,
@@ -445,7 +469,13 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             }
             if (!controls.lookCaptured) teleport.cancel();
             if (std::exchange(controls.teleportRequested, false)) teleport.request();
-            if (const auto mode = inspector.consumePendingOrbitalDiagnosticOverlayMode()) navigation.mapMode = *mode;
+            if (const auto mode = inspector.consumePendingOrbitalDiagnosticOverlayMode()) {
+                if (*mode != navigation.mapMode) {
+                    navigation.mapMode = *mode;
+                    render::world::refreshPlanetSurfaceMapGradientOverlays(navigation.mapMode, surfaceMap);
+                    surfaceMap.visualRevision = nextSurfaceMapRevision++;
+                }
+            }
             if (const auto gridAction = inspector.takePlanetGridControlAction();
                 gridAction && launchMode == PlanetLaunchMode::GenerationInspector) {
                 if (gridAction->targetSubdivisionLevel &&
@@ -474,7 +504,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
 
         if (const auto result = coolingWorker.takeReady()) {
             computing = false;
-            if (result->cooling) {
+            if (result->cooling && result->secularThermal) {
                 const bool wasGenerationComplete = isPlanetGenerationComplete(confirmedClock);
                 const bool enteringLivePlay = !wasGenerationComplete && isPlanetGenerationComplete(result->clock);
                 benchmark.lastStepWallMilliseconds = result->computeWallMilliseconds;
@@ -482,6 +512,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
                 if (!wasGenerationComplete) {
                     benchmark.cumulativeGenerationWallMilliseconds += result->computeWallMilliseconds;
                 }
+                secularThermalState = std::move(*result->secularThermal);
                 publishCooling(*result->cooling, toTotalSeconds(result->clock) != toTotalSeconds(confirmedClock) ||
                     result->cooling->meltCooling != coolingReadings.meltCooling);
                 confirmedClock = result->clock;
@@ -541,7 +572,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         const double localTemperature = coolingReadings.surfaceTemperaturesKelvin[region];
         const bool showMapInterface = navigation.opened && sessionStage != PlanetSessionStage::Generating;
         inspector.publishPlanetMap(showMapInterface, navigation.mapMode, surfaceMap,
-            probedCell.gridCellIndex, probedCell.regionIndex);
+            probedCell.gridCellIndex, probedCell.regionIndex,
+            launchMode == PlanetLaunchMode::GenerationInspector);
         inspector.publishPlanetGridControls(
             showMapInterface && launchMode == PlanetLaunchMode::GenerationInspector,
             navigation.globeSubdivisionLevel,
@@ -569,6 +601,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             .conservationLedger = conservationLedger,
             .benchmark = benchmark,
             .probedCell = probedCell,
+            .secularThermal = buildSecularThermalDiagnosticsReading(secularThermalState, probedCell.unitDirection),
         });
         if (inspector.planetSurfaceInspectorVisible()) {
             inspector.publishPlanetSurfaceReadings({

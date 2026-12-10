@@ -1,0 +1,150 @@
+#include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
+
+#include "material/constant/ThermodynamicConstants.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace derivean::simulation::secularThermal {
+
+namespace {
+
+[[nodiscard]] double evaluateSmoothstep(double lowerEdge, double upperEdge, double value) noexcept {
+    if (upperEdge <= lowerEdge) {
+        return value >= upperEdge ? 1.0 : 0.0;
+    }
+    const double normalized = std::clamp((value - lowerEdge) / (upperEdge - lowerEdge), 0.0, 1.0);
+    return normalized * normalized * (3.0 - 2.0 * normalized);
+}
+
+[[nodiscard]] double evaluateSmoothstepDerivative(double lowerEdge, double upperEdge, double value) noexcept {
+    if (upperEdge <= lowerEdge || value <= lowerEdge || value >= upperEdge) {
+        return 0.0;
+    }
+    const double span = upperEdge - lowerEdge;
+    const double normalized = (value - lowerEdge) / span;
+    return (6.0 * normalized * (1.0 - normalized)) / span;
+}
+
+} // namespace
+
+double computeMantleMeltFraction(double mantlePotentialTemperatureKelvin) noexcept {
+    return evaluateSmoothstep(
+        mantleEffectiveSolidusTemperatureKelvin,
+        mantleEffectiveLiquidusTemperatureKelvin,
+        mantlePotentialTemperatureKelvin
+    );
+}
+
+double computeMantleColumnEnthalpyJoulesPerSquareMeter(
+    double mantlePotentialTemperatureKelvin,
+    double mantleColumnMassKilogramsPerSquareMeter
+) noexcept {
+    const double clampedTemperature = std::max(minimumPhysicalTemperatureKelvin, mantlePotentialTemperatureKelvin);
+    const double sensibleHeat =
+        mantleColumnMassKilogramsPerSquareMeter * mantleSpecificHeatCapacityJoulesPerKilogramKelvin * clampedTemperature;
+    const double latentHeat =
+        mantleColumnMassKilogramsPerSquareMeter * mantleSilicateLatentHeatJoulesPerKilogram *
+        computeMantleMeltFraction(clampedTemperature);
+    return sensibleHeat + latentHeat;
+}
+
+double invertMantleTemperatureFromEnthalpyKelvin(
+    double mantleColumnEnthalpyJoulesPerSquareMeter,
+    double mantleColumnMassKilogramsPerSquareMeter,
+    double initialGuessKelvin
+) noexcept {
+    if (mantleColumnMassKilogramsPerSquareMeter <= 0.0) {
+        return minimumPhysicalTemperatureKelvin;
+    }
+    const double minimumEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
+        minimumPhysicalTemperatureKelvin, mantleColumnMassKilogramsPerSquareMeter);
+    if (mantleColumnEnthalpyJoulesPerSquareMeter <= minimumEnthalpy) {
+        return minimumPhysicalTemperatureKelvin;
+    }
+
+    const double columnHeatCapacity =
+        mantleColumnMassKilogramsPerSquareMeter * mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
+    const double totalLatentHeat =
+        mantleColumnMassKilogramsPerSquareMeter * mantleSilicateLatentHeatJoulesPerKilogram;
+
+    // Outside the mush interval the enthalpy relation is strictly linear.
+    const double solidusEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
+        mantleEffectiveSolidusTemperatureKelvin, mantleColumnMassKilogramsPerSquareMeter);
+    if (mantleColumnEnthalpyJoulesPerSquareMeter <= solidusEnthalpy) {
+        return mantleColumnEnthalpyJoulesPerSquareMeter / columnHeatCapacity;
+    }
+    const double liquidusEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
+        mantleEffectiveLiquidusTemperatureKelvin, mantleColumnMassKilogramsPerSquareMeter);
+    if (mantleColumnEnthalpyJoulesPerSquareMeter >= liquidusEnthalpy) {
+        return (mantleColumnEnthalpyJoulesPerSquareMeter - totalLatentHeat) / columnHeatCapacity;
+    }
+
+    double lowTemperature = mantleEffectiveSolidusTemperatureKelvin;
+    double highTemperature = mantleEffectiveLiquidusTemperatureKelvin;
+    double estimate = (initialGuessKelvin > lowTemperature && initialGuessKelvin < highTemperature)
+        ? initialGuessKelvin
+        : 0.5 * (lowTemperature + highTemperature);
+
+    for (int iteration = 0; iteration < 32; ++iteration) {
+        const double value = computeMantleColumnEnthalpyJoulesPerSquareMeter(
+            estimate, mantleColumnMassKilogramsPerSquareMeter) - mantleColumnEnthalpyJoulesPerSquareMeter;
+        if (std::abs(value) <= 1.0e-13 * mantleColumnEnthalpyJoulesPerSquareMeter) {
+            break;
+        }
+        if (value < 0.0) {
+            lowTemperature = estimate;
+        } else {
+            highTemperature = estimate;
+        }
+        const double derivative = columnHeatCapacity + totalLatentHeat * evaluateSmoothstepDerivative(
+            mantleEffectiveSolidusTemperatureKelvin,
+            mantleEffectiveLiquidusTemperatureKelvin,
+            estimate
+        );
+        const double newtonCandidate = estimate - value / derivative;
+        estimate = (newtonCandidate > lowTemperature && newtonCandidate < highTemperature)
+            ? newtonCandidate
+            : 0.5 * (lowTemperature + highTemperature);
+    }
+    return estimate;
+}
+
+double computeMantleGeothermalHeatFluxWattsPerSquareMeter(
+    double mantlePotentialTemperatureKelvin,
+    double surfaceTemperatureKelvin,
+    double mantleMeltFraction
+) noexcept {
+    const auto parameters = buildMantleSurfaceExchangeParameters(mantlePotentialTemperatureKelvin, mantleMeltFraction);
+    return evaluateMantleGeothermalHeatFlux(
+        parameters, surfaceTemperatureKelvin, std::numeric_limits<double>::infinity());
+}
+
+double computeSurfaceOutgoingLongwaveFluxWattsPerSquareMeter(
+    double surfaceTemperatureKelvin,
+    double mantleMeltFraction
+) noexcept {
+    const auto parameters = buildMantleSurfaceExchangeParameters(0.0, mantleMeltFraction);
+    return evaluateSurfaceOutgoingLongwaveFlux(parameters, surfaceTemperatureKelvin);
+}
+
+double computeThermalLithosphereThicknessMeters(
+    double mantlePotentialTemperatureKelvin,
+    double surfaceTemperatureKelvin,
+    double geothermalHeatFluxWattsPerSquareMeter
+) noexcept {
+    const double temperatureDifference = std::max(0.0, mantlePotentialTemperatureKelvin - surfaceTemperatureKelvin);
+    if (temperatureDifference <= 0.0) {
+        return maximumThermalLithosphereThicknessMeters;
+    }
+    const double effectiveFlux = std::max(geothermalHeatFluxWattsPerSquareMeter, 1.0e-4);
+    return std::clamp(
+        lithosphereThermalConductivityWattsPerMeterKelvin * temperatureDifference / effectiveFlux,
+        0.0,
+        maximumThermalLithosphereThicknessMeters
+    );
+}
+
+} // namespace derivean::simulation::secularThermal

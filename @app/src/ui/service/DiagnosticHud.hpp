@@ -98,7 +98,8 @@ public:
     void publishPlanetSize(const simulation::postImpact::PostImpactPlanetCooling& cooling);
     void publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
         const render::world::PlanetSurfaceMap& map, std::size_t localRegion,
-        std::optional<std::size_t> authoritativeCoolingRegion = std::nullopt);
+        std::optional<std::size_t> authoritativeCoolingRegion = std::nullopt,
+        bool showSecularThermalLayers = false);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 

@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point (401 lines).
+"""Exercise the released game through its MCP stdio entry point (413 lines).
 
 The runner and protocol fixtures share process ownership and the same stdio client.
 """
@@ -136,6 +136,13 @@ def verify_planet_generation_boundary(binary):
         radiated = physics["planetRadiatedJoules"]
         residual = (physics["planetStoredEnergyLossJoules"] + physics["planetAbsorbedJoules"] - radiated) / radiated
         assert abs(residual) < 1e-10, residual
+        secular = finished["secularThermal"]
+        assert secular is not None and secular["energyBalanceWithinTolerance"] is True, secular
+        assert abs(secular["relativeEnergyBalanceResidual"]) < 1e-10, secular
+        assert secular["isMagmaOceanLockedUp"] is True, secular
+        assert 1450.0 <= secular["meanMantlePotentialTemperatureKelvin"] <= 1750.0, secular
+        assert 1.0e6 <= secular["innerCoreRadiusMeters"] <= 1.35e6, secular
+        assert 1300.0 <= secular["solarConstantWattsPerSquareMeter"] <= 1370.0, secular
         print(f"Planet generation reached 4.5 billion years with thermal residual {residual:+.3e}")
 
 
@@ -377,6 +384,8 @@ def verify_generation_inspector_mcp(binary):
         assert initial["conservationLedger"]["energyBalanceWithinTolerance"] is True
         assert initial["benchmark"]["completedStepCount"] == 0
         assert 0 <= initial["probedCell"]["regionIndex"] < initial["physics"]["regionCount"]
+        assert initial["secularThermal"]["isMagmaOceanLockedUp"] is False
+        assert initial["secularThermal"]["meanMantlePotentialTemperatureKelvin"] > 3500.0
 
         client.call("game_step", {"seconds": 1_000_000 * year_seconds})
         stepped = client.await_step()
@@ -386,6 +395,9 @@ def verify_generation_inspector_mcp(binary):
         assert stepped["conservationLedger"]["energyBalanceWithinTolerance"] is True
         assert stepped["conservationLedger"]["radiatedEnergyJoules"] > 0.0
         assert stepped["generationProgressFraction"] > 0.0
+        assert stepped["secularThermal"]["energyBalanceWithinTolerance"] is True
+        assert stepped["secularThermal"]["isMagmaOceanLockedUp"] is True
+        assert stepped["secularThermal"]["meanMantlePotentialTemperatureKelvin"] < initial["secularThermal"]["meanMantlePotentialTemperatureKelvin"]
         print(f"Generation inspector MCP passed (1 Myr in {stepped['benchmark']['cumulativeGenerationWallMilliseconds']:.1f} ms)")
 
 

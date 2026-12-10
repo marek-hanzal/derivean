@@ -19,6 +19,8 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer temperature;
     PlanetSurfaceMapLayer elevation;
     PlanetSurfaceMapLayer lidLoad;
+    PlanetSurfaceMapLayer geothermalHeatFlux;
+    PlanetSurfaceMapLayer mantlePotentialTemperature;
     std::vector<std::optional<RegionalLidLoad>> strongestLidLoads;
     // Per-cell unit world-space tangent vector (xyz) and normalized visual strength in [0, 1] (w).
     std::vector<glm::vec4> tangentVectorsAndStrengths;

@@ -1,4 +1,4 @@
-// 329 lines. Cohesive desktop HUD lifecycle, input isolation, cell probe invariance, and SCVT grid control verification suite.
+// 379 lines. Cohesive desktop HUD lifecycle, input isolation, cell probe invariance, secular thermal diagnostics, and SCVT grid control verification suite.
 #include "GpuContractTests.hpp"
 
 #include "astronomy/type/PlanetaryAstronomyState.hpp"
@@ -9,6 +9,8 @@
 #include "planet-session/fn/PlanetSessionStageName.hpp"
 #include "planet-session/fn/ResolvePlanetSessionStage.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
+#include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
@@ -16,6 +18,7 @@
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
+#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -219,6 +222,28 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         .solidLidVolumeChangeCubicMeters = -1.2e16,
         .energyBalanceWithinTolerance = true,
     };
+    reading.secularThermal = SecularThermalDiagnosticsReading{
+        .meanMantlePotentialTemperatureKelvin = 1580.1,
+        .meanSurfaceTemperatureKelvin = 274.5,
+        .meanGeothermalHeatFluxWattsPerSquareMeter = 0.0792,
+        .totalGeothermalPowerWatts = 40.4e12,
+        .meanMantleMeltFraction = 0.0,
+        .radiogenicPowerWatts = 21.2e12,
+        .coreMantleBoundaryTemperatureKelvin = 3935.8,
+        .coreMantleBoundaryTotalPowerWatts = 12.2e12,
+        .innerCoreRadiusMeters = 1218100.0,
+        .solarConstantWattsPerSquareMeter = 1352.9,
+        .relativeEnergyBalanceResidual = 1.5e-15,
+        .energyBalanceWithinTolerance = true,
+        .isMagmaOceanLockedUp = true,
+        .magmaOceanLockupAgeYears = 0.91e6,
+        .innerCoreNucleationAgeYears = 3.29e9,
+        .completedSubstepCount = 1071U,
+        .probedMantlePotentialTemperatureKelvin = 1584.2,
+        .probedGeothermalHeatFluxWattsPerSquareMeter = 0.0815,
+        .probedMantleMeltFraction = 0.0,
+        .probedThermalLithosphereThicknessMeters = 48200.0,
+    };
     hud.togglePlanetSurfaceInspector();
     hud.publishPlanetSurfaceOverlay(true, false, false, false, false, false, 0.0,
         PlanetSessionStage::GenerationInspector, PlanetLaunchMode::GenerationInspector);
@@ -250,7 +275,21 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     const auto loadedRelief = engine::surfaceExplorer::buildRegionalSurfaceRelief(loadedCooling, radiusMeters);
     const auto fineGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
         simulation::sphere::standardPlanetarySubdivisionLevel, radiusMeters);
-    const auto projectedFineMap = render::world::buildProjectedPlanetSurfaceMap(fineGrid, loadedCooling, loadedRelief, 1U);
+    auto projectedFineMap = render::world::buildProjectedPlanetSurfaceMap(fineGrid, loadedCooling, loadedRelief, 1U);
+    auto secularSample = simulation::secularThermal::initializeSecularThermalPlanet(
+        {.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}, fineGrid);
+    render::world::attachSecularThermalLayers(
+        secularSample, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, projectedFineMap);
+    // Verify conservative area-weighted coarsening (2,562 -> 42) preserves a localized fine anomaly's flux * area contribution.
+    for (auto& cell : secularSample.cells) cell.geothermalHeatFluxWattsPerSquareMeter = 0.080;
+    const std::size_t spikeFineCell = fineGrid->totalCellCount / 2U;
+    secularSample.cells[spikeFineCell].geothermalHeatFluxWattsPerSquareMeter = 10.080;
+    auto coarseSecularMap = render::world::buildPlanetSurfaceMap(loadedCooling, loadedRelief, 2U);
+    render::world::attachSecularThermalLayers(
+        secularSample, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, coarseSecularMap);
+    const bool coarseningPreservedAnomaly =
+        coarseSecularMap.geothermalHeatFlux.maximum > 85.0 &&
+        coarseSecularMap.geothermalHeatFlux.minimum >= 79.99;
     const std::size_t loadedCoarseRegion = coarseGrid.edges[0].firstCellIndex;
     const auto& loadedDirection = coarseGrid.cellDirections[loadedCoarseRegion];
     const glm::dvec3 probeVector{loadedDirection.coordinateX, loadedDirection.coordinateY, loadedDirection.coordinateZ};
@@ -264,10 +303,21 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         probedCoarse.surfaceTemperatureKelvin == probedFine.surfaceTemperatureKelvin &&
         probedFine.gridTotalCellCount == fineGrid->totalCellCount;
     hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::LidLoad,
-        projectedFineMap, probedFine.gridCellIndex, probedFine.regionIndex);
+        projectedFineMap, probedFine.gridCellIndex, probedFine.regionIndex, true);
     context->Update();
     const bool projectedLidLoadDetailsVisible = element("surface-lid-load-readings")->IsVisible(true) &&
         element("surface-lid-load-heading")->GetInnerRML().find("Strongest border") != std::string::npos;
+    const bool secularOverlayClicked = clickElement("overlay-geothermal-heat-flux");
+    const auto secularOverlaySelected = hud.consumePendingOrbitalDiagnosticOverlayMode();
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux,
+        projectedFineMap, probedFine.gridCellIndex, probedFine.regionIndex, true);
+    context->Update();
+    const bool secularLayerLegendValid = secularOverlayClicked && coarseningPreservedAnomaly &&
+        secularOverlaySelected == engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux &&
+        element("surface-map-scale-title")->GetInnerRML() == "Geothermal heat flux" &&
+        element("surface-secular-thermal")->IsVisible(true) &&
+        element("secular-mantle-temperature")->GetInnerRML() == "1580.1 K" &&
+        element("probe-cell-mantle-temperature")->GetInnerRML() == "1584.2 K";
 
     const bool clickedHighDetailGrid = clickElement("planet-grid-level-high-detail");
     const auto gridControlAction = hud.takePlanetGridControlAction();
@@ -300,7 +350,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
     const bool inspectorValid = gridPanelVisible && gridPanelSwallowedClick &&
-        authoritativeTemperatureInvariant && projectedLidLoadDetailsVisible &&
+        authoritativeTemperatureInvariant && projectedLidLoadDetailsVisible && secularLayerLegendValid &&
         highDetailRequested && overlayHotkeysToggled &&
         pickedInInspector && tabClearedStalePick &&
         !element("planet-generation-banner")->IsVisible(true) &&

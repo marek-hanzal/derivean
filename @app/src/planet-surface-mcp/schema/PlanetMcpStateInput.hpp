@@ -2,6 +2,7 @@
 
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "planet-conservation/schema/PlanetConservationLedger.hpp"
+#include "planet-generation-inspector/schema/SecularThermalDiagnosticsReading.hpp"
 #include "planet-session/schema/GenerationBenchmarkMetrics.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
 #include "planet-session/schema/PlanetSessionStage.hpp"
@@ -26,6 +27,7 @@ struct PlanetMcpStateInput {
     const simulation::time::SimulationClock& reportedTargetClock;
     const GenerationBenchmarkMetrics& benchmark;
     const ProbedPlanetCell& probedCell;
+    const SecularThermalDiagnosticsReading* secularThermal = nullptr;
     PlanetLaunchMode launchMode = PlanetLaunchMode::Player;
     PlanetSessionStage sessionStage = PlanetSessionStage::Generating;
     std::uint64_t activeImpactSeed = 0U;
