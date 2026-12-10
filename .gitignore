@@ -2,3 +2,4 @@
 .out/
 .xmake/
 build/
+__pycache__/

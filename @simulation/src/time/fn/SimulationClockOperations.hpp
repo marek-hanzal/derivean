@@ -23,37 +23,59 @@ inline SimulationClock computeErrorFreeSum(double firstValue, double secondValue
     return SimulationClock{roundedSum, roundingResidual};
 }
 
+inline bool isFiniteSimulationClock(const SimulationClock& clock) noexcept {
+    if (!std::isfinite(clock.epochSeconds) || !std::isfinite(clock.localSeconds)) {
+        return false;
+    }
+    const SimulationClock normalized = computeErrorFreeSum(clock.epochSeconds, clock.localSeconds);
+    return std::isfinite(normalized.epochSeconds) && std::isfinite(normalized.localSeconds);
+}
+
 inline SimulationClock makeSimulationClock(double epochSeconds, double localSeconds = 0.0) noexcept {
-    if (!std::isfinite(epochSeconds) || !std::isfinite(localSeconds)) {
+    const SimulationClock clock{epochSeconds, localSeconds};
+    if (!isFiniteSimulationClock(clock)) {
         return SimulationClock{};
     }
-    return SimulationClock{epochSeconds, localSeconds};
+    return clock;
 }
 
 // Converts any (epochSeconds, localSeconds) split into its unique canonical non-overlapping
 // double-double normal form via Knuth TwoSum without changing the represented physical instant.
 inline SimulationClock normalizeSimulationClock(const SimulationClock& clock) noexcept {
-    if (!std::isfinite(clock.epochSeconds) || !std::isfinite(clock.localSeconds)) {
+    if (!isFiniteSimulationClock(clock)) {
         return SimulationClock{};
     }
     return computeErrorFreeSum(clock.epochSeconds, clock.localSeconds);
 }
 
-inline double toTotalSeconds(const SimulationClock& clock) noexcept {
+// Lossy binary64 scalar projection of SimulationClock (~16 s ULP at 4.5 Gyr).
+// SimulationClock is the sole authoritative time representation. Use this projection ONLY at
+// explicit coarse-timescale boundaries: deep-time geological/secular thermal solvers, coarse UI
+// age formatting (years/Gyr/progress), and legacy scalar telemetry mirrors paired with split clocks.
+// NEVER use this for equality, ordering, backward-seek detection, cache invalidation, astronomy,
+// or live gameplay physics — use compareSimulationClocks, areSimulationClocksEqual, and
+// computeSimulationClockDifferenceSeconds instead.
+inline double toApproximateTotalSeconds(const SimulationClock& clock) noexcept {
     return clock.epochSeconds + clock.localSeconds;
 }
 
 // Advances a SimulationClock by deltaSeconds while preserving full FP64 local precision for live
 // micro-steps and exact 106-bit total precision across arbitrary macro and geological warps.
 inline SimulationClock advanceSimulationClock(const SimulationClock& clock, double deltaSeconds) noexcept {
-    if (!std::isfinite(deltaSeconds) || deltaSeconds == 0.0) {
+    if (!isFiniteSimulationClock(clock) || !std::isfinite(deltaSeconds) || deltaSeconds == 0.0) {
         return clock;
     }
     SimulationClock updatedClock = clock;
     if (std::abs(deltaSeconds) >= kMacroEpochAdvanceThresholdSeconds) {
         const SimulationClock foldedEpoch = computeErrorFreeSum(updatedClock.epochSeconds, deltaSeconds);
-        updatedClock.epochSeconds = foldedEpoch.epochSeconds;
-        updatedClock.localSeconds += foldedEpoch.localSeconds;
+        if (std::isfinite(foldedEpoch.epochSeconds) && std::isfinite(foldedEpoch.localSeconds)) {
+            updatedClock.epochSeconds = foldedEpoch.epochSeconds;
+            updatedClock.localSeconds += foldedEpoch.localSeconds;
+        } else {
+            // If epochSeconds + deltaSeconds would overflow before opposite-sign localSeconds cancels it,
+            // fold through localSeconds first so representable sums like {DBL_MAX, -2^971} + 2^971 stay finite.
+            updatedClock.localSeconds += deltaSeconds;
+        }
     } else {
         updatedClock.localSeconds += deltaSeconds;
     }
@@ -69,6 +91,9 @@ inline SimulationClock advanceSimulationClock(const SimulationClock& clock, doub
 // at 4.5 Gyr epochs and across differing (epochSeconds, localSeconds) splits.
 inline double computeSimulationClockDifferenceSeconds(const SimulationClock& endClock,
                                                       const SimulationClock& startClock) noexcept {
+    if (!isFiniteSimulationClock(endClock) || !isFiniteSimulationClock(startClock)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
     if (endClock.epochSeconds == startClock.epochSeconds) {
         return endClock.localSeconds - startClock.localSeconds;
     }
@@ -76,13 +101,22 @@ inline double computeSimulationClockDifferenceSeconds(const SimulationClock& end
     const SimulationClock normalizedStart = normalizeSimulationClock(startClock);
     const SimulationClock epochDifference =
         computeErrorFreeSum(normalizedEnd.epochSeconds, -normalizedStart.epochSeconds);
-    return epochDifference.epochSeconds +
-           (epochDifference.localSeconds + (normalizedEnd.localSeconds - normalizedStart.localSeconds));
+    if (!std::isfinite(epochDifference.epochSeconds) || !std::isfinite(epochDifference.localSeconds)) {
+        return normalizedEnd.epochSeconds - normalizedStart.epochSeconds;
+    }
+    const SimulationClock localDifference =
+        computeErrorFreeSum(normalizedEnd.localSeconds, -normalizedStart.localSeconds);
+    const SimulationClock combinedMajor =
+        computeErrorFreeSum(epochDifference.epochSeconds, localDifference.epochSeconds);
+    return combinedMajor.epochSeconds +
+           (combinedMajor.localSeconds + (epochDifference.localSeconds + localDifference.localSeconds));
 }
 
-// Exact total ordering on represented physical instants (-1 if left < right, 0 if equal, +1 if left > right).
+// Exact total ordering on finite represented physical instants (-1 if left < right, 0 if equal, +1 if left > right).
+// Callers must guard non-finite inputs with isFiniteSimulationClock before ordering.
 inline int compareSimulationClocks(const SimulationClock& leftClock, const SimulationClock& rightClock) noexcept {
-    if (leftClock.epochSeconds == rightClock.epochSeconds) {
+    const bool bothFinite = isFiniteSimulationClock(leftClock) && isFiniteSimulationClock(rightClock);
+    if (bothFinite && leftClock.epochSeconds == rightClock.epochSeconds) {
         if (leftClock.localSeconds < rightClock.localSeconds) {
             return -1;
         }
@@ -109,11 +143,12 @@ inline int compareSimulationClocks(const SimulationClock& leftClock, const Simul
 }
 
 inline bool areSimulationClocksEqual(const SimulationClock& leftClock, const SimulationClock& rightClock) noexcept {
-    return compareSimulationClocks(leftClock, rightClock) == 0;
+    return isFiniteSimulationClock(leftClock) && isFiniteSimulationClock(rightClock) &&
+           compareSimulationClocks(leftClock, rightClock) == 0;
 }
 
 inline SimulationClock clampNonNegativeSimulationClock(const SimulationClock& clock) noexcept {
-    if (!std::isfinite(clock.epochSeconds) || !std::isfinite(clock.localSeconds)) {
+    if (!isFiniteSimulationClock(clock)) {
         return SimulationClock{};
     }
     if (compareSimulationClocks(clock, SimulationClock{}) <= 0) {
@@ -133,16 +168,6 @@ inline double computeSimulationClockResolutionSeconds(const SimulationClock& clo
         localResolutionSeconds,
         std::numeric_limits<double>::min(),
     });
-}
-
-// Preserves a high-precision SimulationClock whenever its mirrored scalar total matches, while safely
-// adopting direct legacy scalar assignments (e.g. test fixtures setting elapsedSimulationSeconds directly).
-inline SimulationClock resolveSynchronizedSimulationClock(const SimulationClock& storedClock,
-                                                          double mirroredTotalSeconds) noexcept {
-    if (mirroredTotalSeconds != toTotalSeconds(storedClock)) {
-        return makeSimulationClock(mirroredTotalSeconds);
-    }
-    return storedClock;
 }
 
 } // namespace derivean::simulation::time

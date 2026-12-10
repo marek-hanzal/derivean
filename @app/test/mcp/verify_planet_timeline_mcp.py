@@ -40,12 +40,47 @@ def verify_planet_generation_boundary(binary):
         assert initial["phase"] == "generation" and initial["calendar"] is None
         assert initial["generationEndSeconds"] == generation_end
 
-        queued = client.call("game_step", {"seconds": generation_end + year_seconds})
-        assert queued["status"] == "computing" and queued["targetSeconds"] == generation_end
+        # Reach exactly 4.5 Gyr - 1 s (inside the 16 s binary64 ULP of 4.5 Gyr) before crossing into live play.
+        client.call("game_step", {"seconds": generation_end - 16.0})
+        sixteen_before = client.await_step()
+        assert sixteen_before["phase"] == "generation" and sixteen_before["calendar"] is None
+        client.call("game_step", {"seconds": 15.0})
+        one_second_before = client.await_step()
+        assert one_second_before["status"] == "ready" and one_second_before["phase"] == "generation"
+        assert one_second_before["calendar"] is None and one_second_before["generationProgressFraction"] < 1.0
+        assert one_second_before["elapsedSeconds"] == generation_end
+        assert one_second_before["elapsedClock"] == {"epochSeconds": generation_end - 16.0, "localSeconds": 15.0}
+
+        queued = client.call("game_step", {"seconds": 10.0})
+        assert queued["status"] == "computing" and queued["targetClock"] == {"epochSeconds": generation_end, "localSeconds": 0}
         finished = client.await_step()
         assert (finished["status"], finished["phase"], finished["elapsedSeconds"]) == ("ready", "live", generation_end)
         assert finished["elapsedClock"] == finished["targetClock"] == {"epochSeconds": generation_end, "localSeconds": 0}
         assert finished["calendar"] == {"year": 0, "month": 12, "day": 21, "secondOfDay": 0}
+        events_at_boundary = client.call("game_find_planet_events")
+        assert events_at_boundary["observedAtSeconds"] == generation_end
+        assert events_at_boundary["observedClock"] == {"epochSeconds": generation_end, "localSeconds": 0}
+
+        # Advance 0.25 s and +0.75 s inside live play (both within the 16 s binary64 ULP) and verify split clocks,
+        # astronomy, calendar second rollover, and event query clocks all stay exact and distinct.
+        client.call("game_step", {"seconds": 0.25})
+        live_tick = client.await_step()
+        assert live_tick["status"] == "ready" and live_tick["phase"] == "live"
+        assert live_tick["elapsedClock"] == {"epochSeconds": generation_end, "localSeconds": 0.25}
+        assert live_tick["calendar"] == {"year": 0, "month": 12, "day": 21, "secondOfDay": 0}
+        assert live_tick["sun"]["directionUnit"] != finished["sun"]["directionUnit"]
+        events_after_tick = client.call("game_find_planet_events")
+        assert events_after_tick["observedAtSeconds"] == generation_end
+        assert events_after_tick["observedClock"] == {"epochSeconds": generation_end, "localSeconds": 0.25}
+
+        client.call("game_step", {"seconds": 0.75})
+        one_second_live = client.await_step()
+        assert one_second_live["status"] == "ready" and one_second_live["phase"] == "live"
+        assert one_second_live["elapsedClock"] == {"epochSeconds": generation_end, "localSeconds": 1.0}
+        assert one_second_live["calendar"] == {"year": 0, "month": 12, "day": 21, "secondOfDay": 1}
+        events_after_second = client.call("game_find_planet_events")
+        assert events_after_second["observedClock"] == {"epochSeconds": generation_end, "localSeconds": 1.0}
+
         physics = finished["physics"]
         radiated = physics["planetRadiatedJoules"]
         residual = (physics["planetStoredEnergyLossJoules"] + physics["planetAbsorbedJoules"] - radiated) / radiated
@@ -108,6 +143,7 @@ def verify_planet_events(binary):
         client.call("game_find_planet_events", {"unsupported": 1}, expect_error=True)
         origin = client.call("game_find_planet_events")
         assert origin["observedAtSeconds"] == 0 and not origin["events"], origin
+        assert origin["observedClock"] == {"epochSeconds": 0, "localSeconds": 0}, origin
         client.call("game_step", {"seconds": 100000 * year})
         state = client.await_step()
         assert state["status"] == "ready" and state["elapsedSeconds"] == 100000 * year
@@ -115,6 +151,7 @@ def verify_planet_events(binary):
         events = result["events"]
         assert result["impactSeed"] == origin["impactSeed"]
         assert result["observedAtSeconds"] == 100000 * year and len(events) == 18, result
+        assert result["observedClock"] == {"epochSeconds": 100000 * year, "localSeconds": 0}, result
         assert len({event["id"] for event in events}) == 18
         assert len({(event["latitudeDegrees"], event["longitudeDegrees"]) for event in events}) == 6
         for contact in state["physics"]["lidContacts"]:

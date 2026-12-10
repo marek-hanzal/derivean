@@ -2,13 +2,15 @@
 
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-event/fn/QueryPlanetEvents.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <nlohmann/json.hpp>
 
 namespace derivean::application {
 
 nlohmann::json readPlanetEventsMcp(std::span<const engine::planetEvent::PlanetEvent> events, std::uint64_t impactSeed,
-                                   double observedAtSeconds, double minimumDisplacementMeters,
+                                   const simulation::time::SimulationClock& observedClock,
+                                   double minimumDisplacementMeters,
                                    std::optional<engine::planetEvent::PlanetEventKind> kind) {
     using namespace engine::planetEvent;
     auto matches = nlohmann::json::array();
@@ -33,7 +35,12 @@ nlohmann::json readPlanetEventsMcp(std::span<const engine::planetEvent::PlanetEv
     }
     return {
         {"impactSeed", std::to_string(impactSeed)},
-        {"observedAtSeconds", observedAtSeconds},
+        {"observedAtSeconds", simulation::time::toApproximateTotalSeconds(observedClock)},
+        {"observedClock",
+         {
+             {"epochSeconds", observedClock.epochSeconds},
+             {"localSeconds", observedClock.localSeconds},
+         }},
         {"minimumDisplacementMeters", minimumDisplacementMeters},
         {"events", std::move(matches)},
     };

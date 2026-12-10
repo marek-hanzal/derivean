@@ -45,7 +45,7 @@ namespace derivean::simulation::chronology {
     if (time::compareSimulationClocks(elapsedClock, planetGenerationEnd) >= 0) {
         return 1.0;
     }
-    const double fraction = time::toTotalSeconds(elapsedClock) / planetGenerationEnd.epochSeconds;
+    const double fraction = time::toApproximateTotalSeconds(elapsedClock) / planetGenerationEnd.epochSeconds;
     // Never report exact 1.0 while elapsedClock is strictly before planetGenerationEnd (double rounding near 4.5 Gyr).
     return std::clamp(fraction, 0.0, std::nextafter(1.0, 0.0));
 }

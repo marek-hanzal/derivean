@@ -1,14 +1,4 @@
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
-#include "post-impact-covered-melt/fn/CapturePostImpactCoveredMeltLayer.hpp"
-#include "post-impact-lid-deformation/fn/AdvancePostImpactLidDeformation.hpp"
-#include "post-impact-lid-deformation/fn/SelectPostImpactLidDeformation.hpp"
-#include "post-impact-lid-load/fn/MeasurePostImpactLidBoundaryLoad.hpp"
-#include "post-impact-lid-strain/fn/BuildPostImpactLidStrainProfile.hpp"
-#include "post-impact-lid-transport/fn/ReadPostImpactLidTransport.hpp"
-#include "post-impact-melt-connection/fn/MeasurePostImpactMeltConnection.hpp"
-#include "post-impact-melt-connection/fn/PostImpactMeltEdgeIndex.hpp"
-#include "post-impact-melt-cooling/fn/CouplePostImpactMeltCooling.hpp"
-#include "post-impact-melt-pressure/fn/MeasurePostImpactMeltPressure.hpp"
 
 #include "cooling-schedule/fn/SampleCoolingSchedule.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
@@ -16,12 +6,15 @@
 #include "post-impact-convective-step/fn/AdvancePostImpactColumnCooling.hpp"
 #include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
 #include "post-impact-cooling/fn/BuildPostImpactCoolingSetup.hpp"
-#include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
+#include "post-impact-lid-deformation/fn/AdvancePostImpactLidDeformation.hpp"
+#include "post-impact-lid-deformation/fn/SelectPostImpactLidDeformation.hpp"
+#include "post-impact-melt-cooling/fn/CouplePostImpactMeltCooling.hpp"
 #include "post-impact-planet-heat/fn/ExchangePostImpactPlanetHeat.hpp"
 #include "post-impact-planet-initial-state/fn/BuildPostImpactPlanetInitialState.hpp"
 #include "post-impact-planet-insolation/fn/ComputePostImpactInsolation.hpp"
+#include "post-impact-planet/fn/MeasurePostImpactPlanetCooling.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
-#include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,20 +23,6 @@
 namespace derivean::simulation::postImpact {
 
 namespace {
-
-[[nodiscard]] PostImpactSurfaceContraction measureRegionalContraction(PostImpactPlanetSession& session,
-                                                                      const RegionalCoolingFrame& frame,
-                                                                      std::size_t region) {
-    auto& shells = session.readingShells;
-    const auto& column = frame.columns[region];
-    for (std::size_t depth = 0; depth < shells.size(); ++depth) {
-        shells[depth].equilibrium = column.shells[depth].equilibrium;
-    }
-    const double solidDepth = measurePostImpactSolidDepthMeters(shells, column.surfaceTemperatureKelvin);
-    const auto volumeChange = measurePostImpactLidVolumeChange(shells, column.surfaceTemperatureKelvin, solidDepth);
-    return {solidDepth, volumeChange.totalCubicMetersPerSquareMeter -
-                            session.initialLidVolumeChangeCubicMetersPerSquareMeter[region]};
-}
 
 void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& frame,
                         std::optional<double> fractureAgeSeconds) {
@@ -55,10 +34,11 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
     std::array<PostImpactSurfaceContraction, shearFracture::maximumCoupledShearContacts> outerBanks{};
     for (std::size_t index = 0; index < lid.contactCount; ++index) {
         const auto& edge = grid.edges[lid.edgeIndices[index]];
-        outerBanks[index] = measureRegionalContraction(
+        outerBanks[index] = measurePostImpactRegionalContraction(
             session, frame, edge.firstCellIndex == lid.sharedRegionIndex ? edge.secondCellIndex : edge.firstCellIndex);
     }
-    lid = advancePostImpactLidDeformation(lid, measureRegionalContraction(session, frame, lid.sharedRegionIndex),
+    lid = advancePostImpactLidDeformation(lid,
+                                          measurePostImpactRegionalContraction(session, frame, lid.sharedRegionIndex),
                                           outerBanks, fractureAgeSeconds, session.holdPrimaryLidContact);
 }
 
@@ -128,63 +108,6 @@ void advanceRegionalLid(PostImpactPlanetSession& session, RegionalCoolingFrame& 
     return true;
 }
 
-[[nodiscard]] PostImpactPlanetCooling measurePlanetCooling(PostImpactPlanetSession& session,
-                                                           const RegionalCoolingFrame& frame, double ageSeconds) {
-    const auto& grid = postImpactPlanetGrid();
-    auto& shells = session.readingShells;
-    PostImpactPlanetCooling result{};
-    std::array<std::vector<thermoelasticStrip::ThermalStrainSample>, postImpactPlanetRegionCount> lidStrainProfiles;
-    result.origin = session.origin;
-    result.lidDeformation = frame.lidDeformation;
-    if (frame.lidDeformation) {
-        result.lidTransport = readPostImpactLidTransport(*frame.lidDeformation);
-    }
-    result.radiatedEnergyJoules = frame.radiatedEnergyJoules;
-    result.transferredHeatFromWarmRegionsJoules = frame.transferredHeatFromWarmRegionsJoules;
-    for (std::size_t region = 0; region < frame.columns.size(); ++region) {
-        const double area = grid.cellAreasSquareMeters[region];
-        const auto& column = frame.columns[region];
-        result.surfaceTemperaturesKelvin[region] = column.surfaceTemperatureKelvin;
-        result.absorbedEnergyJoules += session.insolation[region] * area * ageSeconds;
-        const auto contraction = measureRegionalContraction(session, frame, region);
-        result.surfaceContraction[region] = contraction;
-        result.solidLidVolumeChangeCubicMeters += contraction.volumeChangeCubicMetersPerSquareMeter * area;
-        lidStrainProfiles[region] =
-            buildPostImpactLidStrainProfile(shells, column.surfaceTemperatureKelvin, contraction.solidDepthMeters);
-        for (const auto& shell : column.shells) {
-            result.storedEnergyLossJoules -= shell.enthalpyChangeJoulesPerSquareMeter * area;
-        }
-    }
-    for (std::size_t edgeIndex = 0; edgeIndex < grid.edges.size(); ++edgeIndex) {
-        const auto& edge = grid.edges[edgeIndex];
-        result.lidBoundaryLoads[edgeIndex] = measurePostImpactLidBoundaryLoad(lidStrainProfiles[edge.firstCellIndex],
-                                                                              lidStrainProfiles[edge.secondCellIndex]);
-    }
-    const auto meltEdgeIndex = postImpactMeltEdgeIndex(grid);
-    const auto& meltEdge = grid.edges[meltEdgeIndex];
-    const auto firstRegion = meltEdge.firstCellIndex;
-    const auto secondRegion = meltEdge.secondCellIndex;
-    const std::array regionalGeometry{readRegionalCoolingShells(session, firstRegion),
-                                      readRegionalCoolingShells(session, secondRegion)};
-    result.meltConnection = measurePostImpactMeltConnection(
-        session.setup.shells, {frame.columns[firstRegion].shells, frame.columns[secondRegion].shells},
-        {session.initialEnthalpy[firstRegion], session.initialEnthalpy[secondRegion]},
-        {result.surfaceContraction[firstRegion].solidDepthMeters,
-         result.surfaceContraction[secondRegion].solidDepthMeters},
-        meltEdgeIndex, meltEdge, grid.planetRadiusMeters, regionalGeometry);
-    if (auto& connection = *result.meltConnection; connection.passage) {
-        connection.pressure =
-            measurePostImpactMeltPressure(regionalGeometry, *connection.passage, meltEdge.edgeLengthMeters);
-        if (!session.meltCoolingEvent) {
-            result.coveredMeltLayer = capturePostImpactCoveredMeltLayer(session, frame, connection, grid);
-        }
-    }
-    if (session.meltCoolingEvent) {
-        result.meltCooling = readPostImpactMeltCooling(session, frame);
-    }
-    return result;
-}
-
 } // namespace
 
 std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool includeSunlight,
@@ -231,17 +154,18 @@ std::optional<PostImpactPlanetSession> buildPostImpactPlanetSession(bool include
 }
 
 std::optional<PostImpactPlanetCooling> samplePostImpactPlanetCooling(PostImpactPlanetSession& session,
-                                                                     double elapsedSeconds, ParallelExecutor executor,
-                                                                     std::stop_token stop) {
-    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0 || executor.slotCount == 0U) {
+                                                                     const time::SimulationClock& elapsedClock,
+                                                                     ParallelExecutor executor, std::stop_token stop) {
+    if (!time::isFiniteSimulationClock(elapsedClock) || time::compareSimulationClocks(elapsedClock, {}) < 0 ||
+        executor.slotCount == 0U) {
         return std::nullopt;
     }
-    if (session.meltCoolingPlan) {
-        const double startAge = time::toTotalSeconds(session.meltCoolingPlan->startClock);
-        if (!std::isfinite(startAge) || startAge < 0.0) {
-            return std::nullopt;
-        }
+    if (session.meltCoolingPlan && (!time::isFiniteSimulationClock(session.meltCoolingPlan->startClock) ||
+                                    time::compareSimulationClocks(session.meltCoolingPlan->startClock, {}) < 0)) {
+        return std::nullopt;
     }
+    // isFiniteSimulationClock guarantees TwoSum normalization (and thus toApproximateTotalSeconds) is finite.
+    const double elapsedSeconds = std::max(0.0, time::toApproximateTotalSeconds(elapsedClock));
     session.scratch.resize(executor.slotCount);
     for (auto& slot : session.scratch) {
         slot.resize(session.setup.shells.size());
@@ -251,14 +175,19 @@ std::optional<PostImpactPlanetCooling> samplePostImpactPlanetCooling(PostImpactP
         return advancePlanetTrial(session, current, trial, step, age, sampling ? lookahead : step, sampling, executor,
                                   stop);
     };
-    while (const auto checkpoint = nextPostImpactMeltCoolingCheckpoint(session)) {
-        if (*checkpoint > elapsedSeconds) {
+    while (const auto checkpointClock = nextPostImpactMeltCoolingCheckpoint(session)) {
+        if (!time::isFiniteSimulationClock(*checkpointClock)) {
+            return std::nullopt;
+        }
+        // Gate covered-melt checkpoints against exact split-clock deadlines so sub-ULP requests never commit early.
+        if (time::compareSimulationClocks(*checkpointClock, elapsedClock) > 0) {
             break;
         }
+        const double checkpointSeconds = std::max(0.0, time::toApproximateTotalSeconds(*checkpointClock));
         if (!session.meltCoolingEvent) {
             // Repeat the displayed sample exactly before making it the first event checkpoint.
             auto captured = sampleCoolingSchedule(
-                session.cursor, session.confirmed, session.trial, *checkpoint, session.setup.firstStepSeconds,
+                session.cursor, session.confirmed, session.trial, checkpointSeconds, session.setup.firstStepSeconds,
                 session.setup.stepGrowth, advance,
                 [](const auto& frame, double) {
                     return frame;
@@ -267,16 +196,17 @@ std::optional<PostImpactPlanetCooling> samplePostImpactPlanetCooling(PostImpactP
             if (!captured || stop.stop_requested()) {
                 return std::nullopt;
             }
-            const auto initialLayer = measurePlanetCooling(session, *captured, *checkpoint).coveredMeltLayer;
+            const auto initialLayer =
+                measurePostImpactPlanetCooling(session, *captured, checkpointSeconds).coveredMeltLayer;
             if (!couplePostImpactMeltCooling(session, *captured, initialLayer)) {
                 return std::nullopt;
             }
             session.confirmed = std::move(*captured);
-            session.cursor.ageSeconds = *checkpoint;
+            session.cursor.ageSeconds = checkpointSeconds;
             continue;
         }
         if (!sampleCoolingSchedule(
-                session.cursor, session.confirmed, session.trial, *checkpoint, session.setup.firstStepSeconds,
+                session.cursor, session.confirmed, session.trial, checkpointSeconds, session.setup.firstStepSeconds,
                 session.setup.stepGrowth, advance,
                 [](const auto&, double) {
                     return true;
@@ -292,9 +222,18 @@ std::optional<PostImpactPlanetCooling> samplePostImpactPlanetCooling(PostImpactP
         session.cursor, session.confirmed, session.trial, elapsedSeconds, session.setup.firstStepSeconds,
         session.setup.stepGrowth, advance,
         [&](const auto& frame, double age) {
-            return measurePlanetCooling(session, frame, age);
+            return measurePostImpactPlanetCooling(session, frame, age);
         },
         stop);
+}
+
+std::optional<PostImpactPlanetCooling> samplePostImpactPlanetCooling(PostImpactPlanetSession& session,
+                                                                     double elapsedSeconds, ParallelExecutor executor,
+                                                                     std::stop_token stop) {
+    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) {
+        return std::nullopt;
+    }
+    return samplePostImpactPlanetCooling(session, time::makeSimulationClock(elapsedSeconds), executor, stop);
 }
 
 std::optional<PostImpactPlanetCooling> evaluatePostImpactPlanetCooling(double elapsedSeconds, bool includeSunlight,

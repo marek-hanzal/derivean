@@ -86,8 +86,8 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"secondOfDay", calendar->secondOfDay},
         } : nlohmann::json(nullptr)},
         {"running", input.runningClock},
-        {"elapsedSeconds", toTotalSeconds(input.confirmedClock)},
-        {"targetSeconds", toTotalSeconds(input.reportedTargetClock)},
+        {"elapsedSeconds", toApproximateTotalSeconds(input.confirmedClock)},
+        {"targetSeconds", toApproximateTotalSeconds(input.reportedTargetClock)},
         {"elapsedClock", {
             {"epochSeconds", input.confirmedClock.epochSeconds},
             {"localSeconds", input.confirmedClock.localSeconds},

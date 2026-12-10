@@ -33,7 +33,7 @@ void formatSimulationElapsedTime(char* buffer, std::size_t bufferCapacity, doubl
 void applyClockTelemetryToDocument(Rml::ElementDocument& document, const HudClockTelemetry& telemetry) {
     char worldTime[48]{};
     formatSimulationElapsedTime(worldTime, sizeof(worldTime),
-                                simulation::time::toTotalSeconds(telemetry.worldElapsedSimulationClock));
+                                simulation::time::toApproximateTotalSeconds(telemetry.worldElapsedSimulationClock));
     setDocumentElementText(document, "simulation-time", worldTime);
     setDocumentElementActive(document, "live-time", !telemetry.isSimulationPaused);
     setDocumentElementActive(document, "pause-time", telemetry.isSimulationPaused);

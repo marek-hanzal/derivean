@@ -137,8 +137,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             },
         .findPlanetEvents =
             [&session](double minimumMeters, auto kind) {
-                return readPlanetEventsMcp(session.planetEvents, session.activeImpactSeed,
-                                           toTotalSeconds(session.confirmedClock), minimumMeters, kind);
+                return readPlanetEventsMcp(session.planetEvents, session.activeImpactSeed, session.confirmedClock,
+                                           minimumMeters, kind);
             },
         .applyCoveredMelt =
             [&session](double massFraction, double releaseFraction) {
@@ -201,7 +201,7 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
         .launchMode = session.launchMode,
         .sessionStage = sessionStage,
         .geologicalEon = classifyGeologicalEon(session.confirmedClock),
-        .elapsedYears = toTotalSeconds(session.confirmedClock) / secondsPerJulianYear,
+        .elapsedYears = toApproximateTotalSeconds(session.confirmedClock) / secondsPerJulianYear,
         .generationProgressFraction = computePlanetGenerationProgressFraction(session.confirmedClock),
         .impactSeed = session.activeImpactSeed,
         .navigationOpen = session.navigation.opened,

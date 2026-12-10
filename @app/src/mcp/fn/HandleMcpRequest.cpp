@@ -47,8 +47,9 @@ json listTools(const McpTools& tools) {
             "game_get_state",
             std::string(
                 "Read the accepted scene state and physical measurements in SI units. "
-                "elapsedSeconds is the age of the readings. When status is computing, targetSeconds is the queued age. "
-                "Poll until computing ends after a step. ") +
+                "elapsedClock ({epochSeconds, localSeconds}) is the authoritative accepted split time and targetClock "
+                "is the authoritative queued split target while computing; elapsedSeconds and targetSeconds are legacy "
+                "scalar approximations (~16 s resolution at 4.5 Gyr). Poll until computing ends after a step. ") +
                 tools.readingsDescription),
         toolDefinition(
             "game_step",
@@ -72,7 +73,8 @@ json listTools(const McpTools& tools) {
         definitions.push_back(toolDefinition(
             "game_find_planet_events",
             "Find fractures and terrain movement in the last accepted planetary snapshot. Filter on absolute physical "
-            "displacement before voxel rounding. Results include stable site identifiers within the seed, "
+            "displacement before voxel rounding. Replies include authoritative observedClock ({epochSeconds, "
+            "localSeconds}) alongside legacy scalar observedAtSeconds, plus stable site identifiers within the seed, "
             "geographic coordinates, depth at fracture, and the current signed voxel step. "
             "Terrain movement is a current observation and has no separate fracture timestamp.",
             {{"minimumDisplacementMeters",

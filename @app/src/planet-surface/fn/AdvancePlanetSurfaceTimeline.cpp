@@ -164,7 +164,7 @@ void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session) {
         }
         session.secularThermalState = std::move(*result->secularThermal);
         publishPlanetCoolingSnapshot(session, *result->cooling,
-                                     toTotalSeconds(result->clock) != toTotalSeconds(session.confirmedClock) ||
+                                     !areSimulationClocksEqual(result->clock, session.confirmedClock) ||
                                          result->cooling->meltCooling != session.coolingReadings.meltCooling);
         session.confirmedClock = result->clock;
         if (enteringLivePlay) {
@@ -182,7 +182,8 @@ void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session) {
         }
         session.runningClock = session.advancing = false;
         session.targetClock = session.confirmedClock;
-        std::fprintf(stderr, "[surface] Cooling failed at %.17g seconds.\n", toTotalSeconds(result->clock));
+        std::fprintf(stderr, "[surface] Cooling failed at %.17g + %.17g seconds.\n", result->clock.epochSeconds,
+                     result->clock.localSeconds);
     }
 }
 

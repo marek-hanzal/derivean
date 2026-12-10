@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-event/schema/PlanetEvent.hpp"
+#include "time/type/SimulationClock.hpp"
 
 #include <cstdint>
 #include <nlohmann/json_fwd.hpp>
@@ -9,7 +10,8 @@
 namespace derivean::application {
 
 [[nodiscard]] nlohmann::json readPlanetEventsMcp(std::span<const engine::planetEvent::PlanetEvent> events,
-                                                 std::uint64_t impactSeed, double observedAtSeconds,
+                                                 std::uint64_t impactSeed,
+                                                 const simulation::time::SimulationClock& observedClock,
                                                  double minimumDisplacementMeters,
                                                  std::optional<engine::planetEvent::PlanetEventKind> kind);
 

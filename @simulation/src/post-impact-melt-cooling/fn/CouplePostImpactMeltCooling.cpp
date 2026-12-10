@@ -101,19 +101,20 @@ std::span<const mixtureRadialCooling::MixtureCoolingShell> readRegionalCoolingSh
     return session.setup.shells;
 }
 
-std::optional<double> nextPostImpactMeltCoolingCheckpoint(const PostImpactPlanetSession& session) noexcept {
+std::optional<time::SimulationClock> nextPostImpactMeltCoolingCheckpoint(
+    const PostImpactPlanetSession& session) noexcept {
     if (!session.meltCoolingPlan) {
         return std::nullopt;
     }
     const auto& startClock = session.meltCoolingPlan->startClock;
     const auto& event = session.meltCoolingEvent;
     if (!event) {
-        return time::toTotalSeconds(startClock);
+        return startClock;
     }
     if (event->checkpoints > releaseSubsteps) {
         return std::nullopt;
     }
-    return time::toTotalSeconds(time::advanceSimulationClock(startClock, releaseElapsed(*event, event->checkpoints)));
+    return time::advanceSimulationClock(startClock, releaseElapsed(*event, event->checkpoints));
 }
 
 bool couplePostImpactMeltCooling(PostImpactPlanetSession& session, RegionalCoolingFrame& frame,
@@ -124,7 +125,7 @@ bool couplePostImpactMeltCooling(PostImpactPlanetSession& session, RegionalCooli
             return false;
         }
         const auto flow = startPostImpactCoveredMeltFlow(*initialLayer, plan.preparedFirstCellMassFraction);
-        const double startAge = time::toTotalSeconds(plan.startClock);
+        const double startAge = time::toApproximateTotalSeconds(plan.startClock);
         const double ageSpacing = std::nextafter(startAge, std::numeric_limits<double>::infinity()) - startAge;
         if (!flow || flow->durationSeconds / releaseSubsteps <= ageSpacing) {
             return false;
@@ -168,8 +169,9 @@ PostImpactMeltCoolingReading readPostImpactMeltCooling(const PostImpactPlanetSes
     const auto& state = event.flow.accepted;
     const auto& grid = postImpactPlanetGrid();
     const auto& startClock = session.meltCoolingPlan->startClock;
-    const double startAge = time::toTotalSeconds(startClock);
-    const double finishAge = time::toTotalSeconds(time::advanceSimulationClock(startClock, event.flow.durationSeconds));
+    const double startAge = time::toApproximateTotalSeconds(startClock);
+    const double finishAge =
+        time::toApproximateTotalSeconds(time::advanceSimulationClock(startClock, event.flow.durationSeconds));
     const bool complete = event.checkpoints > releaseSubsteps;
     PostImpactMeltCoolingReading result{
         layer.regions,

@@ -4,11 +4,15 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
+#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "time/type/SimulationClock.hpp"
 
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace derivean::simulation::test {
 
@@ -165,6 +169,76 @@ int runSimulationClockTickAndToleranceTests() {
         failureCount, allEpochsTickAndAzimuthValid && splitAndToleranceChecksValid,
         "#132: Split SimulationClock advances exact 1.0000 s over 60x(1/60s) with monotonic solar azimuth & arc starts "
         "at 0, 1 My, 9 My, and 4.5 Gyr, and clock-derived tolerances preserve sub-tick boundaries");
+
+    // Verify 4.5 Gyr sub-ULP authority: scalar projection collapses [-1 s, 0 s, +0.25 s, -0.5 s] to one 16 s ULP,
+    // while split SimulationClock operations preserve exact ordering, generation-end boundary, and clamping.
+    const time::SimulationClock generationEnd = chronology::planetGenerationEnd;
+    const time::SimulationClock oneSecondBeforeEnd = time::advanceSimulationClock(generationEnd, -1.0);
+    const time::SimulationClock halfSecondBeforeEnd = time::advanceSimulationClock(generationEnd, -0.5);
+    const time::SimulationClock quarterSecondAfterEnd = time::advanceSimulationClock(generationEnd, 0.25);
+    const auto exactAdvanceToEnd = chronology::planPlanetAdvance(oneSecondBeforeEnd, 1.0);
+    const auto clampedAdvanceToEnd = chronology::planPlanetAdvance(oneSecondBeforeEnd, 5.0);
+    const auto quarterLiveAdvance = chronology::planPlanetAdvance(generationEnd, 0.25);
+    const bool scalarProjectionCollapsesAroundBoundary =
+        time::toApproximateTotalSeconds(oneSecondBeforeEnd) == generationEnd.epochSeconds &&
+        time::toApproximateTotalSeconds(halfSecondBeforeEnd) == generationEnd.epochSeconds &&
+        time::toApproximateTotalSeconds(quarterSecondAfterEnd) == generationEnd.epochSeconds;
+    const bool splitAuthorityPreservedAroundBoundary =
+        time::isFiniteSimulationClock(oneSecondBeforeEnd) &&
+        !time::isFiniteSimulationClock({std::numeric_limits<double>::quiet_NaN(), 0.0}) &&
+        !time::isFiniteSimulationClock({generationEnd.epochSeconds, std::numeric_limits<double>::infinity()}) &&
+        !time::areSimulationClocksEqual(oneSecondBeforeEnd, generationEnd) &&
+        !time::areSimulationClocksEqual(generationEnd, quarterSecondAfterEnd) &&
+        time::compareSimulationClocks(oneSecondBeforeEnd, halfSecondBeforeEnd) < 0 &&
+        time::compareSimulationClocks(halfSecondBeforeEnd, generationEnd) < 0 &&
+        time::compareSimulationClocks(generationEnd, quarterSecondAfterEnd) < 0 &&
+        std::abs(time::computeSimulationClockDifferenceSeconds(generationEnd, oneSecondBeforeEnd) - 1.0) == 0.0 &&
+        std::abs(time::computeSimulationClockDifferenceSeconds(halfSecondBeforeEnd, quarterSecondAfterEnd) + 0.75) ==
+            0.0 &&
+        !chronology::isPlanetGenerationComplete(oneSecondBeforeEnd) &&
+        !chronology::isPlanetGenerationComplete(halfSecondBeforeEnd) &&
+        chronology::isPlanetGenerationComplete(generationEnd) &&
+        chronology::isPlanetGenerationComplete(quarterSecondAfterEnd) &&
+        chronology::computePlanetGenerationProgressFraction(oneSecondBeforeEnd) < 1.0 &&
+        chronology::computePlanetGenerationProgressFraction(generationEnd) == 1.0 && exactAdvanceToEnd &&
+        time::areSimulationClocksEqual(*exactAdvanceToEnd, generationEnd) && clampedAdvanceToEnd &&
+        time::areSimulationClocksEqual(*clampedAdvanceToEnd, generationEnd) && quarterLiveAdvance &&
+        time::areSimulationClocksEqual(*quarterLiveAdvance, quarterSecondAfterEnd);
+    const double doubleMaximum = std::numeric_limits<double>::max();
+    const double quietNan = std::numeric_limits<double>::quiet_NaN();
+    const double positiveInfinity = std::numeric_limits<double>::infinity();
+    const double representableStep = std::ldexp(1.0, 971);
+    const time::SimulationClock crossEpochStart{generationEnd.epochSeconds, 8.0};
+    const time::SimulationClock crossEpochEnd{generationEnd.epochSeconds + 16.0, -std::nextafter(8.0, 0.0)};
+    const double crossEpochDifferenceSeconds =
+        time::computeSimulationClockDifferenceSeconds(crossEpochEnd, crossEpochStart);
+    const double midpointEpochDifferenceSeconds =
+        time::computeSimulationClockDifferenceSeconds({generationEnd.epochSeconds, -8.0}, {1.0, 0.0});
+    const time::SimulationClock extremeCancelAdvance =
+        time::advanceSimulationClock({doubleMaximum, -representableStep}, representableStep);
+    const bool nonFiniteAndCrossEpochGuardsValid =
+        !time::isFiniteSimulationClock({1.0e308, 1.0e308}) &&
+        !time::isFiniteSimulationClock({-doubleMaximum / 9.0, doubleMaximum}) &&
+        !time::isFiniteSimulationClock({quietNan, 0.0}) && !time::isFiniteSimulationClock({100.0, quietNan}) &&
+        !time::isFiniteSimulationClock({positiveInfinity, 0.0}) &&
+        !time::areSimulationClocksEqual({quietNan, 0.0}, {0.0, 0.0}) &&
+        !time::areSimulationClocksEqual({100.0, quietNan}, {100.0, 5.0}) &&
+        !time::areSimulationClocksEqual({positiveInfinity, 0.0}, {0.0, 0.0}) &&
+        !time::areSimulationClocksEqual({1.0e308, 1.0e308}, {1.5e308, 1.0e308}) &&
+        std::isnan(time::computeSimulationClockDifferenceSeconds({quietNan, 0.0}, {0.0, 0.0})) &&
+        std::isnan(time::computeSimulationClockDifferenceSeconds({positiveInfinity, 5.0}, {positiveInfinity, 2.0})) &&
+        std::isinf(time::computeSimulationClockDifferenceSeconds({1.0e308, 0.0}, {-1.0e308, 0.0})) &&
+        time::compareSimulationClocks(crossEpochStart, crossEpochEnd) < 0 && crossEpochDifferenceSeconds > 0.0 &&
+        midpointEpochDifferenceSeconds == generationEnd.epochSeconds - 16.0 &&
+        time::areSimulationClocksEqual(extremeCancelAdvance, {doubleMaximum, 0.0}) &&
+        !chronology::planPlanetAdvance({positiveInfinity, 0.0}, 10.0) &&
+        !chronology::planPlanetAdvance({quietNan, 0.0}, generationEnd.epochSeconds);
+    requireSimulationCondition(
+        failureCount,
+        scalarProjectionCollapsesAroundBoundary && splitAuthorityPreservedAroundBoundary &&
+            nonFiniteAndCrossEpochGuardsValid,
+        "Split SimulationClock preserves exact sub-16s ordering, cross-epoch cancellation, non-finite rejection, and "
+        "clamping at 4.5 Gyr");
 
     return failureCount;
 }

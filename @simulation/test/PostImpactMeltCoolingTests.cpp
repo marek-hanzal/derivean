@@ -2,6 +2,7 @@
 #include "TestParallelExecutor.hpp"
 #include "post-impact-covered-melt/constant/PostImpactCoveredMeltLimits.hpp"
 #include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,6 +33,30 @@ bool verifyMeltCooling() {
         return false;
     }
     const auto& initial = *prepared->meltCooling;
+
+    // Verify exact split-clock checkpoint gating: sampling strictly before start or finish with an identical
+    // binary64 scalar projection must not commit the checkpoint early.
+    auto splitDeadlineSession = *base;
+    splitDeadlineSession.meltCoolingPlan = plan;
+    const time::SimulationClock startClock = time::makeSimulationClock(start);
+    const time::SimulationClock justBeforeStartClock = time::advanceSimulationClock(startClock, -1.0e-7);
+    const time::SimulationClock finishClock = time::advanceSimulationClock(startClock, initial.durationSeconds);
+    const time::SimulationClock justBeforeFinishClock = time::advanceSimulationClock(finishClock, -1.0e-7);
+    const auto beforeStartSample = samplePostImpactPlanetCooling(splitDeadlineSession, justBeforeStartClock, executor);
+    const auto atStartSample = samplePostImpactPlanetCooling(splitDeadlineSession, startClock, executor);
+    const auto beforeFinishSample =
+        samplePostImpactPlanetCooling(splitDeadlineSession, justBeforeFinishClock, executor);
+    const auto atFinishSample = samplePostImpactPlanetCooling(splitDeadlineSession, finishClock, executor);
+    const bool splitCheckpointsExact =
+        time::toApproximateTotalSeconds(justBeforeStartClock) == time::toApproximateTotalSeconds(startClock) &&
+        time::toApproximateTotalSeconds(justBeforeFinishClock) == time::toApproximateTotalSeconds(finishClock) &&
+        beforeStartSample && !beforeStartSample->meltCooling && atStartSample && atStartSample->meltCooling &&
+        !atStartSample->meltCooling->complete && beforeFinishSample && beforeFinishSample->meltCooling &&
+        !beforeFinishSample->meltCooling->complete && atFinishSample && atFinishSample->meltCooling &&
+        atFinishSample->meltCooling->complete;
+    if (!splitCheckpointsExact) {
+        return false;
+    }
     if (initial.netMassTowardSecondKilograms >= 0.0 || initial.preparationWorkJoules <= 0.0 ||
         initial.coverGravitationalEnergyJoules <= 0.0 ||
         initial.compressionEnergyJoules >= initial.preparationWorkJoules ||

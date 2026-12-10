@@ -2,6 +2,7 @@
 
 #include "time/fn/SimulationClockOperations.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace derivean::application {
@@ -10,13 +11,24 @@ std::optional<simulation::postImpact::PostImpactPlanetCooling> sampleSurfaceCool
     SurfaceCoolingSession& session, SurfaceCoolingRequest request, std::stop_token stop,
     simulation::ParallelExecutor executor) {
     using namespace simulation::postImpact;
-    // Keep the split clock with the request and result. Only the thermal solver uses a scalar age.
-    const double ageSeconds = simulation::time::toTotalSeconds(request.clock);
-    if (!std::isfinite(ageSeconds) || ageSeconds < 0.0 || stop.stop_requested()) {
+    using namespace simulation::time;
+    if (!isFiniteSimulationClock(request.clock) || compareSimulationClocks(request.clock, {}) < 0 ||
+        stop.stop_requested()) {
         return std::nullopt;
     }
-    if (ageSeconds < session.latestRequestedSeconds || !session.planet ||
-        session.planet->origin.impactSeed != request.impactSeed ||
+    if (request.meltCoolingPlan && (!isFiniteSimulationClock(request.meltCoolingPlan->startClock) ||
+                                    compareSimulationClocks(request.meltCoolingPlan->startClock, {}) < 0)) {
+        return std::nullopt;
+    }
+    // Keep the authoritative split clock for non-negativity, melt-event deadlines, and backward-seek detection.
+    // Only the coarse geological thermal solver receives a scalar age projection.
+    const double geologicalAgeSeconds = std::max(0.0, toApproximateTotalSeconds(request.clock));
+    if (!std::isfinite(geologicalAgeSeconds)) {
+        return std::nullopt;
+    }
+    const bool movedBackward =
+        session.latestRequestedClock && compareSimulationClocks(request.clock, *session.latestRequestedClock) < 0;
+    if (movedBackward || !session.planet || session.planet->origin.impactSeed != request.impactSeed ||
         session.planet->meltCoolingPlan != request.meltCoolingPlan) {
         session = {};
         session.planet = buildPostImpactPlanetSession(true, request.impactSeed);
@@ -25,11 +37,17 @@ std::optional<simulation::postImpact::PostImpactPlanetCooling> sampleSurfaceCool
         }
         session.planet->meltCoolingPlan = request.meltCoolingPlan;
     }
-    if (ageSeconds == session.latestRequestedSeconds && session.readings) {
+    const bool reusableSample =
+        session.latestRequestedClock && session.readings &&
+        (request.meltCoolingPlan ? areSimulationClocksEqual(request.clock, *session.latestRequestedClock)
+                                 : geologicalAgeSeconds == session.latestSampledGeologicalAgeSeconds);
+    if (reusableSample) {
+        session.latestRequestedClock = request.clock;
         return session.readings;
     }
-    session.latestRequestedSeconds = ageSeconds;
-    session.readings = samplePostImpactPlanetCooling(*session.planet, ageSeconds, executor, stop);
+    session.latestRequestedClock = request.clock;
+    session.latestSampledGeologicalAgeSeconds = geologicalAgeSeconds;
+    session.readings = samplePostImpactPlanetCooling(*session.planet, request.clock, executor, stop);
     return session.readings;
 }
 
