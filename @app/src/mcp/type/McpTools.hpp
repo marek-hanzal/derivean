@@ -1,11 +1,14 @@
 #pragma once
 
+#include "mcp/schema/McpToolCallOutcome.hpp"
+#include "planet-cell-mcp/schema/PlanetCellLookupRequest.hpp"
+#include "planet-cell-mcp/schema/PlanetCellQueryRequest.hpp"
 #include "planet-event/schema/PlanetEventKind.hpp"
 
 #include <nlohmann/json.hpp>
-#include <optional>
 
 #include <functional>
+#include <optional>
 
 namespace derivean::application {
 
@@ -21,6 +24,8 @@ struct McpTools {
     std::function<nlohmann::json(double minimumMeters, std::optional<engine::planetEvent::PlanetEventKind>)>
         findPlanetEvents{};
     std::function<const char*(double massFraction, double releaseFraction)> applyCoveredMelt{};
+    std::function<McpToolCallOutcome(const PlanetCellLookupRequest&)> readPlanetCell{};
+    std::function<McpToolCallOutcome(const PlanetCellQueryRequest&)> queryPlanetCells{};
 };
 
 } // namespace derivean::application

@@ -16,6 +16,7 @@ struct SurfaceCoolingRequest {
     std::optional<simulation::postImpact::PostImpactMeltCoolingPlan> meltCoolingPlan = std::nullopt;
     bool evaluateSecularThermal = false;
     std::uint32_t secularSubdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel;
+    std::uint64_t worldRunIdentifier = 1U;
 };
 
 } // namespace derivean::application

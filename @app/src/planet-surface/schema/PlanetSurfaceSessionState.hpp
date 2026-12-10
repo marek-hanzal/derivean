@@ -51,6 +51,8 @@ struct PlanetSurfaceSessionState {
     SurfaceNavigation navigation{};
     engine::surfaceExplorer::SurfaceRelief terrain{};
 
+    std::uint64_t worldRunIdentifier = 1U;
+    std::uint64_t snapshotRevision = 1U;
     std::uint64_t activeImpactSeed = simulation::postImpact::referenceImpactThermalSeed;
     simulation::postImpact::PostImpactPlanetCooling initialPlanet{};
     simulation::postImpact::PostImpactPlanetCooling coolingReadings{};

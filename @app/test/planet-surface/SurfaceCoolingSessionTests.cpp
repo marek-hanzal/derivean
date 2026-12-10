@@ -1,6 +1,7 @@
 #include "DeepEpochClockBoundaryChecks.hpp"
 #include "GpuContractTests.hpp"
 #include "SharedPlanetCoolingFixture.hpp"
+#include "SurfaceCoolingSnapshotIdentityChecks.hpp"
 
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
@@ -228,12 +229,14 @@ bool verifySurfaceCoolingSession() {
     const bool seedReplay = verifySeededReplay();
     const bool secularPathIndependent = verifySecularWorkerPathIndependence();
     const bool deepEpochClockAuthority = verifyDeepEpochClockBoundaryAuthority(executor);
+    const bool snapshotIdentity = verifySurfaceCoolingSnapshotIdentity(executor);
     const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled &&
-                        loadedLid && faultReplay && secularPathIndependent && deepEpochClockAuthority;
+                        loadedLid && faultReplay && secularPathIndependent && deepEpochClockAuthority &&
+                        snapshotIdentity;
     std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded "
-                "lid=%d seed replay=%d fault replay=%d secular path=%d deep clock=%d\n",
+                "lid=%d seed replay=%d fault replay=%d secular path=%d deep clock=%d snapshot id=%d\n",
                 passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled,
-                loadedLid, seedReplay, faultReplay, secularPathIndependent, deepEpochClockAuthority);
+                loadedLid, seedReplay, faultReplay, secularPathIndependent, deepEpochClockAuthority, snapshotIdentity);
     return passed;
 }
 

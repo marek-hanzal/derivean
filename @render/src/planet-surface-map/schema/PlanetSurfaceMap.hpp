@@ -15,6 +15,10 @@ namespace derivean::render::world {
 
 struct PlanetSurfaceMap {
     std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> grid;
+    // Confirmed physical world-run and snapshot identity that produced these map layers.
+    std::uint64_t worldRunIdentifier = 0U;
+    std::uint64_t snapshotRevision = 0U;
+    // Monotonic GPU display revision (advances on both physical refreshes and view-only layer switches).
     std::uint64_t visualRevision = 0U;
     std::vector<glm::vec4> emissionColors;
     PlanetSurfaceMapLayer temperature;

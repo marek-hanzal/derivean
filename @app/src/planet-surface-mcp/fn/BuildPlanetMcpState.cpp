@@ -85,6 +85,8 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     return nlohmann::json{
         {"scene", "planet_surface"},
         {"status", input.failed ? "failed" : input.computing ? "computing" : "ready"},
+        {"worldRunIdentifier", input.worldRunIdentifier},
+        {"snapshotRevision", input.snapshotRevision},
         {"phase", calendar ? "live" : "generation"},
         {"sessionStage", std::string(planetSessionStageName(input.sessionStage))},
         {"generationInspector", input.launchMode == PlanetLaunchMode::GenerationInspector},

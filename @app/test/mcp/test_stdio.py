@@ -5,6 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from verify_planet_cells_mcp import verify_planet_cells_and_snapshot_identity
 from verify_planet_mechanics_mcp import verify_planet_lid, verify_planet_melt_transfer
 from verify_planet_timeline_mcp import (
     verify_backpressure_shutdown,
@@ -20,6 +21,7 @@ if __name__ == "__main__":
     verify_planet(executable)
     verify_planet_generation_boundary(executable)
     verify_generation_inspector_mcp(executable)
+    verify_planet_cells_and_snapshot_identity(executable)
     verify_planet_melt_transfer(executable)
     verify_planet_lid(executable)
     verify_planet_events(executable)

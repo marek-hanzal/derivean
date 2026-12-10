@@ -15,17 +15,21 @@ def verify_planet(binary):
         assert response["error"]["code"] == -32602, response
         initial = client.call("game_get_state")
         assert initial["scene"] == "planet_surface" and initial["elapsedSeconds"] == 0
+        assert initial["worldRunIdentifier"] == 1 and initial["snapshotRevision"] == 1
         assert initial["sessionStage"] == "live_play" and initial["generationInspector"] is False
         physics = initial["physics"]
         assert 0 <= physics["playerRegion"]["index"] < physics["regionCount"]
         assert physics["maximumSurfaceTemperatureKelvin"] > physics["minimumSurfaceTemperatureKelvin"]
         queued = client.call("game_step", {"seconds": 86400})
         assert queued["status"] == "computing" and queued["targetSeconds"] == 86400
+        assert queued["worldRunIdentifier"] == 1 and queued["snapshotRevision"] == 1
         finished = client.await_step()
         assert finished["status"] == "ready" and finished["elapsedSeconds"] == 86400
+        assert finished["worldRunIdentifier"] == 1 and finished["snapshotRevision"] > initial["snapshotRevision"]
         assert finished["physics"]["planetRadiatedJoules"] > initial["physics"]["planetRadiatedJoules"]
         reset = client.call("game_reset")
         assert not reset["running"] and reset["elapsedSeconds"] == reset["targetSeconds"] == 0
+        assert reset["worldRunIdentifier"] == 2 and reset["snapshotRevision"] > finished["snapshotRevision"]
         assert reset["physics"]["impactSeed"] == physics["impactSeed"]
         assert reset["physics"]["maximumSurfaceTemperatureKelvin"] == physics["maximumSurfaceTemperatureKelvin"]
         print("Planet surface MCP passed")
@@ -174,7 +178,11 @@ def verify_planet_events(binary):
         upper = client.call("game_find_planet_events", {"minimumDisplacementMeters": 16})
         assert upper["events"] == [], upper
         client.call("game_reset")
-        assert client.call("game_find_planet_events") == origin
+        after_reset = client.call("game_find_planet_events")
+        assert after_reset["worldRunIdentifier"] > result["worldRunIdentifier"] == origin["worldRunIdentifier"]
+        assert after_reset["snapshotRevision"] > result["snapshotRevision"] > origin["snapshotRevision"]
+        for key in ("impactSeed", "observedAtSeconds", "observedClock", "minimumDisplacementMeters", "events"):
+            assert after_reset[key] == origin[key], (key, after_reset[key], origin[key])
         print("Planet events discovery, filters, coordinates, depth and reset passed")
 
 

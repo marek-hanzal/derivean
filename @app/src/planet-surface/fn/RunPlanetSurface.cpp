@@ -13,6 +13,7 @@
 #include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
+#include "planet-surface/fn/BuildPlanetSurfaceMcpTools.hpp"
 #include "planet-surface/fn/ProcessPlanetSurfaceEvents.hpp"
 #include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"

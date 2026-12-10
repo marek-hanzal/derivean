@@ -76,6 +76,7 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
     SurfaceCoolingSession session;
     std::optional<simulation::secularThermal::SecularThermalPlanetState> secularCanonicalSession;
     std::optional<simulation::time::SimulationClock> secularLatestRequestedClock;
+    std::optional<std::uint64_t> activeWorldRunIdentifier;
     std::unique_lock lock(mutex_);
     while (wake_.wait(lock, stop, [&] {
         return pendingRequest_.has_value();
@@ -86,11 +87,12 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
         activeRequest_ = std::stop_source{};
         const auto cancellation = activeRequest_.get_token();
         lock.unlock();
-        if (reset) {
+        if (reset || (activeWorldRunIdentifier && *activeWorldRunIdentifier != request.worldRunIdentifier)) {
             session = {};
             secularCanonicalSession.reset();
             secularLatestRequestedClock.reset();
         }
+        activeWorldRunIdentifier = request.worldRunIdentifier;
         std::optional<simulation::postImpact::PostImpactPlanetCooling> result;
         std::optional<simulation::secularThermal::SecularThermalPlanetState> secularResult;
         const auto stepStartTime = std::chrono::steady_clock::now();
@@ -155,6 +157,7 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
                 std::move(result),
                 computeWallMilliseconds,
                 std::move(secularResult),
+                request.worldRunIdentifier,
             };
         }
     }

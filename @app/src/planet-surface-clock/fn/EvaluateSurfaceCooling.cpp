@@ -28,7 +28,10 @@ std::optional<simulation::postImpact::PostImpactPlanetCooling> sampleSurfaceCool
     }
     const bool movedBackward =
         session.latestRequestedClock && compareSimulationClocks(request.clock, *session.latestRequestedClock) < 0;
-    if (movedBackward || !session.planet || session.planet->origin.impactSeed != request.impactSeed ||
+    const bool worldRunChanged =
+        session.worldRunIdentifier && *session.worldRunIdentifier != request.worldRunIdentifier;
+    if (movedBackward || worldRunChanged || !session.planet ||
+        session.planet->origin.impactSeed != request.impactSeed ||
         session.planet->meltCoolingPlan != request.meltCoolingPlan) {
         session = {};
         session.planet = buildPostImpactPlanetSession(true, request.impactSeed);
@@ -43,9 +46,11 @@ std::optional<simulation::postImpact::PostImpactPlanetCooling> sampleSurfaceCool
                                  : geologicalAgeSeconds == session.latestSampledGeologicalAgeSeconds);
     if (reusableSample) {
         session.latestRequestedClock = request.clock;
+        session.worldRunIdentifier = request.worldRunIdentifier;
         return session.readings;
     }
     session.latestRequestedClock = request.clock;
+    session.worldRunIdentifier = request.worldRunIdentifier;
     session.latestSampledGeologicalAgeSeconds = geologicalAgeSeconds;
     session.readings = samplePostImpactPlanetCooling(*session.planet, request.clock, executor, stop);
     return session.readings;

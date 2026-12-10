@@ -30,6 +30,8 @@ struct PlanetMcpStateInput {
     const SecularThermalDiagnosticsReading* secularThermal = nullptr;
     PlanetLaunchMode launchMode = PlanetLaunchMode::Player;
     PlanetSessionStage sessionStage = PlanetSessionStage::Generating;
+    std::uint64_t worldRunIdentifier = 1U;
+    std::uint64_t snapshotRevision = 1U;
     std::uint64_t activeImpactSeed = 0U;
     std::size_t playerRegionIndex = 0U;
     double playerGroundElevationMeters = 0.0;

@@ -1,0 +1,120 @@
+#pragma once
+
+#include "planet-cell-mcp/constant/PlanetCellQueryFieldDescriptors.hpp"
+#include "planet-cell-mcp/schema/PlanetCellQueryField.hpp"
+#include "planet-cell-mcp/schema/PlanetCellQueryOrder.hpp"
+#include "planet-cell-mcp/schema/PlanetCellVerticalFlowFilter.hpp"
+#include "secular-thermal/schema/SecularThermalCellState.hpp"
+
+#include <optional>
+#include <string_view>
+
+namespace derivean::application {
+
+[[nodiscard]] inline std::optional<PlanetCellQueryField> parsePlanetCellQueryField(std::string_view name) noexcept {
+    for (const auto& descriptor : planetCellQueryFieldDescriptors) {
+        if (descriptor.name == name) {
+            return descriptor.field;
+        }
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] inline std::string_view planetCellQueryFieldName(PlanetCellQueryField field) noexcept {
+    for (const auto& descriptor : planetCellQueryFieldDescriptors) {
+        if (descriptor.field == field) {
+            return descriptor.name;
+        }
+    }
+    return "mantlePotentialTemperatureKelvin";
+}
+
+[[nodiscard]] inline std::string_view planetCellQueryFieldUnit(PlanetCellQueryField field) noexcept {
+    for (const auto& descriptor : planetCellQueryFieldDescriptors) {
+        if (descriptor.field == field) {
+            return descriptor.unit;
+        }
+    }
+    return "K";
+}
+
+[[nodiscard]] inline double readPlanetCellFieldValue(const simulation::secularThermal::SecularThermalCellState& cell,
+                                                     PlanetCellQueryField field) noexcept {
+    switch (field) {
+    case PlanetCellQueryField::MantlePotentialTemperatureKelvin:
+        return cell.mantlePotentialTemperatureKelvin;
+    case PlanetCellQueryField::LowerMantlePotentialTemperatureKelvin:
+        return cell.lowerMantlePotentialTemperatureKelvin;
+    case PlanetCellQueryField::MantleColumnEnthalpyJoulesPerSquareMeter:
+        return cell.mantleColumnEnthalpyJoulesPerSquareMeter;
+    case PlanetCellQueryField::UpperMantleColumnEnthalpyJoulesPerSquareMeter:
+        return cell.upperMantleColumnEnthalpyJoulesPerSquareMeter;
+    case PlanetCellQueryField::LowerMantleColumnEnthalpyJoulesPerSquareMeter:
+        return cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter;
+    case PlanetCellQueryField::SurfaceTemperatureKelvin:
+        return cell.surfaceTemperatureKelvin;
+    case PlanetCellQueryField::MantleMeltFraction:
+        return cell.mantleMeltFraction;
+    case PlanetCellQueryField::GeothermalHeatFluxWattsPerSquareMeter:
+        return cell.geothermalHeatFluxWattsPerSquareMeter;
+    case PlanetCellQueryField::CoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter:
+        return cell.coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter;
+    case PlanetCellQueryField::AbsorbedSolarFluxWattsPerSquareMeter:
+        return cell.absorbedSolarFluxWattsPerSquareMeter;
+    case PlanetCellQueryField::OutgoingLongwaveFluxWattsPerSquareMeter:
+        return cell.outgoingLongwaveFluxWattsPerSquareMeter;
+    case PlanetCellQueryField::ThermalLithosphereThicknessMeters:
+        return cell.thermalLithosphereThicknessMeters;
+    case PlanetCellQueryField::MantleDynamicViscosityPascalSeconds:
+        return cell.mantleDynamicViscosityPascalSeconds;
+    case PlanetCellQueryField::MantleConvectionPotentialPascals:
+        return cell.mantleConvectionPotentialPascals;
+    case PlanetCellQueryField::MantleHorizontalSpeedMetersPerSecond:
+        return cell.mantleHorizontalSpeedMetersPerSecond;
+    case PlanetCellQueryField::MantleUpwellingVelocityMetersPerSecond:
+        return cell.mantleUpwellingVelocityMetersPerSecond;
+    }
+    return cell.mantlePotentialTemperatureKelvin;
+}
+
+[[nodiscard]] inline std::optional<PlanetCellQueryOrder> parsePlanetCellQueryOrder(std::string_view name) noexcept {
+    if (name == "descending") {
+        return PlanetCellQueryOrder::Descending;
+    }
+    if (name == "ascending") {
+        return PlanetCellQueryOrder::Ascending;
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] inline std::string_view planetCellQueryOrderName(PlanetCellQueryOrder order) noexcept {
+    return order == PlanetCellQueryOrder::Ascending ? "ascending" : "descending";
+}
+
+[[nodiscard]] inline std::optional<PlanetCellVerticalFlowFilter> parsePlanetCellVerticalFlowFilter(
+    std::string_view name) noexcept {
+    if (name == "any") {
+        return PlanetCellVerticalFlowFilter::Any;
+    }
+    if (name == "upwelling") {
+        return PlanetCellVerticalFlowFilter::Upwelling;
+    }
+    if (name == "downwelling") {
+        return PlanetCellVerticalFlowFilter::Downwelling;
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] inline std::string_view planetCellVerticalFlowFilterName(PlanetCellVerticalFlowFilter filter) noexcept {
+    switch (filter) {
+    case PlanetCellVerticalFlowFilter::Any:
+        return "any";
+    case PlanetCellVerticalFlowFilter::Upwelling:
+        return "upwelling";
+    case PlanetCellVerticalFlowFilter::Downwelling:
+        return "downwelling";
+    }
+    return "any";
+}
+
+} // namespace derivean::application

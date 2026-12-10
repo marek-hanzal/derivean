@@ -44,6 +44,8 @@ render::world::PlanetSurfaceMap buildActivePlanetSurfaceMap(
         session.navigation.globeSubdivisionLevel, planetSurfaceRadiusMeters);
     auto builtMap =
         render::world::buildProjectedPlanetSurfaceMap(std::move(targetGrid), readings, regionalRelief, revision, false);
+    builtMap.worldRunIdentifier = session.worldRunIdentifier;
+    builtMap.snapshotRevision = session.snapshotRevision;
     render::world::attachSecularThermalLayers(session.secularThermalState, session.navigation.mapMode, builtMap);
     return builtMap;
 }
@@ -59,6 +61,9 @@ void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
     if (refreshPlanet) {
         session.surfaceMap = buildActivePlanetSurfaceMap(session, readings, *session.terrain.regions);
         session.inspector->publishPlanetSize(readings);
+    } else {
+        session.surfaceMap.worldRunIdentifier = session.worldRunIdentifier;
+        session.surfaceMap.snapshotRevision = session.snapshotRevision;
     }
     session.planetEvents =
         engine::planetEvent::readRegionalLidEvents(readings, *session.terrain.regions, planetSurfaceRadiusMeters);

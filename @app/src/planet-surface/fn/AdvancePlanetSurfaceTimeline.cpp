@@ -37,6 +37,7 @@ void requestPlanetCooling(PlanetSurfaceSessionState& session, const SimulationCl
         session.meltCoolingPlan,
         true,
         simulation::sphere::standardPlanetarySubdivisionLevel,
+        session.worldRunIdentifier,
     });
 }
 
@@ -74,10 +75,12 @@ void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet)
     session.navigation.pickedSurfaceDirection.reset();
     session.navigation.lastClickPositionPixels.reset();
     session.navigation.landingConfirmedByAction = false;
+    ++session.worldRunIdentifier;
+    ++session.snapshotRevision;
+    session.targetClock = session.confirmedClock = {};
     session.secularThermalState = makeInitialPlanetSecularThermalState(session.activeImpactSeed);
     publishPlanetCoolingSnapshot(session, session.initialPlanet,
                                  refreshPlanet || session.coolingReadings.meltCooling.has_value());
-    session.targetClock = session.confirmedClock = {};
     synchronizePlanetAstronomy(session);
     session.runningClock = session.computing = session.failed = session.advancing = false;
     if (session.launchMode == PlanetLaunchMode::Player && !session.automatedPlayerMcp) {
@@ -152,21 +155,25 @@ void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session) {
     if (!result) {
         return;
     }
+    if (result->worldRunIdentifier != session.worldRunIdentifier) {
+        return;
+    }
     session.computing = false;
     session.activeGenerationStepStart.reset();
     if (result->cooling && result->secularThermal) {
         const bool wasGenerationComplete = isPlanetGenerationComplete(session.confirmedClock);
         const bool enteringLivePlay = !wasGenerationComplete && isPlanetGenerationComplete(result->clock);
+        const bool refreshPlanet = !areSimulationClocksEqual(result->clock, session.confirmedClock) ||
+                                   result->cooling->meltCooling != session.coolingReadings.meltCooling;
         session.benchmark.lastStepWallMilliseconds = result->computeWallMilliseconds;
         ++session.benchmark.completedStepCount;
         if (!wasGenerationComplete) {
             session.benchmark.cumulativeGenerationWallMilliseconds += result->computeWallMilliseconds;
         }
-        session.secularThermalState = std::move(*result->secularThermal);
-        publishPlanetCoolingSnapshot(session, *result->cooling,
-                                     !areSimulationClocksEqual(result->clock, session.confirmedClock) ||
-                                         result->cooling->meltCooling != session.coolingReadings.meltCooling);
+        ++session.snapshotRevision;
         session.confirmedClock = result->clock;
+        session.secularThermalState = std::move(*result->secularThermal);
+        publishPlanetCoolingSnapshot(session, *result->cooling, refreshPlanet);
         if (enteringLivePlay) {
             session.targetClock = session.confirmedClock;
             session.runningClock = false;
