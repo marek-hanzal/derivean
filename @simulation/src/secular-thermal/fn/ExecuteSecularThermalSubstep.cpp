@@ -1,10 +1,13 @@
 #include "secular-thermal/fn/ExecuteSecularThermalSubstep.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "crust-evolution/fn/AdvanceCrustEvolution.hpp"
+#include "crust-evolution/fn/EvaluateCrustBoundaries.hpp"
 #include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/ApplyMantleConvectiveTransport.hpp"
+#include "secular-thermal/fn/AssembleCandidateThermalCells.hpp"
 #include "secular-thermal/fn/EvaluateCoreEnthalpy.hpp"
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
@@ -12,6 +15,7 @@
 #include "secular-thermal/fn/SolveImplicitSurfaceSkin.hpp"
 #include "secular-thermal/fn/UpdateSecularEnergyLedger.hpp"
 #include "tectonic-plates/fn/AdvanceTectonicPlates.hpp"
+#include "tectonic-plates/fn/SolvePlateEulerMotion.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -119,72 +123,21 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         !std::isfinite(nextInnerCoreRadiusMeters) || !std::isfinite(nextInnerCoreMassKilograms)) {
         return false;
     }
-    double stepRadiogenicEnergyJoules = 0.0;
-    double stepSolarAbsorbedEnergyJoules = 0.0;
-    double stepRadiatedEnergyJoules = 0.0;
-    double stepMantleAndSkinEnergyChangeJoules = 0.0;
-    double candidateMantleAndSkinEnergyJoules = 0.0;
-    double stepMeltFractionAreaSum = 0.0;
-    double stepUpperMantleTemperatureAreaSum = 0.0;
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto& previousCell = state.cells[cellIndex];
-        const double cellArea = grid.cellAreasSquareMeters[cellIndex];
-        const auto& skinSolution = scratch.skinSolutions[cellIndex];
-        const double absorbedSolarFlux = scratch.absorbedSolarFluxes[cellIndex];
-        const double nextUpperEnthalpy = scratch.upperMantleEnthalpies[cellIndex];
-        const double nextLowerEnthalpy = scratch.lowerMantleEnthalpies[cellIndex];
-        const double nextUpperTemperature = scratch.upperMantleTemperatures[cellIndex];
-        const double nextLowerTemperature = scratch.lowerMantleTemperatures[cellIndex];
-        if (!std::isfinite(nextUpperEnthalpy) || !std::isfinite(nextLowerEnthalpy) ||
-            !std::isfinite(nextUpperEnthalpy + nextLowerEnthalpy) || !std::isfinite(nextUpperTemperature) ||
-            !std::isfinite(nextLowerTemperature) || !std::isfinite(scratch.coreFluxes[cellIndex]) ||
-            !std::isfinite(absorbedSolarFlux) || !std::isfinite(skinSolution.surfaceTemperatureKelvin) ||
-            !std::isfinite(skinSolution.geothermalHeatFluxWattsPerSquareMeter) ||
-            !std::isfinite(skinSolution.outgoingLongwaveFluxWattsPerSquareMeter)) {
-            return false;
-        }
-        const double cellStoredDeltaPerSquareMeter =
-            (nextUpperEnthalpy - previousCell.upperMantleColumnEnthalpyJoulesPerSquareMeter) +
-            (nextLowerEnthalpy - previousCell.lowerMantleColumnEnthalpyJoulesPerSquareMeter) +
-            surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin *
-                (skinSolution.surfaceTemperatureKelvin - previousCell.surfaceTemperatureKelvin);
-        stepMantleAndSkinEnergyChangeJoules += cellStoredDeltaPerSquareMeter * cellArea;
-        const double columnMantleEnthalpy = nextUpperEnthalpy + nextLowerEnthalpy;
-        candidateMantleAndSkinEnergyJoules +=
-            (columnMantleEnthalpy +
-             surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin * skinSolution.surfaceTemperatureKelvin) *
-            cellArea;
-        const double nextUpperMeltFraction = computeMantleMeltFraction(nextUpperTemperature);
-        stepRadiogenicEnergyJoules += totalRadiogenicEnergyPerSquareMeter * cellArea;
-        stepSolarAbsorbedEnergyJoules += absorbedSolarFlux * cellArea * stepDeltaSeconds;
-        stepRadiatedEnergyJoules += skinSolution.outgoingLongwaveFluxWattsPerSquareMeter * cellArea * stepDeltaSeconds;
-        stepMeltFractionAreaSum += nextUpperMeltFraction * cellArea;
-        stepUpperMantleTemperatureAreaSum += nextUpperTemperature * cellArea;
-        auto& candidateCell = scratch.candidateCells[cellIndex];
-        candidateCell.upperMantleColumnEnthalpyJoulesPerSquareMeter = nextUpperEnthalpy;
-        candidateCell.lowerMantleColumnEnthalpyJoulesPerSquareMeter = nextLowerEnthalpy;
-        candidateCell.mantleColumnEnthalpyJoulesPerSquareMeter = columnMantleEnthalpy;
-        candidateCell.mantlePotentialTemperatureKelvin = nextUpperTemperature;
-        candidateCell.lowerMantlePotentialTemperatureKelvin = nextLowerTemperature;
-        candidateCell.mantleMeltFraction = nextUpperMeltFraction;
-        candidateCell.surfaceTemperatureKelvin = skinSolution.surfaceTemperatureKelvin;
-        candidateCell.geothermalHeatFluxWattsPerSquareMeter = skinSolution.geothermalHeatFluxWattsPerSquareMeter;
-        candidateCell.coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter = scratch.coreFluxes[cellIndex];
-        candidateCell.absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux;
-        candidateCell.outgoingLongwaveFluxWattsPerSquareMeter = skinSolution.outgoingLongwaveFluxWattsPerSquareMeter;
-        candidateCell.thermalLithosphereThicknessMeters =
-            computeThermalLithosphereThicknessMeters(nextUpperTemperature, skinSolution.surfaceTemperatureKelvin,
-                                                     skinSolution.geothermalHeatFluxWattsPerSquareMeter);
+    CandidateThermalAggregation aggregation{};
+    if (!assembleCandidateThermalCells(state, totalRadiogenicEnergyPerSquareMeter, stepDeltaSeconds, scratch,
+                                       aggregation)) {
+        return false;
     }
 
     const double stepStoredEnergyChangeJoules =
-        stepMantleAndSkinEnergyChangeJoules + (nextCoreEnthalpyJoules - state.core.coreEnthalpyJoules);
-    const double candidateTotalStoredEnergyJoules = candidateMantleAndSkinEnergyJoules + nextCoreEnthalpyJoules;
+        aggregation.stepMantleAndSkinEnergyChangeJoules + (nextCoreEnthalpyJoules - state.core.coreEnthalpyJoules);
+    const double candidateTotalStoredEnergyJoules =
+        aggregation.candidateMantleAndSkinEnergyJoules + nextCoreEnthalpyJoules;
     SecularThermalEnergyLedger nextLedger{};
-    if (!std::isfinite(stepMeltFractionAreaSum) ||
-        !tryAdvanceSecularSubstepLedger(state.ledger, candidateTotalStoredEnergyJoules, stepStoredEnergyChangeJoules,
-                                        stepRadiogenicEnergyJoules, stepSolarAbsorbedEnergyJoules,
-                                        stepRadiatedEnergyJoules, stepCoreTransferredEnergyJoules, nextLedger)) {
+    if (!tryAdvanceSecularSubstepLedger(state.ledger, candidateTotalStoredEnergyJoules, stepStoredEnergyChangeJoules,
+                                        aggregation.stepRadiogenicEnergyJoules,
+                                        aggregation.stepSolarAbsorbedEnergyJoules, aggregation.stepRadiatedEnergyJoules,
+                                        stepCoreTransferredEnergyJoules, nextLedger)) {
         return false;
     }
 
@@ -195,17 +148,19 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         return false;
     }
 
-    // 5. Reconstruct candidate convection velocities and validate tectonic plate advancement before atomic commit.
+    // 5. Reconstruct candidate convection velocities, segment plates, couple same-segmentation crust forcings into the
+    // rigid-plate Euler torque balance, and advance chemical crust evolution within the BSE silicate shell atomically.
     double nextRootMeanSquareMantleSpeed = 0.0;
     double nextMaximumMantleSpeed = 0.0;
     reconstructMantleConvectionVelocityField(grid, scratch.convectionWorkspace, hasActiveConvectionFlow,
                                              scratch.candidateCells, nextRootMeanSquareMantleSpeed,
                                              nextMaximumMantleSpeed);
     const double inverseTotalArea = 1.0 / grid.totalSurfaceAreaSquareMeters;
-    const double nextMeanMantleMeltFraction = stepMeltFractionAreaSum * inverseTotalArea;
-    const double nextMeanMantlePotentialTemperature = stepUpperMantleTemperatureAreaSum * inverseTotalArea;
+    const double nextMeanMantleMeltFraction = aggregation.stepMeltFractionAreaSum * inverseTotalArea;
+    const double nextMeanMantlePotentialTemperature = aggregation.stepUpperMantleTemperatureAreaSum * inverseTotalArea;
     const bool nextIsMagmaOceanLockedUp = nextMeanMantleMeltFraction <= magmaOceanRheologicalLockupMeltFraction;
     const double nextElapsedYears = exactEndElapsedSeconds / chronology::secondsPerJulianYear;
+    const bool enableCrust = state.configuration.enableTectonicPlates && state.configuration.enableCrustEvolution;
     scratch.candidateTectonicPlates = state.tectonicPlates;
     if (!std::isfinite(nextRootMeanSquareMantleSpeed) || !std::isfinite(nextMaximumMantleSpeed) ||
         !tectonicPlates::advanceTectonicPlatePlanetState(
@@ -215,10 +170,30 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
             scratch.candidateTectonicPlates)) {
         return false;
     }
+    scratch.candidateCrust = state.crust;
+    if (enableCrust && nextIsMagmaOceanLockedUp && scratch.candidateTectonicPlates.activePlateCount >= 2U) {
+        crustEvolution::evaluateCrustBoundaryRolesAndSlabPull(
+            grid, scratch.candidateCells, scratch.candidateTectonicPlates,
+            state.configuration.surfaceGravityMetersPerSecondSquared, true, scratch.candidateCrust);
+        crustEvolution::fillPlateEdgeCrustForcings(grid, scratch.candidateTectonicPlates, scratch.candidateCrust, true,
+                                                   scratch.edgeCrustForcings);
+        if (!tectonicPlates::solvePlateEulerMotionAndBoundaries(
+                grid, scratch.candidateCells, state.configuration.surfaceGravityMetersPerSecondSquared,
+                scratch.candidateTectonicPlates, scratch.edgeCrustForcings)) {
+            return false;
+        }
+    }
+    if (!crustEvolution::advanceCrustEvolutionPlanetState(
+            grid, scratch.candidateCells, scratch.candidateTectonicPlates, nextMeanMantlePotentialTemperature,
+            state.configuration.surfaceGravityMetersPerSecondSquared, nextIsMagmaOceanLockedUp, enableCrust,
+            stepDeltaSeconds, exactEndElapsedSeconds, scratch.candidateCrust)) {
+        return false;
+    }
 
-    // 6. Non-failing atomic commit of validated thermal, core, ledger, convection, and tectonic state.
+    // 6. Non-failing atomic commit of validated thermal, core, ledger, convection, tectonic, and crust state.
     state.cells.swap(scratch.candidateCells);
     std::swap(state.tectonicPlates, scratch.candidateTectonicPlates);
+    std::swap(state.crust, scratch.candidateCrust);
     state.core.coreEnthalpyJoules = nextCoreEnthalpyJoules;
     state.core.coreMantleBoundaryTemperatureKelvin = nextCoreTemperatureKelvin;
     state.core.innerCoreRadiusMeters = nextInnerCoreRadiusMeters;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crust-evolution/schema/CrustPlanetState.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
 #include "secular-thermal/schema/SecularThermalConfiguration.hpp"
 #include "secular-thermal/schema/SecularThermalCoreState.hpp"
@@ -24,6 +25,7 @@ struct SecularThermalPlanetState {
     SecularThermalCoreState core{};
     SecularThermalEnergyLedger ledger{};
     tectonicPlates::TectonicPlatePlanetState tectonicPlates{};
+    crustEvolution::CrustPlanetState crust{};
 
     double meanMantlePotentialTemperatureKelvin = 0.0;
     double meanLowerMantlePotentialTemperatureKelvin = 0.0;

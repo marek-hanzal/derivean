@@ -1,0 +1,34 @@
+#pragma once
+
+#include "crust-evolution/schema/CrustPlanetState.hpp"
+#include "secular-thermal/schema/SecularThermalCellState.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "tectonic-plates/schema/PlateEdgeCrustForcing.hpp"
+#include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
+
+#include <span>
+#include <vector>
+
+namespace derivean::simulation::crustEvolution {
+
+// Populate per-edge slab-pull and collisional-resistance forcing inputs for SolvePlateEulerMotion,
+// stamped with the current plate identifiers on each edge to prevent stale cross-segmentation reuse.
+void fillPlateEdgeCrustForcings(const sphere::VoronoiSphereGrid& grid,
+                                const tectonicPlates::TectonicPlatePlanetState& plateState,
+                                const CrustPlanetState& crustState, bool enableCrustEvolution,
+                                std::vector<tectonicPlates::PlateEdgeCrustForcing>& edgeForcings);
+
+// Classify every plate boundary edge into its crustal regime (ridge, continental rift, oceanic subduction,
+// continental collision, transform fault) and evaluate transmitted slab-pull force per trench metre.
+void evaluateCrustBoundaryRolesAndSlabPull(const sphere::VoronoiSphereGrid& grid,
+                                           std::span<const secularThermal::SecularThermalCellState> thermalCells,
+                                           const tectonicPlates::TectonicPlatePlanetState& plateState,
+                                           double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
+                                           CrustPlanetState& crustState) noexcept;
+
+// Aggregate area-weighted crustal thicknesses, continental area fraction, oceanic/continental ages, and total
+// reservoir masses into crustState summary metrics.
+void summarizeCrustPlanetState(const sphere::VoronoiSphereGrid& grid, double elapsedEndSeconds,
+                               CrustPlanetState& crustState) noexcept;
+
+} // namespace derivean::simulation::crustEvolution

@@ -13,6 +13,9 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     MantleConvection = 14U,
     TectonicPlates = 15U,
     LithosphereStress = 16U,
+    CrustType = 17U,
+    CrustThickness = 18U,
+    CrustAge = 19U,
 };
 
 } // namespace derivean::engine::camera

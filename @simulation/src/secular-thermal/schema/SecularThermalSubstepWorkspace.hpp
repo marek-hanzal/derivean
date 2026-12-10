@@ -1,8 +1,10 @@
 #pragma once
 
+#include "crust-evolution/schema/CrustPlanetState.hpp"
 #include "secular-thermal/schema/ImplicitSurfaceSkinSolution.hpp"
 #include "secular-thermal/schema/MantleConvectionWorkspace.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
+#include "tectonic-plates/schema/PlateEdgeCrustForcing.hpp"
 #include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
 
 #include <cstddef>
@@ -11,7 +13,7 @@
 namespace derivean::simulation::secularThermal {
 
 // Reusable per-run scratch buffers owned by the secular integrator across canonical substeps, including
-// full candidate cell and tectonic buffers so every substep validates atomically before mutating planet state.
+// full candidate cell, tectonic, and crust buffers so every substep validates atomically before mutating state.
 struct SecularThermalSubstepWorkspace {
     std::vector<double> upperMantleEnthalpies;
     std::vector<double> lowerMantleEnthalpies;
@@ -25,7 +27,9 @@ struct SecularThermalSubstepWorkspace {
     std::vector<double> startDynamicViscosities;
     std::vector<ImplicitSurfaceSkinSolution> skinSolutions;
     std::vector<SecularThermalCellState> candidateCells;
+    std::vector<tectonicPlates::PlateEdgeCrustForcing> edgeCrustForcings;
     tectonicPlates::TectonicPlatePlanetState candidateTectonicPlates{};
+    crustEvolution::CrustPlanetState candidateCrust{};
     MantleConvectionWorkspace convectionWorkspace{};
 
     explicit SecularThermalSubstepWorkspace(std::size_t cellCount)

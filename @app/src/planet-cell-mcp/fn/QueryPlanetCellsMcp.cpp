@@ -69,6 +69,7 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
 
     const auto& grid = *state.grid;
     const bool hasTectonicCells = state.tectonicPlates.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
+    const bool hasCrustCells = state.crust.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
     std::vector<MatchedPlanetCellSample> matchedSamples;
     matchedSamples.reserve(grid.totalCellCount);
     double matchingAreaSquareMeters = 0.0;
@@ -79,7 +80,8 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             continue;
         }
         const auto* plateCell = hasTectonicCells ? &state.tectonicPlates.cells[cellIndex] : nullptr;
-        const double fieldValue = readPlanetCellFieldValue(cell, plateCell, request.field);
+        const auto* crustCell = hasCrustCells ? &state.crust.cells[cellIndex] : nullptr;
+        const double fieldValue = readPlanetCellFieldValue(cell, plateCell, crustCell, request.field);
         const double areaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
         if (!std::isfinite(fieldValue) || !std::isfinite(areaSquareMeters) || areaSquareMeters <= 0.0) {
             continue;
@@ -166,6 +168,8 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
                 const simulation::tectonicPlates::TectonicPlateCellState plateCell =
                     hasTectonicCells ? state.tectonicPlates.cells[sample.cellIndex]
                                      : simulation::tectonicPlates::TectonicPlateCellState{};
+                const simulation::crustEvolution::CrustCellState crustCell =
+                    hasCrustCells ? state.crust.cells[sample.cellIndex] : simulation::crustEvolution::CrustCellState{};
                 selectedCells.push_back({
                     {"cellIndex", sample.cellIndex},
                     {"value", sample.value},
@@ -181,6 +185,9 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
                     {"plateSpeedMetersPerSecond", plateCell.plateSpeedMetersPerSecond},
                     {"lithosphereStressPascals", plateCell.lithosphereStressPascals},
                     {"lithosphereDamage", plateCell.lithosphereDamage},
+                    {"crustThicknessMeters", crustCell.crustThicknessMeters},
+                    {"continentalCrustFraction", crustCell.continentalCrustFraction},
+                    {"lithosphereAgeSeconds", crustCell.lithosphereAgeSeconds},
                 });
             }
         }

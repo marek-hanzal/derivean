@@ -23,6 +23,16 @@ enum class PlanetCellQueryField {
     LithosphereYieldStrengthPascals,
     LithosphereDamage,
     PlateSpeedMetersPerSecond,
+    OceanicBasaltMassPerSquareMeter,
+    ContinentalFelsicMassPerSquareMeter,
+    SedimentMassPerSquareMeter,
+    CrustThicknessMeters,
+    ContinentalCrustFraction,
+    MeanCrustDensityKilogramsPerCubicMeter,
+    LithosphereAgeSeconds,
+    HotspotVolcanicFluxKilogramsPerSquareMeterSecond,
+    ArcMagmatismFluxKilogramsPerSquareMeterSecond,
+    OrogenicThickeningRateMetersPerSecond,
 };
 
 } // namespace derivean::application

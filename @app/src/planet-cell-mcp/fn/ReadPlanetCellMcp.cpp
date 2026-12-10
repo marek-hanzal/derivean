@@ -1,5 +1,6 @@
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
 
+#include "crust-evolution/fn/CrustBoundaryRoleOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
@@ -72,9 +73,13 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         simulation::math::computeDotProduct(cell.mantleHorizontalVelocityMetersPerSecond, northTangent);
     const bool hasTectonicCells = state.tectonicPlates.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
     const bool hasTectonicEdges = state.tectonicPlates.edges.size() == grid.edges.size();
+    const bool hasCrustCells = state.crust.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
+    const bool hasCrustEdges = state.crust.edges.size() == grid.edges.size();
     const simulation::tectonicPlates::TectonicPlateCellState plateCell =
         hasTectonicCells ? state.tectonicPlates.cells[resolvedCellIndex]
                          : simulation::tectonicPlates::TectonicPlateCellState{};
+    const simulation::crustEvolution::CrustCellState crustCell =
+        hasCrustCells ? state.crust.cells[resolvedCellIndex] : simulation::crustEvolution::CrustCellState{};
     const double plateEastVelocityMetersPerSecond =
         simulation::math::computeDotProduct(plateCell.plateVelocityMetersPerSecond, eastTangent);
     const double plateNorthVelocityMetersPerSecond =
@@ -106,6 +111,15 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         const simulation::tectonicPlates::TectonicPlateEdgeState plateEdge =
             hasTectonicEdges ? state.tectonicPlates.edges[edgeIndex]
                              : simulation::tectonicPlates::TectonicPlateEdgeState{};
+        const simulation::crustEvolution::CrustEdgeState crustEdge =
+            hasCrustEdges ? state.crust.edges[edgeIndex] : simulation::crustEvolution::CrustEdgeState{};
+        const nlohmann::json subductingCellIndex = crustEdge.subductingSide < 0   ? nlohmann::json(edge.firstCellIndex)
+                                                   : crustEdge.subductingSide > 0 ? nlohmann::json(edge.secondCellIndex)
+                                                                                  : nlohmann::json(nullptr);
+        const nlohmann::json fluxSubductingCellIndex =
+            crustEdge.fluxSubductingSide < 0   ? nlohmann::json(edge.firstCellIndex)
+            : crustEdge.fluxSubductingSide > 0 ? nlohmann::json(edge.secondCellIndex)
+                                               : nlohmann::json(nullptr);
 
         neighbors.push_back({
             {"cellIndex", neighborCellIndex},
@@ -133,6 +147,14 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
             {"boundaryKind", std::string(simulation::tectonicPlates::plateBoundaryKindName(plateEdge.boundaryKind))},
             {"normalConvergenceMetersPerSecond", plateEdge.normalConvergenceMetersPerSecond},
             {"tangentialSlipMetersPerSecond", plateEdge.tangentialSlipMetersPerSecond},
+            {"crustBoundaryRole",
+             std::string(simulation::crustEvolution::crustBoundaryRoleName(crustEdge.boundaryRole))},
+            {"subductingCellIndex", subductingCellIndex},
+            {"fluxSubductingCellIndex", fluxSubductingCellIndex},
+            {"slabPullForcePerMeterNewtons", crustEdge.slabPullForcePerMeterNewtons},
+            {"ridgeCrustProductionMeters", crustEdge.ridgeCrustProductionMeters},
+            {"subductedBasaltFluxKilogramsPerSecond", crustEdge.subductedBasaltFluxKilogramsPerSecond},
+            {"arcFelsicProductionKilogramsPerSecond", crustEdge.arcFelsicProductionKilogramsPerSecond},
         });
     }
 
@@ -194,6 +216,18 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
              {"plateSpeedMetersPerSecond", plateCell.plateSpeedMetersPerSecond},
              {"plateEastVelocityMetersPerSecond", plateEastVelocityMetersPerSecond},
              {"plateNorthVelocityMetersPerSecond", plateNorthVelocityMetersPerSecond},
+             {"oceanicBasaltMassPerSquareMeter", crustCell.oceanicBasaltMassPerSquareMeter},
+             {"continentalFelsicMassPerSquareMeter", crustCell.continentalFelsicMassPerSquareMeter},
+             {"sedimentMassPerSquareMeter", crustCell.sedimentMassPerSquareMeter},
+             {"lithosphereAgeSeconds", crustCell.lithosphereAgeSeconds},
+             {"plateThermalAgeSeconds", crustCell.plateThermalAgeSeconds},
+             {"crustThicknessMeters", crustCell.crustThicknessMeters},
+             {"continentalCrustFraction", crustCell.continentalCrustFraction},
+             {"meanCrustDensityKilogramsPerCubicMeter", crustCell.meanCrustDensityKilogramsPerCubicMeter},
+             {"hotspotVolcanicFluxKilogramsPerSquareMeterSecond",
+              crustCell.hotspotVolcanicFluxKilogramsPerSquareMeterSecond},
+             {"arcMagmatismFluxKilogramsPerSquareMeterSecond", crustCell.arcMagmatismFluxKilogramsPerSquareMeterSecond},
+             {"orogenicThickeningRateMetersPerSecond", crustCell.orogenicThickeningRateMetersPerSecond},
          }},
         {"neighbors", std::move(neighbors)},
     };

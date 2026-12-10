@@ -4,6 +4,7 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/PopulateNormalizedVelocityArrows.hpp"
+#include "planet-surface-map/fn/SourceEdgeLookup.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "tectonic-plates/constant/TectonicPlateConstants.hpp"
@@ -16,15 +17,6 @@
 #include <vector>
 
 namespace derivean::render::world {
-namespace {
-
-[[nodiscard]] std::uint64_t makeOrderedCellPairKey(std::uint32_t firstCell, std::uint32_t secondCell) noexcept {
-    const std::uint32_t lowerCell = std::min(firstCell, secondCell);
-    const std::uint32_t upperCell = std::max(firstCell, secondCell);
-    return (static_cast<std::uint64_t>(lowerCell) << 32U) | static_cast<std::uint64_t>(upperCell);
-}
-
-} // namespace
 
 void clearTectonicPlateLayers(PlanetSurfaceMap& surfaceMap) {
     surfaceMap.tectonicPlates = {};
@@ -85,13 +77,7 @@ void attachTectonicPlateLayers(const simulation::secularThermal::SecularThermalP
             angularVelocityByIdentifier.emplace(record.plateIdentifier,
                                                 record.eulerPoleAngularVelocityRadiansPerSecond);
         }
-        std::unordered_map<std::uint64_t, std::size_t> sourceEdgeIndexByCellPair;
-        sourceEdgeIndexByCellPair.reserve(secularState.grid->edges.size());
-        for (std::size_t sourceEdgeIndex = 0U; sourceEdgeIndex < secularState.grid->edges.size(); ++sourceEdgeIndex) {
-            const auto& sourceEdge = secularState.grid->edges[sourceEdgeIndex];
-            sourceEdgeIndexByCellPair.emplace(
-                makeOrderedCellPairKey(sourceEdge.firstCellIndex, sourceEdge.secondCellIndex), sourceEdgeIndex);
-        }
+        const auto sourceEdgeIndexByCellPair = buildSourceEdgeIndexByCellPair(*secularState.grid);
 
         std::vector<std::uint32_t> sourceCellByTargetCell(targetCellCount, 0U);
         std::vector<double> cellDamages(targetCellCount, 0.0);

@@ -6,7 +6,7 @@
 
 namespace derivean::application {
 
-inline constexpr std::array<PlanetCellQueryFieldDescriptor, 20> planetCellQueryFieldDescriptors{{
+inline constexpr std::array<PlanetCellQueryFieldDescriptor, 30> planetCellQueryFieldDescriptors{{
     {PlanetCellQueryField::MantlePotentialTemperatureKelvin, "mantlePotentialTemperatureKelvin", "K"},
     {PlanetCellQueryField::LowerMantlePotentialTemperatureKelvin, "lowerMantlePotentialTemperatureKelvin", "K"},
     {PlanetCellQueryField::MantleColumnEnthalpyJoulesPerSquareMeter, "mantleColumnEnthalpyJoulesPerSquareMeter",
@@ -31,6 +31,18 @@ inline constexpr std::array<PlanetCellQueryFieldDescriptor, 20> planetCellQueryF
     {PlanetCellQueryField::LithosphereYieldStrengthPascals, "lithosphereYieldStrengthPascals", "Pa"},
     {PlanetCellQueryField::LithosphereDamage, "lithosphereDamage", "1"},
     {PlanetCellQueryField::PlateSpeedMetersPerSecond, "plateSpeedMetersPerSecond", "m/s"},
+    {PlanetCellQueryField::OceanicBasaltMassPerSquareMeter, "oceanicBasaltMassPerSquareMeter", "kg/m^2"},
+    {PlanetCellQueryField::ContinentalFelsicMassPerSquareMeter, "continentalFelsicMassPerSquareMeter", "kg/m^2"},
+    {PlanetCellQueryField::SedimentMassPerSquareMeter, "sedimentMassPerSquareMeter", "kg/m^2"},
+    {PlanetCellQueryField::CrustThicknessMeters, "crustThicknessMeters", "m"},
+    {PlanetCellQueryField::ContinentalCrustFraction, "continentalCrustFraction", "1"},
+    {PlanetCellQueryField::MeanCrustDensityKilogramsPerCubicMeter, "meanCrustDensityKilogramsPerCubicMeter", "kg/m^3"},
+    {PlanetCellQueryField::LithosphereAgeSeconds, "lithosphereAgeSeconds", "s"},
+    {PlanetCellQueryField::HotspotVolcanicFluxKilogramsPerSquareMeterSecond,
+     "hotspotVolcanicFluxKilogramsPerSquareMeterSecond", "kg/(m^2*s)"},
+    {PlanetCellQueryField::ArcMagmatismFluxKilogramsPerSquareMeterSecond,
+     "arcMagmatismFluxKilogramsPerSquareMeterSecond", "kg/(m^2*s)"},
+    {PlanetCellQueryField::OrogenicThickeningRateMetersPerSecond, "orogenicThickeningRateMetersPerSecond", "m/s"},
 }};
 
 } // namespace derivean::application

@@ -5,6 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from verify_crust_evolution_mcp import verify_crust_evolution_mcp
 from verify_planet_cells_mcp import verify_planet_cells_and_snapshot_identity
 from verify_planet_timeline_mcp import (
     verify_backpressure_shutdown,
@@ -23,6 +24,7 @@ if __name__ == "__main__":
     verify_generation_inspector_mcp(executable)
     verify_planet_cells_and_snapshot_identity(executable)
     verify_tectonic_plates_mcp(executable)
+    verify_crust_evolution_mcp(executable)
     verify_planet_events(executable)
     verify_backpressure_shutdown(executable, close_input=True)
     verify_backpressure_shutdown(executable, close_input=False)

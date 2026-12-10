@@ -1,6 +1,7 @@
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "crust-evolution/fn/AdvanceCrustEvolution.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
@@ -209,6 +210,7 @@ SecularThermalPlanetState initializeSecularThermalPlanet(const SecularThermalCon
         return state;
     }
     state.tectonicPlates = tectonicPlates::initializeTectonicPlatePlanetState(*state.grid);
+    state.crust = crustEvolution::initializeCrustPlanetState(*state.grid, mantleTotalMassKilograms);
     summarizeSecularThermalPlanet(state, true);
     state.lastAdvanceSucceeded = true;
     return state;

@@ -61,8 +61,7 @@ template <typename ElementLookup>
         emptyReading.secularTotalCellCount == 0U && !emptyReading.probedSecularCellIndex.has_value() &&
         mismatchedReading.secularTotalCellCount == 0U && !mismatchedReading.probedSecularCellIndex.has_value();
 
-    // 2. Engaged secularThermal reading without a valid probed cell must clear ALL eight probe-cell secular rows to
-    // "--".
+    // 2. Engaged secularThermal reading without a valid probed cell must clear ALL ten probe-cell secular rows to "--".
     auto missingProbeHudReading = baseReading;
     missingProbeHudReading.secularThermal = buildSecularThermalDiagnosticsReading(secularSample, glm::dvec3{0.0});
     hud.publishPlanetGenerationDiagnostics(missingProbeHudReading);
@@ -74,11 +73,13 @@ template <typename ElementLookup>
                                             element("probe-cell-mantle-flow")->GetInnerRML() == "--" &&
                                             element("probe-cell-mantle-viscosity")->GetInnerRML() == "--" &&
                                             element("probe-cell-tectonic-plate")->GetInnerRML() == "--" &&
-                                            element("probe-cell-lithosphere-stress")->GetInnerRML() == "--";
+                                            element("probe-cell-lithosphere-stress")->GetInnerRML() == "--" &&
+                                            element("probe-cell-crust-composition")->GetInnerRML() == "--" &&
+                                            element("probe-cell-crust-age-density")->GetInnerRML() == "--";
 
     // 3. Transitioning a previously populated single-authority map onto an empty/mismatched state clears ALL stale
-    // arrays (surface temperature, emission, geothermal, mantle, tectonics, vectors, edges) and hides unavailable
-    // legends.
+    // arrays (surface temperature, emission, geothermal, mantle, tectonics, crust, vectors, edges) and hides
+    // unavailable legends.
     auto staleTransitionMap = populatedSecularMap;
     render::world::refreshPlanetSurfaceMapGradientOverlays(GeothermalHeatFlux, staleTransitionMap);
     staleTransitionMap.secularLayersInterpolated = true;
@@ -90,11 +91,17 @@ template <typename ElementLookup>
         staleTransitionMap.mantleConvection.values.empty() &&
         staleTransitionMap.mantleHorizontalVelocitiesMetersPerSecond.empty() &&
         staleTransitionMap.tectonicPlates.values.empty() && staleTransitionMap.lithosphereStress.values.empty() &&
+        staleTransitionMap.crustType.values.empty() && staleTransitionMap.crustThickness.values.empty() &&
+        staleTransitionMap.crustAge.values.empty() && staleTransitionMap.cellIsContinentalCrust.empty() &&
+        staleTransitionMap.crustEdgeBoundaryRoles.empty() && staleTransitionMap.continentalAreaFraction == 0.0 &&
         staleTransitionMap.cellPlateIdentifiers.empty() && staleTransitionMap.activeTectonicPlateCount == 0U &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, ThermalState) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, GeothermalHeatFlux) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, TectonicPlates) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, LithosphereStress) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, CrustType) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, CrustThickness) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, CrustAge) == nullptr &&
         staleTransitionMap.tangentVectorsAndStrengths.empty() && staleTransitionMap.edgeOverlayColorsAndWeights.empty();
 
     auto mismatchedTransitionMap = populatedSecularMap;
@@ -107,11 +114,16 @@ template <typename ElementLookup>
         mismatchedTransitionMap.mantleConvection.values.empty() &&
         mismatchedTransitionMap.mantleHorizontalVelocitiesMetersPerSecond.empty() &&
         mismatchedTransitionMap.tectonicPlates.values.empty() &&
-        mismatchedTransitionMap.lithosphereStress.values.empty() &&
+        mismatchedTransitionMap.lithosphereStress.values.empty() && mismatchedTransitionMap.crustType.values.empty() &&
+        mismatchedTransitionMap.crustThickness.values.empty() && mismatchedTransitionMap.crustAge.values.empty() &&
+        mismatchedTransitionMap.cellIsContinentalCrust.empty() &&
+        mismatchedTransitionMap.crustEdgeBoundaryRoles.empty() &&
+        mismatchedTransitionMap.continentalAreaFraction == 0.0 &&
         mismatchedTransitionMap.cellPlateIdentifiers.empty() &&
         mismatchedTransitionMap.activeTectonicPlateCount == 0U &&
         render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, MantleConvection) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, TectonicPlates) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, CrustType) == nullptr &&
         mismatchedTransitionMap.tangentVectorsAndStrengths.empty() &&
         mismatchedTransitionMap.edgeOverlayColorsAndWeights.empty();
 

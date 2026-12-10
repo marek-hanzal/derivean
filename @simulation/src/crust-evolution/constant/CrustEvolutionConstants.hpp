@@ -1,0 +1,127 @@
+#pragma once
+
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace derivean::simulation::crustEvolution {
+
+// Oceanic crust creation, lithosphere thermal aging, slab pull, subduction arc differentiation,
+// continental collision orogeny, hotspot volcanism, and exact silicate mass conservation constants.
+// Measured / literature physical parameters (Section 1) and DeRivean continuum-closure parameters
+// (Section 2) are separated explicitly. Full bibliography is maintained in docs/credits.md.
+
+// --- 1. Measured & Literature Planetary Crustal Parameters ---
+
+// Representative crustal bulk densities (Turcotte & Schubert 2014 Ch. 4; White, McKenzie & O'Nions 1992;
+// Christensen & Mooney 1995; Rudnick & Gao 2003; Green & Ringwood 1967; Cloos 1993):
+// - Oceanic basaltic crust: ~2,950 kg/m^3 (literature 2,900-3,000 kg/m^3)
+// - Subducted/delaminated eclogite (gabbro -> eclogite above ~1.5 GPa): ~3,500 kg/m^3
+// - Bulk felsic/granitic continental crust: ~2,700 kg/m^3 (upper granitic ~2,670, bulk ~2,700-2,800 kg/m^3)
+// - Compacted marine/terrestrial sediment column: ~2,400 kg/m^3
+inline constexpr double oceanicBasaltDensityKilogramsPerCubicMeter = 2'950.0;
+inline constexpr double subductedEclogiteDensityKilogramsPerCubicMeter = 3'500.0;
+inline constexpr double continentalFelsicDensityKilogramsPerCubicMeter = 2'700.0;
+inline constexpr double sedimentDensityKilogramsPerCubicMeter = 2'400.0;
+
+// Modern sub-ridge ambient MORB potential temperature (~1,350 C = 1,623 K, Herzberg et al. 2007) and normal modern
+// oceanic crust thickness (~7.0 km; White, McKenzie & O'Nions 1992: 7.1 +/- 0.8 km).
+inline constexpr double modernMidOceanRidgePotentialTemperatureKelvin = 1'623.0;
+inline constexpr double modernMidOceanRidgeCrustThicknessMeters = 7'000.0;
+
+// Oceanic thermal plate cooling model (Parsons & Sclater 1977; Stein & Stein 1992 GDH1; Turcotte & Schubert 2014
+// Ch. 4): half-space thickening factor 2.32 * sqrt(kappa * t) with kappa = 1e-6 m^2/s and asymptotic plate
+// thickness ~95 km at old oceanic ages.
+inline constexpr double oceanicPlateAsymptoticThermalThicknessMeters = 95'000.0;
+inline constexpr double oceanicLithosphereThermalDiffusivitySquareMetersPerSecond = 1.0e-6;
+inline constexpr double halfSpaceCoolingThicknessFactor = 2.32;
+
+// Upper-mantle transition depth setting the vertical length of a subducting slab (~670 km, PREM / Dziewonski &
+// Anderson 1981; Turcotte & Schubert 2014 Ch. 6 §6.22).
+inline constexpr double upperMantleSlabPullDepthMeters = 670'000.0;
+
+// Garnet-pyroxenite arclogite transition pressure (Green & Ringwood 1967; Cloos 1993; Kay & Kay 1993;
+// Lee & Anderson 2015): hydrous arc mafic roots crystallize dense garnet-pyroxenite arclogite (> 3,400 kg/m^3)
+// starting around ~1.0 GPa (~34-36 km burial at 1g). Depends on lithostatic pressure P = columnMass * g and vanishes
+// identically at g = 0.
+inline constexpr double arclogiteTransitionPressurePascals = 1.0e9;
+
+// --- 2. DeRivean Continuum Closures, Calibration & Numerical Budgets ---
+
+// Effective ridge decompression melt-onset cutoff (1,423 K, calibrated slightly above Hirschmann 2000's 1,393.8 K
+// zero-pressure dry peridotite solidus polynomial to represent finite melt extraction onset), power-law exponent, and
+// Archean decompression thickness ceiling (~25 km, Herzberg et al. 2010).
+inline constexpr double decompressionMeltOnsetPotentialTemperatureKelvin = 1'423.0;
+inline constexpr double maximumRidgeDecompressionCrustThicknessMeters = 25'000.0;
+inline constexpr double ridgeDecompressionMeltExponent = 1.5;
+
+// Thresholds identifying a cell as buoyant continental crust vs oceanic crust for boundary-role classification
+// and global continental area summaries.
+inline constexpr double continentalClassificationMinimumThicknessMeters = 10'000.0;
+inline constexpr double continentalClassificationMinimumFelsicFraction = 0.50;
+inline constexpr double continentalReferenceThicknessMeters = 35'000.0;
+
+// Age scale over which cooling oceanic lithosphere reaches subduction-initiation depth and converts basaltic crust to
+// dense eclogite (~3,500 kg/m^3 > 3,300 kg/m^3 mantle; Cloos 1993; Green & Ringwood 1967). Young hot ridges remain
+// positively buoyant and cannot initiate oceanic subduction; mature oceanic plates (> ~15-25 Myr) sink readily.
+inline constexpr double slabEclogitizationTransitionAgeSeconds = 25.0e6 * chronology::secondsPerJulianYear;
+
+// Effective net slab-pull transmission closure (Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002;
+// Schellart 2004: ~4.1-6.1 TN/m net trench force after slab bending and mantle viscous drag) calibrated to 15% of raw
+// negative buoyancy with an 8 TN/m ceiling.
+inline constexpr double slabPullEffectiveTransmissionFactor = 0.15;
+inline constexpr double maximumSlabPullForcePerMeterNewtons = 8.0e12;
+
+// Enhanced plate-margin viscous braking during continent-continent collision (scaling up when collisional roots exceed
+// 50 km so Himalayan-scale sutures stall convergence and redistribute shortening laterally rather than forming spikes).
+inline constexpr double continentalCollisionResistanceMultiplier = 2.5;
+inline constexpr double overthickenedCollisionResistanceThicknessMeters = 50'000.0;
+inline constexpr double maximumContinentalCollisionResistanceMultiplier = 6.0;
+
+// Subduction arc felsic differentiation & continental margin recycling balance
+// (Reymer & Schubert 1984; Rudnick 1995; Scholl & von Huene 2007; Clift et al. 2009; Dhuime et al. 2012):
+// - 25% of subducted oceanic basalt mass differentiates via hydrous mantle-wedge flux melting into juvenile felsic
+//   continental crust on the overriding margin (75% recycles to mantle).
+// - Subduction tectonic erosion (4.5% scaled by continental thickness / 35 km) abrades overriding continental margins.
+// - Half of subducted marine sediment scrapes off into an accretionary prism; half recycles into the mantle.
+inline constexpr double subductionArcFelsicConversionFraction = 0.25;
+inline constexpr double subductionTectonicErosionCoefficient = 0.045;
+inline constexpr double subductionSedimentAccretionFraction = 0.50;
+
+// Thin-viscous-sheet gravitational lateral spreading of overthickened crust (England & McKenzie 1982; Bird 1991):
+// gravity-scaled nonlinear ductile lower-crust spreading above 36 km (continental) and 26 km (mafic oceanic plateaus)
+// turns rapid Archean and modern collisions into realistic plateaus while conserving 100% of crustal mass.
+inline constexpr double orogenicLateralSpreadingThresholdMeters = 36'000.0;
+inline constexpr double maficPlateauLateralSpreadingThresholdMeters = 26'000.0;
+inline constexpr double orogenicLateralSpreadingDiffusivitySquareMetersPerSecond = 8.0e-3;
+inline constexpr double orogenicLateralSpreadingNonlinearThicknessScaleMeters = 10'000.0;
+inline constexpr double collisionalStackingSofteningThicknessMeters = 50'000.0;
+inline constexpr double collisionalStackingSofteningScaleMeters = 12'000.0;
+
+// Pressure-gated arclogite / lower-crust delamination back into the mantle (Kay & Kay 1993; Lee & Anderson 2015):
+// - Dense mafic/basaltic lower-crustal cumulates buried past the 1.0 GPa arclogite boundary founder on a 12 Myr scale
+//   (accelerated linearly with excess pressure above 1.0 GPa), purifying arcs into felsic continents while leaving
+//   buoyant felsic rock intact.
+// - Ultra-deep collisional lower-crust roots exceeding 1.7 GPa (~63 km at 1g) founder on an 8 Myr scale.
+// Both vanish identically at g = 0 because lithostatic pressure P = columnMass * g = 0.
+inline constexpr double deepLowerCrustDelaminationPressurePascals = 1.7e9;
+inline constexpr double maficArclogiteDelaminationTimescaleSeconds = 12.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double deepLowerCrustDelaminationTimescaleSeconds = 8.0e6 * chronology::secondsPerJulianYear;
+
+// Mantle plume / hotspot basaltic volcanism (Richards, Duncan & Courtillot 1989; Sleep 1990; Crisp 1984):
+// hot upwelling plumes (>= +50 K above mean upper mantle) extract decompression basalt up to a shallow
+// lithospheric-lid ceiling (~22 km, comparable to Iceland / Ontong Java) at 0.2% of broad-cell upwelling flux.
+inline constexpr double hotspotPlumeExcessTemperatureOnsetKelvin = 50.0;
+inline constexpr double hotspotVolcanicMeltExtractionEfficiency = 0.002;
+inline constexpr double hotspotBasalticPlateauCeilingMeters = 22'000.0;
+
+// Conservative finite-volume crust advection subcycling & mass-conservation tolerances.
+inline constexpr double crustAdvectionMaximumCourantNumber = 0.40;
+inline constexpr std::size_t crustMaximumAdvectionSubcycles = 256U;
+inline constexpr double crustMassBalanceRelativeTolerance = 1.0e-12;
+inline constexpr double crustMassBalanceAccumulatedL1RelativeTolerance = 1.0e-11;
+inline constexpr double minimumCrustMassColumnKilogramsPerSquareMeter = 1.0e-6;
+inline constexpr double continentalOnsetMinimumAreaFraction = 0.01;
+
+} // namespace derivean::simulation::crustEvolution

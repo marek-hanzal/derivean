@@ -23,6 +23,8 @@ inline void clearSecularCellProbe(Rml::ElementDocument& document) {
     setDocumentElementText(document, "probe-cell-mantle-viscosity", "--");
     setDocumentElementText(document, "probe-cell-tectonic-plate", "--");
     setDocumentElementText(document, "probe-cell-lithosphere-stress", "--");
+    setDocumentElementText(document, "probe-cell-crust-composition", "--");
+    setDocumentElementText(document, "probe-cell-crust-age-density", "--");
 }
 
 [[nodiscard]] inline std::string formatSecularThermalRegime(const SecularThermalDiagnosticsReading& secular) {
@@ -96,6 +98,22 @@ inline void publishSecularThermalDiagnostics(Rml::ElementDocument& document,
                               secular.probedLithosphereDamage * 100.0)
                 : std::string("0.0 MPa (molten)");
         setDocumentElementText(document, "probe-cell-lithosphere-stress", probedStressText.c_str());
+        const std::string probedCrustCompositionText =
+            secular.probedCrustThicknessMeters < 1.0
+                ? std::string("Molten · 0.0 km")
+                : std::format("{} · {:.1f} km ({:.0f}%)",
+                              secular.probedIsContinentalCrust
+                                  ? "Continental"
+                                  : (secular.probedContinentalCrustFraction >= 0.20 ? "Arc / shelf" : "Oceanic"),
+                              secular.probedCrustThicknessMeters * 1.0e-3,
+                              secular.probedContinentalCrustFraction * 100.0);
+        setDocumentElementText(document, "probe-cell-crust-composition", probedCrustCompositionText.c_str());
+        const std::string probedCrustAgeDensityText =
+            secular.probedCrustThicknessMeters < 1.0
+                ? std::string("0.0 Myr · molten")
+                : std::format("{:.1f} Myr · {:.0f} kg/m³", secular.probedLithosphereAgeYears * 1.0e-6,
+                              secular.probedMeanCrustDensityKilogramsPerCubicMeter);
+        setDocumentElementText(document, "probe-cell-crust-age-density", probedCrustAgeDensityText.c_str());
     } else {
         clearSecularCellProbe(document);
     }
@@ -130,6 +148,30 @@ inline void publishSecularThermalDiagnostics(Rml::ElementDocument& document,
             : std::format("{:.1f} MPa · {:.0f}% damage", secular.meanLithosphereStressPascals * 1.0e-6,
                           secular.meanLithosphereDamage * 100.0);
     setDocumentElementText(document, "secular-plate-boundaries", boundariesSummaryText.c_str());
+    const std::string crustCoverageText =
+        secular.maximumCrustThicknessMeters < 1.0
+            ? std::string("No solid crust (magma ocean)")
+            : std::format("{:.1f}% · Ocean {:.1f} / Land {:.1f} km (max {:.1f})",
+                          secular.continentalAreaFraction * 100.0, secular.meanOceanicCrustThicknessMeters * 1.0e-3,
+                          secular.meanContinentalCrustThicknessMeters * 1.0e-3,
+                          secular.maximumCrustThicknessMeters * 1.0e-3);
+    setDocumentElementText(document, "secular-crust-coverage", crustCoverageText.c_str());
+    const std::string crustAgesText =
+        secular.maximumCrustThicknessMeters < 1.0
+            ? std::string("0 / 0 Myr · Pull 0.0 TN/m")
+            : std::format("{:.0f} / {:.0f} Myr · Pull {:.2f} TN/m", secular.meanOceanicLithosphereAgeYears * 1.0e-6,
+                          secular.meanContinentalLithosphereAgeYears * 1.0e-6,
+                          secular.meanSlabPullForcePerMeterNewtons * 1.0e-12);
+    setDocumentElementText(document, "secular-crust-ages", crustAgesText.c_str());
+    const std::string crustBoundariesText =
+        std::format("Ridge {:.0f}k · Rift {:.0f}k · Trench {:.0f}k · Orogen {:.0f}k km",
+                    secular.divergentRidgeLengthMeters * 1.0e-6, secular.continentalRiftLengthMeters * 1.0e-6,
+                    secular.oceanicSubductionLengthMeters * 1.0e-6, secular.continentalCollisionLengthMeters * 1.0e-6);
+    setDocumentElementText(document, "secular-crust-boundaries", crustBoundariesText.c_str());
+    setDocumentElementNumber(document, "secular-crust-mass-drift", "%+.2e", secular.crustRelativeMassBalanceResidual);
+    if (auto* crustDrift = document.GetElementById("secular-crust-mass-drift")) {
+        crustDrift->SetClass("is-warning", !secular.crustMassBalanceWithinTolerance);
+    }
     const std::string meanFluxText =
         secular.meanGeothermalHeatFluxWattsPerSquareMeter >= 1.0
             ? std::format("{:.1f} W/m² · {:.1f} TW", secular.meanGeothermalHeatFluxWattsPerSquareMeter,

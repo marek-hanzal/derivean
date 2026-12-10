@@ -5,8 +5,18 @@
 #include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <span>
 
 namespace derivean::render::world {
+
+[[nodiscard]] inline glm::vec3 interpolatePaletteStops(std::span<const glm::vec3> stops, double fraction,
+                                                       double nonFiniteFallback = 0.5) noexcept {
+    const double clampedFraction = std::isfinite(fraction) ? std::clamp(fraction, 0.0, 1.0) : nonFiniteFallback;
+    const double position = clampedFraction * static_cast<double>(stops.size() - 1U);
+    const auto first = std::min(static_cast<std::size_t>(position), stops.size() - 2U);
+    const float weight = static_cast<float>(position - static_cast<double>(first));
+    return stops[first] + weight * (stops[first + 1U] - stops[first]);
+}
 
 [[nodiscard]] inline glm::vec3 surfaceMapColor(double fraction) noexcept {
     // Display-space sequential palette shared by the map and its legend.
@@ -14,11 +24,7 @@ namespace derivean::render::world {
         glm::vec3{55.0f, 68.0f, 158.0f},  glm::vec3{38.0f, 135.0f, 192.0f}, glm::vec3{90.0f, 195.0f, 174.0f},
         glm::vec3{245.0f, 190.0f, 75.0f}, glm::vec3{222.0f, 86.0f, 58.0f},
     };
-    const double clampedFraction = std::isfinite(fraction) ? std::clamp(fraction, 0.0, 1.0) : 0.5;
-    const double position = clampedFraction * (colors.size() - 1);
-    const auto first = std::min(static_cast<std::size_t>(position), colors.size() - 2);
-    const float weight = static_cast<float>(position - first);
-    return (colors[first] + weight * (colors[first + 1] - colors[first])) / 255.0f;
+    return interpolatePaletteStops(colors, fraction) / 255.0f;
 }
 
 // Perceptually uniform diverging palette (Crameri 2026 `vik`, 9 exact sRGB stops resampled at eighth
@@ -32,11 +38,7 @@ namespace derivean::render::world {
         glm::vec3{0.6614f, 0.4415f, 0.3374f}, glm::vec3{0.4216f, 0.2382f, 0.1916f},
         glm::vec3{0.1529f, 0.0138f, 0.0319f},
     };
-    const double clampedFraction = std::isfinite(fraction) ? std::clamp(fraction, 0.0, 1.0) : 0.5;
-    const double position = clampedFraction * (colors.size() - 1);
-    const auto first = std::min(static_cast<std::size_t>(position), colors.size() - 2);
-    const float weight = static_cast<float>(position - first);
-    return colors[first] + weight * (colors[first + 1] - colors[first]);
+    return interpolatePaletteStops(colors, fraction);
 }
 
 // Categorical muted-geological sRGB palette for distinct tectonic plate identifiers (0 = molten magma ocean).
@@ -52,6 +54,40 @@ namespace derivean::render::world {
         glm::vec3{0.66f, 0.53f, 0.44f}, glm::vec3{0.36f, 0.51f, 0.49f}, glm::vec3{0.57f, 0.47f, 0.52f},
     };
     return palette[(plateIdentifier - 1U) % palette.size()];
+}
+
+// Geological composition palette for crust type (0 = oceanic basalt, 0.5 = volcanic arc, 1 = felsic continent).
+[[nodiscard]] inline glm::vec3 crustCompositionColor(double continentalFraction) noexcept {
+    constexpr std::array colors{
+        glm::vec3{0.14f, 0.27f, 0.44f}, glm::vec3{0.25f, 0.48f, 0.54f}, glm::vec3{0.74f, 0.69f, 0.51f},
+        glm::vec3{0.79f, 0.55f, 0.36f}, glm::vec3{0.66f, 0.32f, 0.24f},
+    };
+    return interpolatePaletteStops(colors, continentalFraction, 0.0);
+}
+
+// EarthByte-style perceptual crust-age color ramp (Muller et al. 2008): 0 = young red ridges, 1 = ancient violet
+// cratons.
+[[nodiscard]] inline glm::vec3 crustAgeRampColor(double normalizedFraction) noexcept {
+    constexpr std::array colors{
+        glm::vec3{0.84f, 0.17f, 0.16f}, glm::vec3{0.93f, 0.47f, 0.18f}, glm::vec3{0.94f, 0.80f, 0.26f},
+        glm::vec3{0.34f, 0.72f, 0.42f}, glm::vec3{0.17f, 0.58f, 0.76f}, glm::vec3{0.25f, 0.33f, 0.68f},
+        glm::vec3{0.37f, 0.20f, 0.52f},
+    };
+    return interpolatePaletteStops(colors, normalizedFraction, 0.0);
+}
+
+[[nodiscard]] inline double normalizeLogarithmicCrustAgeFraction(double ageMillionYears,
+                                                                 double maximumAgeMillionYears) noexcept {
+    constexpr double crustAgeLogarithmicScaleMillionYears = 50.0;
+    if (!std::isfinite(ageMillionYears) || !std::isfinite(maximumAgeMillionYears) || maximumAgeMillionYears <= 1.0e-9) {
+        return 0.0;
+    }
+    const double denominator = std::log1p(maximumAgeMillionYears / crustAgeLogarithmicScaleMillionYears);
+    if (denominator <= 1.0e-12) {
+        return 0.0;
+    }
+    return std::clamp(std::log1p(std::max(0.0, ageMillionYears) / crustAgeLogarithmicScaleMillionYears) / denominator,
+                      0.0, 1.0);
 }
 
 } // namespace derivean::render::world

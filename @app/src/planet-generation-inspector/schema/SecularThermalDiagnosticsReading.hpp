@@ -58,6 +58,31 @@ struct SecularThermalDiagnosticsReading {
     double rupturedEdgeFraction = 0.0;
     std::optional<double> plateTectonicsOnsetAgeYears = std::nullopt;
 
+    double continentalAreaFraction = 0.0;
+    double meanCrustThicknessMeters = 0.0;
+    double meanOceanicCrustThicknessMeters = 0.0;
+    double meanContinentalCrustThicknessMeters = 0.0;
+    double maximumCrustThicknessMeters = 0.0;
+    double meanOceanicLithosphereAgeYears = 0.0;
+    double maximumOceanicLithosphereAgeYears = 0.0;
+    double meanContinentalLithosphereAgeYears = 0.0;
+    double divergentRidgeLengthMeters = 0.0;
+    double continentalRiftLengthMeters = 0.0;
+    double oceanicSubductionLengthMeters = 0.0;
+    double continentalCollisionLengthMeters = 0.0;
+    double meanSlabPullForcePerMeterNewtons = 0.0;
+    double crustInitialTotalSilicateMassKilograms = 0.0;
+    double crustCurrentMantleMassKilograms = 0.0;
+    double crustTotalOceanicBasaltMassKilograms = 0.0;
+    double crustTotalContinentalFelsicMassKilograms = 0.0;
+    double crustTotalSedimentMassKilograms = 0.0;
+    double crustMassBalanceResidualKilograms = 0.0;
+    double crustRelativeMassBalanceResidual = 0.0;
+    double crustMaximumSubstepRelativeMassResidual = 0.0;
+    double crustAccumulatedAbsoluteRelativeMassResidual = 0.0;
+    bool crustMassBalanceWithinTolerance = true;
+    std::optional<double> continentalCrustOnsetAgeYears = std::nullopt;
+
     // Local values at the currently probed surface direction and their authoritative secular source cell identity.
     std::optional<std::uint32_t> probedSecularCellIndex = std::nullopt;
     std::uint32_t secularTotalCellCount = 0U;
@@ -74,6 +99,13 @@ struct SecularThermalDiagnosticsReading {
     double probedLithosphereStressPascals = 0.0;
     double probedLithosphereYieldStrengthPascals = 0.0;
     double probedLithosphereDamage = 0.0;
+    double probedCrustThicknessMeters = 0.0;
+    double probedContinentalCrustFraction = 0.0;
+    bool probedIsContinentalCrust = false;
+    double probedMeanCrustDensityKilogramsPerCubicMeter = 0.0;
+    double probedLithosphereAgeYears = 0.0;
+    double probedHotspotVolcanicFluxKilogramsPerSquareMeterSecond = 0.0;
+    double probedArcMagmatismFluxKilogramsPerSquareMeterSecond = 0.0;
 };
 
 } // namespace derivean::application

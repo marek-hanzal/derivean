@@ -79,6 +79,65 @@ template <typename RecordType, typename... MemberPointers>
     return true;
 }
 
+[[nodiscard]] inline bool areCrustPlanetStatesBitIdentical(const crustEvolution::CrustPlanetState& first,
+                                                           const crustEvolution::CrustPlanetState& second) noexcept {
+    using CrustState = crustEvolution::CrustPlanetState;
+    using CrustCell = crustEvolution::CrustCellState;
+    using CrustEdge = crustEvolution::CrustEdgeState;
+    using CrustLedger = crustEvolution::CrustMassLedger;
+    if (first.cells.size() != second.cells.size() || first.edges.size() != second.edges.size() ||
+        first.continentalCrustOnsetAgeYears != second.continentalCrustOnsetAgeYears ||
+        first.massLedger.massBalanceWithinTolerance != second.massLedger.massBalanceWithinTolerance) {
+        return false;
+    }
+    if (!allDoubleFieldsBitIdentical(
+            first, second, &CrustState::continentalAreaFraction, &CrustState::meanCrustThicknessMeters,
+            &CrustState::meanOceanicCrustThicknessMeters, &CrustState::meanContinentalCrustThicknessMeters,
+            &CrustState::maximumCrustThicknessMeters, &CrustState::meanOceanicCrustAgeYears,
+            &CrustState::maximumOceanicCrustAgeYears, &CrustState::meanContinentalCrustAgeYears,
+            &CrustState::totalOceanicRidgeLengthMeters, &CrustState::totalContinentalRiftLengthMeters,
+            &CrustState::totalSubductionLengthMeters, &CrustState::totalCollisionLengthMeters,
+            &CrustState::meanSlabPullForcePerMeterNewtons) ||
+        !allDoubleFieldsBitIdentical(
+            first.massLedger, second.massLedger, &CrustLedger::initialTotalSilicateMassKilograms,
+            &CrustLedger::currentMantleMassKilograms, &CrustLedger::totalOceanicBasaltMassKilograms,
+            &CrustLedger::totalContinentalFelsicMassKilograms, &CrustLedger::totalSedimentMassKilograms,
+            &CrustLedger::cumulativeMantleToBasaltMassKilograms,
+            &CrustLedger::cumulativeBasaltToMantleRecycledMassKilograms,
+            &CrustLedger::cumulativeMantleToContinentalMassKilograms,
+            &CrustLedger::cumulativeContinentalToMantleRecycledMassKilograms,
+            &CrustLedger::cumulativeSedimentToMantleRecycledMassKilograms, &CrustLedger::massBalanceResidualKilograms,
+            &CrustLedger::relativeMassBalanceResidual, &CrustLedger::maximumSubstepRelativeMassResidual,
+            &CrustLedger::accumulatedAbsoluteRelativeMassResidual)) {
+        return false;
+    }
+    for (std::size_t cellIndex = 0U; cellIndex < first.cells.size(); ++cellIndex) {
+        if (!allDoubleFieldsBitIdentical(
+                first.cells[cellIndex], second.cells[cellIndex], &CrustCell::oceanicBasaltMassPerSquareMeter,
+                &CrustCell::continentalFelsicMassPerSquareMeter, &CrustCell::sedimentMassPerSquareMeter,
+                &CrustCell::lithosphereAgeSeconds, &CrustCell::plateThermalAgeSeconds, &CrustCell::crustThicknessMeters,
+                &CrustCell::continentalCrustFraction, &CrustCell::meanCrustDensityKilogramsPerCubicMeter,
+                &CrustCell::hotspotVolcanicFluxKilogramsPerSquareMeterSecond,
+                &CrustCell::arcMagmatismFluxKilogramsPerSquareMeterSecond,
+                &CrustCell::orogenicThickeningRateMetersPerSecond)) {
+            return false;
+        }
+    }
+    for (std::size_t edgeIndex = 0U; edgeIndex < first.edges.size(); ++edgeIndex) {
+        const auto& firstEdge = first.edges[edgeIndex];
+        const auto& secondEdge = second.edges[edgeIndex];
+        if (firstEdge.boundaryRole != secondEdge.boundaryRole ||
+            firstEdge.subductingSide != secondEdge.subductingSide ||
+            firstEdge.fluxSubductingSide != secondEdge.fluxSubductingSide ||
+            !allDoubleFieldsBitIdentical(
+                firstEdge, secondEdge, &CrustEdge::slabPullForcePerMeterNewtons, &CrustEdge::ridgeCrustProductionMeters,
+                &CrustEdge::subductedBasaltFluxKilogramsPerSecond, &CrustEdge::arcFelsicProductionKilogramsPerSecond)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] inline bool areSecularStatesBitIdentical(
     const secularThermal::SecularThermalPlanetState& first,
     const secularThermal::SecularThermalPlanetState& second) noexcept {
@@ -94,7 +153,8 @@ template <typename RecordType, typename... MemberPointers>
         first.isMagmaOceanLockedUp != second.isMagmaOceanLockedUp ||
         first.magmaOceanLockupAgeYears != second.magmaOceanLockupAgeYears ||
         first.innerCoreNucleationAgeYears != second.innerCoreNucleationAgeYears ||
-        !areTectonicPlateStatesBitIdentical(first.tectonicPlates, second.tectonicPlates)) {
+        !areTectonicPlateStatesBitIdentical(first.tectonicPlates, second.tectonicPlates) ||
+        !areCrustPlanetStatesBitIdentical(first.crust, second.crust)) {
         return false;
     }
     if (!allDoubleFieldsBitIdentical(

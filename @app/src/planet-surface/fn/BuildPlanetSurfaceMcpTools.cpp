@@ -37,8 +37,9 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .maximumStepSeconds = std::numeric_limits<double>::max(),
         .readingsDescription =
             "The planet reports failed if the simulation worker rejects a step. All planetary thermodynamics, mantle "
-            "convection, tectonic plates, surface temperatures, and conservation balances come from the single "
-            "authoritative 2,562-cell secularThermal simulation state. Player ground elevation is measured from the "
+            "convection, tectonic plates, crustal composition/thickness/age evolution, surface temperatures, and "
+            "energy/silicate-mass conservation balances come from the single authoritative 2,562-cell secularThermal "
+            "simulation state. Player ground elevation is measured from the "
             "reference sphere, and player altitude from the local ground. Geological eon, probed cell, player state, "
             "session stage, worldRunIdentifier, snapshotRevision, and wall-time benchmark metrics are exposed on every "
             "state poll. Use game_get_planet_cell and game_query_planet_cells to inspect individual authoritative "

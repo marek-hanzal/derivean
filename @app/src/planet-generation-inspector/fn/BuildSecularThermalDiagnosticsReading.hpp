@@ -1,5 +1,7 @@
 #pragma once
 
+#include "crust-evolution/fn/EvaluateCrustBuoyancyAndMelting.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-generation-inspector/schema/SecularThermalDiagnosticsReading.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
@@ -75,6 +77,30 @@ namespace derivean::application {
         .meanLithosphereDamage = state.tectonicPlates.meanLithosphereDamage,
         .rupturedEdgeFraction = state.tectonicPlates.rupturedEdgeFraction,
         .plateTectonicsOnsetAgeYears = state.tectonicPlates.plateTectonicsOnsetAgeYears,
+        .continentalAreaFraction = state.crust.continentalAreaFraction,
+        .meanCrustThicknessMeters = state.crust.meanCrustThicknessMeters,
+        .meanOceanicCrustThicknessMeters = state.crust.meanOceanicCrustThicknessMeters,
+        .meanContinentalCrustThicknessMeters = state.crust.meanContinentalCrustThicknessMeters,
+        .maximumCrustThicknessMeters = state.crust.maximumCrustThicknessMeters,
+        .meanOceanicLithosphereAgeYears = state.crust.meanOceanicCrustAgeYears,
+        .maximumOceanicLithosphereAgeYears = state.crust.maximumOceanicCrustAgeYears,
+        .meanContinentalLithosphereAgeYears = state.crust.meanContinentalCrustAgeYears,
+        .divergentRidgeLengthMeters = state.crust.totalOceanicRidgeLengthMeters,
+        .continentalRiftLengthMeters = state.crust.totalContinentalRiftLengthMeters,
+        .oceanicSubductionLengthMeters = state.crust.totalSubductionLengthMeters,
+        .continentalCollisionLengthMeters = state.crust.totalCollisionLengthMeters,
+        .meanSlabPullForcePerMeterNewtons = state.crust.meanSlabPullForcePerMeterNewtons,
+        .crustInitialTotalSilicateMassKilograms = state.crust.massLedger.initialTotalSilicateMassKilograms,
+        .crustCurrentMantleMassKilograms = state.crust.massLedger.currentMantleMassKilograms,
+        .crustTotalOceanicBasaltMassKilograms = state.crust.massLedger.totalOceanicBasaltMassKilograms,
+        .crustTotalContinentalFelsicMassKilograms = state.crust.massLedger.totalContinentalFelsicMassKilograms,
+        .crustTotalSedimentMassKilograms = state.crust.massLedger.totalSedimentMassKilograms,
+        .crustMassBalanceResidualKilograms = state.crust.massLedger.massBalanceResidualKilograms,
+        .crustRelativeMassBalanceResidual = state.crust.massLedger.relativeMassBalanceResidual,
+        .crustMaximumSubstepRelativeMassResidual = state.crust.massLedger.maximumSubstepRelativeMassResidual,
+        .crustAccumulatedAbsoluteRelativeMassResidual = state.crust.massLedger.accumulatedAbsoluteRelativeMassResidual,
+        .crustMassBalanceWithinTolerance = state.crust.massLedger.massBalanceWithinTolerance,
+        .continentalCrustOnsetAgeYears = state.crust.continentalCrustOnsetAgeYears,
         .probedSecularCellIndex = std::nullopt,
         .secularTotalCellCount = 0U,
     };
@@ -104,6 +130,20 @@ namespace derivean::application {
                     reading.probedLithosphereStressPascals = cellPlate.lithosphereStressPascals;
                     reading.probedLithosphereYieldStrengthPascals = cellPlate.lithosphereYieldStrengthPascals;
                     reading.probedLithosphereDamage = cellPlate.lithosphereDamage;
+                }
+                if (cellIndex < state.crust.cells.size()) {
+                    const auto& cellCrust = state.crust.cells[cellIndex];
+                    reading.probedCrustThicknessMeters = cellCrust.crustThicknessMeters;
+                    reading.probedContinentalCrustFraction = cellCrust.continentalCrustFraction;
+                    reading.probedIsContinentalCrust = simulation::crustEvolution::isContinentalCrustCell(cellCrust);
+                    reading.probedMeanCrustDensityKilogramsPerCubicMeter =
+                        cellCrust.meanCrustDensityKilogramsPerCubicMeter;
+                    reading.probedLithosphereAgeYears =
+                        cellCrust.lithosphereAgeSeconds / simulation::chronology::secondsPerJulianYear;
+                    reading.probedHotspotVolcanicFluxKilogramsPerSquareMeterSecond =
+                        cellCrust.hotspotVolcanicFluxKilogramsPerSquareMeterSecond;
+                    reading.probedArcMagmatismFluxKilogramsPerSquareMeterSecond =
+                        cellCrust.arcMagmatismFluxKilogramsPerSquareMeterSecond;
                 }
             }
         }

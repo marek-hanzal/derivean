@@ -3,6 +3,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "tectonic-plates/constant/TectonicPlateConstants.hpp"
+#include "tectonic-plates/fn/ApplyPlateEdgeCrustForcing.hpp"
 #include "tectonic-plates/fn/ClassifyPlateBoundaries.hpp"
 #include "tectonic-plates/fn/ProjectPlatesNoNetRotation.hpp"
 #include "tectonic-plates/fn/SolveCoupledPlateTorques.hpp"
@@ -22,7 +23,8 @@ namespace derivean::simulation::tectonicPlates {
 bool solvePlateEulerMotionAndBoundaries(const sphere::VoronoiSphereGrid& grid,
                                         std::span<const secularThermal::SecularThermalCellState> thermalCells,
                                         double surfaceGravityMetersPerSecondSquared,
-                                        TectonicPlatePlanetState& plateState) {
+                                        TectonicPlatePlanetState& plateState,
+                                        std::span<const PlateEdgeCrustForcing> edgeCrustForcings) {
     const std::size_t cellCount = grid.totalCellCount;
     const std::size_t edgeCount = grid.edges.size();
     const double radiusMeters = grid.planetRadiusMeters;
@@ -36,9 +38,10 @@ bool solvePlateEulerMotionAndBoundaries(const sphere::VoronoiSphereGrid& grid,
     plateState.convergentBoundaryLengthMeters = 0.0;
     plateState.transformBoundaryLengthMeters = 0.0;
     if (cellCount == 0U || thermalCells.size() != cellCount || plateState.cells.size() != cellCount ||
-        plateState.edges.size() != edgeCount || !std::isfinite(radiusMeters) || radiusMeters <= 0.0 ||
-        !std::isfinite(grid.totalSurfaceAreaSquareMeters) || grid.totalSurfaceAreaSquareMeters <= 0.0 ||
-        !std::isfinite(surfaceGravityMetersPerSecondSquared) || surfaceGravityMetersPerSecondSquared < 0.0) {
+        plateState.edges.size() != edgeCount || (!edgeCrustForcings.empty() && edgeCrustForcings.size() != edgeCount) ||
+        !std::isfinite(radiusMeters) || radiusMeters <= 0.0 || !std::isfinite(grid.totalSurfaceAreaSquareMeters) ||
+        grid.totalSurfaceAreaSquareMeters <= 0.0 || !std::isfinite(surfaceGravityMetersPerSecondSquared) ||
+        surfaceGravityMetersPerSecondSquared < 0.0) {
         return false;
     }
 
@@ -183,10 +186,14 @@ bool solvePlateEulerMotionAndBoundaries(const sphere::VoronoiSphereGrid& grid,
             edgeState.yieldStrengthPascals > 0.0
                 ? (1.0 - (1.0 - plateBoundaryDamagedResistanceRetentionFraction) * edgeState.damage)
                 : plateBoundaryDamagedResistanceRetentionFraction;
+        const auto edgePositionMeters = math::scaleVector(edge.midpointDirection, radiusMeters);
+        const double marginResistanceMultiplier =
+            applyPlateEdgeCrustForcing(grid, edgeIndex, firstIdentifier, secondIdentifier, firstSlot, secondSlot,
+                                       edgePositionMeters, edgeCrustForcings, plateDrivingTorques);
         const double edgeDragWeight =
             (asthenosphereViscosityScaleRatio * harmonicViscosity / asthenosphereChannelThicknessMeters) *
-            plateBoundaryResistanceLengthScaleMeters * edge.edgeLengthMeters * damageFactor;
-        const auto edgePositionMeters = math::scaleVector(edge.midpointDirection, radiusMeters);
+            plateBoundaryResistanceLengthScaleMeters * edge.edgeLengthMeters * damageFactor *
+            marginResistanceMultiplier;
 
         const std::uint64_t pairKey =
             (static_cast<std::uint64_t>(orderedFirst) << 32U) | static_cast<std::uint64_t>(orderedSecond);

@@ -29,6 +29,15 @@ namespace derivean::render::world {
     if (mode == LithosphereStress) {
         return available(map.lithosphereStress);
     }
+    if (mode == CrustType) {
+        return available(map.crustType);
+    }
+    if (mode == CrustThickness) {
+        return available(map.crustThickness);
+    }
+    if (mode == CrustAge) {
+        return available(map.crustAge);
+    }
     return nullptr;
 }
 

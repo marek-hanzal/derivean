@@ -105,14 +105,36 @@ int runSecularThermalAtomicityTests() {
     const bool tectonicOverflowBitUnchanged =
         areSecularStatesBitIdentical(tectonicOverflowTrial, tectonicOverflowReference);
 
+    // Late crust-ledger failure: thermal and tectonic stages pass, crust mass ledger rejects due to injected
+    // imbalance, leaving the entire SecularThermalPlanetState bit-identical and permitting a clean retry once restored.
+    auto crustRollbackReference = initializeSecularThermalPlanet(
+        {.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel, .enableMantleConvection = false});
+    const bool crustBaseReached =
+        advanceSecularThermalPlanet(crustRollbackReference, 15.0e6 * chronology::secondsPerJulianYear) &&
+        crustRollbackReference.isMagmaOceanLockedUp;
+    auto crustCorruptedReference = crustRollbackReference;
+    crustCorruptedReference.crust.massLedger.currentMantleMassKilograms *= 0.5;
+    auto crustRollbackTrial = crustCorruptedReference;
+    SecularThermalSubstepWorkspace crustScratch(crustRollbackReference.cells.size());
+    const double crustStepEndSeconds = crustRollbackReference.elapsedSeconds + 1.0e5 * chronology::secondsPerJulianYear;
+    const bool crustSubstepRejected =
+        !executeSecularThermalSubstep(crustRollbackTrial, 1.0e5 * chronology::secondsPerJulianYear, crustStepEndSeconds,
+                                      orbitConfiguration, interiorConfiguration, crustScratch);
+    const bool crustRollbackBitUnchanged = areSecularStatesBitIdentical(crustRollbackTrial, crustCorruptedReference);
+    auto crustCleanRetry = crustRollbackReference;
+    const bool crustRetrySucceeded =
+        executeSecularThermalSubstep(crustCleanRetry, 1.0e5 * chronology::secondsPerJulianYear, crustStepEndSeconds,
+                                     orbitConfiguration, interiorConfiguration, crustScratch);
+
     requireSimulationCondition(
         failureCount,
         thermalStagesSucceeded && convectionSubstepRejected && substepBitUnchanged && directVelocityRejected &&
             directVelocityBitUnchanged && extremeSkinRejected && extremeSkinBitUnchanged && reachedLockedLid &&
             lateEndSeconds > tectonicOverflowReference.elapsedSeconds && disabledTectonicsPassed &&
-            tectonicOverflowRejected && tectonicOverflowBitUnchanged,
-        "Rejected convection, skin-overflow, and late tectonic-overflow substeps leave SecularThermalPlanetState "
-        "bit-identical");
+            tectonicOverflowRejected && tectonicOverflowBitUnchanged && crustBaseReached && crustSubstepRejected &&
+            crustRollbackBitUnchanged && crustRetrySucceeded,
+        "Rejected convection, skin-overflow, late tectonic-overflow, and late crust-ledger substeps leave "
+        "SecularThermalPlanetState bit-identical and allow clean retry");
 
     // 2. Provably trigger both remainder and canonical substep halving and verify bit-identity to clean half-steps.
     const SecularThermalConfiguration coarseConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel};

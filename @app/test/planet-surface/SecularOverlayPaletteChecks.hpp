@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CrustOverlayChecks.hpp"
 #include "SecularDiagnosticsContractChecks.hpp"
 #include "TectonicOverlayChecks.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
@@ -132,9 +133,12 @@ template <typename ElementLookup, typename ClickElement>
     const bool tectonicOverlaysValid =
         verifyTectonicPlateAndStressOverlays(hud, context, fineGrid, secularSample, nativeFineMap, highDetailSecularMap,
                                              probedFineGridCellIndex, element, clickElement);
+    const bool crustOverlaysValid = verifyCrustMapLayersAndHudDiagnostics(
+        hud, context, fineGrid, secularSample, nativeFineMap, highDetailSecularMap, reading, probedFineGridCellIndex,
+        element, clickElement);
 
     const bool simulationTabReadoutsValid =
-        simulationTabClicked && contractsValid && tectonicOverlaysValid &&
+        simulationTabClicked && contractsValid && tectonicOverlaysValid && crustOverlaysValid &&
         element("surface-secular-thermal")->IsVisible(true) &&
         element("secular-geological-eon")->GetInnerRML() == "Phanerozoic" &&
         element("secular-thermal-regime")->GetInnerRML() == "Solid mantle (lockup 0.91 Myr)" &&

@@ -6,6 +6,7 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "planet-session/fn/PlanetSessionStageName.hpp"
+#include "planet-surface-mcp/fn/BuildSecularThermalMcpJson.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <nlohmann/json.hpp>
@@ -24,86 +25,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);
     const double progressFraction = computePlanetGenerationProgressFraction(input.confirmedClock);
 
-    const auto secularThermalReadings = input.secularThermal != nullptr ? nlohmann::json{
-        {"meanMantlePotentialTemperatureKelvin", input.secularThermal->meanMantlePotentialTemperatureKelvin},
-        {"meanLowerMantlePotentialTemperatureKelvin", input.secularThermal->meanLowerMantlePotentialTemperatureKelvin},
-        {"mantlePotentialTemperatureContrastKelvin", input.secularThermal->mantlePotentialTemperatureContrastKelvin},
-        {"minimumSurfaceTemperatureKelvin", input.secularThermal->minimumSurfaceTemperatureKelvin},
-        {"meanSurfaceTemperatureKelvin", input.secularThermal->meanSurfaceTemperatureKelvin},
-        {"maximumSurfaceTemperatureKelvin", input.secularThermal->maximumSurfaceTemperatureKelvin},
-        {"meanGeothermalHeatFluxWattsPerSquareMeter", input.secularThermal->meanGeothermalHeatFluxWattsPerSquareMeter},
-        {"totalGeothermalPowerWatts", input.secularThermal->totalGeothermalPowerWatts},
-        {"meanMantleMeltFraction", input.secularThermal->meanMantleMeltFraction},
-        {"radiogenicPowerWatts", input.secularThermal->radiogenicPowerWatts},
-        {"coreMantleBoundaryTemperatureKelvin", input.secularThermal->coreMantleBoundaryTemperatureKelvin},
-        {"coreMantleBoundaryTotalPowerWatts", input.secularThermal->coreMantleBoundaryTotalPowerWatts},
-        {"innerCoreRadiusMeters", input.secularThermal->innerCoreRadiusMeters},
-        {"solarConstantWattsPerSquareMeter", input.secularThermal->solarConstantWattsPerSquareMeter},
-        {"rootMeanSquareMantleSpeedMetersPerSecond", input.secularThermal->rootMeanSquareMantleSpeedMetersPerSecond},
-        {"maximumMantleSpeedMetersPerSecond", input.secularThermal->maximumMantleSpeedMetersPerSecond},
-        {"maximumMantleUpwellingVelocityMetersPerSecond",
-            input.secularThermal->maximumMantleUpwellingVelocityMetersPerSecond},
-        {"maximumMantleDownwellingVelocityMetersPerSecond",
-            input.secularThermal->maximumMantleDownwellingVelocityMetersPerSecond},
-        {"upwellingAreaFraction", input.secularThermal->upwellingAreaFraction},
-        {"activePlumeCount", input.secularThermal->activePlumeCount},
-        {"cumulativeRadiatedEnergyJoules", input.secularThermal->cumulativeRadiatedEnergyJoules},
-        {"cumulativeSolarAbsorbedEnergyJoules", input.secularThermal->cumulativeSolarAbsorbedEnergyJoules},
-        {"cumulativeRadiogenicEnergyJoules", input.secularThermal->cumulativeRadiogenicEnergyJoules},
-        {"storedEnergyLossJoules", input.secularThermal->storedEnergyLossJoules},
-        {"energyBalanceResidualJoules", input.secularThermal->energyBalanceResidualJoules},
-        {"relativeEnergyBalanceResidual", input.secularThermal->relativeEnergyBalanceResidual},
-        {"lastSubstepEnergyResidualJoules", input.secularThermal->lastSubstepEnergyResidualJoules},
-        {"lastSubstepRelativeEnergyResidual", input.secularThermal->lastSubstepRelativeEnergyResidual},
-        {"maximumSubstepAbsoluteEnergyResidualJoules",
-            input.secularThermal->maximumSubstepAbsoluteEnergyResidualJoules},
-        {"maximumSubstepRelativeEnergyResidual", input.secularThermal->maximumSubstepRelativeEnergyResidual},
-        {"accumulatedAbsoluteSubstepEnergyResidualJoules",
-            input.secularThermal->accumulatedAbsoluteSubstepEnergyResidualJoules},
-        {"accumulatedAbsoluteRelativeEnergyResidual",
-            input.secularThermal->accumulatedAbsoluteRelativeEnergyResidual},
-        {"allSubstepsWithinEnergyTolerance", input.secularThermal->allSubstepsWithinEnergyTolerance},
-        {"energyBalanceWithinTolerance", input.secularThermal->energyBalanceWithinTolerance},
-        {"isMagmaOceanLockedUp", input.secularThermal->isMagmaOceanLockedUp},
-        {"magmaOceanLockupAgeYears", input.secularThermal->magmaOceanLockupAgeYears
-            ? nlohmann::json(*input.secularThermal->magmaOceanLockupAgeYears) : nlohmann::json(nullptr)},
-        {"innerCoreNucleationAgeYears", input.secularThermal->innerCoreNucleationAgeYears
-            ? nlohmann::json(*input.secularThermal->innerCoreNucleationAgeYears) : nlohmann::json(nullptr)},
-        {"probedSecularCellIndex", input.secularThermal->probedSecularCellIndex
-            ? nlohmann::json(*input.secularThermal->probedSecularCellIndex) : nlohmann::json(nullptr)},
-        {"secularTotalCellCount", input.secularThermal->secularTotalCellCount},
-        {"probedMantlePotentialTemperatureKelvin", input.secularThermal->probedMantlePotentialTemperatureKelvin},
-        {"probedLowerMantlePotentialTemperatureKelvin",
-            input.secularThermal->probedLowerMantlePotentialTemperatureKelvin},
-        {"probedGeothermalHeatFluxWattsPerSquareMeter", input.secularThermal->probedGeothermalHeatFluxWattsPerSquareMeter},
-        {"probedMantleMeltFraction", input.secularThermal->probedMantleMeltFraction},
-        {"probedThermalLithosphereThicknessMeters", input.secularThermal->probedThermalLithosphereThicknessMeters},
-        {"probedMantleDynamicViscosityPascalSeconds", input.secularThermal->probedMantleDynamicViscosityPascalSeconds},
-        {"probedMantleHorizontalSpeedMetersPerSecond", input.secularThermal->probedMantleHorizontalSpeedMetersPerSecond},
-        {"probedMantleUpwellingVelocityMetersPerSecond",
-            input.secularThermal->probedMantleUpwellingVelocityMetersPerSecond},
-        {"tectonicPlates", {
-            {"activePlateCount", input.secularThermal->activePlateCount},
-            {"rootMeanSquarePlateSpeedMetersPerSecond",
-                input.secularThermal->rootMeanSquarePlateSpeedMetersPerSecond},
-            {"maximumPlateSpeedMetersPerSecond", input.secularThermal->maximumPlateSpeedMetersPerSecond},
-            {"netLithosphereRotationRadiansPerSecond", input.secularThermal->netLithosphereRotationRadiansPerSecond},
-            {"divergentBoundaryLengthMeters", input.secularThermal->divergentBoundaryLengthMeters},
-            {"convergentBoundaryLengthMeters", input.secularThermal->convergentBoundaryLengthMeters},
-            {"transformBoundaryLengthMeters", input.secularThermal->transformBoundaryLengthMeters},
-            {"meanLithosphereStressPascals", input.secularThermal->meanLithosphereStressPascals},
-            {"maximumLithosphereStressPascals", input.secularThermal->maximumLithosphereStressPascals},
-            {"meanLithosphereDamage", input.secularThermal->meanLithosphereDamage},
-            {"rupturedEdgeFraction", input.secularThermal->rupturedEdgeFraction},
-            {"plateTectonicsOnsetAgeYears", input.secularThermal->plateTectonicsOnsetAgeYears
-                ? nlohmann::json(*input.secularThermal->plateTectonicsOnsetAgeYears) : nlohmann::json(nullptr)},
-            {"probedPlateIdentifier", input.secularThermal->probedPlateIdentifier},
-            {"probedPlateSpeedMetersPerSecond", input.secularThermal->probedPlateSpeedMetersPerSecond},
-            {"probedLithosphereStressPascals", input.secularThermal->probedLithosphereStressPascals},
-            {"probedLithosphereYieldStrengthPascals", input.secularThermal->probedLithosphereYieldStrengthPascals},
-            {"probedLithosphereDamage", input.secularThermal->probedLithosphereDamage},
-        }},
-    } : nlohmann::json(nullptr);
+    const auto secularThermalReadings = buildSecularThermalMcpJson(input.secularThermal);
 
     return nlohmann::json{
         {"scene", "planet_surface"},

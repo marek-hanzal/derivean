@@ -21,7 +21,8 @@ bool advanceTectonicPlatePlanetState(const sphere::VoronoiSphereGrid& grid,
                                      double meanMantlePotentialTemperatureKelvin,
                                      double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
                                      bool enableTectonicPlates, double stepDeltaSeconds, double elapsedAgeYears,
-                                     TectonicPlatePlanetState& plateState) {
+                                     TectonicPlatePlanetState& plateState,
+                                     std::span<const PlateEdgeCrustForcing> edgeCrustForcings) {
     if (grid.totalCellCount == 0U || thermalCells.size() != grid.totalCellCount ||
         !std::isfinite(meanMantlePotentialTemperatureKelvin) || !std::isfinite(surfaceGravityMetersPerSecondSquared) ||
         surfaceGravityMetersPerSecondSquared < 0.0 || !std::isfinite(stepDeltaSeconds) || stepDeltaSeconds < 0.0) {
@@ -37,7 +38,8 @@ bool advanceTectonicPlatePlanetState(const sphere::VoronoiSphereGrid& grid,
         return false;
     }
     segmentTectonicPlates(grid, thermalCells, hasSolidLithosphere, workingState);
-    if (!solvePlateEulerMotionAndBoundaries(grid, thermalCells, surfaceGravityMetersPerSecondSquared, workingState)) {
+    if (!solvePlateEulerMotionAndBoundaries(grid, thermalCells, surfaceGravityMetersPerSecondSquared, workingState,
+                                            edgeCrustForcings)) {
         return false;
     }
 

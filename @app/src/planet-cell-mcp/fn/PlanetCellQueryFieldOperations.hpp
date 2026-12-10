@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crust-evolution/schema/CrustCellState.hpp"
 #include "planet-cell-mcp/constant/PlanetCellQueryFieldDescriptors.hpp"
 #include "planet-cell-mcp/schema/PlanetCellQueryField.hpp"
 #include "planet-cell-mcp/schema/PlanetCellQueryOrder.hpp"
@@ -41,7 +42,8 @@ namespace derivean::application {
 
 [[nodiscard]] inline double readPlanetCellFieldValue(
     const simulation::secularThermal::SecularThermalCellState& cell,
-    const simulation::tectonicPlates::TectonicPlateCellState* plateCell, PlanetCellQueryField field) noexcept {
+    const simulation::tectonicPlates::TectonicPlateCellState* plateCell,
+    const simulation::crustEvolution::CrustCellState* crustCell, PlanetCellQueryField field) noexcept {
     switch (field) {
     case PlanetCellQueryField::MantlePotentialTemperatureKelvin:
         return cell.mantlePotentialTemperatureKelvin;
@@ -83,6 +85,26 @@ namespace derivean::application {
         return plateCell != nullptr ? plateCell->lithosphereDamage : 0.0;
     case PlanetCellQueryField::PlateSpeedMetersPerSecond:
         return plateCell != nullptr ? plateCell->plateSpeedMetersPerSecond : 0.0;
+    case PlanetCellQueryField::OceanicBasaltMassPerSquareMeter:
+        return crustCell != nullptr ? crustCell->oceanicBasaltMassPerSquareMeter : 0.0;
+    case PlanetCellQueryField::ContinentalFelsicMassPerSquareMeter:
+        return crustCell != nullptr ? crustCell->continentalFelsicMassPerSquareMeter : 0.0;
+    case PlanetCellQueryField::SedimentMassPerSquareMeter:
+        return crustCell != nullptr ? crustCell->sedimentMassPerSquareMeter : 0.0;
+    case PlanetCellQueryField::CrustThicknessMeters:
+        return crustCell != nullptr ? crustCell->crustThicknessMeters : 0.0;
+    case PlanetCellQueryField::ContinentalCrustFraction:
+        return crustCell != nullptr ? crustCell->continentalCrustFraction : 0.0;
+    case PlanetCellQueryField::MeanCrustDensityKilogramsPerCubicMeter:
+        return crustCell != nullptr ? crustCell->meanCrustDensityKilogramsPerCubicMeter : 0.0;
+    case PlanetCellQueryField::LithosphereAgeSeconds:
+        return crustCell != nullptr ? crustCell->lithosphereAgeSeconds : 0.0;
+    case PlanetCellQueryField::HotspotVolcanicFluxKilogramsPerSquareMeterSecond:
+        return crustCell != nullptr ? crustCell->hotspotVolcanicFluxKilogramsPerSquareMeterSecond : 0.0;
+    case PlanetCellQueryField::ArcMagmatismFluxKilogramsPerSquareMeterSecond:
+        return crustCell != nullptr ? crustCell->arcMagmatismFluxKilogramsPerSquareMeterSecond : 0.0;
+    case PlanetCellQueryField::OrogenicThickeningRateMetersPerSecond:
+        return crustCell != nullptr ? crustCell->orogenicThickeningRateMetersPerSecond : 0.0;
     }
     return cell.mantlePotentialTemperatureKelvin;
 }

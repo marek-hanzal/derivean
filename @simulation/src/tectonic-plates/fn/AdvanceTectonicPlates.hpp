@@ -2,6 +2,7 @@
 
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
+#include "tectonic-plates/schema/PlateEdgeCrustForcing.hpp"
 #include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
 
 #include <span>
@@ -13,6 +14,7 @@ namespace derivean::simulation::tectonicPlates {
 [[nodiscard]] bool advanceTectonicPlatePlanetState(
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
     double meanMantlePotentialTemperatureKelvin, double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
-    bool enableTectonicPlates, double stepDeltaSeconds, double elapsedAgeYears, TectonicPlatePlanetState& plateState);
+    bool enableTectonicPlates, double stepDeltaSeconds, double elapsedAgeYears, TectonicPlatePlanetState& plateState,
+    std::span<const PlateEdgeCrustForcing> edgeCrustForcings = {});
 
 } // namespace derivean::simulation::tectonicPlates

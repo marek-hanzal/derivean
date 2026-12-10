@@ -24,6 +24,7 @@ struct SecularThermalConfiguration {
     bool enableEvolvingSolarConstant = true;
     bool enableMantleConvection = true;
     bool enableTectonicPlates = true;
+    bool enableCrustEvolution = true;
     interior::PlanetInteriorConfiguration interiorConfiguration{};
 };
 

@@ -83,6 +83,8 @@
                             <div class="metric-row"><span class="metric-label">Mantle viscosity</span><span id="probe-cell-mantle-viscosity" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Plate / speed</span><span id="probe-cell-tectonic-plate" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Stress / damage</span><span id="probe-cell-lithosphere-stress" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Crust / thickness</span><span id="probe-cell-crust-composition" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Crust age / density</span><span id="probe-cell-crust-age-density" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface elevation</span><span id="probe-cell-elevation" class="metric-value"></span></div>
                         </div>
                         <div id="surface-explorer-readings" class="surface-inspector-section">
@@ -132,6 +134,10 @@
                             <div class="metric-row"><span class="metric-label">Convection / plumes</span><span id="secular-mantle-convection" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Tectonic plates</span><span id="secular-tectonic-plates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Plate boundaries</span><span id="secular-plate-boundaries" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Continents / crust</span><span id="secular-crust-coverage" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Crust age / slab pull</span><span id="secular-crust-ages" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Crust boundaries</span><span id="secular-crust-boundaries" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Crust mass drift</span><span id="secular-crust-mass-drift" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Geothermal flux</span><span id="secular-geothermal-flux" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Radiogenic power</span><span id="secular-radiogenic-power" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Core boundary / inner</span><span id="secular-core-state" class="metric-value"></span></div>
@@ -157,6 +163,9 @@
                     <button id="overlay-mantle-convection" class="time-jump-button map-layer-button" style="display: none;">Mantle convection</button>
                     <button id="overlay-tectonic-plates" class="time-jump-button map-layer-button" style="display: none;">Tectonic plates</button>
                     <button id="overlay-lithosphere-stress" class="time-jump-button map-layer-button" style="display: none;">Lithosphere stress</button>
+                    <button id="overlay-crust-type" class="time-jump-button map-layer-button" style="display: none;">Crust type</button>
+                    <button id="overlay-crust-thickness" class="time-jump-button map-layer-button" style="display: none;">Crust thickness</button>
+                    <button id="overlay-crust-age" class="time-jump-button map-layer-button" style="display: none;">Crust age</button>
                 </div>
                 <div id="planet-grid-panel" class="diagnostic-card surface-map-panel" style="display: none;">
                     <div class="panel-heading">Voronoi mesh</div>
