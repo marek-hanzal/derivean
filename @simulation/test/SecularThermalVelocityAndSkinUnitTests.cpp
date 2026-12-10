@@ -3,6 +3,7 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
+#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "secular-thermal/fn/SolveBrinkmanConvectionPotential.hpp"
 #include "secular-thermal/fn/SolveImplicitSurfaceSkin.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
@@ -38,10 +39,11 @@ void verifySkinBrinkmanAndVelocityUnits(int& failureCount) {
         !solveImplicitSurfaceSkinTemperatureKelvin(300.0, 1600.0, 0.0, 250.0, 1.0, 0.0).converged &&
         !solveImplicitSurfaceSkinTemperatureKelvin(300.0, 1600.0, 0.0, 250.0, 1.0,
                                                    std::numeric_limits<double>::quiet_NaN())
-             .converged;
+             .converged &&
+        !solveImplicitSurfaceSkinTemperatureKelvin(1.0e100, 3600.0, 1.0, 250.0, 1.0e12, 1.0e-3).converged;
     requireSimulationCondition(failureCount, skinUnitsValid,
                                "Implicit skin solver covers heating, resting equilibrium, flux ceiling, 1 us step, and "
-                               "invalid-step rejection");
+                               "invalid/overflow rejection");
 
     // 2. Viscosity limits, Patankar edge mobility antisymmetry, RMS speed, and eddy diffusivity ablations.
     const double edgeForward = computeMantleEdgeHorizontalVelocityFromInverseDistanceMetersPerSecond(
@@ -112,6 +114,46 @@ void verifySkinBrinkmanAndVelocityUnits(int& failureCount) {
     requireSimulationCondition(failureCount, helmholtzUnitsValid,
                                "Spherical Helmholtz solver reproduces exact Y_1 eigenmode, diagonal L=0 limit, and "
                                "reports non-convergence honestly");
+
+    // 4. Non-finite buoyancy RHS norm overflow and NaN temperatures (even with convection disabled) reject atomically,
+    // while legitimate uniform-temperature zero buoyancy succeeds and clears flow.
+    auto overflowGravityState = initializeSecularThermalPlanet({
+        .subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel,
+    });
+    overflowGravityState.configuration.surfaceGravityMetersPerSecondSquared = 1.0e150;
+    overflowGravityState.cells[0U].mantleDynamicViscosityPascalSeconds = 54321.0;
+    const double initialOverflowSpeed = overflowGravityState.rootMeanSquareMantleSpeedMetersPerSecond;
+    MantleConvectionWorkspace guardWorkspace{};
+    const bool overflowGravityRejected = !solveMantleConvectionVelocityField(overflowGravityState, guardWorkspace);
+    const bool overflowGravityUnchanged =
+        overflowGravityState.cells[0U].mantleDynamicViscosityPascalSeconds == 54321.0 &&
+        overflowGravityState.rootMeanSquareMantleSpeedMetersPerSecond == initialOverflowSpeed;
+
+    auto nanTemperatureDisabledState = initializeSecularThermalPlanet({
+        .subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel,
+        .enableMantleConvection = false,
+    });
+    nanTemperatureDisabledState.cells[0U].mantlePotentialTemperatureKelvin = std::numeric_limits<double>::quiet_NaN();
+    nanTemperatureDisabledState.cells[0U].mantleDynamicViscosityPascalSeconds = 65432.0;
+    const bool nanDisabledRejected = !solveMantleConvectionVelocityField(nanTemperatureDisabledState, guardWorkspace);
+    const bool nanDisabledUnchanged =
+        nanTemperatureDisabledState.cells[0U].mantleDynamicViscosityPascalSeconds == 65432.0;
+
+    auto uniformBuoyancyState = initializeSecularThermalPlanet({
+        .subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel,
+    });
+    for (auto& cell : uniformBuoyancyState.cells) {
+        cell.mantlePotentialTemperatureKelvin = 1600.0;
+        cell.lowerMantlePotentialTemperatureKelvin = 1600.0;
+    }
+    const bool uniformBuoyancyCleared = solveMantleConvectionVelocityField(uniformBuoyancyState, guardWorkspace) &&
+                                        uniformBuoyancyState.rootMeanSquareMantleSpeedMetersPerSecond == 0.0;
+    requireSimulationCondition(
+        failureCount,
+        overflowGravityRejected && overflowGravityUnchanged && nanDisabledRejected && nanDisabledUnchanged &&
+            uniformBuoyancyCleared,
+        "Convection potential rejects RHS-norm overflow and NaN temperatures atomically while clearing valid zero "
+        "buoyancy");
 }
 
 } // namespace

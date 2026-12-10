@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace derivean::simulation::secularThermal {
 
@@ -72,7 +73,19 @@ namespace derivean::simulation::secularThermal {
                rootMeanSquareMantleSpeedMetersPerSecond, enableMantleConvection, surfaceGravityMetersPerSecondSquared);
 }
 
-// Solves the spherical Brinkman velocity field and updates state velocities only on convergence.
+// Solves the candidate spherical Brinkman pressure potential into workspace.helmholtzSolution without mutating state.
+[[nodiscard]] bool evaluateCandidateMantleConvectionPotential(
+    const sphere::VoronoiSphereGrid& grid, const SecularThermalConfiguration& configuration,
+    std::span<const double> upperMantleTemperaturesKelvin, std::span<const double> lowerMantleTemperaturesKelvin,
+    std::span<const double> initialConvectionPotentialsPascals, MantleConvectionWorkspace& workspace,
+    bool& hasActiveFlowOut);
+
+// Commits Arrhenius viscosities and reconstructed SCVT convection velocities from a matching preceding
+// evaluateCandidateMantleConvectionPotential call on the same *state.grid and workspace.
+void commitMantleConvectionVelocityField(SecularThermalPlanetState& state, const MantleConvectionWorkspace& workspace,
+                                         bool hasActiveFlow) noexcept;
+
+// Atomically solves the spherical Brinkman velocity field and updates state viscosities/velocities only on convergence.
 [[nodiscard]] bool solveMantleConvectionVelocityField(SecularThermalPlanetState& state,
                                                       MantleConvectionWorkspace& workspace);
 

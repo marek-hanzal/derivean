@@ -76,6 +76,11 @@ bool advanceSecularThermalCanonicalSteps(SecularThermalPlanetState& canonicalSta
         canonicalState.lastAdvanceSucceeded = false;
         return false;
     }
+    if (cancellationToken.stop_requested()) {
+        summarizeSecularThermalPlanet(canonicalState, false);
+        canonicalState.lastAdvanceSucceeded = false;
+        return false;
+    }
     if (targetElapsedSeconds == canonicalState.elapsedSeconds) {
         summarizeSecularThermalPlanet(canonicalState, false);
         canonicalState.lastAdvanceSucceeded = true;
@@ -107,6 +112,11 @@ bool advanceSecularThermalCanonicalSteps(SecularThermalPlanetState& canonicalSta
         // Deterministic substep halving fallback when advection subcycle budget or solver tolerance rejects a step.
         bool stepSucceeded = false;
         for (int halvingAttempt = 0; halvingAttempt <= 8; ++halvingAttempt) {
+            if (cancellationToken.stop_requested()) {
+                summarizeSecularThermalPlanet(canonicalState, false);
+                canonicalState.lastAdvanceSucceeded = false;
+                return false;
+            }
             if (executeSecularThermalSubstep(canonicalState, candidateStepSeconds, nextElapsed, orbitConfiguration,
                                              interiorConfiguration, scratch)) {
                 stepSucceeded = true;

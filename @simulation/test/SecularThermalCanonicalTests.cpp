@@ -1,3 +1,4 @@
+#include "SecularThermalTestSupport.hpp"
 #include "SimulationTestSupport.hpp"
 
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
@@ -8,10 +9,15 @@
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <limits>
+#include <mutex>
 #include <numbers>
 #include <stop_token>
+#include <thread>
 
 namespace derivean::simulation::test {
 namespace {
@@ -85,32 +91,20 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
     auto cancelledSession = initializeSecularThermalPlanet(coarseConfiguration);
     std::stop_source stopSource;
     stopSource.request_stop();
+    const bool preCancelledNoOpRejected =
+        !advanceSecularThermalCanonicalSteps(cancelledSession, cancelledSession.elapsedSeconds, stopSource.get_token());
     const bool stopRespected =
+        preCancelledNoOpRejected &&
         !advanceSecularThermalCanonicalSteps(cancelledSession, earlyHorizonSeconds, stopSource.get_token());
     SecularThermalPlanetState resumedSample{};
     const bool resumedSucceeded =
         advanceSecularThermalCanonicalSteps(cancelledSession, earlyHorizonSeconds) &&
         sampleSecularThermalPlanetAtTarget(cancelledSession, earlyHorizonSeconds, resumedSample);
 
-    bool earlyBitIdentical = directEarly.lastAdvanceSucceeded && splitSucceeded && stopRespected && resumedSucceeded &&
-                             earlySample.elapsedSeconds == earlyHorizonSeconds &&
-                             resumedSample.elapsedSeconds == earlyHorizonSeconds &&
-                             earlySample.completedSubstepCount == directEarly.completedSubstepCount &&
-                             resumedSample.completedSubstepCount == directEarly.completedSubstepCount &&
-                             earlySample.core.coreEnthalpyJoules == directEarly.core.coreEnthalpyJoules &&
-                             resumedSample.core.coreEnthalpyJoules == directEarly.core.coreEnthalpyJoules;
-    for (std::size_t cellIndex = 0U; earlyBitIdentical && cellIndex < directEarly.cells.size(); ++cellIndex) {
-        earlyBitIdentical = earlySample.cells[cellIndex].surfaceTemperatureKelvin ==
-                                directEarly.cells[cellIndex].surfaceTemperatureKelvin &&
-                            earlySample.cells[cellIndex].mantlePotentialTemperatureKelvin ==
-                                directEarly.cells[cellIndex].mantlePotentialTemperatureKelvin &&
-                            earlySample.cells[cellIndex].mantleConvectionPotentialPascals ==
-                                directEarly.cells[cellIndex].mantleConvectionPotentialPascals &&
-                            resumedSample.cells[cellIndex].surfaceTemperatureKelvin ==
-                                directEarly.cells[cellIndex].surfaceTemperatureKelvin &&
-                            resumedSample.cells[cellIndex].mantlePotentialTemperatureKelvin ==
-                                directEarly.cells[cellIndex].mantlePotentialTemperatureKelvin;
-    }
+    const bool earlyBitIdentical = directEarly.lastAdvanceSucceeded && splitSucceeded && stopRespected &&
+                                   resumedSucceeded && earlySample.elapsedSeconds == earlyHorizonSeconds &&
+                                   areSecularStatesBitIdentical(earlySample, directEarly) &&
+                                   areSecularStatesBitIdentical(resumedSample, directEarly);
 
     const double convectiveHorizonSeconds = 500.0e6 * secondsPerYear;
     const auto directConvective = evaluateSecularThermalPlanetAtAge(coarseConfiguration, convectiveHorizonSeconds);
@@ -123,24 +117,64 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
         sampleSecularThermalPlanetAtTarget(splitConvectiveSession, 275.0e6 * secondsPerYear, convectiveSample) &&
         advanceSecularThermalCanonicalSteps(splitConvectiveSession, convectiveHorizonSeconds) &&
         sampleSecularThermalPlanetAtTarget(splitConvectiveSession, convectiveHorizonSeconds, convectiveSample);
-    bool convectiveBitIdentical = directConvective.lastAdvanceSucceeded && convectiveSplitSucceeded &&
-                                  convectiveSample.elapsedSeconds == convectiveHorizonSeconds &&
-                                  convectiveSample.completedSubstepCount == directConvective.completedSubstepCount &&
-                                  convectiveSample.rootMeanSquareMantleSpeedMetersPerSecond ==
-                                      directConvective.rootMeanSquareMantleSpeedMetersPerSecond &&
-                                  convectiveSample.core.coreMantleBoundaryTemperatureKelvin ==
-                                      directConvective.core.coreMantleBoundaryTemperatureKelvin;
-    for (std::size_t cellIndex = 0U; convectiveBitIdentical && cellIndex < directConvective.cells.size(); ++cellIndex) {
-        convectiveBitIdentical = convectiveSample.cells[cellIndex].mantlePotentialTemperatureKelvin ==
-                                     directConvective.cells[cellIndex].mantlePotentialTemperatureKelvin &&
-                                 convectiveSample.cells[cellIndex].lowerMantlePotentialTemperatureKelvin ==
-                                     directConvective.cells[cellIndex].lowerMantlePotentialTemperatureKelvin &&
-                                 convectiveSample.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond ==
-                                     directConvective.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond;
+    const bool convectiveBitIdentical = directConvective.lastAdvanceSucceeded && convectiveSplitSucceeded &&
+                                        convectiveSample.elapsedSeconds == convectiveHorizonSeconds &&
+                                        areSecularStatesBitIdentical(convectiveSample, directConvective);
+
+    const SecularThermalConfiguration standardConfiguration{.subdivisionLevel =
+                                                                sphere::standardPlanetarySubdivisionLevel};
+    auto directStandard = initializeSecularThermalPlanet(standardConfiguration);
+    const auto directStartTime = std::chrono::steady_clock::now();
+    const bool directCanonicalSucceeded = advanceSecularThermalCanonicalSteps(directStandard, convectiveHorizonSeconds);
+    const auto directWallDuration = std::chrono::steady_clock::now() - directStartTime;
+    const bool directStandardSucceeded =
+        directCanonicalSucceeded && advanceSecularThermalPlanet(directStandard, convectiveHorizonSeconds);
+
+    auto cancellationDelay = std::max(std::chrono::duration_cast<std::chrono::milliseconds>(directWallDuration / 4),
+                                      std::chrono::milliseconds(5));
+    bool midRunInterruptedCleanly = false;
+    SecularThermalPlanetState interruptedSession{};
+    for (int attempt = 0; attempt < 4 && !midRunInterruptedCleanly; ++attempt) {
+        interruptedSession = initializeSecularThermalPlanet(standardConfiguration);
+        std::stop_source midRunStopSource;
+        std::mutex wakeMutex;
+        std::condition_variable wakeCondition;
+        bool finished = false;
+        std::jthread stopperThread([&] {
+            std::unique_lock lock(wakeMutex);
+            if (!wakeCondition.wait_for(lock, cancellationDelay, [&] {
+                    return finished;
+                })) {
+                midRunStopSource.request_stop();
+            }
+        });
+        const bool stoppedMidRun = !advanceSecularThermalCanonicalSteps(interruptedSession, convectiveHorizonSeconds,
+                                                                        midRunStopSource.get_token());
+        {
+            const std::scoped_lock lock(wakeMutex);
+            finished = true;
+        }
+        wakeCondition.notify_one();
+        stopperThread.join();
+        if (stoppedMidRun && interruptedSession.completedSubstepCount > 0U &&
+            interruptedSession.elapsedSeconds < convectiveHorizonSeconds) {
+            midRunInterruptedCleanly = true;
+        } else if (!stoppedMidRun) {
+            cancellationDelay = std::max(cancellationDelay / 2, std::chrono::milliseconds(1));
+        } else {
+            cancellationDelay *= 2;
+        }
     }
-    requireSimulationCondition(failureCount, earlyBitIdentical && convectiveBitIdentical,
-                               "Canonical stepping is bit-identical across direct jumps, intermediate stops, and "
-                               "cancellations in early and convective eras");
+    SecularThermalPlanetState resumedStandard{};
+    const bool midRunResumeBitIdentical =
+        directStandardSucceeded && midRunInterruptedCleanly &&
+        advanceSecularThermalCanonicalSteps(interruptedSession, convectiveHorizonSeconds) &&
+        sampleSecularThermalPlanetAtTarget(interruptedSession, convectiveHorizonSeconds, resumedStandard) &&
+        areSecularStatesBitIdentical(resumedStandard, directStandard);
+
+    requireSimulationCondition(
+        failureCount, earlyBitIdentical && convectiveBitIdentical && midRunResumeBitIdentical,
+        "Canonical stepping is bit-identical across direct jumps, intermediate stops, and mid-run cancellations");
 
     // 3. Invalid planet radii (< 6,371 km Earth PREM shell), grid-radius mismatch, invalid targets, and
     // radius-invariant core power.

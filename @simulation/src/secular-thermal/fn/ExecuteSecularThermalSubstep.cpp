@@ -23,7 +23,7 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
                                   const interior::PlanetInteriorConfiguration& interiorConfiguration,
                                   SecularThermalSubstepWorkspace& scratch) {
     if (!std::isfinite(stepDeltaSeconds) || stepDeltaSeconds <= 0.0 || !std::isfinite(exactEndElapsedSeconds) ||
-        exactEndElapsedSeconds <= state.elapsedSeconds) {
+        !std::isfinite(state.elapsedSeconds) || !(exactEndElapsedSeconds > state.elapsedSeconds)) {
         return false;
     }
 
@@ -103,76 +103,104 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         return false;
     }
 
-    // Validate all candidate step results atomically before mutating state.
+    // 4. Validate all candidate scalars and solve the next convection potential atomically before mutating state.
     if (!std::isfinite(stepCoreTransferredEnergyJoules)) {
         return false;
     }
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        if (!std::isfinite(scratch.upperMantleEnthalpies[cellIndex]) ||
-            !std::isfinite(scratch.lowerMantleEnthalpies[cellIndex]) ||
-            !std::isfinite(scratch.upperMantleTemperatures[cellIndex]) ||
-            !std::isfinite(scratch.lowerMantleTemperatures[cellIndex]) ||
-            !std::isfinite(scratch.coreFluxes[cellIndex])) {
-            return false;
-        }
+    const double nextCoreEnthalpyJoules = state.core.coreEnthalpyJoules - stepCoreTransferredEnergyJoules;
+    const double nextCoreTemperatureKelvin = invertCoreTemperatureFromEnthalpyKelvin(nextCoreEnthalpyJoules);
+    const double nextInnerCoreRadiusMeters = computeInnerCoreRadiusMeters(nextCoreTemperatureKelvin);
+    const double nextInnerCoreMassKilograms = computeInnerCoreMassKilograms(nextCoreTemperatureKelvin);
+    if (!std::isfinite(nextCoreEnthalpyJoules) || !std::isfinite(nextCoreTemperatureKelvin) ||
+        !std::isfinite(nextInnerCoreRadiusMeters) || !std::isfinite(nextInnerCoreMassKilograms)) {
+        return false;
     }
-
-    // 4. Commit cells, iron core, energy ledger, and updated buoyancy-driven convection velocity field.
     double stepRadiogenicEnergyJoules = 0.0;
     double stepSolarAbsorbedEnergyJoules = 0.0;
     double stepRadiatedEnergyJoules = 0.0;
     double stepMeltFractionAreaSum = 0.0;
-
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        auto& cell = state.cells[cellIndex];
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
-        const double coreFlux = scratch.coreFluxes[cellIndex];
-        const double absorbedSolarFlux = scratch.absorbedSolarFluxes[cellIndex];
         const auto& skinSolution = scratch.skinSolutions[cellIndex];
-
+        const double absorbedSolarFlux = scratch.absorbedSolarFluxes[cellIndex];
         const double nextUpperEnthalpy = scratch.upperMantleEnthalpies[cellIndex];
         const double nextLowerEnthalpy = scratch.lowerMantleEnthalpies[cellIndex];
         const double nextUpperTemperature = scratch.upperMantleTemperatures[cellIndex];
         const double nextLowerTemperature = scratch.lowerMantleTemperatures[cellIndex];
-        const double nextMeltFraction = computeMantleMeltFraction(nextUpperTemperature);
+        if (!std::isfinite(nextUpperEnthalpy) || !std::isfinite(nextLowerEnthalpy) ||
+            !std::isfinite(nextUpperEnthalpy + nextLowerEnthalpy) || !std::isfinite(nextUpperTemperature) ||
+            !std::isfinite(nextLowerTemperature) || !std::isfinite(scratch.coreFluxes[cellIndex]) ||
+            !std::isfinite(absorbedSolarFlux) || !std::isfinite(skinSolution.surfaceTemperatureKelvin) ||
+            !std::isfinite(skinSolution.geothermalHeatFluxWattsPerSquareMeter) ||
+            !std::isfinite(skinSolution.outgoingLongwaveFluxWattsPerSquareMeter)) {
+            return false;
+        }
+        stepRadiogenicEnergyJoules += totalRadiogenicEnergyPerSquareMeter * cellArea;
+        stepSolarAbsorbedEnergyJoules += absorbedSolarFlux * cellArea * stepDeltaSeconds;
+        stepRadiatedEnergyJoules += skinSolution.outgoingLongwaveFluxWattsPerSquareMeter * cellArea * stepDeltaSeconds;
+        stepMeltFractionAreaSum += computeMantleMeltFraction(nextUpperTemperature) * cellArea;
+    }
+
+    const double nextCumulativeRadiogenicEnergyJoules =
+        state.ledger.cumulativeRadiogenicEnergyJoules + stepRadiogenicEnergyJoules;
+    const double nextCumulativeSolarAbsorbedEnergyJoules =
+        state.ledger.cumulativeSolarAbsorbedEnergyJoules + stepSolarAbsorbedEnergyJoules;
+    const double nextCumulativeRadiatedEnergyJoules =
+        state.ledger.cumulativeRadiatedEnergyJoules + stepRadiatedEnergyJoules;
+    const double nextCumulativeCoreToMantleEnergyJoules =
+        state.ledger.cumulativeCoreToMantleEnergyJoules + stepCoreTransferredEnergyJoules;
+    if (!std::isfinite(stepRadiogenicEnergyJoules) || !std::isfinite(stepSolarAbsorbedEnergyJoules) ||
+        !std::isfinite(stepRadiatedEnergyJoules) || !std::isfinite(stepMeltFractionAreaSum) ||
+        !std::isfinite(nextCumulativeRadiogenicEnergyJoules) ||
+        !std::isfinite(nextCumulativeSolarAbsorbedEnergyJoules) || !std::isfinite(nextCumulativeRadiatedEnergyJoules) ||
+        !std::isfinite(nextCumulativeCoreToMantleEnergyJoules)) {
+        return false;
+    }
+
+    bool hasActiveConvectionFlow = false;
+    if (!evaluateCandidateMantleConvectionPotential(grid, state.configuration, scratch.upperMantleTemperatures,
+                                                    scratch.lowerMantleTemperatures, scratch.startConvectionPotentials,
+                                                    scratch.convectionWorkspace, hasActiveConvectionFlow)) {
+        return false;
+    }
+
+    // 5. Non-failing atomic commit of cells, iron core, energy ledger, clock, and convection velocities.
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        auto& cell = state.cells[cellIndex];
+        const auto& skinSolution = scratch.skinSolutions[cellIndex];
+        const double nextUpperEnthalpy = scratch.upperMantleEnthalpies[cellIndex];
+        const double nextLowerEnthalpy = scratch.lowerMantleEnthalpies[cellIndex];
+        const double nextUpperTemperature = scratch.upperMantleTemperatures[cellIndex];
 
         cell.upperMantleColumnEnthalpyJoulesPerSquareMeter = nextUpperEnthalpy;
         cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter = nextLowerEnthalpy;
         cell.mantleColumnEnthalpyJoulesPerSquareMeter = nextUpperEnthalpy + nextLowerEnthalpy;
         cell.mantlePotentialTemperatureKelvin = nextUpperTemperature;
-        cell.lowerMantlePotentialTemperatureKelvin = nextLowerTemperature;
-        cell.mantleMeltFraction = nextMeltFraction;
+        cell.lowerMantlePotentialTemperatureKelvin = scratch.lowerMantleTemperatures[cellIndex];
+        cell.mantleMeltFraction = computeMantleMeltFraction(nextUpperTemperature);
         cell.surfaceTemperatureKelvin = skinSolution.surfaceTemperatureKelvin;
         cell.geothermalHeatFluxWattsPerSquareMeter = skinSolution.geothermalHeatFluxWattsPerSquareMeter;
-        cell.coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter = coreFlux;
-        cell.absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux;
+        cell.coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter = scratch.coreFluxes[cellIndex];
+        cell.absorbedSolarFluxWattsPerSquareMeter = scratch.absorbedSolarFluxes[cellIndex];
         cell.outgoingLongwaveFluxWattsPerSquareMeter = skinSolution.outgoingLongwaveFluxWattsPerSquareMeter;
         cell.thermalLithosphereThicknessMeters =
             computeThermalLithosphereThicknessMeters(nextUpperTemperature, skinSolution.surfaceTemperatureKelvin,
                                                      skinSolution.geothermalHeatFluxWattsPerSquareMeter);
-
-        stepRadiogenicEnergyJoules += totalRadiogenicEnergyPerSquareMeter * cellArea;
-        stepSolarAbsorbedEnergyJoules += absorbedSolarFlux * cellArea * stepDeltaSeconds;
-        stepRadiatedEnergyJoules += skinSolution.outgoingLongwaveFluxWattsPerSquareMeter * cellArea * stepDeltaSeconds;
-        stepMeltFractionAreaSum += nextMeltFraction * cellArea;
     }
 
-    state.core.coreEnthalpyJoules -= stepCoreTransferredEnergyJoules;
-    state.core.coreMantleBoundaryTemperatureKelvin =
-        invertCoreTemperatureFromEnthalpyKelvin(state.core.coreEnthalpyJoules);
-    state.core.innerCoreRadiusMeters = computeInnerCoreRadiusMeters(state.core.coreMantleBoundaryTemperatureKelvin);
-    state.core.innerCoreMassKilograms = computeInnerCoreMassKilograms(state.core.coreMantleBoundaryTemperatureKelvin);
+    state.core.coreEnthalpyJoules = nextCoreEnthalpyJoules;
+    state.core.coreMantleBoundaryTemperatureKelvin = nextCoreTemperatureKelvin;
+    state.core.innerCoreRadiusMeters = nextInnerCoreRadiusMeters;
+    state.core.innerCoreMassKilograms = nextInnerCoreMassKilograms;
 
-    state.ledger.cumulativeRadiogenicEnergyJoules += stepRadiogenicEnergyJoules;
-    state.ledger.cumulativeSolarAbsorbedEnergyJoules += stepSolarAbsorbedEnergyJoules;
-    state.ledger.cumulativeRadiatedEnergyJoules += stepRadiatedEnergyJoules;
-    state.ledger.cumulativeCoreToMantleEnergyJoules += stepCoreTransferredEnergyJoules;
+    state.ledger.cumulativeRadiogenicEnergyJoules = nextCumulativeRadiogenicEnergyJoules;
+    state.ledger.cumulativeSolarAbsorbedEnergyJoules = nextCumulativeSolarAbsorbedEnergyJoules;
+    state.ledger.cumulativeRadiatedEnergyJoules = nextCumulativeRadiatedEnergyJoules;
+    state.ledger.cumulativeCoreToMantleEnergyJoules = nextCumulativeCoreToMantleEnergyJoules;
     state.elapsedSeconds = exactEndElapsedSeconds;
     ++state.completedSubstepCount;
 
-    if (!solveMantleConvectionVelocityField(state, scratch.convectionWorkspace)) {
-        return false;
-    }
+    commitMantleConvectionVelocityField(state, scratch.convectionWorkspace, hasActiveConvectionFlow);
 
     state.meanMantleMeltFraction = stepMeltFractionAreaSum / grid.totalSurfaceAreaSquareMeters;
     state.isMagmaOceanLockedUp = state.meanMantleMeltFraction <= magmaOceanRheologicalLockupMeltFraction;

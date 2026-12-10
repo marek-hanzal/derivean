@@ -69,8 +69,8 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
     state.meanGeothermalHeatFluxWattsPerSquareMeter = geothermalPowerSum * inverseTotalArea;
     state.meanMantleMeltFraction = meltFractionSum / grid.totalSurfaceAreaSquareMeters;
     state.core.coreMantleBoundaryTotalPowerWatts = corePowerSum;
-    // RMS and peak horizontal mantle speeds are owned solely by solveMantleConvectionVelocityField
-    // so diagnostic summaries never mutate canonical substep-selection inputs.
+    // RMS and peak horizontal mantle speeds are owned solely by commitMantleConvectionVelocityField /
+    // solveMantleConvectionVelocityField so diagnostic summaries never mutate canonical substep-selection inputs.
     state.maximumMantleUpwellingVelocityMetersPerSecond = maximumUpwelling;
     state.maximumMantleDownwellingVelocityMetersPerSecond = maximumDownwelling;
     state.upwellingAreaFraction = upwellingAreaSum * inverseTotalArea;

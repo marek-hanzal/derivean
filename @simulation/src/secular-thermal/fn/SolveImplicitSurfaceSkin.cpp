@@ -61,12 +61,20 @@ ImplicitSurfaceSkinSolution solveImplicitSurfaceSkinTemperatureKelvin(
         return 1.0e-11 * fluxScale;
     };
 
+    const auto isFiniteSample = [](const ResidualSample& sample) noexcept {
+        return std::isfinite(sample.residual) && std::isfinite(sample.outgoingFlux) &&
+               std::isfinite(sample.geothermalFlux);
+    };
+
     const double minimumDelta = minimumPhysicalTemperatureKelvin - baseTemperature;
     double lowDelta = minimumDelta;
     double highDelta = std::max({mantlePotentialTemperatureKelvin, baseTemperature, 4500.0}) - baseTemperature;
 
     double deltaEstimate = 0.0;
     ResidualSample sample = evaluateAtDelta(deltaEstimate);
+    if (!isFiniteSample(sample)) {
+        return ImplicitSurfaceSkinSolution{};
+    }
     if (std::abs(sample.residual) <= computePhysicalFluxTolerance(sample)) {
         return ImplicitSurfaceSkinSolution{
             .converged = true,
@@ -92,6 +100,9 @@ ImplicitSurfaceSkinSolution solveImplicitSurfaceSkinTemperatureKelvin(
         double nextDelta = sample.derivative > 0.0 ? (deltaEstimate - sample.residual / sample.derivative) : -1.0;
         if (!bracketedLow && nextDelta <= lowDelta) {
             const ResidualSample lowSample = evaluateAtDelta(lowDelta);
+            if (!isFiniteSample(lowSample)) {
+                return ImplicitSurfaceSkinSolution{};
+            }
             if (lowSample.residual >= 0.0) {
                 return ImplicitSurfaceSkinSolution{
                     .converged = true,
@@ -127,6 +138,9 @@ ImplicitSurfaceSkinSolution solveImplicitSurfaceSkinTemperatureKelvin(
         const double stepChange = std::abs(nextDelta - deltaEstimate);
         deltaEstimate = nextDelta;
         sample = evaluateAtDelta(deltaEstimate);
+        if (!isFiniteSample(sample)) {
+            return ImplicitSurfaceSkinSolution{};
+        }
         if (sample.residual < 0.0) {
             lowDelta = deltaEstimate;
             bracketedLow = true;
@@ -149,9 +163,10 @@ ImplicitSurfaceSkinSolution solveImplicitSurfaceSkinTemperatureKelvin(
         }
     }
 
+    const double solvedSurfaceTemperatureKelvin = baseTemperature + deltaEstimate;
     return ImplicitSurfaceSkinSolution{
-        .converged = converged && std::isfinite(sample.outgoingFlux) && std::isfinite(sample.geothermalFlux),
-        .surfaceTemperatureKelvin = baseTemperature + deltaEstimate,
+        .converged = converged && isFiniteSample(sample) && std::isfinite(solvedSurfaceTemperatureKelvin),
+        .surfaceTemperatureKelvin = solvedSurfaceTemperatureKelvin,
         .surfaceTemperatureDeltaKelvin = deltaEstimate,
         .geothermalHeatFluxWattsPerSquareMeter = sample.geothermalFlux,
         .outgoingLongwaveFluxWattsPerSquareMeter = sample.outgoingFlux,

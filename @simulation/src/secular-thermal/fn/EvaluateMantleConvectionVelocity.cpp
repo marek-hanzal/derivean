@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
+#include <vector>
 
 namespace derivean::simulation::secularThermal {
 
@@ -30,25 +32,33 @@ void clearConvectionVelocities(SecularThermalPlanetState& state) noexcept {
 
 } // namespace
 
-bool solveMantleConvectionVelocityField(SecularThermalPlanetState& state, MantleConvectionWorkspace& workspace) {
-    if (state.grid == nullptr || state.cells.size() != state.grid->totalCellCount ||
-        state.grid->totalSurfaceAreaSquareMeters <= 0.0) {
+bool evaluateCandidateMantleConvectionPotential(const sphere::VoronoiSphereGrid& grid,
+                                                const SecularThermalConfiguration& configuration,
+                                                std::span<const double> upperMantleTemperaturesKelvin,
+                                                std::span<const double> lowerMantleTemperaturesKelvin,
+                                                std::span<const double> initialConvectionPotentialsPascals,
+                                                MantleConvectionWorkspace& workspace, bool& hasActiveFlowOut) {
+    hasActiveFlowOut = false;
+    const std::size_t cellCount = grid.totalCellCount;
+    if (cellCount == 0U || !std::isfinite(grid.totalSurfaceAreaSquareMeters) ||
+        grid.totalSurfaceAreaSquareMeters <= 0.0 || upperMantleTemperaturesKelvin.size() != cellCount ||
+        lowerMantleTemperaturesKelvin.size() != cellCount || initialConvectionPotentialsPascals.size() != cellCount) {
         return false;
     }
 
-    const auto& grid = *state.grid;
-    const std::size_t cellCount = grid.totalCellCount;
-    const std::size_t edgeCount = grid.edges.size();
-
-    // Update physical Arrhenius viscosity on every cell regardless of convection ablation.
-    for (auto& cell : state.cells) {
-        cell.mantleDynamicViscosityPascalSeconds =
-            computeMantleDynamicViscosityPascalSeconds(cell.mantlePotentialTemperatureKelvin);
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (!std::isfinite(upperMantleTemperaturesKelvin[cellIndex]) ||
+            !std::isfinite(lowerMantleTemperaturesKelvin[cellIndex]) ||
+            !std::isfinite(initialConvectionPotentialsPascals[cellIndex])) {
+            return false;
+        }
     }
 
-    const double surfaceGravity = state.configuration.surfaceGravityMetersPerSecondSquared;
-    if (!state.configuration.enableMantleConvection || !std::isfinite(surfaceGravity) || surfaceGravity <= 0.0) {
-        clearConvectionVelocities(state);
+    const double surfaceGravity = configuration.surfaceGravityMetersPerSecondSquared;
+    if (!std::isfinite(surfaceGravity)) {
+        return false;
+    }
+    if (!configuration.enableMantleConvection || surfaceGravity <= 0.0) {
         return true;
     }
 
@@ -56,38 +66,47 @@ bool solveMantleConvectionVelocityField(SecularThermalPlanetState& state, Mantle
 
     // 1. Compute mass-weighted column thermal buoyancy anomaly B_i (Pa) relative to planetary mean.
     double weightedBulkTemperatureSum = 0.0;
+    double minimumBulkTemperature = std::numeric_limits<double>::infinity();
+    double maximumBulkTemperature = -std::numeric_limits<double>::infinity();
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto& cell = state.cells[cellIndex];
-        const double bulkTemperature = upperMantleMassFraction * cell.mantlePotentialTemperatureKelvin +
-                                       lowerMantleMassFraction * cell.lowerMantlePotentialTemperatureKelvin;
+        const double bulkTemperature = upperMantleMassFraction * upperMantleTemperaturesKelvin[cellIndex] +
+                                       lowerMantleMassFraction * lowerMantleTemperaturesKelvin[cellIndex];
+        minimumBulkTemperature = std::min(minimumBulkTemperature, bulkTemperature);
+        maximumBulkTemperature = std::max(maximumBulkTemperature, bulkTemperature);
         weightedBulkTemperatureSum += bulkTemperature * grid.cellAreasSquareMeters[cellIndex];
     }
     const double meanBulkTemperatureKelvin = weightedBulkTemperatureSum / grid.totalSurfaceAreaSquareMeters;
 
     const double buoyancyPressurePerKelvin = upperMantleReferenceDensityKilogramsPerCubicMeter * surfaceGravity *
                                              mantleThermalExpansivityPerKelvin * mantleTotalThicknessMeters;
-    if (!std::isfinite(buoyancyPressurePerKelvin) || buoyancyPressurePerKelvin <= 0.0) {
-        clearConvectionVelocities(state);
+    if (!std::isfinite(weightedBulkTemperatureSum) || !std::isfinite(meanBulkTemperatureKelvin) ||
+        !std::isfinite(buoyancyPressurePerKelvin)) {
+        return false;
+    }
+    if (buoyancyPressurePerKelvin <= 0.0 || maximumBulkTemperature <= minimumBulkTemperature) {
         return true;
     }
 
     double rightHandSideNormSquared = 0.0;
     double maximumBuoyancyMagnitudePascals = 0.0;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto& cell = state.cells[cellIndex];
-        const double bulkTemperature = upperMantleMassFraction * cell.mantlePotentialTemperatureKelvin +
-                                       lowerMantleMassFraction * cell.lowerMantlePotentialTemperatureKelvin;
+        const double bulkTemperature = upperMantleMassFraction * upperMantleTemperaturesKelvin[cellIndex] +
+                                       lowerMantleMassFraction * lowerMantleTemperaturesKelvin[cellIndex];
         const double buoyancyPascals = buoyancyPressurePerKelvin * (bulkTemperature - meanBulkTemperatureKelvin);
-        maximumBuoyancyMagnitudePascals = std::max(maximumBuoyancyMagnitudePascals, std::abs(buoyancyPascals));
         const double weightedSource = grid.cellAreasSquareMeters[cellIndex] * buoyancyPascals;
+        if (!std::isfinite(buoyancyPascals) || !std::isfinite(weightedSource)) {
+            return false;
+        }
+        maximumBuoyancyMagnitudePascals = std::max(maximumBuoyancyMagnitudePascals, std::abs(buoyancyPascals));
         workspace.helmholtzRightHandSide[cellIndex] = weightedSource;
-        workspace.helmholtzSolution[cellIndex] = cell.mantleConvectionPotentialPascals;
+        workspace.helmholtzSolution[cellIndex] = initialConvectionPotentialsPascals[cellIndex];
         rightHandSideNormSquared += weightedSource * weightedSource;
     }
 
-    if (maximumBuoyancyMagnitudePascals <= 1.0e-9 || !std::isfinite(rightHandSideNormSquared) ||
-        rightHandSideNormSquared <= 0.0) {
-        clearConvectionVelocities(state);
+    if (!std::isfinite(rightHandSideNormSquared)) {
+        return false;
+    }
+    if (maximumBuoyancyMagnitudePascals <= 1.0e-9 || rightHandSideNormSquared <= 0.0) {
         return true;
     }
 
@@ -99,6 +118,38 @@ bool solveMantleConvectionVelocityField(SecularThermalPlanetState& state, Mantle
                                         rightHandSideNormSquared, workspace.helmholtzSolution);
     if (!converged) {
         return false;
+    }
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (!std::isfinite(workspace.helmholtzSolution[cellIndex])) {
+            return false;
+        }
+    }
+    hasActiveFlowOut = true;
+    return true;
+}
+
+void commitMantleConvectionVelocityField(SecularThermalPlanetState& state, const MantleConvectionWorkspace& workspace,
+                                         bool hasActiveFlow) noexcept {
+    if (state.grid == nullptr || state.cells.size() != state.grid->totalCellCount) {
+        return;
+    }
+    const auto& grid = *state.grid;
+    const std::size_t cellCount = grid.totalCellCount;
+    const std::size_t edgeCount = grid.edges.size();
+    if (hasActiveFlow && (workspace.preparedGridPointer != &grid || workspace.helmholtzSolution.size() != cellCount ||
+                          workspace.compactEdges.size() != edgeCount)) {
+        return;
+    }
+
+    // Update physical Arrhenius viscosity on every cell regardless of convection ablation.
+    for (auto& cell : state.cells) {
+        cell.mantleDynamicViscosityPascalSeconds =
+            computeMantleDynamicViscosityPascalSeconds(cell.mantlePotentialTemperatureKelvin);
+    }
+
+    if (!hasActiveFlow) {
+        clearConvectionVelocities(state);
+        return;
     }
 
     // 3. Reconstruct SCVT edge velocities, exact discrete upwelling divergence, and Perot (2000) / Ringler (2010)
@@ -151,6 +202,31 @@ bool solveMantleConvectionVelocityField(SecularThermalPlanetState& state, Mantle
     state.rootMeanSquareMantleSpeedMetersPerSecond =
         computeAreaWeightedRootMeanSquareSpeedMetersPerSecond(speedSquaredAreaSum, grid.totalSurfaceAreaSquareMeters);
     state.maximumMantleSpeedMetersPerSecond = maximumSpeed;
+}
+
+bool solveMantleConvectionVelocityField(SecularThermalPlanetState& state, MantleConvectionWorkspace& workspace) {
+    if (state.grid == nullptr || state.cells.size() != state.grid->totalCellCount ||
+        !std::isfinite(state.grid->totalSurfaceAreaSquareMeters) || state.grid->totalSurfaceAreaSquareMeters <= 0.0) {
+        return false;
+    }
+
+    const std::size_t cellCount = state.cells.size();
+    std::vector<double> upperTemperatures(cellCount, 0.0);
+    std::vector<double> lowerTemperatures(cellCount, 0.0);
+    std::vector<double> initialPotentials(cellCount, 0.0);
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& cell = state.cells[cellIndex];
+        upperTemperatures[cellIndex] = cell.mantlePotentialTemperatureKelvin;
+        lowerTemperatures[cellIndex] = cell.lowerMantlePotentialTemperatureKelvin;
+        initialPotentials[cellIndex] = cell.mantleConvectionPotentialPascals;
+    }
+
+    bool hasActiveFlow = false;
+    if (!evaluateCandidateMantleConvectionPotential(*state.grid, state.configuration, upperTemperatures,
+                                                    lowerTemperatures, initialPotentials, workspace, hasActiveFlow)) {
+        return false;
+    }
+    commitMantleConvectionVelocityField(state, workspace, hasActiveFlow);
     return true;
 }
 

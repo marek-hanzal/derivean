@@ -106,10 +106,14 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
                     configuration.impactSeed = request.impactSeed;
                     configuration.subdivisionLevel = request.secularSubdivisionLevel;
                     secularCanonicalSession = simulation::secularThermal::initializeSecularThermalPlanet(configuration);
+                    if (!secularCanonicalSession->lastAdvanceSucceeded) {
+                        secularCanonicalSession.reset();
+                    }
                 }
                 simulation::secularThermal::SecularThermalPlanetState sampledState{};
-                const bool canonicalAdvanced = simulation::secularThermal::advanceSecularThermalCanonicalSteps(
-                    *secularCanonicalSession, targetSeconds, cancellation);
+                const bool canonicalAdvanced =
+                    secularCanonicalSession && simulation::secularThermal::advanceSecularThermalCanonicalSteps(
+                                                   *secularCanonicalSession, targetSeconds, cancellation);
                 const bool sampled =
                     canonicalAdvanced && simulation::secularThermal::sampleSecularThermalPlanetAtTarget(
                                              *secularCanonicalSession, targetSeconds, sampledState, cancellation);
@@ -117,6 +121,9 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
                     secularResult = std::move(sampledState);
                 } else {
                     if (!cancellation.stop_requested()) {
+                        if (!canonicalAdvanced) {
+                            secularCanonicalSession.reset();
+                        }
                         std::fprintf(stderr, "[surface] Secular thermal step failed for target %.3f s\n",
                                      targetSeconds);
                     }
@@ -124,8 +131,10 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
                 }
             }
         } catch (const std::exception& failure) {
+            session = {};
             result.reset();
             secularResult.reset();
+            secularCanonicalSession.reset();
             std::fprintf(stderr, "[surface] Cooling request failed: %s\n", failure.what());
         }
         const double computeWallMilliseconds =

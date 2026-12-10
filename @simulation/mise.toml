@@ -32,5 +32,5 @@ env.TSAN_OPTIONS = "halt_on_error=1"
 run = [
   "xmake config --yes --mode=release --builddir=../.out/simulation/build-tsan --cxflags='-g -fno-omit-frame-pointer' --policies=build.sanitizer.thread",
   "xmake build --yes simulation-tests",
-  "../.out/simulation/tsan/simulation-tests --only postImpactPlanetCooling --only postImpactConvectiveFace --only postImpactLidNeighbor --only postImpactMeltCooling",
+  "../.out/simulation/tsan/simulation-tests --only postImpactPlanetCooling --only postImpactConvectiveFace --only postImpactLidNeighbor --only postImpactMeltCooling --only secularThermalCanonical",
 ]

@@ -18,6 +18,7 @@ int runSecularThermalVelocityAndSkinUnitTests();
 int runSecularThermalAdvectionAndConductionUnitTests();
 int runSecularThermalDiffusionAndMixingUnitTests();
 int runSecularThermalCanonicalTests();
+int runSecularThermalAtomicityTests();
 int runSecularThermalTimelineTests();
 int runPostImpactInitialStateTests();
 int runPostImpactCoolingTests();
@@ -63,6 +64,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {"secularThermalAdvectionConduction", derivean::simulation::test::runSecularThermalAdvectionAndConductionUnitTests},
     {"secularThermalDiffusionMixing", derivean::simulation::test::runSecularThermalDiffusionAndMixingUnitTests},
     {"secularThermalCanonical", derivean::simulation::test::runSecularThermalCanonicalTests},
+    {"secularThermalAtomicity", derivean::simulation::test::runSecularThermalAtomicityTests},
     {"secularThermalTimeline", derivean::simulation::test::runSecularThermalTimelineTests},
     {"mixtureCooling", derivean::simulation::test::runMixtureCoolingTests},
     {"postImpactInitialState", derivean::simulation::test::runPostImpactInitialStateTests},
