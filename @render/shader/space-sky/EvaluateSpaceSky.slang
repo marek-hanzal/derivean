@@ -1,7 +1,7 @@
 #pragma once
 
 #include "space-sky/SolarAngularRadius.slang"
-#include "space-sky/SolarPhotosphere.slang"
+#include "space-sky/SolarCorona.slang"
 #include "world/SiderealStarfield.slang"
 
 [[vk::binding(0, 2)]] Sampler2D milkyWayTexture : register(t0, space2) : register(s0, space2);
@@ -97,7 +97,8 @@ float3 compositeSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 dow
         evaluateSolarPhotosphere(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, layout) :
         (1.0 - moon.coverage) * layout.sunDirectionAndIrradianceScale.w *
             drawPreviewSun(direction, layout.sunDirectionAndIrradianceScale.xyz, pixelAngle);
-    return lerp(background, moon.radiance, moon.coverage) + photosphere;
+    const float3 corona = evaluateSolarCorona(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, layout);
+    return lerp(background, moon.radiance, moon.coverage) + photosphere + corona;
 }
 
 float3 evaluateSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, SpaceSkyLayout layout) {

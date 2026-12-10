@@ -24,7 +24,7 @@ struct alignas(16) ThermalGlobeUniforms {
     std::array<glm::vec4, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> regionalColors;
     std::array<glm::uvec4, regionNeighborGroupsPerCell * ::derivean::simulation::postImpact::postImpactPlanetRegionCount> regionalNeighborGroups;
 };
-static_assert(sizeof(ThermalGlobeUniforms) == 368U +
+static_assert(sizeof(ThermalGlobeUniforms) == 464U +
     (32U + 16U * regionNeighborGroupsPerCell) * ::derivean::simulation::postImpact::postImpactPlanetRegionCount);
 
 } // namespace derivean::render::world

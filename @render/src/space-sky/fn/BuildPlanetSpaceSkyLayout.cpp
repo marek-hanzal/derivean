@@ -1,5 +1,6 @@
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 
+#include "astronomy/constant/AstronomicalUnit.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
 #include "lunar-eclipse/schema/LunarEclipseKind.hpp"
@@ -7,9 +8,13 @@
 #include "lunar-orbit/constant/LunarOrbitReference.hpp"
 #include "lighting/fn/AtmosphericOpticalDepth.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
 #include "solar-eclipse/schema/SolarDiscOccultation.hpp"
+#include "solar-corona/constant/SaitoQuietSunDensity.hpp"
 
 #include <cmath>
+#include <numbers>
 
 namespace derivean::render::world {
 
@@ -24,6 +29,44 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
         return glm::vec4{static_cast<float>(direction.coordinateX), static_cast<float>(direction.coordinateY),
             static_cast<float>(direction.coordinateZ), static_cast<float>(value)};
     };
+    const float irradianceScale = static_cast<float>(computeAuthoritativeSolarIrradianceScale(
+        astronomy.solarConstantWattsPerSquareMeter
+    ));
+    SolarOpticsLayout solarOptics{};
+    solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.y = static_cast<float>(nominalSolarRadiusMeters);
+    // Normalize the linear limb law to the same irradiance reference as the terrain.
+    // The projected disk solid angle at one AU gives the center radiance.
+    constexpr double limbDarkening = 0.5;
+    constexpr double referenceSineRadius = nominalSolarRadiusMeters / astronomicalUnitMeters;
+    constexpr double projectedSolidAngleAtOneAstronomicalUnit = std::numbers::pi * referenceSineRadius * referenceSineRadius;
+    const double centerRadiance = irradianceScale / (projectedSolidAngleAtOneAstronomicalUnit * (1.0 - limbDarkening / 3.0));
+    if (irradianceScale > 0.0f) {
+        // A blackbody at the effective temperature gives the broadband photospheric chromaticity.
+        using namespace ::derivean::simulation::material;
+        const double surfaceFluxWattsPerSquareMeter = astronomy.solarConstantWattsPerSquareMeter /
+            (referenceSineRadius * referenceSineRadius);
+        const double effectiveTemperatureKelvin = std::sqrt(std::sqrt(surfaceFluxWattsPerSquareMeter /
+            stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth));
+        const auto color = computeBlackbodyLinearRgb(effectiveTemperatureKelvin);
+        const double luminance = 0.2126 * color.redChannel + 0.7152 * color.greenChannel + 0.0722 * color.blueChannel;
+        if (luminance > 0.0) {
+            const double radianceScale = centerRadiance / luminance;
+            solarOptics.photosphereCenterRadianceAndLimbDarkening = {
+                static_cast<float>(color.redChannel * radianceScale), static_cast<float>(color.greenChannel * radianceScale),
+                static_cast<float>(color.blueChannel * radianceScale), static_cast<float>(limbDarkening)};
+        }
+    }
+    if (sky.solarCorona.densityModel == SolarCoronaDensityModel::SaitoQuietSun) {
+        solarOptics.coronaNorthAndMinimumRadius = packDirection(sky.solarCorona.northDirectionUnit, saitoMinimumRadiusInSolarRadii);
+        solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x = static_cast<float>(saitoMaximumRadiusInSolarRadii);
+        static_assert(solarOptics.electronDensityTerms.size() == saitoQuietSunDensityTerms.size());
+        for (std::size_t termIndex = 0; termIndex < saitoQuietSunDensityTerms.size(); ++termIndex) {
+            const auto& term = saitoQuietSunDensityTerms[termIndex];
+            solarOptics.electronDensityTerms[termIndex] = {static_cast<float>(term.equatorialElectronsPerCubicMeter),
+                static_cast<float>(term.inverseRadiusExponent), static_cast<float>(term.latitudeReduction),
+                static_cast<float>(term.latitudeSineExponent)};
+        }
+    }
     const double cosineSpinPhase = std::cos(astronomy.wrappedSpinPhaseRadians);
     const double sineSpinPhase = std::sin(astronomy.wrappedSpinPhaseRadians);
     const auto projectGalacticAxis = [&](double equatorialX, double equatorialY, double equatorialZ) {
@@ -36,9 +79,6 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
             0.0f,
         };
     };
-    const float irradianceScale = static_cast<float>(computeAuthoritativeSolarIrradianceScale(
-        astronomy.solarConstantWattsPerSquareMeter
-    ));
     const double inversePlanetRadius = 1.0 / planetRadiusMeters;
     const auto& sunPosition = sky.earthCenteredSunPositionMeters;
     const auto& moonPosition = sky.moon.earthCenteredPositionMeters;
@@ -60,6 +100,7 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
         .solarDiscAndEclipseModes = {static_cast<float>(std::sin(solar.solarAngularRadiusRadians)),
             solar.kind == SolarDiscOccultationKind::Total ? 1.0f : 0.0f,
             lunarEclipse == LunarEclipseKind::None ? 0.0f : 1.0f, planetShadowPossible ? 1.0f : 0.0f},
+        .solarOptics = solarOptics,
     };
 }
 

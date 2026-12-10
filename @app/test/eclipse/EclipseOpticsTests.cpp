@@ -19,6 +19,7 @@ namespace {
 
 constexpr float gameFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
 constexpr float closeupFieldOfView = 2.0f * std::numbers::pi_v<float> / 180.0f;
+constexpr float solarFilteredExposure = 0.94f / 65536.0f;
 
 bool saveCapture(EclipseSkyCapture& capture, const char* name) {
     const char* path = std::getenv("DERIVEAN_ECLIPSE_CAPTURE_DIRECTORY");
@@ -54,8 +55,13 @@ bool verifySolarPhotosphere(EclipseSkyCapture& capture, const render::world::Spa
     const double nominalAngularRadius = std::asin(nominalSolarRadiusMeters / astronomicalUnitMeters);
     const double expectedPixels = capture.height * std::tan(nominalAngularRadius) / std::tan(gameFieldOfView / 2.0);
     const auto measuredAngularRadius = std::asin(clear.solarDiscAndEclipseModes.x);
+    if (!capture.capture(clear, direction, closeupFieldOfView, solarFilteredExposure) ||
+        !saveCapture(capture, "sun-filtered.bmp")) return false;
+    const double closeupRadiusPixels = 0.5 * capture.height * std::tan(nominalAngularRadius) / std::tan(closeupFieldOfView / 2.0f);
+    const unsigned center = capture.brightness(capture.width / 2, centreRow);
+    const unsigned nearLimb = capture.brightness(capture.width / 2 + static_cast<int>(0.95 * closeupRadiusPixels), centreRow);
     const bool passed = std::abs(nominalAngularRadius - measuredAngularRadius) < 3.0e-7 &&
-        std::abs(brighterThanHalf - expectedPixels) <= 1.1;
+        std::abs(brighterThanHalf - expectedPixels) <= 1.1 && center > nearLimb + 10U;
     std::printf("[solar-photosphere] diameter %.5f degrees, at 62 degree vertical field %d pixels vs %.2f expected (%s)\n",
         measuredAngularRadius * 360.0 / std::numbers::pi, brighterThanHalf, expectedPixels, passed ? "PASS" : "FAIL");
     return passed;
@@ -80,8 +86,49 @@ bool verifySolarImages(EclipseSkyCapture& capture, const std::array<EclipseSkySc
         std::printf("[solar-eclipse] %s geometric %.3f, image %.3f, center %u (%s)\n",
             names[sample], visible, ratio, center, passed ? "PASS" : "FAIL");
         if (!passed) return false;
+        if (sample == 0U && (!capture.capture(layout, direction, closeupFieldOfView, solarFilteredExposure) ||
+            !saveCapture(capture, "solar-partial-filtered.bmp"))) return false;
     }
     return true;
+}
+
+bool verifySolarCorona(EclipseSkyCapture& capture, const render::world::SpaceSkyLayout& total) {
+    const glm::vec3 direction(total.sunDirectionAndIrradianceScale);
+    const glm::vec3 solarNorth(total.solarOptics.coronaNorthAndMinimumRadius);
+    const auto skyNorth = glm::normalize(solarNorth - glm::dot(solarNorth, direction) * direction);
+    const auto skyEquator = glm::cross(direction, skyNorth);
+    const glm::vec3 vertical = std::abs(direction.y) > 0.9f ? glm::vec3{1.0f, 0.0f, 0.0f} : glm::vec3{0.0f, 1.0f, 0.0f};
+    const auto right = glm::normalize(glm::cross(direction, vertical));
+    const auto up = glm::cross(right, direction);
+    const float sineSolarRadius = total.solarDiscAndEclipseModes.x;
+    const float tangentSolarRadius = sineSolarRadius / std::sqrt(1.0f - sineSolarRadius * sineSolarRadius);
+    const float pixelsPerSolarRadius = 0.5f * capture.height * tangentSolarRadius / std::tan(0.5f * closeupFieldOfView);
+    const auto readOppositeSectors = [&](glm::vec3 axis, float radiusInSolarRadii) {
+        const float distancePixels = radiusInSolarRadii * pixelsPerSolarRadius;
+        const int horizontalOffset = static_cast<int>(std::lround(distancePixels * glm::dot(axis, right)));
+        const int verticalOffset = static_cast<int>(std::lround(-distancePixels * glm::dot(axis, up)));
+        return 0.5 * (capture.brightness(capture.width / 2 + horizontalOffset, capture.height / 2 + verticalOffset) +
+            capture.brightness(capture.width / 2 - horizontalOffset, capture.height / 2 - verticalOffset));
+    };
+    if (!capture.capture(total, direction, gameFieldOfView) || !saveCapture(capture, "solar-total-game-fov.bmp")) return false;
+    constexpr float eclipsePhotographicExposure = 0.94f * 4.0f; // Two extra exposure stops for the closeup.
+    if (!capture.capture(total, direction, closeupFieldOfView, eclipsePhotographicExposure) ||
+        !saveCapture(capture, "solar-total-long-exposure.bmp")) return false;
+    const auto equator = readOppositeSectors(skyEquator, 1.18f);
+    const auto pole = readOppositeSectors(skyNorth, 1.18f);
+    const auto outer = readOppositeSectors(skyEquator, 1.75f);
+    const auto outside = readOppositeSectors(skyEquator, 3.2f);
+    const auto center = capture.brightness(capture.width / 2, capture.height / 2);
+    auto unavailable = total;
+    unavailable.solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x = 0.0f;
+    if (!capture.capture(unavailable, direction, closeupFieldOfView, eclipsePhotographicExposure)) return false;
+    const auto control = readOppositeSectors(skyEquator, 1.18f);
+    const auto outsideControl = readOppositeSectors(skyEquator, 3.2f);
+    const bool passed = equator > control + 15.0 && equator > pole + 8.0 && equator > outer + 8.0 &&
+        outer > control && outside == outsideControl && center < 8U;
+    std::printf("[solar-corona] Equator %.1f, pole %.1f, farther out %.1f, control %.1f, outside %.1f/%.1f, Moon center %u (%s)\n",
+        equator, pole, outer, control, outside, outsideControl, center, passed ? "PASS" : "FAIL");
+    return passed;
 }
 
 bool verifyLunarImages(EclipseSkyCapture& capture, const std::array<EclipseSkyScene, 3>& scenes) {
@@ -133,7 +180,7 @@ bool verifyEclipseOptics(const render::device::GraphicsDevice& graphicsDevice) {
         if (visible) std::printf("[eclipse-optics] Lunar eclipse from spawn %.0f seconds after generation.\n", *visible);
     }
     return verifySolarPhotosphere(capture, solar->back().layout) && verifySolarImages(capture, *solar) &&
-        verifyLunarImages(capture, *lunar) && verifyEclipseLook(solar->back(), true) && verifyEclipseLook(lunar->back(), false);
+        verifySolarCorona(capture, solar->back().layout) && verifyLunarImages(capture, *lunar) && verifyEclipseLook(solar->back(), true) && verifyEclipseLook(lunar->back(), false);
 }
 
 } // namespace derivean::application::test

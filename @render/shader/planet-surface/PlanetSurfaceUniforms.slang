@@ -42,7 +42,7 @@ struct PlanetSurfaceVertexOutput {
 };
 
 struct PlanetSurfaceSkyUniforms {
-    float4 worldLook;
+    float4 worldLookAndExposure;
     float4 worldRight;
     float4 worldUp;
     SpaceSkyLayout layout;

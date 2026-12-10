@@ -45,7 +45,7 @@ public:
         return pipeline_ && color_ && download_ && depth_ && textures_.initialize(graphicsDevice_);
     }
 
-    [[nodiscard]] bool capture(const render::world::SpaceSkyLayout& sky, glm::vec3 direction, float verticalFieldOfViewRadians) {
+    [[nodiscard]] bool capture(const render::world::SpaceSkyLayout& sky, glm::vec3 direction, float verticalFieldOfViewRadians, float exposureScale = 0.94f) {
         const auto device = graphicsDevice_.deviceHandle();
         auto* commands = SDL_AcquireGPUCommandBuffer(device);
         if (!commands) return false;
@@ -63,7 +63,7 @@ public:
         const auto up = glm::cross(right, direction);
         const float tangent = std::tan(0.5f * verticalFieldOfViewRadians);
         const render::world::PlanetSurfaceSkyUniforms uniforms{
-            {direction, 0.0f}, {right * (tangent * width / height), 0.0f}, {up * tangent, 0.0f}, sky,
+            {direction, exposureScale}, {right * (tangent * width / height), 0.0f}, {up * tangent, 0.0f}, sky,
         };
         SDL_BindGPUGraphicsPipeline(pass, pipeline_);
         textures_.bind(pass);

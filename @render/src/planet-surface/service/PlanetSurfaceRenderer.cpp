@@ -154,7 +154,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     buildRegionalSurfaceGeometry(regionalGeometry_, surface, visibleChunks_, explorer, radiusMeters, relief);
     if (!uploadSurfaceGeometry(commands)) return false;
     const PlanetSurfaceSkyUniforms sky{
-        {glm::vec3(surfaceDirectionToWorld(explorer, view.look)), 0.0f},
+        {glm::vec3(surfaceDirectionToWorld(explorer, view.look)), 0.94f},
         {glm::vec3(surfaceDirectionToWorld(explorer, view.right)) * tangentHalfAngle * aspectRatio, 0.0f},
         {glm::vec3(surfaceDirectionToWorld(explorer, viewUp)) * tangentHalfAngle, 0.0f}, skyLayout,
     };

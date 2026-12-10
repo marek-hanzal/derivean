@@ -43,6 +43,7 @@ float3 evaluateSolarPhotosphere(float3 ray, float3 rightRayStep, float3 downRayS
     // The projected miss distance gives the normal cosine at the near sphere intersection.
     const float impactParameter = solarOffset / solarSineRadius;
     const float normalCosine = sqrt(saturate(1.0 - impactParameter * impactParameter));
-    const float limbDarkening = 0.50 + 0.50 * normalCosine;
-    return float3(1.0, 0.86, 0.67) * (18.0 * layout.sunDirectionAndIrradianceScale.w * visibleCoverage * limbDarkening);
+    const float4 centerRadianceAndLimbDarkening = layout.solarOptics.photosphereCenterRadianceAndLimbDarkening;
+    const float limbDarkening = 1.0 - centerRadianceAndLimbDarkening.w * (1.0 - normalCosine);
+    return centerRadianceAndLimbDarkening.xyz * (visibleCoverage * limbDarkening);
 }
