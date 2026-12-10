@@ -205,6 +205,13 @@ The shell balance uses the specific enthalpy $h = c_p T + L_f f_{melt}$, where $
 | [@render](../@render) | SDL_GPU resources, surface voxel terrain rendering, navigation globe, sky, eclipses, K-corona, and GPU depth picking. |
 | [@app](../@app) | SDL desktop input, simulation worker coordination, MCP stdio server, and RmlUi HUD. |
 
+### Microdomains and zero-abbreviation naming
+
+Two structural rules apply across every module without exception:
+
+- **One responsibility per microdomain.** Place every unit of code under `src/<microdomain>/{schema,constant,fn,service}` (and matching domain directories under `@render/shader/`). Give each microdomain a single, narrow responsibility — even when it holds only one source file. Keep data in plain structs under `schema/` (one primary struct per header, one owner), physical/geometric numbers with explicit units under `constant/`, pure free functions under `fn/`, and classes under `service/` exclusively for real RAII/lifecycle/resource invariants (threads, GPU handles, third-party bindings). Never create catch-all `util`/`common`/`helpers` buckets. Examine any handwritten C++ or Slang file above 250 lines and split mixed responsibilities.
+- **Zero abbreviations in code.** Always write full, explicit English words — with physical units where applicable — for every C++ type, struct, field, function, parameter, local variable, Slang symbol, and UI identifier (e.g., `temperatureKelvin`, `stepDeltaSeconds`, `minimumCoordinateZ`, `cellIndex`, `velocityMetersPerSecond`, `configuration`, `buffer`, `performanceBadge` — never `temp`, `dt`, `minZ`, `idx`, `pos`, `vel`, `cfg`, `buf`, `perf`, or unit shorthands like `Myr`/`kyr` in identifiers).
+
 ## Globe, map and sky
 
 The post-impact surface and its navigation globe share vacuum sky directions and the solar irradiance scale from the CPU astronomy at the confirmed cooling time. The Sun drives instantaneous Lambert illumination in both views. The local radial horizon blocks direct light even on a face pointing toward the Sun below it. The Milky Way and stars rotate together in the planet-fixed frame. The spherical navigation camera stays fixed relative to inertial space between inputs by compensating for the confirmed rotation in its planet-fixed azimuth. The flat map and geographic lookup stay tied to the surface. The cooling ledger uses the normalized equinox daily-mean energy boundary described above.
