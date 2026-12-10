@@ -152,7 +152,8 @@ PlanetSkyAstronomyState evaluatePlanetSkyAstronomy(const PlanetaryOrbitConfigura
         .moon = evaluateLunarOrbit(trajectory, planet.earthMoonDistanceMeters, configuration.axialObliquityRadians,
             planet.wrappedSpinPhaseRadians),
         .earthCenteredSunPositionMeters = math::scaleVector(planet.sunDirectionUnit, astronomicalUnitMeters),
-        .solarCorona = evaluateSolarCorona(elapsedSimulationClock, planet.wrappedSpinPhaseRadians),
+        .solarCorona = evaluateSolarCorona(elapsedSimulationClock, planet.wrappedSpinPhaseRadians,
+            configuration.modernSolarCoronaDensityModel),
     };
 }
 

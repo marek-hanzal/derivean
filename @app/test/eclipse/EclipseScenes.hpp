@@ -44,11 +44,13 @@ inline EclipseSkyScene makeEclipseScene(const simulation::astronomy::PlanetSkyAs
         observation.solarEclipse, observation.lunarEclipse, radius)};
 }
 
-inline std::optional<std::array<EclipseSkyScene, 3>> findSolarEclipseScenes() {
+inline std::optional<std::array<EclipseSkyScene, 3>> findSolarEclipseScenes(
+    simulation::astronomy::SolarCoronaDensityModel model = simulation::astronomy::SolarCoronaDensityModel::SaitoQuietSun) {
     using namespace simulation::astronomy;
     using namespace simulation::math;
     constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
-    const auto configuration = makePostImpactOrbitConfiguration();
+    auto configuration = makePostImpactOrbitConfiguration();
+    configuration.modernSolarCoronaDensityModel = model;
     const auto stateAtHour = [&](double hour) {
         return evaluatePlanetSkyAstronomy(configuration, {simulation::chronology::planetGenerationEnd.epochSeconds, hour * 3600.0});
     };

@@ -18,7 +18,7 @@ SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevi
             const std::unique_ptr<SDL_GPUShader, decltype(release)> fragment(graphicsDevice.createEmbeddedShader({
                 .resourcePath = sky ? "shader/planet-surface/PlanetSurfaceSky.frag" : "shader/planet-surface/PlanetSurface.frag",
                 .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-                .samplerCount = sky ? 2U : 0U,
+                .samplerCount = sky ? 3U : 0U,
                 .uniformBufferCount = 1U,
             }), release);
             if (!vertex || !fragment) {

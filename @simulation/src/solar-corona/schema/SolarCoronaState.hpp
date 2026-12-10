@@ -1,10 +1,9 @@
 #pragma once
 
 #include "math/type/Vector3Double.hpp"
+#include "solar-corona/schema/SolarCoronaDensityModel.hpp"
 
 namespace derivean::simulation::astronomy {
-
-enum class SolarCoronaDensityModel { Unavailable, SaitoQuietSun };
 
 struct SolarCoronaState {
     // Basis columns for solar-centered heliographic Cartesian vectors in the

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "solar-corona/schema/SolarCoronaDensityModel.hpp"
+
 #include <numbers>
 
 namespace derivean::simulation::astronomy {
@@ -34,6 +36,7 @@ struct PlanetaryOrbitConfiguration {
     double presentEarthMoonDistanceMeters = 3.844e8;
     double tidalCalibrationHorizonSeconds = 4.50e9 * 365.25636 * 86400.0;
     double presentSiderealAngularVelocityRadiansPerSecond = 7.2921159e-5;
+    SolarCoronaDensityModel modernSolarCoronaDensityModel = SolarCoronaDensityModel::SaitoQuietSun;
 };
 
 } // namespace derivean::simulation::astronomy

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "space-sky/SolarPhotosphere.slang"
+#include "space-sky/CoronalDensity.slang"
 
 // Thomson scattering from a finite, limb-darkened photosphere (Minnaert 1930,
 // van de Hulst 1950). See the coronal radiometry references in docs/credits.md.
@@ -20,15 +21,6 @@ float evaluateCoronalScatteringWeight(float inverseRadius, float squaredLineOfSi
     return weightedSolidAngle + lerp(weightedTangentialMoment, weightedRadialMoment, squaredLineOfSightCosine);
 }
 
-float evaluateCoronalDensity(float inverseRadius, float sineAbsoluteLatitude, SolarOpticsLayout optics) {
-    float density = 0.0;
-    for (uint termIndex = 0u; termIndex < 3u; ++termIndex) {
-        const float4 term = optics.electronDensityTerms[termIndex];
-        density += term.x * pow(inverseRadius, term.y) * (1.0 - term.z * pow(sineAbsoluteLatitude, term.w));
-    }
-    return density;
-}
-
 float integrateCoronalRay(float3 direction, float3 directionToSun, float sineSolarRadius, SolarOpticsLayout optics) {
     const float3 closestDisplacement = cross(direction, cross(direction, directionToSun)) / sineSolarRadius;
     const float impactSquared = dot(closestDisplacement, closestDisplacement);
@@ -39,10 +31,10 @@ float integrateCoronalRay(float3 direction, float3 directionToSun, float sineSol
     const float outerDistance = sqrt(outerRadius * outerRadius - impactSquared);
     const float innerDistance = sqrt(max(0.0, innerRadius * innerRadius - impactSquared));
     const float pathLength = outerDistance - innerDistance;
-    const float closestNorth = dot(closestDisplacement, optics.coronaNorthAndMinimumRadius.xyz);
-    const float rayNorth = dot(direction, optics.coronaNorthAndMinimumRadius.xyz);
+    const float3 closestHeliographic = toCoronalDensityFrame(closestDisplacement, optics);
+    const float3 rayHeliographic = toCoronalDensityFrame(direction, optics);
     const bool photosphereBlocksFarSide = impactSquared < 1.0;
-    const uint samplesPerHalf = 24u;
+    const uint samplesPerHalf = optics.coronaPrimeAndVolumeEnabled.w > 0.5 ? 48u : 24u;
     float column = 0.0;
     for (uint sampleIndex = 0u; sampleIndex < samplesPerHalf; ++sampleIndex) {
         // Resolve the steep density falloff near the inner shell and limb.
@@ -52,10 +44,10 @@ float integrateCoronalRay(float3 direction, float3 directionToSun, float sineSol
         const float farWeight = farFraction * farFraction;
         const float sampleDistance = innerDistance + pathLength * (0.5 * (nearWeight + farWeight));
         const float inverseRadius = rsqrt(impactSquared + sampleDistance * sampleDistance);
-        const float offsetNorth = sampleDistance * rayNorth;
-        float density = evaluateCoronalDensity(inverseRadius, saturate(abs(closestNorth - offsetNorth) * inverseRadius), optics);
+        const float3 pathOffset = sampleDistance * rayHeliographic;
+        float density = sampleCoronalElectronDensity(closestHeliographic - pathOffset, inverseRadius, optics);
         if (!photosphereBlocksFarSide) {
-            density += evaluateCoronalDensity(inverseRadius, saturate(abs(closestNorth + offsetNorth) * inverseRadius), optics);
+            density += sampleCoronalElectronDensity(closestHeliographic + pathOffset, inverseRadius, optics);
         }
         const float lineOfSightCosine = sampleDistance * inverseRadius;
         column += (farWeight - nearWeight) * density * evaluateCoronalScatteringWeight(inverseRadius, lineOfSightCosine * lineOfSightCosine,

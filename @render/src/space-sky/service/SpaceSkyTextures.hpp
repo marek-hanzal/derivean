@@ -24,7 +24,9 @@ private:
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUTexture* milkyWay_ = nullptr;
     SDL_GPUTexture* moon_ = nullptr;
+    SDL_GPUTexture* corona_ = nullptr;
     SDL_GPUSampler* sampler_ = nullptr;
+    SDL_GPUSampler* coronaSampler_ = nullptr;
 };
 
 } // namespace derivean::render::world

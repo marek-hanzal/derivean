@@ -6,8 +6,8 @@
 
 namespace derivean::simulation::astronomy {
 
-// Displacement from the Sun center, in planet-fixed meters. Empty means the
-// selected profile has no supported value at this epoch or radius.
+// Samples the analytic Saito profile at a Sun-centered displacement in planet-fixed meters.
+// Other density sources and unsupported radii yield an empty result.
 [[nodiscard]] std::optional<double> sampleCoronalElectronsPerCubicMeter(const SolarCoronaState& corona,
     const math::Vector3Double& sunCenteredDisplacementMeters) noexcept;
 

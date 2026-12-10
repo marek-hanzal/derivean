@@ -21,6 +21,6 @@ struct alignas(16) SpaceSkyLayout {
     SolarOpticsLayout solarOptics{};
 };
 
-static_assert(sizeof(SpaceSkyLayout) == 272U);
+static_assert(sizeof(SpaceSkyLayout) == 320U);
 
 } // namespace derivean::render::world

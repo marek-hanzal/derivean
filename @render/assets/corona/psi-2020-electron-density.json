@@ -1,0 +1,61 @@
+{
+  "source": {
+    "owner": "Predictive Science Inc.",
+    "event": "2020-12-14",
+    "archive": "https://predsci.com/corona/dec2020eclipse/data/eclipse2020_mhd_final.zip",
+    "publication": "https://doi.org/10.1038/s41550-018-0562-5",
+    "source_page": "https://predsci.com/corona/dec2020eclipse/data.php",
+    "run": "ec20_final_02",
+    "sequence": "002",
+    "source_hdf_sha256": "24ad286ba64e05259762efd6045f0df763d3cbb7df2d5d3e13d38d4cd41413bc",
+    "archive_etag": "5fcdc80f-aee1d098",
+    "archive_member_crc32": "58b18fc1",
+    "helium_to_proton_number_fraction": 0.06,
+    "electrons_per_cubic_meter_per_code_unit": 90322580645161.3,
+    "terms": "Publisher's archive page and README explicitly request attribution for use or sharing. Commercial redistribution terms for transformed data were not found."
+  },
+  "asset": {
+    "file": "psi-2020-electron-density.r16f",
+    "sha256": "142016962a9a2017bf1c5dd8c04e755c087731237b7b3813d68ae02efce95b05",
+    "bytes": 6291456,
+    "dtype": "<f2",
+    "shape": [
+      256,
+      128,
+      96
+    ],
+    "layout": "C-contiguous [longitude][colatitude][radius]; radius fastest; R16_FLOAT",
+    "longitude": "2*pi*i/256, i=0..255, periodic Carrington direction",
+    "colatitude": "pi*j/127, j=0..127, from solar north; clamp",
+    "radius": "1+0.05*80**(k/95), k=0..95, in solar radii; clamp",
+    "texels": "Use (index+0.5)/dimension on all axes; wrap longitude; clamp angles/radius.",
+    "value": "log2(electrons_per_cubic_meter / 1e12)",
+    "decode": "n_e = 1e12*exp2(value)",
+    "coverage_solar_radii": [
+      1.05,
+      5.0
+    ],
+    "resampling": "Trilinear resampling of the source electron density in physical units, then log2 encoding and binary16 quantization.",
+    "pole_handling": "Use the longitude-averaged density at each exact pole before log2 encoding."
+  },
+  "verification": {
+    "local_density_abs_relative_error_percent": {
+      "p50": 0.5804462854051173,
+      "p95": 5.322822255414961,
+      "p99": 12.419944016430346
+    },
+    "projected_brightness_abs_relative_error_percent": {
+      "p50": 0.8316308259963989,
+      "p95": 2.6117596030235286,
+      "p99": 3.6603353619575487
+    },
+    "comparison_common_domain_solar_radii": [
+      1.05,
+      3.0
+    ],
+    "reference_view_utc": "2020-12-14T16:00:00Z",
+    "reference_view_ephemeris": "JPL Horizons, Sun target (10), geocenter (500@399), quantity 14",
+    "sub_observer_iau_longitude_degrees": 148.437583,
+    "sub_observer_iau_latitude_degrees": -0.893839
+  }
+}

@@ -1,4 +1,4 @@
-// 512 lines. The surface loop coordinates native input and publishes the clock, sky, terrain and collision from one accepted snapshot.
+// 513 lines. The surface loop coordinates native input and publishes the clock, sky, terrain and collision from one accepted snapshot.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -162,7 +162,8 @@ int runPlanetSurface(SDL_Window* window, McpSession* mcp) try {
     SimulationClock targetClock{};
     SimulationClock requestedClock{};
     SimulationClock astronomyClock{};
-    const auto orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
+    auto orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
+    orbitConfiguration.modernSolarCoronaDensityModel = simulation::astronomy::SolarCoronaDensityModel::PredictiveScienceEclipse2020;
     auto astronomy = simulation::astronomy::evaluatePlanetSkyAstronomy(orbitConfiguration, astronomyClock);
     const auto readSky = [&] {
         return observeSurfaceSky(astronomy,

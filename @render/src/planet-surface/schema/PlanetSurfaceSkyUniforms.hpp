@@ -13,6 +13,6 @@ struct alignas(16) PlanetSurfaceSkyUniforms {
     SpaceSkyLayout layout;
 };
 
-static_assert(sizeof(PlanetSurfaceSkyUniforms) == 320U);
+static_assert(sizeof(PlanetSurfaceSkyUniforms) == 368U);
 
 } // namespace derivean::render::world

@@ -6,6 +6,9 @@ struct SolarOpticsLayout {
     float4 coronaNorthAndMinimumRadius;
     float4 maximumCoronaRadiusAndSolarRadiusMeters;
     float4 photosphereCenterRadianceAndLimbDarkening;
+    float4 coronaPrimeAndVolumeEnabled;
+    float4 coronaPositiveLongitudeAndDensityScale;
+    float4 densityVolumeSizeAndInverseLogRadialRange;
     float4 electronDensityTerms[3];
 };
 

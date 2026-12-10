@@ -3,6 +3,7 @@
 #include "astronomy/constant/AstronomicalUnit.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
+#include "coronal-density-texture/constant/PredictiveScienceCoronaVolume.hpp"
 #include "lunar-eclipse/schema/LunarEclipseKind.hpp"
 #include "lunar-observation/schema/LunarObservation.hpp"
 #include "lunar-orbit/constant/LunarOrbitReference.hpp"
@@ -56,7 +57,18 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
                 static_cast<float>(color.blueChannel * radianceScale), static_cast<float>(limbDarkening)};
         }
     }
-    if (sky.solarCorona.densityModel == SolarCoronaDensityModel::SaitoQuietSun) {
+    if (sky.solarCorona.densityModel == SolarCoronaDensityModel::PredictiveScienceEclipse2020) {
+        solarOptics.coronaNorthAndMinimumRadius = packDirection(sky.solarCorona.northDirectionUnit, coronalDensityMinimumSolarRadii);
+        solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x = coronalDensityMaximumSolarRadii;
+        solarOptics.coronaPrimeAndVolumeEnabled = packDirection(sky.solarCorona.primeMeridianDirectionUnit, 1.0);
+        solarOptics.coronaPositiveLongitudeAndDensityScale = packDirection(
+            sky.solarCorona.positiveLongitudeDirectionUnit, coronalDensityReferenceElectronsPerCubicMeter);
+        static const float inverseLogRadialRange = 1.0f / std::log((coronalDensityMaximumSolarRadii - 1.0f) /
+            (coronalDensityMinimumSolarRadii - 1.0f));
+        solarOptics.densityVolumeSizeAndInverseLogRadialRange = {static_cast<float>(coronalDensityRadiusSampleCount),
+            static_cast<float>(coronalDensityColatitudeSampleCount), static_cast<float>(coronalDensityLongitudeSampleCount),
+            inverseLogRadialRange};
+    } else if (sky.solarCorona.densityModel == SolarCoronaDensityModel::SaitoQuietSun) {
         solarOptics.coronaNorthAndMinimumRadius = packDirection(sky.solarCorona.northDirectionUnit, saitoMinimumRadiusInSolarRadii);
         solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x = static_cast<float>(saitoMaximumRadiusInSolarRadii);
         static_assert(solarOptics.electronDensityTerms.size() == saitoQuietSunDensityTerms.size());
