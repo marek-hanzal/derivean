@@ -40,8 +40,9 @@ inline void preparePlayerGenerationGlobe(
     navigation.opened = true;
     navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     navigation.pressedAt.reset();
+    navigation.lastClickPositionPixels.reset();
     navigation.pickedSurfaceDirection.reset();
-    navigation.landingConfirmedByKeyboard = false;
+    navigation.landingConfirmedByAction = false;
     controls.lookCaptured = false;
     controls.recaptureAfterInspection = false;
     controls.teleportRequested = false;
@@ -69,8 +70,9 @@ inline void confirmPlanetLandingAtSite(
     hasLanded = true;
     navigation.opened = false;
     navigation.pressedAt.reset();
+    navigation.lastClickPositionPixels.reset();
     navigation.pickedSurfaceDirection.reset();
-    navigation.landingConfirmedByKeyboard = false;
+    navigation.landingConfirmedByAction = false;
     controls.recaptureAfterInspection = false;
     closeInspectorQuietly(inspector);
     controls.lookCaptured = SDL_SetWindowRelativeMouseMode(window, true);

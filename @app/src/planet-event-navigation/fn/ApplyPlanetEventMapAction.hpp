@@ -39,6 +39,7 @@ namespace derivean::application {
     }
     navigation.opened = false;
     navigation.pressedAt.reset();
+    navigation.lastClickPositionPixels.reset();
     navigation.pickedSurfaceDirection.reset();
     controls.lookCaptured = SDL_SetWindowRelativeMouseMode(window, true);
     return true;

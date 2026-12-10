@@ -58,13 +58,12 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
         const bool released = inspector.processMouseButtonUp(point.x, point.y, 0);
         return pressed && released;
     };
-    const auto layout = [&](const input::DesktopViewport& viewport) {
+    const auto layout = [&](const input::DesktopViewport& viewport, bool expectInlineClock) {
         inspector.resizeViewport(viewport.pixelWidth, viewport.pixelHeight, pixelDensity);
         context->Update();
         auto* toolbar = element("surface-time-controls");
         auto* clock = element("surface-clock");
-        const auto* expected = element("surface-inspect-toggle");
-        if (!toolbar || !clock || !expected) return false;
+        if (!toolbar || !clock || element("surface-inspect-toggle") != nullptr) return false;
         const float row = center(*element("reset-time")).y;
         constexpr std::array buttons{"jump-one-day", "jump-ten-days", "jump-hundred-days", "jump-ten-years",
             "jump-thousand-years", "jump-hundred-thousand-years", "live-time", "pause-time"};
@@ -73,20 +72,19 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
             auto* button = element(identifier);
             inlineControls &= button && std::abs(center(*button).y - row) <= 1.0f;
         }
-        const bool centered = std::abs(center(*clock).x - 0.5f * static_cast<float>(viewport.pixelWidth)) < 1.0f;
         const bool separated = topLeft(*clock).x >= bottomRight(*toolbar).x || topLeft(*clock).y >= bottomRight(*toolbar).y;
-        const bool actionFits = bottomRight(*toolbar).x <= topLeft(*element("surface-inspect-toggle")).x;
-        if (!inlineControls || !centered || !separated || !actionFits) {
-            std::printf("[surface-hud-layout] %d px: inline=%d centered=%d separated=%d action=%d clock center=%.1f\n",
-                viewport.windowWidth, inlineControls, centered, separated, actionFits, center(*clock).x);
+        const bool clockAlignedTop = !expectInlineClock || std::abs(topLeft(*clock).y - topLeft(*toolbar).y) <= 6.0f;
+        if (!inlineControls || !separated || !clockAlignedTop) {
+            std::printf("[surface-hud-layout] %d px: inline=%d separated=%d topAligned=%d toolbarY=%.1f clockY=%.1f\n",
+                viewport.windowWidth, inlineControls, separated, clockAlignedTop, topLeft(*toolbar).y, topLeft(*clock).y);
         }
-        return inlineControls && centered && separated && actionFits;
+        return inlineControls && separated && clockAlignedTop;
     };
 
     constexpr input::DesktopViewport wideViewport{1440, 900, 2880, 1800};
     constexpr input::DesktopViewport compactViewport{800, 600, 1600, 1200};
-    const bool wide = layout(wideViewport);
-    const bool compact = layout(compactViewport);
+    const bool wide = layout(wideViewport, true);
+    const bool compact = layout(compactViewport, false);
     inspector.updateTelemetry({
         .isSimulationPaused = true,
         .worldElapsedSimulationClock = simulation::time::makeSimulationClock(100000.0 * orbit::secondsPerJulianYear),
@@ -171,7 +169,9 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     const bool scrolling = consumed && navigation.camera.orbitalDistanceUnits == before &&
         scroll->GetClientWidth() > 0.0f && scroll->GetClientHeight() > 0.0f &&
         bottomRight(*element("surface-inspector")).y < compactViewport.pixelHeight;
-    const bool closed = click("surface-inspect-toggle") && inspector.takePlanetSurfaceInspectorVisibilityChange() == false;
+    key.key.repeat = false;
+    static_cast<void>(handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls));
+    const bool closed = inspector.takePlanetSurfaceInspectorVisibilityChange() == false;
     context->Update();
     const bool closeKeepsMap = !element("surface-inspector")->IsVisible(true) && element("surface-map-layers")->IsVisible(true);
     const bool passed = wide && compact && quiet && keyboard && repeatIgnored && location && global && scrolling && closed && closeKeepsMap;

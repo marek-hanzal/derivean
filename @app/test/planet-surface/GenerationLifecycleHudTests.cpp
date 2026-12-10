@@ -65,10 +65,8 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         resolvePlanetSessionStage(PlanetLaunchMode::Player, false, true, true) == PlanetSessionStage::WorldMap &&
         resolvePlanetSessionStage(PlanetLaunchMode::Player, true, true, false) == PlanetSessionStage::LivePlay &&
         resolvePlanetSessionStage(PlanetLaunchMode::Player, true, true, true) == PlanetSessionStage::WorldMap &&
-        resolvePlanetSessionStage(PlanetLaunchMode::GenerationInspector, false, false, true) ==
-            PlanetSessionStage::GenerationInspector &&
-        resolvePlanetSessionStage(PlanetLaunchMode::GenerationInspector, false, false, false) ==
-            PlanetSessionStage::LivePlay &&
+        resolvePlanetSessionStage(PlanetLaunchMode::GenerationInspector, false, false, true) == PlanetSessionStage::GenerationInspector &&
+        resolvePlanetSessionStage(PlanetLaunchMode::GenerationInspector, false, false, false) == PlanetSessionStage::LivePlay &&
         planetSessionStageName(PlanetSessionStage::ChooseLanding) == "choose_landing" &&
         planetSessionStageName(PlanetSessionStage::GenerationInspector) == "generation_inspector";
 
@@ -133,15 +131,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     reading.computing = false;
     reading.failed = false;
     reading.probedCell = {
-        .unitDirection = {1.0, 0.0, 0.0},
-        .regionIndex = 7U,
-        .latitudeDegrees = 12.5,
-        .longitudeDegrees = -45.25,
-        .surfaceTemperatureKelvin = 288.4,
-        .solidDepthMeters = 4200.0,
-        .elevationMeters = -152.5,
-        .localSolarSecondOfDay = 36000.0,
-        .hasLocalSolarTime = true,
+        {1.0, 0.0, 0.0}, 7U, 12.5, -45.25, 288.4, 4200.0, -152.5, 36000.0, true,
     };
     const render::world::PlanetSurfaceMap map{};
     hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::LidLoad, map, 7U);
@@ -163,14 +153,33 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
 
     static_cast<void>(handleSurfaceNavigation(centerDown, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
     static_cast<void>(handleSurfaceNavigation(centerUp, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
+    const bool singleClickStaysOnGlobe = navigation.opened && navigation.pickedSurfaceDirection.has_value() &&
+        !navigation.landingConfirmedByAction;
+    SDL_Event doubleClickDown = centerDown;
+    SDL_Event doubleClickUp = centerUp;
+    doubleClickDown.button.clicks = 2U;
+    doubleClickUp.button.clicks = 2U;
+    static_cast<void>(handleSurfaceNavigation(doubleClickDown, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
+    static_cast<void>(handleSurfaceNavigation(doubleClickUp, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
+    const bool doubleClickConfirmedLanding = navigation.landingConfirmedByAction;
+    navigation.landingConfirmedByAction = false;
     const bool legendAboveBanner = boxesSeparatedVertically(*element("surface-map-scale"), *element("planet-generation-banner"));
     const bool clickedConfirm = clickElement("confirm-landing-site");
     const bool confirmedLanding = hud.takeLandingConfirmationRequested();
-    const bool chooseLandingValid = navigation.opened && bannerSwallowedClick && navigation.pickedSurfaceDirection.has_value() &&
+    const bool chooseLandingValid = singleClickStaysOnGlobe && doubleClickConfirmedLanding && bannerSwallowedClick &&
         legendAboveBanner && element("choose-landing-section")->IsVisible(true) &&
         !element("generation-loading-section")->IsVisible(true) &&
         element("landing-site-solar-time")->GetInnerRML() == "10:00:00" &&
         clickedConfirm && confirmedLanding;
+
+    // 3b. WorldMap: single-click previews destination without closing map; double-click teleports and closes map.
+    SurfaceNavigation worldMapNavigation{.sessionStage = PlanetSessionStage::WorldMap, .opened = true};
+    static_cast<void>(handleSurfaceNavigation(centerDown, nullptr, viewport, hud, worldMapNavigation, controls, explorer, radiusMeters));
+    static_cast<void>(handleSurfaceNavigation(centerUp, nullptr, viewport, hud, worldMapNavigation, controls, explorer, radiusMeters));
+    const bool worldMapSingleClickPreviews = worldMapNavigation.opened && worldMapNavigation.pickedSurfaceDirection.has_value();
+    static_cast<void>(handleSurfaceNavigation(doubleClickDown, nullptr, viewport, hud, worldMapNavigation, controls, explorer, radiusMeters));
+    static_cast<void>(handleSurfaceNavigation(doubleClickUp, nullptr, viewport, hud, worldMapNavigation, controls, explorer, radiusMeters));
+    const bool worldMapDoubleClickTeleports = !worldMapNavigation.opened && !worldMapNavigation.pickedSurfaceDirection.has_value();
 
     // 4. GenerationInspector: geological jumps persist in 3D view; probe button hides in 3D; Tab clears stale pick.
     reading.launchMode = PlanetLaunchMode::GenerationInspector;
@@ -224,9 +233,11 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         inspectorClickJump && inspectorTimeControl &&
         inspectorTimeControl->action == orbit::DesktopTimeControl::Action::Jump;
 
-    const bool passed = stagesResolved && generatingAndFailureRecoveryValid && chooseLandingValid && inspectorValid;
-    std::printf("[generation-lifecycle] %s | stages=%d generating=%d chooseLanding=%d inspector=%d\n",
-        passed ? "PASS" : "FAIL", stagesResolved, generatingAndFailureRecoveryValid, chooseLandingValid, inspectorValid);
+    const bool passed = stagesResolved && generatingAndFailureRecoveryValid && chooseLandingValid &&
+        worldMapSingleClickPreviews && worldMapDoubleClickTeleports && inspectorValid;
+    std::printf("[generation-lifecycle] %s | stages=%d generating=%d chooseLanding=%d worldMap=%d inspector=%d\n",
+        passed ? "PASS" : "FAIL", stagesResolved, generatingAndFailureRecoveryValid, chooseLandingValid,
+        worldMapSingleClickPreviews && worldMapDoubleClickTeleports, inspectorValid);
     return passed;
 }
 

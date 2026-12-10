@@ -42,21 +42,20 @@
                     <button id="pause-time" class="time-jump-button">Pause</button>
                 </div>
             </div>
-            <button id="surface-inspect-toggle" class="time-jump-button surface-inspect-toggle">Inspect <span>I</span></button>
-        </div>
-        <div class="surface-clock-anchor">
-            <div id="surface-clock" class="diagnostic-card surface-clock">
-                <div class="surface-clock-readout">
-                    <span class="surface-clock-label">After impact</span><span id="simulation-time" class="metric-value"></span>
+            <div class="surface-clock-anchor">
+                <div id="surface-clock" class="diagnostic-card surface-clock">
+                    <div class="surface-clock-readout">
+                        <span class="surface-clock-label">After impact</span><span id="simulation-time" class="metric-value"></span>
+                    </div>
+                    <div class="surface-clock-readout">
+                        <span id="surface-geological-date" class="metric-value"></span>
+                        <span id="surface-solar-calendar" class="surface-clock-status"></span>
+                    </div>
+                    <div id="surface-lunar-phase" class="surface-clock-status"></div>
+                    <div id="surface-eclipse" class="surface-clock-status"></div>
+                    <div id="surface-clock-state" class="surface-clock-status"></div>
+                    <button id="finish-planet-generation" class="time-jump-button">Finish generation</button>
                 </div>
-                <div class="surface-clock-readout">
-                    <span id="surface-geological-date" class="metric-value"></span>
-                    <span id="surface-solar-calendar" class="surface-clock-status"></span>
-                </div>
-                <div id="surface-lunar-phase" class="surface-clock-status"></div>
-                <div id="surface-eclipse" class="surface-clock-status"></div>
-                <div id="surface-clock-state" class="surface-clock-status"></div>
-                <button id="finish-planet-generation" class="time-jump-button">Finish generation</button>
             </div>
         </div>
         <div class="surface-hud-panels">
@@ -200,7 +199,7 @@
                     <span class="metric-label">Solid layer <span id="landing-site-solid-depth" class="metric-value"></span></span>
                 </div>
                 <div class="generation-banner-footer">
-                    <span class="surface-clock-status">Click anywhere on the globe to preview a landing site · Press Enter or click Land here</span>
+                    <span class="surface-clock-status">Click to preview · Double-click, press Enter, or click Land here</span>
                     <button id="confirm-landing-site" class="time-jump-button landing-confirm-button">Land here</button>
                 </div>
             </div>

@@ -58,9 +58,7 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
             std::optional<render::world::SurfaceLocationMarker> marker;
             if (navigation.sessionStage == PlanetSessionStage::Generating) {
                 marker = std::nullopt;
-            } else if ((navigation.sessionStage == PlanetSessionStage::ChooseLanding ||
-                        navigation.sessionStage == PlanetSessionStage::GenerationInspector) &&
-                       navigation.pickedSurfaceDirection) {
+            } else if (navigation.pickedSurfaceDirection) {
                 marker = buildNorthHeadingMarker(*navigation.pickedSurfaceDirection);
             } else {
                 const auto view = readSurfaceExplorerView(explorer, radiusMeters);

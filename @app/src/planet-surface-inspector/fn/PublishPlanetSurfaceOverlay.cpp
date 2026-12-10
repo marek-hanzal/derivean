@@ -22,7 +22,6 @@ void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCa
     setDisplay("surface-crosshair", lookCaptured && !navigationOpen ? "block" : "none");
     setDisplay("surface-time-controls", (playerGenerating || choosingLanding) ? "none" : "flex");
     setDisplay("surface-clock", playerGenerating ? "none" : "flex");
-    setDisplay("surface-inspect-toggle", playerGenerating ? "none" : "inline-block");
 
     const bool showInspectorGeologicalJumps = generationInspectorMode && !livePlay;
     const bool showDefaultGenerationJumps = !generationInspectorMode && !livePlay;

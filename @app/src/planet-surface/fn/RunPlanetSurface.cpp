@@ -1,4 +1,4 @@
-// 544 lines. Cohesive desktop frame loop coordinating the single confirmed simulation snapshot across the unified globe, cooling worker, MCP bridge, HUD, and 3D explorer; pure lifecycle, guard, transition, and MCP-serialization rules live in dedicated microdomains.
+// 545 lines. Cohesive desktop frame loop coordinating the single confirmed simulation snapshot across the unified globe, cooling worker, MCP bridge, HUD, and 3D explorer; pure lifecycle, guard, transition, and MCP-serialization rules live in dedicated microdomains.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -202,7 +202,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         meltCoolingPlan.reset();
         benchmark = {};
         navigation.pickedSurfaceDirection.reset();
-        navigation.landingConfirmedByKeyboard = false;
+        navigation.lastClickPositionPixels.reset();
+        navigation.landingConfirmedByAction = false;
         publishCooling(*initialPlanet, refreshPlanet || coolingReadings.meltCooling.has_value());
         targetClock = confirmedClock = {};
         synchronizeAstronomy();
@@ -237,8 +238,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             launchMode, isPlanetGenerationComplete(confirmedClock), hasLanded, navigation.opened);
     };
     const auto currentProbedCell = [&](PlanetSessionStage sessionStage) {
-        const bool usesGlobePick = navigation.opened &&
-            (sessionStage == PlanetSessionStage::ChooseLanding || sessionStage == PlanetSessionStage::GenerationInspector);
+        const bool usesGlobePick = navigation.opened && sessionStage != PlanetSessionStage::Generating;
         const glm::dvec3 probeDirection = usesGlobePick
             ? navigation.pickedSurfaceDirection.value_or(surfaceExplorerDirection(explorer, radiusMeters))
             : surfaceExplorerDirection(explorer, radiusMeters);
@@ -369,8 +369,9 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             if (handleSurfaceNavigation(event, window, *viewport, inspector, navigation, controls, explorer, radiusMeters)) {
                 if (navigation.opened) keepGlobeCameraOutsideMoon(navigation.camera, astronomy.moon, radiusMeters);
                 if (navigation.opened || !controls.lookCaptured) teleport.cancel();
-                if (std::exchange(navigation.landingConfirmedByKeyboard, false) &&
-                    navigation.sessionStage == PlanetSessionStage::ChooseLanding) {
+                if (std::exchange(navigation.landingConfirmedByAction, false) &&
+                    (navigation.sessionStage == PlanetSessionStage::ChooseLanding ||
+                     navigation.sessionStage == PlanetSessionStage::GenerationInspector)) {
                     confirmPlanetLandingAtSite(window, inspector, navigation, controls, teleport, explorer, radiusMeters, hasLanded);
                 }
                 continue;

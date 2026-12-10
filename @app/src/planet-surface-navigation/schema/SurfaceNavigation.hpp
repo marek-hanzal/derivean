@@ -4,6 +4,7 @@
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-session/schema/PlanetSessionStage.hpp"
 
+#include <cstdint>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <optional>
@@ -15,11 +16,13 @@ struct SurfaceNavigation {
     engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     PlanetSessionStage sessionStage = PlanetSessionStage::WorldMap;
     std::optional<glm::vec2> pressedAt;
+    std::optional<glm::vec2> lastClickPositionPixels;
+    std::uint64_t lastClickTimestampNanoseconds = 0U;
     std::optional<glm::dvec3> pickedSurfaceDirection;
     bool opened = false;
     bool dragged = false;
     bool showRegionGrid = true;
-    bool landingConfirmedByKeyboard = false;
+    bool landingConfirmedByAction = false;
 };
 
 } // namespace derivean::application

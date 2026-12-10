@@ -6,11 +6,39 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <SDL3/SDL_timer.h>
 #include <glm/geometric.hpp>
 #include <limits>
 #include <utility>
 
 namespace derivean::application {
+
+namespace {
+
+constexpr std::uint64_t doubleClickWindowNanoseconds = 400'000'000U;
+constexpr float doubleClickDistancePixels = 8.0f;
+
+[[nodiscard]] bool matchesPendingDoubleClick(
+    const SurfaceNavigation& navigation,
+    const glm::vec2& clickPositionPixels,
+    std::uint64_t clickTimestampNanoseconds,
+    std::uint8_t buttonClickCount
+) noexcept {
+    if (buttonClickCount >= 2U) {
+        return true;
+    }
+    if (!navigation.lastClickPositionPixels) {
+        return false;
+    }
+    const glm::vec2 offsetPixels = clickPositionPixels - *navigation.lastClickPositionPixels;
+    if (glm::dot(offsetPixels, offsetPixels) > doubleClickDistancePixels * doubleClickDistancePixels) {
+        return false;
+    }
+    return clickTimestampNanoseconds >= navigation.lastClickTimestampNanoseconds &&
+        clickTimestampNanoseconds - navigation.lastClickTimestampNanoseconds <= doubleClickWindowNanoseconds;
+}
+
+} // namespace
 
 bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const input::DesktopViewport& viewport,
     ui::DiagnosticHud& inspector, SurfaceNavigation& navigation, PlanetSurfaceInput& controls,
@@ -28,6 +56,7 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             }
             navigation.opened = !navigation.opened;
             navigation.pressedAt.reset();
+            navigation.lastClickPositionPixels.reset();
             if (!navigation.opened) {
                 navigation.pickedSurfaceDirection.reset();
             }
@@ -46,12 +75,13 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             }
             navigation.opened = false;
             navigation.pressedAt.reset();
+            navigation.lastClickPositionPixels.reset();
             navigation.pickedSurfaceDirection.reset();
             return true;
         }
         if (navigation.opened && navigation.sessionStage == PlanetSessionStage::ChooseLanding &&
             (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) {
-            navigation.landingConfirmedByKeyboard = true;
+            navigation.landingConfirmedByAction = true;
             return true;
         }
         if (navigation.opened && event.key.key == SDLK_U) {
@@ -73,6 +103,7 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
     const auto windowHeight = static_cast<float>(viewport.windowHeight);
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
         if (inspector.processMouseButtonDown(event.button.x, event.button.y, 0)) {
+            navigation.lastClickPositionPixels.reset();
             return true; // The release goes through the HUD time-control path.
         }
         navigation.pressedAt = glm::vec2{event.button.x, event.button.y};
@@ -84,6 +115,7 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
         const glm::vec2 travel = glm::vec2{event.motion.x, event.motion.y} - *navigation.pressedAt;
         navigation.dragged = navigation.dragged || glm::dot(travel, travel) > dragThresholdPixels * dragThresholdPixels;
         if (navigation.dragged) {
+            navigation.lastClickPositionPixels.reset();
             input::applyOrbitalPointerDrag(navigation.camera, event.motion, windowWidth, windowHeight, aspectRatio);
         }
         return true;
@@ -94,18 +126,33 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
         }
         const bool overControl = inspector.processMouseButtonUp(event.button.x, event.button.y, 0);
         if (!navigation.dragged && !overControl && navigation.sessionStage != PlanetSessionStage::Generating) {
+            const glm::vec2 clickPositionPixels{event.button.x, event.button.y};
             const auto destination = pickSurfaceDestination(navigation.camera,
-                {event.button.x / windowWidth, event.button.y / windowHeight}, aspectRatio);
+                {clickPositionPixels.x / windowWidth, clickPositionPixels.y / windowHeight}, aspectRatio);
             if (destination) {
-                if (navigation.sessionStage == PlanetSessionStage::ChooseLanding ||
-                    navigation.sessionStage == PlanetSessionStage::GenerationInspector) {
+                const std::uint64_t clickTimestampNanoseconds =
+                    event.button.timestamp == 0U ? SDL_GetTicksNS() : event.button.timestamp;
+                const bool doubleClicked = matchesPendingDoubleClick(
+                    navigation, clickPositionPixels, clickTimestampNanoseconds, event.button.clicks);
+                if (!doubleClicked) {
                     navigation.pickedSurfaceDirection = *destination;
+                    navigation.lastClickPositionPixels = clickPositionPixels;
+                    navigation.lastClickTimestampNanoseconds = clickTimestampNanoseconds;
                 } else {
-                    explorer = relocateSurfaceExplorer(explorer, *destination, radiusMeters);
-                    navigation.opened = false;
-                    navigation.pickedSurfaceDirection.reset();
-                    controls.lookCaptured = SDL_SetWindowRelativeMouseMode(window, true);
+                    navigation.lastClickPositionPixels.reset();
+                    if (navigation.sessionStage == PlanetSessionStage::ChooseLanding ||
+                        navigation.sessionStage == PlanetSessionStage::GenerationInspector) {
+                        navigation.pickedSurfaceDirection = *destination;
+                        navigation.landingConfirmedByAction = true;
+                    } else {
+                        explorer = relocateSurfaceExplorer(explorer, *destination, radiusMeters);
+                        navigation.opened = false;
+                        navigation.pickedSurfaceDirection.reset();
+                        controls.lookCaptured = SDL_SetWindowRelativeMouseMode(window, true);
+                    }
                 }
+            } else {
+                navigation.lastClickPositionPixels.reset();
             }
         }
         return true;
@@ -117,7 +164,10 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
         }
         return true;
     }
-    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) navigation.pressedAt.reset();
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        navigation.pressedAt.reset();
+        navigation.lastClickPositionPixels.reset();
+    }
     return false;
 }
 

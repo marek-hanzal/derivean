@@ -12,15 +12,20 @@
 
 .surface-hud-controls {
     display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
     gap: 8dp;
+    width: 100%;
+}
+
+.surface-hud.is-compact .surface-hud-controls {
+    flex-wrap: wrap;
 }
 
 .surface-time-controls {
     display: flex;
     flex-wrap: wrap;
-    max-width: 82%;
+    flex-shrink: 0;
+    max-width: 100%;
     gap: 5dp;
     padding: 5dp 6dp;
     box-sizing: border-box;
@@ -43,32 +48,25 @@
     margin: 0;
 }
 
-.surface-inspect-toggle {
-    margin: 0;
-    padding: 6dp 8dp;
-}
-
-.surface-inspect-toggle span {
-    display: inline-block;
-    margin-left: 4dp;
-    padding: 0 3dp;
-    border: 1dp #6581a684;
-    border-radius: 3dp;
-}
-
 .surface-clock-anchor {
-    position: relative;
-    margin-top: 5dp;
+    flex: 1;
+    min-width: 0;
     display: flex;
     justify-content: center;
     pointer-events: none;
 }
 
+.surface-hud.is-compact .surface-clock-anchor {
+    flex-basis: 100%;
+}
+
 .surface-clock {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 2dp;
+    justify-content: center;
+    gap: 8dp;
     padding: 5dp 10dp;
     text-align: center;
 }
@@ -76,7 +74,7 @@
 .surface-clock-readout {
     display: flex;
     align-items: baseline;
-    gap: 7dp;
+    gap: 5dp;
 }
 
 .surface-clock-label,
