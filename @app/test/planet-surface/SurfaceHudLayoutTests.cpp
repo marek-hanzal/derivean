@@ -93,7 +93,7 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     });
     inspector.publishPlanetSurfaceOverlay(false, true, false, false, false);
     context->Update();
-    const bool quiet = !element("surface-inspector")->IsVisible(true) && !element("surface-shear-card")->IsVisible(true) &&
+    const bool quiet = !element("surface-inspector")->IsVisible(true) && !element("surface-shear-card") &&
         !element("surface-planet-size")->IsVisible(true) && element("surface-crosshair")->IsVisible(true) &&
         element("surface-clock-state")->GetInnerRML() == "Paused" && element("simulation-time")->GetInnerRML() == "100.00 ky";
 

@@ -1,4 +1,4 @@
-// 252 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
+// 275 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
 #include "GpuContractTests.hpp"
 #include "VerifyRegionalLidDeformation.hpp"
 #include "VerifyTranslatedCrustColumn.hpp"
@@ -83,10 +83,33 @@ using namespace render::world;
     constexpr double depthMeters = -32.0;
     const auto low = makeSurfaceVoxelColumn(depthMeters, surfaceRadiusMeters);
     const auto high = makeSurfaceVoxelColumn(0.0, surfaceRadiusMeters);
-    SurfaceRelief relief{.reference = high};
-    relief.regions.emplace();
-    relief.regions->columns.fill(high);
-    relief.regions->columns[edge.firstCellIndex] = low;
+    constexpr double coverMotionMeters = 0.25;
+    PostImpactPlanetCooling loaded{};
+    auto& lowerCover = loaded.surfaceContraction[edge.firstCellIndex];
+    auto& upperCover = loaded.surfaceContraction[edge.secondCellIndex];
+    lowerCover.volumeChangeCubicMetersPerSquareMeter = depthMeters + coverMotionMeters;
+    upperCover.volumeChangeCubicMetersPerSquareMeter = -coverMotionMeters;
+    lowerCover.solidDepthMeters = upperCover.solidDepthMeters = 1.0;
+    const auto rest = buildRegionalSurfaceRelief(loaded, surfaceRadiusMeters);
+    loaded.meltCooling.emplace();
+    loaded.meltCooling->regions = {edge.firstCellIndex, edge.secondCellIndex};
+    loaded.meltCooling->coverDisplacementsMeters = {-coverMotionMeters, coverMotionMeters};
+    SurfaceRelief relief{.reference = high, .regions = buildRegionalSurfaceRelief(loaded, surfaceRadiusMeters)};
+    const auto& lower = relief.regions->columns[edge.firstCellIndex];
+    const auto& upper = relief.regions->columns[edge.secondCellIndex];
+    const auto& previousLower = rest.columns[edge.firstCellIndex];
+    const auto& previousUpper = rest.columns[edge.secondCellIndex];
+    const bool occupiedCover = lower.topLayer == low.topLayer && upper.topLayer == high.topLayer &&
+        lower.topLayer - previousLower.topLayer == -2 && upper.topLayer - previousUpper.topLayer == 2 &&
+        lower.topLayer - *lower.solidBaseLayer == previousLower.topLayer - *previousLower.solidBaseLayer &&
+        upper.topLayer - *upper.solidBaseLayer == previousUpper.topLayer - *previousUpper.solidBaseLayer;
+    if (!occupiedCover) return false;
+    const auto edgeObserver = placeSurfaceExplorer(direction);
+    const std::array<glm::vec4, 1> chunks{{{-2.0f, -2.0f, 4.0f, 0.0f}}};
+    RegionalSurfaceGeometry geometry;
+    PlanetSurfaceUniforms uniforms{};
+    buildRegionalSurfaceGeometry(geometry, uniforms, chunks, edgeObserver, surfaceRadiusMeters, &relief);
+    if (geometry.wallCount == 0) return false;
     const auto& grid = postImpactPlanetGrid();
     const auto towardHigher = glm::normalize(vector(grid.cellDirections[edge.secondCellIndex]) -
         vector(grid.cellDirections[edge.firstCellIndex]));

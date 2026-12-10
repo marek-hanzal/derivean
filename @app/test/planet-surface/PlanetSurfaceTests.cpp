@@ -1,4 +1,4 @@
-// Offscreen surface and streaming acceptance suite, 388 lines. Shared readback keeps motion and mesh checks on one renderer.
+// Offscreen surface and streaming acceptance suite, 376 lines. Shared readback keeps motion and mesh checks on one renderer.
 #include "GpuContractTests.hpp"
 #include "SurfaceFlightControlsTests.hpp"
 #include "SurfaceCollisionStreamingTests.hpp"
