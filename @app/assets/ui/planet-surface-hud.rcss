@@ -11,10 +11,12 @@
 }
 
 .surface-hud-controls {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 8dp;
     width: 100%;
+    min-height: 30dp;
 }
 
 .surface-hud.is-compact .surface-hud-controls {
@@ -49,14 +51,17 @@
 }
 
 .surface-clock-anchor {
-    flex: 1;
-    min-width: 0;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
     display: flex;
     justify-content: center;
     pointer-events: none;
 }
 
 .surface-hud.is-compact .surface-clock-anchor {
+    position: relative;
     flex-basis: 100%;
 }
 

@@ -60,7 +60,7 @@ public:
 
     bool initializePlanetEventControls();
     void publishPlanetEvents(bool opened, const engine::camera::CameraState& camera,
-        std::span<const engine::planetEvent::PlanetEvent> events);
+        std::span<const engine::planetEvent::PlanetEvent> events, double frameDeltaSeconds = 0.0);
     std::optional<PlanetEventMapAction> takePlanetEventMapAction() noexcept;
 
     void updateTelemetry(const HudClockTelemetry& telemetry);

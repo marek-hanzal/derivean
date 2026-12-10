@@ -45,13 +45,12 @@
             <div class="surface-clock-anchor">
                 <div id="surface-clock" class="diagnostic-card surface-clock">
                     <div class="surface-clock-readout">
-                        <span class="surface-clock-label">After impact</span><span id="simulation-time" class="metric-value"></span>
+                        <span id="simulation-time" class="metric-value"></span>
                     </div>
                     <div class="surface-clock-readout">
                         <span id="surface-geological-date" class="metric-value"></span>
                         <span id="surface-solar-calendar" class="surface-clock-status"></span>
                     </div>
-                    <div id="surface-lunar-phase" class="surface-clock-status"></div>
                     <div id="surface-eclipse" class="surface-clock-status"></div>
                     <div id="surface-clock-state" class="surface-clock-status"></div>
                     <button id="finish-planet-generation" class="time-jump-button">Finish generation</button>
@@ -167,13 +166,6 @@
                     <div class="panel-heading">Map events</div>
                     <button id="planet-event-fractures" class="time-jump-button map-layer-button">Crust fractures</button>
                     <button id="planet-event-movement" class="time-jump-button map-layer-button">Terrain movement</button>
-                    <div class="metric-label planet-event-minimum-label">Minimum surface step</div>
-                    <div class="time-jump-group">
-                        <button id="planet-event-threshold-0" class="time-jump-button">1 voxel</button>
-                        <button id="planet-event-threshold-1" class="time-jump-button">1 m</button>
-                        <button id="planet-event-threshold-2" class="time-jump-button">5 m</button>
-                    </div>
-                    <button id="planet-event-focus" class="time-jump-button map-layer-button" disabled>Find on map</button>
                 </div>
             </div>
         </div>
@@ -191,13 +183,13 @@
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
             </div>
-            <div id="surface-lid-load-details" style="display: none; margin-top: 8dp;">
+            <div id="surface-lid-load-details" class="surface-lid-load-details">
                 <div class="panel-heading" id="surface-lid-load-heading"></div>
-                <div id="surface-lid-load-readings">
+                <div id="surface-lid-load-readings" class="surface-lid-load-readings">
                     <div class="metric-row"><span class="metric-label">Shared solid depth</span><span id="surface-lid-load-depth" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Elastic energy</span><span id="surface-lid-load-energy" class="metric-value"></span></div>
                     <div class="metric-row"><span class="metric-label">Stress here</span><span id="surface-lid-load-here" class="metric-value"></span></div>
                     <div class="metric-row"><span class="metric-label">Stress in neighbor</span><span id="surface-lid-load-neighbor" class="metric-value"></span></div>
-                    <div class="metric-row"><span class="metric-label">Elastic energy per area</span><span id="surface-lid-load-energy" class="metric-value"></span></div>
                 </div>
             </div>
         </div>
@@ -229,8 +221,7 @@
                     <span class="metric-label">Solid layer <span id="landing-site-solid-depth" class="metric-value"></span></span>
                 </div>
                 <div class="generation-banner-footer">
-                    <span class="surface-clock-status">Click to preview · Double-click, press Enter, or click Land here</span>
-                    <button id="confirm-landing-site" class="time-jump-button landing-confirm-button">Land here</button>
+                    <span class="surface-clock-status">Click the globe to preview site details · Double-click anywhere on the globe (or press Enter) to land</span>
                 </div>
             </div>
         </div>

@@ -43,7 +43,7 @@ void publishRegionalLidLoad(Rml::ElementDocument& document, bool visible, std::s
     if (!details || !readings) return;
     details->SetProperty("display", visible ? "block" : "none");
     if (!visible) return;
-    readings->SetProperty("display", load ? "block" : "none");
+    readings->SetProperty("display", load ? "flex" : "none");
     if (!load) {
         setDocumentElementText(document, "surface-lid-load-heading", "No shared solid layer");
         return;

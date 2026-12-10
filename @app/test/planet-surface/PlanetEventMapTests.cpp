@@ -95,13 +95,13 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     centerSurfaceNavigationOn(navigation.camera, -events.front().surfaceDirection, aspectRatio);
     const render::world::PlanetSurfaceMap map{};
     const auto mode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
-    const auto publishReading = [&](std::span<const PlanetEvent> reading) {
+    const auto publishReading = [&](std::span<const PlanetEvent> reading, double frameDeltaSeconds = 0.0) {
         inspector.publishPlanetMap(navigation.opened, mode, map, 0);
-        inspector.publishPlanetEvents(navigation.opened, navigation.camera, reading);
+        inspector.publishPlanetEvents(navigation.opened, navigation.camera, reading, frameDeltaSeconds);
         context->Update();
     };
     const std::span primaryEvents{events.data(), std::size_t{3}};
-    const auto publish = [&] { publishReading(primaryEvents); };
+    const auto publish = [&](double frameDeltaSeconds = 0.0) { publishReading(primaryEvents, frameDeltaSeconds); };
     const auto clickElement = [&](Rml::Element* element, bool rotateBetweenPressAndRelease = false) {
         if (!element) return false;
         const auto center = (element->GetAbsoluteOffset(Rml::BoxArea::Border) +
@@ -124,14 +124,22 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     const auto click = [&](const char* identifier) { return clickElement(document->GetElementById(identifier)); };
 
     publish();
+    const bool removedLegacyControls =
+        document->GetElementById("planet-event-focus") == nullptr &&
+        document->GetElementById("planet-event-threshold-0") == nullptr;
     const bool panelInterceptsClicks = clickElement(document->GetElementById("planet-event-panel")->GetChild(0));
-    if (!click("planet-event-fractures") || !click("planet-event-movement")) return false;
-    publish();
-    if (document->GetElementById("planet-event-pin-0") || !click("planet-event-focus")) return false;
+    if (!click("planet-event-fractures")) return false;
+    publish(0.10);
+    const bool debouncedBeforeSecondClick = !inspector.takePlanetEventMapAction().has_value();
+    if (!click("planet-event-movement")) return false;
+    publish(0.15);
+    const bool debouncedAfterReset = !inspector.takePlanetEventMapAction().has_value();
+    publish(0.15);
     const auto focus = inspector.takePlanetEventMapAction();
-    if (!focus || focus->kind != PlanetEventMapAction::Kind::Focus) return false;
-    const bool focused = !applyPlanetEventMapAction(*focus, events, nullptr, navigation, controls, explorer, relief,
-        surfaceRadiusMeters, aspectRatio) && navigation.opened;
+    if (document->GetElementById("planet-event-pin-0") || !focus || focus->kind != PlanetEventMapAction::Kind::Focus) return false;
+    const bool focused = removedLegacyControls && debouncedBeforeSecondClick && debouncedAfterReset &&
+        !applyPlanetEventMapAction(*focus, events, nullptr, navigation, controls, explorer, relief,
+            surfaceRadiusMeters, aspectRatio) && navigation.opened;
     publish();
     auto* pin = document->GetElementById("planet-event-pin-0");
     if (!pin || pin->GetInnerRML() != "3" || !clickElement(pin, true)) return false;
@@ -165,14 +173,14 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         popup->GetChild(1)->GetChild(1)->GetInnerRML() == stepLabel &&
         verticallySeparated(popup->GetChild(0), popup->GetChild(1)) &&
         verticallySeparated(popup->GetChild(1), document->GetElementById("planet-event-visit"));
-    std::vector smallEvents(primaryEvents.begin(), primaryEvents.end());
-    for (auto& event : smallEvents) event.surfaceVoxelStepMeters = 0.125;
-    if (!click("planet-event-threshold-1")) return false;
-    publishReading(smallEvents);
-    const bool hiddenAtOneMeter = !document->GetElementById("planet-event-pin-0");
-    if (!click("planet-event-threshold-0")) return false;
-    publishReading(smallEvents);
-    const bool threshold = hiddenAtOneMeter && document->GetElementById("planet-event-pin-0");
+    // Confirm sub-voxel movement events are filtered out automatically while 1-voxel steps stay visible.
+    std::vector subVoxelEvents(primaryEvents.begin(), primaryEvents.end());
+    for (auto& event : subVoxelEvents) event.surfaceVoxelStepMeters = 0.004;
+    publishReading(subVoxelEvents);
+    const bool hiddenBelowOneVoxel = !document->GetElementById("planet-event-pin-0");
+    for (auto& event : subVoxelEvents) event.surfaceVoxelStepMeters = surfaceVoxelHeightMeters;
+    publishReading(subVoxelEvents);
+    const bool threshold = hiddenBelowOneVoxel && document->GetElementById("planet-event-pin-0");
     publish();
     if (!click("planet-event-pin-0")) return false;
     publish();

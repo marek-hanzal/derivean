@@ -4,6 +4,7 @@
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 namespace derivean::simulation::chronology {
@@ -25,14 +26,42 @@ namespace derivean::simulation::chronology {
 }
 
 // Requested publication endpoints for an in-progress advance. The solver owns its physical step size.
+// During 0 -> 4.5 Gyr generation, publish progressive early-Hadean cooling frames and geological eon
+// milestones so the globe and progress bar visibly evolve rather than blocking on a single 1 Myr jump.
 [[nodiscard]] inline time::SimulationClock nextPlanetAdvancePublication(
     const time::SimulationClock& confirmed, const time::SimulationClock& target) noexcept {
-    constexpr double livePublicationSeconds = 60.0;
-    constexpr double firstGenerationPublicationSeconds = 1'000'000.0 * secondsPerJulianYear;
-    const double interval = isPlanetGenerationComplete(confirmed) ? livePublicationSeconds :
-        std::max(firstGenerationPublicationSeconds, time::toTotalSeconds(confirmed));
-    const auto sample = time::advanceSimulationClock(confirmed, interval);
-    return time::compareSimulationClocks(sample, target) < 0 ? sample : target;
+    if (isPlanetGenerationComplete(confirmed)) {
+        constexpr double livePublicationSeconds = 60.0;
+        const auto sample = time::advanceSimulationClock(confirmed, livePublicationSeconds);
+        return time::compareSimulationClocks(sample, target) < 0 ? sample : target;
+    }
+
+    constexpr std::array<double, 16> generationMilestoneYears{
+        100.0,
+        1'000.0,
+        10'000.0,
+        100'000.0,
+        1'000'000.0,
+        10'000'000.0,
+        100'000'000.0,
+        470'000'000.0,
+        1'000'000'000.0,
+        1'500'000'000.0,
+        2'000'000'000.0,
+        2'500'000'000.0,
+        3'000'000'000.0,
+        3'500'000'000.0,
+        3'962'000'000.0,
+        4'250'000'000.0,
+    };
+    for (const double milestoneYears : generationMilestoneYears) {
+        const auto milestoneClock = time::makeSimulationClock(milestoneYears * secondsPerJulianYear);
+        if (time::compareSimulationClocks(milestoneClock, confirmed) > 0 &&
+            time::compareSimulationClocks(milestoneClock, target) < 0) {
+            return milestoneClock;
+        }
+    }
+    return target;
 }
 
 } // namespace derivean::simulation::chronology

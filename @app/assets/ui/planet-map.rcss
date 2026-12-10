@@ -72,16 +72,17 @@
 
 .surface-map-scale {
     display: none;
-    width: 326dp;
-    max-width: 86%;
+    width: 460dp;
+    max-width: 92%;
+    padding: 7dp 12dp;
     box-sizing: border-box;
     pointer-events: auto;
 }
 
 .surface-map-ramp {
     display: flex;
-    height: 9dp;
-    margin: 7dp 0 4dp;
+    height: 7dp;
+    margin: 4dp 0 3dp;
 }
 
 .surface-map-ramp span {
@@ -92,4 +93,30 @@
 
 .surface-map-labels {
     justify-content: space-between;
+}
+
+.surface-lid-load-details {
+    display: none;
+    margin-top: 5dp;
+    padding-top: 5dp;
+    border-top: 1dp #2a3448;
+}
+
+.surface-lid-load-details .panel-heading {
+    margin-bottom: 3dp;
+}
+
+.surface-lid-load-readings {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    row-gap: 2dp;
+    column-gap: 16dp;
+    width: 100%;
+}
+
+.surface-lid-load-readings .metric-row {
+    width: 48%;
+    box-sizing: border-box;
+    margin: 0;
 }

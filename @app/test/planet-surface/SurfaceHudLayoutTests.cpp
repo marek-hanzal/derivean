@@ -63,7 +63,8 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
         context->Update();
         auto* toolbar = element("surface-time-controls");
         auto* clock = element("surface-clock");
-        if (!toolbar || !clock || element("surface-inspect-toggle") != nullptr) return false;
+        if (!toolbar || !clock || element("surface-inspect-toggle") != nullptr ||
+            element("surface-lunar-phase") != nullptr) return false;
         const float row = center(*element("reset-time")).y;
         constexpr std::array buttons{"jump-one-day", "jump-ten-days", "jump-hundred-days", "jump-ten-years",
             "jump-thousand-years", "jump-hundred-thousand-years", "live-time", "pause-time"};
@@ -74,11 +75,13 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
         }
         const bool separated = topLeft(*clock).x >= bottomRight(*toolbar).x || topLeft(*clock).y >= bottomRight(*toolbar).y;
         const bool clockAlignedTop = !expectInlineClock || std::abs(topLeft(*clock).y - topLeft(*toolbar).y) <= 6.0f;
-        if (!inlineControls || !separated || !clockAlignedTop) {
-            std::printf("[surface-hud-layout] %d px: inline=%d separated=%d topAligned=%d toolbarY=%.1f clockY=%.1f\n",
-                viewport.windowWidth, inlineControls, separated, clockAlignedTop, topLeft(*toolbar).y, topLeft(*clock).y);
+        const bool clockCentered = std::abs(center(*clock).x - static_cast<float>(viewport.pixelWidth) * 0.5f) <= 4.0f;
+        if (!inlineControls || !separated || !clockAlignedTop || !clockCentered) {
+            std::printf("[surface-hud-layout] %d px: inline=%d separated=%d topAligned=%d centered=%d toolbarY=%.1f clockY=%.1f clockCenterX=%.1f\n",
+                viewport.windowWidth, inlineControls, separated, clockAlignedTop, clockCentered,
+                topLeft(*toolbar).y, topLeft(*clock).y, center(*clock).x);
         }
-        return inlineControls && separated && clockAlignedTop;
+        return inlineControls && separated && clockAlignedTop && clockCentered;
     };
 
     constexpr input::DesktopViewport wideViewport{1440, 900, 2880, 1800};

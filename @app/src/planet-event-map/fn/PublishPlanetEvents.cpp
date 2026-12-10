@@ -11,9 +11,10 @@ bool DiagnosticHud::initializePlanetEventControls() {
 }
 
 void DiagnosticHud::publishPlanetEvents(bool opened, const engine::camera::CameraState& camera,
-    std::span<const engine::planetEvent::PlanetEvent> events) {
+    std::span<const engine::planetEvent::PlanetEvent> events, double frameDeltaSeconds) {
     if (!planetEventControls_) return;
-    planetEventControls_->publish(opened, camera, {viewportWidthPixels_, viewportHeightPixels_}, displayDensityScale_, events);
+    planetEventControls_->publish(
+        opened, camera, {viewportWidthPixels_, viewportHeightPixels_}, displayDensityScale_, events, frameDeltaSeconds);
 }
 
 std::optional<PlanetEventMapAction> DiagnosticHud::takePlanetEventMapAction() noexcept {

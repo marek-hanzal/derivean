@@ -15,7 +15,6 @@ public:
     [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
 
 private:
-    Rml::Element* confirmLandingButton_ = nullptr;
     Rml::Element* probeEnterSurfaceButton_ = nullptr;
     Rml::Element* retryGenerationButton_ = nullptr;
     bool landingConfirmationRequested_ = false;

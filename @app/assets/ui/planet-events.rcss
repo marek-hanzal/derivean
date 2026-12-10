@@ -3,10 +3,6 @@
     pointer-events: auto;
 }
 
-.planet-event-minimum-label {
-    margin: 7dp 0 3dp;
-}
-
 #planet-event-pins {
     display: none;
     position: fixed;
@@ -47,7 +43,7 @@
     width: 260dp;
     max-width: 90%;
     pointer-events: auto;
-    z-index: 3;
+    z-index: 4;
 }
 
 #planet-event-popup .panel-heading {

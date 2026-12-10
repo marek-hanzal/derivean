@@ -8,7 +8,6 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <format>
 #include <utility>
@@ -17,10 +16,8 @@ namespace derivean::application {
 
 namespace {
 
-constexpr std::array minimumSurfaceSteps{
-    engine::surfaceExplorer::surfaceVoxelHeightMeters, 1.0, 5.0,
-};
 constexpr float clusterDiameterDp = 34.0f;
+constexpr double autoFocusDebounceSeconds = 0.25;
 
 void replaceMarkup(Rml::Element& element, std::string& cached, std::string markup) {
     if (cached == markup) return;
@@ -61,10 +58,14 @@ void PlanetEventMapControls::clearSelection() {
 }
 
 void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraState& camera,
-    glm::vec2 viewportSizePixels, float displayDensity, std::span<const engine::planetEvent::PlanetEvent> events) {
+    glm::vec2 viewportSizePixels, float displayDensity, std::span<const engine::planetEvent::PlanetEvent> events,
+    double frameDeltaSeconds) {
     focusTargets_.clear();
     if (!opened) {
         clearSelection();
+        hadMatchingEvents_ = false;
+        autoFocusPending_ = false;
+        autoFocusCountdownSeconds_ = 0.0;
         pins_->SetProperty("display", "none");
         popup_->SetProperty("display", "none");
         return;
@@ -72,11 +73,19 @@ void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraSt
     using enum engine::planetEvent::PlanetEventKind;
     std::vector<const engine::planetEvent::PlanetEvent*> matching;
     if (showFractures_ || showMovement_) {
-        matching = engine::planetEvent::queryPlanetEvents(events, minimumSurfaceSteps[minimumStepChoice_], std::nullopt, true);
+        matching = engine::planetEvent::queryPlanetEvents(
+            events, engine::surfaceExplorer::surfaceVoxelHeightMeters, std::nullopt, true);
         std::erase_if(matching, [&](const auto* event) {
             return event->kind == CrustFracture ? !showFractures_ : !showMovement_;
         });
     }
+    const bool hasMatchingNow = !matching.empty();
+    if ((showFractures_ || showMovement_) && hasMatchingNow && !hadMatchingEvents_ && !autoFocusPending_) {
+        autoFocusPending_ = true;
+        autoFocusCountdownSeconds_ = autoFocusDebounceSeconds;
+    }
+    hadMatchingEvents_ = hasMatchingNow;
+
     const auto clusters = clusterPlanetEvents(matching, camera, viewportSizePixels.x / viewportSizePixels.y,
         viewportSizePixels, clusterDiameterDp * displayDensity);
     std::vector<const engine::planetEvent::PlanetEvent*> visible;
@@ -120,17 +129,30 @@ void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraSt
     }
     pins_->SetProperty("display", "block");
 
-    panel_->GetElementById("planet-event-fractures")->SetClass("is-active", showFractures_);
-    panel_->GetElementById("planet-event-movement")->SetClass("is-active", showMovement_);
-    for (std::size_t choice = 0; choice < minimumSurfaceSteps.size(); ++choice) {
-        panel_->GetElementById("planet-event-threshold-" + std::to_string(choice))->SetClass("is-active", minimumStepChoice_ == choice);
+    if (auto* fracturesButton = panel_->GetElementById("planet-event-fractures")) {
+        fracturesButton->SetClass("is-active", showFractures_);
     }
-    auto* focus = panel_->GetElementById("planet-event-focus");
-    const auto focusText = visible.size() == matching.size() ? std::format("Find on map ({})", matching.size()) :
-        std::format("Find on map ({} / {})", visible.size(), matching.size());
-    if (focus->GetInnerRML() != focusText) focus->SetInnerRML(focusText);
-    if (matching.empty()) focus->SetAttribute("disabled", true);
-    else focus->RemoveAttribute("disabled");
+    if (auto* movementButton = panel_->GetElementById("planet-event-movement")) {
+        movementButton->SetClass("is-active", showMovement_);
+    }
+
+    if (autoFocusPending_) {
+        if ((!showFractures_ && !showMovement_) || focusTargets_.empty()) {
+            autoFocusPending_ = false;
+            autoFocusCountdownSeconds_ = 0.0;
+        } else {
+            autoFocusCountdownSeconds_ -= std::max(0.0, frameDeltaSeconds);
+            if (autoFocusCountdownSeconds_ <= 0.0) {
+                autoFocusPending_ = false;
+                autoFocusCountdownSeconds_ = 0.0;
+                if (visible.empty()) {
+                    focusedIdentifier_ = focusTargets_.front();
+                    action_ = PlanetEventMapAction{PlanetEventMapAction::Kind::Focus, focusedIdentifier_};
+                }
+            }
+        }
+    }
+
     publishDetail(visible);
 }
 
@@ -163,18 +185,18 @@ void PlanetEventMapControls::publishDetail(std::span<const engine::planetEvent::
 
 void PlanetEventMapControls::ProcessEvent(Rml::Event& event) {
     const std::string_view identifier = event.GetTargetElement()->GetId();
-    if (identifier == "planet-event-fractures") showFractures_ = !showFractures_;
-    else if (identifier == "planet-event-movement") showMovement_ = !showMovement_;
-    else if (identifier == "planet-event-close") clearSelection();
-    else if (identifier == "planet-event-visit" && !selectedIdentifier_.empty()) {
+    if (identifier == "planet-event-fractures") {
+        showFractures_ = !showFractures_;
+        autoFocusPending_ = showFractures_ || showMovement_;
+        autoFocusCountdownSeconds_ = autoFocusPending_ ? autoFocusDebounceSeconds : 0.0;
+    } else if (identifier == "planet-event-movement") {
+        showMovement_ = !showMovement_;
+        autoFocusPending_ = showFractures_ || showMovement_;
+        autoFocusCountdownSeconds_ = autoFocusPending_ ? autoFocusDebounceSeconds : 0.0;
+    } else if (identifier == "planet-event-close") {
+        clearSelection();
+    } else if (identifier == "planet-event-visit" && !selectedIdentifier_.empty()) {
         action_ = PlanetEventMapAction{PlanetEventMapAction::Kind::Visit, selectedIdentifier_};
-    } else if (identifier == "planet-event-focus" && !focusTargets_.empty()) {
-        auto focus = std::ranges::find(focusTargets_, focusedIdentifier_);
-        if (focus == focusTargets_.end() || ++focus == focusTargets_.end()) focus = focusTargets_.begin();
-        focusedIdentifier_ = *focus;
-        action_ = PlanetEventMapAction{PlanetEventMapAction::Kind::Focus, focusedIdentifier_};
-    } else if (const auto choice = readButtonIndex(identifier, "planet-event-threshold-", minimumSurfaceSteps.size())) {
-        minimumStepChoice_ = *choice;
     } else if (const auto cluster = readButtonIndex(identifier, "planet-event-pin-", eventPins_.size())) {
         selectedGroup_ = eventPins_[*cluster].eventIdentifiers;
         selectedIdentifier_.clear();

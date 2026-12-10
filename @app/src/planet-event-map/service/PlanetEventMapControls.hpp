@@ -19,7 +19,8 @@ public:
     bool initialize(Rml::ElementDocument& document);
 
     void publish(bool opened, const engine::camera::CameraState& camera, glm::vec2 viewportSizePixels,
-        float displayDensity, std::span<const engine::planetEvent::PlanetEvent> events);
+        float displayDensity, std::span<const engine::planetEvent::PlanetEvent> events,
+        double frameDeltaSeconds = 0.0);
     [[nodiscard]] std::optional<PlanetEventMapAction> takeAction() noexcept;
     void ProcessEvent(Rml::Event& event) override;
 
@@ -44,7 +45,9 @@ private:
     std::optional<PlanetEventMapAction> action_;
     bool showFractures_ = false;
     bool showMovement_ = false;
-    std::size_t minimumStepChoice_ = 0;
+    bool hadMatchingEvents_ = false;
+    bool autoFocusPending_ = false;
+    double autoFocusCountdownSeconds_ = 0.0;
 };
 
 } // namespace derivean::application

@@ -1,4 +1,4 @@
-// 632 lines. Cohesive desktop frame loop coordinating the single confirmed simulation snapshot across the unified globe, cooling worker, MCP bridge, HUD, and 3D explorer; pure lifecycle, guard, transition, and MCP-serialization rules live in dedicated microdomains.
+// 645 lines. Cohesive desktop frame loop coordinating the single confirmed simulation snapshot across the unified globe, cooling worker, MCP bridge, HUD, and 3D explorer; pure lifecycle, guard, transition, and MCP-serialization rules live in dedicated microdomains.
 #include "planet-surface/fn/RunPlanetSurface.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 
@@ -64,6 +64,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <exception>
@@ -173,6 +174,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     SimulationClock requestedClock{};
     SimulationClock astronomyClock{};
     GenerationBenchmarkMetrics benchmark{};
+    std::optional<std::chrono::steady_clock::time_point> activeGenerationStepStart;
     const bool automatedPlayerMcp = launchMode == PlanetLaunchMode::Player && mcp != nullptr;
     bool hasLanded = automatedPlayerMcp;
     auto orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
@@ -205,6 +207,9 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         requestedClock = clock;
         computing = true;
         failed = false;
+        if (!isPlanetGenerationComplete(confirmedClock)) {
+            activeGenerationStepStart = std::chrono::steady_clock::now();
+        }
         coolingWorker.request({
             clock,
             activeImpactSeed,
@@ -239,6 +244,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         teleport.cancel();
         meltCoolingPlan.reset();
         benchmark = {};
+        activeGenerationStepStart.reset();
         navigation.pickedSurfaceDirection.reset();
         navigation.lastClickPositionPixels.reset();
         navigation.landingConfirmedByAction = false;
@@ -504,6 +510,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
 
         if (const auto result = coolingWorker.takeReady()) {
             computing = false;
+            activeGenerationStepStart.reset();
             if (result->cooling && result->secularThermal) {
                 const bool wasGenerationComplete = isPlanetGenerationComplete(confirmedClock);
                 const bool enteringLivePlay = !wasGenerationComplete && isPlanetGenerationComplete(result->clock);
@@ -583,11 +590,17 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             navigation.showVectorOverlay,
             navigation.showEdgeOverlay
         );
-        inspector.publishPlanetEvents(showMapInterface, navigation.camera, planetEvents);
+        inspector.publishPlanetEvents(showMapInterface, navigation.camera, planetEvents, realSeconds);
         inspector.publishPlanetSurfaceOverlay(navigation.opened, controls.lookCaptured, runningClock,
             computing || advancing, failed, isPlanetGenerationComplete(confirmedClock),
             advancing && isPlanetGenerationComplete(confirmedClock) ? computeSimulationClockDifferenceSeconds(targetClock, confirmedClock) : 0.0,
             sessionStage, launchMode);
+        GenerationBenchmarkMetrics liveBenchmark = benchmark;
+        if (activeGenerationStepStart && computing && !isPlanetGenerationComplete(confirmedClock)) {
+            liveBenchmark.cumulativeGenerationWallMilliseconds +=
+                std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - *activeGenerationStepStart).count();
+        }
         inspector.publishPlanetGenerationDiagnostics({
             .launchMode = launchMode,
             .sessionStage = sessionStage,
@@ -599,7 +612,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             .computing = computing || advancing,
             .failed = failed,
             .conservationLedger = conservationLedger,
-            .benchmark = benchmark,
+            .benchmark = liveBenchmark,
             .probedCell = probedCell,
             .secularThermal = buildSecularThermalDiagnosticsReading(secularThermalState, probedCell.unitDirection),
         });

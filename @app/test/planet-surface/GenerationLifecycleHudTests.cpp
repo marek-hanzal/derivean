@@ -1,4 +1,4 @@
-// 379 lines. Cohesive desktop HUD lifecycle, input isolation, cell probe invariance, secular thermal diagnostics, and SCVT grid control verification suite.
+// 384 lines. Cohesive desktop HUD lifecycle, input isolation, cell probe invariance, secular thermal diagnostics, and SCVT grid control verification suite.
 #include "GpuContractTests.hpp"
 
 #include "astronomy/type/PlanetaryAstronomyState.hpp"
@@ -189,13 +189,11 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     const bool doubleClickConfirmedLanding = navigation.landingConfirmedByAction;
     navigation.landingConfirmedByAction = false;
     const bool legendAboveBanner = boxesSeparatedVertically(*element("surface-map-scale"), *element("planet-generation-banner"));
-    const bool clickedConfirm = clickElement("confirm-landing-site");
-    const bool confirmedLanding = hud.takeLandingConfirmationRequested();
+    const bool landHereButtonRemoved = element("confirm-landing-site") == nullptr;
     const bool chooseLandingValid = singleClickStaysOnGlobe && doubleClickConfirmedLanding && bannerSwallowedClick &&
-        legendAboveBanner && element("choose-landing-section")->IsVisible(true) &&
+        legendAboveBanner && landHereButtonRemoved && element("choose-landing-section")->IsVisible(true) &&
         !element("generation-loading-section")->IsVisible(true) &&
-        element("landing-site-solar-time")->GetInnerRML() == "10:00:00" &&
-        clickedConfirm && confirmedLanding;
+        element("landing-site-solar-time")->GetInnerRML() == "10:00:00";
 
     // 3b. WorldMap: single-click previews destination without closing map; double-click teleports and closes map.
     SurfaceNavigation worldMapNavigation{.sessionStage = PlanetSessionStage::WorldMap, .opened = true};
@@ -305,7 +303,14 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::LidLoad,
         projectedFineMap, probedFine.gridCellIndex, probedFine.regionIndex, true);
     context->Update();
-    const bool projectedLidLoadDetailsVisible = element("surface-lid-load-readings")->IsVisible(true) &&
+    auto* lidReadings = element("surface-lid-load-readings");
+    const bool lidLoadTwoColumnCompact = lidReadings && lidReadings->GetNumChildren() >= 2 &&
+        std::abs(lidReadings->GetChild(0)->GetAbsoluteOffset(Rml::BoxArea::Border).y -
+                 lidReadings->GetChild(1)->GetAbsoluteOffset(Rml::BoxArea::Border).y) <= 2.0f &&
+        lidReadings->GetChild(1)->GetAbsoluteOffset(Rml::BoxArea::Border).x >
+            lidReadings->GetChild(0)->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+    const bool projectedLidLoadDetailsVisible = lidReadings && lidReadings->IsVisible(true) &&
+        lidLoadTwoColumnCompact &&
         element("surface-lid-load-heading")->GetInnerRML().find("Strongest border") != std::string::npos;
     const bool secularOverlayClicked = clickElement("overlay-geothermal-heat-flux");
     const auto secularOverlaySelected = hud.consumePendingOrbitalDiagnosticOverlayMode();
