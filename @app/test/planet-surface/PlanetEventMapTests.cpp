@@ -1,16 +1,19 @@
 #include "GpuContractTests.hpp"
-#include "SharedPlanetCoolingFixture.hpp"
 
 #include "globe/fn/ProjectOrbitalMapPoint.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-event-cluster/fn/ClusterPlanetEvents.hpp"
 #include "planet-event-navigation/fn/ApplyPlanetEventMapAction.hpp"
 #include "planet-event/fn/QueryPlanetEvents.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
-#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
-#include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
-#include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
+#include "sphere/constant/PlanetaryGridResolution.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "tectonic-events/fn/ReadTectonicPlanetEvents.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
@@ -19,6 +22,8 @@
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <string>
+#include <vector>
 
 namespace derivean::application::test {
 
@@ -69,34 +74,74 @@ namespace {
 bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) {
     using namespace engine::planetEvent;
     using namespace engine::surfaceExplorer;
-    using namespace simulation::postImpact;
+    constexpr double surfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
     constexpr float density = 2.0f;
     constexpr input::DesktopViewport viewport{800, 600, 1600, 1200};
     constexpr float aspectRatio = 4.0f / 3.0f;
-    const auto& cooling = sharedHundredThousandYearCooling();
-    if (!cooling) {
+
+    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        simulation::sphere::standardPlanetarySubdivisionLevel, surfaceRadiusMeters);
+    auto secularState = simulation::secularThermal::initializeSecularThermalPlanet(
+        {.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}, grid);
+    const auto emptyOriginEvents = readTectonicPlanetEvents(secularState);
+
+    // Populate a synthetic multi-boundary L=4 tectonic + elevation step scenario at edge 0.
+    secularState.tectonicPlates.plateTectonicsOnsetAgeYears = 12.5e6;
+    const auto& primaryEdge = grid->edges.front();
+    secularState.cells[primaryEdge.firstCellIndex].thermalLithosphereThicknessMeters = 45'000.0;
+    secularState.cells[primaryEdge.secondCellIndex].thermalLithosphereThicknessMeters = 55'000.0;
+    secularState.tectonicPlates.edges[0U] = {
+        .damage = 0.85,
+        .stressPascals = 60.0e6,
+        .yieldStrengthPascals = 35.0e6,
+        .boundaryKind = simulation::tectonicPlates::PlateBoundaryKind::Convergent,
+        .normalConvergenceMetersPerSecond = 0.05 / simulation::chronology::secondsPerJulianYear,
+        .tangentialSlipMetersPerSecond = 0.0,
+    };
+    auto relief = buildPlanetarySurfaceRelief(grid);
+    relief.cellColumns[primaryEdge.secondCellIndex] = makeSurfaceVoxelColumn(2.5);
+    refreshPlanetarySurfaceReliefBounds(relief);
+
+    const auto tectonicEvents = readTectonicPlanetEvents(secularState, &relief);
+    const bool source = emptyOriginEvents.empty() && tectonicEvents.size() >= 2U &&
+                        tectonicEvents[0U].kind == PlanetEventKind::CrustFracture &&
+                        tectonicEvents[0U].title == "Convergent subduction zone" &&
+                        !tectonicEvents[0U].occurredAtSeconds.has_value() &&
+                        tectonicEvents[0U].depthMeters == 50'000.0 &&
+                        std::abs(tectonicEvents[0U].displacementMeters - 0.05) < 1.0e-12 &&
+                        std::abs(tectonicEvents[0U].surfaceVoxelStepMeters - 2.5) < 1.0e-12;
+    if (!source) {
         return false;
     }
-    SurfaceRelief relief{};
-    relief.regions = buildRegionalSurfaceRelief(*cooling, surfaceRadiusMeters);
-    const auto events = readRegionalLidEvents(*cooling, *relief.regions, surfaceRadiusMeters);
-    const auto syntheticSubVoxel = events.empty() ? std::vector<PlanetEvent>{}
-                                                  : std::vector<PlanetEvent>{{"small",
-                                                                              PlanetEventKind::TerrainMovement,
-                                                                              "Small",
-                                                                              events.front().surfaceDirection,
-                                                                              {},
-                                                                              0.0,
-                                                                              0.004,
-                                                                              0.0}};
-    const bool source = relief.regions->lidDeformations.size() == 6 && events.size() == 18 &&
-                        events[0].occurredAtSeconds && events[1].occurredAtSeconds &&
-                        events[3].surfaceDirection == relief.regions->lidDeformations[1].up &&
-                        events[3].surfaceDirection != events[0].surfaceDirection && events[0].depthMeters > 0.0 &&
-                        events[1].depthMeters > events[0].depthMeters &&
-                        queryPlanetEvents(syntheticSubVoxel, 0.001, {}, false).size() == 1 &&
-                        queryPlanetEvents(syntheticSubVoxel, surfaceVoxelHeightMeters, {}, true).empty();
-    if (!source) {
+
+    const glm::dvec3 primaryDirection = tectonicEvents[0U].surfaceDirection;
+    const std::vector<PlanetEvent> clusteredEvents{
+        tectonicEvents[0U],
+        PlanetEvent{
+            .identifier = "tectonic-edge-0-transform",
+            .kind = PlanetEventKind::CrustFracture,
+            .title = "Transform fault",
+            .surfaceDirection = primaryDirection,
+            .occurredAtSeconds = tectonicEvents[0U].occurredAtSeconds,
+            .depthMeters = 62'000.0,
+            .displacementMeters = 0.04,
+            .surfaceVoxelStepMeters = 0.0,
+        },
+        PlanetEvent{
+            .identifier = "surface-edge-0-step",
+            .kind = PlanetEventKind::TerrainMovement,
+            .title = "Surface elevation step",
+            .surfaceDirection = primaryDirection,
+            .occurredAtSeconds = std::nullopt,
+            .depthMeters = 0.0,
+            .displacementMeters = 2.5,
+            .surfaceVoxelStepMeters = 2.5,
+        },
+    };
+    const std::vector<PlanetEvent> syntheticSubVoxel{
+        {"small", PlanetEventKind::TerrainMovement, "Small", primaryDirection, {}, 0.0, 0.004, 0.0}};
+    if (queryPlanetEvents(syntheticSubVoxel, 0.001, {}, false).size() != 1U ||
+        !queryPlanetEvents(syntheticSubVoxel, surfaceVoxelHeightMeters, {}, true).empty()) {
         return false;
     }
 
@@ -113,18 +158,17 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     }
     SurfaceNavigation navigation{.opened = true};
     PlanetSurfaceInput controls;
-    auto explorer = placeSurfaceExplorer(-events.front().surfaceDirection);
-    centerSurfaceNavigationOn(navigation.camera, -events.front().surfaceDirection, aspectRatio);
+    auto explorer = placeSurfaceExplorer(-primaryDirection);
+    centerSurfaceNavigationOn(navigation.camera, -primaryDirection, aspectRatio);
     const render::world::PlanetSurfaceMap map{};
     const auto mode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
     const auto publishReading = [&](std::span<const PlanetEvent> reading, double frameDeltaSeconds = 0.0) {
-        inspector.publishPlanetMap(navigation.opened, mode, map, 0);
+        inspector.publishPlanetMap(navigation.opened, mode, map, 0U);
         inspector.publishPlanetEvents(navigation.opened, navigation.camera, reading, frameDeltaSeconds);
         context->Update();
     };
-    const std::span primaryEvents{events.data(), std::size_t{3}};
     const auto publish = [&](double frameDeltaSeconds = 0.0) {
-        publishReading(primaryEvents, frameDeltaSeconds);
+        publishReading(clusteredEvents, frameDeltaSeconds);
     };
     const auto clickElement = [&](Rml::Element* element, bool rotateBetweenPressAndRelease = false) {
         if (!element) {
@@ -150,7 +194,6 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         }
         return consumed && !navigation.pressedAt && inspector.processMouseButtonUp(center.x, center.y, 0);
     };
-
     const auto click = [&](const char* identifier) {
         return clickElement(document->GetElementById(identifier));
     };
@@ -175,7 +218,7 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         return false;
     }
     const bool focused = removedLegacyControls && debouncedBeforeSecondClick && debouncedAfterReset &&
-                         !applyPlanetEventMapAction(*focus, events, nullptr, navigation, controls, explorer, relief,
+                         !applyPlanetEventMapAction(*focus, clusteredEvents, nullptr, navigation, controls, explorer,
                                                     surfaceRadiusMeters, aspectRatio) &&
                          navigation.opened;
     publish();
@@ -198,14 +241,14 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         return lower->GetAbsoluteOffset(Rml::BoxArea::Border).y > upperBottom;
     };
     const auto details = popup->GetInnerRML();
-    const auto stepLabel = std::format("{:.4f} m", std::abs(events[0].surfaceVoxelStepMeters));
     const bool popupInterceptsClicks = clickElement(popup->GetChild(0)) && !inspector.takePlanetEventMapAction();
     const bool panelInput = panelInterceptsClicks && popupInterceptsClicks;
-    const bool selection = details.find("Deep crust fracture") != std::string::npos &&
-                           details.find("Depth at fracture") != std::string::npos &&
-                           details.find(stepLabel) != std::string::npos &&
-                           verticallySeparated(popup->GetChild(0), popup->GetChild(1)) &&
-                           verticallySeparated(popup->GetChild(3), document->GetElementById("planet-event-visit"));
+    const bool selection =
+        details.find("Transform fault") != std::string::npos && details.find("Onset age") == std::string::npos &&
+        details.find("Lithosphere depth") != std::string::npos && details.find("62.0 km") != std::string::npos &&
+        details.find("Annual slip") != std::string::npos && details.find("4.00 cm/yr") != std::string::npos &&
+        verticallySeparated(popup->GetChild(0), popup->GetChild(1)) &&
+        verticallySeparated(popup->GetChild(2), document->GetElementById("planet-event-visit"));
     const bool independent = document->GetElementById("overlay-thermal-state")->IsClassSet("is-active") &&
                              document->GetElementById("planet-event-fractures")->IsClassSet("is-active") &&
                              document->GetElementById("planet-event-movement")->IsClassSet("is-active");
@@ -217,23 +260,22 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         return false;
     }
     publish();
-    const bool reselection = popup->GetChild(0)->GetInnerRML() == "Surface step" &&
+    const auto stepLabel = std::format("{:.4f} m", std::abs(clusteredEvents[2U].surfaceVoxelStepMeters));
+    const bool reselection = popup->GetChild(0)->GetInnerRML() == "Surface elevation step" &&
                              popup->GetChild(1)->GetChild(0)->GetInnerRML() == "Height" &&
                              popup->GetChild(1)->GetChild(1)->GetInnerRML() == stepLabel &&
                              verticallySeparated(popup->GetChild(0), popup->GetChild(1)) &&
                              verticallySeparated(popup->GetChild(1), document->GetElementById("planet-event-visit"));
-    // Confirm sub-voxel movement events are filtered out automatically while 1-voxel steps stay visible.
-    std::vector subVoxelEvents(primaryEvents.begin(), primaryEvents.end());
-    for (auto& event : subVoxelEvents) {
-        event.surfaceVoxelStepMeters = 0.004;
-    }
-    publishReading(subVoxelEvents);
+
+    // Confirm sub-voxel movement events are filtered out while 1-voxel steps stay visible.
+    std::vector<PlanetEvent> movementOnly{clusteredEvents[2U]};
+    movementOnly[0U].surfaceVoxelStepMeters = 0.004;
+    publishReading(movementOnly);
     const bool hiddenBelowOneVoxel = !document->GetElementById("planet-event-pin-0");
-    for (auto& event : subVoxelEvents) {
-        event.surfaceVoxelStepMeters = surfaceVoxelHeightMeters;
-    }
-    publishReading(subVoxelEvents);
+    movementOnly[0U].surfaceVoxelStepMeters = surfaceVoxelHeightMeters;
+    publishReading(movementOnly);
     const bool threshold = hiddenBelowOneVoxel && document->GetElementById("planet-event-pin-0");
+
     publish();
     if (!click("planet-event-pin-0")) {
         return false;
@@ -247,33 +289,21 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         return false;
     }
     const auto visit = inspector.takePlanetEventMapAction();
-    const bool traveled = visit && visit->kind == PlanetEventMapAction::Kind::Visit &&
-                          applyPlanetEventMapAction(*visit, events, nullptr, navigation, controls, explorer, relief,
-                                                    surfaceRadiusMeters, aspectRatio) &&
-                          !navigation.opened &&
-                          surfaceRadiusMeters * glm::length(surfaceExplorerDirection(explorer, surfaceRadiusMeters) -
-                                                            events.front().surfaceDirection) <
-                              7.0;
-    publish();
-    bool visitedPerimeter = true;
-    for (std::size_t edge = 0; edge < relief.regions->lidDeformations.size(); ++edge) {
-        navigation.opened = true;
-        const auto& event = events[edge * 3];
-        const bool visited =
-            applyPlanetEventMapAction({PlanetEventMapAction::Kind::Visit, event.identifier}, events, nullptr,
-                                      navigation, controls, explorer, relief, surfaceRadiusMeters, aspectRatio);
-        visitedPerimeter = visitedPerimeter && visited && !navigation.opened &&
-                           surfaceRadiusMeters * glm::length(surfaceExplorerDirection(explorer, surfaceRadiusMeters) -
-                                                             event.surfaceDirection) <
-                               7.0;
-    }
+    const bool traveled =
+        visit && visit->kind == PlanetEventMapAction::Kind::Visit &&
+        applyPlanetEventMapAction(*visit, clusteredEvents, nullptr, navigation, controls, explorer, surfaceRadiusMeters,
+                                  aspectRatio) &&
+        !navigation.opened &&
+        surfaceRadiusMeters * glm::length(surfaceExplorerDirection(explorer, surfaceRadiusMeters) - primaryDirection) <
+            1.0;
+
     const bool zoom = verifiesZoomAndProjection();
-    const bool passed = focused && selection && reselection && threshold && independent && panelInput && traveled &&
-                        visitedPerimeter && zoom;
+    const bool passed =
+        focused && selection && reselection && threshold && independent && panelInput && traveled && zoom;
     std::printf("[planet-event-map] %s | focus=%d details=%d reselect=%d threshold=%d independent=%d panel input=%d "
-                "primary visit=%d perimeter visits=%d zoom and projections=%d\n",
+                "visit=%d zoom and projections=%d\n",
                 passed ? "PASS" : "FAIL", focused, selection, reselection, threshold, independent, panelInput, traveled,
-                visitedPerimeter, zoom);
+                zoom);
     return passed;
 }
 

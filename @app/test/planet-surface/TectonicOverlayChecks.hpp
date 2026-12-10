@@ -26,8 +26,7 @@ template <typename ElementLookup, typename ClickElement>
     ui::DiagnosticHud& diagnosticHud, Rml::Context* context, const simulation::sphere::VoronoiSphereGrid& fineGrid,
     const simulation::secularThermal::SecularThermalPlanetState& secularSample,
     const render::world::PlanetSurfaceMap& baseSecularMap, const render::world::PlanetSurfaceMap& highDetailSecularMap,
-    std::size_t probedFineGridCellIndex, std::size_t probedFineRegionIndex, ElementLookup&& element,
-    ClickElement&& clickElement) {
+    std::size_t probedFineGridCellIndex, ElementLookup&& element, ClickElement&& clickElement) {
     auto tectonicSample = secularSample;
     auto& plateState = tectonicSample.tectonicPlates;
     plateState.activePlateCount = 2U;
@@ -78,7 +77,7 @@ template <typename ElementLookup, typename ClickElement>
     const bool tectonicOverlayClicked = clickElement("overlay-tectonic-plates");
     const auto tectonicOverlaySelected = diagnosticHud.consumePendingOrbitalDiagnosticOverlayMode();
     diagnosticHud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::TectonicPlates, tectonicMap,
-                                   probedFineGridCellIndex, probedFineRegionIndex, true);
+                                   probedFineGridCellIndex, true);
     context->Update();
     const bool tectonicPlatesOverlayValid =
         tectonicOverlayClicked &&
@@ -96,7 +95,7 @@ template <typename ElementLookup, typename ClickElement>
     render::world::refreshPlanetSurfaceMapGradientOverlays(
         engine::camera::OrbitalDiagnosticOverlayMode::LithosphereStress, tectonicMap);
     diagnosticHud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::LithosphereStress, tectonicMap,
-                                   probedFineGridCellIndex, probedFineRegionIndex, true);
+                                   probedFineGridCellIndex, true);
     context->Update();
     const bool lithosphereStressOverlayValid =
         stressOverlayClicked &&
@@ -129,7 +128,7 @@ template <typename ElementLookup, typename ClickElement>
     }
     highDetailSawBothPlates = highDetailSawPlateOne && highDetailSawPlateTwo;
     diagnosticHud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::LithosphereStress,
-                                   highDetailTectonicMap, 0U, probedFineRegionIndex, true);
+                                   highDetailTectonicMap, 0U, true);
     context->Update();
     const bool highDetailActivePlatesValid =
         highDetailTectonicMap.secularLayersInterpolated && highDetailSawBothPlates && highDetailVelocitiesTangent &&
@@ -161,12 +160,15 @@ template <typename ElementLookup, typename ClickElement>
         hasStrongOverlay(isolatedCoarseMap.edgeOverlayColorsAndWeights, 1.2f) &&
         hasStrongOverlay(isolatedFineMap.edgeOverlayColorsAndWeights, 1.2f);
 
-    // 4. Zero-cell target grid must clear tectonic layers safely without UB on empty minmax.
+    // 4. Zero-cell target grid must clear secular & tectonic layers safely without UB or stale flags.
     render::world::PlanetSurfaceMap zeroCellTargetMap{};
     zeroCellTargetMap.grid = std::make_shared<simulation::sphere::VoronoiSphereGrid>();
-    render::world::attachTectonicPlateLayers(tectonicSample, zeroCellTargetMap);
+    zeroCellTargetMap.secularLayersInterpolated = true;
+    render::world::attachSecularThermalLayers(
+        tectonicSample, engine::camera::OrbitalDiagnosticOverlayMode::TectonicPlates, zeroCellTargetMap);
     const bool zeroCellTargetSafe =
-        zeroCellTargetMap.tectonicPlates.values.empty() && zeroCellTargetMap.activeTectonicPlateCount == 0U;
+        zeroCellTargetMap.temperature.values.empty() && zeroCellTargetMap.tectonicPlates.values.empty() &&
+        zeroCellTargetMap.activeTectonicPlateCount == 0U && !zeroCellTargetMap.secularLayersInterpolated;
 
     return tectonicPlatesOverlayValid && lithosphereStressOverlayValid && highDetailActivePlatesValid &&
            isolatedFaultVisibleOnBothResolutions && zeroCellTargetSafe;

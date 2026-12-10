@@ -1,5 +1,3 @@
-#include "MixtureCoolingTests.hpp"
-
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -12,7 +10,7 @@ int runVoronoiSphereGridTests();
 int runGeographicCoordinatesTests();
 int runMaterialPropertiesTests();
 int runRadiogenicAndPhaseEquilibriumTests();
-int runPlanetConservationAndEonTests();
+int runPlanetChronologyTests();
 int runSecularThermalThermodynamicsUnitTests();
 int runSecularThermalVelocityAndSkinUnitTests();
 int runSecularThermalAdvectionAndConductionUnitTests();
@@ -22,18 +20,6 @@ int runSecularThermalAtomicityTests();
 int runSecularThermalTimelineTests();
 int runSecularThermalValidationTests();
 int runTectonicPlatesTests();
-int runPostImpactInitialStateTests();
-int runPostImpactCoolingTests();
-int runPostImpactConvectionTests();
-int runPostImpactPlanetCoolingTests();
-int runPostImpactConvectiveFaceTests();
-int runPostImpactCoveredMeltFlowTests();
-int runPostImpactMeltCoolingTests();
-int runCoolingScheduleTests();
-int runCoupledShearTests();
-int runPostImpactLidNeighborTests();
-int runThermoelasticStripTests();
-int runDampedOscillatorTests();
 int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
 int runAstronomySolarArcAndJumpScheduleTests();
@@ -60,7 +46,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {"geographicCoordinates", derivean::simulation::test::runGeographicCoordinatesTests},
     {"materialProperties", derivean::simulation::test::runMaterialPropertiesTests},
     {"radiogenicAndPhaseEquilibrium", derivean::simulation::test::runRadiogenicAndPhaseEquilibriumTests},
-    {"planetConservationAndEon", derivean::simulation::test::runPlanetConservationAndEonTests},
+    {"planetChronology", derivean::simulation::test::runPlanetChronologyTests},
     {"secularThermalThermodynamics", derivean::simulation::test::runSecularThermalThermodynamicsUnitTests},
     {"secularThermalVelocitySkin", derivean::simulation::test::runSecularThermalVelocityAndSkinUnitTests},
     {"secularThermalAdvectionConduction", derivean::simulation::test::runSecularThermalAdvectionAndConductionUnitTests},
@@ -70,19 +56,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {"secularThermalTimeline", derivean::simulation::test::runSecularThermalTimelineTests},
     {"secularThermalValidation", derivean::simulation::test::runSecularThermalValidationTests},
     {"tectonicPlates", derivean::simulation::test::runTectonicPlatesTests},
-    {"mixtureCooling", derivean::simulation::test::runMixtureCoolingTests},
-    {"postImpactInitialState", derivean::simulation::test::runPostImpactInitialStateTests},
-    {"postImpactCooling", derivean::simulation::test::runPostImpactCoolingTests},
-    {"postImpactConvection", derivean::simulation::test::runPostImpactConvectionTests},
-    {"postImpactPlanetCooling", derivean::simulation::test::runPostImpactPlanetCoolingTests},
-    {"postImpactConvectiveFace", derivean::simulation::test::runPostImpactConvectiveFaceTests},
-    {"postImpactCoveredMeltFlow", derivean::simulation::test::runPostImpactCoveredMeltFlowTests},
-    {"postImpactMeltCooling", derivean::simulation::test::runPostImpactMeltCoolingTests},
-    {"coolingSchedule", derivean::simulation::test::runCoolingScheduleTests},
-    {"coupledShear", derivean::simulation::test::runCoupledShearTests},
-    {"postImpactLidNeighbor", derivean::simulation::test::runPostImpactLidNeighborTests},
-    {"thermoelasticStrip", derivean::simulation::test::runThermoelasticStripTests},
-    {"dampedOscillator", derivean::simulation::test::runDampedOscillatorTests},
     {"astronomyCalendarBoundary", derivean::simulation::test::runAstronomyCalendarAndBoundaryTests},
     {"astronomyOrbitalTidalSpin", derivean::simulation::test::runAstronomyOrbitalAndTidalSpinTests},
     {"astronomySolarArcJumps", derivean::simulation::test::runAstronomySolarArcAndJumpScheduleTests},

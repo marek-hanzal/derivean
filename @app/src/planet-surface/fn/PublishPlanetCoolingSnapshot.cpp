@@ -1,17 +1,15 @@
 #include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "planet-conservation/fn/ComputePlanetConservationLedger.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
-#include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
-#include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
-#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
-#include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
-#include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "tectonic-events/fn/ReadTectonicPlanetEvents.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
@@ -25,7 +23,7 @@ namespace {
 
 using namespace engine::surfaceExplorer;
 using namespace simulation::time;
-constexpr double planetSurfaceRadiusMeters = simulation::postImpact::surfaceRadiusMeters;
+constexpr double planetSurfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
 
 } // namespace
 
@@ -36,37 +34,47 @@ simulation::secularThermal::SecularThermalPlanetState makeInitialPlanetSecularTh
     return simulation::secularThermal::initializeSecularThermalPlanet(configuration);
 }
 
-render::world::PlanetSurfaceMap buildActivePlanetSurfaceMap(
-    PlanetSurfaceSessionState& session, const simulation::postImpact::PostImpactPlanetCooling& readings,
-    const RegionalSurfaceRelief& regionalRelief) {
+render::world::PlanetSurfaceMap buildActivePlanetSurfaceMap(PlanetSurfaceSessionState& session) {
     const std::uint64_t revision = session.nextSurfaceMapRevision++;
     auto targetGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
         session.navigation.globeSubdivisionLevel, planetSurfaceRadiusMeters);
-    auto builtMap =
-        render::world::buildProjectedPlanetSurfaceMap(std::move(targetGrid), readings, regionalRelief, revision, false);
-    builtMap.worldRunIdentifier = session.worldRunIdentifier;
-    builtMap.snapshotRevision = session.snapshotRevision;
-    render::world::attachSecularThermalLayers(session.secularThermalState, session.navigation.mapMode, builtMap);
-    return builtMap;
+    return render::world::buildPlanetSurfaceMap(std::move(targetGrid), session.secularThermalState,
+                                                session.navigation.mapMode, revision, session.worldRunIdentifier,
+                                                session.snapshotRevision);
+}
+
+void publishPlanetOriginSummary(ui::DiagnosticHud& inspector,
+                                const simulation::secularThermal::SecularThermalPlanetState& initialState) {
+    double minimumTemperatureKelvin = 0.0;
+    double maximumTemperatureKelvin = 0.0;
+    if (!initialState.cells.empty()) {
+        minimumTemperatureKelvin = initialState.cells.front().surfaceTemperatureKelvin;
+        maximumTemperatureKelvin = initialState.cells.front().surfaceTemperatureKelvin;
+        for (const auto& cell : initialState.cells) {
+            minimumTemperatureKelvin = std::min(minimumTemperatureKelvin, cell.surfaceTemperatureKelvin);
+            maximumTemperatureKelvin = std::max(maximumTemperatureKelvin, cell.surfaceTemperatureKelvin);
+        }
+    }
+    inspector.publishPostImpactPlanetOrigin(initialState.configuration.impactSeed, minimumTemperatureKelvin,
+                                            maximumTemperatureKelvin);
 }
 
 void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
-                                  const simulation::postImpact::PostImpactPlanetCooling& readings, bool refreshPlanet) {
+                                  simulation::secularThermal::SecularThermalPlanetState secularState,
+                                  bool refreshPlanet) {
     const double previousGround =
         readSurfaceExplorerGroundElevationMeters(session.explorer, planetSurfaceRadiusMeters, &session.terrain);
-    session.coolingReadings = readings;
-    session.conservationLedger = simulation::planetConservation::computePlanetConservationLedger(
-        session.coolingReadings, simulation::postImpact::postImpactPlanetGrid());
-    session.terrain.regions = buildRegionalSurfaceRelief(session.coolingReadings, planetSurfaceRadiusMeters);
+    session.secularThermalState = std::move(secularState);
+    session.terrain.planetaryCells = buildPlanetarySurfaceRelief(session.secularThermalState.grid);
     if (refreshPlanet) {
-        session.surfaceMap = buildActivePlanetSurfaceMap(session, readings, *session.terrain.regions);
-        session.inspector->publishPlanetSize(readings);
+        session.surfaceMap = buildActivePlanetSurfaceMap(session);
+        session.inspector->publishPlanetSize(planetSurfaceRadiusMeters);
     } else {
         session.surfaceMap.worldRunIdentifier = session.worldRunIdentifier;
         session.surfaceMap.snapshotRevision = session.snapshotRevision;
     }
     session.planetEvents =
-        engine::planetEvent::readRegionalLidEvents(readings, *session.terrain.regions, planetSurfaceRadiusMeters);
+        engine::planetEvent::readTectonicPlanetEvents(session.secularThermalState, &*session.terrain.planetaryCells);
     session.collision->invalidateTerrain();
     if (session.explorer.flying || session.explorer.altitudeMeters > 0.0) {
         const double ground =

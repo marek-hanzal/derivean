@@ -1,16 +1,22 @@
 #pragma once
 
+#include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
-#include "post-impact-planet/schema/PostImpactPlanetCooling.hpp"
-#include "regional-surface-relief/schema/RegionalSurfaceRelief.hpp"
+#include "secular-thermal/schema/SecularThermalPlanetState.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
+#include <memory>
 
 namespace derivean::render::world {
 
+// Build a complete single-authority PlanetSurfaceMap from SecularThermalPlanetState on targetGrid
+// (exact native values when targetGrid matches secularState.grid, or barycentrically resampled otherwise).
 [[nodiscard]] PlanetSurfaceMap buildPlanetSurfaceMap(
-    const ::derivean::simulation::postImpact::PostImpactPlanetCooling& cooling,
-    const engine::surfaceExplorer::RegionalSurfaceRelief& relief, std::uint64_t visualRevision = 0U,
-    bool populateDefaultOverlays = true);
+    std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> targetGrid,
+    const simulation::secularThermal::SecularThermalPlanetState& secularState,
+    engine::camera::OrbitalDiagnosticOverlayMode activeOverlayMode =
+        engine::camera::OrbitalDiagnosticOverlayMode::ThermalState,
+    std::uint64_t visualRevision = 0U, std::uint64_t worldRunIdentifier = 0U, std::uint64_t snapshotRevision = 0U);
 
 } // namespace derivean::render::world

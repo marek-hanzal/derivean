@@ -1,6 +1,6 @@
 #pragma once
 
-#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
+#include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 #include "time/type/SimulationClock.hpp"
 
 #include <cstdint>
@@ -9,8 +9,8 @@
 namespace derivean::application {
 
 struct SurfaceCoolingSession {
-    std::optional<simulation::postImpact::PostImpactPlanetSession> planet;
-    std::optional<simulation::postImpact::PostImpactPlanetCooling> readings;
+    std::optional<simulation::secularThermal::SecularThermalPlanetState> canonicalState;
+    std::optional<simulation::secularThermal::SecularThermalPlanetState> sampledState;
     std::optional<simulation::time::SimulationClock> latestRequestedClock;
     std::optional<std::uint64_t> worldRunIdentifier;
     double latestSampledGeologicalAgeSeconds = 0.0;

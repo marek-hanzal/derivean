@@ -10,7 +10,7 @@
 
 namespace derivean::application {
 
-[[nodiscard]] std::size_t resolveExplorerRegionIndex(const PlanetSurfaceSessionState& session);
+[[nodiscard]] std::size_t resolveExplorerCellIndex(const PlanetSurfaceSessionState& session);
 [[nodiscard]] SurfaceSkyObservation readPlanetSurfaceSky(const PlanetSurfaceSessionState& session);
 [[nodiscard]] PlanetSessionStage resolveCurrentPlanetSessionStage(const PlanetSurfaceSessionState& session);
 [[nodiscard]] ProbedPlanetCell resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState& session,

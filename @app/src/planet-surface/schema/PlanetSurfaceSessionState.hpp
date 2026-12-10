@@ -3,7 +3,6 @@
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "input/type/DesktopViewport.hpp"
-#include "planet-conservation/schema/PlanetConservationLedger.hpp"
 #include "planet-event/schema/PlanetEvent.hpp"
 #include "planet-session/schema/GenerationBenchmarkMetrics.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
@@ -13,9 +12,7 @@
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
-#include "post-impact-melt-cooling/schema/PostImpactMeltCoolingPlan.hpp"
-#include "post-impact-planet/schema/PostImpactPlanetCooling.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -53,10 +50,8 @@ struct PlanetSurfaceSessionState {
 
     std::uint64_t worldRunIdentifier = 1U;
     std::uint64_t snapshotRevision = 1U;
-    std::uint64_t activeImpactSeed = simulation::postImpact::referenceImpactThermalSeed;
-    simulation::postImpact::PostImpactPlanetCooling initialPlanet{};
-    simulation::postImpact::PostImpactPlanetCooling coolingReadings{};
-    simulation::planetConservation::PlanetConservationLedger conservationLedger{};
+    std::uint64_t activeImpactSeed = simulation::secularThermal::defaultPlanetImpactSeed;
+    simulation::secularThermal::SecularThermalPlanetState initialSecularThermalState{};
     simulation::secularThermal::SecularThermalPlanetState secularThermalState{};
     std::uint64_t nextSurfaceMapRevision = 1U;
     render::world::PlanetSurfaceMap surfaceMap{};
@@ -71,7 +66,6 @@ struct PlanetSurfaceSessionState {
 
     GenerationBenchmarkMetrics benchmark{};
     std::optional<std::chrono::steady_clock::time_point> activeGenerationStepStart{};
-    std::optional<simulation::postImpact::PostImpactMeltCoolingPlan> meltCoolingPlan{};
 
     bool hasLanded = false;
     bool runningClock = false;

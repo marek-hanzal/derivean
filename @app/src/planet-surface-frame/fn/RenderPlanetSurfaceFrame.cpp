@@ -6,7 +6,7 @@
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "post-impact-cooling/constant/PostImpactThermalProperties.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -38,7 +38,7 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
                         const SurfaceNavigation& navigation, float temperatureKelvin, const SurfaceRelief& relief,
                         const render::world::PlanetSurfaceMap& surfaceMap, const PlanetSurfaceInput& controls,
                         SurfaceTeleport& teleport, const render::world::SpaceSkyLayout& skyLayout) {
-    constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
+    constexpr double radiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
     auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (commands == nullptr) {
         return false;
@@ -69,7 +69,7 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
                 };
             }
             drawn = renderer.drawNavigationGlobe(commands, screen, navigation.camera, aspectRatio, temperatureKelvin,
-                                                 static_cast<float>(simulation::postImpact::bareSurfaceEmissivity),
+                                                 static_cast<float>(simulation::secularThermal::bareSilicateEmissivity),
                                                  marker, surfaceMap, navigation.mapMode, navigation.showRegionGrid,
                                                  skyLayout, navigation.showVectorOverlay, navigation.showEdgeOverlay);
         } else {

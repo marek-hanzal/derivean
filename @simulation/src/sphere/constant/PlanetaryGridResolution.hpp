@@ -10,7 +10,7 @@ namespace derivean::simulation::sphere {
 inline constexpr std::uint32_t minimumPlanetarySubdivisionLevel = 1U;
 inline constexpr std::uint32_t maximumPlanetarySubdivisionLevel = 7U;
 
-// 42 cells (~3,527 km spacing on Earth) — legacy post-impact regional cooling grid.
+// 42 cells (~3,527 km spacing on Earth) — coarse icosahedral grid for fast unit-test fixtures.
 inline constexpr std::uint32_t coarsePostImpactSubdivisionLevel = 1U;
 
 // 2,562 cells (~441 km spacing on Earth) — default interactive planetary generation grid.

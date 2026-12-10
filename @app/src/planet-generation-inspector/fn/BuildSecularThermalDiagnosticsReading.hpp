@@ -4,6 +4,7 @@
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
@@ -12,11 +13,24 @@ namespace derivean::application {
 
 [[nodiscard]] inline SecularThermalDiagnosticsReading buildSecularThermalDiagnosticsReading(
     const simulation::secularThermal::SecularThermalPlanetState& state, const glm::dvec3& probeUnitDirection) noexcept {
+    double minimumSurfaceTemperatureKelvin = 0.0;
+    double maximumSurfaceTemperatureKelvin = 0.0;
+    if (!state.cells.empty()) {
+        minimumSurfaceTemperatureKelvin = state.cells.front().surfaceTemperatureKelvin;
+        maximumSurfaceTemperatureKelvin = state.cells.front().surfaceTemperatureKelvin;
+        for (const auto& cell : state.cells) {
+            minimumSurfaceTemperatureKelvin = std::min(minimumSurfaceTemperatureKelvin, cell.surfaceTemperatureKelvin);
+            maximumSurfaceTemperatureKelvin = std::max(maximumSurfaceTemperatureKelvin, cell.surfaceTemperatureKelvin);
+        }
+    }
+
     SecularThermalDiagnosticsReading reading{
         .meanMantlePotentialTemperatureKelvin = state.meanMantlePotentialTemperatureKelvin,
         .meanLowerMantlePotentialTemperatureKelvin = state.meanLowerMantlePotentialTemperatureKelvin,
         .mantlePotentialTemperatureContrastKelvin = state.mantlePotentialTemperatureContrastKelvin,
+        .minimumSurfaceTemperatureKelvin = minimumSurfaceTemperatureKelvin,
         .meanSurfaceTemperatureKelvin = state.meanSurfaceTemperatureKelvin,
+        .maximumSurfaceTemperatureKelvin = maximumSurfaceTemperatureKelvin,
         .meanGeothermalHeatFluxWattsPerSquareMeter = state.meanGeothermalHeatFluxWattsPerSquareMeter,
         .totalGeothermalPowerWatts = state.totalGeothermalPowerWatts,
         .meanMantleMeltFraction = state.meanMantleMeltFraction,
@@ -31,6 +45,11 @@ namespace derivean::application {
         .maximumMantleDownwellingVelocityMetersPerSecond = state.maximumMantleDownwellingVelocityMetersPerSecond,
         .upwellingAreaFraction = state.upwellingAreaFraction,
         .activePlumeCount = state.activePlumeCount,
+        .cumulativeRadiatedEnergyJoules = state.ledger.cumulativeRadiatedEnergyJoules,
+        .cumulativeSolarAbsorbedEnergyJoules = state.ledger.cumulativeSolarAbsorbedEnergyJoules,
+        .cumulativeRadiogenicEnergyJoules = state.ledger.cumulativeRadiogenicEnergyJoules,
+        .storedEnergyLossJoules = state.ledger.initialTotalEnergyJoules - state.ledger.currentTotalEnergyJoules,
+        .energyBalanceResidualJoules = state.ledger.energyBalanceResidualJoules,
         .relativeEnergyBalanceResidual = state.ledger.relativeEnergyBalanceResidual,
         .lastSubstepEnergyResidualJoules = state.ledger.lastSubstepEnergyResidualJoules,
         .lastSubstepRelativeEnergyResidual = state.ledger.lastSubstepRelativeEnergyResidual,

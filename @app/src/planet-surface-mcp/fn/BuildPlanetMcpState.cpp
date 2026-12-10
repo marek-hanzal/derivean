@@ -6,14 +6,12 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "planet-session/fn/PlanetSessionStageName.hpp"
-#include "planet-surface-mcp/fn/ReadPlanetSurfaceMcp.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <limits>
 #include <string>
-#include <utility>
 
 namespace derivean::application {
 
@@ -21,9 +19,6 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     using namespace simulation::chronology;
     using namespace simulation::time;
 
-    auto physics = readPlanetSurfaceMcp(input.coolingReadings, input.activeImpactSeed, input.playerRegionIndex,
-                                        input.playerGroundElevationMeters, input.playerAltitudeMeters,
-                                        input.regionalRelief, input.radiusMeters);
     const auto calendar = readPlanetCalendarDate(input.confirmedClock);
     const auto& moon = input.skyObservation.moon;
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);
@@ -33,7 +28,9 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"meanMantlePotentialTemperatureKelvin", input.secularThermal->meanMantlePotentialTemperatureKelvin},
         {"meanLowerMantlePotentialTemperatureKelvin", input.secularThermal->meanLowerMantlePotentialTemperatureKelvin},
         {"mantlePotentialTemperatureContrastKelvin", input.secularThermal->mantlePotentialTemperatureContrastKelvin},
+        {"minimumSurfaceTemperatureKelvin", input.secularThermal->minimumSurfaceTemperatureKelvin},
         {"meanSurfaceTemperatureKelvin", input.secularThermal->meanSurfaceTemperatureKelvin},
+        {"maximumSurfaceTemperatureKelvin", input.secularThermal->maximumSurfaceTemperatureKelvin},
         {"meanGeothermalHeatFluxWattsPerSquareMeter", input.secularThermal->meanGeothermalHeatFluxWattsPerSquareMeter},
         {"totalGeothermalPowerWatts", input.secularThermal->totalGeothermalPowerWatts},
         {"meanMantleMeltFraction", input.secularThermal->meanMantleMeltFraction},
@@ -50,6 +47,11 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             input.secularThermal->maximumMantleDownwellingVelocityMetersPerSecond},
         {"upwellingAreaFraction", input.secularThermal->upwellingAreaFraction},
         {"activePlumeCount", input.secularThermal->activePlumeCount},
+        {"cumulativeRadiatedEnergyJoules", input.secularThermal->cumulativeRadiatedEnergyJoules},
+        {"cumulativeSolarAbsorbedEnergyJoules", input.secularThermal->cumulativeSolarAbsorbedEnergyJoules},
+        {"cumulativeRadiogenicEnergyJoules", input.secularThermal->cumulativeRadiogenicEnergyJoules},
+        {"storedEnergyLossJoules", input.secularThermal->storedEnergyLossJoules},
+        {"energyBalanceResidualJoules", input.secularThermal->energyBalanceResidualJoules},
         {"relativeEnergyBalanceResidual", input.secularThermal->relativeEnergyBalanceResidual},
         {"lastSubstepEnergyResidualJoules", input.secularThermal->lastSubstepEnergyResidualJoules},
         {"lastSubstepRelativeEnergyResidual", input.secularThermal->lastSubstepRelativeEnergyResidual},
@@ -108,6 +110,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"status", input.failed ? "failed" : input.computing ? "computing" : "ready"},
         {"worldRunIdentifier", input.worldRunIdentifier},
         {"snapshotRevision", input.snapshotRevision},
+        {"impactSeed", std::to_string(input.activeImpactSeed)},
         {"phase", calendar ? "live" : "generation"},
         {"sessionStage", std::string(planetSessionStageName(input.sessionStage))},
         {"generationInspector", input.launchMode == PlanetLaunchMode::GenerationInspector},
@@ -132,25 +135,20 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"epochSeconds", input.reportedTargetClock.epochSeconds},
             {"localSeconds", input.reportedTargetClock.localSeconds},
         }},
-        {"conservationLedger", {
-            {"radiatedEnergyJoules", input.conservationLedger.radiatedEnergyJoules},
-            {"absorbedSolarEnergyJoules", input.conservationLedger.absorbedSolarEnergyJoules},
-            {"storedEnergyLossJoules", input.conservationLedger.storedEnergyLossJoules},
-            {"energyBalanceResidualJoules", input.conservationLedger.energyBalanceResidualJoules},
-            {"relativeEnergyBalanceResidual", input.conservationLedger.relativeEnergyBalanceResidual},
-            {"minimumSurfaceTemperatureKelvin", input.conservationLedger.minimumSurfaceTemperatureKelvin},
-            {"maximumSurfaceTemperatureKelvin", input.conservationLedger.maximumSurfaceTemperatureKelvin},
-            {"areaWeightedMeanSurfaceTemperatureKelvin", input.conservationLedger.areaWeightedMeanSurfaceTemperatureKelvin},
-            {"solidLidVolumeChangeCubicMeters", input.conservationLedger.solidLidVolumeChangeCubicMeters},
-            {"energyBalanceWithinTolerance", input.conservationLedger.energyBalanceWithinTolerance},
-        }},
         {"benchmark", {
             {"lastStepWallMilliseconds", input.benchmark.lastStepWallMilliseconds},
             {"cumulativeGenerationWallMilliseconds", input.benchmark.cumulativeGenerationWallMilliseconds},
             {"completedStepCount", input.benchmark.completedStepCount},
         }},
+        {"player", {
+            {"cellIndex", input.playerCellIndex},
+            {"surfaceTemperatureKelvin", input.playerSurfaceTemperatureKelvin},
+            {"lithosphereThicknessMeters", input.playerLithosphereThicknessMeters},
+            {"groundElevationMeters", input.playerGroundElevationMeters},
+            {"altitudeMeters", input.playerAltitudeMeters},
+        }},
         {"probedCell", {
-            {"regionIndex", input.probedCell.regionIndex},
+            {"secularCellIndex", input.probedCell.secularCellIndex},
             {"gridCellIndex", input.probedCell.gridCellIndex},
             {"gridTotalCellCount", input.probedCell.gridTotalCellCount},
             {"gridPolygonSideCount", input.probedCell.gridPolygonSideCount},
@@ -159,7 +157,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"longitudeDegrees", input.probedCell.longitudeDegrees},
             {"surfaceTemperatureKelvin", input.probedCell.surfaceTemperatureKelvin},
             {"projectedSurfaceTemperatureKelvin", input.probedCell.projectedSurfaceTemperatureKelvin},
-            {"solidDepthMeters", input.probedCell.solidDepthMeters},
+            {"lithosphereThicknessMeters", input.probedCell.lithosphereThicknessMeters},
             {"elevationMeters", input.probedCell.elevationMeters},
         }},
         {"sun", {
@@ -190,7 +188,6 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"moonAboveHorizon", input.skyObservation.moonAboveHorizon},
         }},
         {"secularThermal", secularThermalReadings},
-        {"physics", std::move(physics)},
     };
 }
 

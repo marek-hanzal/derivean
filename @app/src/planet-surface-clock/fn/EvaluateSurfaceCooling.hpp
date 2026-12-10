@@ -8,11 +8,10 @@
 
 namespace derivean::application {
 
-[[nodiscard]] std::optional<simulation::postImpact::PostImpactPlanetCooling> evaluateSurfaceCooling(
+[[nodiscard]] std::optional<simulation::secularThermal::SecularThermalPlanetState> evaluateSurfaceCooling(
     SurfaceCoolingRequest request);
 
-[[nodiscard]] std::optional<simulation::postImpact::PostImpactPlanetCooling> sampleSurfaceCooling(
-    SurfaceCoolingSession& session, SurfaceCoolingRequest request, std::stop_token stop = {},
-    simulation::ParallelExecutor executor = {});
+[[nodiscard]] std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfaceCooling(
+    SurfaceCoolingSession& session, SurfaceCoolingRequest request, std::stop_token stop = {});
 
 } // namespace derivean::application

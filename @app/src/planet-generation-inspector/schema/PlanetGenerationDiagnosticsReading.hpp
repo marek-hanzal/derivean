@@ -1,7 +1,6 @@
 #pragma once
 
 #include "planet-chronology/schema/GeologicalEon.hpp"
-#include "planet-conservation/schema/PlanetConservationLedger.hpp"
 #include "planet-generation-inspector/schema/SecularThermalDiagnosticsReading.hpp"
 #include "planet-session/schema/GenerationBenchmarkMetrics.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
@@ -23,7 +22,6 @@ struct PlanetGenerationDiagnosticsReading {
     bool navigationOpen = false;
     bool computing = false;
     bool failed = false;
-    simulation::planetConservation::PlanetConservationLedger conservationLedger{};
     GenerationBenchmarkMetrics benchmark{};
     ProbedPlanetCell probedCell{};
     std::optional<SecularThermalDiagnosticsReading> secularThermal;

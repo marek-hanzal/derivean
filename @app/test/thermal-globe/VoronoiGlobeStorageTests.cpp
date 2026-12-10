@@ -116,7 +116,7 @@ bool verifyVoronoiGlobeStorage(const render::device::GraphicsDevice& graphicsDev
     const auto verifySubdivisionExactMatch = [&](std::uint32_t subdivisionLevel, std::uint64_t revision,
                                                  bool testCancelledFirstUpload) -> bool {
         const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-            subdivisionLevel, simulation::postImpact::surfaceRadiusMeters);
+            subdivisionLevel, simulation::secularThermal::planetReferenceRadiusMeters);
         const auto encodedMap = buildIndexEncodedGlobeMap(grid, revision);
 
         engine::camera::CameraState sphereCamera{};
@@ -173,20 +173,14 @@ bool verifyVoronoiGlobeStorage(const render::device::GraphicsDevice& graphicsDev
         verifySubdivisionExactMatch(simulation::sphere::highDetailPlanetarySubdivisionLevel, 4U, true);
 
     const auto standardGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::standardPlanetarySubdivisionLevel, simulation::postImpact::surfaceRadiusMeters);
+        simulation::sphere::standardPlanetarySubdivisionLevel, simulation::secularThermal::planetReferenceRadiusMeters);
     const auto highDetailGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::highDetailPlanetarySubdivisionLevel, simulation::postImpact::surfaceRadiusMeters);
+        simulation::sphere::highDetailPlanetarySubdivisionLevel,
+        simulation::secularThermal::planetReferenceRadiusMeters);
     render::world::PlanetSurfaceMap projectedStandardMap{};
-    const bool projectionValid = verifyProjectedMapAndGradientContracts(standardGrid, projectedStandardMap);
-
-    const auto cooling = simulation::postImpact::evaluatePostImpactPlanetCooling(0.0);
-    if (!cooling) {
-        return false;
-    }
-    const auto relief =
-        engine::surfaceExplorer::buildRegionalSurfaceRelief(*cooling, simulation::postImpact::surfaceRadiusMeters);
-    const auto projectedHighDetailMap =
-        render::world::buildProjectedPlanetSurfaceMap(highDetailGrid, *cooling, relief, 102U);
+    render::world::PlanetSurfaceMap projectedHighDetailMap{};
+    const bool projectionValid = verifyProjectedMapAndGradientContracts(standardGrid, highDetailGrid,
+                                                                        projectedStandardMap, projectedHighDetailMap);
     engine::camera::CameraState timingCamera{};
     timingCamera.orbitalDistanceUnits = 16.0f;
     if (!renderAndReadback(timingCamera, projectedStandardMap, true, true, true)) {

@@ -2,7 +2,6 @@
 
 #include "gravity/constant/StandardGravity.hpp"
 #include "interior/type/PlanetInteriorConfiguration.hpp"
-#include "post-impact-planet-initial-state/constant/PostImpactThermalSeed.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 
@@ -15,7 +14,7 @@ namespace derivean::simulation::secularThermal {
 // iron-core radius follow PREM Earth values, so planetRadiusMeters must be >= minimumSupportedPlanetRadiusMeters
 // (6,371 km) and must match any caller-supplied VoronoiSphereGrid radius.
 struct SecularThermalConfiguration {
-    std::uint64_t impactSeed = postImpact::referenceImpactThermalSeed;
+    std::uint64_t impactSeed = defaultPlanetImpactSeed;
     std::uint32_t subdivisionLevel = sphere::standardPlanetarySubdivisionLevel;
     double planetRadiusMeters = planetReferenceRadiusMeters;
     double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared;

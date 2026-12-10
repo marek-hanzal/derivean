@@ -6,24 +6,19 @@
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-session/fn/BuildProbedPlanetCell.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
-#include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
-#include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
-#include "planet-surface-map/fn/SurfaceMapPalette.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
-#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
-#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
-#include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
 #include <RmlUi/Core/Core.h>
 #include <cmath>
 #include <glm/geometric.hpp>
-#include <limits>
 #include <string>
 
 namespace derivean::application::test {
@@ -35,27 +30,17 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     engine::surfaceExplorer::SurfaceExplorer& explorer, const SDL_Event& tabKey, const SDL_Event& centerDown,
     const SDL_Event& centerUp, ElementLookup&& element, ClickElement&& clickElement, ElementCenter&& elementCenter,
     BoxesSeparated&& boxesSeparatedVertically) {
-    constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
+    constexpr double radiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
     reading.launchMode = PlanetLaunchMode::GenerationInspector;
     reading.sessionStage = PlanetSessionStage::GenerationInspector;
     reading.navigationOpen = true;
-    reading.conservationLedger = {
-        .radiatedEnergyJoules = 1.0e32,
-        .absorbedSolarEnergyJoules = 2.5e31,
-        .storedEnergyLossJoules = 7.5e31,
-        .energyBalanceResidualJoules = 0.0,
-        .relativeEnergyBalanceResidual = 0.0,
-        .minimumSurfaceTemperatureKelvin = 270.0,
-        .maximumSurfaceTemperatureKelvin = 310.0,
-        .areaWeightedMeanSurfaceTemperatureKelvin = 288.5,
-        .solidLidVolumeChangeCubicMeters = -1.2e16,
-        .energyBalanceWithinTolerance = true,
-    };
     reading.secularThermal = SecularThermalDiagnosticsReading{
         .meanMantlePotentialTemperatureKelvin = 1580.1,
         .meanLowerMantlePotentialTemperatureKelvin = 1625.0,
         .mantlePotentialTemperatureContrastKelvin = 221.4,
+        .minimumSurfaceTemperatureKelvin = 250.0,
         .meanSurfaceTemperatureKelvin = 274.5,
+        .maximumSurfaceTemperatureKelvin = 310.0,
         .meanGeothermalHeatFluxWattsPerSquareMeter = 0.0792,
         .totalGeothermalPowerWatts = 40.4e12,
         .meanMantleMeltFraction = 0.0,
@@ -70,6 +55,7 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         .maximumMantleDownwellingVelocityMetersPerSecond = 4.0e-10,
         .upwellingAreaFraction = 0.31,
         .activePlumeCount = 14U,
+        .cumulativeRadiatedEnergyJoules = 1.0e32,
         .relativeEnergyBalanceResidual = 1.5e-15,
         .maximumSubstepRelativeEnergyResidual = 3.0e-15,
         .accumulatedAbsoluteRelativeEnergyResidual = 9.0e-15,
@@ -117,75 +103,58 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         handleSurfaceNavigation(gridSummaryUp, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
     const bool gridPanelSwallowedClick = !navigation.pickedSurfaceDirection.has_value();
 
-    const auto baseCooling = simulation::postImpact::evaluatePostImpactPlanetCooling(0.0);
-    if (!baseCooling) {
-        return false;
-    }
-    auto loadedCooling = *baseCooling;
-    const auto& coarseGrid = simulation::postImpact::postImpactPlanetGrid();
-    loadedCooling.lidBoundaryLoads[0] = {2.0, 0.0, 6.0e6, 12.0e6, 210.0};
-    const auto loadedRelief = engine::surfaceExplorer::buildRegionalSurfaceRelief(loadedCooling, radiusMeters);
     const auto fineGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
         simulation::sphere::standardPlanetarySubdivisionLevel, radiusMeters);
-    auto projectedFineMap =
-        render::world::buildProjectedPlanetSurfaceMap(fineGrid, loadedCooling, loadedRelief, 1U, false);
-    const bool deferredOverlaysValid = verifyDeferredOverlayAndEmptySecularFallback(projectedFineMap);
-
-    auto secularSample = simulation::secularThermal::initializeSecularThermalPlanet(
-        {.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}, fineGrid);
-    render::world::attachSecularThermalLayers(
-        secularSample, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, projectedFineMap);
     const auto highDetailGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
         simulation::sphere::highDetailPlanetarySubdivisionLevel, radiusMeters);
-    auto highDetailSecularMap =
-        render::world::buildProjectedPlanetSurfaceMap(highDetailGrid, loadedCooling, loadedRelief, 2U, false);
-    render::world::attachSecularThermalLayers(
-        secularSample, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, highDetailSecularMap);
+    auto secularSample = simulation::secularThermal::initializeSecularThermalPlanet(
+        {.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}, fineGrid);
+    const engine::surfaceExplorer::SurfaceRelief surfaceRelief{
+        .planetaryCells = engine::surfaceExplorer::buildPlanetarySurfaceRelief(fineGrid),
+    };
+
+    auto nativeFineMap = render::world::buildPlanetSurfaceMap(
+        fineGrid, secularSample, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, 1U);
+    auto highDetailSecularMap = render::world::buildPlanetSurfaceMap(
+        highDetailGrid, secularSample, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, 2U);
     const bool refinementPreservedRange =
-        deferredOverlaysValid &&
+        !nativeFineMap.secularLayersInterpolated && highDetailSecularMap.secularLayersInterpolated &&
         highDetailSecularMap.geothermalHeatFlux.values.size() == highDetailGrid->totalCellCount &&
-        highDetailSecularMap.geothermalHeatFlux.minimum >= projectedFineMap.geothermalHeatFlux.minimum - 1.0 &&
-        highDetailSecularMap.geothermalHeatFlux.maximum <= projectedFineMap.geothermalHeatFlux.maximum + 1.0;
+        highDetailSecularMap.geothermalHeatFlux.minimum >= nativeFineMap.geothermalHeatFlux.minimum - 1.0 &&
+        highDetailSecularMap.geothermalHeatFlux.maximum <= nativeFineMap.geothermalHeatFlux.maximum + 1.0 &&
+        highDetailSecularMap.temperature.minimum >= nativeFineMap.temperature.minimum - 1.0 &&
+        highDetailSecularMap.temperature.maximum <= nativeFineMap.temperature.maximum + 1.0;
 
-    const std::size_t loadedCoarseRegion = coarseGrid.edges[0].firstCellIndex;
-    const auto& loadedDirection = coarseGrid.cellDirections[loadedCoarseRegion];
-    const glm::dvec3 probeVector{loadedDirection.coordinateX, loadedDirection.coordinateY, loadedDirection.coordinateZ};
+    const auto& probedDirection = fineGrid->cellDirections[718U];
+    const glm::dvec3 probeVector{probedDirection.coordinateX, probedDirection.coordinateY, probedDirection.coordinateZ};
     const simulation::astronomy::PlanetaryAstronomyState defaultAstronomy{};
-    const auto probedCoarse =
-        buildProbedPlanetCell(probeVector, loadedCooling, loadedRelief, {}, defaultAstronomy, radiusMeters);
-    const auto probedFine =
-        buildProbedPlanetCell(probeVector, loadedCooling, loadedRelief, {}, defaultAstronomy, radiusMeters,
-                              projectedFineMap.grid.get(), projectedFineMap.temperature.values);
+    const auto probedNative = buildProbedPlanetCell(probeVector, secularSample, &surfaceRelief, {}, defaultAstronomy,
+                                                    nativeFineMap.grid.get(), nativeFineMap.temperature.values);
+    const auto probedHighDetail =
+        buildProbedPlanetCell(probeVector, secularSample, &surfaceRelief, {}, defaultAstronomy,
+                              highDetailSecularMap.grid.get(), highDetailSecularMap.temperature.values);
     const bool authoritativeTemperatureInvariant =
-        probedCoarse.regionIndex == probedFine.regionIndex &&
-        probedCoarse.surfaceTemperatureKelvin == probedFine.surfaceTemperatureKelvin &&
-        probedFine.gridTotalCellCount == fineGrid->totalCellCount;
+        probedNative.secularCellIndex == 718U && probedHighDetail.secularCellIndex == 718U &&
+        probedNative.surfaceTemperatureKelvin == probedHighDetail.surfaceTemperatureKelvin &&
+        probedNative.gridTotalCellCount == fineGrid->totalCellCount &&
+        probedHighDetail.gridTotalCellCount == highDetailGrid->totalCellCount;
 
-    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::LidLoad, projectedFineMap,
-                         probedFine.gridCellIndex, probedFine.regionIndex, true);
+    const bool legacyControlsRemoved =
+        element("overlay-cooling-relief") == nullptr && element("overlay-lid-load") == nullptr &&
+        element("surface-conservation-ledger") == nullptr && element("surface-lid-load-details") == nullptr &&
+        element("probe-cell-region") == nullptr && element("probe-cell-solid-depth") == nullptr &&
+        element("planet-grid-level-coarse") == nullptr;
+
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, nativeFineMap,
+                         probedNative.gridCellIndex, true);
     context->Update();
-    auto* lidReadings = element("surface-lid-load-readings");
-    const bool lidLoadTwoColumnCompact =
-        lidReadings && lidReadings->GetNumChildren() >= 2 &&
-        std::abs(lidReadings->GetChild(0)->GetAbsoluteOffset(Rml::BoxArea::Border).y -
-                 lidReadings->GetChild(1)->GetAbsoluteOffset(Rml::BoxArea::Border).y) <= 2.0f &&
-        lidReadings->GetChild(1)->GetAbsoluteOffset(Rml::BoxArea::Border).x >
-            lidReadings->GetChild(0)->GetAbsoluteOffset(Rml::BoxArea::Border).x;
-    const bool projectedLidLoadDetailsVisible =
-        lidReadings && lidReadings->IsVisible(true) && lidLoadTwoColumnCompact &&
-        element("surface-map-here")->GetInnerRML().find("Interpolated ") == 0U &&
-        element("planet-grid-toggle-vectors")->GetInnerRML() == "Surface thermal gradient [V]" &&
-        element("surface-lid-load-heading")->GetInnerRML().find("Strongest border") != std::string::npos;
 
-    const auto nativeCoarseMap =
-        render::world::buildProjectedPlanetSurfaceMap(nullptr, loadedCooling, loadedRelief, 3U);
     const bool secularLayerLegendValid =
-        refinementPreservedRange && !nativeCoarseMap.regionalLayersInterpolated &&
-        verifySecularOverlayAndSimulationTabHud(
-            hud, context, *fineGrid, secularSample, projectedFineMap, highDetailSecularMap, nativeCoarseMap, reading,
-            probedFine.gridCellIndex, probedFine.regionIndex, element, clickElement);
+        refinementPreservedRange && legacyControlsRemoved &&
+        verifySecularOverlayAndSimulationTabHud(hud, context, *fineGrid, secularSample, nativeFineMap,
+                                                highDetailSecularMap, reading, probedNative.gridCellIndex, element,
+                                                clickElement);
 
-    const bool coarseButtonRemoved = element("planet-grid-level-coarse") == nullptr;
     const bool gridHeadingSeparated =
         boxesSeparatedVertically(*element("planet-grid-panel")->GetChild(0), *element("planet-grid-summary"));
     const bool clickedHighDetailGrid = clickElement("planet-grid-level-high-detail");
@@ -224,16 +193,14 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
                                     PlanetLaunchMode::GenerationInspector);
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
-    return gridPanelVisible && gridPanelSwallowedClick && coarseButtonRemoved && gridHeadingSeparated &&
-           authoritativeTemperatureInvariant && projectedLidLoadDetailsVisible && secularLayerLegendValid &&
-           highDetailRequested && overlayHotkeysToggled && pickedInInspector && tabClearedStalePick &&
-           !element("planet-generation-banner")->IsVisible(true) && !element("surface-cell-probe")->IsVisible(true) &&
-           element("surface-explorer-readings")->IsVisible(true) && element("probe-enter-surface") == nullptr &&
-           element("jump-hundred-years")->IsVisible(true) && element("jump-ten-thousand-years")->IsVisible(true) &&
-           element("jump-million-years")->IsVisible(true) &&
+    return gridPanelVisible && gridPanelSwallowedClick && gridHeadingSeparated && authoritativeTemperatureInvariant &&
+           secularLayerLegendValid && highDetailRequested && overlayHotkeysToggled && pickedInInspector &&
+           tabClearedStalePick && !element("planet-generation-banner")->IsVisible(true) &&
+           !element("surface-cell-probe")->IsVisible(true) && element("surface-explorer-readings")->IsVisible(true) &&
+           element("probe-enter-surface") == nullptr && element("jump-hundred-years")->IsVisible(true) &&
+           element("jump-ten-thousand-years")->IsVisible(true) && element("jump-million-years")->IsVisible(true) &&
            element("jump-five-hundred-million-years")->IsVisible(true) && !element("jump-one-hour")->IsVisible(true) &&
            element("probe-cell-grid-index")->GetInnerRML() == "1234 / 2562 (6-gon)" &&
-           element("probe-cell-region")->GetInnerRML() == "7" &&
            element("benchmark-step-count")->GetInnerRML() == "6" && inspectorClickJump && inspectorTimeControl &&
            inspectorTimeControl->action == orbit::DesktopTimeControl::Action::Jump;
 }

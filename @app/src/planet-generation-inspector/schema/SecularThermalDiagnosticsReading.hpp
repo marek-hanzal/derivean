@@ -9,7 +9,9 @@ struct SecularThermalDiagnosticsReading {
     double meanMantlePotentialTemperatureKelvin = 0.0;
     double meanLowerMantlePotentialTemperatureKelvin = 0.0;
     double mantlePotentialTemperatureContrastKelvin = 0.0;
+    double minimumSurfaceTemperatureKelvin = 0.0;
     double meanSurfaceTemperatureKelvin = 0.0;
+    double maximumSurfaceTemperatureKelvin = 0.0;
     double meanGeothermalHeatFluxWattsPerSquareMeter = 0.0;
     double totalGeothermalPowerWatts = 0.0;
     double meanMantleMeltFraction = 0.0;
@@ -24,6 +26,11 @@ struct SecularThermalDiagnosticsReading {
     double maximumMantleDownwellingVelocityMetersPerSecond = 0.0;
     double upwellingAreaFraction = 0.0;
     std::uint32_t activePlumeCount = 0U;
+    double cumulativeRadiatedEnergyJoules = 0.0;
+    double cumulativeSolarAbsorbedEnergyJoules = 0.0;
+    double cumulativeRadiogenicEnergyJoules = 0.0;
+    double storedEnergyLossJoules = 0.0;
+    double energyBalanceResidualJoules = 0.0;
     double relativeEnergyBalanceResidual = 0.0;
     double lastSubstepEnergyResidualJoules = 0.0;
     double lastSubstepRelativeEnergyResidual = 0.0;

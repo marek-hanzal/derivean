@@ -73,8 +73,7 @@
                             <div class="panel-heading">Cell probe</div>
                             <div class="metric-row"><span class="metric-label">Voronoi cell</span><span id="probe-cell-grid-index" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Cell area</span><span id="probe-cell-area" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Cooling region</span><span id="probe-cell-region" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Secular cell</span><span id="probe-cell-secular-index" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Simulation cell</span><span id="probe-cell-secular-index" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="probe-cell-temperature" class="metric-warm"></span></div>
                             <div class="metric-row"><span class="metric-label">Mantle potential</span><span id="probe-cell-mantle-temperature" class="metric-warm"></span></div>
@@ -84,15 +83,14 @@
                             <div class="metric-row"><span class="metric-label">Mantle viscosity</span><span id="probe-cell-mantle-viscosity" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Plate / speed</span><span id="probe-cell-tectonic-plate" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Stress / damage</span><span id="probe-cell-lithosphere-stress" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Solid lid depth</span><span id="probe-cell-solid-depth" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface elevation</span><span id="probe-cell-elevation" class="metric-value"></span></div>
                         </div>
                         <div id="surface-explorer-readings" class="surface-inspector-section">
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="surface-local-solar-time" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Region</span><span id="surface-region" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Regional temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
-                            <div class="metric-row"><span class="metric-label">Regional solid layer</span><span id="surface-solid-depth" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Voronoi cell</span><span id="surface-cell-index" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
+                            <div class="metric-row"><span class="metric-label">Lithosphere</span><span id="surface-lithosphere-thickness" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Height above ground</span><span id="surface-altitude" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
@@ -105,9 +103,8 @@
                         <div id="surface-planet-size" class="surface-inspector-section">
                             <div class="panel-heading">Planet size</div>
                             <div class="metric-row"><span class="metric-label">Reference radius</span><span id="planet-reference-radius" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Equivalent radius</span><span id="planet-equivalent-radius" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Equiv. circumference</span><span id="planet-equivalent-circumference" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Circ. change since start</span><span id="planet-circumference-change" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Circumference</span><span id="planet-circumference" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Surface area</span><span id="planet-surface-area" class="metric-value"></span></div>
                         </div>
                         <div id="surface-planet-astronomy" class="surface-inspector-section">
                             <div class="panel-heading">Orbit and Moon</div>
@@ -126,8 +123,10 @@
                     </div>
                     <div id="surface-inspector-simulation" class="surface-inspector-page" style="display: none;">
                         <div id="surface-secular-thermal" class="surface-inspector-section" style="display: none;">
-                            <div class="panel-heading">Secular thermal engine (2 562)</div>
+                            <div class="panel-heading">Planetary simulation (2 562)</div>
+                            <div class="metric-row"><span class="metric-label">Geological eon</span><span id="secular-geological-eon" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Thermal regime</span><span id="secular-thermal-regime" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Surface min/mean/max</span><span id="secular-temperature-range" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Mantle potential</span><span id="secular-mantle-temperature" class="metric-warm"></span></div>
                             <div class="metric-row"><span class="metric-label">Lower / lateral span</span><span id="secular-lower-mantle-contrast" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Convection / plumes</span><span id="secular-mantle-convection" class="metric-value"></span></div>
@@ -138,18 +137,9 @@
                             <div class="metric-row"><span class="metric-label">Core boundary / inner</span><span id="secular-core-state" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Core boundary flux</span><span id="secular-core-boundary-power" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Solar constant</span><span id="secular-solar-constant" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Secular energy drift</span><span id="secular-energy-drift" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Radiated energy</span><span id="secular-radiated-energy" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Energy drift</span><span id="secular-energy-drift" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Step max / L1 drift</span><span id="secular-step-energy-drift" class="metric-value"></span></div>
-                        </div>
-                        <div id="surface-conservation-ledger" class="surface-inspector-section" style="display: none;">
-                            <div class="panel-heading">Regional cooling ledger (42)</div>
-                            <div class="metric-row"><span class="metric-label">Geological eon</span><span id="ledger-geological-eon" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Radiated energy</span><span id="ledger-radiated-energy" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Absorbed solar</span><span id="ledger-absorbed-energy" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Stored energy loss</span><span id="ledger-stored-loss" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Relative residual</span><span id="ledger-relative-residual" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Min / mean / max</span><span id="ledger-temperature-range" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Solid volume shift</span><span id="ledger-solid-volume-change" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Last step wall time</span><span id="benchmark-last-step" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Total generation time</span><span id="benchmark-total-time" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Completed steps</span><span id="benchmark-step-count" class="metric-value"></span></div>
@@ -167,8 +157,6 @@
                     <button id="overlay-mantle-convection" class="time-jump-button map-layer-button" style="display: none;">Mantle convection</button>
                     <button id="overlay-tectonic-plates" class="time-jump-button map-layer-button" style="display: none;">Tectonic plates</button>
                     <button id="overlay-lithosphere-stress" class="time-jump-button map-layer-button" style="display: none;">Lithosphere stress</button>
-                    <button id="overlay-cooling-relief" class="time-jump-button map-layer-button">Cooling relief</button>
-                    <button id="overlay-lid-load" class="time-jump-button map-layer-button">Lid load</button>
                 </div>
                 <div id="planet-grid-panel" class="diagnostic-card surface-map-panel" style="display: none;">
                     <div class="panel-heading">Voronoi mesh</div>
@@ -202,15 +190,6 @@
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
             </div>
-            <div id="surface-lid-load-details" class="surface-lid-load-details">
-                <div class="panel-heading" id="surface-lid-load-heading"></div>
-                <div id="surface-lid-load-readings" class="surface-lid-load-readings">
-                    <div class="metric-row"><span class="metric-label">Shared solid depth</span><span id="surface-lid-load-depth" class="metric-value"></span></div>
-                    <div class="metric-row"><span class="metric-label">Elastic energy</span><span id="surface-lid-load-energy" class="metric-value"></span></div>
-                    <div class="metric-row"><span class="metric-label">Stress here</span><span id="surface-lid-load-here" class="metric-value"></span></div>
-                    <div class="metric-row"><span class="metric-label">Stress in neighbor</span><span id="surface-lid-load-neighbor" class="metric-value"></span></div>
-                </div>
-            </div>
         </div>
         <div id="planet-generation-banner" class="diagnostic-card planet-generation-banner" style="display: none;">
             <div id="generation-loading-section" class="generation-banner-section" style="display: none;">
@@ -237,7 +216,7 @@
                 <div class="generation-banner-metrics">
                     <span class="metric-label">Elevation <span id="landing-site-elevation" class="metric-value"></span></span>
                     <span class="metric-label">Temperature <span id="landing-site-temperature" class="metric-warm"></span></span>
-                    <span class="metric-label">Solid layer <span id="landing-site-solid-depth" class="metric-value"></span></span>
+                    <span class="metric-label">Lithosphere <span id="landing-site-lithosphere" class="metric-value"></span></span>
                 </div>
                 <div class="generation-banner-footer">
                     <span class="surface-clock-status">Click the globe to preview site details · Double-click anywhere on the globe (or press Enter) to land</span>

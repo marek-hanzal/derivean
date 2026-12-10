@@ -22,7 +22,7 @@ template <typename ElementLookup>
     ui::DiagnosticHud& hud, Rml::Context* context,
     const simulation::secularThermal::SecularThermalPlanetState& secularSample,
     const render::world::PlanetSurfaceMap& populatedSecularMap, const PlanetGenerationDiagnosticsReading& baseReading,
-    std::size_t probedFineGridCellIndex, std::size_t probedFineRegionIndex, ElementLookup&& element) {
+    std::size_t probedFineGridCellIndex, ElementLookup&& element) {
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
     if (secularSample.grid == nullptr || populatedSecularMap.grid == nullptr) {
         return false;
@@ -76,31 +76,32 @@ template <typename ElementLookup>
                                             element("probe-cell-tectonic-plate")->GetInnerRML() == "--" &&
                                             element("probe-cell-lithosphere-stress")->GetInnerRML() == "--";
 
-    // 3. Transitioning a previously populated secular map onto an empty/mismatched secular state clears all stale
-    // secular arrays, hides unavailable secular legends, and falls back to surface temperature gradients.
-    auto surfaceGradientReference = populatedSecularMap;
-    render::world::refreshPlanetSurfaceMapGradientOverlays(ThermalState, surfaceGradientReference);
+    // 3. Transitioning a previously populated single-authority map onto an empty/mismatched state clears ALL stale
+    // arrays (surface temperature, emission, geothermal, mantle, tectonics, vectors, edges) and hides unavailable
+    // legends.
     auto staleTransitionMap = populatedSecularMap;
     render::world::refreshPlanetSurfaceMapGradientOverlays(GeothermalHeatFlux, staleTransitionMap);
     staleTransitionMap.secularLayersInterpolated = true;
     render::world::attachSecularThermalLayers(emptySecularState, GeothermalHeatFlux, staleTransitionMap);
     const bool emptyClearedStale =
-        !staleTransitionMap.secularLayersInterpolated && staleTransitionMap.geothermalHeatFlux.values.empty() &&
+        !staleTransitionMap.secularLayersInterpolated && staleTransitionMap.emissionColors.empty() &&
+        staleTransitionMap.temperature.values.empty() && staleTransitionMap.geothermalHeatFlux.values.empty() &&
         staleTransitionMap.mantlePotentialTemperature.values.empty() &&
         staleTransitionMap.mantleConvection.values.empty() &&
         staleTransitionMap.mantleHorizontalVelocitiesMetersPerSecond.empty() &&
         staleTransitionMap.tectonicPlates.values.empty() && staleTransitionMap.lithosphereStress.values.empty() &&
         staleTransitionMap.cellPlateIdentifiers.empty() && staleTransitionMap.activeTectonicPlateCount == 0U &&
+        render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, ThermalState) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, GeothermalHeatFlux) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, TectonicPlates) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, LithosphereStress) == nullptr &&
-        staleTransitionMap.tangentVectorsAndStrengths == surfaceGradientReference.tangentVectorsAndStrengths &&
-        staleTransitionMap.edgeOverlayColorsAndWeights == surfaceGradientReference.edgeOverlayColorsAndWeights;
+        staleTransitionMap.tangentVectorsAndStrengths.empty() && staleTransitionMap.edgeOverlayColorsAndWeights.empty();
 
     auto mismatchedTransitionMap = populatedSecularMap;
     render::world::attachSecularThermalLayers(mismatchedSecularState, MantleConvection, mismatchedTransitionMap);
     const bool mismatchedClearedStale =
-        !mismatchedTransitionMap.secularLayersInterpolated &&
+        !mismatchedTransitionMap.secularLayersInterpolated && mismatchedTransitionMap.emissionColors.empty() &&
+        mismatchedTransitionMap.temperature.values.empty() &&
         mismatchedTransitionMap.geothermalHeatFlux.values.empty() &&
         mismatchedTransitionMap.mantlePotentialTemperature.values.empty() &&
         mismatchedTransitionMap.mantleConvection.values.empty() &&
@@ -111,36 +112,31 @@ template <typename ElementLookup>
         mismatchedTransitionMap.activeTectonicPlateCount == 0U &&
         render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, MantleConvection) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, TectonicPlates) == nullptr &&
-        mismatchedTransitionMap.tangentVectorsAndStrengths == surfaceGradientReference.tangentVectorsAndStrengths &&
-        mismatchedTransitionMap.edgeOverlayColorsAndWeights == surfaceGradientReference.edgeOverlayColorsAndWeights;
+        mismatchedTransitionMap.tangentVectorsAndStrengths.empty() &&
+        mismatchedTransitionMap.edgeOverlayColorsAndWeights.empty();
 
-    hud.publishPlanetMap(true, GeothermalHeatFlux, staleTransitionMap, probedFineGridCellIndex, probedFineRegionIndex,
-                         true);
+    hud.publishPlanetMap(true, GeothermalHeatFlux, staleTransitionMap, probedFineGridCellIndex, true);
     context->Update();
     const bool emptyGeothermalHidesLegendAndFallsBack =
         !element("surface-map-scale")->IsVisible(true) &&
         element("planet-grid-toggle-vectors")->GetInnerRML() == "Surface thermal gradient [V]";
 
     // 4. Remaining vector-toggle bijection branches: MantlePotentialTemperature, TectonicPlates, and LithosphereStress.
-    hud.publishPlanetMap(true, MantlePotentialTemperature, populatedSecularMap, probedFineGridCellIndex,
-                         probedFineRegionIndex, true);
+    hud.publishPlanetMap(true, MantlePotentialTemperature, populatedSecularMap, probedFineGridCellIndex, true);
     context->Update();
     const bool mantleTemperatureWithFlowLabel =
         element("planet-grid-toggle-vectors")->GetInnerRML() == "Mantle flow [V]";
     auto noVelocityMantleMap = populatedSecularMap;
     noVelocityMantleMap.mantleHorizontalVelocitiesMetersPerSecond.clear();
-    hud.publishPlanetMap(true, MantlePotentialTemperature, noVelocityMantleMap, probedFineGridCellIndex,
-                         probedFineRegionIndex, true);
+    hud.publishPlanetMap(true, MantlePotentialTemperature, noVelocityMantleMap, probedFineGridCellIndex, true);
     context->Update();
     const bool mantleTemperatureGradientFallbackLabel =
         element("planet-grid-toggle-vectors")->GetInnerRML() == "Mantle thermal gradient [V]";
-    hud.publishPlanetMap(true, TectonicPlates, populatedSecularMap, probedFineGridCellIndex, probedFineRegionIndex,
-                         true);
+    hud.publishPlanetMap(true, TectonicPlates, populatedSecularMap, probedFineGridCellIndex, true);
     context->Update();
     const bool tectonicPlateVelocityLabel =
         element("planet-grid-toggle-vectors")->GetInnerRML() == "Plate velocity [V]";
-    hud.publishPlanetMap(true, LithosphereStress, populatedSecularMap, probedFineGridCellIndex, probedFineRegionIndex,
-                         true);
+    hud.publishPlanetMap(true, LithosphereStress, populatedSecularMap, probedFineGridCellIndex, true);
     context->Update();
     const bool lithosphereStressFlowLabel = element("planet-grid-toggle-vectors")->GetInnerRML() == "Mantle flow [V]";
 

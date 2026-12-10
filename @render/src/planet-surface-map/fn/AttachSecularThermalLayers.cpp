@@ -1,6 +1,7 @@
 #include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
 
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/PopulateMantleFlowOverlays.hpp"
 #include "planet-surface-map/fn/PopulateTectonicPlateOverlays.hpp"
@@ -74,8 +75,10 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
     if (surfaceMap.grid == nullptr) {
         return;
     }
-    if (secularState.grid == nullptr || secularState.cells.empty() ||
+    if (surfaceMap.grid->totalCellCount == 0U || secularState.grid == nullptr || secularState.cells.empty() ||
         secularState.cells.size() != secularState.grid->totalCellCount) {
+        surfaceMap.emissionColors.clear();
+        surfaceMap.temperature = {};
         surfaceMap.geothermalHeatFlux = {};
         surfaceMap.mantlePotentialTemperature = {};
         surfaceMap.mantleConvection = {};
@@ -90,6 +93,8 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
     const std::size_t targetCellCount = targetGrid.totalCellCount;
     constexpr double metersPerSecondToCentimetersPerYear = 100.0 * simulation::chronology::secondsPerJulianYear;
 
+    surfaceMap.emissionColors.resize(targetCellCount);
+    surfaceMap.temperature.values.resize(targetCellCount);
     surfaceMap.geothermalHeatFlux.values.resize(targetCellCount);
     surfaceMap.mantlePotentialTemperature.values.resize(targetCellCount);
     surfaceMap.mantleConvection.values.resize(targetCellCount);
@@ -99,6 +104,9 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
         surfaceMap.secularLayersInterpolated = false;
         for (std::size_t cellIndex = 0U; cellIndex < targetCellCount; ++cellIndex) {
             const auto& cell = secularState.cells[cellIndex];
+            surfaceMap.temperature.values[cellIndex] = cell.surfaceTemperatureKelvin;
+            surfaceMap.emissionColors[cellIndex] = {computeSurfaceEmissionRadiance(cell.surfaceTemperatureKelvin),
+                                                    1.0f};
             surfaceMap.geothermalHeatFlux.values[cellIndex] = cell.geothermalHeatFluxWattsPerSquareMeter * 1.0e3;
             surfaceMap.mantlePotentialTemperature.values[cellIndex] = cell.mantlePotentialTemperatureKelvin;
             surfaceMap.mantleConvection.values[cellIndex] =
@@ -116,6 +124,7 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
             const auto& direction = targetGrid.cellDirections[cellIndex];
             const auto location =
                 simulation::sphere::locateDelaunayBarycentricWithHint(*secularState.grid, direction, hintTriangleIndex);
+            double surfaceTemperatureKelvin = 0.0;
             double fluxMilliwatts = 0.0;
             double mantleKelvin = 0.0;
             double upwellingCentimetersPerYear = 0.0;
@@ -123,6 +132,7 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
             for (std::size_t cornerSlot = 0U; cornerSlot < 3U; ++cornerSlot) {
                 const auto& sourceCell = secularState.cells[location.vertexCellIndices[cornerSlot]];
                 const double weight = location.barycentricWeights[cornerSlot];
+                surfaceTemperatureKelvin += weight * sourceCell.surfaceTemperatureKelvin;
                 fluxMilliwatts += weight * (sourceCell.geothermalHeatFluxWattsPerSquareMeter * 1.0e3);
                 mantleKelvin += weight * sourceCell.mantlePotentialTemperatureKelvin;
                 upwellingCentimetersPerYear +=
@@ -137,6 +147,8 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
             const glm::dvec3 tangentVelocity =
                 interpolatedVelocity - unitNormal * glm::dot(interpolatedVelocity, unitNormal);
 
+            surfaceMap.temperature.values[cellIndex] = surfaceTemperatureKelvin;
+            surfaceMap.emissionColors[cellIndex] = {computeSurfaceEmissionRadiance(surfaceTemperatureKelvin), 1.0f};
             surfaceMap.geothermalHeatFlux.values[cellIndex] = fluxMilliwatts;
             surfaceMap.mantlePotentialTemperature.values[cellIndex] = mantleKelvin;
             surfaceMap.mantleConvection.values[cellIndex] = upwellingCentimetersPerYear;
@@ -148,6 +160,7 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
         }
     }
 
+    colorSequentialPlanetSurfaceMapLayer(surfaceMap.temperature);
     colorSequentialPlanetSurfaceMapLayer(surfaceMap.geothermalHeatFlux);
     colorSequentialPlanetSurfaceMapLayer(surfaceMap.mantlePotentialTemperature);
     colorDivergingConvectionLayer(surfaceMap.mantleConvection);

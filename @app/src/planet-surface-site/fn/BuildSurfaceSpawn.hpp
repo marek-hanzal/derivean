@@ -1,20 +1,27 @@
 #pragma once
 
-#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 
 #include <cmath>
 
 namespace derivean::application {
 
-[[nodiscard]] inline engine::surfaceExplorer::SurfaceExplorer buildSurfaceSpawn() {
-    using namespace simulation::postImpact;
-    const auto& grid = postImpactPlanetGrid();
-    // Start on the sunlit side at the center of the selected region.
-    const auto region = locatePostImpactPlanetRegion({-std::sqrt(3.0) / 2.0, 0.5, 0.0});
-    const auto direction = grid.cellDirections[region];
-    return engine::surfaceExplorer::placeSurfaceExplorer(
-        {direction.coordinateX, direction.coordinateY, direction.coordinateZ});
+[[nodiscard]] inline engine::surfaceExplorer::SurfaceExplorer buildSurfaceSpawn(
+    const simulation::sphere::VoronoiSphereGrid* authoritativeGrid = nullptr) {
+    // Start on the sunlit hemisphere, snapped to the nearest authoritative Voronoi cell center when available.
+    const simulation::math::Vector3Double referenceSunlitDirection{-std::sqrt(3.0) / 2.0, 0.5, 0.0};
+    if (authoritativeGrid != nullptr && authoritativeGrid->totalCellCount > 0U) {
+        const std::uint32_t cellIndex =
+            simulation::sphere::locateVoronoiCell(*authoritativeGrid, referenceSunlitDirection);
+        const auto direction = authoritativeGrid->cellDirections[cellIndex];
+        return engine::surfaceExplorer::placeSurfaceExplorer(
+            {direction.coordinateX, direction.coordinateY, direction.coordinateZ});
+    }
+    return engine::surfaceExplorer::placeSurfaceExplorer({referenceSunlitDirection.coordinateX,
+                                                          referenceSunlitDirection.coordinateY,
+                                                          referenceSunlitDirection.coordinateZ});
 }
 
 } // namespace derivean::application

@@ -9,7 +9,7 @@
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
@@ -110,7 +110,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     centerDown.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_LEFT, .x = 720.0f, .y = 450.0f};
     SDL_Event centerUp{};
     centerUp.button = {.type = SDL_EVENT_MOUSE_BUTTON_UP, .button = SDL_BUTTON_LEFT, .x = 720.0f, .y = 450.0f};
-    constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
+    constexpr double radiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
     static_cast<void>(
         handleSurfaceNavigation(tabKey, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
     static_cast<void>(
@@ -146,7 +146,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     reading.failed = false;
     reading.probedCell = {
         .unitDirection = {1.0, 0.0, 0.0},
-        .regionIndex = 7U,
+        .secularCellIndex = 1234U,
         .gridCellIndex = 1234U,
         .gridTotalCellCount = 2562U,
         .gridPolygonSideCount = 6U,
@@ -154,16 +154,17 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         .latitudeDegrees = 12.5,
         .longitudeDegrees = -45.25,
         .surfaceTemperatureKelvin = 288.4,
-        .solidDepthMeters = 4200.0,
+        .lithosphereThicknessMeters = 48'200.0,
         .elevationMeters = -152.5,
         .localSolarSecondOfDay = 36000.0,
         .hasLocalSolarTime = true,
     };
     render::world::PlanetSurfaceMap map{};
-    map.lidLoad.values.assign(8U, 1.0e6);
-    map.lidLoad.colors.assign(8U, glm::vec4{1.0f});
-    map.lidLoad.maximum = 1.0e6;
-    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::LidLoad, map, 7U);
+    map.temperature.values.assign(1235U, 288.4);
+    map.temperature.colors.assign(1235U, glm::vec4{1.0f});
+    map.temperature.minimum = 250.0;
+    map.temperature.maximum = 320.0;
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, map, 1234U);
     hud.publishPlanetSurfaceOverlay(true, false, false, false, false, true, 0.0, PlanetSessionStage::ChooseLanding,
                                     PlanetLaunchMode::Player);
     hud.publishPlanetGenerationDiagnostics(reading);

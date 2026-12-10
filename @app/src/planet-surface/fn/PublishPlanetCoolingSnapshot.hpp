@@ -9,12 +9,14 @@ namespace derivean::application {
 [[nodiscard]] simulation::secularThermal::SecularThermalPlanetState makeInitialPlanetSecularThermalState(
     std::uint64_t impactSeed);
 
-[[nodiscard]] render::world::PlanetSurfaceMap buildActivePlanetSurfaceMap(
-    PlanetSurfaceSessionState& session, const simulation::postImpact::PostImpactPlanetCooling& readings,
-    const engine::surfaceExplorer::RegionalSurfaceRelief& regionalRelief);
+[[nodiscard]] render::world::PlanetSurfaceMap buildActivePlanetSurfaceMap(PlanetSurfaceSessionState& session);
+
+void publishPlanetOriginSummary(ui::DiagnosticHud& inspector,
+                                const simulation::secularThermal::SecularThermalPlanetState& initialState);
 
 void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
-                                  const simulation::postImpact::PostImpactPlanetCooling& readings, bool refreshPlanet);
+                                  simulation::secularThermal::SecularThermalPlanetState secularState,
+                                  bool refreshPlanet);
 
 void synchronizePlanetAstronomy(PlanetSurfaceSessionState& session);
 

@@ -3,7 +3,6 @@
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
 #include "planet-cell-mcp/constant/PlanetCellQueryFieldDescriptors.hpp"
 #include "planet-event-mcp/constant/PlanetEventMcpLimits.hpp"
-#include "post-impact-covered-melt/constant/PostImpactCoveredMeltLimits.hpp"
 
 #include <cstdint>
 #include <limits>
@@ -63,33 +62,15 @@ nlohmann::json listMcpTools(const McpTools& tools) {
     if (tools.findPlanetEvents) {
         definitions.push_back(buildToolDefinition(
             "game_find_planet_events",
-            "Find fractures and terrain movement in the last accepted planetary snapshot. Filter on absolute physical "
-            "displacement before voxel rounding. Replies include worldRunIdentifier, snapshotRevision, authoritative "
-            "observedClock ({epochSeconds, localSeconds}) alongside legacy scalar observedAtSeconds, plus stable site "
-            "identifiers within the seed, geographic coordinates, depth at fracture, and the current signed voxel "
-            "step. Terrain movement is a current observation and has no separate fracture timestamp.",
+            "Find tectonic plate-boundary fractures and terrain elevation steps in the last accepted planetary "
+            "snapshot. Filters crust_fracture on unrounded annual relative fault slip in metres and "
+            "terrain_movement on the reported quantized voxel elevation step in metres. Replies include "
+            "worldRunIdentifier, snapshotRevision, authoritative observedClock "
+            "({epochSeconds, localSeconds}) alongside legacy scalar observedAtSeconds, plus stable site identifiers "
+            "within the seed, geographic coordinates, lithosphere depth, and the current signed voxel step.",
             {{"minimumDisplacementMeters",
               {{"type", "number"}, {"minimum", 0.0}, {"default", defaultEventMinimumDisplacementMeters}}},
              {"kind", {{"type", "string"}, {"enum", {"crust_fracture", "terrain_movement"}}}}}));
-    }
-    if (tools.applyCoveredMelt) {
-        constexpr double limit = simulation::postImpact::coveredMeltControlMassFraction;
-        definitions.push_back(buildToolDefinition(
-            "game_apply_covered_melt",
-            "Redistribute existing liquid under the cover of the current planet and queue its release. "
-            "A zero mass fraction measures the balanced control. The world clock advances with the release.",
-            {{"massFraction",
-              {{"type", "number"},
-               {"minimum", -limit},
-               {"maximum", limit},
-               {"description", "A positive fraction moves liquid from the second region to the first."}}},
-             {"releaseFraction",
-              {{"type", "number"},
-               {"minimum", 0.0},
-               {"maximum", 1.0},
-               {"default", 1.0},
-               {"description", "Fraction of the release to advance. Zero publishes the loaded state."}}}},
-            {"massFraction"}));
     }
     if (tools.readPlanetCell) {
         json cellLookupDefinition = buildToolDefinition(

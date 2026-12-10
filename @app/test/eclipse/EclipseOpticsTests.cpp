@@ -253,7 +253,7 @@ bool verifyEclipseLook(const EclipseSkyScene& scene, bool solar) {
     using namespace engine::surfaceExplorer;
     const auto& observer = scene.observer;
     auto explorer = placeSurfaceExplorer(glm::dvec3{observer.coordinateX, observer.coordinateY, observer.coordinateZ});
-    constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
+    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
     const auto previousChart = explorer.chartMeters;
     if (!lookTowardEclipse(explorer, scene.observation, radius) || explorer.chartMeters != previousChart) {
         return false;

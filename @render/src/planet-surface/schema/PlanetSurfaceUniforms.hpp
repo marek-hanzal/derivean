@@ -1,7 +1,6 @@
 #pragma once
 
 #include "eclipse-light/schema/EclipseGeometry.hpp"
-#include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
 
 #include <cstdint>
 #include <glm/mat4x4.hpp>

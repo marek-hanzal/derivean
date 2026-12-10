@@ -26,6 +26,7 @@ inline constexpr double coreMantleBoundarySurfaceAreaSquareMeters =
     4.0 * std::numbers::pi * coreMantleBoundaryRadiusMeters * coreMantleBoundaryRadiusMeters;
 inline constexpr double mantleTotalMassKilograms = 4.01e24;
 inline constexpr double coreTotalMassKilograms = 1.94e24;
+inline constexpr double coreMassFraction = coreTotalMassKilograms / (coreTotalMassKilograms + mantleTotalMassKilograms);
 inline constexpr double innerCoreReferenceDensityKilogramsPerCubicMeter = 12'900.0;
 
 // Silicate mantle thermodynamic properties (Stacey & Davis 2008 Appendix F; Turcotte & Schubert 2014 Ch. 4 & 6;
@@ -147,6 +148,8 @@ inline constexpr double mantleEddyDiffusivityMixingCoefficient = 0.25;
 inline constexpr double magmaOceanVerticalMixingCoefficientWattsPerSquareMeterKelvin = 20.0;
 
 // --- 3. Deterministic Year-0 Initial Condition, Diagnostic Thresholds & Numerical Solver Budgets ---
+
+inline constexpr std::uint64_t defaultPlanetImpactSeed = 42ULL;
 
 // Year-0 post-Theia initial mantle potential temperature field: 3,600 K mean + zero-mean dipole (220 K),
 // quadrupole/octupole harmonics (75 K), and smooth grid-independent degree-4..6 Legendre seeds (24 K).

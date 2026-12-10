@@ -7,13 +7,12 @@
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
-#include "planet-surface-lid-site/fn/PlaceExplorerAtLidDeformation.hpp"
 #include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
-#include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "surface-eclipse-look/fn/LookTowardEclipse.hpp"
 
 #include <utility>
@@ -23,7 +22,7 @@ namespace derivean::application {
 namespace {
 
 using TimeAction = orbit::DesktopTimeControl::Action;
-constexpr double planetSurfaceRadiusMeters = simulation::postImpact::surfaceRadiusMeters;
+constexpr double planetSurfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
 
 } // namespace
 
@@ -44,13 +43,6 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
         if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_E && !event.key.repeat &&
             !session.navigation.opened) {
             if (lookTowardEclipse(session.explorer, readPlanetSurfaceSky(session), planetSurfaceRadiusMeters)) {
-                session.teleport->cancel();
-            }
-            continue;
-        }
-        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_J && !event.key.repeat &&
-            !session.navigation.opened) {
-            if (placeExplorerAtLidDeformation(session.explorer, session.terrain, planetSurfaceRadiusMeters)) {
                 session.teleport->cancel();
             }
             continue;
@@ -103,11 +95,10 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             }
         }
         if (const auto action = session.inspector->takePlanetEventMapAction();
-            action &&
-            applyPlanetEventMapAction(
-                *action, session.planetEvents, session.window, session.navigation, session.controls, session.explorer,
-                session.terrain, planetSurfaceRadiusMeters,
-                input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight))) {
+            action && applyPlanetEventMapAction(*action, session.planetEvents, session.window, session.navigation,
+                                                session.controls, session.explorer, planetSurfaceRadiusMeters,
+                                                input::computeDrawableAspectRatio(session.viewport.pixelWidth,
+                                                                                  session.viewport.pixelHeight))) {
             if (!session.navigation.opened && session.navigation.sessionStage == PlanetSessionStage::ChooseLanding) {
                 session.hasLanded = true;
                 closeInspectorQuietly(*session.inspector);
@@ -136,8 +127,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             if (gridAction->targetSubdivisionLevel &&
                 *gridAction->targetSubdivisionLevel != session.navigation.globeSubdivisionLevel) {
                 session.navigation.globeSubdivisionLevel = *gridAction->targetSubdivisionLevel;
-                session.surfaceMap =
-                    buildActivePlanetSurfaceMap(session, session.coolingReadings, *session.terrain.regions);
+                session.surfaceMap = buildActivePlanetSurfaceMap(session);
             }
             if (gridAction->toggleVoronoiGrid) {
                 session.navigation.showRegionGrid = !session.navigation.showRegionGrid;

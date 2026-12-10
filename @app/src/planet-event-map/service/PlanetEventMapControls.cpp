@@ -85,12 +85,14 @@ void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraSt
     }
     using enum engine::planetEvent::PlanetEventKind;
     std::vector<const engine::planetEvent::PlanetEvent*> matching;
-    if (showFractures_ || showMovement_) {
-        matching = engine::planetEvent::queryPlanetEvents(events, engine::surfaceExplorer::surfaceVoxelHeightMeters,
-                                                          std::nullopt, true);
-        std::erase_if(matching, [&](const auto* event) {
-            return event->kind == CrustFracture ? !showFractures_ : !showMovement_;
-        });
+    if (showFractures_) {
+        const auto fractures = engine::planetEvent::queryPlanetEvents(events, 0.001, CrustFracture, false);
+        matching.insert(matching.end(), fractures.begin(), fractures.end());
+    }
+    if (showMovement_) {
+        const auto movement = engine::planetEvent::queryPlanetEvents(
+            events, engine::surfaceExplorer::surfaceVoxelHeightMeters, TerrainMovement, true);
+        matching.insert(matching.end(), movement.begin(), movement.end());
     }
     const bool hasMatchingNow = !matching.empty();
     if ((showFractures_ || showMovement_) && hasMatchingNow && !hadMatchingEvents_ && !autoFocusPending_) {

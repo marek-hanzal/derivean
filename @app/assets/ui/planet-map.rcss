@@ -98,29 +98,3 @@
 .surface-map-labels {
     justify-content: space-between;
 }
-
-.surface-lid-load-details {
-    display: none;
-    margin-top: 5dp;
-    padding-top: 5dp;
-    border-top: 1dp #2a3448;
-}
-
-.surface-lid-load-details .panel-heading {
-    margin-bottom: 3dp;
-}
-
-.surface-lid-load-readings {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    row-gap: 2dp;
-    column-gap: 16dp;
-    width: 100%;
-}
-
-.surface-lid-load-readings .metric-row {
-    width: 48%;
-    box-sizing: border-box;
-    margin: 0;
-}

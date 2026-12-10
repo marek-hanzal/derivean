@@ -2,7 +2,6 @@
 
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
-#include "regional-lid-load-inspector/fn/PublishRegionalLidLoad.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
@@ -14,8 +13,7 @@
 namespace derivean::application::ui {
 
 void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
-                                     const render::world::PlanetSurfaceMap& map, std::size_t localRegion,
-                                     std::optional<std::size_t> authoritativeCoolingRegion,
+                                     const render::world::PlanetSurfaceMap& map, std::size_t localCellIndex,
                                      bool showSecularThermalLayers) {
     if (document_ == nullptr) {
         return;
@@ -29,18 +27,11 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
     panels->SetProperty("display", navigationOpen ? "block" : "none");
     legend->SetProperty("display", navigationOpen && layer ? "block" : "none");
-    const std::size_t lidLoadRegion = authoritativeCoolingRegion.value_or(localRegion);
-    const std::optional<render::world::RegionalLidLoad> localLidLoad =
-        lidLoadRegion < map.strongestLidLoads.size() ? map.strongestLidLoads[lidLoadRegion] : std::nullopt;
-    publishRegionalLidLoad(*document_, navigationOpen && layer != nullptr && mode == LidLoad, lidLoadRegion,
-                           localLidLoad);
     if (!navigationOpen) {
         return;
     }
     document_->GetElementById("overlay-natural-surface")->SetClass("is-active", mode == NaturalSurface);
     document_->GetElementById("overlay-thermal-state")->SetClass("is-active", mode == ThermalState);
-    document_->GetElementById("overlay-cooling-relief")->SetClass("is-active", mode == CoolingRelief);
-    document_->GetElementById("overlay-lid-load")->SetClass("is-active", mode == LidLoad);
     if (auto* geothermalButton = document_->GetElementById("overlay-geothermal-heat-flux")) {
         geothermalButton->SetProperty("display", showSecularThermalLayers ? "block" : "none");
         geothermalButton->SetClass("is-active", mode == GeothermalHeatFlux);
@@ -81,9 +72,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     if (!layer) {
         return;
     }
-    if (mode == LidLoad) {
-        publishRegionalLidLoadLegend(*document_, *layer, localRegion, map.regionalLayersInterpolated);
-    } else if (mode == GeothermalHeatFlux) {
+    if (mode == GeothermalHeatFlux) {
         const bool highFluxWatts = std::abs(layer->maximum) >= 1000.0;
         const double displayScale = highFluxWatts ? 1.0e-3 : 1.0;
         const char* valueFormat = highFluxWatts ? "%.1f W/m²" : "%.2f mW/m²";
@@ -91,7 +80,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         const char* locationFormat = map.secularLayersInterpolated
                                          ? (highFluxWatts ? "Interpolated %.1f W/m²" : "Interpolated %.2f mW/m²")
                                          : (highFluxWatts ? "Here %.1f W/m²" : "Here %.2f mW/m²");
-        const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        const double localValue = localCellIndex < layer->values.size() ? layer->values[localCellIndex] : 0.0;
         setDocumentElementText(*document_, "surface-map-scale-title", "Geothermal heat flux");
         setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum * displayScale);
         setDocumentElementNumber(*document_, "surface-map-maximum", valueFormat, layer->maximum * displayScale);
@@ -99,7 +88,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
                                  (layer->maximum - layer->minimum) * displayScale);
         setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue * displayScale);
     } else if (mode == MantlePotentialTemperature) {
-        const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        const double localValue = localCellIndex < layer->values.size() ? layer->values[localCellIndex] : 0.0;
         const char* locationFormat = map.secularLayersInterpolated ? "Interpolated %.1f K" : "Here %.1f K";
         setDocumentElementText(*document_, "surface-map-scale-title", "Mantle potential temperature");
         setDocumentElementNumber(*document_, "surface-map-minimum", "%.1f K", layer->minimum);
@@ -107,7 +96,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementNumber(*document_, "surface-map-range", "Δ %.1f K", layer->maximum - layer->minimum);
         setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue);
     } else if (mode == MantleConvection) {
-        const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        const double localValue = localCellIndex < layer->values.size() ? layer->values[localCellIndex] : 0.0;
         const char* locationFormat = map.secularLayersInterpolated ? "Interpolated %+.2f cm/yr" : "Here %+.2f cm/yr";
         setDocumentElementText(*document_, "surface-map-scale-title", "Mantle upwelling / downwelling");
         setDocumentElementNumber(*document_, "surface-map-minimum", "%+.2f cm/yr", layer->minimum);
@@ -115,9 +104,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementNumber(*document_, "surface-map-range", "±%.2f cm/yr", std::abs(layer->maximum));
         setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue);
     } else if (mode == TectonicPlates) {
-        const double localSpeed = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        const double localSpeed = localCellIndex < layer->values.size() ? layer->values[localCellIndex] : 0.0;
         const std::uint32_t localPlateIdentifier =
-            localRegion < map.cellPlateIdentifiers.size() ? map.cellPlateIdentifiers[localRegion] : 0U;
+            localCellIndex < map.cellPlateIdentifiers.size() ? map.cellPlateIdentifiers[localCellIndex] : 0U;
         const std::string countText =
             map.activeTectonicPlateCount == 0U
                 ? std::string("Magma ocean")
@@ -135,7 +124,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementText(*document_, "surface-map-range", countText.c_str());
         setDocumentElementText(*document_, "surface-map-here", localPlateText.c_str());
     } else if (mode == LithosphereStress) {
-        const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
+        const double localValue = localCellIndex < layer->values.size() ? layer->values[localCellIndex] : 0.0;
         const char* locationFormat = map.secularLayersInterpolated ? "Interpolated %.1f MPa" : "Here %.1f MPa";
         setDocumentElementText(*document_, "surface-map-scale-title", "Lithosphere stress");
         setDocumentElementNumber(*document_, "surface-map-minimum", "%.1f MPa", layer->minimum);
@@ -143,20 +132,12 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementNumber(*document_, "surface-map-range", "Δ %.1f MPa", layer->maximum - layer->minimum);
         setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue);
     } else {
-        const bool elevation = mode == CoolingRelief;
-        const bool fineElevation = elevation && std::abs(layer->minimum) < 1.0 && std::abs(layer->maximum) < 1.0;
-        const char* valueFormat = elevation ? (fineElevation ? "%.6f m" : "%.2f m") : "%.3f K";
-        const char* rangeFormat = elevation ? (fineElevation ? "Span %.6f m" : "Span %.2f m") : "Δ %.3f K";
-        const char* locationFormat =
-            map.regionalLayersInterpolated
-                ? (elevation ? (fineElevation ? "Interpolated %.6f m" : "Interpolated %.2f m") : "Interpolated %.3f K")
-                : (elevation ? (fineElevation ? "Here %.6f m" : "Here %.2f m") : "Here %.3f K");
-        const double localValue = localRegion < layer->values.size() ? layer->values[localRegion] : 0.0;
-        setDocumentElementText(*document_, "surface-map-scale-title",
-                               elevation ? "Cooling relief (surface shift)" : "Surface temperature");
-        setDocumentElementNumber(*document_, "surface-map-minimum", valueFormat, layer->minimum);
-        setDocumentElementNumber(*document_, "surface-map-maximum", valueFormat, layer->maximum);
-        setDocumentElementNumber(*document_, "surface-map-range", rangeFormat, layer->maximum - layer->minimum);
+        const double localValue = localCellIndex < layer->values.size() ? layer->values[localCellIndex] : 0.0;
+        const char* locationFormat = map.secularLayersInterpolated ? "Interpolated %.3f K" : "Here %.3f K";
+        setDocumentElementText(*document_, "surface-map-scale-title", "Surface temperature");
+        setDocumentElementNumber(*document_, "surface-map-minimum", "%.3f K", layer->minimum);
+        setDocumentElementNumber(*document_, "surface-map-maximum", "%.3f K", layer->maximum);
+        setDocumentElementNumber(*document_, "surface-map-range", "Δ %.3f K", layer->maximum - layer->minimum);
         setDocumentElementNumber(*document_, "surface-map-here", locationFormat, localValue);
     }
     auto* ramp = document_->GetElementById("surface-map-ramp");

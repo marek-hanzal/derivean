@@ -144,6 +144,11 @@ inline void publishSecularThermalDiagnostics(Rml::ElementDocument& document,
     setDocumentElementNumber(document, "secular-core-boundary-power", "%.1f TW",
                              secular.coreMantleBoundaryTotalPowerWatts * 1.0e-12);
     setDocumentElementNumber(document, "secular-solar-constant", "%.1f W/m²", secular.solarConstantWattsPerSquareMeter);
+    setDocumentElementText(document, "secular-temperature-range",
+                           std::format("{:.1f} / {:.1f} / {:.1f} K", secular.minimumSurfaceTemperatureKelvin,
+                                       secular.meanSurfaceTemperatureKelvin, secular.maximumSurfaceTemperatureKelvin)
+                               .c_str());
+    setDocumentElementNumber(document, "secular-radiated-energy", "%.4e J", secular.cumulativeRadiatedEnergyJoules);
     setDocumentElementNumber(document, "secular-energy-drift", "%+.3e", secular.relativeEnergyBalanceResidual);
     if (auto* secularDrift = document.GetElementById("secular-energy-drift")) {
         secularDrift->SetClass("is-warning", !secular.energyBalanceWithinTolerance);

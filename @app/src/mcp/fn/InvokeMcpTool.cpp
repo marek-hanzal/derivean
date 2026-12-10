@@ -4,7 +4,6 @@
 #include "planet-cell-mcp/fn/PlanetCellQueryFieldOperations.hpp"
 #include "planet-event-mcp/constant/PlanetEventMcpLimits.hpp"
 #include "planet-event/fn/QueryPlanetEvents.hpp"
-#include "post-impact-covered-melt/constant/PostImpactCoveredMeltLimits.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -205,22 +204,6 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
         }
         if (name == "game_reset") {
             tools.reset();
-        }
-    } else if (name == "game_apply_covered_melt" && tools.applyCoveredMelt) {
-        if (!arguments.contains("massFraction") || !arguments["massFraction"].is_number() ||
-            arguments.size() != (arguments.contains("releaseFraction") ? 2U : 1U) ||
-            (arguments.contains("releaseFraction") && !arguments["releaseFraction"].is_number())) {
-            return buildToolError("Supply numeric massFraction and optional numeric releaseFraction.");
-        }
-        const double massFraction = arguments["massFraction"].get<double>();
-        const double releaseFraction = arguments.value("releaseFraction", 1.0);
-        if (!std::isfinite(massFraction) ||
-            std::abs(massFraction) > simulation::postImpact::coveredMeltControlMassFraction ||
-            !std::isfinite(releaseFraction) || releaseFraction < 0.0 || releaseFraction > 1.0) {
-            return buildToolError("The fractions are outside the ranges advertised by tools/list.");
-        }
-        if (const char* error = tools.applyCoveredMelt(massFraction, releaseFraction)) {
-            return buildToolError(error);
         }
     } else if (name == "game_step") {
         if (arguments.size() != 1 || !arguments.contains("seconds") || !arguments["seconds"].is_number()) {

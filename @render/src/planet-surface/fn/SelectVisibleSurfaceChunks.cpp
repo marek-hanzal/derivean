@@ -2,10 +2,10 @@
 
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <numbers>
@@ -30,34 +30,14 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
     double maximumElevation = 0.0;
     if (relief != nullptr) {
         using engine::surfaceExplorer::surfaceVoxelColumnElevationMeters;
+        using engine::surfaceExplorer::surfaceVoxelHeightMeters;
         minimumElevation = maximumElevation = surfaceVoxelColumnElevationMeters(relief->reference);
-        const auto includeColumns = [&](const auto& columns) {
-            for (const auto& column : columns) {
-                const double elevation = surfaceVoxelColumnElevationMeters(column);
-                minimumElevation = std::min(minimumElevation, elevation);
-                maximumElevation = std::max(maximumElevation, elevation);
-            }
-        };
-        if (relief->regions) {
-            includeColumns(relief->regions->columns);
-            if (const auto& deformations = relief->regions->lidDeformations; !deformations.empty()) {
-                std::array<double, ::derivean::simulation::postImpact::postImpactPlanetRegionCount> margins{};
-                for (const auto& deformation : deformations) {
-                    const double margin = std::abs(deformation.firstVolumeCorrectionCubicMetersPerSquareMeter);
-                    margins[deformation.firstRegion] += margin;
-                    margins[deformation.secondRegion] += margin;
-                }
-                for (std::size_t region = 0; region < margins.size(); ++region) {
-                    if (margins[region] == 0.0) {
-                        continue;
-                    }
-                    const double volume = relief->regions->columns[region].volumeChangeCubicMetersPerSquareMeter;
-                    includeColumns(std::array{
-                        engine::surfaceExplorer::makeSurfaceVoxelColumn(volume + margins[region], planetRadiusMeters),
-                        engine::surfaceExplorer::makeSurfaceVoxelColumn(volume - margins[region], planetRadiusMeters),
-                    });
-                }
-            }
+        if (relief->planetaryCells &&
+            engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+            minimumElevation =
+                std::min(minimumElevation, relief->planetaryCells->minimumTopLayer * surfaceVoxelHeightMeters);
+            maximumElevation =
+                std::max(maximumElevation, relief->planetaryCells->maximumTopLayer * surfaceVoxelHeightMeters);
         }
     }
     const double occluderRadius = planetRadiusMeters + minimumElevation;

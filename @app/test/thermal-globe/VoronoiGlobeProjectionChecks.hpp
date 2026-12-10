@@ -1,12 +1,10 @@
 #pragma once
 
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "planet-surface-map/fn/BuildProjectedPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
-#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
-#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
-#include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -64,37 +62,27 @@ namespace derivean::application::test {
 
 [[nodiscard]] inline bool verifyProjectedMapAndGradientContracts(
     const std::shared_ptr<const simulation::sphere::VoronoiSphereGrid>& standardGrid,
-    render::world::PlanetSurfaceMap& projectedStandardOut) {
-    const auto cooling = simulation::postImpact::evaluatePostImpactPlanetCooling(0.0);
-    if (!cooling) {
-        return false;
-    }
-    auto loadedCooling = *cooling;
-    const auto& coarseGrid = simulation::postImpact::postImpactPlanetGrid();
-    loadedCooling.lidBoundaryLoads[0] = {2.0, 0.0, 6.0e6, 12.0e6, 210.0};
-    const auto relief =
-        engine::surfaceExplorer::buildRegionalSurfaceRelief(loadedCooling, simulation::postImpact::surfaceRadiusMeters);
-
-    const auto unrelaxedCoarseGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::coarsePostImpactSubdivisionLevel, simulation::postImpact::surfaceRadiusMeters, 0U);
-    const auto unrelaxedProjected =
-        render::world::buildProjectedPlanetSurfaceMap(unrelaxedCoarseGrid, loadedCooling, relief, 100U);
-    const auto deferredOverlayMap =
-        render::world::buildProjectedPlanetSurfaceMap(standardGrid, loadedCooling, relief, 100U, false);
-    const bool keepsDistinctCoarseGrid =
-        unrelaxedProjected.grid.get() == unrelaxedCoarseGrid.get() && unrelaxedProjected.grid.get() != &coarseGrid &&
-        unrelaxedProjected.regionalLayersInterpolated && deferredOverlayMap.regionalLayersInterpolated &&
-        deferredOverlayMap.tangentVectorsAndStrengths.empty() && deferredOverlayMap.edgeOverlayColorsAndWeights.empty();
+    const std::shared_ptr<const simulation::sphere::VoronoiSphereGrid>& highDetailGrid,
+    render::world::PlanetSurfaceMap& nativeStandardOut, render::world::PlanetSurfaceMap& projectedHighDetailOut) {
+    const auto secularState = simulation::secularThermal::initializeSecularThermalPlanet(
+        {.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}, standardGrid);
 
     const auto started = std::chrono::steady_clock::now();
-    projectedStandardOut = render::world::buildProjectedPlanetSurfaceMap(standardGrid, loadedCooling, relief, 101U);
+    nativeStandardOut = render::world::buildPlanetSurfaceMap(
+        standardGrid, secularState, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, 100U);
+    projectedHighDetailOut = render::world::buildPlanetSurfaceMap(
+        highDetailGrid, secularState, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, 101U);
     const double projectionMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+
+    const bool interpolationFlagsValid =
+        !nativeStandardOut.secularLayersInterpolated && projectedHighDetailOut.secularLayersInterpolated &&
+        nativeStandardOut.grid.get() == standardGrid.get() && projectedHighDetailOut.grid.get() == highDetailGrid.get();
 
     std::size_t activeGradientVectors = 0U;
     std::size_t alignedGradientVectors = 0U;
     for (std::size_t cellIndex = 0U; cellIndex < standardGrid->totalCellCount; ++cellIndex) {
-        const glm::vec4 vector = projectedStandardOut.tangentVectorsAndStrengths[cellIndex];
+        const glm::vec4 vector = nativeStandardOut.tangentVectorsAndStrengths[cellIndex];
         if (vector.w <= 0.0f) {
             continue;
         }
@@ -109,8 +97,8 @@ namespace derivean::application::test {
             const bool isFirst = edge.firstCellIndex == cellIndex;
             const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
             const auto& outward = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-            const double temperatureDrop = projectedStandardOut.temperature.values[cellIndex] -
-                                           projectedStandardOut.temperature.values[neighborIndex];
+            const double temperatureDrop =
+                nativeStandardOut.temperature.values[cellIndex] - nativeStandardOut.temperature.values[neighborIndex];
             hottestNeighborDifference += std::abs(temperatureDrop);
             weightedAlignment += temperatureDrop * simulation::math::computeDotProduct(gradientDirection, outward);
         }
@@ -119,20 +107,17 @@ namespace derivean::application::test {
         }
     }
     std::size_t activeOverlayEdges = 0U;
-    for (const glm::vec4& edgeStyle : projectedStandardOut.edgeOverlayColorsAndWeights) {
+    for (const glm::vec4& edgeStyle : nativeStandardOut.edgeOverlayColorsAndWeights) {
         if (edgeStyle.w > 0.0f) {
             ++activeOverlayEdges;
         }
     }
-    const std::uint32_t loadedRegion = coarseGrid.edges[0].firstCellIndex;
-    const bool preservesAuthoritativeLidLoad = loadedRegion < projectedStandardOut.strongestLidLoads.size() &&
-                                               projectedStandardOut.strongestLidLoads[loadedRegion].has_value();
 
-    const bool passed = keepsDistinctCoarseGrid && preservesAuthoritativeLidLoad && activeGradientVectors > 500U &&
+    const bool passed = interpolationFlagsValid && activeGradientVectors > 500U &&
                         alignedGradientVectors == activeGradientVectors && activeOverlayEdges > 50U;
-    std::printf("[voronoi-globe-projection] distinct42=%d lidLoad=%d vectors=%zu/%zu edges=%zu project=%.2f ms (%s)\n",
-                keepsDistinctCoarseGrid, preservesAuthoritativeLidLoad, alignedGradientVectors, activeGradientVectors,
-                activeOverlayEdges, projectionMilliseconds, passed ? "PASS" : "FAIL");
+    std::printf("[voronoi-globe-projection] flags=%d vectors=%zu/%zu edges=%zu build+project=%.2f ms (%s)\n",
+                interpolationFlagsValid, alignedGradientVectors, activeGradientVectors, activeOverlayEdges,
+                projectionMilliseconds, passed ? "PASS" : "FAIL");
     return passed;
 }
 

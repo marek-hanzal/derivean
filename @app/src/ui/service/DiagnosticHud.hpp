@@ -19,6 +19,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL_gpu.h>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -34,11 +35,6 @@ struct SurfaceSkyObservation;
 namespace derivean::render::world {
 struct PlanetSurfaceMap;
 }
-
-namespace derivean::simulation::postImpact {
-struct PostImpactPlanetCooling;
-struct PostImpactPlanetOrigin;
-} // namespace derivean::simulation::postImpact
 
 namespace derivean::simulation::astronomy {
 struct PlanetaryAstronomyState;
@@ -99,11 +95,11 @@ class DiagnosticHud {
     void publishPlanetGenerationDiagnostics(const PlanetGenerationDiagnosticsReading& reading);
     bool initializeImpactSeedControls();
     std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;
-    void publishPostImpactPlanetOrigin(const simulation::postImpact::PostImpactPlanetOrigin& origin);
-    void publishPlanetSize(const simulation::postImpact::PostImpactPlanetCooling& cooling);
+    void publishPostImpactPlanetOrigin(std::uint64_t impactSeed, double initialMinimumSurfaceTemperatureKelvin,
+                                       double initialMaximumSurfaceTemperatureKelvin);
+    void publishPlanetSize(double referenceRadiusMeters);
     void publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
-                          const render::world::PlanetSurfaceMap& map, std::size_t localRegion,
-                          std::optional<std::size_t> authoritativeCoolingRegion = std::nullopt,
+                          const render::world::PlanetSurfaceMap& map, std::size_t localCellIndex,
                           bool showSecularThermalLayers = false);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;

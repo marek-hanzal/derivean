@@ -90,7 +90,8 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         setDocumentElementText(document, "landing-site-coordinates", cellCoordinates.c_str());
         setDocumentElementNumber(document, "landing-site-elevation", "%+.2f m", cell.elevationMeters);
         setDocumentElementNumber(document, "landing-site-temperature", "%.2f K", cell.surfaceTemperatureKelvin);
-        setDocumentElementNumber(document, "landing-site-solid-depth", "%.1f m", cell.solidDepthMeters);
+        setDocumentElementNumber(document, "landing-site-lithosphere", "%.1f km",
+                                 cell.lithosphereThicknessMeters * 1.0e-3);
         setDocumentElementText(document, "landing-site-solar-time",
                                cell.hasLocalSolarTime ? formatLocalSolarClock(cell.localSolarSecondOfDay).c_str()
                                                       : "--:--:--");
@@ -111,9 +112,6 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         secularSection->SetProperty("display",
                                     showInspectorDiagnostics && reading.secularThermal.has_value() ? "block" : "none");
     }
-    if (auto* ledgerSection = document.GetElementById("surface-conservation-ledger")) {
-        ledgerSection->SetProperty("display", showInspectorDiagnostics ? "block" : "none");
-    }
     if (!showInspectorDiagnostics) {
         return;
     }
@@ -121,33 +119,16 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     const std::string gridCellLabel =
         cell.gridTotalCellCount > 0U
             ? std::format("{} / {} ({}-gon)", cell.gridCellIndex, cell.gridTotalCellCount, cell.gridPolygonSideCount)
-            : std::to_string(cell.regionIndex);
+            : std::to_string(cell.secularCellIndex);
     setDocumentElementText(document, "probe-cell-grid-index", gridCellLabel.c_str());
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
-    setDocumentElementText(document, "probe-cell-region", std::to_string(cell.regionIndex).c_str());
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
     setDocumentElementNumber(document, "probe-cell-temperature", "%.3f K", cell.surfaceTemperatureKelvin);
-    setDocumentElementNumber(document, "probe-cell-solid-depth", "%.2f m", cell.solidDepthMeters);
     setDocumentElementNumber(document, "probe-cell-elevation", "%+.3f m", cell.elevationMeters);
 
     publishSecularThermalDiagnostics(document, reading.secularThermal);
 
-    const auto& ledger = reading.conservationLedger;
-    setDocumentElementText(document, "ledger-geological-eon", std::string(eonName).c_str());
-    setDocumentElementNumber(document, "ledger-radiated-energy", "%.4e J", ledger.radiatedEnergyJoules);
-    setDocumentElementNumber(document, "ledger-absorbed-energy", "%.4e J", ledger.absorbedSolarEnergyJoules);
-    setDocumentElementNumber(document, "ledger-stored-loss", "%.4e J", ledger.storedEnergyLossJoules);
-    setDocumentElementNumber(document, "ledger-relative-residual", "%+.3e", ledger.relativeEnergyBalanceResidual);
-    if (auto* residualElement = document.GetElementById("ledger-relative-residual")) {
-        residualElement->SetClass("is-warning", !ledger.energyBalanceWithinTolerance);
-    }
-    setDocumentElementText(document, "ledger-temperature-range",
-                           std::format("{:.1f} / {:.1f} / {:.1f} K", ledger.minimumSurfaceTemperatureKelvin,
-                                       ledger.areaWeightedMeanSurfaceTemperatureKelvin,
-                                       ledger.maximumSurfaceTemperatureKelvin)
-                               .c_str());
-    setDocumentElementNumber(document, "ledger-solid-volume-change", "%+.3e m³",
-                             ledger.solidLidVolumeChangeCubicMeters);
+    setDocumentElementText(document, "secular-geological-eon", std::string(eonName).c_str());
     setDocumentElementNumber(document, "benchmark-last-step", "%.1f ms", reading.benchmark.lastStepWallMilliseconds);
     setDocumentElementNumber(document, "benchmark-total-time", "%.1f ms",
                              reading.benchmark.cumulativeGenerationWallMilliseconds);

@@ -2,12 +2,11 @@
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "gravity/constant/StandardGravity.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mcp/service/McpSession.hpp"
-#include "planet-conservation/fn/ComputePlanetConservationLedger.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
-#include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
 #include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
@@ -19,9 +18,7 @@
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "planet-surface/schema/PlanetSurfaceSessionState.hpp"
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
-#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
-#include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
-#include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -29,6 +26,8 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "tectonic-events/fn/ReadTectonicPlanetEvents.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -42,7 +41,7 @@ namespace derivean::application {
 namespace {
 
 using namespace engine::surfaceExplorer;
-constexpr double planetSurfaceRadiusMeters = simulation::postImpact::surfaceRadiusMeters;
+constexpr double planetSurfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
 
 } // namespace
 
@@ -69,9 +68,9 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         return 1;
     }
 
-    const std::uint64_t initialImpactSeed = simulation::postImpact::referenceImpactThermalSeed;
-    auto initialPlanet = evaluateSurfaceCooling({{}, initialImpactSeed, std::nullopt});
-    if (!initialPlanet) {
+    const std::uint64_t initialImpactSeed = simulation::secularThermal::defaultPlanetImpactSeed;
+    auto initialPlanet = makeInitialPlanetSecularThermalState(initialImpactSeed);
+    if (!initialPlanet.lastAdvanceSucceeded) {
         std::fprintf(stderr, "[surface] Could not initialize the post-impact planet.\n");
         return 1;
     }
@@ -88,17 +87,14 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.teleport = &teleport;
     session.collision = &collision;
     session.coolingWorker = &coolingWorker;
-    session.explorer = buildSurfaceSpawn();
     session.activeImpactSeed = initialImpactSeed;
-    session.initialPlanet = *initialPlanet;
-    session.coolingReadings = *initialPlanet;
-    session.conservationLedger = simulation::planetConservation::computePlanetConservationLedger(
-        session.coolingReadings, simulation::postImpact::postImpactPlanetGrid());
-    session.terrain.regions = buildRegionalSurfaceRelief(session.coolingReadings, planetSurfaceRadiusMeters);
-    session.secularThermalState = makeInitialPlanetSecularThermalState(session.activeImpactSeed);
-    session.surfaceMap = buildActivePlanetSurfaceMap(session, session.coolingReadings, *session.terrain.regions);
-    session.planetEvents = engine::planetEvent::readRegionalLidEvents(session.coolingReadings, *session.terrain.regions,
-                                                                      planetSurfaceRadiusMeters);
+    session.initialSecularThermalState = initialPlanet;
+    session.secularThermalState = std::move(initialPlanet);
+    session.explorer = buildSurfaceSpawn(session.secularThermalState.grid.get());
+    session.terrain.planetaryCells = buildPlanetarySurfaceRelief(session.secularThermalState.grid);
+    session.surfaceMap = buildActivePlanetSurfaceMap(session);
+    session.planetEvents =
+        engine::planetEvent::readTectonicPlanetEvents(session.secularThermalState, &*session.terrain.planetaryCells);
     session.hasLanded = session.automatedPlayerMcp;
     session.orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
     session.orbitConfiguration.modernSolarCoronaDensityModel =
@@ -106,8 +102,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.astronomy =
         simulation::astronomy::evaluatePlanetSkyAstronomy(session.orbitConfiguration, session.astronomyClock);
 
-    inspector.publishPlanetSize(session.coolingReadings);
-    inspector.publishPostImpactPlanetOrigin(session.coolingReadings.origin);
+    inspector.publishPlanetSize(planetSurfaceRadiusMeters);
+    publishPlanetOriginSummary(inspector, session.initialSecularThermalState);
     const McpTools mcpTools = buildPlanetSurfaceMcpTools(session);
 
     std::jthread highDetailGridPrewarmThread;
@@ -120,7 +116,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         session.navigation.showRegionGrid = true;
         session.navigation.showVectorOverlay = true;
         session.navigation.showEdgeOverlay = true;
-        session.surfaceMap = buildActivePlanetSurfaceMap(session, session.coolingReadings, *session.terrain.regions);
+        session.surfaceMap = buildActivePlanetSurfaceMap(session);
         highDetailGridPrewarmThread = std::jthread([] {
             static_cast<void>(simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
                 simulation::sphere::highDetailPlanetarySubdivisionLevel, planetSurfaceRadiusMeters));
@@ -161,7 +157,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         if (!session.navigation.opened) {
             advanceSurfaceExplorer(collision, session.explorer, readPlanetSurfaceMotion(session.controls),
                                    planetSurfaceRadiusMeters,
-                                   simulation::postImpact::surfaceGravityMetersPerSecondSquared, maximumAltitudeMeters,
+                                   simulation::gravity::standardGravityMetersPerSecondSquared, maximumAltitudeMeters,
                                    std::min(realSeconds, 0.1), &session.terrain);
             updateSurfaceChunkStream(session.stream, session.explorer.chartMeters);
         }

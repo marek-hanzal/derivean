@@ -1,7 +1,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
-#include "post-impact-planet-initial-state/schema/PostImpactPlanetOrigin.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
@@ -27,18 +26,19 @@ std::optional<ImpactSeedStep> DiagnosticHud::takeImpactSeedStep() noexcept {
     return impactSeedControls_ ? impactSeedControls_->takeStep() : std::nullopt;
 }
 
-void DiagnosticHud::publishPostImpactPlanetOrigin(const simulation::postImpact::PostImpactPlanetOrigin& origin) {
+void DiagnosticHud::publishPostImpactPlanetOrigin(std::uint64_t impactSeed,
+                                                  double initialMinimumSurfaceTemperatureKelvin,
+                                                  double initialMaximumSurfaceTemperatureKelvin) {
     if (!document_) {
         return;
     }
-    const auto seedLabel = origin.impactSeed ? std::to_string(*origin.impactSeed) : "Uniform start";
-    setDocumentElementText(*document_, "impact-seed", seedLabel.c_str());
+    setDocumentElementText(*document_, "impact-seed", std::to_string(impactSeed).c_str());
     char temperatureRange[48];
-    std::snprintf(temperatureRange, sizeof(temperatureRange), "%.0f–%.0f K",
-                  origin.initialMinimumSurfaceTemperatureKelvin, origin.initialMaximumSurfaceTemperatureKelvin);
+    std::snprintf(temperatureRange, sizeof(temperatureRange), "%.0f–%.0f K", initialMinimumSurfaceTemperatureKelvin,
+                  initialMaximumSurfaceTemperatureKelvin);
     setDocumentElementText(*document_, "impact-initial-surface-temperature", temperatureRange);
     setDocumentElementNumber(*document_, "impact-core-mass-share", "%.1f%% by mass",
-                             simulation::postImpact::coreMassFraction * 100.0);
+                             simulation::secularThermal::coreMassFraction * 100.0);
 }
 
 } // namespace derivean::application::ui

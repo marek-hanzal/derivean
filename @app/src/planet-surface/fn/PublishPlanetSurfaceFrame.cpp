@@ -11,8 +11,9 @@
 #include "planet-surface-astronomy/fn/ComputePlanetSkyObserverPosition.hpp"
 #include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
 #include "planet-surface-inspector/schema/PlanetSurfaceInspectorReading.hpp"
-#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -27,13 +28,17 @@ namespace {
 using namespace engine::surfaceExplorer;
 using namespace simulation::time;
 using namespace simulation::chronology;
-constexpr double planetSurfaceRadiusMeters = simulation::postImpact::surfaceRadiusMeters;
+constexpr double planetSurfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
 
 } // namespace
 
-std::size_t resolveExplorerRegionIndex(const PlanetSurfaceSessionState& session) {
+std::size_t resolveExplorerCellIndex(const PlanetSurfaceSessionState& session) {
+    if (session.secularThermalState.grid == nullptr || session.secularThermalState.cells.empty()) {
+        return 0U;
+    }
     const auto direction = surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters);
-    return simulation::postImpact::locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
+    return simulation::sphere::locateVoronoiCell(*session.secularThermalState.grid,
+                                                 {direction.x, direction.y, direction.z});
 }
 
 SurfaceSkyObservation readPlanetSurfaceSky(const PlanetSurfaceSessionState& session) {
@@ -60,9 +65,8 @@ ProbedPlanetCell resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState&
     const std::span<const double> displayTemperatures =
         session.navigation.opened ? std::span<const double>(session.surfaceMap.temperature.values)
                                   : std::span<const double>{};
-    return buildProbedPlanetCell(probeDirection, session.coolingReadings, *session.terrain.regions,
-                                 session.confirmedClock, session.astronomy.planet, planetSurfaceRadiusMeters,
-                                 activeGrid, displayTemperatures);
+    return buildProbedPlanetCell(probeDirection, session.secularThermalState, &session.terrain, session.confirmedClock,
+                                 session.astronomy.planet, activeGrid, displayTemperatures);
 }
 
 render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState& session, double realSeconds,
@@ -84,13 +88,17 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
     session.inspector->publishSurfaceMoon(sky.moon);
     session.inspector->publishSurfaceEclipse(sky, !session.navigation.opened);
 
-    const std::size_t region = resolveExplorerRegionIndex(session);
-    const double localTemperature = session.coolingReadings.surfaceTemperaturesKelvin[region];
+    const std::size_t explorerCellIndex = resolveExplorerCellIndex(session);
+    const bool hasCell = explorerCellIndex < session.secularThermalState.cells.size();
+    const double localTemperature =
+        hasCell ? session.secularThermalState.cells[explorerCellIndex].surfaceTemperatureKelvin : 0.0;
+    const double localLithosphereThickness =
+        hasCell ? session.secularThermalState.cells[explorerCellIndex].thermalLithosphereThicknessMeters : 0.0;
     localSurfaceTemperatureKelvinOut = static_cast<float>(localTemperature);
 
     const bool showMapInterface = session.navigation.opened && sessionStage != PlanetSessionStage::Generating;
     session.inspector->publishPlanetMap(showMapInterface, session.navigation.mapMode, session.surfaceMap,
-                                        probedCell.gridCellIndex, probedCell.regionIndex,
+                                        probedCell.gridCellIndex,
                                         session.launchMode == PlanetLaunchMode::GenerationInspector);
     session.inspector->publishPlanetGridControls(
         showMapInterface && session.launchMode == PlanetLaunchMode::GenerationInspector,
@@ -125,7 +133,6 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
         .navigationOpen = session.navigation.opened,
         .computing = session.computing || session.advancing,
         .failed = session.failed,
-        .conservationLedger = session.conservationLedger,
         .benchmark = liveBenchmark,
         .probedCell = probedCell,
         .secularThermal = buildSecularThermalDiagnosticsReading(session.secularThermalState, probedCell.unitDirection),
@@ -133,9 +140,9 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
     if (session.inspector->planetSurfaceInspectorVisible()) {
         session.inspector->publishPlanetSurfaceReadings({
             .playerDirection = playerDirection,
-            .regionIndex = region,
-            .regionalTemperatureKelvin = localTemperature,
-            .regionalSolidDepthMeters = session.coolingReadings.surfaceContraction[region].solidDepthMeters,
+            .cellIndex = explorerCellIndex,
+            .surfaceTemperatureKelvin = localTemperature,
+            .lithosphereThicknessMeters = localLithosphereThickness,
             .groundElevationMeters =
                 readSurfaceExplorerGroundElevationMeters(session.explorer, planetSurfaceRadiusMeters, &session.terrain),
             .altitudeMeters = session.explorer.altitudeMeters,

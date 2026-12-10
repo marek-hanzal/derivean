@@ -12,13 +12,24 @@ namespace derivean::simulation::sphere {
 
 namespace {
 
-DelaunayBarycentricLocation walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& grid,
-                                                             const math::Vector3Double& unitDirection,
-                                                             std::uint32_t startingTriangleIndex) noexcept {
+struct DelaunayWalkResult {
+    DelaunayBarycentricLocation location{};
+    bool converged = false;
+};
+
+[[nodiscard]] bool isBetterNearestCell(double candidateDot, std::uint32_t candidateCell, double bestDot,
+                                       std::uint32_t bestCell) noexcept {
+    return candidateDot > bestDot || (candidateDot == bestDot && candidateCell < bestCell);
+}
+
+DelaunayWalkResult walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& grid,
+                                                    const math::Vector3Double& unitDirection,
+                                                    std::uint32_t startingTriangleIndex) noexcept {
     std::uint32_t currentTriangleIndex = startingTriangleIndex;
     double signedVolume0 = 0.0;
     double signedVolume1 = 0.0;
     double signedVolume2 = 0.0;
+    bool converged = false;
 
     for (std::uint32_t walkStep = 0; walkStep < 24U; ++walkStep) {
         const DelaunayTriangle& triangle = grid.triangles[currentTriangleIndex];
@@ -31,6 +42,7 @@ DelaunayBarycentricLocation walkDelaunayFromStartingTriangle(const VoronoiSphere
         signedVolume2 = math::computeDotProduct(unitDirection, math::computeCrossProduct(vertex2, vertex0));
 
         if (signedVolume0 >= -1.0e-13 && signedVolume1 >= -1.0e-13 && signedVolume2 >= -1.0e-13) {
+            converged = true;
             break;
         }
         if (signedVolume0 <= signedVolume1 && signedVolume0 <= signedVolume2) {
@@ -60,17 +72,46 @@ DelaunayBarycentricLocation walkDelaunayFromStartingTriangle(const VoronoiSphere
     for (std::uint32_t cornerSlot = 1U; cornerSlot < 3U; ++cornerSlot) {
         const std::uint32_t candidateCell = matchedTriangle.vertexIndices[cornerSlot];
         const double candidateDot = math::computeDotProduct(unitDirection, grid.cellDirections[candidateCell]);
-        if (candidateDot > bestVertexDot) {
+        if (isBetterNearestCell(candidateDot, candidateCell, bestVertexDot, nearestCellIndex)) {
             bestVertexDot = candidateDot;
             nearestCellIndex = candidateCell;
         }
     }
 
-    return DelaunayBarycentricLocation{
-        currentTriangleIndex,
-        nearestCellIndex,
-        matchedTriangle.vertexIndices,
-        weights,
+    // Refine across immediate Voronoi neighbors under strict (dot, -cellIndex) total order so exact
+    // boundary ties and near-edge early stops resolve identically regardless of starting triangle hint.
+    if (grid.cellPolygonVertexCounts.size() == grid.totalCellCount &&
+        grid.cellNeighborIndices.size() == grid.totalCellCount) {
+        for (std::uint32_t ascentStep = 0U; ascentStep < 8U; ++ascentStep) {
+            std::uint32_t improvedCell = nearestCellIndex;
+            double improvedDot = bestVertexDot;
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[nearestCellIndex];
+            const auto& neighbors = grid.cellNeighborIndices[nearestCellIndex];
+            for (std::uint8_t neighborSlot = 0U; neighborSlot < neighborCount; ++neighborSlot) {
+                const std::uint32_t neighborCell = neighbors[neighborSlot];
+                const double neighborDot = math::computeDotProduct(unitDirection, grid.cellDirections[neighborCell]);
+                if (isBetterNearestCell(neighborDot, neighborCell, improvedDot, improvedCell)) {
+                    improvedDot = neighborDot;
+                    improvedCell = neighborCell;
+                }
+            }
+            if (improvedCell == nearestCellIndex) {
+                break;
+            }
+            nearestCellIndex = improvedCell;
+            bestVertexDot = improvedDot;
+        }
+    }
+
+    return DelaunayWalkResult{
+        .location =
+            DelaunayBarycentricLocation{
+                currentTriangleIndex,
+                nearestCellIndex,
+                matchedTriangle.vertexIndices,
+                weights,
+            },
+        .converged = converged,
     };
 }
 
@@ -106,8 +147,8 @@ DelaunayBarycentricLocation locateDelaunayBarycentric(const VoronoiSphereGrid& g
         activeNodeIndex = bestChild;
     }
 
-    return walkDelaunayFromStartingTriangle(grid, unitDirection,
-                                            grid.hierarchyNodes[activeNodeIndex].leafTriangleIndex);
+    return walkDelaunayFromStartingTriangle(grid, unitDirection, grid.hierarchyNodes[activeNodeIndex].leafTriangleIndex)
+        .location;
 }
 
 DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(const VoronoiSphereGrid& grid,
@@ -117,10 +158,11 @@ DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(const VoronoiSpher
         const double alignment =
             math::computeDotProduct(unitDirection, grid.triangles[hintTriangleIndex].centroidDirection);
         if (alignment > 0.85) {
-            const DelaunayBarycentricLocation location =
-                walkDelaunayFromStartingTriangle(grid, unitDirection, hintTriangleIndex);
-            hintTriangleIndex = location.triangleIndex;
-            return location;
+            const DelaunayWalkResult walk = walkDelaunayFromStartingTriangle(grid, unitDirection, hintTriangleIndex);
+            if (walk.converged) {
+                hintTriangleIndex = walk.location.triangleIndex;
+                return walk.location;
+            }
         }
     }
     const DelaunayBarycentricLocation location = locateDelaunayBarycentric(grid, unitDirection);

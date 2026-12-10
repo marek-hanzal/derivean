@@ -1,7 +1,6 @@
 #pragma once
 
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
-#include "planet-surface-map/schema/RegionalLidLoad.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 #include "tectonic-plates/schema/PlateBoundaryKind.hpp"
 
@@ -9,7 +8,6 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <memory>
-#include <optional>
 #include <vector>
 
 namespace derivean::render::world {
@@ -23,16 +21,12 @@ struct PlanetSurfaceMap {
     std::uint64_t visualRevision = 0U;
     std::vector<glm::vec4> emissionColors;
     PlanetSurfaceMapLayer temperature;
-    PlanetSurfaceMapLayer elevation;
-    PlanetSurfaceMapLayer lidLoad;
     PlanetSurfaceMapLayer geothermalHeatFlux;
     PlanetSurfaceMapLayer mantlePotentialTemperature;
     PlanetSurfaceMapLayer mantleConvection;
     PlanetSurfaceMapLayer tectonicPlates;
     PlanetSurfaceMapLayer lithosphereStress;
-    // True when 42-region cooling/relief/lid-load layers were barycentrically resampled onto a different grid.
-    bool regionalLayersInterpolated = false;
-    // True when secular layers were barycentrically resampled from a different-resolution simulation grid.
+    // True when authoritative simulation layers were barycentrically resampled onto a different display grid.
     bool secularLayersInterpolated = false;
     // Authoritative physical horizontal mantle flow velocities (m/s) resampled onto surfaceMap.grid.
     std::vector<glm::vec3> mantleHorizontalVelocitiesMetersPerSecond;
@@ -42,7 +36,6 @@ struct PlanetSurfaceMap {
     std::vector<glm::vec3> tectonicPlateVelocitiesMetersPerSecond;
     std::vector<simulation::tectonicPlates::PlateBoundaryKind> tectonicEdgeBoundaryKinds;
     std::vector<float> tectonicEdgeDamages;
-    std::vector<std::optional<RegionalLidLoad>> strongestLidLoads;
     // Per-cell unit world-space tangent vector (xyz) and normalized visual strength in [0, 1] (w).
     std::vector<glm::vec4> tangentVectorsAndStrengths;
     // Per-undirected-edge sRGB overlay color (xyz) and screen-space stroke weight multiplier (w, 0 = hidden).

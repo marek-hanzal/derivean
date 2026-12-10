@@ -3,10 +3,11 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
-#include "post-impact-planet/fn/EvaluatePostImpactPlanetCooling.hpp"
-#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
-#include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
+#include "sphere/constant/PlanetaryGridResolution.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 
 #include <algorithm>
@@ -20,39 +21,30 @@ template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>
 bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, float aspectRatio,
                                  const RenderFrame& renderFrame, const ReadPixel& readPixel,
                                  const UnmapPixels& unmapPixels) {
-    using namespace simulation::postImpact;
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
+    constexpr double surfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
     const auto direction = glm::normalize(engine::camera::computeActiveCameraPosition(camera));
-    auto regionalCooling = evaluatePostImpactPlanetCooling(0.0);
-    if (!regionalCooling) {
-        return false;
+    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        simulation::sphere::coarsePostImpactSubdivisionLevel, surfaceRadiusMeters);
+    auto secularState = simulation::secularThermal::initializeSecularThermalPlanet(
+        {.subdivisionLevel = simulation::sphere::coarsePostImpactSubdivisionLevel}, grid);
+    // Distinct geothermal flux values ensure shader switches layers cleanly instead of reusing temperature colors.
+    for (std::size_t cellIndex = 0U; cellIndex < secularState.cells.size(); ++cellIndex) {
+        secularState.cells[cellIndex].geothermalHeatFluxWattsPerSquareMeter =
+            0.05 + 0.02 * static_cast<double>(cellIndex);
+        secularState.cells[cellIndex].mantlePotentialTemperatureKelvin =
+            1'500.0 + 15.0 * static_cast<double>(cellIndex);
     }
-    // Independent elevation values make it possible to detect if the shader reads temperature colors instead.
-    for (std::size_t region = 0; region < regionalCooling->surfaceContraction.size(); ++region) {
-        regionalCooling->surfaceContraction[region].volumeChangeCubicMetersPerSquareMeter =
-            -0.003 * static_cast<double>(region);
-    }
-    const auto& edges = postImpactPlanetGrid().edges;
-    const auto centeredRegion = locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
-    for (std::size_t edgeIndex = 0; edgeIndex < edges.size(); ++edgeIndex) {
-        const auto& edge = edges[edgeIndex];
-        if (edge.firstCellIndex != centeredRegion && edge.secondCellIndex != centeredRegion) {
-            continue;
-        }
-        regionalCooling->lidBoundaryLoads[edgeIndex] = {2.0, 0.0, 6e6, 12e6, 210.0};
-        break;
-    }
-    const auto map = render::world::buildPlanetSurfaceMap(
-        *regionalCooling, engine::surfaceExplorer::buildRegionalSurfaceRelief(*regionalCooling, surfaceRadiusMeters));
-    const auto readsLandingRegion = [&](const engine::camera::CameraState& view,
-                                        engine::camera::OrbitalDiagnosticOverlayMode mode,
-                                        const render::world::PlanetSurfaceMapLayer& layer) {
+    const auto map = render::world::buildPlanetSurfaceMap(grid, secularState, ThermalState, 1U);
+    const auto readsLandingCell = [&](const engine::camera::CameraState& view,
+                                      engine::camera::OrbitalDiagnosticOverlayMode mode,
+                                      const render::world::PlanetSurfaceMapLayer& layer) {
         const auto landing = engine::surfaceExplorer::pickSurfaceDestination(view, {0.5f, 0.5f}, aspectRatio);
         if (!landing || !renderFrame(view, 100.0f, &map, false, std::nullopt, mode)) {
             return false;
         }
-        const auto region = locatePostImpactPlanetRegion({landing->x, landing->y, landing->z});
-        const auto expected = layer.colors[region] * 255.0f;
+        const auto cell = simulation::sphere::locateVoronoiCell(*grid, {landing->x, landing->y, landing->z});
+        const auto expected = layer.colors[cell] * 255.0f;
         const auto pixel = readPixel(0, 0);
         unmapPixels();
         return std::abs(pixel[0] - expected.r) < 2.0f && std::abs(pixel[1] - expected.g) < 2.0f &&
@@ -62,27 +54,26 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     flatCamera.orbitalFlatMapEnabled = true;
     flatCamera.orbitalFlatCenterLonRadians = std::atan2(-direction.z, direction.x);
     flatCamera.orbitalFlatCenterLatRadians = std::asin(direction.y);
-    const bool temperatureMatches = readsLandingRegion(camera, ThermalState, map.temperature) &&
-                                    readsLandingRegion(flatCamera, ThermalState, map.temperature);
-    const bool reliefMatches = readsLandingRegion(camera, CoolingRelief, map.elevation) &&
-                               readsLandingRegion(flatCamera, CoolingRelief, map.elevation);
-    const bool lidLoadMatches = map.lidLoad.values[centeredRegion] == 12e6 &&
-                                readsLandingRegion(camera, LidLoad, map.lidLoad) &&
-                                readsLandingRegion(flatCamera, LidLoad, map.lidLoad);
-    const bool regionMatches = temperatureMatches && reliefMatches && lidLoadMatches;
-    std::printf(
-        "[thermal-globe-legend] CPU region matches sphere and flat map (temperature=%d relief=%d lid load=%d): %s\n",
-        temperatureMatches, reliefMatches, lidLoadMatches, regionMatches ? "PASS" : "FAIL");
+    const bool temperatureMatches = readsLandingCell(camera, ThermalState, map.temperature) &&
+                                    readsLandingCell(flatCamera, ThermalState, map.temperature);
+    const bool fluxMatches = readsLandingCell(camera, GeothermalHeatFlux, map.geothermalHeatFlux) &&
+                             readsLandingCell(flatCamera, GeothermalHeatFlux, map.geothermalHeatFlux);
+    const bool mantleMatches = readsLandingCell(camera, MantlePotentialTemperature, map.mantlePotentialTemperature) &&
+                               readsLandingCell(flatCamera, MantlePotentialTemperature, map.mantlePotentialTemperature);
+    const bool cellMatches = temperatureMatches && fluxMatches && mantleMatches;
+    std::printf("[thermal-globe-legend] CPU cell matches sphere and flat map (temperature=%d flux=%d mantle=%d): %s\n",
+                temperatureMatches, fluxMatches, mantleMatches, cellMatches ? "PASS" : "FAIL");
 
     // Center both projections on a real cell edge. A uniform fill isolates the stroke from temperature contrast.
+    const auto& edges = grid->edges;
     const auto& midpoint = std::ranges::min_element(edges, {}, [](const auto& edge) {
                                return std::abs(edge.midpointDirection.coordinateY);
                            })->midpointDirection;
-    PostImpactPlanetCooling uniformCooling{};
-    uniformCooling.surfaceTemperaturesKelvin.fill(100.0);
-    const auto uniformMap = render::world::buildPlanetSurfaceMap(
-        uniformCooling, engine::surfaceExplorer::buildRegionalSurfaceRelief(
-                            uniformCooling, simulation::postImpact::surfaceRadiusMeters));
+    auto uniformState = secularState;
+    for (auto& cell : uniformState.cells) {
+        cell.surfaceTemperatureKelvin = 100.0;
+    }
+    const auto uniformMap = render::world::buildPlanetSurfaceMap(grid, uniformState, ThermalState, 2U);
     const auto strokeWidth = [&](const engine::camera::CameraState& view) {
         if (!renderFrame(view, 100.0f, &uniformMap, false)) {
             return 0;
@@ -121,20 +112,25 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     const auto stable = [](int first, int second) {
         return first > 0 && first <= 5 && second > 0 && second <= 5 && std::abs(first - second) <= 1;
     };
-    const bool grid = stable(sphereWidth, sphereZoomedWidth) && stable(flatWidth, flatZoomedWidth);
+    const bool gridStable = stable(sphereWidth, sphereZoomedWidth) && stable(flatWidth, flatZoomedWidth);
     std::printf("[thermal-globe-grid] sphere %d/%d px, flat %d/%d px across zoom levels (%s)\n", sphereWidth,
-                sphereZoomedWidth, flatWidth, flatZoomedWidth, grid ? "PASS" : "FAIL");
-    return regionMatches && grid;
+                sphereZoomedWidth, flatWidth, flatZoomedWidth, gridStable ? "PASS" : "FAIL");
+    return cellMatches && gridStable;
 }
 
 template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>
 bool verifyThermalGlobeAxis(int drawableHeight, const RenderFrame& renderFrame, const ReadPixel& readPixel,
                             const UnmapPixels& unmapPixels) {
-    simulation::postImpact::PostImpactPlanetCooling uniformCooling{};
-    uniformCooling.surfaceTemperaturesKelvin.fill(100.0);
+    constexpr double surfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        simulation::sphere::coarsePostImpactSubdivisionLevel, surfaceRadiusMeters);
+    auto uniformState = simulation::secularThermal::initializeSecularThermalPlanet(
+        {.subdivisionLevel = simulation::sphere::coarsePostImpactSubdivisionLevel}, grid);
+    for (auto& cell : uniformState.cells) {
+        cell.surfaceTemperatureKelvin = 100.0;
+    }
     const auto uniformMap = render::world::buildPlanetSurfaceMap(
-        uniformCooling, engine::surfaceExplorer::buildRegionalSurfaceRelief(
-                            uniformCooling, simulation::postImpact::surfaceRadiusMeters));
+        grid, uniformState, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, 3U);
     engine::camera::CameraState camera{};
     camera.orbitalElevationRadians = 0.0f;
     const auto projectHeightToRow = [drawableHeight](const engine::camera::CameraState& view, float heightAboveCenter) {

@@ -5,7 +5,7 @@
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
@@ -72,7 +72,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
     const auto observer = engine::camera::computeActiveCameraPosition(camera);
     constexpr float globeRadius = engine::globe::orbitalGlobeRenderRadius;
     constexpr float metersPerOrbitalUnit =
-        static_cast<float>(::derivean::simulation::postImpact::surfaceRadiusMeters / globeRadius);
+        static_cast<float>(::derivean::simulation::secularThermal::planetReferenceRadiusMeters / globeRadius);
     ThermalGlobeUniforms uniforms{
         .inverseViewProjection = glm::inverse(viewProjection),
         .cameraPositionAndRadius = {observer, globeRadius},

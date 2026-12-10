@@ -57,14 +57,13 @@ double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer,
     if (!relief) {
         return 0.0;
     }
-    const auto worldDirection = surfaceDirectionToWorld(explorer, chartUp(explorer.chartMeters, radiusMeters));
-    if (!relief->regions) {
-        return sampleSurfaceReliefElevationMeters(*relief, worldDirection, radiusMeters);
+    if (!relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+        return surfaceVoxelColumnElevationMeters(relief->reference);
     }
     const auto cell = glm::ivec2(glm::floor(explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter)));
     const auto center = readSurfaceVoxelCellCenterMeters(cell) / radiusMeters;
-    const auto voxelDirection = surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y});
-    return sampleSurfaceReliefElevationMeters(*relief, worldDirection, radiusMeters, voxelDirection);
+    const auto voxelDirection = glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
+    return sampleSurfaceReliefElevationMeters(*relief, voxelDirection, radiusMeters);
 }
 
 SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, double radiusMeters,

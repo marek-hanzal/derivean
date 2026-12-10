@@ -124,7 +124,7 @@ target("derivean-gpu-tests")
         "src/surface-eclipse-look/**.cpp", "src/eclipse-hud/**.cpp",
         "src/planet-surface-navigation/**.cpp", "src/planet-surface-input/**.cpp", "src/planet-surface-teleport/**.cpp",
         "src/planet-event-map/**.cpp", "src/planet-event-cluster/**.cpp",
-        "src/planet-map-inspector/**.cpp", "src/regional-lid-load-inspector/**.cpp", "src/post-impact-origin-inspector/**.cpp")
+        "src/planet-map-inspector/**.cpp", "src/post-impact-origin-inspector/**.cpp")
     add_includedirs("src", "test")
     add_deps("derivean-engine", "derivean-render")
     add_packages("libsdl3", "rmlui")

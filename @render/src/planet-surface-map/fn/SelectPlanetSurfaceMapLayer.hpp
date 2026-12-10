@@ -14,12 +14,6 @@ namespace derivean::render::world {
     if (mode == ThermalState) {
         return available(map.temperature);
     }
-    if (mode == CoolingRelief) {
-        return available(map.elevation);
-    }
-    if (mode == LidLoad) {
-        return available(map.lidLoad);
-    }
     if (mode == GeothermalHeatFlux) {
         return available(map.geothermalHeatFlux);
     }

@@ -23,7 +23,6 @@ struct McpTools {
     std::function<void()> reset;
     std::function<nlohmann::json(double minimumMeters, std::optional<engine::planetEvent::PlanetEventKind>)>
         findPlanetEvents{};
-    std::function<const char*(double massFraction, double releaseFraction)> applyCoveredMelt{};
     std::function<McpToolCallOutcome(const PlanetCellLookupRequest&)> readPlanetCell{};
     std::function<McpToolCallOutcome(const PlanetCellQueryRequest&)> queryPlanetCells{};
 };

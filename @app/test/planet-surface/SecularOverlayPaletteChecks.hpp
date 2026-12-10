@@ -19,7 +19,7 @@
 namespace derivean::application::test {
 
 [[nodiscard]] inline bool verifyConvectionPaletteVectorsAndZeroBoundary(
-    const simulation::sphere::VoronoiSphereGrid& fineGrid, const render::world::PlanetSurfaceMap& projectedFineMap,
+    const simulation::sphere::VoronoiSphereGrid& fineGrid, const render::world::PlanetSurfaceMap& nativeFineMap,
     Rml::Element* rampElement) {
     const auto nanSequentialColor = render::world::surfaceMapColor(std::numeric_limits<double>::quiet_NaN());
     const auto nanDivergingColor = render::world::divergingConvectionColor(std::numeric_limits<double>::quiet_NaN());
@@ -33,9 +33,9 @@ namespace derivean::application::test {
         rampElement->GetChild(8)->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(39, 4, 8, 255);
 
     bool flowVectorsAlignedWithVelocity = false;
-    for (std::size_t cellIndex = 0U; cellIndex < projectedFineMap.tangentVectorsAndStrengths.size(); ++cellIndex) {
-        const glm::vec4 arrow = projectedFineMap.tangentVectorsAndStrengths[cellIndex];
-        const glm::vec3 velocity = projectedFineMap.mantleHorizontalVelocitiesMetersPerSecond[cellIndex];
+    for (std::size_t cellIndex = 0U; cellIndex < nativeFineMap.tangentVectorsAndStrengths.size(); ++cellIndex) {
+        const glm::vec4 arrow = nativeFineMap.tangentVectorsAndStrengths[cellIndex];
+        const glm::vec3 velocity = nativeFineMap.mantleHorizontalVelocitiesMetersPerSecond[cellIndex];
         const float speed = glm::length(velocity);
         if (arrow.w > 0.1f && speed > 1.0e-18f) {
             const auto& direction = fineGrid.cellDirections[cellIndex];
@@ -52,48 +52,32 @@ namespace derivean::application::test {
     bool zeroDivergenceBoundaryHighlighted = false;
     for (std::size_t edgeIndex = 0U; edgeIndex < fineGrid.edges.size(); ++edgeIndex) {
         const auto& edge = fineGrid.edges[edgeIndex];
-        const double firstValue = projectedFineMap.mantleConvection.values[edge.firstCellIndex];
-        const double secondValue = projectedFineMap.mantleConvection.values[edge.secondCellIndex];
+        const double firstValue = nativeFineMap.mantleConvection.values[edge.firstCellIndex];
+        const double secondValue = nativeFineMap.mantleConvection.values[edge.secondCellIndex];
         if (((firstValue > 0.0 && secondValue <= 0.0) || (firstValue <= 0.0 && secondValue > 0.0)) &&
-            projectedFineMap.edgeOverlayColorsAndWeights[edgeIndex].w > 0.5f) {
+            nativeFineMap.edgeOverlayColorsAndWeights[edgeIndex].w > 0.5f) {
             zeroDivergenceBoundaryHighlighted = true;
             break;
         }
     }
 
     return vikPaletteEndpointsMatch && flowVectorsAlignedWithVelocity && zeroDivergenceBoundaryHighlighted &&
-           projectedFineMap.mantleConvection.minimum < 0.0 && projectedFineMap.mantleConvection.maximum > 0.0 &&
-           projectedFineMap.mantleConvection.minimum == -projectedFineMap.mantleConvection.maximum &&
-           !projectedFineMap.mantleHorizontalVelocitiesMetersPerSecond.empty();
-}
-
-[[nodiscard]] inline bool verifyDeferredOverlayAndEmptySecularFallback(
-    const render::world::PlanetSurfaceMap& deferredProjectedMap) {
-    if (!deferredProjectedMap.regionalLayersInterpolated || !deferredProjectedMap.tangentVectorsAndStrengths.empty() ||
-        !deferredProjectedMap.edgeOverlayColorsAndWeights.empty() || deferredProjectedMap.grid == nullptr) {
-        return false;
-    }
-    auto fallbackMap = deferredProjectedMap;
-    fallbackMap.secularLayersInterpolated = true;
-    render::world::attachSecularThermalLayers(simulation::secularThermal::SecularThermalPlanetState{},
-                                              engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, fallbackMap);
-    return !fallbackMap.secularLayersInterpolated &&
-           fallbackMap.tangentVectorsAndStrengths.size() == deferredProjectedMap.grid->totalCellCount &&
-           fallbackMap.edgeOverlayColorsAndWeights.size() == deferredProjectedMap.grid->edges.size();
+           nativeFineMap.mantleConvection.minimum < 0.0 && nativeFineMap.mantleConvection.maximum > 0.0 &&
+           nativeFineMap.mantleConvection.minimum == -nativeFineMap.mantleConvection.maximum &&
+           !nativeFineMap.mantleHorizontalVelocitiesMetersPerSecond.empty();
 }
 
 template <typename ElementLookup, typename ClickElement>
 [[nodiscard]] inline bool verifySecularOverlayAndSimulationTabHud(
     ui::DiagnosticHud& hud, Rml::Context* context, const simulation::sphere::VoronoiSphereGrid& fineGrid,
     const simulation::secularThermal::SecularThermalPlanetState& secularSample,
-    render::world::PlanetSurfaceMap& projectedFineMap, const render::world::PlanetSurfaceMap& highDetailSecularMap,
-    const render::world::PlanetSurfaceMap& nativeCoarseMap, const PlanetGenerationDiagnosticsReading& reading,
-    std::size_t probedFineGridCellIndex, std::size_t probedFineRegionIndex, ElementLookup&& element,
+    render::world::PlanetSurfaceMap& nativeFineMap, const render::world::PlanetSurfaceMap& highDetailSecularMap,
+    const PlanetGenerationDiagnosticsReading& reading, std::size_t probedFineGridCellIndex, ElementLookup&& element,
     ClickElement&& clickElement) {
     const bool secularOverlayClicked = clickElement("overlay-geothermal-heat-flux");
     const auto secularOverlaySelected = hud.consumePendingOrbitalDiagnosticOverlayMode();
-    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, projectedFineMap,
-                         probedFineGridCellIndex, probedFineRegionIndex, true);
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, nativeFineMap,
+                         probedFineGridCellIndex, true);
     context->Update();
     const bool locationOnlyShowsProbeOnGlobe =
         element("surface-cell-probe")->IsVisible(true) && !element("surface-explorer-readings")->IsVisible(true) &&
@@ -104,33 +88,33 @@ template <typename ElementLookup, typename ClickElement>
         element("probe-cell-mantle-flow")->GetInnerRML().find("cm/yr") != std::string::npos &&
         element("probe-cell-mantle-viscosity")->GetInnerRML().find("Pa·s") != std::string::npos;
 
-    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::CoolingRelief, projectedFineMap,
-                         probedFineGridCellIndex, probedFineRegionIndex, true);
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, nativeFineMap,
+                         probedFineGridCellIndex, true);
     context->Update();
-    const bool projectedCoolingReliefLabelsValid =
-        element("surface-map-scale-title")->GetInnerRML() == "Cooling relief (surface shift)" &&
-        element("surface-map-here")->GetInnerRML().find("Interpolated ") == 0U &&
-        element("planet-grid-toggle-vectors")->GetInnerRML() == "Surface thermal gradient [V]";
-    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, nativeCoarseMap,
-                         probedFineRegionIndex, probedFineRegionIndex, true);
-    context->Update();
-    const bool nativeRegionalHereLabelValid =
+    const bool nativeThermalHereLabelValid =
+        element("surface-map-scale-title")->GetInnerRML() == "Surface temperature" &&
         element("surface-map-here")->GetInnerRML().find("Here ") == 0U &&
         element("planet-grid-toggle-vectors")->GetInnerRML() == "Surface thermal gradient [V]";
+
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, highDetailSecularMap, 0U,
+                         true);
+    context->Update();
+    const bool interpolatedThermalHereLabelValid =
+        element("surface-map-here")->GetInnerRML().find("Interpolated ") == 0U;
 
     const bool convectionOverlayClicked = clickElement("overlay-mantle-convection");
     const auto convectionOverlaySelected = hud.consumePendingOrbitalDiagnosticOverlayMode();
     render::world::refreshPlanetSurfaceMapGradientOverlays(
-        engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, projectedFineMap);
-    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, projectedFineMap,
-                         probedFineGridCellIndex, probedFineRegionIndex, true);
+        engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, nativeFineMap);
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, nativeFineMap,
+                         probedFineGridCellIndex, true);
     context->Update();
     const bool paletteAndVectorsValid =
-        verifyConvectionPaletteVectorsAndZeroBoundary(fineGrid, projectedFineMap, element("surface-map-ramp"));
+        verifyConvectionPaletteVectorsAndZeroBoundary(fineGrid, nativeFineMap, element("surface-map-ramp"));
     const bool exactHereLabel =
-        !projectedFineMap.secularLayersInterpolated && element("surface-map-here")->GetInnerRML().find("Here ") == 0U;
+        !nativeFineMap.secularLayersInterpolated && element("surface-map-here")->GetInnerRML().find("Here ") == 0U;
     hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, highDetailSecularMap, 0U,
-                         probedFineRegionIndex, true);
+                         true);
     context->Update();
     const bool interpolatedHereLabel = highDetailSecularMap.secularLayersInterpolated &&
                                        element("surface-map-here")->GetInnerRML().find("Interpolated ") == 0U;
@@ -143,17 +127,16 @@ template <typename ElementLookup, typename ClickElement>
 
     const bool simulationTabClicked = clickElement("surface-inspect-simulation");
     context->Update();
-    const bool contractsValid =
-        verifySecularDiagnosticsAndFallbackContracts(hud, context, secularSample, projectedFineMap, reading,
-                                                     probedFineGridCellIndex, probedFineRegionIndex, element);
-    const bool tectonicOverlaysValid = verifyTectonicPlateAndStressOverlays(
-        hud, context, fineGrid, secularSample, projectedFineMap, highDetailSecularMap, probedFineGridCellIndex,
-        probedFineRegionIndex, element, clickElement);
+    const bool contractsValid = verifySecularDiagnosticsAndFallbackContracts(hud, context, secularSample, nativeFineMap,
+                                                                             reading, probedFineGridCellIndex, element);
+    const bool tectonicOverlaysValid =
+        verifyTectonicPlateAndStressOverlays(hud, context, fineGrid, secularSample, nativeFineMap, highDetailSecularMap,
+                                             probedFineGridCellIndex, element, clickElement);
 
     const bool simulationTabReadoutsValid =
         simulationTabClicked && contractsValid && tectonicOverlaysValid &&
         element("surface-secular-thermal")->IsVisible(true) &&
-        element("surface-conservation-ledger")->IsVisible(true) &&
+        element("secular-geological-eon")->GetInnerRML() == "Phanerozoic" &&
         element("secular-thermal-regime")->GetInnerRML() == "Solid mantle (lockup 0.91 Myr)" &&
         element("secular-mantle-temperature")->GetInnerRML() == "1580.1 K" &&
         element("secular-lower-mantle-contrast")->GetInnerRML() == "1625.0 K · Δ221.4 K" &&
@@ -165,7 +148,7 @@ template <typename ElementLookup, typename ClickElement>
     context->Update();
     return secularOverlayClicked &&
            secularOverlaySelected == engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux &&
-           locationOnlyShowsProbeOnGlobe && projectedCoolingReliefLabelsValid && nativeRegionalHereLabelValid &&
+           locationOnlyShowsProbeOnGlobe && nativeThermalHereLabelValid && interpolatedThermalHereLabelValid &&
            convectionOverlayValid && simulationTabReadoutsValid && backToLocationTab;
 }
 

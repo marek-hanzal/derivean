@@ -8,14 +8,15 @@
 #include "eclipse/CenteredSolarShadow.hpp"
 
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "post-impact-cooling/fn/EvaluatePostImpactCooling.hpp"
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
-#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "sphere/constant/PlanetaryGridResolution.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "thermal-globe/PreviewSpaceSkyFixture.hpp"
 
@@ -32,7 +33,7 @@ namespace derivean::application::test {
 
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     using namespace engine::surfaceExplorer;
-    constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
+    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
     if (!verifySurfaceExplorerMotion() || !verifySurfaceFlightControls() || !verifySurfaceDestination() ||
         !verifyChunkTransitions() || !verifySurfaceCollisionStreaming()) {
         return false;
@@ -48,11 +49,8 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    const auto initial = simulation::postImpact::evaluatePostImpactCooling(0.0);
-    const auto cooled = simulation::postImpact::evaluatePostImpactCooling(86'400.0);
-    if (!initial || !cooled) {
-        return false;
-    }
+    constexpr double initialSurfaceTemperatureKelvin = 4'000.0;
+    constexpr double cooledSurfaceTemperatureKelvin = 2'300.0;
     SurfaceChunkStream stream{};
     SurfaceExplorer explorer;
     updateSurfaceChunkStream(stream, explorer.chartMeters);
@@ -126,11 +124,11 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
 
     std::array<int, 2> hot{}, cold{};
     double elapsedMilliseconds = 0.0;
-    if (!sampleFrame(initial->surfaceTemperatureKelvin, true, elapsedMilliseconds, hot)) {
+    if (!sampleFrame(initialSurfaceTemperatureKelvin, true, elapsedMilliseconds, hot)) {
         return false;
     }
     const int hotContrast = nearSurfaceContrast;
-    if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold)) {
+    if (!sampleFrame(cooledSurfaceTemperatureKelvin, true, elapsedMilliseconds, cold)) {
         return false;
     }
     std::printf("[planet-surface] voxel grain contrast %d/%d levels (hot/cooled), %d at distance\n", hotContrast,
@@ -140,7 +138,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
     std::printf("[planet-surface] sky %d/%d and ground %d/%d at %.1f/%.1f K\n", hot[0], cold[0], hot[1], cold[1],
-                initial->surfaceTemperatureKelvin, cooled->surfaceTemperatureKelvin);
+                initialSurfaceTemperatureKelvin, cooledSurfaceTemperatureKelvin);
     if (hot[0] != cold[0] || hot[1] <= cold[1] + 12 || cold[1] <= cold[0] + 4) {
         return false;
     }
@@ -148,7 +146,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         explorer.altitudeMeters = altitude;
         std::array<double, 9> timings{};
         for (auto& frameTime : timings) {
-            if (!sampleFrame(cooled->surfaceTemperatureKelvin, false, frameTime, cold)) {
+            if (!sampleFrame(cooledSurfaceTemperatureKelvin, false, frameTime, cold)) {
                 return false;
             }
         }
@@ -161,32 +159,34 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         }
     }
 
-    const auto& grid = simulation::postImpact::postImpactPlanetGrid();
-    const auto& boundary = grid.edges.front();
+    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        simulation::sphere::standardPlanetarySubdivisionLevel, radius);
+    const auto& boundary = grid->edges.front();
     const auto vector = [](auto direction) {
         return glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
     };
     const auto edgeCenter =
         glm::normalize(vector(boundary.voronoiStartDirection) + vector(boundary.voronoiEndDirection));
-    const auto towardHigher = glm::normalize(vector(grid.cellDirections[boundary.secondCellIndex]) -
-                                             vector(grid.cellDirections[boundary.firstCellIndex]));
+    const auto towardHigher = glm::normalize(vector(grid->cellDirections[boundary.secondCellIndex]) -
+                                             vector(grid->cellDirections[boundary.firstCellIndex]));
     explorer = placeSurfaceExplorer(edgeCenter - 6.0 * towardHigher / radius);
     explorer.yawRadians = std::atan2(glm::dot(towardHigher, explorer.east), -glm::dot(towardHigher, explorer.south));
     SurfaceRelief terrain{};
-    terrain.regions.emplace();
-    terrain.regions->columns[boundary.firstCellIndex] = makeSurfaceVoxelColumn(-32.0, radius);
+    terrain.planetaryCells = buildPlanetarySurfaceRelief(grid);
+    terrain.planetaryCells->cellColumns[boundary.firstCellIndex] = makeSurfaceVoxelColumn(-32.0);
+    refreshPlanetarySurfaceReliefBounds(*terrain.planetaryCells);
     for (double altitude : {24.0, 100'000.0}) {
         explorer.altitudeMeters = altitude;
         explorer.pitchRadians = altitude < 100.0 ? -0.5 : -0.3;
-        const bool covered = sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain);
+        const bool covered = sampleFrame(cooledSurfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain);
         std::array<double, 9> timings{};
         for (auto& frameTime : timings) {
-            if (!sampleFrame(cooled->surfaceTemperatureKelvin, false, frameTime, cold, &terrain)) {
+            if (!sampleFrame(cooledSurfaceTemperatureKelvin, false, frameTime, cold, &terrain)) {
                 return false;
             }
         }
         std::sort(timings.begin(), timings.end());
-        std::printf("[planet-surface] across a 32 m regional step at %.0f m: %zu visible chunks, median %.2f ms, roof "
+        std::printf("[planet-surface] across a 32 m L=4 step at %.0f m: %zu visible chunks, median %.2f ms, roof "
                     "and wall cover=%d\n",
                     altitude, renderer.visibleChunkCount(), timings[timings.size() / 2], covered);
         if (!covered) {
@@ -201,17 +201,17 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     explorer.yawRadians = 0.5 * std::numbers::pi;
     const double wallEastMeters = -radius * glm::dot(towardHigher, explorer.up) / glm::dot(towardHigher, explorer.east);
     const double snappedWall = std::round(wallEastMeters * surfaceCellsPerMeter) / surfaceCellsPerMeter;
-    if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, snappedWall)) {
+    if (!sampleFrame(cooledSurfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, snappedWall)) {
         return false;
     }
     const auto verifyGrid = [&](const char* face, SurfaceVoxelGridProbe& probe, const SurfaceRelief* relief) {
-        if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, relief, std::nullopt, false,
+        if (!sampleFrame(cooledSurfaceTemperatureKelvin, true, elapsedMilliseconds, cold, relief, std::nullopt, false,
                          &probe)) {
             return false;
         }
         const auto gridOff = probe.brightness;
-        return sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, relief, std::nullopt,
-                           true, &probe) &&
+        return sampleFrame(cooledSurfaceTemperatureKelvin, true, elapsedMilliseconds, cold, relief, std::nullopt, true,
+                           &probe) &&
                verifySurfaceVoxelGridProbe(face, gridOff, probe.brightness);
     };
     constexpr double halfCellMeters = 0.5 / surfaceCellsPerMeter;

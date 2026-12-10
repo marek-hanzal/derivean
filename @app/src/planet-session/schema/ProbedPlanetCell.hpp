@@ -8,7 +8,7 @@ namespace derivean::application {
 
 struct ProbedPlanetCell {
     glm::dvec3 unitDirection{1.0, 0.0, 0.0};
-    std::size_t regionIndex = 0U;
+    std::size_t secularCellIndex = 0U;
     std::size_t gridCellIndex = 0U;
     std::size_t gridTotalCellCount = 0U;
     std::uint8_t gridPolygonSideCount = 0U;
@@ -17,7 +17,7 @@ struct ProbedPlanetCell {
     double longitudeDegrees = 0.0;
     double surfaceTemperatureKelvin = 0.0;
     double projectedSurfaceTemperatureKelvin = 0.0;
-    double solidDepthMeters = 0.0;
+    double lithosphereThicknessMeters = 0.0;
     double elevationMeters = 0.0;
     double localSolarSecondOfDay = 0.0;
     bool hasLocalSolarTime = false;

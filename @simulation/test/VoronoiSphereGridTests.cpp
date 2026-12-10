@@ -26,7 +26,7 @@ namespace {
     double bestDot = -2.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
         const double dotValue = math::computeDotProduct(probeDirection, grid.cellDirections[cellIndex]);
-        if (dotValue > bestDot) {
+        if (dotValue > bestDot || (dotValue == bestDot && cellIndex < bruteForceNearest)) {
             bestDot = dotValue;
             bruteForceNearest = cellIndex;
         }
@@ -128,6 +128,39 @@ void verifyVoronoiSphereGeometry(int& failureCount) {
     }
     requireSimulationCondition(failureCount, locatorExact,
                                "Delaunay hierarchical + walk locator matches exact brute-force nearest Voronoi cell");
+
+    // Verify exact Voronoi boundary tie-breaking is invariant across starting triangle hints.
+    bool boundaryTiesInvariant = true;
+    for (std::uint32_t triangleIndex = 0U; triangleIndex < grid.triangles.size(); ++triangleIndex) {
+        const auto& triangle = grid.triangles[triangleIndex];
+        for (std::uint32_t edgeSlot = 0U; edgeSlot < 3U; ++edgeSlot) {
+            const std::uint32_t neighborTriangle = triangle.neighborTriangleIndices[edgeSlot];
+            if (neighborTriangle <= triangleIndex) {
+                continue;
+            }
+            const std::uint32_t firstVertex = triangle.vertexIndices[edgeSlot];
+            const std::uint32_t secondVertex = triangle.vertexIndices[(edgeSlot + 1U) % 3U];
+            const math::Vector3Double edgeMidpoint = math::normalizeVector(
+                math::addVectors(grid.cellDirections[firstVertex], grid.cellDirections[secondVertex]));
+            std::uint32_t hintFirst = triangleIndex;
+            std::uint32_t hintSecond = neighborTriangle;
+            const std::uint32_t unhinted = sphere::locateVoronoiCell(grid, edgeMidpoint);
+            const std::uint32_t fromFirst =
+                sphere::locateDelaunayBarycentricWithHint(grid, edgeMidpoint, hintFirst).nearestCellIndex;
+            const std::uint32_t fromSecond =
+                sphere::locateDelaunayBarycentricWithHint(grid, edgeMidpoint, hintSecond).nearestCellIndex;
+            if (unhinted != fromFirst || unhinted != fromSecond ||
+                unhinted != findBruteForceNearestVoronoiCell(grid, edgeMidpoint)) {
+                boundaryTiesInvariant = false;
+                break;
+            }
+        }
+        if (!boundaryTiesInvariant) {
+            break;
+        }
+    }
+    requireSimulationCondition(failureCount, boundaryTiesInvariant,
+                               "Shared-edge Voronoi ties resolve identically regardless of starting triangle hint");
 }
 
 void verifyPlanetarySubdivisionLevels(int& failureCount) {
@@ -185,16 +218,51 @@ void verifyPlanetarySubdivisionLevels(int& failureCount) {
         bool locatorMatchesBruteForce = sharedGrid != nullptr;
         if (sharedGrid != nullptr) {
             const std::uint64_t seed = 9001ULL + subdivisionLevel * 101ULL;
+            std::uint32_t hintTriangleIndex = 0U;
             for (std::uint64_t sampleIndex = 0ULL; sampleIndex < 128ULL; ++sampleIndex) {
                 const math::Vector3Double probeDirection = math::normalizeVector(math::Vector3Double{
                     math::sampleDeterministicSignedUnit(seed, sampleIndex * 3ULL + 1ULL),
                     math::sampleDeterministicSignedUnit(seed, sampleIndex * 3ULL + 2ULL),
                     math::sampleDeterministicSignedUnit(seed, sampleIndex * 3ULL + 3ULL),
                 });
-                if (sphere::locateVoronoiCell(*sharedGrid, probeDirection) !=
-                    findBruteForceNearestVoronoiCell(*sharedGrid, probeDirection)) {
+                const std::uint32_t expectedCell = findBruteForceNearestVoronoiCell(*sharedGrid, probeDirection);
+                const std::uint32_t hintedCell =
+                    sphere::locateDelaunayBarycentricWithHint(*sharedGrid, probeDirection, hintTriangleIndex)
+                        .nearestCellIndex;
+                if (sphere::locateVoronoiCell(*sharedGrid, probeDirection) != expectedCell ||
+                    hintedCell != expectedCell) {
                     locatorMatchesBruteForce = false;
                     break;
+                }
+            }
+            // Exercise the >24-step non-converged hint fallback inside the 0.85 alignment cone on fine L=5 meshes.
+            if (subdivisionLevel == sphere::highDetailPlanetarySubdivisionLevel) {
+                const math::Vector3Double targetDirection = sharedGrid->cellDirections[0U];
+                std::uint32_t distantConeHint = 0U;
+                bool foundDistantConeHint = false;
+                for (std::uint32_t triangleIndex = 0U; triangleIndex < sharedGrid->triangles.size(); ++triangleIndex) {
+                    const double alignment = math::computeDotProduct(
+                        targetDirection, sharedGrid->triangles[triangleIndex].centroidDirection);
+                    if (alignment > 0.855 && alignment < 0.870) {
+                        distantConeHint = triangleIndex;
+                        foundDistantConeHint = true;
+                        break;
+                    }
+                }
+                const sphere::DelaunayBarycentricLocation unhintedLocation =
+                    sphere::locateDelaunayBarycentric(*sharedGrid, targetDirection);
+                const sphere::DelaunayBarycentricLocation resolvedLocation =
+                    sphere::locateDelaunayBarycentricWithHint(*sharedGrid, targetDirection, distantConeHint);
+                const bool weightsMatch =
+                    std::abs(resolvedLocation.barycentricWeights[0] - unhintedLocation.barycentricWeights[0]) <
+                        1.0e-12 &&
+                    std::abs(resolvedLocation.barycentricWeights[1] - unhintedLocation.barycentricWeights[1]) <
+                        1.0e-12 &&
+                    std::abs(resolvedLocation.barycentricWeights[2] - unhintedLocation.barycentricWeights[2]) < 1.0e-12;
+                if (!foundDistantConeHint || resolvedLocation.nearestCellIndex != 0U ||
+                    resolvedLocation.triangleIndex != unhintedLocation.triangleIndex ||
+                    distantConeHint != unhintedLocation.triangleIndex || !weightsMatch) {
+                    locatorMatchesBruteForce = false;
                 }
             }
         }

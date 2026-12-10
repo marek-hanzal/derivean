@@ -1,6 +1,6 @@
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 
-#include "post-impact-lid-deformation/constant/PostImpactLidDeformationGeometry.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -8,76 +8,48 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 
 #include <array>
-#include <limits>
+#include <cstdint>
+#include <glm/geometric.hpp>
+#include <optional>
 #include <stdexcept>
 
 namespace derivean::engine::surfaceExplorer {
 
 namespace {
 
-[[nodiscard]] bool mayOverlapProjectedArea(const std::array<glm::dvec3, 4>& corners, glm::dvec3 up, glm::dvec3 east,
-                                           glm::dvec3 south, glm::dvec2 halfExtentMeters, double radiusMeters) {
-    glm::dvec2 minimum{std::numeric_limits<double>::infinity()};
-    glm::dvec2 maximum = -minimum;
-    int front = 0;
-    for (const auto& direction : corners) {
-        const double depth = glm::dot(direction, up);
-        if (depth <= 0.0) {
-            continue;
-        }
-        ++front;
-        const auto footprint =
-            (radiusMeters / depth) * glm::dvec2{glm::dot(direction, east), glm::dot(direction, south)};
-        minimum = glm::min(minimum, footprint);
-        maximum = glm::max(maximum, footprint);
-    }
-    if (front == 0) {
-        return false;
-    }
-    // Inside one tangent hemisphere the projected extrema lie at the corners.
-    return front != static_cast<int>(corners.size()) ||
-           (minimum.x <= halfExtentMeters.x && maximum.x >= -halfExtentMeters.x && minimum.y <= halfExtentMeters.y &&
-            maximum.y >= -halfExtentMeters.y);
-}
-
 [[nodiscard]] std::optional<float> findUniformElevation(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
                                                         double radiusMeters, glm::ivec2 minimumCell) {
     if (!relief) {
         return 0.0f;
     }
+    if (!relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+        return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->reference));
+    }
+    const auto& planetary = *relief->planetaryCells;
+    if (planetary.isUniformElevation) {
+        return static_cast<float>(surfaceVoxelColumnElevationMeters(planetary.cellColumns.front()));
+    }
     constexpr int width = static_cast<int>(cellsPerSurfaceChunkSide);
     const auto worldCorner = [&](int east, int south) {
         const auto chart = glm::dvec2(minimumCell + glm::ivec2{east, south}) / (radiusMeters * surfaceCellsPerMeter);
-        return surfaceDirectionToWorld(explorer, {chart.x, 1.0, chart.y});
+        return glm::normalize(surfaceDirectionToWorld(explorer, {chart.x, 1.0, chart.y}));
     };
     const std::array corners{worldCorner(-1, -1), worldCorner(width + 1, -1), worldCorner(-1, width + 1),
                              worldCorner(width + 1, width + 1)};
-    if (!relief->regions) {
-        return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->reference));
-    }
-    const auto regionAt = [](glm::dvec3 direction) {
-        return ::derivean::simulation::postImpact::locatePostImpactPlanetRegion(
-            {direction.x, direction.y, direction.z});
+    std::uint32_t hintTriangleIndex = 0U;
+    const auto cellAt = [&](glm::dvec3 direction) {
+        return simulation::sphere::locateDelaunayBarycentricWithHint(
+                   *planetary.grid, {direction.x, direction.y, direction.z}, hintTriangleIndex)
+            .nearestCellIndex;
     };
-    const std::size_t region = regionAt(corners.front());
-    // A spherical Voronoi cell is an intersection of half spaces through the sphere centre.
-    for (std::size_t corner = 1; corner < corners.size(); ++corner) {
-        if (regionAt(corners[corner]) != region) {
+    const std::uint32_t firstCell = cellAt(corners.front());
+    // A spherical Voronoi cell is convex (an intersection of half-spaces through the sphere center).
+    for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
+        if (cellAt(corners[cornerIndex]) != firstCell) {
             return std::nullopt;
         }
     }
-    const double bankWidth = ::derivean::simulation::postImpact::lidDeformationBankWidthMeters;
-    for (const auto& deformation : relief->regions->lidDeformations) {
-        if (deformation.firstVolumeCorrectionCubicMetersPerSquareMeter == 0.0 ||
-            (region != deformation.firstRegion && region != deformation.secondRegion)) {
-            continue;
-        }
-        if (mayOverlapProjectedArea(corners, deformation.up, deformation.east, deformation.south,
-                                    {bankWidth, 0.5 * bankWidth}, radiusMeters)) {
-            return std::nullopt;
-        }
-    }
-    return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->regions->columns[region]));
+    return static_cast<float>(surfaceVoxelColumnElevationMeters(planetary.cellColumns[firstCell]));
 }
 
 } // namespace
@@ -96,13 +68,21 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explo
     };
     // Sample one extra cell on each side so we emit only exposed faces, including across tile joins.
     std::array<std::array<float, width + 2>, width + 2> elevations{};
+    std::uint32_t hintTriangleIndex = 0U;
     const auto sampleElevation = [&](int east, int south) {
         if (!relief) {
             return 0.0f;
         }
+        if (!relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+            return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->reference));
+        }
+        const auto& planetary = *relief->planetaryCells;
         const auto center = readSurfaceVoxelCellCenterMeters(minimumCell + glm::ivec2{east, south}) / radiusMeters;
-        const auto direction = surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y});
-        return static_cast<float>(sampleSurfaceReliefElevationMeters(*relief, direction, radiusMeters));
+        const auto direction = glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
+        const std::uint32_t cellIndex = simulation::sphere::locateDelaunayBarycentricWithHint(
+                                            *planetary.grid, {direction.x, direction.y, direction.z}, hintTriangleIndex)
+                                            .nearestCellIndex;
+        return static_cast<float>(surfaceVoxelColumnElevationMeters(planetary.cellColumns[cellIndex]));
     };
     auto uniformElevation = findUniformElevation(explorer, relief, radiusMeters, minimumCell);
     if (!uniformElevation) {

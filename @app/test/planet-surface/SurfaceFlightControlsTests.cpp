@@ -1,10 +1,11 @@
 #include "SurfaceFlightControlsTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
+#include "gravity/constant/StandardGravity.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "post-impact-initial-state/constant/PostImpactReference.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -23,7 +24,7 @@ namespace derivean::application::test {
 namespace {
 
 using namespace engine::surfaceExplorer;
-constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
+constexpr double radiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
 
 } // namespace
 
@@ -99,7 +100,7 @@ bool verifySurfaceFlightControls() {
 
     constexpr double releaseAltitudeMeters = 20.0;
     constexpr double fallSeconds = 0.5;
-    constexpr double gravity = simulation::postImpact::surfaceGravityMetersPerSecondSquared;
+    constexpr double gravity = simulation::gravity::standardGravityMetersPerSecondSquared;
     explorer.flying = true;
     explorer.altitudeMeters = releaseAltitudeMeters;
     event.key = {.type = SDL_EVENT_KEY_DOWN, .timestamp = 1'000'000'000, .key = SDLK_SPACE};
