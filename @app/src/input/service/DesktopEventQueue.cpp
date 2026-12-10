@@ -43,7 +43,7 @@ bool SDLCALL DesktopEventQueue::preserveResize(void* context, SDL_Event* event) 
     const auto& queue = *static_cast<const DesktopEventQueue*>(context);
     if ((event->type == SDL_EVENT_WINDOW_RESIZED || event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
         event->window.windowID == queue.windowIdentifier_) {
-        // SDL 3.4.20 coalesces native sizes by type and window ID before pushing them.
+        // SDL 3.4.22 coalesces native sizes by type and window ID before pushing them.
         // Store these sizes under a private type until polling. SDL's native window observers
         // have already received the resize. See the SDL event sources in docs/credits.md.
         const SDL_Point size{event->window.data1, event->window.data2};

@@ -50,7 +50,7 @@ SDL_GPUTexture* loadEmbeddedCoronalDensityTexture(SDL_GPUDevice* graphicsDevice)
         SDL_CancelGPUCommandBuffer(commands);
         return nullptr;
     }
-    // SDL 3.4.20 Metal uploads use the texture's packed width and slice height.
+    // SDL 3.4.22 Metal uploads use the texture's packed width and slice height.
     // D3D12 SDL realigns the packed source for hardware that requires padding.
     const SDL_GPUTextureTransferInfo source{.transfer_buffer = transfer.get()};
     const SDL_GPUTextureRegion destination{
