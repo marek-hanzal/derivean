@@ -1,4 +1,4 @@
-// 269 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
+// 270 lines. Regional roof, wall and ground checks share the same occupied columns.
 #include "GpuContractTests.hpp"
 #include "VerifyRegionalLidDeformation.hpp"
 #include "VerifyTranslatedCrustColumn.hpp"
@@ -99,6 +99,7 @@ using namespace render::world;
     const auto& upper = relief.regions->columns[edge.secondCellIndex];
     const auto& previousLower = rest.columns[edge.firstCellIndex];
     const auto& previousUpper = rest.columns[edge.secondCellIndex];
+    if (!lower.solidBaseLayer || !upper.solidBaseLayer || !previousLower.solidBaseLayer || !previousUpper.solidBaseLayer) return false;
     const bool occupiedCover = lower.topLayer == low.topLayer && upper.topLayer == high.topLayer &&
         lower.topLayer - previousLower.topLayer == -2 && upper.topLayer - previousUpper.topLayer == 2 &&
         lower.topLayer - *lower.solidBaseLayer == previousLower.topLayer - *previousLower.solidBaseLayer &&

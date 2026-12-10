@@ -150,7 +150,15 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     context->Update();
     const bool global = element("planet-event-panel")->IsVisible(true) && element("surface-map-scale")->IsVisible(true) &&
         !element("surface-crosshair")->IsVisible(true) && element("surface-clock-state")->GetInnerRML() == "Generating";
-    if (!click("surface-inspect-planet") || !element("surface-inspector-planet")->IsVisible(true)) return false;
+    const bool planetPressed = click("surface-inspect-planet");
+    context->Update();
+    const bool planetVisible = element("surface-inspector-planet")->IsVisible(true);
+    if (!planetPressed || !planetVisible) {
+        const auto* hover = context->GetHoverElement();
+        std::printf("[surface-hud-layout] Planet tab input=%d page=%d hover=%s\n",
+            planetPressed, planetVisible, hover ? hover->GetId().c_str() : "[none]");
+        return false;
+    }
     auto* scroll = element("surface-inspector-scroll");
     const auto cursor = center(*scroll) / pixelDensity;
     SDL_Event wheel{};
