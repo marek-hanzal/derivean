@@ -1,16 +1,33 @@
 #include "regional-lid-events/fn/ReadRegionalLidEvents.hpp"
 
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "post-impact-planet/schema/PostImpactPlanetCooling.hpp"
 #include "regional-lid-deformation/fn/ReadRegionalLidVoxelStep.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+
+#include <glm/geometric.hpp>
 
 namespace derivean::engine::planetEvent {
 
 std::vector<PlanetEvent> readRegionalLidEvents(const simulation::postImpact::PostImpactPlanetCooling& cooling,
     const surfaceExplorer::RegionalSurfaceRelief& relief, double radiusMeters) {
-    if (!cooling.lidDeformation || relief.lidDeformations.empty()) return {};
+    std::vector<PlanetEvent> events;
+    if (const auto& melt = cooling.meltCooling; melt && melt->coverDisplacementsMeters[0] != melt->coverDisplacementsMeters[1]) {
+        const auto& edge = simulation::postImpact::postImpactPlanetGrid().edges[melt->edgeIndex];
+        const auto edgeStart = edge.voronoiStartDirection;
+        const auto edgeEnd = edge.voronoiEndDirection;
+        const auto location = glm::normalize(glm::dvec3{edgeStart.coordinateX + edgeEnd.coordinateX,
+            edgeStart.coordinateY + edgeEnd.coordinateY, edgeStart.coordinateZ + edgeEnd.coordinateZ});
+        const auto first = relief.columns[melt->regions[0]].topLayer;
+        const auto second = relief.columns[melt->regions[1]].topLayer;
+        events.push_back({"melt-edge-" + std::to_string(melt->edgeIndex) + "-cover", PlanetEventKind::TerrainMovement,
+            "Pressure-driven crust displacement", location, std::nullopt, 0.0,
+            melt->coverDisplacementsMeters[1] - melt->coverDisplacementsMeters[0],
+            (second - first) * surfaceExplorer::surfaceVoxelHeightMeters});
+    }
+    if (!cooling.lidDeformation || relief.lidDeformations.empty()) return events;
 
     const auto& lid = *cooling.lidDeformation;
-    std::vector<PlanetEvent> events;
     for (std::size_t index = 0; index < lid.contactCount; ++index) {
         const auto& contact = lid.shear.contacts[index];
         const auto& bands = contact.bands;

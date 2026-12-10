@@ -45,13 +45,6 @@ namespace {
     };
     const std::array corners{worldCorner(-1, -1), worldCorner(width + 1, -1),
         worldCorner(-1, width + 1), worldCorner(width + 1, width + 1)};
-    if (relief->columnWidthCells > 0) {
-        constexpr int columns = ::derivean::simulation::postImpact::postImpactPatchColumnsPerSide;
-        const double halfPatch = static_cast<double>(columns * relief->columnWidthCells / 2) / surfaceCellsPerMeter;
-        if (mayOverlapProjectedArea(corners, relief->up, relief->east, relief->south, glm::dvec2{halfPatch}, radiusMeters)) {
-            return std::nullopt;
-        }
-    }
     if (!relief->regions) return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->reference));
     const auto regionAt = [](glm::dvec3 direction) {
         return ::derivean::simulation::postImpact::locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
@@ -91,7 +84,7 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explo
         if (!relief) return 0.0f;
         const auto center = readSurfaceVoxelCellCenterMeters(minimumCell + glm::ivec2{east, south}) / radiusMeters;
         const auto direction = surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y});
-        return static_cast<float>(sampleBaseSurfaceReliefElevationMeters(*relief, direction, radiusMeters));
+        return static_cast<float>(sampleSurfaceReliefElevationMeters(*relief, direction, radiusMeters));
     };
     auto uniformElevation = findUniformElevation(explorer, relief, radiusMeters, minimumCell);
     if (!uniformElevation) {

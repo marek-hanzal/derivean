@@ -117,29 +117,10 @@ target("derivean-gpu-tests")
     set_default(false)
     add_rules("embed-application-resources")
     add_files("test/**.cpp", "src/frame/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "src/cooling-telemetry/**.cpp",
-        "src/segregation-inspector/**.cpp", "src/mixture-inspector/**.cpp", "src/settling-enthalpy-inspector/**.cpp",
-        "src/closed-settling-inspector/**.cpp", "src/settled-cooling-inspector/**.cpp",
-        "src/settling-interface-inspector/**.cpp", "src/cooling-settling-inspector/**.cpp",
-        "src/elastic-sample-inspector/**.cpp", "src/flow-driven-shear-inspector/**.cpp",
-        "src/pressure-driven-shear-inspector/**.cpp", "src/viscous-momentum-inspector/**.cpp",
-        "src/connected-column-inspector/**.cpp", "src/plastic-shear-inspector/**.cpp",
-        "src/free-surface-bending-inspector/service/**.cpp", "src/free-surface-crack-contact-inspector/service/**.cpp",
-        "src/inclined-shear-inspector/**.cpp", "src/granular-slope-inspector/**.cpp",
-        "src/granular-pile-inspector/**.cpp",
-        "src/granular-surface-inspector/**.cpp", "src/granular-surface-view/**.cpp",
-        "src/thermal-column-pair-inspector/**.cpp", "src/thermal-buoyancy-inspector/**.cpp",
-        "src/thermal-circulation-inspector/**.cpp",
-        "src/post-impact-inspector/**.cpp", "src/post-impact-cooling-inspector/**.cpp",
-        "src/planet-surface-astronomy/**.cpp", "src/planet-surface-heating/**.cpp",
-        "src/planet-surface-clock/**.cpp", "src/planet-surface-inspector/**.cpp",
-        "src/planet-melt-transfer-inspector/**.cpp", "src/planet-covered-melt-inspector/**.cpp",
-        "src/free-surface-inspector/fn/PublishStripProfile.cpp",
+        "src/planet-surface-astronomy/**.cpp", "src/planet-surface-clock/**.cpp", "src/planet-surface-inspector/**.cpp",
         "src/planet-surface-navigation/**.cpp", "src/planet-surface-input/**.cpp", "src/planet-surface-teleport/**.cpp",
         "src/planet-event-map/**.cpp", "src/planet-event-cluster/**.cpp",
         "src/planet-map-inspector/**.cpp", "src/regional-lid-load-inspector/**.cpp", "src/post-impact-origin-inspector/**.cpp",
-        "src/planet-surface-shear/**.cpp",
-        "src/planet-surface-drop/**.cpp",
-        "src/planet-surface-strip/**.cpp",
         "tool/AblationExperimentRunner.cpp", "tool/ablation/**.cpp")
     remove_files("test/surface/geometry/**.cpp")
     add_includedirs("src", "test", "tool")

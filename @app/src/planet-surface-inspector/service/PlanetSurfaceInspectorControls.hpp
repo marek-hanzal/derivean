@@ -26,8 +26,8 @@ private:
     Rml::Element* inspector_ = nullptr;
     Rml::Element* scroll_ = nullptr;
     Rml::Element* toggleButton_ = nullptr;
-    std::array<Rml::Element*, 3> tabs_{};
-    std::array<Rml::Element*, 3> pages_{};
+    std::array<Rml::Element*, 2> tabs_{};
+    std::array<Rml::Element*, 2> pages_{};
     bool visible_ = false;
     std::optional<bool> visibilityChange_;
 };

@@ -48,7 +48,7 @@ namespace derivean::application::test {
     const auto center = cooling.lidDeformation->sharedRegionIndex;
     const auto& direction = grid.cellDirections[center];
     const auto explorer = placeSurfaceExplorer({direction.coordinateX, direction.coordinateY, direction.coordinateZ});
-    SurfaceRelief relief{explorer.east, explorer.up, explorer.south, 0, {}, {}};
+    SurfaceRelief relief{};
     relief.regions = shifted;
     const double height = surfaceVoxelColumnElevationMeters(shifted.columns[center]);
     const double displacement = height - surfaceVoxelColumnElevationMeters(unshifted.columns[center]);

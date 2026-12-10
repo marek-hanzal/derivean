@@ -136,11 +136,13 @@ PostImpactMeltCoolingReading readPostImpactMeltCooling(const PostImpactPlanetSes
     const double startAge = time::toTotalSeconds(startClock);
     const double finishAge = time::toTotalSeconds(time::advanceSimulationClock(startClock, event.flow.durationSeconds));
     const bool complete = event.checkpoints > releaseSubsteps;
-    PostImpactMeltCoolingReading result{layer.regions, {}, {}, startAge, finishAge,
-        event.netMassTowardSecondKilograms, event.netEnthalpyTowardSecondJoules, event.flow.initial.compressionEnergyJoules,
+    PostImpactMeltCoolingReading result{layer.regions, {}, {}, startAge, finishAge, event.flow.durationSeconds,
+        event.netMassTowardSecondKilograms, event.netEnthalpyTowardSecondJoules,
+        event.flow.initial.compressionEnergyJoules + event.flow.initial.coverGravitationalEnergyJoules,
         state.compressionEnergyJoules, complete ? 0.0 : state.kineticEnergyJoules, complete ? state.kineticEnergyJoules : 0.0,
         complete ? layer.referenceDensityKilogramsPerCubicMeter * layer.crossSectionSquareMeters * layer.centerDistanceMeters *
-            state.faceVelocityMetersPerSecond : 0.0, complete};
+            state.faceVelocityMetersPerSecond : 0.0, complete, layer.edgeIndex, state.pressureAnomaliesPascals,
+        state.coverDisplacementsMeters, state.coverGravitationalEnergyJoules};
     for (std::size_t side = 0; side < layer.regions.size(); ++side) {
         const auto region = layer.regions[side];
         const double area = grid.cellAreasSquareMeters[region];

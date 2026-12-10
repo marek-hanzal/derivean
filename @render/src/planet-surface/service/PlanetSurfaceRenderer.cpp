@@ -11,7 +11,6 @@
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-voxel-mesh/fn/ConfigureSurfaceVoxelMesh.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 
@@ -113,11 +112,10 @@ bool PlanetSurfaceRenderer::uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands
 
 bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
     const SurfaceExplorer& explorer, const SurfaceChunkStream& stream, double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio,
-    const SpaceSkyLayout& skyLayout, const SurfaceHeatingPatch* heatingPatch,
+    const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
     SurfaceDepthProjection* depthProjection, bool showVoxelGrid) {
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
-    const auto* relief = heatingPatch != nullptr ? &heatingPatch->relief : nullptr;
     const auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
     selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief);
     const auto viewUp = glm::cross(view.right, view.look);
@@ -137,10 +135,6 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     };
     surface.voxelGridVisible = showVoxelGrid;
     if (depthProjection) *depthProjection = {surface.viewProjection, view.eyeMeters};
-    if (heatingPatch && (heatingPatch->fixtureFaces.size() > surface.voxelFaces.size() ||
-        heatingPatch->fixtureCellEmissions.size() > surface.fixtureCellEmissions.size())) return false;
-    const auto voxelFaceCount = heatingPatch != nullptr ?
-        configureSurfaceVoxelMesh(surface, explorer, radiusMeters, *heatingPatch) : 0U;
     buildRegionalSurfaceGeometry(regionalGeometry_, surface, visibleChunks_, explorer, radiusMeters, relief);
     if (!uploadSurfaceGeometry(commands)) return false;
     const PlanetSurfaceSkyUniforms sky{
@@ -186,11 +180,6 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
             surface.surfaceGrid.w = 2U;
             uploadSurfaceUniforms();
             SDL_DrawGPUPrimitives(pass, 6U, regionalGeometry_.wallCount, 0U, 0U);
-        }
-        if (voxelFaceCount != 0U) {
-            surface.surfaceGrid.w = 1U;
-            uploadSurfaceUniforms();
-            SDL_DrawGPUIndexedPrimitives(pass, surfaceIndicesCount, voxelFaceCount, 0U, 0, 0U);
         }
     }
     SDL_BindGPUGraphicsPipeline(pass, skyPipeline_);

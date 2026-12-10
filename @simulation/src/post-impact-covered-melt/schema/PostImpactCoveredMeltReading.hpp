@@ -14,6 +14,9 @@ struct PostImpactCoveredMeltReading {
     double transferredEnthalpyJoules;
     double compressionEnergyJoules;
     double kineticEnergyJoules;
+    std::array<double, 2> pressureAnomaliesPascals{};
+    std::array<double, 2> coverDisplacementsMeters{};
+    double coverGravitationalEnergyJoules = 0.0;
 
     bool operator==(const PostImpactCoveredMeltReading&) const = default;
 };

@@ -10,7 +10,8 @@ struct PostImpactCoveredMeltFlow {
     PostImpactCoveredMeltReading initial;
     PostImpactCoveredMeltReading accepted;
     double initialOffsetFromPressureBalanceKilograms;
-    double pressureChangePerTransferredKilogram;
+    std::array<double, 2> pressureSensitivityPascalsPerKilogram;
+    double bulkModulusPascals;
     double angularFrequencyRadiansPerSecond;
     double durationSeconds;
     double preparedFirstCellMassFraction;

@@ -4,7 +4,6 @@
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
-#include "surface-fixture-collision/fn/BuildSurfaceFixtureCollision.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 
@@ -76,7 +75,6 @@ struct SurfacePlayerCollision::Resources {
     JPH::PhysicsSystem world;
     JPH::Ref<JPH::CharacterVirtual> character;
     std::map<TileCoordinates, JPH::BodyID> tiles;
-    JPH::BodyID fixtures;
     const SurfaceRelief* currentRelief = nullptr;
     glm::dvec3 chartUp{};
     glm::dvec3 chartEast{};
@@ -84,7 +82,7 @@ struct SurfacePlayerCollision::Resources {
     bool invalidated = true;
 
     Resources() {
-        // A 4 m query square needs nine 2 m tiles at most, plus the static fixtures.
+        // A 4 m query square needs nine 2 m tiles at most.
         world.Init(64, 0, 64, 64, layers, layers, layers);
         // A flat foot leaves stair climbing to WalkStairs instead of rolling up a voxel on a round cap.
         const auto cylinder = new JPH::CylinderShape(0.5f * surfacePlayerHeightMeters,
@@ -112,7 +110,6 @@ struct SurfacePlayerCollision::Resources {
     void clearTerrain() {
         for (const auto& [coordinates, body] : tiles) removeBody(body);
         tiles.clear();
-        if (!fixtures.IsInvalid()) removeBody(std::exchange(fixtures, JPH::BodyID{}));
     }
 
     [[nodiscard]] JPH::BodyID addStaticBody(const JPH::Shape* shape, JPH::RVec3Arg position) {
@@ -127,10 +124,6 @@ struct SurfacePlayerCollision::Resources {
         if (invalidated || relief != currentRelief || explorer.up != chartUp || explorer.east != chartEast ||
             radiusMeters != chartRadiusMeters) {
             clearTerrain();
-            if (relief) {
-                const auto shape = buildSurfaceFixtureCollision(explorer, *relief, radiusMeters, {});
-                if (shape) fixtures = addStaticBody(shape, JPH::RVec3::sZero());
-            }
             currentRelief = relief;
             chartUp = explorer.up;
             chartEast = explorer.east;

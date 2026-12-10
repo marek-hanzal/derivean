@@ -5,7 +5,6 @@
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-voxel-box/fn/MakeSurfaceVoxelBox.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 

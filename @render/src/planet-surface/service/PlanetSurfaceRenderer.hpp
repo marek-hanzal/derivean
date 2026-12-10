@@ -1,7 +1,7 @@
 #pragma once
 
 #include "camera/type/CameraState.hpp"
-#include "planet-surface-heating/schema/SurfaceHeatingPatch.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 #include "regional-surface-geometry/schema/RegionalSurfaceGeometry.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
@@ -30,7 +30,7 @@ public:
     [[nodiscard]] bool draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
         const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceChunkStream& stream,
         double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio, const SpaceSkyLayout& skyLayout,
-        const SurfaceHeatingPatch* heatingPatch = nullptr, SurfaceDepthProjection* depthProjection = nullptr,
+        const engine::surfaceExplorer::SurfaceRelief* relief = nullptr, SurfaceDepthProjection* depthProjection = nullptr,
         bool showVoxelGrid = false);
     [[nodiscard]] bool drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
         const engine::camera::CameraState& camera, float aspectRatio, float temperatureKelvin,

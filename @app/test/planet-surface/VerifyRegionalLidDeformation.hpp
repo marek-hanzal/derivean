@@ -26,7 +26,7 @@ namespace derivean::application::test {
     const auto regionalRelief = buildRegionalSurfaceRelief(cooling, radiusMeters);
     if (contactIndex >= regionalRelief.lidDeformations.size()) return false;
     const auto& site = regionalRelief.lidDeformations[contactIndex];
-    SurfaceRelief relief{site.east, site.up, site.south, 0, {}, {}};
+    SurfaceRelief relief{};
     relief.regions = regionalRelief;
     SurfaceExplorer explorer{site.east, site.up, site.south};
     constexpr double samplingDistance = 0.5 / surfaceCellsPerMeter;

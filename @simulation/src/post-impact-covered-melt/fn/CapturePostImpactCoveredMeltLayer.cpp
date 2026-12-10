@@ -1,6 +1,7 @@
 #include "post-impact-covered-melt/fn/CapturePostImpactCoveredMeltLayer.hpp"
 
 #include "post-impact-covered-melt/constant/PostImpactCoveredMeltLimits.hpp"
+#include "post-impact-initial-state/constant/PostImpactReference.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -31,7 +32,9 @@ std::optional<PostImpactCoveredMeltLayer> capturePostImpactCoveredMeltLayer(
     PostImpactCoveredMeltLayer result{connection.edgeIndex, connection.regions, wet->shallowDepthMeters, wet->deepDepthMeters,
         wet->crossSectionSquareMeters, edge.centerDistanceMeters * (1.0 - midpointDepth / grid.planetRadiusMeters),
         massPerSquareMeter / found->volumePerSquareMeter,
-        std::midpoint(wet->overburdenPressuresPascals[0], wet->overburdenPressuresPascals[1]), {}, {}, wet->firstMinusSecondPascals};
+        std::midpoint(wet->overburdenPressuresPascals[0], wet->overburdenPressuresPascals[1]), {}, {},
+        {grid.cellAreasSquareMeters[connection.regions[0]], grid.cellAreasSquareMeters[connection.regions[1]]},
+        surfaceGravityMetersPerSecondSquared, wet->firstMinusSecondPascals};
     for (std::size_t side = 0; side < result.regions.size(); ++side) {
         const auto region = result.regions[side];
         const double area = grid.cellAreasSquareMeters[region];

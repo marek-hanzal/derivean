@@ -1,12 +1,11 @@
-// 275 lines. Regional surface fixtures share the same thermal and occupied-ground checks.
+// 270 lines. Regional roof, wall and ground checks share the same occupied columns.
 #include "GpuContractTests.hpp"
 #include "VerifyRegionalLidDeformation.hpp"
 #include "VerifyTranslatedCrustColumn.hpp"
 
 #include "planet-surface-clock/fn/EvaluateSurfaceCooling.hpp"
-#include "planet-surface-heating/fn/BuildSurfaceHeatingPatch.hpp"
-#include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
+#include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
@@ -36,56 +35,29 @@ using namespace render::world;
 
 [[nodiscard]] bool verifiesRegionalLanding() {
     constexpr double hundredThousandYears = 100000.0 * 365.25 * 86400.0;
-    const auto cooled = evaluateSurfaceCooling({{hundredThousandYears}, MantleConvection::Enabled, true});
-    const auto initial = evaluateSurfaceCooling({{0.0}, MantleConvection::Enabled, true});
-    if (!cooled || !cooled->planet || !initial || !initial->planet) return false;
-    const auto site = buildSurfaceSpawn();
-    const auto cooledPatch = buildSurfaceHeatingPatch(site, *cooled);
-    const auto initialPatch = buildSurfaceHeatingPatch(site, *initial);
-    if (!cooledPatch.relief.regions) return false;
+    const auto cooled = evaluateSurfaceCooling({{hundredThousandYears}});
+    const auto initial = evaluateSurfaceCooling({{0.0}});
+    if (!cooled || !initial) return false;
+    const SurfaceRelief cooledTerrain{.regions = buildRegionalSurfaceRelief(*cooled, surfaceRadiusMeters)};
+    const SurfaceRelief initialTerrain{.regions = buildRegionalSurfaceRelief(*initial, surfaceRadiusMeters)};
     const auto& grid = postImpactPlanetGrid();
-    const auto& contractions = cooled->planet->surfaceContraction;
+    const auto& contractions = cooled->surfaceContraction;
     const auto [lower, higher] = std::ranges::minmax_element(contractions, {}, &PostImpactSurfaceContraction::volumeChangeCubicMetersPerSquareMeter);
     const double lowerElevation = computeRadialSurfaceElevationMeters(lower->volumeChangeCubicMetersPerSquareMeter, surfaceRadiusMeters);
     const double higherElevation = computeRadialSurfaceElevationMeters(higher->volumeChangeCubicMetersPerSquareMeter, surfaceRadiusMeters);
     if (higherElevation - lowerElevation < 1.0) return false;
-    const auto regionAt = [&](glm::dvec3 direction) {
-        return locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
-    };
-    // Place the complete local fixture and its rim inside one region.
-    const auto referenceRegion = regionAt(site.up);
-    const auto initialRadiance = computeSurfaceEmissionRadiance(initial->planet->surfaceTemperaturesKelvin[referenceRegion]);
-    if (std::ranges::any_of(initialPatch.emission, [&](const auto& emission) { return emission != initialRadiance; })) {
-        std::printf("[regional-relief] year-zero fixture differs from its seeded regional temperature\n");
-        return false;
-    }
-    const double fixtureExtent = 1.5 * readSurfaceFootprintWidthMeters(cooledPatch.relief) + 1.0;
-    for (double east : {-fixtureExtent, fixtureExtent}) {
-        for (double south : {-fixtureExtent, fixtureExtent}) {
-            if (regionAt(site.up + (site.east * east + site.south * south) / surfaceRadiusMeters) != referenceRegion) {
-                std::printf("[regional-relief] fixture rim crosses the bounds of region %zu\n", referenceRegion);
-                return false;
-            }
-        }
-    }
-    const auto siteColumn = cooledPatch.relief.regions->columns[referenceRegion];
-    if (cooledPatch.relief.reference.topLayer != siteColumn.topLayer ||
-        std::ranges::any_of(cooledPatch.relief.columns, [&](const auto& column) { return column.topLayer != siteColumn.topLayer; })) {
-        std::printf("[regional-relief] uniform fixture differs from its regional surface\n");
-        return false;
-    }
     for (const auto* contraction : {lower, higher}) {
         const auto region = static_cast<std::size_t>(contraction - contractions.data());
         const auto direction = vector(grid.cellDirections[region]);
         const auto player = placeSurfaceExplorer(direction);
-        const double ground = readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &cooledPatch.relief);
-        const double rounded = surfaceVoxelColumnElevationMeters(cooledPatch.relief.regions->columns[region]);
-        const auto view = readSurfaceExplorerView(player, surfaceRadiusMeters, &cooledPatch.relief);
+        const double ground = readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &cooledTerrain);
+        const double rounded = surfaceVoxelColumnElevationMeters(cooledTerrain.regions->columns[region]);
+        const auto view = readSurfaceExplorerView(player, surfaceRadiusMeters, &cooledTerrain);
         const std::array<glm::vec4, 1> chunks{{{-2.0f, -2.0f, 4.0f, 0.0f}}};
         RegionalSurfaceGeometry geometry;
         PlanetSurfaceUniforms uniforms{};
-        buildRegionalSurfaceGeometry(geometry, uniforms, chunks, player, surfaceRadiusMeters, &cooledPatch.relief);
-        const double resetGround = readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &initialPatch.relief);
+        buildRegionalSurfaceGeometry(geometry, uniforms, chunks, player, surfaceRadiusMeters, &cooledTerrain);
+        const double resetGround = readSurfaceExplorerGroundElevationMeters(player, surfaceRadiusMeters, &initialTerrain);
         if (ground != rounded || view.eyeMeters.y <= ground || player.altitudeMeters != 0.0 ||
             geometry.chunkCount != 1U || geometry.wallCount != 0U || geometry.drawWords[1].x != ground ||
             resetGround != 0.0) {
@@ -95,12 +67,12 @@ using namespace render::world;
         }
     }
     std::printf("[regional-relief] 100k yr: free cooling extrema %.3f / %.3f m\n", lowerElevation, higherElevation);
-    if (!cooled->planet->lidDeformation || cooled->planet->lidDeformation->contactCount != 6) return false;
+    if (!cooled->lidDeformation || cooled->lidDeformation->contactCount != 6) return false;
     bool allWallsMatch = true;
-    for (std::size_t index = 0; index < cooled->planet->lidDeformation->contactCount; ++index) {
-        allWallsMatch = verifyRegionalLidDeformation(*cooled->planet, index) && allWallsMatch;
+    for (std::size_t index = 0; index < cooled->lidDeformation->contactCount; ++index) {
+        allWallsMatch = verifyRegionalLidDeformation(*cooled, index) && allWallsMatch;
     }
-    return verifyTranslatedCrustColumn(*cooled->planet) && allWallsMatch;
+    return verifyTranslatedCrustColumn(*cooled) && allWallsMatch;
 }
 
 [[nodiscard]] bool verifiesRegionalBoundary() {
@@ -111,10 +83,28 @@ using namespace render::world;
     constexpr double depthMeters = -32.0;
     const auto low = makeSurfaceVoxelColumn(depthMeters, surfaceRadiusMeters);
     const auto high = makeSurfaceVoxelColumn(0.0, surfaceRadiusMeters);
-    SurfaceRelief relief{player.east, player.up, player.south, 0, high, {}};
-    relief.regions.emplace();
-    relief.regions->columns.fill(high);
-    relief.regions->columns[edge.firstCellIndex] = low;
+    constexpr double coverMotionMeters = 0.25;
+    PostImpactPlanetCooling loaded{};
+    auto& lowerCover = loaded.surfaceContraction[edge.firstCellIndex];
+    auto& upperCover = loaded.surfaceContraction[edge.secondCellIndex];
+    lowerCover.volumeChangeCubicMetersPerSquareMeter = depthMeters + coverMotionMeters;
+    upperCover.volumeChangeCubicMetersPerSquareMeter = -coverMotionMeters;
+    lowerCover.solidDepthMeters = upperCover.solidDepthMeters = 1.0;
+    const auto rest = buildRegionalSurfaceRelief(loaded, surfaceRadiusMeters);
+    loaded.meltCooling.emplace();
+    loaded.meltCooling->regions = {edge.firstCellIndex, edge.secondCellIndex};
+    loaded.meltCooling->coverDisplacementsMeters = {-coverMotionMeters, coverMotionMeters};
+    SurfaceRelief relief{.reference = high, .regions = buildRegionalSurfaceRelief(loaded, surfaceRadiusMeters)};
+    const auto& lower = relief.regions->columns[edge.firstCellIndex];
+    const auto& upper = relief.regions->columns[edge.secondCellIndex];
+    const auto& previousLower = rest.columns[edge.firstCellIndex];
+    const auto& previousUpper = rest.columns[edge.secondCellIndex];
+    if (!lower.solidBaseLayer || !upper.solidBaseLayer || !previousLower.solidBaseLayer || !previousUpper.solidBaseLayer) return false;
+    const bool occupiedCover = lower.topLayer == low.topLayer && upper.topLayer == high.topLayer &&
+        lower.topLayer - previousLower.topLayer == -2 && upper.topLayer - previousUpper.topLayer == 2 &&
+        lower.topLayer - *lower.solidBaseLayer == previousLower.topLayer - *previousLower.solidBaseLayer &&
+        upper.topLayer - *upper.solidBaseLayer == previousUpper.topLayer - *previousUpper.solidBaseLayer;
+    if (!occupiedCover) return false;
     const auto& grid = postImpactPlanetGrid();
     const auto towardHigher = glm::normalize(vector(grid.cellDirections[edge.secondCellIndex]) -
         vector(grid.cellDirections[edge.firstCellIndex]));

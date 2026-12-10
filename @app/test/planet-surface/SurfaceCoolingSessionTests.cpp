@@ -16,47 +16,40 @@ namespace derivean::application::test {
 
 namespace {
 
-[[nodiscard]] bool sameThermalSample(const SurfaceCoolingReadings& first, const SurfaceCoolingReadings& second) {
-    if (!first.planet || !second.planet ||
-        first.planet->origin != second.planet->origin ||
-        first.planet->lidBoundaryLoads != second.planet->lidBoundaryLoads ||
-        first.planet->surfaceTemperaturesKelvin != second.planet->surfaceTemperaturesKelvin ||
-        first.planet->radiatedEnergyJoules != second.planet->radiatedEnergyJoules ||
-        first.planet->transferredHeatFromWarmRegionsJoules != second.planet->transferredHeatFromWarmRegionsJoules ||
-        first.planet->lidDeformation != second.planet->lidDeformation ||
-        first.planet->lidTransport != second.planet->lidTransport ||
-        first.patch.centerLidBond.fractureAgeSeconds != second.patch.centerLidBond.fractureAgeSeconds) return false;
-    for (std::size_t region = 0; region < first.planet->surfaceContraction.size(); ++region) {
-        const auto& left = first.planet->surfaceContraction[region];
-        const auto& right = second.planet->surfaceContraction[region];
+[[nodiscard]] bool sameThermalSample(const simulation::postImpact::PostImpactPlanetCooling& first, const simulation::postImpact::PostImpactPlanetCooling& second) {
+    if (first.origin != second.origin ||
+        first.lidBoundaryLoads != second.lidBoundaryLoads ||
+        first.surfaceTemperaturesKelvin != second.surfaceTemperaturesKelvin ||
+        first.radiatedEnergyJoules != second.radiatedEnergyJoules ||
+        first.transferredHeatFromWarmRegionsJoules != second.transferredHeatFromWarmRegionsJoules ||
+        first.lidDeformation != second.lidDeformation ||
+        first.lidTransport != second.lidTransport || first.meltCooling != second.meltCooling) return false;
+    for (std::size_t region = 0; region < first.surfaceContraction.size(); ++region) {
+        const auto& left = first.surfaceContraction[region];
+        const auto& right = second.surfaceContraction[region];
         if (left.solidDepthMeters != right.solidDepthMeters ||
             left.volumeChangeCubicMetersPerSquareMeter != right.volumeChangeCubicMetersPerSquareMeter) return false;
-    }
-    for (std::size_t column = 0; column < first.patch.columns.size(); ++column) {
-        if (first.patch.columns[column].surfaceTemperatureKelvin != second.patch.columns[column].surfaceTemperatureKelvin ||
-            first.patch.columns[column].radiatedEnergyJoulesPerSquareMeter != second.patch.columns[column].radiatedEnergyJoulesPerSquareMeter) return false;
     }
     return true;
 }
 
 [[nodiscard]] bool verifySupersededRequest() {
-    using simulation::postImpact::MantleConvection;
     using namespace std::chrono_literals;
     SurfaceCoolingWorker worker;
-    worker.request({{1000000.0 * 365.25 * 86400.0}, MantleConvection::Disabled, true});
+    worker.request({{1000000.0 * 365.25 * 86400.0}});
     std::this_thread::sleep_for(5ms);
     worker.discardPending();
     constexpr auto alternateSeed = simulation::postImpact::referenceImpactThermalSeed + 1U;
     // Rounding at the thermal kernel must preserve the exact clock on the worker reply.
     constexpr simulation::time::SimulationClock replacementClock{0.25, 1.0e-18};
-    worker.request({replacementClock, MantleConvection::Enabled, true, alternateSeed});
+    worker.request({replacementClock, alternateSeed});
     const auto timeout = std::chrono::steady_clock::now() + 5s;
     while (std::chrono::steady_clock::now() < timeout) {
         if (const auto snapshot = worker.takeReady()) {
             return simulation::time::areSimulationClocksEqual(snapshot->clock, replacementClock) &&
-                snapshot->cooling && snapshot->cooling->planet &&
-                snapshot->cooling->planet->origin.impactSeed == alternateSeed &&
-                snapshot->cooling->planet->radiatedEnergyJoules > 0.0;
+                snapshot->cooling &&
+                snapshot->cooling->origin.impactSeed == alternateSeed &&
+                snapshot->cooling->radiatedEnergyJoules > 0.0;
         }
         std::this_thread::sleep_for(1ms);
     }
@@ -68,15 +61,15 @@ namespace {
     constexpr auto alternateSeed = referenceImpactThermalSeed + 1U;
     constexpr double oneDaySeconds = 86400.0;
     SurfaceCoolingSession session;
-    const SurfaceCoolingRequest initialRequest{{0.0}, MantleConvection::Enabled, true, alternateSeed};
+    const SurfaceCoolingRequest initialRequest{{0.0}, alternateSeed};
     const auto initial = sampleSurfaceCooling(session, initialRequest);
-    const auto evolved = sampleSurfaceCooling(session, {{oneDaySeconds}, MantleConvection::Enabled, true, alternateSeed});
-    const auto switched = sampleSurfaceCooling(session, {{oneDaySeconds}, MantleConvection::Enabled, true, referenceImpactThermalSeed});
-    const auto direct = evaluateSurfaceCooling({{oneDaySeconds}, MantleConvection::Enabled, true, referenceImpactThermalSeed});
+    const auto evolved = sampleSurfaceCooling(session, {{oneDaySeconds}, alternateSeed});
+    const auto switched = sampleSurfaceCooling(session, {{oneDaySeconds}, referenceImpactThermalSeed});
+    const auto direct = evaluateSurfaceCooling({{oneDaySeconds}, referenceImpactThermalSeed});
     const auto restored = sampleSurfaceCooling(session, initialRequest);
-    return initial && evolved && switched && direct && restored && initial->planet && evolved->planet && switched->planet &&
-        initial->planet->origin == evolved->planet->origin &&
-        evolved->planet->surfaceTemperaturesKelvin != switched->planet->surfaceTemperaturesKelvin &&
+    return initial && evolved && switched && direct && restored  &&
+        initial->origin == evolved->origin &&
+        evolved->surfaceTemperaturesKelvin != switched->surfaceTemperaturesKelvin &&
         sameThermalSample(*switched, *direct) && sameThermalSample(*restored, *initial);
 }
 
@@ -84,7 +77,6 @@ namespace {
 
 bool verifySurfaceCoolingSession() {
     using namespace engine::threading;
-    using simulation::postImpact::MantleConvection;
     NativeThreadPool workers{ThreadQualityOfService::PerformanceCore, 3};
     const simulation::ParallelExecutor executor{&workers, workers.workerCount() + 1U,
         [](void* context, std::size_t count, simulation::ParallelExecutor::Task task, void* taskContext) {
@@ -95,11 +87,11 @@ bool verifySurfaceCoolingSession() {
     SurfaceCoolingSession session;
     bool checkpoints = true;
     for (const double ageSeconds : {daySeconds, 14.0 * daySeconds, 18.0 * daySeconds, 24.0 * daySeconds, 24.0 * daySeconds + 0.25}) {
-        const auto current = sampleSurfaceCooling(session, {{ageSeconds}, MantleConvection::Disabled, true}, {}, executor);
-        const auto replay = evaluateSurfaceCooling({{ageSeconds}, MantleConvection::Disabled, true});
+        const auto current = sampleSurfaceCooling(session, {{ageSeconds}}, {}, executor);
+        const auto replay = evaluateSurfaceCooling({{ageSeconds}});
         checkpoints &= current && replay && sameThermalSample(*current, *replay);
     }
-    if (!session.planet || !session.planetReadings) return false;
+    if (!session.planet || !session.readings) return false;
     const auto before = session.planet->cursor.ageSeconds;
     std::size_t dispatched = 0U;
     const simulation::ParallelExecutor trackDispatch{&dispatched, 1U,
@@ -107,13 +99,13 @@ bool verifySurfaceCoolingSession() {
             ++*static_cast<std::size_t*>(context);
             for (std::size_t item = 0; item < count; ++item) task(taskContext, item, 0U);
         }};
-    const auto toggled = sampleSurfaceCooling(session, {{24.0 * daySeconds + 0.25}, MantleConvection::Enabled, true}, {}, trackDispatch);
-    const bool usesCachedPlanet = dispatched == 0U && toggled && toggled->planet && session.planet->cursor.ageSeconds == before &&
-        toggled->planet->radiatedEnergyJoules == session.planetReadings->radiatedEnergyJoules;
+    const auto cached = sampleSurfaceCooling(session, {{24.0 * daySeconds + 0.25}}, {}, trackDispatch);
+    const bool usesCachedPlanet = dispatched == 0U && cached && session.planet->cursor.ageSeconds == before &&
+        cached->radiatedEnergyJoules == session.readings->radiatedEnergyJoules;
 
     const double seekAge = 24.0 * daySeconds + 0.125;
-    const auto sought = sampleSurfaceCooling(session, {{seekAge}, MantleConvection::Disabled, true}, {}, trackDispatch);
-    const auto direct = evaluateSurfaceCooling({{seekAge}, MantleConvection::Disabled, true});
+    const auto sought = sampleSurfaceCooling(session, {{seekAge}}, {}, trackDispatch);
+    const auto direct = evaluateSurfaceCooling({{seekAge}});
     const bool backwardReplay = sought && direct && dispatched > 1U && sameThermalSample(*sought, *direct);
 
     std::atomic<bool> validSlots{true};
@@ -133,16 +125,16 @@ bool verifySurfaceCoolingSession() {
         }
     }
     constexpr double thousandYearsSeconds = 1000.0 * 365.25 * daySeconds;
-    const auto late = sampleSurfaceCooling(session, {{thousandYearsSeconds}, MantleConvection::Enabled, true}, {}, executor);
-    const auto lateReplay = evaluateSurfaceCooling({{thousandYearsSeconds}, MantleConvection::Enabled, true});
+    const auto late = sampleSurfaceCooling(session, {{thousandYearsSeconds}}, {}, executor);
+    const auto lateReplay = evaluateSurfaceCooling({{thousandYearsSeconds}});
     const bool loadedReplay = late && lateReplay && sameThermalSample(*late, *lateReplay) &&
-        std::ranges::any_of(late->planet->lidBoundaryLoads, [](const auto& boundary) {
+        std::ranges::any_of(late->lidBoundaryLoads, [](const auto& boundary) {
             return boundary.firstForcePerWidthNewtonsPerMeter != 0.0;
         });
-    const auto fractured = sampleSurfaceCooling(session, {{100.0 * thousandYearsSeconds}, MantleConvection::Enabled, true}, {}, executor);
-    const auto fracturedReplay = evaluateSurfaceCooling({{100.0 * thousandYearsSeconds}, MantleConvection::Enabled, true});
+    const auto fractured = sampleSurfaceCooling(session, {{100.0 * thousandYearsSeconds}}, {}, executor);
+    const auto fracturedReplay = evaluateSurfaceCooling({{100.0 * thousandYearsSeconds}});
     const bool faultReplay = fractured && fracturedReplay && sameThermalSample(*fractured, *fracturedReplay) &&
-        fractured->planet->lidDeformation && fractured->planet->lidDeformation->shear.contacts.front().bands.front().fractureAgeSeconds;
+        fractured->lidDeformation && fractured->lidDeformation->shear.contacts.front().bands.front().fractureAgeSeconds;
     const bool cancelled = verifySupersededRequest();
     const bool seedReplay = verifySeededReplay();
     const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled && loadedReplay && faultReplay;

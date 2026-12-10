@@ -50,15 +50,9 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
     using namespace engine::threading;
     applyCurrentThreadQualityOfService(ThreadQualityOfService::PerformanceCore);
     const auto performanceBudget = preferredNativeWorkerCount(ThreadQualityOfService::PerformanceCore);
-    constexpr std::uint32_t independentCount = 2U;
-    const bool independentOnPerformance = performanceBudget > independentCount;
     std::optional<NativeThreadPool> performanceWorkers;
-    std::optional<NativeThreadPool> independentWorkers;
     try {
-        performanceWorkers.emplace(ThreadQualityOfService::PerformanceCore,
-            independentOnPerformance ? performanceBudget - independentCount : performanceBudget);
-        independentWorkers.emplace(independentOnPerformance ?
-            ThreadQualityOfService::PerformanceCore : ThreadQualityOfService::EfficiencyCore, independentCount);
+        performanceWorkers.emplace(ThreadQualityOfService::PerformanceCore, performanceBudget);
     } catch (const std::exception& failure) {
         std::fprintf(stderr, "[surface] Could not initialize all cooling workers: %s\n", failure.what());
     }
@@ -80,9 +74,9 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
         const auto cancellation = activeRequest_.get_token();
         lock.unlock();
         if (reset) session = {};
-        std::optional<SurfaceCoolingReadings> result;
+        std::optional<simulation::postImpact::PostImpactPlanetCooling> result;
         try {
-            result = sampleSurfaceCooling(session, request, cancellation, executor, independentWorkers ? &*independentWorkers : nullptr);
+            result = sampleSurfaceCooling(session, request, cancellation, executor);
         } catch (const std::exception& failure) {
             std::fprintf(stderr, "[surface] Cooling request failed: %s\n", failure.what());
         }
