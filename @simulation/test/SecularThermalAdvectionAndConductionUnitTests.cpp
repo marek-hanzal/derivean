@@ -89,20 +89,23 @@ void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
                                "Boussinesq 2-layer transport preserves constant specific enthalpy, positivity, and "
                                "energy for 27:73, 1:1, and 9:1 mass ratios");
 
-    // 2. Pure Fourier molecular lateral conduction gives identical flux for equal dT in solid vs mid-mush (no 2.2x
-    // jump).
+    // 2. Pure Fourier molecular lateral conduction obeys exact k_m = 4.0 W/(m*K) * H_layer in both upper (670 km)
+    // and lower (2,221 km) shells, identically in solid and mid-mush without latent-heat inflation.
     const double standardTotalMass = mantleTotalMassKilograms / standardGrid->totalSurfaceAreaSquareMeters;
     const double upperMass = upperMantleMassFraction * standardTotalMass;
     const double lowerMass = lowerMantleMassFraction * standardTotalMass;
     constexpr double molecularStepSeconds = 1.0e13;
+    constexpr double temperatureJumpKelvin = 20.0;
     std::vector<double> solidUpper(standardGrid->totalCellCount,
                                    computeMantleColumnEnthalpyJoulesPerSquareMeter(1600.0, upperMass));
     std::vector<double> solidLower(standardGrid->totalCellCount,
                                    computeMantleColumnEnthalpyJoulesPerSquareMeter(1600.0, lowerMass));
     std::vector<double> solidUpperTemperature(standardGrid->totalCellCount, 1600.0);
     std::vector<double> solidLowerTemperature(standardGrid->totalCellCount, 1600.0);
-    solidUpper[0U] = computeMantleColumnEnthalpyJoulesPerSquareMeter(1620.0, upperMass);
-    solidUpperTemperature[0U] = 1620.0;
+    solidUpper[0U] = computeMantleColumnEnthalpyJoulesPerSquareMeter(1600.0 + temperatureJumpKelvin, upperMass);
+    solidUpperTemperature[0U] = 1600.0 + temperatureJumpKelvin;
+    solidLower[0U] = computeMantleColumnEnthalpyJoulesPerSquareMeter(1600.0 + temperatureJumpKelvin, lowerMass);
+    solidLowerTemperature[0U] = 1600.0 + temperatureJumpKelvin;
 
     std::vector<double> mushUpper(standardGrid->totalCellCount,
                                   computeMantleColumnEnthalpyJoulesPerSquareMeter(2110.0, upperMass));
@@ -110,24 +113,54 @@ void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
                                   computeMantleColumnEnthalpyJoulesPerSquareMeter(2110.0, lowerMass));
     std::vector<double> mushUpperTemperature(standardGrid->totalCellCount, 2110.0);
     std::vector<double> mushLowerTemperature(standardGrid->totalCellCount, 2110.0);
-    mushUpper[0U] = computeMantleColumnEnthalpyJoulesPerSquareMeter(2130.0, upperMass);
-    mushUpperTemperature[0U] = 2130.0;
+    mushUpper[0U] = computeMantleColumnEnthalpyJoulesPerSquareMeter(2110.0 + temperatureJumpKelvin, upperMass);
+    mushUpperTemperature[0U] = 2110.0 + temperatureJumpKelvin;
+    mushLower[0U] = computeMantleColumnEnthalpyJoulesPerSquareMeter(2110.0 + temperatureJumpKelvin, lowerMass);
+    mushLowerTemperature[0U] = 2110.0 + temperatureJumpKelvin;
 
-    const double solidStartCell0 = solidUpper[0U];
-    const double mushStartCell0 = mushUpper[0U];
+    double cellZeroGeometryRatioSum = 0.0;
+    for (const auto& edge : standardGrid->edges) {
+        if (edge.firstCellIndex == 0U || edge.secondCellIndex == 0U) {
+            cellZeroGeometryRatioSum += edge.edgeLengthMeters / edge.centerDistanceMeters;
+        }
+    }
+    // Independent literature reference literals (Turcotte & Schubert 2014 k_m = 4.0 W/(m*K); PREM 670 / 2,221 km)
+    // so changing production constants cannot pass by tautology.
+    constexpr double referenceConductivityWattsPerMeterKelvin = 4.0;
+    constexpr double referenceUpperThicknessMeters = 670'000.0;
+    constexpr double referenceLowerThicknessMeters = 2'221'000.0;
+    const double analyticUpperLoss = (referenceConductivityWattsPerMeterKelvin * referenceUpperThicknessMeters *
+                                      molecularStepSeconds * cellZeroGeometryRatioSum * temperatureJumpKelvin) /
+                                     standardGrid->cellAreasSquareMeters[0U];
+    const double analyticLowerLoss = (referenceConductivityWattsPerMeterKelvin * referenceLowerThicknessMeters *
+                                      molecularStepSeconds * cellZeroGeometryRatioSum * temperatureJumpKelvin) /
+                                     standardGrid->cellAreasSquareMeters[0U];
+
+    const double solidStartUpperCell0 = solidUpper[0U];
+    const double solidStartLowerCell0 = solidLower[0U];
+    const double mushStartUpperCell0 = mushUpper[0U];
+    const double mushStartLowerCell0 = mushLower[0U];
     const bool solidConductionSucceeded = applyConservativeMantleMolecularLateralConduction(
         *standardGrid, molecularStepSeconds, upperMass, lowerMass, solidUpper, solidLower, solidUpperTemperature,
         solidLowerTemperature, standardWorkspace);
     const bool mushConductionSucceeded = applyConservativeMantleMolecularLateralConduction(
         *standardGrid, molecularStepSeconds, upperMass, lowerMass, mushUpper, mushLower, mushUpperTemperature,
         mushLowerTemperature, standardWorkspace);
-    const double solidLoss = solidStartCell0 - solidUpper[0U];
-    const double mushLoss = mushStartCell0 - mushUpper[0U];
-    const bool molecularFourierMushSafe = solidConductionSucceeded && mushConductionSucceeded && solidLoss > 0.0 &&
-                                          std::abs(solidLoss - mushLoss) <= 1.0e-9 * solidLoss;
-    requireSimulationCondition(failureCount, molecularFourierMushSafe,
-                               "Molecular lateral conduction obeys pure Fourier k=4 W/(m*K) identically in solid and "
-                               "mid-mush without latent inflation");
+    const double solidUpperLoss = solidStartUpperCell0 - solidUpper[0U];
+    const double solidLowerLoss = solidStartLowerCell0 - solidLower[0U];
+    const double mushUpperLoss = mushStartUpperCell0 - mushUpper[0U];
+    const double mushLowerLoss = mushStartLowerCell0 - mushLower[0U];
+    // Enthalpy drop is ~2e-6 of column enthalpy (1 FP64 ULP ~ 7e-11 relative), so 1e-9 checks exact Fourier k=4
+    // W/(m*K).
+    const bool molecularFourierMatchesAnalytic =
+        solidConductionSucceeded && mushConductionSucceeded && solidUpperLoss > 0.0 && solidLowerLoss > 0.0 &&
+        std::abs(solidUpperLoss - analyticUpperLoss) <= 1.0e-9 * analyticUpperLoss &&
+        std::abs(mushUpperLoss - analyticUpperLoss) <= 1.0e-9 * analyticUpperLoss &&
+        std::abs(solidLowerLoss - analyticLowerLoss) <= 1.0e-9 * analyticLowerLoss &&
+        std::abs(mushLowerLoss - analyticLowerLoss) <= 1.0e-9 * analyticLowerLoss;
+    requireSimulationCondition(failureCount, molecularFourierMatchesAnalytic,
+                               "Molecular lateral conduction matches analytic Fourier k=4 W/(m*K) * H_layer in upper "
+                               "and lower shells across solid and mid-mush");
 
     // 3. Summary immutability of integrator-owned RMS speed and closed energy balance.
     auto summaryState = initializeSecularThermalPlanet({.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel});

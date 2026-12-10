@@ -9,11 +9,13 @@
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "secular-thermal/fn/StepSecularThermalPlanet.hpp"
 #include "secular-thermal/fn/SummarizeSecularThermalPlanet.hpp"
+#include "secular-thermal/fn/UpdateSecularEnergyLedger.hpp"
 #include "secular-thermal/schema/SecularThermalSubstepWorkspace.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <cmath>
+#include <limits>
 #include <memory>
 
 namespace derivean::simulation::test {
@@ -150,6 +152,72 @@ int runSecularThermalAtomicityTests() {
     requireSimulationCondition(
         failureCount, halvingVerified,
         "Triggered canonical and remainder substep halving match clean half-step references bit-identically");
+
+    // 3. Synthetic ledger tests isolating L1 no-cancellation, per-substep spikes, short-step leaks vs sub-ULP rounding,
+    // and atomic non-finite rejection.
+    const double initialEnergy = std::ldexp(1.0, 103);    // ~1.014e31 J (1 ULP = 2^51 J)
+    const double stepRadiogenic = std::ldexp(1.0, 90);    // ~1.238e27 J
+    const double l1StepError = 3.0 * std::ldexp(1.0, 71); // 6.985e-10 of 2^103 per step; 2x = 1.397e-9 > 1e-9
+    SecularThermalEnergyLedger syntheticLedger{
+        .initialTotalEnergyJoules = initialEnergy,
+        .currentTotalEnergyJoules = initialEnergy,
+    };
+    SecularThermalEnergyLedger afterL1First{};
+    SecularThermalEnergyLedger afterL1Second{};
+    const bool l1PairAccepted =
+        tryAdvanceSecularSubstepLedger(syntheticLedger, 2.0 * initialEnergy + l1StepError, initialEnergy + l1StepError,
+                                       0.0, initialEnergy, 0.0, 0.0, afterL1First) &&
+        tryAdvanceSecularSubstepLedger(afterL1First, initialEnergy, -(initialEnergy + l1StepError), 0.0, 0.0,
+                                       initialEnergy, 0.0, afterL1Second);
+    const bool isolatedL1GateCaught =
+        l1PairAccepted && afterL1Second.energyBalanceResidualJoules == 0.0 &&
+        afterL1Second.allSubstepsWithinEnergyTolerance &&
+        afterL1Second.maximumSubstepRelativeEnergyResidual <= secularEnergyBalanceRelativeTolerance &&
+        afterL1Second.accumulatedAbsoluteSubstepEnergyResidualJoules == 2.0 * l1StepError &&
+        afterL1Second.accumulatedAbsoluteRelativeEnergyResidual > secularEnergyBalanceRelativeTolerance &&
+        !afterL1Second.energyBalanceWithinTolerance;
+
+    // Isolated step spike (2e-9 of step throughput, ~2e-13 of total energy) caught strictly by the per-substep gate.
+    constexpr double spikeError = 2.0e18;
+    SecularThermalEnergyLedger spikeLedger{};
+    const bool spikeAccepted =
+        tryAdvanceSecularSubstepLedger(syntheticLedger, initialEnergy + stepRadiogenic + spikeError,
+                                       stepRadiogenic + spikeError, stepRadiogenic, 0.0, 0.0, 0.0, spikeLedger);
+    const bool singleStepSpikeCaught =
+        spikeAccepted && std::abs(spikeLedger.relativeEnergyBalanceResidual) < 1.0e-12 &&
+        spikeLedger.accumulatedAbsoluteRelativeEnergyResidual < 1.0e-12 &&
+        spikeLedger.maximumSubstepRelativeEnergyResidual > secularEnergyBalanceRelativeTolerance &&
+        !spikeLedger.allSubstepsWithinEnergyTolerance && !spikeLedger.energyBalanceWithinTolerance;
+
+    // Representable short-step leak (2^54 J = 8 ULPs dropped completely) must report -1.0 relative residual and fail,
+    // while a sub-ULP step (2^50 J = 0.5 ULP of 2^103) stays within the 2-ULP stored-energy rounding floor.
+    const double representableShortSolar = std::ldexp(1.0, 54);
+    const double subUlpShortSolar = std::ldexp(1.0, 50);
+    SecularThermalEnergyLedger shortLeakLedger{};
+    SecularThermalEnergyLedger subUlpLedger{};
+    const bool shortStepDistinctionValid =
+        tryAdvanceSecularSubstepLedger(syntheticLedger, initialEnergy, 0.0, 0.0, representableShortSolar, 0.0, 0.0,
+                                       shortLeakLedger) &&
+        shortLeakLedger.lastSubstepRelativeEnergyResidual == -1.0 &&
+        !shortLeakLedger.allSubstepsWithinEnergyTolerance && !shortLeakLedger.energyBalanceWithinTolerance &&
+        tryAdvanceSecularSubstepLedger(syntheticLedger, initialEnergy, 0.0, 0.0, subUlpShortSolar, 0.0, 0.0,
+                                       subUlpLedger) &&
+        subUlpLedger.allSubstepsWithinEnergyTolerance && subUlpLedger.energyBalanceWithinTolerance;
+
+    SecularThermalEnergyLedger untouchedOutput = afterL1First;
+    const bool nanRejected = !tryAdvanceSecularSubstepLedger(syntheticLedger, std::numeric_limits<double>::quiet_NaN(),
+                                                             0.0, 0.0, 0.0, 0.0, 0.0, untouchedOutput);
+    const bool outputPreserved = untouchedOutput.currentTotalEnergyJoules == afterL1First.currentTotalEnergyJoules &&
+                                 untouchedOutput.accumulatedAbsoluteSubstepEnergyResidualJoules ==
+                                     afterL1First.accumulatedAbsoluteSubstepEnergyResidualJoules;
+    SecularThermalEnergyLedger corruptedLedger = syntheticLedger;
+    finalizeSecularCumulativeLedger(corruptedLedger, std::numeric_limits<double>::quiet_NaN(), false);
+    requireSimulationCondition(
+        failureCount,
+        isolatedL1GateCaught && singleStepSpikeCaught && shortStepDistinctionValid && nanRejected && outputPreserved &&
+            !corruptedLedger.energyBalanceWithinTolerance,
+        "Ledger gates independently catch sign-cancelling L1 drift, isolated step spikes, representable short-step "
+        "leaks vs sub-ULP rounding, and non-finite inputs atomically");
     return failureCount;
 }
 

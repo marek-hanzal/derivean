@@ -134,6 +134,7 @@
                             <div class="metric-row"><span class="metric-label">Core boundary flux</span><span id="secular-core-boundary-power" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Solar constant</span><span id="secular-solar-constant" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Secular energy drift</span><span id="secular-energy-drift" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Step max / L1 drift</span><span id="secular-step-energy-drift" class="metric-value"></span></div>
                         </div>
                         <div id="surface-conservation-ledger" class="surface-inspector-section" style="display: none;">
                             <div class="panel-heading">Conservation ledger</div>

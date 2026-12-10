@@ -23,6 +23,7 @@ template <typename RecordType, typename... MemberPointers>
     using Cell = secularThermal::SecularThermalCellState;
     using Vector3 = math::Vector3Double;
     if (first.completedSubstepCount != second.completedSubstepCount || first.cells.size() != second.cells.size() ||
+        first.ledger.allSubstepsWithinEnergyTolerance != second.ledger.allSubstepsWithinEnergyTolerance ||
         first.ledger.energyBalanceWithinTolerance != second.ledger.energyBalanceWithinTolerance ||
         first.activePlumeCount != second.activePlumeCount ||
         first.isMagmaOceanLockedUp != second.isMagmaOceanLockedUp ||
@@ -46,7 +47,11 @@ template <typename RecordType, typename... MemberPointers>
             first.ledger, second.ledger, &Ledger::initialTotalEnergyJoules, &Ledger::currentTotalEnergyJoules,
             &Ledger::cumulativeRadiogenicEnergyJoules, &Ledger::cumulativeSolarAbsorbedEnergyJoules,
             &Ledger::cumulativeRadiatedEnergyJoules, &Ledger::cumulativeCoreToMantleEnergyJoules,
-            &Ledger::energyBalanceResidualJoules, &Ledger::relativeEnergyBalanceResidual)) {
+            &Ledger::energyBalanceResidualJoules, &Ledger::relativeEnergyBalanceResidual,
+            &Ledger::lastSubstepEnergyResidualJoules, &Ledger::lastSubstepRelativeEnergyResidual,
+            &Ledger::maximumSubstepAbsoluteEnergyResidualJoules, &Ledger::maximumSubstepRelativeEnergyResidual,
+            &Ledger::accumulatedAbsoluteSubstepEnergyResidualJoules,
+            &Ledger::accumulatedAbsoluteRelativeEnergyResidual)) {
         return false;
     }
     for (std::size_t cellIndex = 0U; cellIndex < first.cells.size(); ++cellIndex) {

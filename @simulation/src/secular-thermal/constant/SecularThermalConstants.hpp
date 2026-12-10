@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 
 namespace derivean::simulation::secularThermal {
@@ -42,6 +43,7 @@ inline constexpr double upperMantleMassFraction = 0.27;
 inline constexpr double lowerMantleMassFraction = 1.0 - upperMantleMassFraction;
 inline constexpr double upperMantleThicknessMeters = 670'000.0;
 inline constexpr double mantleTotalThicknessMeters = planetReferenceRadiusMeters - coreMantleBoundaryRadiusMeters;
+inline constexpr double lowerMantleThicknessMeters = mantleTotalThicknessMeters - upperMantleThicknessMeters;
 // Fixed Earth-PREM shell contract: planetary radius must accommodate the full 3,480 km core + 2,891 km mantle.
 inline constexpr double minimumSupportedPlanetRadiusMeters =
     coreMantleBoundaryRadiusMeters + mantleTotalThicknessMeters;
@@ -171,5 +173,8 @@ inline constexpr double mantleImplicitDiffusionRelativeTolerance = 1.0e-11;
 inline constexpr std::uint32_t mantleConvectionPotentialMaximumIterations = 96U;
 inline constexpr std::uint32_t mantleImplicitDiffusionMaximumIterations = 2'048U;
 inline constexpr double secularEnergyBalanceRelativeTolerance = 1.0e-9;
+// Per-substep stored-state FP64 rounding tolerance (2 ULPs of total stored planet energy, ~4.44e-16):
+// covers <= 0.5 ULP rounding per reservoir (upper mantle, lower mantle, core) without masking multi-ULP leaks.
+inline constexpr double secularSubstepStoredEnergyRoundingTolerance = 2.0 * std::numeric_limits<double>::epsilon();
 
 } // namespace derivean::simulation::secularThermal

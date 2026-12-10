@@ -71,6 +71,9 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         .upwellingAreaFraction = 0.31,
         .activePlumeCount = 14U,
         .relativeEnergyBalanceResidual = 1.5e-15,
+        .maximumSubstepRelativeEnergyResidual = 3.0e-15,
+        .accumulatedAbsoluteRelativeEnergyResidual = 9.0e-15,
+        .allSubstepsWithinEnergyTolerance = true,
         .energyBalanceWithinTolerance = true,
         .isMagmaOceanLockedUp = true,
         .magmaOceanLockupAgeYears = 0.91e6,
@@ -166,55 +169,10 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         lidReadings && lidReadings->IsVisible(true) && lidLoadTwoColumnCompact &&
         element("surface-lid-load-heading")->GetInnerRML().find("Strongest border") != std::string::npos;
 
-    const bool secularOverlayClicked = clickElement("overlay-geothermal-heat-flux");
-    const auto secularOverlaySelected = hud.consumePendingOrbitalDiagnosticOverlayMode();
-    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, projectedFineMap,
-                         probedFine.gridCellIndex, probedFine.regionIndex, true);
-    context->Update();
-    const bool locationOnlyShowsProbeOnGlobe =
-        element("surface-cell-probe")->IsVisible(true) && !element("surface-explorer-readings")->IsVisible(true) &&
-        element("surface-map-scale-title")->GetInnerRML() == "Geothermal heat flux" &&
-        element("planet-grid-toggle-vectors")->GetInnerRML() == "Thermal gradient [V]" &&
-        element("probe-cell-mantle-temperature")->GetInnerRML() == "1584.2 K" &&
-        element("probe-cell-mantle-flow")->GetInnerRML().find("cm/yr") != std::string::npos &&
-        element("probe-cell-mantle-viscosity")->GetInnerRML().find("Pa·s") != std::string::npos;
-
-    const bool convectionOverlayClicked = clickElement("overlay-mantle-convection");
-    const auto convectionOverlaySelected = hud.consumePendingOrbitalDiagnosticOverlayMode();
-    render::world::refreshPlanetSurfaceMapGradientOverlays(
-        engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, projectedFineMap);
-    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, projectedFineMap,
-                         probedFine.gridCellIndex, probedFine.regionIndex, true);
-    context->Update();
-    const bool paletteAndVectorsValid =
-        verifyConvectionPaletteVectorsAndZeroBoundary(*fineGrid, projectedFineMap, element("surface-map-ramp"));
-    const bool exactHereLabel =
-        !projectedFineMap.secularLayersInterpolated && element("surface-map-here")->GetInnerRML().find("Here ") == 0U;
-    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, highDetailSecularMap, 0U,
-                         probedFine.regionIndex, true);
-    context->Update();
-    const bool interpolatedHereLabel = highDetailSecularMap.secularLayersInterpolated &&
-                                       element("surface-map-here")->GetInnerRML().find("Interpolated ") == 0U;
-    const bool convectionOverlayValid =
-        convectionOverlayClicked &&
-        convectionOverlaySelected == engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection &&
-        element("surface-map-scale-title")->GetInnerRML() == "Mantle upwelling / downwelling" && exactHereLabel &&
-        interpolatedHereLabel && element("planet-grid-toggle-vectors")->GetInnerRML() == "Mantle flow [V]" &&
-        paletteAndVectorsValid;
-
-    const bool simulationTabClicked = clickElement("surface-inspect-simulation");
-    context->Update();
     const bool secularLayerLegendValid =
-        secularOverlayClicked && refinementPreservedRange && locationOnlyShowsProbeOnGlobe && convectionOverlayValid &&
-        simulationTabClicked &&
-        secularOverlaySelected == engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux &&
-        element("surface-secular-thermal")->IsVisible(true) &&
-        element("surface-conservation-ledger")->IsVisible(true) &&
-        element("secular-mantle-temperature")->GetInnerRML() == "1580.1 K" &&
-        element("secular-lower-mantle-contrast")->GetInnerRML() == "1625.0 K · Δ221.4 K" &&
-        element("secular-mantle-convection")->GetInnerRML().find("· 14") != std::string::npos;
-    const bool backToLocationTab = clickElement("surface-inspect-location");
-    context->Update();
+        refinementPreservedRange && verifySecularOverlayAndSimulationTabHud(
+                                        hud, context, *fineGrid, projectedFineMap, highDetailSecularMap,
+                                        probedFine.gridCellIndex, probedFine.regionIndex, element, clickElement);
 
     const bool coarseButtonRemoved = element("planet-grid-level-coarse") == nullptr;
     const bool gridHeadingSeparated =
@@ -256,12 +214,12 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
     return gridPanelVisible && gridPanelSwallowedClick && coarseButtonRemoved && gridHeadingSeparated &&
-           backToLocationTab && authoritativeTemperatureInvariant && projectedLidLoadDetailsVisible &&
-           secularLayerLegendValid && highDetailRequested && overlayHotkeysToggled && pickedInInspector &&
-           tabClearedStalePick && !element("planet-generation-banner")->IsVisible(true) &&
-           !element("surface-cell-probe")->IsVisible(true) && element("surface-explorer-readings")->IsVisible(true) &&
-           element("probe-enter-surface") == nullptr && element("jump-hundred-years")->IsVisible(true) &&
-           element("jump-ten-thousand-years")->IsVisible(true) && element("jump-million-years")->IsVisible(true) &&
+           authoritativeTemperatureInvariant && projectedLidLoadDetailsVisible && secularLayerLegendValid &&
+           highDetailRequested && overlayHotkeysToggled && pickedInInspector && tabClearedStalePick &&
+           !element("planet-generation-banner")->IsVisible(true) && !element("surface-cell-probe")->IsVisible(true) &&
+           element("surface-explorer-readings")->IsVisible(true) && element("probe-enter-surface") == nullptr &&
+           element("jump-hundred-years")->IsVisible(true) && element("jump-ten-thousand-years")->IsVisible(true) &&
+           element("jump-million-years")->IsVisible(true) &&
            element("jump-five-hundred-million-years")->IsVisible(true) && !element("jump-one-hour")->IsVisible(true) &&
            element("probe-cell-grid-index")->GetInnerRML() == "1234 / 2562 (6-gon)" &&
            element("probe-cell-region")->GetInnerRML() == "7" &&

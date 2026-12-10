@@ -87,7 +87,12 @@ def verify_planet_generation_boundary(binary):
         assert abs(residual) < 1e-10, residual
         secular = finished["secularThermal"]
         assert secular is not None and secular["energyBalanceWithinTolerance"] is True, secular
+        assert secular["allSubstepsWithinEnergyTolerance"] is True, secular
         assert abs(secular["relativeEnergyBalanceResidual"]) < 1e-10, secular
+        assert abs(secular["lastSubstepRelativeEnergyResidual"]) < 1e-10, secular
+        assert 0.0 <= secular["maximumSubstepRelativeEnergyResidual"] < 1e-10, secular
+        assert 0.0 <= secular["accumulatedAbsoluteRelativeEnergyResidual"] < 1e-10, secular
+        assert secular["accumulatedAbsoluteSubstepEnergyResidualJoules"] >= secular["maximumSubstepAbsoluteEnergyResidualJoules"] >= 0.0, secular
         assert secular["isMagmaOceanLockedUp"] is True, secular
         assert 1450.0 <= secular["meanMantlePotentialTemperatureKelvin"] <= 1750.0, secular
         assert secular["meanLowerMantlePotentialTemperatureKelvin"] > secular["meanMantlePotentialTemperatureKelvin"], secular

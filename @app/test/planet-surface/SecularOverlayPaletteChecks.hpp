@@ -4,11 +4,14 @@
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
+#include "ui/service/DiagnosticHud.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <limits>
+#include <string>
 
 namespace derivean::application::test {
 
@@ -59,6 +62,64 @@ namespace derivean::application::test {
            projectedFineMap.mantleConvection.minimum < 0.0 && projectedFineMap.mantleConvection.maximum > 0.0 &&
            projectedFineMap.mantleConvection.minimum == -projectedFineMap.mantleConvection.maximum &&
            !projectedFineMap.mantleHorizontalVelocitiesMetersPerSecond.empty();
+}
+
+template <typename ElementLookup, typename ClickElement>
+[[nodiscard]] inline bool verifySecularOverlayAndSimulationTabHud(
+    ui::DiagnosticHud& hud, Rml::Context* context, const simulation::sphere::VoronoiSphereGrid& fineGrid,
+    render::world::PlanetSurfaceMap& projectedFineMap, const render::world::PlanetSurfaceMap& highDetailSecularMap,
+    std::size_t probedFineGridCellIndex, std::size_t probedFineRegionIndex, ElementLookup&& element,
+    ClickElement&& clickElement) {
+    const bool secularOverlayClicked = clickElement("overlay-geothermal-heat-flux");
+    const auto secularOverlaySelected = hud.consumePendingOrbitalDiagnosticOverlayMode();
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux, projectedFineMap,
+                         probedFineGridCellIndex, probedFineRegionIndex, true);
+    context->Update();
+    const bool locationOnlyShowsProbeOnGlobe =
+        element("surface-cell-probe")->IsVisible(true) && !element("surface-explorer-readings")->IsVisible(true) &&
+        element("surface-map-scale-title")->GetInnerRML() == "Geothermal heat flux" &&
+        element("planet-grid-toggle-vectors")->GetInnerRML() == "Thermal gradient [V]" &&
+        element("probe-cell-mantle-temperature")->GetInnerRML() == "1584.2 K" &&
+        element("probe-cell-mantle-flow")->GetInnerRML().find("cm/yr") != std::string::npos &&
+        element("probe-cell-mantle-viscosity")->GetInnerRML().find("Pa·s") != std::string::npos;
+
+    const bool convectionOverlayClicked = clickElement("overlay-mantle-convection");
+    const auto convectionOverlaySelected = hud.consumePendingOrbitalDiagnosticOverlayMode();
+    render::world::refreshPlanetSurfaceMapGradientOverlays(
+        engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, projectedFineMap);
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, projectedFineMap,
+                         probedFineGridCellIndex, probedFineRegionIndex, true);
+    context->Update();
+    const bool paletteAndVectorsValid =
+        verifyConvectionPaletteVectorsAndZeroBoundary(fineGrid, projectedFineMap, element("surface-map-ramp"));
+    const bool exactHereLabel =
+        !projectedFineMap.secularLayersInterpolated && element("surface-map-here")->GetInnerRML().find("Here ") == 0U;
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection, highDetailSecularMap, 0U,
+                         probedFineRegionIndex, true);
+    context->Update();
+    const bool interpolatedHereLabel = highDetailSecularMap.secularLayersInterpolated &&
+                                       element("surface-map-here")->GetInnerRML().find("Interpolated ") == 0U;
+    const bool convectionOverlayValid =
+        convectionOverlayClicked &&
+        convectionOverlaySelected == engine::camera::OrbitalDiagnosticOverlayMode::MantleConvection &&
+        element("surface-map-scale-title")->GetInnerRML() == "Mantle upwelling / downwelling" && exactHereLabel &&
+        interpolatedHereLabel && element("planet-grid-toggle-vectors")->GetInnerRML() == "Mantle flow [V]" &&
+        paletteAndVectorsValid;
+
+    const bool simulationTabClicked = clickElement("surface-inspect-simulation");
+    context->Update();
+    const bool simulationTabReadoutsValid =
+        simulationTabClicked && element("surface-secular-thermal")->IsVisible(true) &&
+        element("surface-conservation-ledger")->IsVisible(true) &&
+        element("secular-mantle-temperature")->GetInnerRML() == "1580.1 K" &&
+        element("secular-lower-mantle-contrast")->GetInnerRML() == "1625.0 K · Δ221.4 K" &&
+        element("secular-mantle-convection")->GetInnerRML().find("· 14") != std::string::npos &&
+        element("secular-step-energy-drift")->GetInnerRML() == "3.00e-15 · 9.00e-15";
+    const bool backToLocationTab = clickElement("surface-inspect-location");
+    context->Update();
+    return secularOverlayClicked &&
+           secularOverlaySelected == engine::camera::OrbitalDiagnosticOverlayMode::GeothermalHeatFlux &&
+           locationOnlyShowsProbeOnGlobe && convectionOverlayValid && simulationTabReadoutsValid && backToLocationTab;
 }
 
 } // namespace derivean::application::test

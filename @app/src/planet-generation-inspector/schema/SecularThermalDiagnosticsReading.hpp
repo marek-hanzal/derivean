@@ -25,6 +25,13 @@ struct SecularThermalDiagnosticsReading {
     double upwellingAreaFraction = 0.0;
     std::uint32_t activePlumeCount = 0U;
     double relativeEnergyBalanceResidual = 0.0;
+    double lastSubstepEnergyResidualJoules = 0.0;
+    double lastSubstepRelativeEnergyResidual = 0.0;
+    double maximumSubstepAbsoluteEnergyResidualJoules = 0.0;
+    double maximumSubstepRelativeEnergyResidual = 0.0;
+    double accumulatedAbsoluteSubstepEnergyResidualJoules = 0.0;
+    double accumulatedAbsoluteRelativeEnergyResidual = 0.0;
+    bool allSubstepsWithinEnergyTolerance = true;
     bool energyBalanceWithinTolerance = true;
     bool isMagmaOceanLockedUp = false;
     std::optional<double> magmaOceanLockupAgeYears;

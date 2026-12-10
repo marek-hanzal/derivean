@@ -29,9 +29,25 @@ bool applyConservativeMantleMolecularLateralConduction(
         return true;
     }
 
-    const double molecularLengthSquared = mantleMolecularThermalDiffusivitySquareMetersPerSecond * stepDeltaSeconds;
-    const double molecularFourierNumber =
-        molecularLengthSquared * workspace.maximumDiffusionGeometryFactorPerSquareMeter;
+    const auto upperLayer = buildMantleLayerThermalParameters(upperMantleColumnMassKilogramsPerSquareMeter);
+    const auto lowerLayer = buildMantleLayerThermalParameters(lowerMantleColumnMassKilogramsPerSquareMeter);
+
+    // Physical lateral Fourier conductance through each spherical mantle shell: k_m * H_layer (W/K).
+    // Stability uses each layer's true sensible diffusivity kappa_layer = (k_m * H_layer) / (m_layer * c_p)
+    // (in mush dH/dT >= m_layer * c_p, so sensible heat capacity bounds the worst-case explicit Fourier number).
+    const double upperLayerConductanceWattsPerKelvin =
+        mantleThermalConductivityWattsPerMeterKelvin * upperMantleThicknessMeters;
+    const double lowerLayerConductanceWattsPerKelvin =
+        mantleThermalConductivityWattsPerMeterKelvin * lowerMantleThicknessMeters;
+    const double maximumMolecularDiffusivitySquareMetersPerSecond =
+        std::max(upperLayerConductanceWattsPerKelvin / upperLayer.sensibleHeatCapacityJoulesPerSquareMeterKelvin,
+                 lowerLayerConductanceWattsPerKelvin / lowerLayer.sensibleHeatCapacityJoulesPerSquareMeterKelvin);
+
+    const double molecularFourierNumber = maximumMolecularDiffusivitySquareMetersPerSecond * stepDeltaSeconds *
+                                          workspace.maximumDiffusionGeometryFactorPerSquareMeter;
+    if (!std::isfinite(molecularFourierNumber) || molecularFourierNumber < 0.0) {
+        return false;
+    }
     const double requiredSubcycles =
         molecularFourierNumber > 0.0 ? (molecularFourierNumber / mantleConvectionMaximumCourantNumber) : 0.0;
     if (!std::isfinite(requiredSubcycles) || requiredSubcycles > static_cast<double>(mantleMaximumAdvectionSubcycles)) {
@@ -40,16 +56,10 @@ bool applyConservativeMantleMolecularLateralConduction(
     const std::size_t subcycleCount =
         requiredSubcycles > 0.0 ? std::max<std::size_t>(1U, static_cast<std::size_t>(std::ceil(requiredSubcycles)))
                                 : 1U;
-    const double subcycleLengthSquared = molecularLengthSquared / static_cast<double>(subcycleCount);
+    const double subcycleDeltaSeconds = stepDeltaSeconds / static_cast<double>(subcycleCount);
 
-    const auto upperLayer = buildMantleLayerThermalParameters(upperMantleColumnMassKilogramsPerSquareMeter);
-    const auto lowerLayer = buildMantleLayerThermalParameters(lowerMantleColumnMassKilogramsPerSquareMeter);
-
-    // Effective lateral Fourier conductance: k_m * H_layer = kappa_mol * (m_layer * c_p).
-    const double upperConductanceTimesStep =
-        subcycleLengthSquared * upperLayer.sensibleHeatCapacityJoulesPerSquareMeterKelvin;
-    const double lowerConductanceTimesStep =
-        subcycleLengthSquared * lowerLayer.sensibleHeatCapacityJoulesPerSquareMeterKelvin;
+    const double upperConductanceTimesStep = upperLayerConductanceWattsPerKelvin * subcycleDeltaSeconds;
+    const double lowerConductanceTimesStep = lowerLayerConductanceWattsPerKelvin * subcycleDeltaSeconds;
 
     for (std::size_t subcycle = 0U; subcycle < subcycleCount; ++subcycle) {
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {

@@ -10,6 +10,7 @@
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
 #include "secular-thermal/fn/SolveCoupledCoreMantleTransfer.hpp"
 #include "secular-thermal/fn/SolveImplicitSurfaceSkin.hpp"
+#include "secular-thermal/fn/UpdateSecularEnergyLedger.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -118,8 +119,11 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
     double stepRadiogenicEnergyJoules = 0.0;
     double stepSolarAbsorbedEnergyJoules = 0.0;
     double stepRadiatedEnergyJoules = 0.0;
+    double stepMantleAndSkinEnergyChangeJoules = 0.0;
+    double candidateMantleAndSkinEnergyJoules = 0.0;
     double stepMeltFractionAreaSum = 0.0;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& previousCell = state.cells[cellIndex];
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
         const auto& skinSolution = scratch.skinSolutions[cellIndex];
         const double absorbedSolarFlux = scratch.absorbedSolarFluxes[cellIndex];
@@ -135,25 +139,32 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
             !std::isfinite(skinSolution.outgoingLongwaveFluxWattsPerSquareMeter)) {
             return false;
         }
+        const double cellStoredDeltaPerSquareMeter =
+            (nextUpperEnthalpy - previousCell.upperMantleColumnEnthalpyJoulesPerSquareMeter) +
+            (nextLowerEnthalpy - previousCell.lowerMantleColumnEnthalpyJoulesPerSquareMeter) +
+            surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin *
+                (skinSolution.surfaceTemperatureKelvin - previousCell.surfaceTemperatureKelvin);
+        stepMantleAndSkinEnergyChangeJoules += cellStoredDeltaPerSquareMeter * cellArea;
+        const double columnMantleEnthalpy = nextUpperEnthalpy + nextLowerEnthalpy;
+        candidateMantleAndSkinEnergyJoules +=
+            (columnMantleEnthalpy +
+             surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin * skinSolution.surfaceTemperatureKelvin) *
+            cellArea;
         stepRadiogenicEnergyJoules += totalRadiogenicEnergyPerSquareMeter * cellArea;
         stepSolarAbsorbedEnergyJoules += absorbedSolarFlux * cellArea * stepDeltaSeconds;
         stepRadiatedEnergyJoules += skinSolution.outgoingLongwaveFluxWattsPerSquareMeter * cellArea * stepDeltaSeconds;
         stepMeltFractionAreaSum += computeMantleMeltFraction(nextUpperTemperature) * cellArea;
     }
 
-    const double nextCumulativeRadiogenicEnergyJoules =
-        state.ledger.cumulativeRadiogenicEnergyJoules + stepRadiogenicEnergyJoules;
-    const double nextCumulativeSolarAbsorbedEnergyJoules =
-        state.ledger.cumulativeSolarAbsorbedEnergyJoules + stepSolarAbsorbedEnergyJoules;
-    const double nextCumulativeRadiatedEnergyJoules =
-        state.ledger.cumulativeRadiatedEnergyJoules + stepRadiatedEnergyJoules;
-    const double nextCumulativeCoreToMantleEnergyJoules =
-        state.ledger.cumulativeCoreToMantleEnergyJoules + stepCoreTransferredEnergyJoules;
-    if (!std::isfinite(stepRadiogenicEnergyJoules) || !std::isfinite(stepSolarAbsorbedEnergyJoules) ||
-        !std::isfinite(stepRadiatedEnergyJoules) || !std::isfinite(stepMeltFractionAreaSum) ||
-        !std::isfinite(nextCumulativeRadiogenicEnergyJoules) ||
-        !std::isfinite(nextCumulativeSolarAbsorbedEnergyJoules) || !std::isfinite(nextCumulativeRadiatedEnergyJoules) ||
-        !std::isfinite(nextCumulativeCoreToMantleEnergyJoules)) {
+    const double stepStoredEnergyChangeJoules =
+        stepMantleAndSkinEnergyChangeJoules + (nextCoreEnthalpyJoules - state.core.coreEnthalpyJoules);
+    const double candidateTotalStoredEnergyJoules = candidateMantleAndSkinEnergyJoules + nextCoreEnthalpyJoules;
+
+    SecularThermalEnergyLedger nextLedger{};
+    if (!std::isfinite(stepMeltFractionAreaSum) ||
+        !tryAdvanceSecularSubstepLedger(state.ledger, candidateTotalStoredEnergyJoules, stepStoredEnergyChangeJoules,
+                                        stepRadiogenicEnergyJoules, stepSolarAbsorbedEnergyJoules,
+                                        stepRadiatedEnergyJoules, stepCoreTransferredEnergyJoules, nextLedger)) {
         return false;
     }
 
@@ -193,10 +204,7 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
     state.core.innerCoreRadiusMeters = nextInnerCoreRadiusMeters;
     state.core.innerCoreMassKilograms = nextInnerCoreMassKilograms;
 
-    state.ledger.cumulativeRadiogenicEnergyJoules = nextCumulativeRadiogenicEnergyJoules;
-    state.ledger.cumulativeSolarAbsorbedEnergyJoules = nextCumulativeSolarAbsorbedEnergyJoules;
-    state.ledger.cumulativeRadiatedEnergyJoules = nextCumulativeRadiatedEnergyJoules;
-    state.ledger.cumulativeCoreToMantleEnergyJoules = nextCumulativeCoreToMantleEnergyJoules;
+    state.ledger = nextLedger;
     state.elapsedSeconds = exactEndElapsedSeconds;
     ++state.completedSubstepCount;
 

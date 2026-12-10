@@ -7,6 +7,7 @@
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
+#include "secular-thermal/fn/UpdateSecularEnergyLedger.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -152,30 +153,9 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
 
     const double currentTotalEnergyJoules = mantleAndSkinEnergyJoules + state.core.coreEnthalpyJoules;
     if (captureInitialEnergy) {
-        state.ledger.initialTotalEnergyJoules = currentTotalEnergyJoules;
         state.core.initialCoreEnthalpyJoules = state.core.coreEnthalpyJoules;
     }
-    state.ledger.currentTotalEnergyJoules = currentTotalEnergyJoules;
-
-    const double storedEnergyChangeJoules =
-        state.ledger.currentTotalEnergyJoules - state.ledger.initialTotalEnergyJoules;
-    const double netExternalInputJoules = state.ledger.cumulativeRadiogenicEnergyJoules +
-                                          state.ledger.cumulativeSolarAbsorbedEnergyJoules -
-                                          state.ledger.cumulativeRadiatedEnergyJoules;
-    state.ledger.energyBalanceResidualJoules = storedEnergyChangeJoules - netExternalInputJoules;
-
-    const double energyScaleJoules = std::max({
-        std::abs(state.ledger.initialTotalEnergyJoules),
-        std::abs(state.ledger.cumulativeRadiatedEnergyJoules),
-        std::abs(state.ledger.cumulativeRadiogenicEnergyJoules),
-        std::abs(state.ledger.cumulativeSolarAbsorbedEnergyJoules),
-        1.0,
-    });
-    state.ledger.relativeEnergyBalanceResidual = state.ledger.energyBalanceResidualJoules / energyScaleJoules;
-    state.ledger.energyBalanceWithinTolerance =
-        std::isfinite(state.ledger.energyBalanceResidualJoules) &&
-        std::isfinite(state.ledger.relativeEnergyBalanceResidual) &&
-        std::abs(state.ledger.relativeEnergyBalanceResidual) <= secularEnergyBalanceRelativeTolerance;
+    finalizeSecularCumulativeLedger(state.ledger, currentTotalEnergyJoules, captureInitialEnergy);
 }
 
 } // namespace derivean::simulation::secularThermal

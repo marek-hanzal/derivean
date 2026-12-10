@@ -191,6 +191,13 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         if (auto* secularDrift = document.GetElementById("secular-energy-drift")) {
             secularDrift->SetClass("is-warning", !secular.energyBalanceWithinTolerance);
         }
+        const std::string stepDriftText = std::format("{:.2e} · {:.2e}", secular.maximumSubstepRelativeEnergyResidual,
+                                                      secular.accumulatedAbsoluteRelativeEnergyResidual);
+        setDocumentElementText(document, "secular-step-energy-drift", stepDriftText.c_str());
+        if (auto* stepDrift = document.GetElementById("secular-step-energy-drift")) {
+            stepDrift->SetClass("is-warning",
+                                !secular.allSubstepsWithinEnergyTolerance || !secular.energyBalanceWithinTolerance);
+        }
     } else {
         setDocumentElementText(document, "probe-cell-mantle-temperature", "--");
         setDocumentElementText(document, "probe-cell-geothermal-flux", "--");
