@@ -1,15 +1,11 @@
-// 275 lines. Cohesive RAII lifecycle, staging, deferred submission commit, and binding owner for the five globe fragment storage buffers.
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
 #include "thermal-globe/fn/PackGlobeVisualRecords.hpp"
 #include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
+#include "thermal-globe/fn/ResizableStorageBufferOperations.hpp"
 #include "thermal-globe/schema/GlobeDelaunayTriangleRecord.hpp"
 #include "thermal-globe/schema/GlobeHierarchyNodeRecord.hpp"
 #include "thermal-globe/schema/GlobeVoronoiCellRecord.hpp"
-
-#include <algorithm>
-#include <bit>
-#include <cstring>
 
 namespace derivean::render::world {
 
@@ -17,19 +13,11 @@ ThermalGlobeStorageBuffers::~ThermalGlobeStorageBuffers() {
     release();
 }
 
-void ThermalGlobeStorageBuffers::releaseSlot(ResizableStorageBuffer& slot) noexcept {
-    if (slot.transfer != nullptr) { SDL_ReleaseGPUTransferBuffer(graphicsDeviceHandle_, slot.transfer); slot.transfer = nullptr; }
-    if (slot.buffer != nullptr) { SDL_ReleaseGPUBuffer(graphicsDeviceHandle_, slot.buffer); slot.buffer = nullptr; }
-    slot.capacityBytes = 0U;
-}
-
 void ThermalGlobeStorageBuffers::release() noexcept {
     if (graphicsDeviceHandle_ != nullptr) {
-        releaseSlot(edgeOverlays_);
-        releaseSlot(cellVisuals_);
-        releaseSlot(hierarchyNodes_);
-        releaseSlot(delaunayTriangles_);
-        releaseSlot(cellTopology_);
+        for (ResizableStorageBuffer* slot : {&edgeOverlays_, &cellVisuals_, &hierarchyNodes_, &delaunayTriangles_, &cellTopology_}) {
+            releaseResizableStorageBuffer(graphicsDeviceHandle_, *slot);
+        }
         graphicsDeviceHandle_ = nullptr;
     }
     uploadedGrid_.reset();
@@ -40,49 +28,6 @@ void ThermalGlobeStorageBuffers::release() noexcept {
     hasUploadedVisuals_ = false;
     hasPendingTopologyUpload_ = false;
     hasPendingUpload_ = false;
-}
-
-bool ThermalGlobeStorageBuffers::ensureBufferCapacity(
-    ResizableStorageBuffer& slot,
-    std::uint32_t requiredBytes,
-    bool& reallocatedOut
-) {
-    reallocatedOut = false;
-    const std::uint32_t minimumBytes = std::max(requiredBytes, 16U);
-    if (slot.buffer != nullptr && slot.transfer != nullptr && slot.capacityBytes >= minimumBytes) {
-        return true;
-    }
-    const std::uint32_t allocatedBytes = std::bit_ceil(minimumBytes);
-    const SDL_GPUBufferCreateInfo storageInformation{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, allocatedBytes, 0U};
-    const SDL_GPUTransferBufferCreateInfo transferInformation{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, allocatedBytes, 0U};
-    auto* newBuffer = SDL_CreateGPUBuffer(graphicsDeviceHandle_, &storageInformation);
-    if (newBuffer == nullptr) return false;
-    auto* newTransfer = SDL_CreateGPUTransferBuffer(graphicsDeviceHandle_, &transferInformation);
-    if (newTransfer == nullptr) {
-        SDL_ReleaseGPUBuffer(graphicsDeviceHandle_, newBuffer);
-        return false;
-    }
-    releaseSlot(slot);
-    slot.buffer = newBuffer;
-    slot.transfer = newTransfer;
-    slot.capacityBytes = allocatedBytes;
-    reallocatedOut = true;
-    return true;
-}
-
-bool ThermalGlobeStorageBuffers::stageUploadBytes(
-    ResizableStorageBuffer& slot,
-    const void* sourceData,
-    std::uint32_t byteCount,
-    bool cycleTransfer,
-    bool& reallocatedOut
-) {
-    if (!ensureBufferCapacity(slot, byteCount, reallocatedOut)) return false;
-    void* mappedMemory = SDL_MapGPUTransferBuffer(graphicsDeviceHandle_, slot.transfer, cycleTransfer);
-    if (mappedMemory == nullptr) return false;
-    std::memcpy(mappedMemory, sourceData, byteCount);
-    SDL_UnmapGPUTransferBuffer(graphicsDeviceHandle_, slot.transfer);
-    return true;
 }
 
 bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -99,15 +44,25 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
     const GlobeHierarchyNodeRecord fallbackNode{};
     const GlobeCellVisualRecord fallbackVisual{};
     const GlobeEdgeOverlayRecord fallbackEdge{};
-    bool reallocated = false;
-
-    if (!stageUploadBytes(cellTopology_, &fallbackCell, sizeof(fallbackCell), false, reallocated) ||
-        !stageUploadBytes(delaunayTriangles_, &fallbackTriangle, sizeof(fallbackTriangle), false, reallocated) ||
-        !stageUploadBytes(hierarchyNodes_, &fallbackNode, sizeof(fallbackNode), false, reallocated) ||
-        !stageUploadBytes(cellVisuals_, &fallbackVisual, sizeof(fallbackVisual), false, reallocated) ||
-        !stageUploadBytes(edgeOverlays_, &fallbackEdge, sizeof(fallbackEdge), false, reallocated)) {
-        release();
-        return false;
+    struct InitialSlotUpload {
+        ResizableStorageBuffer* slot;
+        const void* data;
+        std::uint32_t byteCount;
+    };
+    const InitialSlotUpload initialUploads[5] = {
+        {&cellTopology_, &fallbackCell, sizeof(fallbackCell)},
+        {&delaunayTriangles_, &fallbackTriangle, sizeof(fallbackTriangle)},
+        {&hierarchyNodes_, &fallbackNode, sizeof(fallbackNode)},
+        {&cellVisuals_, &fallbackVisual, sizeof(fallbackVisual)},
+        {&edgeOverlays_, &fallbackEdge, sizeof(fallbackEdge)},
+    };
+    for (const auto& entry : initialUploads) {
+        bool reallocated = false;
+        if (!stageResizableStorageBufferUpload(
+                graphicsDeviceHandle_, *entry.slot, entry.data, entry.byteCount, false, reallocated)) {
+            release();
+            return false;
+        }
     }
 
     auto* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDeviceHandle_);
@@ -117,16 +72,9 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
         release();
         return false;
     }
-    const auto copyFallback = [&](const ResizableStorageBuffer& slot, std::uint32_t byteCount) {
-        const SDL_GPUTransferBufferLocation source{slot.transfer, 0U};
-        const SDL_GPUBufferRegion destination{slot.buffer, 0U, byteCount};
-        SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
-    };
-    copyFallback(cellTopology_, sizeof(fallbackCell));
-    copyFallback(delaunayTriangles_, sizeof(fallbackTriangle));
-    copyFallback(hierarchyNodes_, sizeof(fallbackNode));
-    copyFallback(cellVisuals_, sizeof(fallbackVisual));
-    copyFallback(edgeOverlays_, sizeof(fallbackEdge));
+    for (const auto& entry : initialUploads) {
+        recordResizableStorageBufferCopy(copyPass, *entry.slot, entry.byteCount, false);
+    }
     SDL_EndGPUCopyPass(copyPass);
     if (!SDL_SubmitGPUCommandBuffer(commandBuffer)) {
         release();
@@ -157,9 +105,18 @@ bool ThermalGlobeStorageBuffers::prepareForMap(
         mapMode != uploadedMapMode_ ||
         showVectorOverlay != uploadedVectorOverlay_ ||
         showEdgeOverlay != uploadedEdgeOverlay_;
-    if (!topologyChanged && !visualsChanged) {
-        return true;
-    }
+    if (!topologyChanged && !visualsChanged) return true;
+
+    const auto stageTrackedUpload = [&](ResizableStorageBuffer& slot, const void* data, std::uint32_t bytes, bool invalidateGrid) {
+        bool slotReallocated = false;
+        const bool staged = stageResizableStorageBufferUpload(
+            graphicsDeviceHandle_, slot, data, bytes, true, slotReallocated);
+        if (slotReallocated) {
+            if (invalidateGrid) uploadedGrid_.reset();
+            hasUploadedVisuals_ = false;
+        }
+        return staged;
+    };
 
     PackedGlobeVoronoiTopology packedTopology{};
     std::uint32_t cellTopologyBytes = 0U;
@@ -173,62 +130,38 @@ bool ThermalGlobeStorageBuffers::prepareForMap(
         cellTopologyBytes = static_cast<std::uint32_t>(packedTopology.cells.size() * sizeof(GlobeVoronoiCellRecord));
         triangleBytes = static_cast<std::uint32_t>(packedTopology.triangles.size() * sizeof(GlobeDelaunayTriangleRecord));
         hierarchyBytes = static_cast<std::uint32_t>(packedTopology.hierarchyNodes.size() * sizeof(GlobeHierarchyNodeRecord));
-        bool topologyReallocated = false;
-        const auto stageTopology = [&](ResizableStorageBuffer& slot, const void* data, std::uint32_t bytes) {
-            bool slotReallocated = false;
-            const bool staged = stageUploadBytes(slot, data, bytes, true, slotReallocated);
-            topologyReallocated = topologyReallocated || slotReallocated;
-            return staged;
-        };
-        const bool topologyStaged =
-            stageTopology(cellTopology_, packedTopology.cells.data(), cellTopologyBytes) &&
-            stageTopology(delaunayTriangles_, packedTopology.triangles.data(), triangleBytes) &&
-            stageTopology(hierarchyNodes_, packedTopology.hierarchyNodes.data(), hierarchyBytes);
-        if (topologyReallocated) {
-            uploadedGrid_.reset();
-            hasUploadedVisuals_ = false;
+        if (!stageTrackedUpload(cellTopology_, packedTopology.cells.data(), cellTopologyBytes, true) ||
+            !stageTrackedUpload(delaunayTriangles_, packedTopology.triangles.data(), triangleBytes, true) ||
+            !stageTrackedUpload(hierarchyNodes_, packedTopology.hierarchyNodes.data(), hierarchyBytes, true)) {
+            return false;
         }
-        if (!topologyStaged) return false;
     }
 
     packGlobeCellVisualRecords(*regionalMap, mapMode, showVectorOverlay, scratchCellVisuals_);
     const std::uint32_t cellVisualBytes =
         static_cast<std::uint32_t>(scratchCellVisuals_.size() * sizeof(GlobeCellVisualRecord));
-    bool visualReallocated = false;
-    if (!stageUploadBytes(cellVisuals_, scratchCellVisuals_.data(), cellVisualBytes, true, visualReallocated)) {
-        if (visualReallocated) hasUploadedVisuals_ = false;
-        return false;
-    }
-    if (visualReallocated) hasUploadedVisuals_ = false;
+    if (!stageTrackedUpload(cellVisuals_, scratchCellVisuals_.data(), cellVisualBytes, false)) return false;
 
     std::uint32_t edgeOverlayBytes = 0U;
     if (showEdgeOverlay) {
         packGlobeEdgeOverlayRecords(*regionalMap, scratchEdgeOverlays_);
         if (!scratchEdgeOverlays_.empty()) {
             edgeOverlayBytes = static_cast<std::uint32_t>(scratchEdgeOverlays_.size() * sizeof(GlobeEdgeOverlayRecord));
-            bool edgeReallocated = false;
-            if (!stageUploadBytes(edgeOverlays_, scratchEdgeOverlays_.data(), edgeOverlayBytes, true, edgeReallocated)) {
-                if (edgeReallocated) hasUploadedVisuals_ = false;
-                return false;
-            }
-            if (edgeReallocated) hasUploadedVisuals_ = false;
+            if (!stageTrackedUpload(edgeOverlays_, scratchEdgeOverlays_.data(), edgeOverlayBytes, false)) return false;
         }
     }
 
     auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
     if (copyPass == nullptr) return false;
-    const auto uploadSlot = [&](const ResizableStorageBuffer& slot, std::uint32_t byteCount) {
-        const SDL_GPUTransferBufferLocation source{slot.transfer, 0U};
-        const SDL_GPUBufferRegion destination{slot.buffer, 0U, byteCount};
-        SDL_UploadToGPUBuffer(copyPass, &source, &destination, true);
-    };
     if (topologyChanged) {
-        uploadSlot(cellTopology_, cellTopologyBytes);
-        uploadSlot(delaunayTriangles_, triangleBytes);
-        uploadSlot(hierarchyNodes_, hierarchyBytes);
+        recordResizableStorageBufferCopy(copyPass, cellTopology_, cellTopologyBytes, true);
+        recordResizableStorageBufferCopy(copyPass, delaunayTriangles_, triangleBytes, true);
+        recordResizableStorageBufferCopy(copyPass, hierarchyNodes_, hierarchyBytes, true);
     }
-    uploadSlot(cellVisuals_, cellVisualBytes);
-    if (edgeOverlayBytes > 0U) uploadSlot(edgeOverlays_, edgeOverlayBytes);
+    recordResizableStorageBufferCopy(copyPass, cellVisuals_, cellVisualBytes, true);
+    if (edgeOverlayBytes > 0U) {
+        recordResizableStorageBufferCopy(copyPass, edgeOverlays_, edgeOverlayBytes, true);
+    }
     SDL_EndGPUCopyPass(copyPass);
 
     if (topologyChanged) {

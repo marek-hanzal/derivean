@@ -4,12 +4,17 @@
 #include <cstdio>
 
 namespace derivean::simulation::test {
-int runVoronoiAndGeographyTests();
+int runVoronoiSphereGridTests();
+int runGeographicCoordinatesTests();
 int runMaterialPropertiesTests();
 int runRadiogenicAndPhaseEquilibriumTests();
 int runPlanetConservationAndEonTests();
-int runSecularThermalUnitTests();
-int runSecularThermalPlanetTests();
+int runSecularThermalThermodynamicsUnitTests();
+int runSecularThermalVelocityAndSkinUnitTests();
+int runSecularThermalAdvectionAndConductionUnitTests();
+int runSecularThermalDiffusionAndMixingUnitTests();
+int runSecularThermalCanonicalTests();
+int runSecularThermalTimelineTests();
 int runPostImpactInitialStateTests();
 int runPostImpactCoolingTests();
 int runPostImpactConvectionTests();
@@ -22,7 +27,15 @@ int runCoupledShearTests();
 int runPostImpactLidNeighborTests();
 int runThermoelasticStripTests();
 int runDampedOscillatorTests();
-int runPlanetaryAstronomyAndCoriolisTests();
+int runAstronomyCalendarAndBoundaryTests();
+int runAstronomyOrbitalAndTidalSpinTests();
+int runAstronomySolarArcAndJumpScheduleTests();
+int runTidalRotationIntegralTests();
+int runTidalDeepEpochPrecisionTests();
+int runTidalClampedFloorContinuityTests();
+int runSimulationClockTickAndToleranceTests();
+int runSimulationClockRolloverContinuityTests();
+int runSignedClockOffsetContinuityTests();
 int runLunarAstronomyTests();
 int runSolarCoronaTests();
 int runSynchronousTidalSpinTests();
@@ -36,12 +49,17 @@ struct SimulationTestSuite {
 };
 
 constexpr SimulationTestSuite simulationTestSuites[]{
-    {"voronoiAndGeography", derivean::simulation::test::runVoronoiAndGeographyTests},
+    {"voronoiSphereGrid", derivean::simulation::test::runVoronoiSphereGridTests},
+    {"geographicCoordinates", derivean::simulation::test::runGeographicCoordinatesTests},
     {"materialProperties", derivean::simulation::test::runMaterialPropertiesTests},
     {"radiogenicAndPhaseEquilibrium", derivean::simulation::test::runRadiogenicAndPhaseEquilibriumTests},
     {"planetConservationAndEon", derivean::simulation::test::runPlanetConservationAndEonTests},
-    {"secularThermalUnits", derivean::simulation::test::runSecularThermalUnitTests},
-    {"secularThermalPlanet", derivean::simulation::test::runSecularThermalPlanetTests},
+    {"secularThermalThermodynamics", derivean::simulation::test::runSecularThermalThermodynamicsUnitTests},
+    {"secularThermalVelocitySkin", derivean::simulation::test::runSecularThermalVelocityAndSkinUnitTests},
+    {"secularThermalAdvectionConduction", derivean::simulation::test::runSecularThermalAdvectionAndConductionUnitTests},
+    {"secularThermalDiffusionMixing", derivean::simulation::test::runSecularThermalDiffusionAndMixingUnitTests},
+    {"secularThermalCanonical", derivean::simulation::test::runSecularThermalCanonicalTests},
+    {"secularThermalTimeline", derivean::simulation::test::runSecularThermalTimelineTests},
     {"mixtureCooling", derivean::simulation::test::runMixtureCoolingTests},
     {"postImpactInitialState", derivean::simulation::test::runPostImpactInitialStateTests},
     {"postImpactCooling", derivean::simulation::test::runPostImpactCoolingTests},
@@ -55,7 +73,15 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {"postImpactLidNeighbor", derivean::simulation::test::runPostImpactLidNeighborTests},
     {"thermoelasticStrip", derivean::simulation::test::runThermoelasticStripTests},
     {"dampedOscillator", derivean::simulation::test::runDampedOscillatorTests},
-    {"planetaryAstronomy", derivean::simulation::test::runPlanetaryAstronomyAndCoriolisTests},
+    {"astronomyCalendarBoundary", derivean::simulation::test::runAstronomyCalendarAndBoundaryTests},
+    {"astronomyOrbitalTidalSpin", derivean::simulation::test::runAstronomyOrbitalAndTidalSpinTests},
+    {"astronomySolarArcJumps", derivean::simulation::test::runAstronomySolarArcAndJumpScheduleTests},
+    {"tidalRotationIntegral", derivean::simulation::test::runTidalRotationIntegralTests},
+    {"tidalDeepEpochPrecision", derivean::simulation::test::runTidalDeepEpochPrecisionTests},
+    {"tidalClampedFloor", derivean::simulation::test::runTidalClampedFloorContinuityTests},
+    {"simulationClockTicks", derivean::simulation::test::runSimulationClockTickAndToleranceTests},
+    {"simulationClockRollover", derivean::simulation::test::runSimulationClockRolloverContinuityTests},
+    {"signedClockOffsetContinuity", derivean::simulation::test::runSignedClockOffsetContinuityTests},
     {"lunarAstronomy", derivean::simulation::test::runLunarAstronomyTests},
     {"solarCorona", derivean::simulation::test::runSolarCoronaTests},
     {"synchronousTidalSpin", derivean::simulation::test::runSynchronousTidalSpinTests},
@@ -75,7 +101,7 @@ int main(int argumentCount, char*[]) {
         const auto start = std::chrono::steady_clock::now();
         const int suiteFailures = suite.run();
         const double elapsedSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        std::printf("[test-sim] timing %-26s = %5.2fs (%s)\n",
+        std::printf("[test-sim] timing %-34s = %5.2fs (%s)\n",
             suite.name, elapsedSeconds, suiteFailures == 0 ? "PASS" : "FAIL");
         failureCount += suiteFailures;
     }

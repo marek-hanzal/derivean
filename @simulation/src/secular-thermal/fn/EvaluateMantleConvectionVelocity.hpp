@@ -1,6 +1,7 @@
 #pragma once
 
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/fn/PrepareMantleConvectionWorkspace.hpp"
 #include "secular-thermal/schema/MantleConvectionWorkspace.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 
@@ -92,11 +93,6 @@ namespace derivean::simulation::secularThermal {
             surfaceGravityMetersPerSecondSquared
         );
 }
-
-void prepareMantleConvectionWorkspace(
-    const sphere::VoronoiSphereGrid& grid,
-    MantleConvectionWorkspace& workspace
-);
 
 // Solves the spherical Brinkman velocity field and updates state velocities only on convergence.
 [[nodiscard]] bool solveMantleConvectionVelocityField(

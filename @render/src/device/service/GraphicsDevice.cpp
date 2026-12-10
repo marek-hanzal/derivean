@@ -1,21 +1,44 @@
-// Cohesive RAII owner for SDL_GPUDevice, swapchain/depth targets, embedded shader/buffer creation, and device-lifetime pipeline caches (397 lines).
 #include "device/service/GraphicsDevice.hpp"
 
-#include "resource/fn/EmbeddedResources.hpp"
+#include "device/fn/CreateEmbeddedShaders.hpp"
+#include "device/fn/UploadDeviceResources.hpp"
 
 #include <cstdio>
-#include <cstring>
 #include <string>
 
 namespace derivean::render::device {
 
 namespace {
 
-#if defined(__APPLE__)
-constexpr SDL_GPUShaderFormat embeddedShaderFormat = SDL_GPU_SHADERFORMAT_METALLIB;
-#else
-constexpr SDL_GPUShaderFormat embeddedShaderFormat = SDL_GPU_SHADERFORMAT_DXIL;
-#endif
+template <typename PipelineType, typename BuilderCallback, typename ReleaserCallback>
+[[nodiscard]] PipelineType* acquireCachedDevicePipeline(
+    std::mutex& cacheMutex,
+    std::unordered_map<std::string, PipelineType*>& cache,
+    std::string cacheKey,
+    BuilderCallback&& buildPipeline,
+    ReleaserCallback&& releasePipeline
+) {
+    {
+        std::scoped_lock lock(cacheMutex);
+        const auto existing = cache.find(cacheKey);
+        if (existing != cache.end()) {
+            return existing->second;
+        }
+    }
+
+    PipelineType* compiledPipeline = buildPipeline();
+    if (compiledPipeline == nullptr) {
+        return nullptr;
+    }
+
+    std::scoped_lock lock(cacheMutex);
+    const auto [iterator, inserted] = cache.emplace(std::move(cacheKey), compiledPipeline);
+    if (!inserted) {
+        releasePipeline(compiledPipeline);
+        return iterator->second;
+    }
+    return compiledPipeline;
+}
 
 } // namespace
 
@@ -25,7 +48,7 @@ GraphicsDevice::~GraphicsDevice() {
 
 bool GraphicsDevice::initialize(SDL_Window* window) {
     window_ = window;
-    gpuDevice_ = SDL_CreateGPUDevice(embeddedShaderFormat, false, nullptr);
+    gpuDevice_ = SDL_CreateGPUDevice(embeddedGpuShaderFormat, false, nullptr);
     if (gpuDevice_ == nullptr) {
         std::fprintf(stderr, "[render] SDL_CreateGPUDevice failed: %s\n", SDL_GetError());
         return false;
@@ -38,22 +61,18 @@ bool GraphicsDevice::initialize(SDL_Window* window) {
             return false;
         }
         SDL_SetGPUSwapchainParameters(
-            gpuDevice_,
-            window_,
-            SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
-            SDL_GPU_PRESENTMODE_VSYNC
-        );
+            gpuDevice_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
         swapchainFormat_ = SDL_GetGPUSwapchainTextureFormat(gpuDevice_, window_);
     }
 
-    SDL_GPUSamplerCreateInfo samplerInfo{};
-    samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
-    samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
-    samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-    samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    linearClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &samplerInfo);
+    SDL_GPUSamplerCreateInfo samplerInformation{};
+    samplerInformation.min_filter = SDL_GPU_FILTER_LINEAR;
+    samplerInformation.mag_filter = SDL_GPU_FILTER_LINEAR;
+    samplerInformation.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    samplerInformation.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerInformation.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerInformation.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    linearClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &samplerInformation);
     if (linearClampSampler_ == nullptr) {
         shutdown();
         return false;
@@ -75,22 +94,16 @@ bool GraphicsDevice::initialize(SDL_Window* window) {
 }
 
 void GraphicsDevice::shutdown() noexcept {
-    if (gpuDevice_ == nullptr) {
-        return;
-    }
+    if (gpuDevice_ == nullptr) return;
     SDL_WaitForGPUIdle(gpuDevice_);
     {
         std::scoped_lock lock(pipelineCacheMutex_);
         for (const auto& [cacheKey, computePipeline] : computePipelineCache_) {
-            if (computePipeline != nullptr) {
-                SDL_ReleaseGPUComputePipeline(gpuDevice_, computePipeline);
-            }
+            if (computePipeline != nullptr) SDL_ReleaseGPUComputePipeline(gpuDevice_, computePipeline);
         }
         computePipelineCache_.clear();
         for (const auto& [cacheKey, graphicsPipeline] : graphicsPipelineCache_) {
-            if (graphicsPipeline != nullptr) {
-                SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, graphicsPipeline);
-            }
+            if (graphicsPipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, graphicsPipeline);
         }
         graphicsPipelineCache_.clear();
     }
@@ -108,8 +121,8 @@ void GraphicsDevice::shutdown() noexcept {
     }
     SDL_DestroyGPUDevice(gpuDevice_);
     gpuDevice_ = nullptr;
-    depthWidthPixels_ = 0;
-    depthHeightPixels_ = 0;
+    depthWidthPixels_ = 0U;
+    depthHeightPixels_ = 0U;
 }
 
 SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(
@@ -117,29 +130,27 @@ SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(
     std::uint32_t heightPixels,
     decltype(&SDL_CreateGPUTexture) createTexture
 ) {
-    if (gpuDevice_ == nullptr || widthPixels == 0 || heightPixels == 0) {
-        return nullptr;
-    }
+    if (gpuDevice_ == nullptr || widthPixels == 0U || heightPixels == 0U) return nullptr;
     if (depthTexture_ != nullptr && depthWidthPixels_ == widthPixels && depthHeightPixels_ == heightPixels) {
         return depthTexture_;
     }
     // Drop the mismatched attachment before allocating so a resize can recover under memory pressure.
     SDL_ReleaseGPUTexture(gpuDevice_, depthTexture_);
     depthTexture_ = nullptr;
-    depthWidthPixels_ = 0;
-    depthHeightPixels_ = 0;
+    depthWidthPixels_ = 0U;
+    depthHeightPixels_ = 0U;
 
-    SDL_GPUTextureCreateInfo textureInfo{};
-    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
-    textureInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    textureInfo.width = widthPixels;
-    textureInfo.height = heightPixels;
-    textureInfo.layer_count_or_depth = 1;
-    textureInfo.num_levels = 1;
-    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTextureCreateInfo textureInformation{};
+    textureInformation.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInformation.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    textureInformation.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    textureInformation.width = widthPixels;
+    textureInformation.height = heightPixels;
+    textureInformation.layer_count_or_depth = 1U;
+    textureInformation.num_levels = 1U;
+    textureInformation.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
-    depthTexture_ = createTexture(gpuDevice_, &textureInfo);
+    depthTexture_ = createTexture(gpuDevice_, &textureInformation);
     if (depthTexture_ != nullptr) {
         depthWidthPixels_ = widthPixels;
         depthHeightPixels_ = heightPixels;
@@ -148,111 +159,31 @@ SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(
 }
 
 SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecification& specification) const {
-    const EmbeddedResourceView resourceView = findEmbeddedRenderResource(specification.resourcePath);
-    if (resourceView.isEmpty()) {
-        std::fprintf(stderr, "[render] Missing embedded shader: %.*s\n",
-                     static_cast<int>(specification.resourcePath.size()),
-                     specification.resourcePath.data());
-        return nullptr;
-    }
-
-    SDL_GPUShaderCreateInfo shaderInfo{};
-    shaderInfo.code = resourceView.dataPointer;
-    shaderInfo.code_size = resourceView.byteCount;
-    shaderInfo.stage = specification.shaderStage;
-    shaderInfo.num_samplers = specification.samplerCount;
-    shaderInfo.num_storage_buffers = specification.storageBufferCount;
-    shaderInfo.num_uniform_buffers = specification.uniformBufferCount;
-    shaderInfo.entrypoint = (specification.shaderStage == SDL_GPU_SHADERSTAGE_VERTEX) ? "vsMain" : "fsMain";
-    shaderInfo.format = embeddedShaderFormat;
-
-    SDL_GPUShader* shaderHandle = SDL_CreateGPUShader(gpuDevice_, &shaderInfo);
-    if (shaderHandle == nullptr) {
-        std::fprintf(stderr, "[render] SDL_CreateGPUShader failed (%.*s): %s\n",
-                     static_cast<int>(specification.resourcePath.size()),
-                     specification.resourcePath.data(),
-                     SDL_GetError());
-    }
-    return shaderHandle;
+    return createEmbeddedGraphicsShader(gpuDevice_, specification);
 }
 
 SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
     const ComputePipelineSpecification& specification
 ) const {
-    const EmbeddedResourceView resourceView = findEmbeddedRenderResource(specification.resourcePath);
-    if (resourceView.isEmpty()) {
-        std::fprintf(stderr, "[render] Missing embedded compute shader: %.*s\n",
-                     static_cast<int>(specification.resourcePath.size()),
-                     specification.resourcePath.data());
-        return nullptr;
-    }
-
-    SDL_GPUComputePipelineCreateInfo pipelineInfo{};
-    pipelineInfo.code = resourceView.dataPointer;
-    pipelineInfo.code_size = resourceView.byteCount;
-    pipelineInfo.entrypoint = "csMain";
-    pipelineInfo.format = embeddedShaderFormat;
-    pipelineInfo.num_readonly_storage_buffers = specification.readOnlyStorageBufferCount;
-    pipelineInfo.num_readwrite_storage_buffers = specification.readWriteStorageBufferCount;
-    pipelineInfo.num_uniform_buffers = specification.uniformBufferCount;
-    pipelineInfo.num_samplers = specification.samplerCount;
-    pipelineInfo.threadcount_x = specification.threadCountX;
-    pipelineInfo.threadcount_y = specification.threadCountY;
-    pipelineInfo.threadcount_z = specification.threadCountZ;
-
-    SDL_GPUComputePipeline* pipelineHandle = SDL_CreateGPUComputePipeline(gpuDevice_, &pipelineInfo);
-    if (pipelineHandle == nullptr) {
-        std::fprintf(stderr, "[render] SDL_CreateGPUComputePipeline failed (%.*s): %s\n",
-                     static_cast<int>(specification.resourcePath.size()),
-                     specification.resourcePath.data(),
-                     SDL_GetError());
-    }
-    return pipelineHandle;
+    return createEmbeddedGpuComputePipeline(gpuDevice_, specification);
 }
 
 SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
     const ComputePipelineSpecification& specification
 ) const {
-    if (gpuDevice_ == nullptr) {
-        return nullptr;
-    }
-    std::string cacheKey;
-    cacheKey.reserve(specification.resourcePath.size() + 48U);
-    cacheKey.append(specification.resourcePath);
-    cacheKey.push_back('|');
-    cacheKey.append(std::to_string(specification.readOnlyStorageBufferCount));
-    cacheKey.push_back(',');
-    cacheKey.append(std::to_string(specification.readWriteStorageBufferCount));
-    cacheKey.push_back(',');
-    cacheKey.append(std::to_string(specification.uniformBufferCount));
-    cacheKey.push_back(',');
-    cacheKey.append(std::to_string(specification.samplerCount));
-    cacheKey.push_back('|');
-    cacheKey.append(std::to_string(specification.threadCountX));
-    cacheKey.push_back('x');
-    cacheKey.append(std::to_string(specification.threadCountY));
-    cacheKey.push_back('x');
-    cacheKey.append(std::to_string(specification.threadCountZ));
-
-    {
-        std::scoped_lock lock(pipelineCacheMutex_);
-        const auto existing = computePipelineCache_.find(cacheKey);
-        if (existing != computePipelineCache_.end()) {
-            return existing->second;
-        }
-    }
-
-    SDL_GPUComputePipeline* compiledPipeline = createEmbeddedComputePipeline(specification);
-    if (compiledPipeline == nullptr) {
-        return nullptr;
-    }
-    std::scoped_lock lock(pipelineCacheMutex_);
-    const auto [iterator, inserted] = computePipelineCache_.emplace(std::move(cacheKey), compiledPipeline);
-    if (!inserted) {
-        SDL_ReleaseGPUComputePipeline(gpuDevice_, compiledPipeline);
-        return iterator->second;
-    }
-    return compiledPipeline;
+    if (gpuDevice_ == nullptr) return nullptr;
+    const std::string cacheKey = std::string(specification.resourcePath) + "|" +
+        std::to_string(specification.readOnlyStorageBufferCount) + "," +
+        std::to_string(specification.readWriteStorageBufferCount) + "," +
+        std::to_string(specification.uniformBufferCount) + "," +
+        std::to_string(specification.samplerCount) + "|" +
+        std::to_string(specification.threadCountX) + "x" +
+        std::to_string(specification.threadCountY) + "x" +
+        std::to_string(specification.threadCountZ);
+    return acquireCachedDevicePipeline(
+        pipelineCacheMutex_, computePipelineCache_, cacheKey,
+        [&] { return createEmbeddedComputePipeline(specification); },
+        [&](SDL_GPUComputePipeline* pipeline) { SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline); });
 }
 
 SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
@@ -260,34 +191,12 @@ SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
     SDL_GPUTextureFormat colorFormat,
     const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder
 ) const {
-    if (gpuDevice_ == nullptr) {
-        return nullptr;
-    }
-    std::string cacheKey;
-    cacheKey.reserve(cacheName.size() + 16U);
-    cacheKey.append(cacheName);
-    cacheKey.push_back('|');
-    cacheKey.append(std::to_string(static_cast<int>(colorFormat)));
-
-    {
-        std::scoped_lock lock(pipelineCacheMutex_);
-        const auto existing = graphicsPipelineCache_.find(cacheKey);
-        if (existing != graphicsPipelineCache_.end()) {
-            return existing->second;
-        }
-    }
-
-    SDL_GPUGraphicsPipeline* compiledPipeline = pipelineBuilder(gpuDevice_);
-    if (compiledPipeline == nullptr) {
-        return nullptr;
-    }
-    std::scoped_lock lock(pipelineCacheMutex_);
-    const auto [iterator, inserted] = graphicsPipelineCache_.emplace(std::move(cacheKey), compiledPipeline);
-    if (!inserted) {
-        SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, compiledPipeline);
-        return iterator->second;
-    }
-    return compiledPipeline;
+    if (gpuDevice_ == nullptr) return nullptr;
+    const std::string cacheKey = std::string(cacheName) + "|" + std::to_string(static_cast<int>(colorFormat));
+    return acquireCachedDevicePipeline(
+        pipelineCacheMutex_, graphicsPipelineCache_, cacheKey,
+        [&] { return pipelineBuilder(gpuDevice_); },
+        [&](SDL_GPUGraphicsPipeline* pipeline) { SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, pipeline); });
 }
 
 SDL_GPUBuffer* GraphicsDevice::createInitializedStorageBuffer(
@@ -295,42 +204,7 @@ SDL_GPUBuffer* GraphicsDevice::createInitializedStorageBuffer(
     const void* initialDataPointer,
     std::uint32_t byteCount
 ) const {
-    if (gpuDevice_ == nullptr || byteCount == 0U) {
-        return nullptr;
-    }
-    SDL_GPUBufferCreateInfo bufferInfo{usageFlags, byteCount, 0U};
-    SDL_GPUBuffer* gpuBuffer = SDL_CreateGPUBuffer(gpuDevice_, &bufferInfo);
-    if (gpuBuffer == nullptr) {
-        return nullptr;
-    }
-    if (initialDataPointer == nullptr) {
-        return gpuBuffer;
-    }
-
-    SDL_GPUTransferBufferCreateInfo transferInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, byteCount, 0U};
-    SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(gpuDevice_, &transferInfo);
-    if (stagingBuffer == nullptr) {
-        SDL_ReleaseGPUBuffer(gpuDevice_, gpuBuffer);
-        return nullptr;
-    }
-    void* mappedPointer = SDL_MapGPUTransferBuffer(gpuDevice_, stagingBuffer, false);
-    if (mappedPointer == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
-        SDL_ReleaseGPUBuffer(gpuDevice_, gpuBuffer);
-        return nullptr;
-    }
-    std::memcpy(mappedPointer, initialDataPointer, byteCount);
-    SDL_UnmapGPUTransferBuffer(gpuDevice_, stagingBuffer);
-
-    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    SDL_GPUTransferBufferLocation source{stagingBuffer, 0U};
-    SDL_GPUBufferRegion destination{gpuBuffer, 0U, byteCount};
-    SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
-    SDL_EndGPUCopyPass(copyPass);
-    SDL_SubmitGPUCommandBuffer(commandBuffer);
-    SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
-    return gpuBuffer;
+    return uploadInitializedStorageBuffer(gpuDevice_, usageFlags, initialDataPointer, byteCount);
 }
 
 SDL_GPUTexture* GraphicsDevice::createTextureRgba8(
@@ -338,72 +212,7 @@ SDL_GPUTexture* GraphicsDevice::createTextureRgba8(
     std::uint32_t widthPixels,
     std::uint32_t heightPixels
 ) const {
-    if (gpuDevice_ == nullptr || pixelData == nullptr || widthPixels == 0 || heightPixels == 0) {
-        return nullptr;
-    }
-
-    SDL_GPUTextureCreateInfo textureInfo{};
-    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
-    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    textureInfo.width = widthPixels;
-    textureInfo.height = heightPixels;
-    textureInfo.layer_count_or_depth = 1;
-    textureInfo.num_levels = 1;
-    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
-
-    SDL_GPUTexture* textureHandle = SDL_CreateGPUTexture(gpuDevice_, &textureInfo);
-    if (textureHandle == nullptr) {
-        return nullptr;
-    }
-
-    const std::uint32_t byteCount = widthPixels * heightPixels * 4U;
-    SDL_GPUTransferBufferCreateInfo transferInfo{};
-    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transferInfo.size = byteCount;
-    SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(gpuDevice_, &transferInfo);
-    if (stagingBuffer == nullptr) {
-        SDL_ReleaseGPUTexture(gpuDevice_, textureHandle);
-        return nullptr;
-    }
-
-    void* mappedPointer = SDL_MapGPUTransferBuffer(gpuDevice_, stagingBuffer, false);
-    if (mappedPointer == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
-        SDL_ReleaseGPUTexture(gpuDevice_, textureHandle);
-        return nullptr;
-    }
-    std::memcpy(mappedPointer, pixelData, byteCount);
-    SDL_UnmapGPUTransferBuffer(gpuDevice_, stagingBuffer);
-
-    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
-    SDL_GPUCopyPass* copyPass = commandBuffer == nullptr ? nullptr : SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        if (commandBuffer != nullptr) {
-            SDL_CancelGPUCommandBuffer(commandBuffer);
-        }
-        SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
-        SDL_ReleaseGPUTexture(gpuDevice_, textureHandle);
-        return nullptr;
-    }
-    SDL_GPUTextureTransferInfo transferSource{};
-    transferSource.transfer_buffer = stagingBuffer;
-    transferSource.pixels_per_row = widthPixels;
-    transferSource.rows_per_layer = heightPixels;
-    SDL_GPUTextureRegion textureRegion{};
-    textureRegion.texture = textureHandle;
-    textureRegion.w = widthPixels;
-    textureRegion.h = heightPixels;
-    textureRegion.d = 1;
-    SDL_UploadToGPUTexture(copyPass, &transferSource, &textureRegion, false);
-    SDL_EndGPUCopyPass(copyPass);
-    const bool submitted = SDL_SubmitGPUCommandBuffer(commandBuffer);
-    SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
-    if (!submitted) {
-        SDL_ReleaseGPUTexture(gpuDevice_, textureHandle);
-        return nullptr;
-    }
-    return textureHandle;
+    return uploadTextureRgba8(gpuDevice_, pixelData, widthPixels, heightPixels);
 }
 
 } // namespace derivean::render::device

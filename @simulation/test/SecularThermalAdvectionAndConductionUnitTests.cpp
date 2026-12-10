@@ -1,0 +1,139 @@
+#include "SimulationTestSupport.hpp"
+
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/fn/ApplyMantleConvectiveTransport.hpp"
+#include "secular-thermal/fn/ApplyMantleMolecularLateralConduction.hpp"
+#include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
+#include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
+#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
+#include "secular-thermal/fn/SummarizeSecularThermalPlanet.hpp"
+#include "sphere/constant/PlanetaryGridResolution.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+
+#include <cmath>
+#include <vector>
+
+namespace derivean::simulation::test {
+namespace {
+
+void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
+    using namespace secularThermal;
+    const auto coarseGrid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        sphere::coarsePostImpactSubdivisionLevel, planetReferenceRadiusMeters);
+    const auto standardGrid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        sphere::standardPlanetarySubdivisionLevel, planetReferenceRadiusMeters);
+    MantleConvectionWorkspace coarseWorkspace{};
+    prepareMantleConvectionWorkspace(*coarseGrid, coarseWorkspace);
+    MantleConvectionWorkspace standardWorkspace{};
+    prepareMantleConvectionWorkspace(*standardGrid, standardWorkspace);
+
+    // 1. Isolated Boussinesq transport: free-stream preservation & positivity for mass ratios 27:73, 1:1, and 9:1.
+    const double totalColumnMass = mantleTotalMassKilograms / coarseGrid->totalSurfaceAreaSquareMeters;
+    bool advectionRatiosValid = true;
+    for (const double upperFraction : {0.27, 0.50, 0.90}) {
+        const double upperMass = upperFraction * totalColumnMass;
+        const double lowerMass = (1.0 - upperFraction) * totalColumnMass;
+        std::vector<double> potentials(coarseGrid->totalCellCount, 0.0);
+        std::vector<double> viscosities(coarseGrid->totalCellCount, mantleReferenceDynamicViscosityPascalSeconds);
+        for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+            potentials[cellIndex] = 2.0e8 * coarseGrid->cellDirections[cellIndex].coordinateZ;
+        }
+        // Free-stream preservation: identical specific enthalpy in both layers must stay strictly constant.
+        constexpr double constantSpecific = 2.0e6;
+        std::vector<double> constantUpper(coarseGrid->totalCellCount, constantSpecific * upperMass);
+        std::vector<double> constantLower(coarseGrid->totalCellCount, constantSpecific * lowerMass);
+        std::vector<double> constantUpperTemperature(coarseGrid->totalCellCount, 1600.0);
+        std::vector<double> constantLowerTemperature(coarseGrid->totalCellCount, 1600.0);
+        SecularThermalConfiguration transportConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel};
+        const bool freeStreamSucceeded = applyConservativeMantleTransport(
+            *coarseGrid, transportConfiguration, 5.0e13, 0.0, upperMass, lowerMass,
+            potentials, viscosities, constantUpper, constantLower, constantUpperTemperature, constantLowerTemperature, coarseWorkspace);
+        for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+            if (std::abs(constantUpper[cellIndex] - constantSpecific * upperMass) > 1.0e-12 * constantSpecific * upperMass ||
+                std::abs(constantLower[cellIndex] - constantSpecific * lowerMass) > 1.0e-12 * constantSpecific * lowerMass) {
+                advectionRatiosValid = false;
+            }
+        }
+        // Positive spike in lower layer (even at extreme 9:1 mass ratio) must never become negative and must conserve energy.
+        std::vector<double> spikeUpper(coarseGrid->totalCellCount, 1.0e6 * upperMass);
+        std::vector<double> spikeLower(coarseGrid->totalCellCount, 1.0e6 * lowerMass);
+        spikeLower[0U] = 3.0e6 * lowerMass;
+        std::vector<double> spikeUpperTemperature(coarseGrid->totalCellCount, 1500.0);
+        std::vector<double> spikeLowerTemperature(coarseGrid->totalCellCount, 1500.0);
+        double initialTotalEnergy = 0.0;
+        for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+            initialTotalEnergy += (spikeUpper[cellIndex] + spikeLower[cellIndex]) * coarseGrid->cellAreasSquareMeters[cellIndex];
+        }
+        const bool spikeSucceeded = applyConservativeMantleTransport(
+            *coarseGrid, transportConfiguration, 5.0e13, 0.0, upperMass, lowerMass,
+            potentials, viscosities, spikeUpper, spikeLower, spikeUpperTemperature, spikeLowerTemperature, coarseWorkspace);
+        double finalTotalEnergy = 0.0;
+        for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+            finalTotalEnergy += (spikeUpper[cellIndex] + spikeLower[cellIndex]) * coarseGrid->cellAreasSquareMeters[cellIndex];
+            if (spikeUpper[cellIndex] < 0.999999e6 * upperMass || spikeLower[cellIndex] < 0.999999e6 * lowerMass) {
+                advectionRatiosValid = false;
+            }
+        }
+        if (!freeStreamSucceeded || !spikeSucceeded ||
+            std::abs(finalTotalEnergy - initialTotalEnergy) > 1.0e-13 * initialTotalEnergy) {
+            advectionRatiosValid = false;
+        }
+    }
+    requireSimulationCondition(failureCount, advectionRatiosValid,
+        "Boussinesq 2-layer transport preserves constant specific enthalpy, positivity, and energy for 27:73, 1:1, and 9:1 mass ratios");
+
+    // 2. Pure Fourier molecular lateral conduction gives identical flux for equal dT in solid vs mid-mush (no 2.2x jump).
+    const double standardTotalMass = mantleTotalMassKilograms / standardGrid->totalSurfaceAreaSquareMeters;
+    const double upperMass = upperMantleMassFraction * standardTotalMass;
+    const double lowerMass = lowerMantleMassFraction * standardTotalMass;
+    constexpr double molecularStepSeconds = 1.0e13;
+    std::vector<double> solidUpper(standardGrid->totalCellCount, computeMantleColumnEnthalpyJoulesPerSquareMeter(1600.0, upperMass));
+    std::vector<double> solidLower(standardGrid->totalCellCount, computeMantleColumnEnthalpyJoulesPerSquareMeter(1600.0, lowerMass));
+    std::vector<double> solidUpperTemperature(standardGrid->totalCellCount, 1600.0);
+    std::vector<double> solidLowerTemperature(standardGrid->totalCellCount, 1600.0);
+    solidUpper[0U] = computeMantleColumnEnthalpyJoulesPerSquareMeter(1620.0, upperMass);
+    solidUpperTemperature[0U] = 1620.0;
+
+    std::vector<double> mushUpper(standardGrid->totalCellCount, computeMantleColumnEnthalpyJoulesPerSquareMeter(2110.0, upperMass));
+    std::vector<double> mushLower(standardGrid->totalCellCount, computeMantleColumnEnthalpyJoulesPerSquareMeter(2110.0, lowerMass));
+    std::vector<double> mushUpperTemperature(standardGrid->totalCellCount, 2110.0);
+    std::vector<double> mushLowerTemperature(standardGrid->totalCellCount, 2110.0);
+    mushUpper[0U] = computeMantleColumnEnthalpyJoulesPerSquareMeter(2130.0, upperMass);
+    mushUpperTemperature[0U] = 2130.0;
+
+    const double solidStartCell0 = solidUpper[0U];
+    const double mushStartCell0 = mushUpper[0U];
+    const bool solidConductionSucceeded = applyConservativeMantleMolecularLateralConduction(
+        *standardGrid, molecularStepSeconds, upperMass, lowerMass,
+        solidUpper, solidLower, solidUpperTemperature, solidLowerTemperature, standardWorkspace);
+    const bool mushConductionSucceeded = applyConservativeMantleMolecularLateralConduction(
+        *standardGrid, molecularStepSeconds, upperMass, lowerMass,
+        mushUpper, mushLower, mushUpperTemperature, mushLowerTemperature, standardWorkspace);
+    const double solidLoss = solidStartCell0 - solidUpper[0U];
+    const double mushLoss = mushStartCell0 - mushUpper[0U];
+    const bool molecularFourierMushSafe = solidConductionSucceeded && mushConductionSucceeded && solidLoss > 0.0 &&
+        std::abs(solidLoss - mushLoss) <= 1.0e-9 * solidLoss;
+    requireSimulationCondition(failureCount, molecularFourierMushSafe,
+        "Molecular lateral conduction obeys pure Fourier k=4 W/(m*K) identically in solid and mid-mush without latent inflation");
+
+    // 3. Summary immutability of integrator-owned RMS speed and closed energy balance.
+    auto summaryState = initializeSecularThermalPlanet({.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel});
+    const double rootMeanSquareBeforeSummary = summaryState.rootMeanSquareMantleSpeedMetersPerSecond;
+    summarizeSecularThermalPlanet(summaryState, false);
+    const bool summaryPreservedRootMeanSquare =
+        summaryState.rootMeanSquareMantleSpeedMetersPerSecond == rootMeanSquareBeforeSummary &&
+        summaryState.ledger.energyBalanceWithinTolerance &&
+        summaryState.cells.size() == 42U;
+    requireSimulationCondition(failureCount, summaryPreservedRootMeanSquare,
+        "Diagnostic planet summary never mutates integrator-owned RMS mantle speed and preserves closed energy balance");
+}
+
+} // namespace
+
+int runSecularThermalAdvectionAndConductionUnitTests() {
+    int failureCount = 0;
+    verifyBoussinesqAdvectionAndMolecularConductionUnits(failureCount);
+    return failureCount;
+}
+
+} // namespace derivean::simulation::test

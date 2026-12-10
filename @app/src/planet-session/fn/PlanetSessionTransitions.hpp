@@ -7,6 +7,7 @@
 #include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "ui/service/DiagnosticHud.hpp"

@@ -2,6 +2,7 @@
 
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/schema/MantleLayerThermalParameters.hpp"
 #include "secular-thermal/schema/MantleSurfaceExchangeParameters.hpp"
 
 #include <algorithm>
@@ -49,6 +50,57 @@ namespace derivean::simulation::secularThermal {
         mantleColumnMassKilogramsPerSquareMeter * mantleSilicateLatentHeatJoulesPerKilogram * meltDerivative;
 }
 
+// Smoothstep magma-ocean coupling weight in [0, 1] across rheological lockup [0.30, 0.55] (Solomatov 2000).
+[[nodiscard]] inline double computeMagmaOceanCouplingWeight(double meltFraction) noexcept {
+    const double normalized = std::clamp(
+        (meltFraction - magmaOceanCouplingLowerMeltFraction) /
+            (magmaOceanCouplingUpperMeltFraction - magmaOceanCouplingLowerMeltFraction),
+        0.0,
+        1.0
+    );
+    return normalized * normalized * (3.0 - 2.0 * normalized);
+}
+
+// Precomputes hoisted enthalpy-temperature conversion parameters for one silicate mantle layer.
+[[nodiscard]] inline MantleLayerThermalParameters buildMantleLayerThermalParameters(
+    double columnMassKilogramsPerSquareMeter
+) noexcept {
+    const double sensibleCapacity =
+        columnMassKilogramsPerSquareMeter * mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
+    return MantleLayerThermalParameters{
+        .columnMassKilogramsPerSquareMeter = columnMassKilogramsPerSquareMeter,
+        .sensibleHeatCapacityJoulesPerSquareMeterKelvin = sensibleCapacity,
+        .inverseSensibleHeatCapacitySquareMeterKelvinPerJoule =
+            sensibleCapacity > 0.0 ? (1.0 / sensibleCapacity) : 0.0,
+        .totalLatentHeatJoulesPerSquareMeter =
+            columnMassKilogramsPerSquareMeter * mantleSilicateLatentHeatJoulesPerKilogram,
+        .solidusEnthalpyJoulesPerSquareMeter = computeMantleColumnEnthalpyJoulesPerSquareMeter(
+            mantleEffectiveSolidusTemperatureKelvin, columnMassKilogramsPerSquareMeter),
+        .liquidusEnthalpyJoulesPerSquareMeter = computeMantleColumnEnthalpyJoulesPerSquareMeter(
+            mantleEffectiveLiquidusTemperatureKelvin, columnMassKilogramsPerSquareMeter),
+    };
+}
+
+// Fast-path temperature inversion using linear branches outside [solidus, liquidus] and warm-started Newton in mush.
+[[nodiscard]] inline double invertMantleLayerTemperatureFastKelvin(
+    double enthalpyJoulesPerSquareMeter,
+    const MantleLayerThermalParameters& layer,
+    double warmGuessKelvin
+) noexcept {
+    if (enthalpyJoulesPerSquareMeter <= layer.solidusEnthalpyJoulesPerSquareMeter) {
+        return std::max(
+            minimumPhysicalTemperatureKelvin,
+            enthalpyJoulesPerSquareMeter * layer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule
+        );
+    }
+    if (enthalpyJoulesPerSquareMeter >= layer.liquidusEnthalpyJoulesPerSquareMeter) {
+        return (enthalpyJoulesPerSquareMeter - layer.totalLatentHeatJoulesPerSquareMeter) *
+            layer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule;
+    }
+    return invertMantleTemperatureFromEnthalpyKelvin(
+        enthalpyJoulesPerSquareMeter, layer.columnMassKilogramsPerSquareMeter, warmGuessKelvin);
+}
+
 // Precomputes hoisted single-owner constitutive coefficients for fixed (mantlePotentialTemperature, meltFraction).
 [[nodiscard]] inline MantleSurfaceExchangeParameters buildMantleSurfaceExchangeParameters(
     double mantlePotentialTemperatureKelvin,
@@ -72,13 +124,7 @@ namespace derivean::simulation::secularThermal {
         std::exp(solidMantleViscosityNusseltExponent * arrheniusExponent);
 
     // Turbulent magma-ocean convective coupling above the rheological lockup threshold (Solomatov 2000).
-    const double magmaNormalized = std::clamp(
-        (clampedMelt - magmaOceanCouplingLowerMeltFraction) /
-            (magmaOceanCouplingUpperMeltFraction - magmaOceanCouplingLowerMeltFraction),
-        0.0,
-        1.0
-    );
-    const double magmaCouplingWeight = magmaNormalized * magmaNormalized * (3.0 - 2.0 * magmaNormalized);
+    const double magmaCouplingWeight = computeMagmaOceanCouplingWeight(clampedMelt);
 
     return MantleSurfaceExchangeParameters{
         .mantlePotentialTemperatureKelvin = mantlePotentialTemperatureKelvin,

@@ -5,6 +5,7 @@
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "thermal-globe/schema/GlobeCellVisualRecord.hpp"
 #include "thermal-globe/schema/GlobeEdgeOverlayRecord.hpp"
+#include "thermal-globe/schema/ResizableStorageBuffer.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -46,26 +47,6 @@ public:
     }
 
 private:
-    struct ResizableStorageBuffer {
-        SDL_GPUBuffer* buffer = nullptr;
-        SDL_GPUTransferBuffer* transfer = nullptr;
-        std::uint32_t capacityBytes = 0U;
-    };
-
-    [[nodiscard]] bool ensureBufferCapacity(
-        ResizableStorageBuffer& slot,
-        std::uint32_t requiredBytes,
-        bool& reallocatedOut
-    );
-    [[nodiscard]] bool stageUploadBytes(
-        ResizableStorageBuffer& slot,
-        const void* sourceData,
-        std::uint32_t byteCount,
-        bool cycleTransfer,
-        bool& reallocatedOut
-    );
-    void releaseSlot(ResizableStorageBuffer& slot) noexcept;
-
     SDL_GPUDevice* graphicsDeviceHandle_ = nullptr;
     ResizableStorageBuffer cellTopology_{};
     ResizableStorageBuffer delaunayTriangles_{};

@@ -1,0 +1,40 @@
+#pragma once
+
+#include "secular-thermal/schema/ImplicitSurfaceSkinSolution.hpp"
+#include "secular-thermal/schema/MantleConvectionWorkspace.hpp"
+
+#include <cstddef>
+#include <vector>
+
+namespace derivean::simulation::secularThermal {
+
+// Reusable per-run scratch buffers owned by the secular integrator across canonical substeps.
+struct SecularThermalSubstepWorkspace {
+    std::vector<double> upperMantleEnthalpies;
+    std::vector<double> lowerMantleEnthalpies;
+    std::vector<double> upperMantleTemperatures;
+    std::vector<double> lowerMantleTemperatures;
+    std::vector<double> lowerMeltFractions;
+    std::vector<double> preCoreLowerTemperatures;
+    std::vector<double> coreFluxes;
+    std::vector<double> absorbedSolarFluxes;
+    std::vector<double> startConvectionPotentials;
+    std::vector<double> startDynamicViscosities;
+    std::vector<ImplicitSurfaceSkinSolution> skinSolutions;
+    MantleConvectionWorkspace convectionWorkspace{};
+
+    explicit SecularThermalSubstepWorkspace(std::size_t cellCount)
+        : upperMantleEnthalpies(cellCount, 0.0),
+          lowerMantleEnthalpies(cellCount, 0.0),
+          upperMantleTemperatures(cellCount, 0.0),
+          lowerMantleTemperatures(cellCount, 0.0),
+          lowerMeltFractions(cellCount, 0.0),
+          preCoreLowerTemperatures(cellCount, 0.0),
+          coreFluxes(cellCount, 0.0),
+          absorbedSolarFluxes(cellCount, 0.0),
+          startConvectionPotentials(cellCount, 0.0),
+          startDynamicViscosities(cellCount, 0.0),
+          skinSolutions(cellCount) {}
+};
+
+} // namespace derivean::simulation::secularThermal

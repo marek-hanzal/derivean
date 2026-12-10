@@ -1,5 +1,5 @@
-// Cohesive offscreen SDL_GPU fixture for HUD transforms, upload, retry, cancellation and release (273 lines).
 #include "GpuContractTests.hpp"
+#include "OffscreenGpuReadbackTarget.hpp"
 
 #include "ui/service/InterfaceRenderBackend.hpp"
 
@@ -9,7 +9,6 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
-#include <memory>
 #include <optional>
 
 namespace derivean::application::test {
@@ -20,9 +19,9 @@ constexpr Color blue{0, 0, 255, 255};
 constexpr Color red{255, 0, 0, 255};
 constexpr Color green{0, 255, 0, 255};
 constexpr Color yellow{255, 255, 0, 255};
-constexpr std::uint32_t tileWidthPixels = 16;
-constexpr std::uint32_t tileHeightPixels = 16;
-constexpr std::uint32_t targetWidthPixels = 5 * tileWidthPixels;
+constexpr std::uint32_t tileWidthPixels = 16U;
+constexpr std::uint32_t tileHeightPixels = 16U;
+constexpr std::uint32_t targetWidthPixels = 5U * tileWidthPixels;
 constexpr std::uint32_t targetHeightPixels = tileHeightPixels;
 using PixelSamples = std::array<Color, 5>;
 
@@ -50,52 +49,27 @@ Rml::CompiledGeometryHandle compileTile(ui::InterfaceRenderBackend& backend) {
 }
 
 std::optional<PixelSamples> submitAndReadPixels(
-    SDL_GPUDevice* device,
     SDL_GPUCommandBuffer* commandBuffer,
-    SDL_GPUTexture* target,
-    SDL_GPUTransferBuffer* download,
-    bool hasBlueFirst,
+    const OffscreenGpuReadbackTarget& readbackTarget,
     ui::InterfaceRenderBackend& backend
 ) {
-    auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
+    if (!readbackTarget.recordDownload(commandBuffer)) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
         backend.finishFrameSubmission(false);
         return std::nullopt;
     }
-    SDL_GPUTextureRegion source{};
-    source.texture = target;
-    source.w = targetWidthPixels;
-    source.h = targetHeightPixels;
-    source.d = 1U;
-    SDL_GPUTextureTransferInfo destination{};
-    destination.transfer_buffer = download;
-    destination.pixels_per_row = targetWidthPixels;
-    destination.rows_per_layer = targetHeightPixels;
-    SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
-    SDL_EndGPUCopyPass(copyPass);
-    auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    backend.finishFrameSubmission(fence != nullptr);
-    if (fence == nullptr) {
-        return std::nullopt;
-    }
-    const bool completed = SDL_WaitForGPUFences(device, true, &fence, 1U);
-    SDL_ReleaseGPUFence(device, fence);
-    if (!completed) {
-        return std::nullopt;
-    }
-    const auto* pixels = static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(device, download, false));
-    if (pixels == nullptr) {
-        return std::nullopt;
-    }
+    bool wasSubmitted = false;
+    const bool completed = readbackTarget.submitAndWait(commandBuffer, nullptr, &wasSubmitted);
+    backend.finishFrameSubmission(wasSubmitted);
+    if (!completed) return std::nullopt;
+    const auto* pixels = readbackTarget.mapPixels();
+    if (pixels == nullptr) return std::nullopt;
     PixelSamples samples{};
-    for (std::size_t sampleIndex = 0; sampleIndex < samples.size(); ++sampleIndex) {
-        const auto* pixel = pixels + 4U * (
-            targetWidthPixels * (targetHeightPixels / 2U) + tileWidthPixels * sampleIndex + tileWidthPixels / 2U
-        );
-        samples[sampleIndex] = {pixel[hasBlueFirst ? 2 : 0], pixel[1], pixel[hasBlueFirst ? 0 : 2], pixel[3]};
+    for (std::uint32_t sampleIndex = 0U; sampleIndex < samples.size(); ++sampleIndex) {
+        samples[sampleIndex] = readbackTarget.readRgba(
+            pixels, tileWidthPixels * sampleIndex + tileWidthPixels / 2U, targetHeightPixels / 2U);
     }
-    SDL_UnmapGPUTransferBuffer(device, download);
+    readbackTarget.unmapPixels();
     return samples;
 }
 
@@ -104,12 +78,12 @@ bool matchPixels(const std::optional<PixelSamples>& actual, const PixelSamples& 
         std::fprintf(stderr, "[test-273] %s: readback failed (%s)\n", phase, SDL_GetError());
         return false;
     }
-    for (std::size_t sampleIndex = 0; sampleIndex < expected.size(); ++sampleIndex) {
+    for (std::size_t sampleIndex = 0U; sampleIndex < expected.size(); ++sampleIndex) {
         const auto& pixel = (*actual)[sampleIndex];
         if (pixel != expected[sampleIndex]) {
             std::fprintf(stderr, "[test-273] %s: tile %zu was (%u,%u,%u,%u), expected (%u,%u,%u,%u)\n",
-                         phase, sampleIndex, pixel[0], pixel[1], pixel[2], pixel[3], expected[sampleIndex][0],
-                         expected[sampleIndex][1], expected[sampleIndex][2], expected[sampleIndex][3]);
+                phase, sampleIndex, pixel[0], pixel[1], pixel[2], pixel[3],
+                expected[sampleIndex][0], expected[sampleIndex][1], expected[sampleIndex][2], expected[sampleIndex][3]);
             return false;
         }
     }
@@ -120,40 +94,18 @@ bool matchPixels(const std::optional<PixelSamples>& actual, const PixelSamples& 
 
 bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice) {
     auto* device = graphicsDevice.deviceHandle();
-    const auto colorFormat = graphicsDevice.swapchainFormat();
-    const bool hasBlueFirst = colorFormat == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
-        colorFormat == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
-    SDL_GPUTextureCreateInfo targetInformation{};
-    targetInformation.type = SDL_GPU_TEXTURETYPE_2D;
-    targetInformation.format = colorFormat;
-    targetInformation.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-    targetInformation.width = targetWidthPixels;
-    targetInformation.height = targetHeightPixels;
-    targetInformation.layer_count_or_depth = 1U;
-    targetInformation.num_levels = 1U;
-    const auto releaseTexture = [device](SDL_GPUTexture* texture) { SDL_ReleaseGPUTexture(device, texture); };
-    const std::unique_ptr<SDL_GPUTexture, decltype(releaseTexture)> target(
-        SDL_CreateGPUTexture(device, &targetInformation), releaseTexture
-    );
-    SDL_GPUTransferBufferCreateInfo downloadInformation{};
-    downloadInformation.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-    downloadInformation.size = targetWidthPixels * targetHeightPixels * 4U;
-    const auto releaseDownload = [device](SDL_GPUTransferBuffer* buffer) { SDL_ReleaseGPUTransferBuffer(device, buffer); };
-    const std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseDownload)> download(
-        SDL_CreateGPUTransferBuffer(device, &downloadInformation), releaseDownload
-    );
-
+    OffscreenGpuReadbackTarget readbackTarget;
     ui::InterfaceRenderBackend backend(mapUploadTransferBuffer);
-    if (!target || !download || !backend.initialize(graphicsDevice)) {
+    if (!readbackTarget.initialize(graphicsDevice, targetWidthPixels, targetHeightPixels) ||
+        !backend.initialize(graphicsDevice)) {
         return false;
     }
+
     const auto beginFrame = [&]() -> SDL_GPUCommandBuffer* {
         auto* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
-        if (commandBuffer == nullptr) {
-            return nullptr;
-        }
+        if (commandBuffer == nullptr) return nullptr;
         SDL_GPUColorTargetInfo clearTarget{};
-        clearTarget.texture = target.get();
+        clearTarget.texture = readbackTarget.colorTexture();
         clearTarget.clear_color = {0.0f, 0.0f, 1.0f, 1.0f};
         clearTarget.load_op = SDL_GPU_LOADOP_CLEAR;
         clearTarget.store_op = SDL_GPU_STOREOP_STORE;
@@ -167,8 +119,8 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
         return commandBuffer;
     };
     const auto readFrame = [&](SDL_GPUCommandBuffer* commandBuffer) {
-        backend.uploadAndDrawFrame(commandBuffer, target.get());
-        return submitAndReadPixels(device, commandBuffer, target.get(), download.get(), hasBlueFirst, backend);
+        backend.uploadAndDrawFrame(commandBuffer, readbackTarget.colorTexture());
+        return submitAndReadPixels(commandBuffer, readbackTarget, backend);
     };
     const auto generate = [&](const Color& color) {
         return backend.GenerateTexture({color.data(), color.size()}, {1, 1});
@@ -185,14 +137,10 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
         return false;
     }
     paint(residentGeometry, residentRed, 0);
-    if (!matchPixels(readFrame(commandBuffer), {red, blue, blue, blue, blue}, "resident control")) {
-        return false;
-    }
+    if (!matchPixels(readFrame(commandBuffer), {red, blue, blue, blue, blue}, "resident control")) return false;
 
     commandBuffer = beginFrame();
-    if (commandBuffer == nullptr) {
-        return false;
-    }
+    if (commandBuffer == nullptr) return false;
     // Shift the top right about the tile's bottom edge. At the sampled row the tile covers its neighbor's center.
     const auto shear = Rml::Matrix4f::FromRows(
         {1.0f, -2.0f, 0.0f, 2.0f * tileHeightPixels}, {0.0f, 1.0f, 0.0f, 0.0f},
@@ -236,17 +184,13 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
     }
     paint(residentGeometry, newGreen, 1);
     paint(newGeometry, residentRed, 2);
-    backend.uploadAndDrawFrame(commandBuffer, target.get());
+    backend.uploadAndDrawFrame(commandBuffer, readbackTarget.colorTexture());
     const bool cancelled = SDL_CancelGPUCommandBuffer(commandBuffer);
     backend.finishFrameSubmission(false);
-    if (!cancelled) {
-        return false;
-    }
+    if (!cancelled) return false;
 
     commandBuffer = beginFrame();
-    if (commandBuffer == nullptr) {
-        return false;
-    }
+    if (commandBuffer == nullptr) return false;
     paint(residentGeometry, residentRed, 0);
     paint(residentGeometry, newGreen, 1);
     paint(newGeometry, residentRed, 2);
@@ -258,15 +202,13 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
     }
 
     commandBuffer = beginFrame();
-    if (commandBuffer == nullptr) {
-        return false;
-    }
+    if (commandBuffer == nullptr) return false;
     paint(newGeometry, newGreen, 1);
     backend.ReleaseGeometry(newGeometry);
     backend.ReleaseTexture(newGreen);
     const bool passed = matchPixels(readFrame(commandBuffer), {blue, green, blue, blue, blue}, "release after recording");
     std::printf("[test-273] Resident draw, transform, same-handle retry, cancelled upload and deferred release: %s\n",
-                passed ? "PASS" : "FAIL");
+        passed ? "PASS" : "FAIL");
     return passed;
 }
 
