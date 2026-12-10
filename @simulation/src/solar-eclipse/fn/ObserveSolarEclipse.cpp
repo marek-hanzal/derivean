@@ -3,6 +3,7 @@
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "lunar-orbit/constant/LunarOrbitReference.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet-horizon/fn/ComputePlanetHorizon.hpp"
 #include "solar-eclipse/fn/ComputeSolarDiscOccultation.hpp"
 
 #include <algorithm>
@@ -73,14 +74,10 @@ SolarDiscOccultation observeSolarEclipse(const PlanetSkyAstronomyState& sky,
         observerToMoon, lunarMeanRadiusMeters);
     if (observation.kind == SolarDiscOccultationKind::None) return observation;
 
-    const double observerDistanceMeters = computeVectorLength(observerPositionMeters);
-    if (observerDistanceMeters > 0.0 && std::isfinite(observerDistanceMeters) && planetRadiusMeters > 0.0) {
-        // Treat positions below the reference sphere as lying on their local horizon.
-        const double horizonCosine = std::min(1.0, planetRadiusMeters / observerDistanceMeters);
-        const double horizonAltitudeSine = -std::sqrt(1.0 - horizonCosine * horizonCosine);
-        const auto up = scaleVector(observerPositionMeters, 1.0 / observerDistanceMeters);
-        if (isOccultedRegionAboveHorizon(observation, observerToMoon, up, horizonAltitudeSine)) return observation;
-    }
+    const auto horizon = computePlanetHorizon(observerPositionMeters, planetRadiusMeters);
+    if (horizon && isOccultedRegionAboveHorizon(observation, observerToMoon, horizon->upDirectionUnit,
+        horizon->minimumVisibleAltitudeSine)) return observation;
+
     observation.kind = SolarDiscOccultationKind::None;
     observation.obscuredSolarDiscFraction = 0.0;
     return observation;

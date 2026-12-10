@@ -433,7 +433,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 ## Planetary Astronomy, Tidal Spin Evolution & Insolation
 
 - **NASA National Space Science Data Coordinated Archive (2024).** *Moon Fact Sheet.* https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html
-  - **Informs:** Mean lunar radius (1,737.4 km), nominal eccentricity (0.0549), inclination (5.145°), and the present-day period and angular size checked in the lunar tests.
+  - **Informs:** Mean lunar radius (1,737.4 km), nominal eccentricity (0.0549), inclination (5.145°), the present-day period and angular size checked in the lunar tests, and the geometric albedo 0.12 used as the gray reflectance at full phase.
 - **Meeus, J. (1998).** *Astronomical Algorithms*, 2nd edition, chapter 47. Willmann-Bell. ISBN 0-943396-61-1. [Original DeRivean orbital implementation](https://github.com/marek-hanzal/derivean/blob/8dcee47fee082bc1de42b677c0bea2ba1dd38419/@simulation/src/astronomy/fn/Orbit.cpp).
   - **Informs:** The lunar mean-longitude, mean-anomaly and argument-of-latitude reference phases, the inclined Kepler ellipse, and the nodal and apsidal reference periods.
 - **Murray, C. D., & Dermott, S. F. (1999).** *Solar System Dynamics.* Cambridge University Press. https://doi.org/10.1017/CBO9781139174817
@@ -444,6 +444,12 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** Penumbral, partial umbral and total umbral classes in `EvaluateLunarEclipse.cpp`, derived from the tangent cones of the modeled Sun and Earth spheres.
 - **Weisstein, E. W.** *Circle-Circle Intersection.* MathWorld, Wolfram Research. https://mathworld.wolfram.com/Circle-CircleIntersection.html
   - **Informs:** The sum of the two circular segments used for apparent solar disk coverage in `ComputeSolarDiscOccultation.cpp` and direct-light visibility in `@render/shader/eclipse-light/SolarDiscVisibility.slang`.
+- **Buratti, B. J., et al. (2011).** *A wavelength-dependent visible and infrared spectrophotometric function for the Moon based on ROLO data.* Journal of Geophysical Research, 116, E00G03. https://doi.org/10.1029/2010JE003724
+  - **Informs:** The Lommel–Seeliger incidence-to-emission reflectance in `EvaluateLunarSurfaceLight.cpp`, where each observed surface element contributes differently to the Earth's direct moonlight.
+- **Krisciunas, K., & Schaefer, B. E. (1991).** *A Model of the Brightness of Moonlight.* Publications of the Astronomical Society of the Pacific, 103, 1033–1039. https://doi.org/10.1086/132921
+  - **Informs:** Equation 9's visual magnitude change with phase at fixed reference distance. The relative irradiance curve calibrates the gray model in `LunarReflectance.hpp`. The implied surface scattering factor is held near its minimum at 155 degrees for thin crescents, where the geometric lit area drives the limit at new Moon.
+- **Muinonen, K., & Lumme, K. (2015).** *Disk-integrated brightness of a Lommel-Seeliger scattering ellipsoidal asteroid.* Astronomy & Astrophysics, 584, A23. https://doi.org/10.1051/0004-6361/201526456
+  - **Informs:** The analytic far-field disk phase of a Lommel–Seeliger sphere. Dividing the measured disk curve by this function isolates the surface scattering factor before integrating the finite lunar disk.
 - **U.S. Naval Observatory, Astronomical Applications Department.** *Phases of the Moon and Percent of the Moon Illuminated.* https://aa.usno.navy.mil/faq/moon_phases
   - **Informs:** Geocentric ecliptic elongation for the phase names and the geometrically illuminated fraction seen by a specified observer.
 - **International Astronomical Union (2012).** *Resolution B2. On the re-definition of the astronomical unit of length.* XXVIII General Assembly, Beijing. https://www.iau.org/static/resolutions/IAU2012_English.pdf#page=3
