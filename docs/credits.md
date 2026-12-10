@@ -460,8 +460,12 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The empirical quiet-Sun electron density shape used by `SaitoQuietSunDensity.hpp`.
 - **Lemaire, J. F., & Katsiyannis, A. C. (2021).** *Radial Distributions of Coronal Electron Temperatures: Specificities of the DYN Model.* Solar Physics 296, 64. https://doi.org/10.1007/s11207-021-01814-4
   - **Informs:** Equation 1 reproduces the Saito electron density fit in electrons per cubic centimeter. The implementation uses its original terms with an SI conversion and restricts the distinct rendering domain to the inner corona.
-- **Predictive Science Inc.** *psi-data-utils, CR 2309 sample; psi-io, MAS physical constants and normalization; December 14, 2020 Total Solar Eclipse data.* [Sample](https://www.predsci.com/doc/psi-data-utils/guide/overview.html) · [Units](https://www.predsci.com/doc/psi-io/autodoc/api/psi_io/psi_io.units.html) · [2020 data](https://predsci.com/corona/dec2020eclipse/data.php)
-  - **Informs:** Candidate three-dimensional data, grid conventions and nominal hydrogen conversion documented for future asset selection.
+- **Predictive Science Inc. (2020).** *December 14, 2020 Total Solar Eclipse, final MAS simulation*. [Source data](https://predsci.com/corona/dec2020eclipse/data.php) · [Requested paper, Mikić et al. (2018)](https://doi.org/10.1038/s41550-018-0562-5)
+  - **Informs:** The three-dimensional electron density used in the PSI 2020 coronal rendering evaluation asset. The simulation was produced by Predictive Science Inc. The derived volume resamples the final `ec20_final_02` snapshot, file `corona/rho002.hdf`, with the source-specific 6% helium correction. The authors ask for attribution when the data are used or shared.
+- **Predictive Science Inc.** *psi-data-utils, CR 2309 sample; psi-io, MAS physical constants and normalization.* [Sample](https://www.predsci.com/doc/psi-data-utils/guide/overview.html) · [Units](https://www.predsci.com/doc/psi-io/autodoc/api/psi_io/psi_io.units.html)
+  - **Informs:** Candidate three-dimensional data, grid conventions and nominal hydrogen conversion documented for CR 2309.
+- **Giorgini, J. D., and the Jet Propulsion Laboratory Solar System Dynamics Group.** *Horizons System*. https://ssd.jpl.nasa.gov/horizons/
+  - **Informs:** The geocentric IAU solar longitude and latitude used for the rendered comparison at 2020-12-14 16:00 UTC.
 - **Downs, C., et al. (2025).** *A Near-Real-Time Data-Assimilative Model of the Solar Corona.* Zenodo. https://doi.org/10.5281/zenodo.14889337
   - **Informs:** A documented candidate snapshot archive and its published noncommercial, no-derivatives license.
 - **Gibson, S. E., Foster, D. J., Guhathakurta, M., Holzer, T., & St. Cyr, O. C. (2003).** *Three-dimensional coronal density structure 1. Model.* Journal of Geophysical Research 108(A12), 1444. https://doi.org/10.1029/2003JA009994
