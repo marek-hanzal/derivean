@@ -32,7 +32,8 @@ inline constexpr double innerCoreReferenceDensityKilogramsPerCubicMeter = 12'900
 // (higher than shallow 1-bar peridotite 400 kJ/kg due to lower-mantle pressure), and rheological lockup phi = 0.40.
 inline constexpr double mantleSpecificHeatCapacityJoulesPerKilogramKelvin = 1'250.0;
 inline constexpr double mantleSilicateLatentHeatJoulesPerKilogram = 6.0e5;
-inline constexpr double magmaOceanRheologicalLockupMeltFraction = 0.40; // Solomatov (2000) critical crystal fraction ~0.6.
+inline constexpr double magmaOceanRheologicalLockupMeltFraction =
+    0.40; // Solomatov (2000) critical crystal fraction ~0.6.
 
 // Two-layer spherical mantle geometry & transport properties (Dziewonski & Anderson 1981 PREM 670 km discontinuity;
 // Turcotte & Schubert 2014 Ch. 4 & 6; Schubert, Turcotte & Olson 2001; Mitrovica & Forte 2004):
@@ -40,13 +41,13 @@ inline constexpr double magmaOceanRheologicalLockupMeltFraction = 0.40; // Solom
 inline constexpr double upperMantleMassFraction = 0.27;
 inline constexpr double lowerMantleMassFraction = 1.0 - upperMantleMassFraction;
 inline constexpr double upperMantleThicknessMeters = 670'000.0;
-inline constexpr double mantleTotalThicknessMeters =
-    planetReferenceRadiusMeters - coreMantleBoundaryRadiusMeters;
+inline constexpr double mantleTotalThicknessMeters = planetReferenceRadiusMeters - coreMantleBoundaryRadiusMeters;
 // Fixed Earth-PREM shell contract: planetary radius must accommodate the full 3,480 km core + 2,891 km mantle.
 inline constexpr double minimumSupportedPlanetRadiusMeters =
     coreMantleBoundaryRadiusMeters + mantleTotalThicknessMeters;
 inline constexpr double upperMantleReferenceDensityKilogramsPerCubicMeter = 3'550.0;
-inline constexpr double mantleThermalExpansivityPerKelvin = 3.0e-5; // Typical upper/mid-mantle alpha (Turcotte & Schubert 2014 Ch. 6).
+inline constexpr double mantleThermalExpansivityPerKelvin =
+    3.0e-5; // Typical upper/mid-mantle alpha (Turcotte & Schubert 2014 Ch. 6).
 // Representative effective whole-mantle reference viscosity scale at 1,600 K (Mitrovica & Forte 2004 radial profile
 // spans ~4e20 Pa*s in upper mantle to ~1e22 Pa*s in lower mantle; 2e21 Pa*s is the effective bulk closure reference).
 inline constexpr double mantleReferenceDynamicViscosityPascalSeconds = 2.0e21;
@@ -104,7 +105,8 @@ inline constexpr double maximumThermalLithosphereThicknessMeters = 250'000.0;
 
 // Effective parabolic inner-core growth closure (functional form R_ic ~ sqrt(T_onset - T_cmb) per Labrosse 2015):
 // calibrated onset T_CMB = 4,180 K, 300 K cooling span, and 1,350 km scale radius reproduce Earth's ~1,220 km
-// inner core (PREM) nucleating near ~3.2 Gyr alongside ~11 TW present-day CMB power (Lay, Hernlund & Buffett 2008: 5-15 TW).
+// inner core (PREM) nucleating near ~3.2 Gyr alongside ~11 TW present-day CMB power (Lay, Hernlund & Buffett 2008: 5-15
+// TW).
 inline constexpr double innerCoreMaximumScaleRadiusMeters = 1'350'000.0;
 inline constexpr double initialCoreMantleBoundaryTemperatureKelvin = 5'350.0;
 inline constexpr double innerCoreNucleationCoreMantleBoundaryTemperatureKelvin = 4'180.0;

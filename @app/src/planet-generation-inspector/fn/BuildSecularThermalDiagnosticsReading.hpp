@@ -10,9 +10,7 @@
 namespace derivean::application {
 
 [[nodiscard]] inline SecularThermalDiagnosticsReading buildSecularThermalDiagnosticsReading(
-    const simulation::secularThermal::SecularThermalPlanetState& state,
-    const glm::dvec3& probeUnitDirection
-) noexcept {
+    const simulation::secularThermal::SecularThermalPlanetState& state, const glm::dvec3& probeUnitDirection) noexcept {
     SecularThermalDiagnosticsReading reading{
         .meanMantlePotentialTemperatureKelvin = state.meanMantlePotentialTemperatureKelvin,
         .meanLowerMantlePotentialTemperatureKelvin = state.meanLowerMantlePotentialTemperatureKelvin,
@@ -39,11 +37,10 @@ namespace derivean::application {
         .innerCoreNucleationAgeYears = state.innerCoreNucleationAgeYears,
         .completedSubstepCount = state.completedSubstepCount,
     };
-    if (state.grid != nullptr && !state.cells.empty() &&
-        glm::dot(probeUnitDirection, probeUnitDirection) > 0.0) {
+    if (state.grid != nullptr && !state.cells.empty() && glm::dot(probeUnitDirection, probeUnitDirection) > 0.0) {
         const glm::dvec3 normalized = glm::normalize(probeUnitDirection);
-        const std::uint32_t cellIndex = simulation::sphere::locateVoronoiCell(
-            *state.grid, {normalized.x, normalized.y, normalized.z});
+        const std::uint32_t cellIndex =
+            simulation::sphere::locateVoronoiCell(*state.grid, {normalized.x, normalized.y, normalized.z});
         if (cellIndex < state.cells.size()) {
             const auto& cell = state.cells[cellIndex];
             reading.probedMantlePotentialTemperatureKelvin = cell.mantlePotentialTemperatureKelvin;

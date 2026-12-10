@@ -14,7 +14,8 @@ int main(int argumentCount, char** argumentValues) {
         const std::string_view option = argumentValues[argumentIndex];
         if (option == "--mcp" && !enableMcp) {
             enableMcp = true;
-        } else if (option == "--generation-inspector" && launchMode == derivean::application::PlanetLaunchMode::Player) {
+        } else if (option == "--generation-inspector" &&
+                   launchMode == derivean::application::PlanetLaunchMode::Player) {
             launchMode = derivean::application::PlanetLaunchMode::GenerationInspector;
         } else {
             std::fprintf(stderr, "Usage: derivean [--generation-inspector] [--mcp]\n");
@@ -30,7 +31,8 @@ int main(int argumentCount, char** argumentValues) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_Window* mainWindow = SDL_CreateWindow("DeRivean", 1440, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    SDL_Window* mainWindow =
+        SDL_CreateWindow("DeRivean", 1440, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (mainWindow == nullptr) {
         std::fprintf(stderr, "[application] SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();

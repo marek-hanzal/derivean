@@ -6,9 +6,13 @@
 namespace derivean::application::ui {
 
 bool DiagnosticHud::initializePlanetLandingControls() {
-    if (!document_) return false;
+    if (!document_) {
+        return false;
+    }
     auto controls = std::make_unique<PlanetLandingControls>();
-    if (!controls->attach(*document_)) return false;
+    if (!controls->attach(*document_)) {
+        return false;
+    }
     planetLandingControls_ = std::move(controls);
     return true;
 }

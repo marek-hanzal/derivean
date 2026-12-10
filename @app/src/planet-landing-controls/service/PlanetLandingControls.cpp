@@ -7,12 +7,16 @@
 namespace derivean::application::ui {
 
 PlanetLandingControls::~PlanetLandingControls() {
-    if (retryGenerationButton_) retryGenerationButton_->RemoveEventListener(Rml::EventId::Click, this);
+    if (retryGenerationButton_) {
+        retryGenerationButton_->RemoveEventListener(Rml::EventId::Click, this);
+    }
 }
 
 bool PlanetLandingControls::attach(Rml::ElementDocument& document) {
     retryGenerationButton_ = document.GetElementById("retry-planet-generation");
-    if (!retryGenerationButton_) return false;
+    if (!retryGenerationButton_) {
+        return false;
+    }
     retryGenerationButton_->AddEventListener(Rml::EventId::Click, this);
     return true;
 }

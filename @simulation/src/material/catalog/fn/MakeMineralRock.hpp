@@ -8,20 +8,11 @@ namespace derivean::simulation::material {
 
 // Broadband TIR emissivity 0.94 (Salisbury & D'Aria 1992).
 constexpr MaterialProperties makeCarbonateRock(
-    std::string_view displayName,
-    MaterialOrigin origin,
-    std::uint32_t surfaceColorHex,
-    double surfaceRoughness,
-    double densityKilogramsPerCubicMeter,
-    double compressiveStrengthMegapascals,
-    double frictionAngleDegrees,
-    double porosityFraction,
-    double hydraulicConductivityMetersPerSecond,
-    double thermalConductivityWattsPerMeterKelvin,
-    double specificHeatCapacityJoulesPerKilogramKelvin,
-    double solidusTemperatureKelvin,
-    double liquidusTemperatureKelvin
-) noexcept {
+    std::string_view displayName, MaterialOrigin origin, std::uint32_t surfaceColorHex, double surfaceRoughness,
+    double densityKilogramsPerCubicMeter, double compressiveStrengthMegapascals, double frictionAngleDegrees,
+    double porosityFraction, double hydraulicConductivityMetersPerSecond, double thermalConductivityWattsPerMeterKelvin,
+    double specificHeatCapacityJoulesPerKilogramKelvin, double solidusTemperatureKelvin,
+    double liquidusTemperatureKelvin) noexcept {
     MaterialProperties properties{};
     properties.displayName = displayName;
     properties.phase = MaterialPhase::Solid;
@@ -91,19 +82,11 @@ constexpr MaterialProperties makeEvaporiteSaltRock() noexcept {
 // BIF oxide-chert mixture ~270 kJ/kg), low-viscosity Newtonian liquid melt (~0.01 Pa*s), and
 // iron-oxide-bearing rock broadband TIR emissivity ~0.88 (Salisbury & D'Aria 1992).
 constexpr MaterialProperties makeFerrousOreRock(
-    std::string_view displayName,
-    MaterialOrigin origin,
-    std::uint32_t surfaceColorHex,
-    double surfaceRoughness,
-    double densityKilogramsPerCubicMeter,
-    double compressiveStrengthMegapascals,
-    double frictionAngleDegrees,
-    double hydraulicConductivityMetersPerSecond,
-    double thermalConductivityWattsPerMeterKelvin,
-    double specificHeatCapacityJoulesPerKilogramKelvin,
-    double solidusTemperatureKelvin,
-    double liquidusTemperatureKelvin
-) noexcept {
+    std::string_view displayName, MaterialOrigin origin, std::uint32_t surfaceColorHex, double surfaceRoughness,
+    double densityKilogramsPerCubicMeter, double compressiveStrengthMegapascals, double frictionAngleDegrees,
+    double hydraulicConductivityMetersPerSecond, double thermalConductivityWattsPerMeterKelvin,
+    double specificHeatCapacityJoulesPerKilogramKelvin, double solidusTemperatureKelvin,
+    double liquidusTemperatureKelvin) noexcept {
     MaterialProperties properties{};
     properties.displayName = displayName;
     properties.phase = MaterialPhase::Solid;

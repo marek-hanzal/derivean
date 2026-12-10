@@ -68,7 +68,8 @@ inline constexpr std::uint32_t maximumBaseMaterialSlots = 64U;
 inline constexpr std::uint32_t gpuMaterialTableSlotCount = 128U; // [0..63] native phase, [64..127] molten phase
 
 constexpr MaterialIdentifier extractBaseMaterial(MaterialIdentifier identifier) noexcept {
-    return static_cast<MaterialIdentifier>(static_cast<std::uint8_t>(identifier) & static_cast<std::uint8_t>(~moltenPhaseBit));
+    return static_cast<MaterialIdentifier>(static_cast<std::uint8_t>(identifier) &
+                                           static_cast<std::uint8_t>(~moltenPhaseBit));
 }
 
 constexpr bool isMoltenMaterial(MaterialIdentifier identifier) noexcept {
@@ -77,7 +78,8 @@ constexpr bool isMoltenMaterial(MaterialIdentifier identifier) noexcept {
 }
 
 constexpr MaterialIdentifier makeMoltenMaterial(MaterialIdentifier baseLithology) noexcept {
-    return static_cast<MaterialIdentifier>(static_cast<std::uint8_t>(extractBaseMaterial(baseLithology)) | moltenPhaseBit);
+    return static_cast<MaterialIdentifier>(static_cast<std::uint8_t>(extractBaseMaterial(baseLithology)) |
+                                           moltenPhaseBit);
 }
 
 // Maps any MaterialIdentifier (native or molten) into a dense [0..127] GPU material table index.

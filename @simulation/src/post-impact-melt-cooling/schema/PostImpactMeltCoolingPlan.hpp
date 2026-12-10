@@ -10,7 +10,7 @@ struct PostImpactMeltCoolingPlan {
 
     [[nodiscard]] bool operator==(const PostImpactMeltCoolingPlan& other) const noexcept {
         return preparedFirstCellMassFraction == other.preparedFirstCellMassFraction &&
-            time::areSimulationClocksEqual(startClock, other.startClock);
+               time::areSimulationClocksEqual(startClock, other.startClock);
     }
 };
 

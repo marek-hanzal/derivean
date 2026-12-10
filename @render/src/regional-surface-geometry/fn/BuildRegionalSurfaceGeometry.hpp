@@ -10,7 +10,8 @@
 namespace derivean::render::world {
 
 void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfaceUniforms& uniforms,
-    std::span<const glm::vec4> chunks, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-    const engine::surfaceExplorer::SurfaceRelief* relief);
+                                  std::span<const glm::vec4> chunks,
+                                  const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                  const engine::surfaceExplorer::SurfaceRelief* relief);
 
 } // namespace derivean::render::world

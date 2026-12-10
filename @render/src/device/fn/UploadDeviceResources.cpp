@@ -7,14 +7,9 @@ namespace derivean::render::device {
 namespace {
 
 template <typename CopyCallback>
-[[nodiscard]] bool submitOneShotStagingUpload(
-    SDL_GPUDevice* gpuDevice,
-    const void* sourceDataPointer,
-    std::uint32_t byteCount,
-    CopyCallback&& recordCopyPass
-) noexcept {
-    const SDL_GPUTransferBufferCreateInfo transferInformation{
-        SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, byteCount, 0U};
+[[nodiscard]] bool submitOneShotStagingUpload(SDL_GPUDevice* gpuDevice, const void* sourceDataPointer,
+                                              std::uint32_t byteCount, CopyCallback&& recordCopyPass) noexcept {
+    const SDL_GPUTransferBufferCreateInfo transferInformation{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, byteCount, 0U};
     SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(gpuDevice, &transferInformation);
     if (stagingBuffer == nullptr) {
         return false;
@@ -47,12 +42,8 @@ template <typename CopyCallback>
 
 } // namespace
 
-SDL_GPUBuffer* uploadInitializedStorageBuffer(
-    SDL_GPUDevice* gpuDevice,
-    SDL_GPUBufferUsageFlags usageFlags,
-    const void* initialDataPointer,
-    std::uint32_t byteCount
-) noexcept {
+SDL_GPUBuffer* uploadInitializedStorageBuffer(SDL_GPUDevice* gpuDevice, SDL_GPUBufferUsageFlags usageFlags,
+                                              const void* initialDataPointer, std::uint32_t byteCount) noexcept {
     if (gpuDevice == nullptr || byteCount == 0U) {
         return nullptr;
     }
@@ -62,16 +53,13 @@ SDL_GPUBuffer* uploadInitializedStorageBuffer(
         return gpuBuffer;
     }
 
-    const bool uploaded = submitOneShotStagingUpload(
-        gpuDevice,
-        initialDataPointer,
-        byteCount,
-        [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* stagingBuffer) noexcept {
-            const SDL_GPUTransferBufferLocation source{stagingBuffer, 0U};
-            const SDL_GPUBufferRegion destination{gpuBuffer, 0U, byteCount};
-            SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
-        }
-    );
+    const bool uploaded =
+        submitOneShotStagingUpload(gpuDevice, initialDataPointer, byteCount,
+                                   [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* stagingBuffer) noexcept {
+                                       const SDL_GPUTransferBufferLocation source{stagingBuffer, 0U};
+                                       const SDL_GPUBufferRegion destination{gpuBuffer, 0U, byteCount};
+                                       SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
+                                   });
     if (!uploaded) {
         SDL_ReleaseGPUBuffer(gpuDevice, gpuBuffer);
         return nullptr;
@@ -79,12 +67,8 @@ SDL_GPUBuffer* uploadInitializedStorageBuffer(
     return gpuBuffer;
 }
 
-SDL_GPUTexture* uploadTextureRgba8(
-    SDL_GPUDevice* gpuDevice,
-    const std::uint8_t* pixelData,
-    std::uint32_t widthPixels,
-    std::uint32_t heightPixels
-) noexcept {
+SDL_GPUTexture* uploadTextureRgba8(SDL_GPUDevice* gpuDevice, const std::uint8_t* pixelData, std::uint32_t widthPixels,
+                                   std::uint32_t heightPixels) noexcept {
     if (gpuDevice == nullptr || pixelData == nullptr || widthPixels == 0U || heightPixels == 0U) {
         return nullptr;
     }
@@ -106,10 +90,7 @@ SDL_GPUTexture* uploadTextureRgba8(
 
     const std::uint32_t byteCount = widthPixels * heightPixels * 4U;
     const bool uploaded = submitOneShotStagingUpload(
-        gpuDevice,
-        pixelData,
-        byteCount,
-        [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* stagingBuffer) noexcept {
+        gpuDevice, pixelData, byteCount, [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* stagingBuffer) noexcept {
             SDL_GPUTextureTransferInfo transferSource{};
             transferSource.transfer_buffer = stagingBuffer;
             transferSource.pixels_per_row = widthPixels;
@@ -120,8 +101,7 @@ SDL_GPUTexture* uploadTextureRgba8(
             textureRegion.h = heightPixels;
             textureRegion.d = 1U;
             SDL_UploadToGPUTexture(copyPass, &transferSource, &textureRegion, false);
-        }
-    );
+        });
     if (!uploaded) {
         SDL_ReleaseGPUTexture(gpuDevice, textureHandle);
         return nullptr;

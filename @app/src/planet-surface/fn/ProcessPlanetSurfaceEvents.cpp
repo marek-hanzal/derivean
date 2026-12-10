@@ -37,8 +37,8 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             session.teleport->cancel();
             if (const auto resized = input::readDesktopViewport(session.window)) {
                 session.viewport = *resized;
-                session.inspector->resizeViewport(
-                    resized->pixelWidth, resized->pixelHeight, input::computeWindowPixelDensity(*resized));
+                session.inspector->resizeViewport(resized->pixelWidth, resized->pixelHeight,
+                                                  input::computeWindowPixelDensity(*resized));
             }
         }
         if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_E && !event.key.repeat &&
@@ -58,33 +58,34 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
         if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_0 && !event.key.repeat &&
             session.navigation.sessionStage != PlanetSessionStage::Generating &&
             session.navigation.sessionStage != PlanetSessionStage::ChooseLanding) {
-            applyPlanetTimeControl(
-                session, {session.runningClock || session.advancing ? TimeAction::Pause : TimeAction::Live});
+            applyPlanetTimeControl(session,
+                                   {session.runningClock || session.advancing ? TimeAction::Pause : TimeAction::Live});
             continue;
         }
-        if (handleSurfaceNavigation(
-                event, session.window, session.viewport, *session.inspector, session.navigation,
-                session.controls, session.explorer, planetSurfaceRadiusMeters)) {
+        if (handleSurfaceNavigation(event, session.window, session.viewport, *session.inspector, session.navigation,
+                                    session.controls, session.explorer, planetSurfaceRadiusMeters)) {
             if (session.navigation.opened) {
-                keepGlobeCameraOutsideMoon(
-                    session.navigation.camera, session.astronomy.moon, planetSurfaceRadiusMeters);
+                keepGlobeCameraOutsideMoon(session.navigation.camera, session.astronomy.moon,
+                                           planetSurfaceRadiusMeters);
             }
-            if (session.navigation.opened || !session.controls.lookCaptured) session.teleport->cancel();
+            if (session.navigation.opened || !session.controls.lookCaptured) {
+                session.teleport->cancel();
+            }
             if (std::exchange(session.navigation.landingConfirmedByAction, false) &&
                 (session.navigation.sessionStage == PlanetSessionStage::ChooseLanding ||
                  session.navigation.sessionStage == PlanetSessionStage::GenerationInspector)) {
-                confirmPlanetLandingAtSite(
-                    session.window, *session.inspector, session.navigation, session.controls,
-                    *session.teleport, session.explorer, planetSurfaceRadiusMeters, session.hasLanded);
+                confirmPlanetLandingAtSite(session.window, *session.inspector, session.navigation, session.controls,
+                                           *session.teleport, session.explorer, planetSurfaceRadiusMeters,
+                                           session.hasLanded);
             }
             continue;
         }
-        if (isKeyBlockedByGlobeLock(
-                event, session.navigation.sessionStage, session.navigation.opened, session.failed)) {
+        if (isKeyBlockedByGlobeLock(event, session.navigation.sessionStage, session.navigation.opened,
+                                    session.failed)) {
             continue;
         }
-        const auto timeControl = handlePlanetSurfaceInput(
-            event, session.window, *session.inspector, session.explorer, session.controls);
+        const auto timeControl =
+            handlePlanetSurfaceInput(event, session.window, *session.inspector, session.explorer, session.controls);
         if (session.inspector->takeRetryGenerationRequested() &&
             session.navigation.sessionStage == PlanetSessionStage::Generating) {
             resetPlanetToOrigin(session, true);
@@ -101,23 +102,28 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                 session.controls.lookCaptured = SDL_SetWindowRelativeMouseMode(session.window, true);
             }
         }
-        if (const auto action = session.inspector->takePlanetEventMapAction(); action &&
+        if (const auto action = session.inspector->takePlanetEventMapAction();
+            action &&
             applyPlanetEventMapAction(
-                *action, session.planetEvents, session.window, session.navigation, session.controls,
-                session.explorer, session.terrain, planetSurfaceRadiusMeters,
+                *action, session.planetEvents, session.window, session.navigation, session.controls, session.explorer,
+                session.terrain, planetSurfaceRadiusMeters,
                 input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight))) {
             if (!session.navigation.opened && session.navigation.sessionStage == PlanetSessionStage::ChooseLanding) {
                 session.hasLanded = true;
                 closeInspectorQuietly(*session.inspector);
             }
             if (session.navigation.opened) {
-                keepGlobeCameraOutsideMoon(
-                    session.navigation.camera, session.astronomy.moon, planetSurfaceRadiusMeters);
+                keepGlobeCameraOutsideMoon(session.navigation.camera, session.astronomy.moon,
+                                           planetSurfaceRadiusMeters);
             }
             session.teleport->cancel();
         }
-        if (!session.controls.lookCaptured) session.teleport->cancel();
-        if (std::exchange(session.controls.teleportRequested, false)) session.teleport->request();
+        if (!session.controls.lookCaptured) {
+            session.teleport->cancel();
+        }
+        if (std::exchange(session.controls.teleportRequested, false)) {
+            session.teleport->request();
+        }
         if (const auto mode = session.inspector->consumePendingOrbitalDiagnosticOverlayMode()) {
             if (*mode != session.navigation.mapMode) {
                 session.navigation.mapMode = *mode;
@@ -130,22 +136,27 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             if (gridAction->targetSubdivisionLevel &&
                 *gridAction->targetSubdivisionLevel != session.navigation.globeSubdivisionLevel) {
                 session.navigation.globeSubdivisionLevel = *gridAction->targetSubdivisionLevel;
-                session.surfaceMap = buildActivePlanetSurfaceMap(
-                    session, session.coolingReadings, *session.terrain.regions);
+                session.surfaceMap =
+                    buildActivePlanetSurfaceMap(session, session.coolingReadings, *session.terrain.regions);
             }
-            if (gridAction->toggleVoronoiGrid) session.navigation.showRegionGrid = !session.navigation.showRegionGrid;
-            if (gridAction->toggleVectorOverlay) session.navigation.showVectorOverlay = !session.navigation.showVectorOverlay;
-            if (gridAction->toggleEdgeOverlay) session.navigation.showEdgeOverlay = !session.navigation.showEdgeOverlay;
+            if (gridAction->toggleVoronoiGrid) {
+                session.navigation.showRegionGrid = !session.navigation.showRegionGrid;
+            }
+            if (gridAction->toggleVectorOverlay) {
+                session.navigation.showVectorOverlay = !session.navigation.showVectorOverlay;
+            }
+            if (gridAction->toggleEdgeOverlay) {
+                session.navigation.showEdgeOverlay = !session.navigation.showEdgeOverlay;
+            }
         }
         if (const auto step = session.inspector->takeImpactSeedStep()) {
             switchPlanetImpactSeed(session, *step);
             continue;
         }
-        const bool allowTimeControl =
-            (session.navigation.sessionStage != PlanetSessionStage::Generating &&
-             session.navigation.sessionStage != PlanetSessionStage::ChooseLanding) ||
-            (session.navigation.sessionStage == PlanetSessionStage::Generating && session.failed &&
-             timeControl && timeControl->action == TimeAction::Reset);
+        const bool allowTimeControl = (session.navigation.sessionStage != PlanetSessionStage::Generating &&
+                                       session.navigation.sessionStage != PlanetSessionStage::ChooseLanding) ||
+                                      (session.navigation.sessionStage == PlanetSessionStage::Generating &&
+                                       session.failed && timeControl && timeControl->action == TimeAction::Reset);
         if (timeControl && allowTimeControl) {
             applyPlanetTimeControl(session, *timeControl);
         }

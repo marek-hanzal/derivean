@@ -10,7 +10,7 @@
 namespace derivean::application {
 
 inline void centerSurfaceNavigationOn(engine::camera::CameraState& camera, glm::dvec3 unitDirection,
-    float aspectRatio) noexcept {
+                                      float aspectRatio) noexcept {
     const auto latitude = static_cast<float>(std::asin(std::clamp(unitDirection.y, -1.0, 1.0)));
     camera.orbitalAzimuthRadians = static_cast<float>(std::atan2(unitDirection.z, unitDirection.x));
     camera.orbitalElevationRadians = std::clamp(latitude, -1.48f, 1.48f);

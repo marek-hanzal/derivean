@@ -2,6 +2,7 @@
 
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
+#include "secular-thermal/fn/ValidateDualLayerMantleFields.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,20 +15,14 @@ namespace {
 //   transfer = conductance * stepDeltaSeconds * (T_lower(H_lower - transfer) - T_upper(H_upper + transfer))
 // Strictly bracketed between 0 and equilibriumTransfer derived from the passed layer masses (exact 2nd law).
 [[nodiscard]] double solveImplicitVerticalTransferJoulesPerSquareMeter(
-    double upperEnthalpy,
-    double lowerEnthalpy,
-    double upperTemperature,
-    double lowerTemperature,
-    double conductanceTimesStep,
-    const MantleLayerThermalParameters& upperLayer,
-    const MantleLayerThermalParameters& lowerLayer
-) noexcept {
+    double upperEnthalpy, double lowerEnthalpy, double upperTemperature, double lowerTemperature,
+    double conductanceTimesStep, const MantleLayerThermalParameters& upperLayer,
+    const MantleLayerThermalParameters& lowerLayer) noexcept {
     const double totalColumnMass =
         upperLayer.columnMassKilogramsPerSquareMeter + lowerLayer.columnMassKilogramsPerSquareMeter;
     const double upperMassFraction = upperLayer.columnMassKilogramsPerSquareMeter / totalColumnMass;
     const double lowerMassFraction = lowerLayer.columnMassKilogramsPerSquareMeter / totalColumnMass;
-    const double equilibriumTransfer =
-        upperMassFraction * lowerEnthalpy - lowerMassFraction * upperEnthalpy;
+    const double equilibriumTransfer = upperMassFraction * lowerEnthalpy - lowerMassFraction * upperEnthalpy;
     if (equilibriumTransfer == 0.0 || conductanceTimesStep <= 0.0) {
         return 0.0;
     }
@@ -35,21 +30,18 @@ namespace {
         return equilibriumTransfer;
     }
 
-    const double inverseReducedSensibleCapacity =
-        upperLayer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule +
-        lowerLayer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule;
+    const double inverseReducedSensibleCapacity = upperLayer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule +
+                                                  lowerLayer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule;
     const double sensibleRate = conductanceTimesStep * inverseReducedSensibleCapacity;
     if (!std::isfinite(sensibleRate) || sensibleRate > 1.0e16) {
         return equilibriumTransfer;
     }
 
     // Closed-form exact fast path when both layers stay strictly on the same linear sensible branch.
-    const bool bothSolid =
-        upperTemperature <= mantleEffectiveSolidusTemperatureKelvin &&
-        lowerTemperature <= mantleEffectiveSolidusTemperatureKelvin;
-    const bool bothLiquid =
-        upperTemperature >= mantleEffectiveLiquidusTemperatureKelvin &&
-        lowerTemperature >= mantleEffectiveLiquidusTemperatureKelvin;
+    const bool bothSolid = upperTemperature <= mantleEffectiveSolidusTemperatureKelvin &&
+                           lowerTemperature <= mantleEffectiveSolidusTemperatureKelvin;
+    const bool bothLiquid = upperTemperature >= mantleEffectiveLiquidusTemperatureKelvin &&
+                            lowerTemperature >= mantleEffectiveLiquidusTemperatureKelvin;
     if (bothSolid || bothLiquid) {
         return (sensibleRate / (1.0 + sensibleRate)) * equilibriumTransfer;
     }
@@ -78,57 +70,41 @@ namespace {
             estimate = 0.5 * (lowBound + highBound);
             break;
         }
-        const double upperCapacity =
-            (warmUpper <= mantleEffectiveSolidusTemperatureKelvin || warmUpper >= mantleEffectiveLiquidusTemperatureKelvin)
-                ? upperLayer.sensibleHeatCapacityJoulesPerSquareMeterKelvin
-                : computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
-                      warmUpper, upperLayer.columnMassKilogramsPerSquareMeter);
-        const double lowerCapacity =
-            (warmLower <= mantleEffectiveSolidusTemperatureKelvin || warmLower >= mantleEffectiveLiquidusTemperatureKelvin)
-                ? lowerLayer.sensibleHeatCapacityJoulesPerSquareMeterKelvin
-                : computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
-                      warmLower, lowerLayer.columnMassKilogramsPerSquareMeter);
+        const double upperCapacity = (warmUpper <= mantleEffectiveSolidusTemperatureKelvin ||
+                                      warmUpper >= mantleEffectiveLiquidusTemperatureKelvin)
+                                         ? upperLayer.sensibleHeatCapacityJoulesPerSquareMeterKelvin
+                                         : computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
+                                               warmUpper, upperLayer.columnMassKilogramsPerSquareMeter);
+        const double lowerCapacity = (warmLower <= mantleEffectiveSolidusTemperatureKelvin ||
+                                      warmLower >= mantleEffectiveLiquidusTemperatureKelvin)
+                                         ? lowerLayer.sensibleHeatCapacityJoulesPerSquareMeterKelvin
+                                         : computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
+                                               warmLower, lowerLayer.columnMassKilogramsPerSquareMeter);
         const double derivative = 1.0 + conductanceTimesStep * (1.0 / upperCapacity + 1.0 / lowerCapacity);
         const double newtonCandidate = estimate - residual / derivative;
-        estimate = (newtonCandidate > lowBound && newtonCandidate < highBound)
-            ? newtonCandidate
-            : 0.5 * (lowBound + highBound);
+        estimate = (newtonCandidate > lowBound && newtonCandidate < highBound) ? newtonCandidate
+                                                                               : 0.5 * (lowBound + highBound);
     }
     return std::clamp(estimate, std::min(0.0, equilibriumTransfer), std::max(0.0, equilibriumTransfer));
 }
 
 } // namespace
 
-bool applyConservativeMantleVerticalMixing(
-    std::size_t cellCount,
-    const SecularThermalConfiguration& configuration,
-    double stepDeltaSeconds,
-    double upperMantleColumnMassKilogramsPerSquareMeter,
-    double lowerMantleColumnMassKilogramsPerSquareMeter,
-    std::span<const double> startDynamicViscositiesPascalSeconds,
-    std::span<double> upperMantleEnthalpiesInOut,
-    std::span<double> lowerMantleEnthalpiesInOut,
-    std::span<double> upperMantleTemperaturesInOut,
-    std::span<double> lowerMantleTemperaturesInOut
-) noexcept {
-    if (cellCount == 0U ||
-        !std::isfinite(stepDeltaSeconds) || stepDeltaSeconds <= 0.0 ||
-        !std::isfinite(upperMantleColumnMassKilogramsPerSquareMeter) || upperMantleColumnMassKilogramsPerSquareMeter <= 0.0 ||
-        !std::isfinite(lowerMantleColumnMassKilogramsPerSquareMeter) || lowerMantleColumnMassKilogramsPerSquareMeter <= 0.0 ||
+bool applyConservativeMantleVerticalMixing(std::size_t cellCount, const SecularThermalConfiguration& configuration,
+                                           double stepDeltaSeconds, double upperMantleColumnMassKilogramsPerSquareMeter,
+                                           double lowerMantleColumnMassKilogramsPerSquareMeter,
+                                           std::span<const double> startDynamicViscositiesPascalSeconds,
+                                           std::span<double> upperMantleEnthalpiesInOut,
+                                           std::span<double> lowerMantleEnthalpiesInOut,
+                                           std::span<double> upperMantleTemperaturesInOut,
+                                           std::span<double> lowerMantleTemperaturesInOut) noexcept {
+    if (!std::isfinite(stepDeltaSeconds) || stepDeltaSeconds <= 0.0 ||
         startDynamicViscositiesPascalSeconds.size() != cellCount ||
-        upperMantleEnthalpiesInOut.size() != cellCount ||
-        lowerMantleEnthalpiesInOut.size() != cellCount ||
-        upperMantleTemperaturesInOut.size() != cellCount ||
-        lowerMantleTemperaturesInOut.size() != cellCount) {
+        !areDualLayerMantleFieldsValid(cellCount, upperMantleColumnMassKilogramsPerSquareMeter,
+                                       lowerMantleColumnMassKilogramsPerSquareMeter, upperMantleEnthalpiesInOut,
+                                       lowerMantleEnthalpiesInOut, upperMantleTemperaturesInOut,
+                                       lowerMantleTemperaturesInOut)) {
         return false;
-    }
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        if (!std::isfinite(upperMantleEnthalpiesInOut[cellIndex]) ||
-            !std::isfinite(lowerMantleEnthalpiesInOut[cellIndex]) ||
-            !std::isfinite(upperMantleTemperaturesInOut[cellIndex]) ||
-            !std::isfinite(lowerMantleTemperaturesInOut[cellIndex])) {
-            return false;
-        }
     }
 
     constexpr double conductiveVerticalConductance =
@@ -136,15 +112,14 @@ bool applyConservativeMantleVerticalMixing(
     constexpr double upperInterfaceConductance =
         mantleThermalConductivityWattsPerMeterKelvin / upperMantleThicknessMeters;
     constexpr double rayleighGeometryOverDiffusivity =
-        (upperMantleReferenceDensityKilogramsPerCubicMeter *
-         mantleThermalExpansivityPerKelvin *
+        (upperMantleReferenceDensityKilogramsPerCubicMeter * mantleThermalExpansivityPerKelvin *
          upperMantleThicknessMeters * upperMantleThicknessMeters * upperMantleThicknessMeters) /
         mantleMolecularThermalDiffusivitySquareMetersPerSecond;
     constexpr double maximumRayleighNumber = 1.0e24;
 
     const double surfaceGravity = configuration.surfaceGravityMetersPerSecondSquared;
-    const bool convectionActive = configuration.enableMantleConvection &&
-        std::isfinite(surfaceGravity) && surfaceGravity > 0.0;
+    const bool convectionActive =
+        configuration.enableMantleConvection && std::isfinite(surfaceGravity) && surfaceGravity > 0.0;
     const auto upperLayer = buildMantleLayerThermalParameters(upperMantleColumnMassKilogramsPerSquareMeter);
     const auto lowerLayer = buildMantleLayerThermalParameters(lowerMantleColumnMassKilogramsPerSquareMeter);
 
@@ -157,11 +132,10 @@ bool applyConservativeMantleVerticalMixing(
         double rayleighBenardConductance = 0.0;
         double magmaTurbulentConductance = 0.0;
         if (convectionActive) {
-            const double meanMeltFraction = 0.5 * (
-                computeMantleMeltFraction(upperTemperature) + computeMantleMeltFraction(lowerTemperature)
-            );
+            const double meanMeltFraction =
+                0.5 * (computeMantleMeltFraction(upperTemperature) + computeMantleMeltFraction(lowerTemperature));
             magmaTurbulentConductance = computeMagmaOceanCouplingWeight(meanMeltFraction) *
-                magmaOceanVerticalMixingCoefficientWattsPerSquareMeterKelvin;
+                                        magmaOceanVerticalMixingCoefficientWattsPerSquareMeterKelvin;
 
             const double verticalTemperatureJump = lowerTemperature - upperTemperature;
             const double localViscosity = startDynamicViscositiesPascalSeconds[cellIndex];
@@ -170,15 +144,14 @@ bool applyConservativeMantleVerticalMixing(
                 const double rawRayleighNumber =
                     (rayleighGeometryOverDiffusivity * (surfaceGravity / localViscosity)) * verticalTemperatureJump;
                 const double localRayleighNumber = std::isfinite(rawRayleighNumber)
-                    ? std::min(rawRayleighNumber, maximumRayleighNumber)
-                    : maximumRayleighNumber;
+                                                       ? std::min(rawRayleighNumber, maximumRayleighNumber)
+                                                       : maximumRayleighNumber;
                 if (localRayleighNumber > criticalRayleighBenardNumber) {
                     const double supercriticalExcess =
                         (localRayleighNumber - criticalRayleighBenardNumber) / criticalRayleighBenardNumber;
                     const double excessCubeRoot = std::cbrt(supercriticalExcess);
-                    const double nusseltExcess =
-                        subgridVerticalNusseltPrefactor *
-                        (supercriticalExcess / (1.0 + excessCubeRoot * excessCubeRoot));
+                    const double nusseltExcess = subgridVerticalNusseltPrefactor *
+                                                 (supercriticalExcess / (1.0 + excessCubeRoot * excessCubeRoot));
                     rayleighBenardConductance = upperInterfaceConductance * nusseltExcess;
                 }
             }
@@ -187,21 +160,15 @@ bool applyConservativeMantleVerticalMixing(
         const double verticalConductance =
             conductiveVerticalConductance + rayleighBenardConductance + magmaTurbulentConductance;
         const double transferFromLowerToUpper = solveImplicitVerticalTransferJoulesPerSquareMeter(
-            upperMantleEnthalpiesInOut[cellIndex],
-            lowerMantleEnthalpiesInOut[cellIndex],
-            upperTemperature,
-            lowerTemperature,
-            verticalConductance * stepDeltaSeconds,
-            upperLayer,
-            lowerLayer
-        );
+            upperMantleEnthalpiesInOut[cellIndex], lowerMantleEnthalpiesInOut[cellIndex], upperTemperature,
+            lowerTemperature, verticalConductance * stepDeltaSeconds, upperLayer, lowerLayer);
 
         upperMantleEnthalpiesInOut[cellIndex] += transferFromLowerToUpper;
         lowerMantleEnthalpiesInOut[cellIndex] -= transferFromLowerToUpper;
-        upperMantleTemperaturesInOut[cellIndex] = invertMantleLayerTemperatureFastKelvin(
-            upperMantleEnthalpiesInOut[cellIndex], upperLayer, upperTemperature);
-        lowerMantleTemperaturesInOut[cellIndex] = invertMantleLayerTemperatureFastKelvin(
-            lowerMantleEnthalpiesInOut[cellIndex], lowerLayer, lowerTemperature);
+        upperMantleTemperaturesInOut[cellIndex] =
+            invertMantleLayerTemperatureFastKelvin(upperMantleEnthalpiesInOut[cellIndex], upperLayer, upperTemperature);
+        lowerMantleTemperaturesInOut[cellIndex] =
+            invertMantleLayerTemperatureFastKelvin(lowerMantleEnthalpiesInOut[cellIndex], lowerLayer, lowerTemperature);
     }
     return true;
 }

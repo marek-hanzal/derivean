@@ -5,12 +5,9 @@
 
 namespace derivean::application {
 
-[[nodiscard]] constexpr PlanetSessionStage resolvePlanetSessionStage(
-    PlanetLaunchMode launchMode,
-    bool generationComplete,
-    bool hasLanded,
-    bool navigationOpened
-) noexcept {
+[[nodiscard]] constexpr PlanetSessionStage resolvePlanetSessionStage(PlanetLaunchMode launchMode,
+                                                                     bool generationComplete, bool hasLanded,
+                                                                     bool navigationOpened) noexcept {
     if (launchMode == PlanetLaunchMode::GenerationInspector) {
         return navigationOpened ? PlanetSessionStage::GenerationInspector : PlanetSessionStage::LivePlay;
     }

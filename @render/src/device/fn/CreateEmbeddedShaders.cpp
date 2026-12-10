@@ -6,15 +6,15 @@
 
 namespace derivean::render::device {
 
-SDL_GPUShader* createEmbeddedGraphicsShader(
-    SDL_GPUDevice* gpuDevice,
-    const ShaderLoadSpecification& specification
-) noexcept {
-    if (gpuDevice == nullptr) return nullptr;
+SDL_GPUShader* createEmbeddedGraphicsShader(SDL_GPUDevice* gpuDevice,
+                                            const ShaderLoadSpecification& specification) noexcept {
+    if (gpuDevice == nullptr) {
+        return nullptr;
+    }
     const EmbeddedResourceView resourceView = findEmbeddedRenderResource(specification.resourcePath);
     if (resourceView.isEmpty()) {
         std::fprintf(stderr, "[render] Missing embedded shader: %.*s\n",
-            static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data());
+                     static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data());
         return nullptr;
     }
 
@@ -31,20 +31,21 @@ SDL_GPUShader* createEmbeddedGraphicsShader(
     SDL_GPUShader* shaderHandle = SDL_CreateGPUShader(gpuDevice, &shaderInformation);
     if (shaderHandle == nullptr) {
         std::fprintf(stderr, "[render] SDL_CreateGPUShader failed (%.*s): %s\n",
-            static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data(), SDL_GetError());
+                     static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data(),
+                     SDL_GetError());
     }
     return shaderHandle;
 }
 
-SDL_GPUComputePipeline* createEmbeddedGpuComputePipeline(
-    SDL_GPUDevice* gpuDevice,
-    const ComputePipelineSpecification& specification
-) noexcept {
-    if (gpuDevice == nullptr) return nullptr;
+SDL_GPUComputePipeline* createEmbeddedGpuComputePipeline(SDL_GPUDevice* gpuDevice,
+                                                         const ComputePipelineSpecification& specification) noexcept {
+    if (gpuDevice == nullptr) {
+        return nullptr;
+    }
     const EmbeddedResourceView resourceView = findEmbeddedRenderResource(specification.resourcePath);
     if (resourceView.isEmpty()) {
         std::fprintf(stderr, "[render] Missing embedded compute shader: %.*s\n",
-            static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data());
+                     static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data());
         return nullptr;
     }
 
@@ -64,7 +65,8 @@ SDL_GPUComputePipeline* createEmbeddedGpuComputePipeline(
     SDL_GPUComputePipeline* pipelineHandle = SDL_CreateGPUComputePipeline(gpuDevice, &pipelineInformation);
     if (pipelineHandle == nullptr) {
         std::fprintf(stderr, "[render] SDL_CreateGPUComputePipeline failed (%.*s): %s\n",
-            static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data(), SDL_GetError());
+                     static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data(),
+                     SDL_GetError());
     }
     return pipelineHandle;
 }

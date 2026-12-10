@@ -17,31 +17,25 @@ namespace derivean::simulation::secularThermal {
 
 namespace {
 
-[[nodiscard]] bool validateStateAndTarget(
-    const SecularThermalPlanetState& state,
-    double targetElapsedSeconds
-) noexcept {
-    return state.grid != nullptr &&
-        state.grid->totalSurfaceAreaSquareMeters > 0.0 &&
-        std::isfinite(state.grid->planetRadiusMeters) &&
-        state.grid->planetRadiusMeters >= minimumSupportedPlanetRadiusMeters &&
-        std::isfinite(state.configuration.planetRadiusMeters) &&
-        state.configuration.planetRadiusMeters >= minimumSupportedPlanetRadiusMeters &&
-        std::abs(state.grid->planetRadiusMeters - state.configuration.planetRadiusMeters) <=
-            1.0e-6 * state.configuration.planetRadiusMeters &&
-        std::isfinite(state.configuration.surfaceGravityMetersPerSecondSquared) &&
-        state.configuration.surfaceGravityMetersPerSecondSquared >= 0.0 &&
-        state.cells.size() == state.grid->totalCellCount &&
-        state.cellInsolationWeightFactors.size() == state.grid->totalCellCount &&
-        std::isfinite(state.configuration.maximumSecularStepYears) &&
-        state.configuration.maximumSecularStepYears > 0.0 &&
-        std::isfinite(targetElapsedSeconds) &&
-        targetElapsedSeconds >= state.elapsedSeconds;
+[[nodiscard]] bool validateStateAndTarget(const SecularThermalPlanetState& state,
+                                          double targetElapsedSeconds) noexcept {
+    return state.grid != nullptr && state.grid->totalSurfaceAreaSquareMeters > 0.0 &&
+           std::isfinite(state.grid->planetRadiusMeters) &&
+           state.grid->planetRadiusMeters >= minimumSupportedPlanetRadiusMeters &&
+           std::isfinite(state.configuration.planetRadiusMeters) &&
+           state.configuration.planetRadiusMeters >= minimumSupportedPlanetRadiusMeters &&
+           std::abs(state.grid->planetRadiusMeters - state.configuration.planetRadiusMeters) <=
+               1.0e-6 * state.configuration.planetRadiusMeters &&
+           std::isfinite(state.configuration.surfaceGravityMetersPerSecondSquared) &&
+           state.configuration.surfaceGravityMetersPerSecondSquared >= 0.0 &&
+           state.cells.size() == state.grid->totalCellCount &&
+           state.cellInsolationWeightFactors.size() == state.grid->totalCellCount &&
+           std::isfinite(state.configuration.maximumSecularStepYears) &&
+           state.configuration.maximumSecularStepYears > 0.0 && std::isfinite(targetElapsedSeconds) &&
+           targetElapsedSeconds >= state.elapsedSeconds;
 }
 
-[[nodiscard]] double selectCanonicalSubstepDurationSeconds(
-    const SecularThermalPlanetState& state
-) noexcept {
+[[nodiscard]] double selectCanonicalSubstepDurationSeconds(const SecularThermalPlanetState& state) noexcept {
     const double secondsPerYear = chronology::secondsPerJulianYear;
     const double ageYears = state.elapsedSeconds / secondsPerYear;
     double limitSeconds = state.configuration.maximumSecularStepYears * secondsPerYear;
@@ -57,8 +51,7 @@ namespace {
     }
     if (maximumGeothermalFlux > 1.0) {
         const double upperMantleColumnHeatCapacity =
-            upperMantleMassFraction *
-            (mantleTotalMassKilograms / state.grid->totalSurfaceAreaSquareMeters) *
+            upperMantleMassFraction * (mantleTotalMassKilograms / state.grid->totalSurfaceAreaSquareMeters) *
             mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
         constexpr double maximumMantleCoolingPerSubstepKelvin = 35.0;
         const double thermalStepSeconds =
@@ -77,11 +70,8 @@ namespace {
 
 } // namespace
 
-bool advanceSecularThermalCanonicalSteps(
-    SecularThermalPlanetState& canonicalState,
-    double targetElapsedSeconds,
-    std::stop_token cancellationToken
-) {
+bool advanceSecularThermalCanonicalSteps(SecularThermalPlanetState& canonicalState, double targetElapsedSeconds,
+                                         std::stop_token cancellationToken) {
     if (!validateStateAndTarget(canonicalState, targetElapsedSeconds)) {
         canonicalState.lastAdvanceSucceeded = false;
         return false;
@@ -110,13 +100,15 @@ bool advanceSecularThermalCanonicalSteps(
             canonicalState.lastAdvanceSucceeded = false;
             return false;
         }
-        if (nextElapsed > targetElapsedSeconds) break;
+        if (nextElapsed > targetElapsedSeconds) {
+            break;
+        }
 
         // Deterministic substep halving fallback when advection subcycle budget or solver tolerance rejects a step.
         bool stepSucceeded = false;
         for (int halvingAttempt = 0; halvingAttempt <= 8; ++halvingAttempt) {
-            if (executeSecularThermalSubstep(canonicalState, candidateStepSeconds, nextElapsed,
-                    orbitConfiguration, interiorConfiguration, scratch)) {
+            if (executeSecularThermalSubstep(canonicalState, candidateStepSeconds, nextElapsed, orbitConfiguration,
+                                             interiorConfiguration, scratch)) {
                 stepSucceeded = true;
                 break;
             }
@@ -137,12 +129,11 @@ bool advanceSecularThermalCanonicalSteps(
     return true;
 }
 
-bool advanceSecularThermalPlanet(
-    SecularThermalPlanetState& state,
-    double targetElapsedSeconds,
-    std::stop_token cancellationToken
-) {
-    if (!advanceSecularThermalCanonicalSteps(state, targetElapsedSeconds, cancellationToken)) return false;
+bool advanceSecularThermalPlanet(SecularThermalPlanetState& state, double targetElapsedSeconds,
+                                 std::stop_token cancellationToken) {
+    if (!advanceSecularThermalCanonicalSteps(state, targetElapsedSeconds, cancellationToken)) {
+        return false;
+    }
     const double remainingSeconds = targetElapsedSeconds - state.elapsedSeconds;
     if (remainingSeconds > 0.0) {
         if (cancellationToken.stop_requested()) {
@@ -164,12 +155,11 @@ bool advanceSecularThermalPlanet(
                 return false;
             }
             const double candidateStep = remainingToTarget;
-            const double nextElapsed =
-                (candidateStep == (targetElapsedSeconds - state.elapsedSeconds))
-                    ? targetElapsedSeconds
-                    : (state.elapsedSeconds + candidateStep);
-            if (executeSecularThermalSubstep(state, candidateStep, nextElapsed,
-                    orbitConfiguration, interiorConfiguration, scratch)) {
+            const double nextElapsed = (candidateStep == (targetElapsedSeconds - state.elapsedSeconds))
+                                           ? targetElapsedSeconds
+                                           : (state.elapsedSeconds + candidateStep);
+            if (executeSecularThermalSubstep(state, candidateStep, nextElapsed, orbitConfiguration,
+                                             interiorConfiguration, scratch)) {
                 remainingToTarget = targetElapsedSeconds - state.elapsedSeconds;
                 continue;
             }
@@ -192,22 +182,18 @@ bool advanceSecularThermalPlanet(
     return state.lastAdvanceSucceeded;
 }
 
-bool sampleSecularThermalPlanetAtTarget(
-    const SecularThermalPlanetState& canonicalState,
-    double targetElapsedSeconds,
-    SecularThermalPlanetState& sampledStateOut,
-    std::stop_token cancellationToken
-) {
-    if (!validateStateAndTarget(canonicalState, targetElapsedSeconds)) return false;
+bool sampleSecularThermalPlanetAtTarget(const SecularThermalPlanetState& canonicalState, double targetElapsedSeconds,
+                                        SecularThermalPlanetState& sampledStateOut, std::stop_token cancellationToken) {
+    if (!validateStateAndTarget(canonicalState, targetElapsedSeconds)) {
+        return false;
+    }
     sampledStateOut = canonicalState;
     return advanceSecularThermalPlanet(sampledStateOut, targetElapsedSeconds, cancellationToken);
 }
 
-SecularThermalPlanetState evaluateSecularThermalPlanetAtAge(
-    const SecularThermalConfiguration& configuration,
-    double targetElapsedSeconds,
-    std::shared_ptr<const sphere::VoronoiSphereGrid> grid
-) {
+SecularThermalPlanetState evaluateSecularThermalPlanetAtAge(const SecularThermalConfiguration& configuration,
+                                                            double targetElapsedSeconds,
+                                                            std::shared_ptr<const sphere::VoronoiSphereGrid> grid) {
     SecularThermalPlanetState state = initializeSecularThermalPlanet(configuration, std::move(grid));
     if (!state.lastAdvanceSucceeded) {
         return state;

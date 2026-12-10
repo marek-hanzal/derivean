@@ -5,8 +5,8 @@
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
-#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 
 #include <Jolt/Physics/Collision/CastResult.h>
@@ -21,7 +21,9 @@ namespace derivean::application::test {
     using namespace engine::surfaceExplorer;
     using namespace render::world;
     using namespace simulation::postImpact;
-    if (!cooling.lidDeformation || !cooling.lidTransport) return false;
+    if (!cooling.lidDeformation || !cooling.lidTransport) {
+        return false;
+    }
     const auto& grid = postImpactPlanetGrid();
     const auto& changes = cooling.lidTransport->substrateVolumeChangeCubicMetersPerSquareMeter;
     auto freeCooling = cooling;
@@ -35,14 +37,17 @@ namespace derivean::application::test {
         const auto& after = shifted.columns[region];
         const auto difference = after.topLayer - before.topLayer;
         if (changes[region] == 0.0) {
-            volumeAndLayersMatch = volumeAndLayersMatch && difference == 0 && before.solidBaseLayer == after.solidBaseLayer;
+            volumeAndLayersMatch =
+                volumeAndLayersMatch && difference == 0 && before.solidBaseLayer == after.solidBaseLayer;
             continue;
         }
         const bool sameSolidLayers = before.solidBaseLayer && after.solidBaseLayer &&
-            *after.solidBaseLayer - *before.solidBaseLayer == difference && *after.solidBaseLayer < after.topLayer;
+                                     *after.solidBaseLayer - *before.solidBaseLayer == difference &&
+                                     *after.solidBaseLayer < after.topLayer;
         volumeAndLayersMatch = volumeAndLayersMatch && sameSolidLayers &&
-            before.volumeChangeCubicMetersPerSquareMeter + changes[region] == after.volumeChangeCubicMetersPerSquareMeter &&
-            map.elevation.values[region] == surfaceVoxelColumnElevationMeters(after);
+                               before.volumeChangeCubicMetersPerSquareMeter + changes[region] ==
+                                   after.volumeChangeCubicMetersPerSquareMeter &&
+                               map.elevation.values[region] == surfaceVoxelColumnElevationMeters(after);
     }
 
     const auto center = cooling.lidDeformation->sharedRegionIndex;
@@ -64,12 +69,12 @@ namespace derivean::application::test {
     constexpr float horizontalCellCenterMeters = 0.5f / surfaceCellsPerMeter;
     const JPH::Vec3 origin{horizontalCellCenterMeters, static_cast<float>(height + 0.5), horizontalCellCenterMeters};
     JPH::RayCastResult hit;
-    const bool matchingCollider = shape->CastRay({origin - shape->GetCenterOfMass(), {0.0f, -1.0f, 0.0f}}, {}, hit) &&
-        hit.mFraction == 0.5f;
+    const bool matchingCollider =
+        shape->CastRay({origin - shape->GetCenterOfMass(), {0.0f, -1.0f, 0.0f}}, {}, hit) && hit.mFraction == 0.5f;
     std::printf("[regional-crust-column] center moved %+.4f m, solid layers=%d ground=%d map/mesh=%d collider=%d\n",
-        displacement, volumeAndLayersMatch, ground == height, matchingRoof, matchingCollider);
-    return displacement >= surfaceVoxelHeightMeters && volumeAndLayersMatch && ground == height &&
-        matchingRoof && matchingCollider;
+                displacement, volumeAndLayersMatch, ground == height, matchingRoof, matchingCollider);
+    return displacement >= surfaceVoxelHeightMeters && volumeAndLayersMatch && ground == height && matchingRoof &&
+           matchingCollider;
 }
 
 } // namespace derivean::application::test

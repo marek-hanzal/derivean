@@ -73,10 +73,11 @@ struct PlanetInteriorConfiguration {
     // Physical Rayleigh-Benard buoyancy instability parameters (Rayleigh 1916; Chandrasekhar 1961;
     // Malkus & Veronis 1958; Solomatov 2000; Turcotte & Schubert 2014):
     // Ra_loc = (rho_m * g * alpha * max(T_l - T_u, 0) * H_u^3) / (kappa_m * eta(T_u)) > Ra_c = 27*pi^4/4 ~= 657.51.
-    // Dry olivine dislocation-creep Frank-Kamenetskii scale theta_FK = R*T^2/E_a ~= 52.7 K at 1850 K (E_a ~= 540 kJ/mol).
-    // Real solid-state upper-mantle viscosity eta_ref ~= 1.95e22 Pa*s places the post-Theia asthenosphere marginally
-    // supercritical (Ra_0 ~= 669 > Ra_c = 657.51), with Malkus-Veronis linear onset S(eps) = eps / (1 + eps^(2/3))
-    // and Turing lateral return-flow inhibition gain (Turing 1952) capping active plume area to localized provinces.
+    // Dry olivine dislocation-creep Frank-Kamenetskii scale theta_FK = R*T^2/E_a ~= 52.7 K at 1850 K (E_a ~= 540
+    // kJ/mol). Real solid-state upper-mantle viscosity eta_ref ~= 1.95e22 Pa*s places the post-Theia asthenosphere
+    // marginally supercritical (Ra_0 ~= 669 > Ra_c = 657.51), with Malkus-Veronis linear onset S(eps) = eps / (1 +
+    // eps^(2/3)) and Turing lateral return-flow inhibition gain (Turing 1952) capping active plume area to localized
+    // provinces.
     double mantleThermalExpansivityPerKelvin = 3.0e-5;
     double mantleThermalDiffusivitySquareMetersPerSecond = 1.0e-6;
     double mantleReferenceViscosityPascalSeconds = 1.95e22;
@@ -104,15 +105,17 @@ struct PlanetInteriorConfiguration {
     double maficCrustReferenceDensityKilogramsPerCubicMeter = 2950.0;          // Basalt (Schon 2015)
     double felsicCrustReferenceDensityKilogramsPerCubicMeter = 2680.0;         // Granite (Schon 2015)
     double primaryCrustExtractionFraction = 0.35;
-    double plumeVolcanicExtractionRateMetersPerSecondAt100K = 4.0e-7;          // ~12.6 m/yr per 100 K excess, capped by 35 km lid
+    double plumeVolcanicExtractionRateMetersPerSecondAt100K =
+        4.0e-7; // ~12.6 m/yr per 100 K excess, capped by 35 km lid
     double maximumChemicalCrustThicknessMeters = 35000.0;
     double crustalReworkingThresholdThicknessMeters = 1500.0;
     double crustalReworkingTemperatureThresholdKelvin = 1880.0;
     // Hadean heat-pipe basal anatexis & restite-delamination timescale matched to volcanic plateau buildup
-    // so thick hot mafic basalt plateaus (Katz et al. 2003; C_liquid ~= 0.10-0.25) rework into Granite (f >= 0.70) over ~1-2 kyr.
+    // so thick hot mafic basalt plateaus (Katz et al. 2003; C_liquid ~= 0.10-0.25) rework into Granite (f >= 0.70) over
+    // ~1-2 kyr.
     double crustalReworkingTimescaleSeconds = 200.0 * 365.25 * 86400.0;
     double plumeDynamicSwellDepthMeters = 120000.0;
-    double lithosphericIsothermTemperatureKelvin = 1473.15;                    // 1200 C mechanical lithosphere base
+    double lithosphericIsothermTemperatureKelvin = 1473.15; // 1200 C mechanical lithosphere base
     double maximumIsostaticReliefMeters = 9000.0;
 };
 

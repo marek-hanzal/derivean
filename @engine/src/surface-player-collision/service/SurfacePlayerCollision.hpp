@@ -11,7 +11,7 @@ struct SurfaceRelief;
 
 // Owns the character and the queried patch of static voxel geometry.
 class SurfacePlayerCollision {
-public:
+  public:
     SurfacePlayerCollision();
     ~SurfacePlayerCollision();
     SurfacePlayerCollision(const SurfacePlayerCollision&) = delete;
@@ -19,11 +19,12 @@ public:
 
     void invalidateTerrain() noexcept;
     [[nodiscard]] SurfacePlayerCollisionResult move(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
-        double radiusMeters, glm::dvec3 feetMeters, glm::dvec3 horizontalMetersPerSecond,
-        double flightPitchMetersPerSecond, double verticalMetersPerSecond, bool jumping,
-        double gravityMetersPerSecondSquared, double seconds);
+                                                    double radiusMeters, glm::dvec3 feetMeters,
+                                                    glm::dvec3 horizontalMetersPerSecond,
+                                                    double flightPitchMetersPerSecond, double verticalMetersPerSecond,
+                                                    bool jumping, double gravityMetersPerSecondSquared, double seconds);
 
-private:
+  private:
     struct Resources;
     std::unique_ptr<Resources> resources_;
 };

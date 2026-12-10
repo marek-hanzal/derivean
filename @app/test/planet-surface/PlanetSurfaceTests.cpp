@@ -34,7 +34,9 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     using namespace engine::surfaceExplorer;
     constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
     if (!verifySurfaceExplorerMotion() || !verifySurfaceFlightControls() || !verifySurfaceDestination() ||
-        !verifyChunkTransitions() || !verifySurfaceCollisionStreaming()) return false;
+        !verifyChunkTransitions() || !verifySurfaceCollisionStreaming()) {
+        return false;
+    }
 
     constexpr std::uint32_t width = 1280U;
     constexpr std::uint32_t height = 720U;
@@ -48,7 +50,9 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
 
     const auto initial = simulation::postImpact::evaluatePostImpactCooling(0.0);
     const auto cooled = simulation::postImpact::evaluatePostImpactCooling(86'400.0);
-    if (!initial || !cooled) return false;
+    if (!initial || !cooled) {
+        return false;
+    }
     SurfaceChunkStream stream{};
     SurfaceExplorer explorer;
     updateSurfaceChunkStream(stream, explorer.chartMeters);
@@ -57,15 +61,19 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     int nearSurfaceContrast = 0;
     int distantSurfaceContrast = 0;
 
-    const auto sampleFrame = [&](double temperature, bool readback, double& elapsedMilliseconds, std::array<int, 2>& brightness,
-                                 const SurfaceRelief* terrain = nullptr,
+    const auto sampleFrame = [&](double temperature, bool readback, double& elapsedMilliseconds,
+                                 std::array<int, 2>& brightness, const SurfaceRelief* terrain = nullptr,
                                  std::optional<double> probeWallEastMeters = std::nullopt, bool showVoxelGrid = false,
-                                 SurfaceVoxelGridProbe* gridProbe = nullptr, double wallLayerHeightMeters = surfaceVoxelHeightMeters) {
+                                 SurfaceVoxelGridProbe* gridProbe = nullptr,
+                                 double wallLayerHeightMeters = surfaceVoxelHeightMeters) {
         const auto start = std::chrono::steady_clock::now();
         auto* commands = SDL_AcquireGPUCommandBuffer(device);
-        if (!commands) return false;
+        if (!commands) {
+            return false;
+        }
         if (!renderer.draw(commands, readbackTarget.colorTexture(), depth, explorer, stream, radius,
-                static_cast<float>(temperature), static_cast<float>(width) / height, skyLayout, terrain, nullptr, showVoxelGrid)) {
+                           static_cast<float>(temperature), static_cast<float>(width) / height, skyLayout, terrain,
+                           nullptr, showVoxelGrid)) {
             SDL_CancelGPUCommandBuffer(commands);
             return false;
         }
@@ -74,10 +82,15 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
             return false;
         }
         const bool finished = readbackTarget.submitAndWait(commands);
-        elapsedMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        if (!finished || !readback) return finished;
+        elapsedMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (!finished || !readback) {
+            return finished;
+        }
         const auto* pixels = readbackTarget.mapPixels();
-        if (!pixels) return false;
+        if (!pixels) {
+            return false;
+        }
         const auto luminance = [&](std::uint32_t row, std::uint32_t column = width / 2U) {
             const auto* pixel = pixels + (row * width + column) * 4U;
             return (pixel[0] + pixel[1] + pixel[2]) / 3;
@@ -100,11 +113,12 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
             const auto* color = pixels + pixel * 4U;
             surfaceCovered = surfaceCovered && color[0] + color[1] + color[2] > 45;
         }
-        const bool voxelTexels = !probeWallEastMeters || verifySurfaceWallTexels(luminance,
-            readSurfaceExplorerView(explorer, radius, terrain), *probeWallEastMeters, wallLayerHeightMeters, width, height);
+        const bool voxelTexels = !probeWallEastMeters ||
+                                 verifySurfaceWallTexels(luminance, readSurfaceExplorerView(explorer, radius, terrain),
+                                                         *probeWallEastMeters, wallLayerHeightMeters, width, height);
         if (gridProbe) {
-            readSurfaceVoxelGridProbe(*gridProbe, luminance,
-                readSurfaceExplorerView(explorer, radius, terrain), width, height);
+            readSurfaceVoxelGridProbe(*gridProbe, luminance, readSurfaceExplorerView(explorer, radius, terrain), width,
+                                      height);
         }
         readbackTarget.unmapPixels();
         return surfaceCovered && voxelTexels;
@@ -112,26 +126,39 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
 
     std::array<int, 2> hot{}, cold{};
     double elapsedMilliseconds = 0.0;
-    if (!sampleFrame(initial->surfaceTemperatureKelvin, true, elapsedMilliseconds, hot)) return false;
+    if (!sampleFrame(initial->surfaceTemperatureKelvin, true, elapsedMilliseconds, hot)) {
+        return false;
+    }
     const int hotContrast = nearSurfaceContrast;
-    if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold)) return false;
-    std::printf("[planet-surface] voxel grain contrast %d/%d levels (hot/cooled), %d at distance\n",
-        hotContrast, nearSurfaceContrast, distantSurfaceContrast);
+    if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold)) {
+        return false;
+    }
+    std::printf("[planet-surface] voxel grain contrast %d/%d levels (hot/cooled), %d at distance\n", hotContrast,
+                nearSurfaceContrast, distantSurfaceContrast);
     if (hotContrast < 4 || nearSurfaceContrast < 4 || hotContrast > 35 || nearSurfaceContrast > 35 ||
-        distantSurfaceContrast > 2) return false;
+        distantSurfaceContrast > 2) {
+        return false;
+    }
     std::printf("[planet-surface] sky %d/%d and ground %d/%d at %.1f/%.1f K\n", hot[0], cold[0], hot[1], cold[1],
-        initial->surfaceTemperatureKelvin, cooled->surfaceTemperatureKelvin);
-    if (hot[0] != cold[0] || hot[1] <= cold[1] + 12 || cold[1] <= cold[0] + 4) return false;
+                initial->surfaceTemperatureKelvin, cooled->surfaceTemperatureKelvin);
+    if (hot[0] != cold[0] || hot[1] <= cold[1] + 12 || cold[1] <= cold[0] + 4) {
+        return false;
+    }
     for (const double altitude : {0.0, 100'000.0}) {
         explorer.altitudeMeters = altitude;
         std::array<double, 9> timings{};
         for (auto& frameTime : timings) {
-            if (!sampleFrame(cooled->surfaceTemperatureKelvin, false, frameTime, cold)) return false;
+            if (!sampleFrame(cooled->surfaceTemperatureKelvin, false, frameTime, cold)) {
+                return false;
+            }
         }
         std::sort(timings.begin(), timings.end());
-        std::printf("[planet-surface] %.0f m altitude: %zu visible chunks, median %.2f ms (1280x720, frame submit and fence)\n",
+        std::printf(
+            "[planet-surface] %.0f m altitude: %zu visible chunks, median %.2f ms (1280x720, frame submit and fence)\n",
             altitude, renderer.visibleChunkCount(), timings[timings.size() / 2]);
-        if (renderer.visibleChunkCount() == 0U) return false;
+        if (renderer.visibleChunkCount() == 0U) {
+            return false;
+        }
     }
 
     const auto& grid = simulation::postImpact::postImpactPlanetGrid();
@@ -139,9 +166,10 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     const auto vector = [](auto direction) {
         return glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
     };
-    const auto edgeCenter = glm::normalize(vector(boundary.voronoiStartDirection) + vector(boundary.voronoiEndDirection));
+    const auto edgeCenter =
+        glm::normalize(vector(boundary.voronoiStartDirection) + vector(boundary.voronoiEndDirection));
     const auto towardHigher = glm::normalize(vector(grid.cellDirections[boundary.secondCellIndex]) -
-        vector(grid.cellDirections[boundary.firstCellIndex]));
+                                             vector(grid.cellDirections[boundary.firstCellIndex]));
     explorer = placeSurfaceExplorer(edgeCenter - 6.0 * towardHigher / radius);
     explorer.yawRadians = std::atan2(glm::dot(towardHigher, explorer.east), -glm::dot(towardHigher, explorer.south));
     SurfaceRelief terrain{};
@@ -153,12 +181,17 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         const bool covered = sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain);
         std::array<double, 9> timings{};
         for (auto& frameTime : timings) {
-            if (!sampleFrame(cooled->surfaceTemperatureKelvin, false, frameTime, cold, &terrain)) return false;
+            if (!sampleFrame(cooled->surfaceTemperatureKelvin, false, frameTime, cold, &terrain)) {
+                return false;
+            }
         }
         std::sort(timings.begin(), timings.end());
-        std::printf("[planet-surface] across a 32 m regional step at %.0f m: %zu visible chunks, median %.2f ms, roof and wall cover=%d\n",
-            altitude, renderer.visibleChunkCount(), timings[timings.size() / 2], covered);
-        if (!covered) return false;
+        std::printf("[planet-surface] across a 32 m regional step at %.0f m: %zu visible chunks, median %.2f ms, roof "
+                    "and wall cover=%d\n",
+                    altitude, renderer.visibleChunkCount(), timings[timings.size() / 2], covered);
+        if (!covered) {
+            return false;
+        }
     }
 
     explorer = placeSurfaceExplorer(edgeCenter - 0.4 * towardHigher / radius);
@@ -168,46 +201,61 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     explorer.yawRadians = 0.5 * std::numbers::pi;
     const double wallEastMeters = -radius * glm::dot(towardHigher, explorer.up) / glm::dot(towardHigher, explorer.east);
     const double snappedWall = std::round(wallEastMeters * surfaceCellsPerMeter) / surfaceCellsPerMeter;
-    if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, snappedWall)) return false;
+    if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, &terrain, snappedWall)) {
+        return false;
+    }
     const auto verifyGrid = [&](const char* face, SurfaceVoxelGridProbe& probe, const SurfaceRelief* relief) {
-        if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, relief, std::nullopt, false, &probe)) return false;
+        if (!sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, relief, std::nullopt, false,
+                         &probe)) {
+            return false;
+        }
         const auto gridOff = probe.brightness;
-        return sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, relief, std::nullopt, true, &probe) &&
-            verifySurfaceVoxelGridProbe(face, gridOff, probe.brightness);
+        return sampleFrame(cooled->surfaceTemperatureKelvin, true, elapsedMilliseconds, cold, relief, std::nullopt,
+                           true, &probe) &&
+               verifySurfaceVoxelGridProbe(face, gridOff, probe.brightness);
     };
     constexpr double halfCellMeters = 0.5 / surfaceCellsPerMeter;
     const auto wallView = readSurfaceExplorerView(explorer, radius, &terrain);
     const double bottom = std::floor(wallView.eyeMeters.y / surfaceVoxelHeightMeters) * surfaceVoxelHeightMeters;
     const double middle = bottom + 0.5 * surfaceVoxelHeightMeters;
     SurfaceVoxelGridProbe wallProbe{{
-        glm::dvec3{snappedWall, bottom, halfCellMeters}, {snappedWall, middle, 0.0},
-        {snappedWall, middle, 0.25 * halfCellMeters}, {snappedWall, middle, halfCellMeters},
+        glm::dvec3{snappedWall, bottom, halfCellMeters},
+        {snappedWall, middle, 0.0},
+        {snappedWall, middle, 0.25 * halfCellMeters},
+        {snappedWall, middle, halfCellMeters},
     }};
-    if (!verifyGrid("wall", wallProbe, &terrain)) return false;
+    if (!verifyGrid("wall", wallProbe, &terrain)) {
+        return false;
+    }
 
     const auto sampleWallAtSolarElevation = [&](double verticalDirection) {
         const auto sun = glm::normalize(-explorer.east + verticalDirection * explorer.up);
         skyLayout.sunDirectionAndIrradianceScale = glm::vec4(glm::vec3(sun), 1.0f);
-        return sampleFrame(181.0, true, elapsedMilliseconds, cold, &terrain, std::nullopt, false, &wallProbe) ?
-            wallProbe.brightness[2] : -1;
+        return sampleFrame(181.0, true, elapsedMilliseconds, cold, &terrain, std::nullopt, false, &wallProbe)
+                   ? wallProbe.brightness[2]
+                   : -1;
     };
     const int dayWall = sampleWallAtSolarElevation(1.0);
     const int nightWall = sampleWallAtSolarElevation(-1.0);
-    const glm::vec3 wallPosition(surfaceDirectionToWorld(explorer,
-        wallProbe.pointsMeters[2] / radius + glm::dvec3{0.0, 1.0, 0.0}));
+    const glm::vec3 wallPosition(
+        surfaceDirectionToWorld(explorer, wallProbe.pointsMeters[2] / radius + glm::dvec3{0.0, 1.0, 0.0}));
     const glm::vec3 sunDirection(glm::normalize(-explorer.east + explorer.up));
     skyLayout.eclipseGeometry = centerSolarShadowOn(wallPosition, sunDirection);
     skyLayout.solarDiscAndEclipseModes.w = 1.0f;
     const int eclipsedWall = sampleWallAtSolarElevation(1.0);
     skyLayout = previewSkyLayout;
     const bool planetBlocksSun = nightWall >= 0 && dayWall > nightWall + 20;
-    std::printf("[planet-surface-horizon] Wall in daylight %d, Sun below the horizon %d (%s).\n",
-        dayWall, nightWall, planetBlocksSun ? "PASS" : "FAIL");
-    if (!planetBlocksSun) return false;
+    std::printf("[planet-surface-horizon] Wall in daylight %d, Sun below the horizon %d (%s).\n", dayWall, nightWall,
+                planetBlocksSun ? "PASS" : "FAIL");
+    if (!planetBlocksSun) {
+        return false;
+    }
     const bool eclipseBlocksSun = eclipsedWall >= 0 && std::abs(eclipsedWall - nightWall) <= 1;
-    std::printf("[planet-surface-eclipse] Wall daylight %d, eclipse %d, night %d (%s).\n",
-        dayWall, eclipsedWall, nightWall, eclipseBlocksSun ? "PASS" : "FAIL");
-    if (!eclipseBlocksSun) return false;
+    std::printf("[planet-surface-eclipse] Wall daylight %d, eclipse %d, night %d (%s).\n", dayWall, eclipsedWall,
+                nightWall, eclipseBlocksSun ? "PASS" : "FAIL");
+    if (!eclipseBlocksSun) {
+        return false;
+    }
 
     constexpr double sunriseAltitude = 0.001;
     const glm::vec3 sunriseDirection(glm::normalize(-explorer.east + std::tan(sunriseAltitude) * explorer.up));
@@ -218,27 +266,32 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         const auto lunarDirection = glm::normalize(-explorer.east + std::tan(lunarAltitude) * explorer.up);
         const float moonRadius = skyLayout.eclipseGeometry.moonCenterAndRadius.w;
         const float moonDistance = moonRadius / std::sin(0.00452f);
-        skyLayout.eclipseGeometry.moonCenterAndRadius = {wallPosition + glm::vec3(lunarDirection) * moonDistance, moonRadius};
+        skyLayout.eclipseGeometry.moonCenterAndRadius = {wallPosition + glm::vec3(lunarDirection) * moonDistance,
+                                                         moonRadius};
         return sampleWallAtSolarElevation(std::tan(sunriseAltitude));
     };
     const int hiddenOccultation = sampleHorizonOccultation(-0.00472);
     const int visibleOccultation = sampleHorizonOccultation(0.0030);
     skyLayout = previewSkyLayout;
     const bool clipsOccultation = hiddenOccultation >= 0 && std::abs(clearSunrise - hiddenOccultation) <= 1 &&
-        visibleOccultation >= 0 && visibleOccultation < clearSunrise - 15;
+                                  visibleOccultation >= 0 && visibleOccultation < clearSunrise - 15;
     std::printf("[planet-surface-eclipse-horizon] Wall clear %d, hidden overlap %d, visible overlap %d (%s).\n",
-        clearSunrise, hiddenOccultation, visibleOccultation, clipsOccultation ? "PASS" : "FAIL");
-    if (!clipsOccultation) return false;
+                clearSunrise, hiddenOccultation, visibleOccultation, clipsOccultation ? "PASS" : "FAIL");
+    if (!clipsOccultation) {
+        return false;
+    }
 
     explorer = {};
     explorer.chartMeters = {halfCellMeters, halfCellMeters};
     explorer.pitchRadians = -0.5 * std::numbers::pi;
     SurfaceVoxelGridProbe floorProbe{{
-        glm::dvec3{0.0, 0.0, halfCellMeters}, {halfCellMeters, 0.0, 0.0},
-        {0.25 * halfCellMeters, 0.0, halfCellMeters}, {halfCellMeters, 0.0, halfCellMeters},
+        glm::dvec3{0.0, 0.0, halfCellMeters},
+        {halfCellMeters, 0.0, 0.0},
+        {0.25 * halfCellMeters, 0.0, halfCellMeters},
+        {halfCellMeters, 0.0, halfCellMeters},
     }};
     return verifyGrid("floor", floorProbe, nullptr) &&
-        verifySurfaceTeleport(graphicsDevice, renderer, readbackTarget.colorTexture(), depth, {width, height});
+           verifySurfaceTeleport(graphicsDevice, renderer, readbackTarget.colorTexture(), depth, {width, height});
 }
 
 } // namespace derivean::application::test

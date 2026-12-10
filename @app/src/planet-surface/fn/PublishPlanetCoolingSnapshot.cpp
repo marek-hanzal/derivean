@@ -37,26 +37,21 @@ simulation::secularThermal::SecularThermalPlanetState makeInitialPlanetSecularTh
 }
 
 render::world::PlanetSurfaceMap buildActivePlanetSurfaceMap(
-    PlanetSurfaceSessionState& session,
-    const simulation::postImpact::PostImpactPlanetCooling& readings,
-    const RegionalSurfaceRelief& regionalRelief
-) {
+    PlanetSurfaceSessionState& session, const simulation::postImpact::PostImpactPlanetCooling& readings,
+    const RegionalSurfaceRelief& regionalRelief) {
     const std::uint64_t revision = session.nextSurfaceMapRevision++;
     auto targetGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
         session.navigation.globeSubdivisionLevel, planetSurfaceRadiusMeters);
-    auto builtMap = render::world::buildProjectedPlanetSurfaceMap(
-        std::move(targetGrid), readings, regionalRelief, revision);
+    auto builtMap =
+        render::world::buildProjectedPlanetSurfaceMap(std::move(targetGrid), readings, regionalRelief, revision);
     render::world::attachSecularThermalLayers(session.secularThermalState, session.navigation.mapMode, builtMap);
     return builtMap;
 }
 
-void publishPlanetCoolingSnapshot(
-    PlanetSurfaceSessionState& session,
-    const simulation::postImpact::PostImpactPlanetCooling& readings,
-    bool refreshPlanet
-) {
-    const double previousGround = readSurfaceExplorerGroundElevationMeters(
-        session.explorer, planetSurfaceRadiusMeters, &session.terrain);
+void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
+                                  const simulation::postImpact::PostImpactPlanetCooling& readings, bool refreshPlanet) {
+    const double previousGround =
+        readSurfaceExplorerGroundElevationMeters(session.explorer, planetSurfaceRadiusMeters, &session.terrain);
     session.coolingReadings = readings;
     session.conservationLedger = simulation::planetConservation::computePlanetConservationLedger(
         session.coolingReadings, simulation::postImpact::postImpactPlanetGrid());
@@ -65,26 +60,29 @@ void publishPlanetCoolingSnapshot(
         session.surfaceMap = buildActivePlanetSurfaceMap(session, readings, *session.terrain.regions);
         session.inspector->publishPlanetSize(readings);
     }
-    session.planetEvents = engine::planetEvent::readRegionalLidEvents(
-        readings, *session.terrain.regions, planetSurfaceRadiusMeters);
+    session.planetEvents =
+        engine::planetEvent::readRegionalLidEvents(readings, *session.terrain.regions, planetSurfaceRadiusMeters);
     session.collision->invalidateTerrain();
     if (session.explorer.flying || session.explorer.altitudeMeters > 0.0) {
-        const double ground = readSurfaceExplorerGroundElevationMeters(
-            session.explorer, planetSurfaceRadiusMeters, &session.terrain);
+        const double ground =
+            readSurfaceExplorerGroundElevationMeters(session.explorer, planetSurfaceRadiusMeters, &session.terrain);
         session.explorer.altitudeMeters = std::max(0.0, session.explorer.altitudeMeters + previousGround - ground);
-        if (session.explorer.altitudeMeters == 0.0) session.explorer.radialVelocityMetersPerSecond = 0.0;
+        if (session.explorer.altitudeMeters == 0.0) {
+            session.explorer.radialVelocityMetersPerSecond = 0.0;
+        }
     }
 }
 
 void synchronizePlanetAstronomy(PlanetSurfaceSessionState& session) {
-    if (areSimulationClocksEqual(session.confirmedClock, session.astronomyClock)) return;
+    if (areSimulationClocksEqual(session.confirmedClock, session.astronomyClock)) {
+        return;
+    }
     const auto nextAstronomy =
         simulation::astronomy::evaluatePlanetSkyAstronomy(session.orbitConfiguration, session.confirmedClock);
     if (session.navigation.opened && !session.navigation.camera.orbitalFlatMapEnabled) {
         constexpr double revolutionRadians = 2.0 * std::numbers::pi;
         session.navigation.camera.orbitalAzimuthRadians = static_cast<float>(std::remainder(
-            session.navigation.camera.orbitalAzimuthRadians +
-                nextAstronomy.planet.wrappedSpinPhaseRadians -
+            session.navigation.camera.orbitalAzimuthRadians + nextAstronomy.planet.wrappedSpinPhaseRadians -
                 session.astronomy.planet.wrappedSpinPhaseRadians,
             revolutionRadians));
     }

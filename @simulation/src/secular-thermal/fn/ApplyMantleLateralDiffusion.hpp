@@ -11,12 +11,10 @@ namespace derivean::simulation::secularThermal {
 // (explicit sub-cycling for low Fourier numbers, verified-residual implicit Helmholtz with
 // exact conservative bound projection for stiff Fourier numbers).
 // Validates all inputs and solves both layers atomically before committing; returns false on failure.
-[[nodiscard]] bool applyConservativeMantleLateralDiffusion(
-    const sphere::VoronoiSphereGrid& grid,
-    double diffusionLengthSquaredMetersSquared,
-    std::span<double> upperMantleEnthalpiesInOut,
-    std::span<double> lowerMantleEnthalpiesInOut,
-    MantleConvectionWorkspace& workspace
-) noexcept;
+[[nodiscard]] bool applyConservativeMantleLateralDiffusion(const sphere::VoronoiSphereGrid& grid,
+                                                           double diffusionLengthSquaredMetersSquared,
+                                                           std::span<double> upperMantleEnthalpiesInOut,
+                                                           std::span<double> lowerMantleEnthalpiesInOut,
+                                                           MantleConvectionWorkspace& workspace) noexcept;
 
 } // namespace derivean::simulation::secularThermal

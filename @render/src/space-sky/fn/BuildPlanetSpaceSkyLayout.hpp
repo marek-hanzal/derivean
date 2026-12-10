@@ -7,7 +7,7 @@ struct PlanetSkyAstronomyState;
 struct LunarObservation;
 struct SolarDiscOccultation;
 enum class LunarEclipseKind;
-}
+} // namespace derivean::simulation::astronomy
 
 namespace derivean::render::world {
 
@@ -15,7 +15,6 @@ namespace derivean::render::world {
     const ::derivean::simulation::astronomy::PlanetSkyAstronomyState& sky,
     const ::derivean::simulation::astronomy::LunarObservation& moon,
     const ::derivean::simulation::astronomy::SolarDiscOccultation& solar,
-    ::derivean::simulation::astronomy::LunarEclipseKind lunarEclipse, double planetRadiusMeters
-) noexcept;
+    ::derivean::simulation::astronomy::LunarEclipseKind lunarEclipse, double planetRadiusMeters) noexcept;
 
 } // namespace derivean::render::world

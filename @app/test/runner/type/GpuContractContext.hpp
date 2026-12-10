@@ -2,7 +2,9 @@
 
 struct SDL_Window;
 
-namespace derivean::render::device { class GraphicsDevice; }
+namespace derivean::render::device {
+class GraphicsDevice;
+}
 
 namespace derivean::application::test {
 

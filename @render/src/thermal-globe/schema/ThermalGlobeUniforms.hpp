@@ -23,6 +23,7 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::uvec4 regionalGridCountsAndFlags;
     std::array<glm::uvec4, 5U> rootHierarchyNodeIndices;
 };
+
 static_assert(sizeof(ThermalGlobeUniforms) == 608U);
 
 } // namespace derivean::render::world

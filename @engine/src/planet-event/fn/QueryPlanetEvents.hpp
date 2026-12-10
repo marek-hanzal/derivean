@@ -12,6 +12,8 @@ namespace derivean::engine::planetEvent {
 
 // The map uses the shared voxel surface. Analysis can query sub-voxel physical displacement.
 [[nodiscard]] std::vector<const PlanetEvent*> queryPlanetEvents(std::span<const PlanetEvent> events,
-    double minimumDisplacementMeters, std::optional<PlanetEventKind> kind, bool useSurfaceVoxelStep);
+                                                                double minimumDisplacementMeters,
+                                                                std::optional<PlanetEventKind> kind,
+                                                                bool useSurfaceVoxelStep);
 
 } // namespace derivean::engine::planetEvent

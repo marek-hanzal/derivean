@@ -24,37 +24,40 @@ void verifySkinBrinkmanAndVelocityUnits(int& failureCount) {
     const double equilibriumTemperature =
         std::pow(350.0 / (bareSilicateEmissivity * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) +
                      std::pow(minimumPhysicalTemperatureKelvin, 4.0),
-            0.25);
-    const auto restSolution = solveImplicitSurfaceSkinTemperatureKelvin(
-        equilibriumTemperature, equilibriumTemperature, 0.0, 350.0, 0.0, 1.0e6);
+                 0.25);
+    const auto restSolution = solveImplicitSurfaceSkinTemperatureKelvin(equilibriumTemperature, equilibriumTemperature,
+                                                                        0.0, 350.0, 0.0, 1.0e6);
     const auto cappedSolution = solveImplicitSurfaceSkinTemperatureKelvin(300.0, 1600.0, 0.0, 0.0, 0.01, 1.0e12);
-    const auto microstepSolution = solveImplicitSurfaceSkinTemperatureKelvin(2500.0, 3600.0, 1.0, 250.0, 1.0e12, 1.0e-6);
+    const auto microstepSolution =
+        solveImplicitSurfaceSkinTemperatureKelvin(2500.0, 3600.0, 1.0, 250.0, 1.0e12, 1.0e-6);
     const bool skinUnitsValid =
-        heatingSolution.converged && heatingSolution.surfaceTemperatureKelvin > 250.0 &&
-        restSolution.converged && std::abs(restSolution.surfaceTemperatureDeltaKelvin) < 1.0e-9 &&
-        cappedSolution.converged && cappedSolution.geothermalHeatFluxWattsPerSquareMeter <= 0.01 + 1.0e-12 &&
-        microstepSolution.converged && microstepSolution.outgoingLongwaveFluxWattsPerSquareMeter > 0.0 &&
+        heatingSolution.converged && heatingSolution.surfaceTemperatureKelvin > 250.0 && restSolution.converged &&
+        std::abs(restSolution.surfaceTemperatureDeltaKelvin) < 1.0e-9 && cappedSolution.converged &&
+        cappedSolution.geothermalHeatFluxWattsPerSquareMeter <= 0.01 + 1.0e-12 && microstepSolution.converged &&
+        microstepSolution.outgoingLongwaveFluxWattsPerSquareMeter > 0.0 &&
         !solveImplicitSurfaceSkinTemperatureKelvin(300.0, 1600.0, 0.0, 250.0, 1.0, 0.0).converged &&
-        !solveImplicitSurfaceSkinTemperatureKelvin(300.0, 1600.0, 0.0, 250.0, 1.0, std::numeric_limits<double>::quiet_NaN()).converged;
+        !solveImplicitSurfaceSkinTemperatureKelvin(300.0, 1600.0, 0.0, 250.0, 1.0,
+                                                   std::numeric_limits<double>::quiet_NaN())
+             .converged;
     requireSimulationCondition(failureCount, skinUnitsValid,
-        "Implicit skin solver covers heating, resting equilibrium, flux ceiling, 1 us step, and invalid-step rejection");
+                               "Implicit skin solver covers heating, resting equilibrium, flux ceiling, 1 us step, and "
+                               "invalid-step rejection");
 
     // 2. Viscosity limits, Patankar edge mobility antisymmetry, RMS speed, and eddy diffusivity ablations.
     const double edgeForward = computeMantleEdgeHorizontalVelocityFromInverseDistanceMetersPerSecond(
         1.0e9, 0.0, 1.0e21, 3.0e21, 1.0 / 500'000.0);
     const double edgeReverse = computeMantleEdgeHorizontalVelocityFromInverseDistanceMetersPerSecond(
         0.0, 1.0e9, 3.0e21, 1.0e21, 1.0 / 500'000.0);
-    const double expectedEdgeVelocity = ((upperMantleThicknessMeters * upperMantleThicknessMeters) / 12.0 / 2.0e21) *
-        (1.0e9 / 500'000.0);
-    const double rootMeanSquareUnequalAreas = computeAreaWeightedRootMeanSquareSpeedMetersPerSecond(
-        1.0 * 1.0 * 1.0 + 3.0 * 3.0 * 3.0, 4.0);
+    const double expectedEdgeVelocity =
+        ((upperMantleThicknessMeters * upperMantleThicknessMeters) / 12.0 / 2.0e21) * (1.0e9 / 500'000.0);
+    const double rootMeanSquareUnequalAreas =
+        computeAreaWeightedRootMeanSquareSpeedMetersPerSecond(1.0 * 1.0 * 1.0 + 3.0 * 3.0 * 3.0, 4.0);
     const bool velocityPrimitivesValid =
         std::abs(computeMantleDynamicViscosityPascalSeconds(solidMantleReferencePotentialTemperatureKelvin) -
                  mantleReferenceDynamicViscosityPascalSeconds) < 1.0e10 &&
         computeMantleDynamicViscosityPascalSeconds(3600.0) == mantleMinimumConvectiveViscosityPascalSeconds &&
         computeMantleDynamicViscosityPascalSeconds(900.0) == mantleMaximumConvectiveViscosityPascalSeconds &&
-        std::abs(edgeForward - expectedEdgeVelocity) < 1.0e-15 * expectedEdgeVelocity &&
-        edgeForward == -edgeReverse &&
+        std::abs(edgeForward - expectedEdgeVelocity) < 1.0e-15 * expectedEdgeVelocity && edgeForward == -edgeReverse &&
         computeMantleEdgeHorizontalVelocityFromInverseDistanceMetersPerSecond(5.0, 5.0, 2.0e21, 2.0e21, 1.0) == 0.0 &&
         std::abs(rootMeanSquareUnequalAreas - std::sqrt(28.0 / 4.0)) < 1.0e-14 &&
         computeMantleEddyLateralDiffusivitySquareMetersPerSecond(1.0e-9, false, 9.81) == 0.0 &&
@@ -64,7 +67,8 @@ void verifySkinBrinkmanAndVelocityUnits(int& failureCount) {
         std::abs(computeMantleEddyLateralDiffusivitySquareMetersPerSecond(2.0e-9, true, 9.81) -
                  mantleEddyDiffusivityMixingCoefficient * 2.0e-9 * upperMantleThicknessMeters) < 1.0e-15;
     requireSimulationCondition(failureCount, velocityPrimitivesValid,
-        "Viscosity bounds, Patankar Poiseuille edge velocity, area-weighted RMS, and Prandtl eddy diffusivity hold exactly");
+                               "Viscosity bounds, Patankar Poiseuille edge velocity, area-weighted RMS, and Prandtl "
+                               "eddy diffusivity hold exactly");
 
     // 3. Spherical Helmholtz exact eigenfunction check: (1 - L^2 * Laplacian_S) Y_1 = (1 + 2*L^2/R^2) Y_1.
     const auto grid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
@@ -72,8 +76,8 @@ void verifySkinBrinkmanAndVelocityUnits(int& failureCount) {
     MantleConvectionWorkspace workspace{};
     prepareMantleConvectionWorkspace(*grid, workspace);
     constexpr double shearLengthSquared = mantleViscousShearLengthScaleMeters * mantleViscousShearLengthScaleMeters;
-    const double expectedEigenvalue = 1.0 + 2.0 * shearLengthSquared /
-        (planetReferenceRadiusMeters * planetReferenceRadiusMeters);
+    const double expectedEigenvalue =
+        1.0 + 2.0 * shearLengthSquared / (planetReferenceRadiusMeters * planetReferenceRadiusMeters);
     std::vector<double> rightHandSide(grid->totalCellCount, 0.0);
     std::vector<double> solution(grid->totalCellCount, 0.0);
     double rightHandSideNormSquared = 0.0;
@@ -82,28 +86,32 @@ void verifySkinBrinkmanAndVelocityUnits(int& failureCount) {
         rightHandSide[cellIndex] = source;
         rightHandSideNormSquared += source * source;
     }
-    const bool eigenSolved = solveScreenedSphericalHelmholtz(
-        *grid, workspace, shearLengthSquared, 1.0e-11, 512U, rightHandSide, rightHandSideNormSquared, solution);
+    const bool eigenSolved = solveScreenedSphericalHelmholtz(*grid, workspace, shearLengthSquared, 1.0e-11, 512U,
+                                                             rightHandSide, rightHandSideNormSquared, solution);
     double maximumRelativeEigenvalueError = 0.0;
     for (std::size_t cellIndex = 0U; cellIndex < grid->totalCellCount; ++cellIndex) {
         const double analyticSolution = grid->cellDirections[cellIndex].coordinateZ / expectedEigenvalue;
-        maximumRelativeEigenvalueError = std::max(maximumRelativeEigenvalueError, std::abs(solution[cellIndex] - analyticSolution));
+        maximumRelativeEigenvalueError =
+            std::max(maximumRelativeEigenvalueError, std::abs(solution[cellIndex] - analyticSolution));
     }
-    // Verify diagonal L^2 = 0 exact solve, iteration-budget non-convergence detection, and unprepared workspace rejection.
+    // Verify diagonal L^2 = 0 exact solve, iteration-budget non-convergence detection, and unprepared workspace
+    // rejection.
     std::vector<double> diagonalSolution(grid->totalCellCount, 0.0);
-    const bool diagonalSolved = solveScreenedSphericalHelmholtz(
-        *grid, workspace, 0.0, 1.0e-12, 8U, rightHandSide, rightHandSideNormSquared, diagonalSolution);
+    const bool diagonalSolved = solveScreenedSphericalHelmholtz(*grid, workspace, 0.0, 1.0e-12, 8U, rightHandSide,
+                                                                rightHandSideNormSquared, diagonalSolution);
     std::vector<double> underIteratedSolution(grid->totalCellCount, 0.0);
-    const bool oneIterationRejected = !solveScreenedSphericalHelmholtz(
-        *grid, workspace, shearLengthSquared, 1.0e-12, 1U, rightHandSide, rightHandSideNormSquared, underIteratedSolution);
+    const bool oneIterationRejected =
+        !solveScreenedSphericalHelmholtz(*grid, workspace, shearLengthSquared, 1.0e-12, 1U, rightHandSide,
+                                         rightHandSideNormSquared, underIteratedSolution);
     MantleConvectionWorkspace unpreparedWorkspace{};
     const bool unpreparedRejected = !solveScreenedSphericalHelmholtz(
         *grid, unpreparedWorkspace, 1.0, 1.0e-7, 16U, rightHandSide, rightHandSideNormSquared, underIteratedSolution);
-    const bool helmholtzUnitsValid = eigenSolved && maximumRelativeEigenvalueError < 5.0e-3 &&
-        diagonalSolved && std::abs(diagonalSolution[0U] - grid->cellDirections[0U].coordinateZ) < 1.0e-12 &&
-        oneIterationRejected && unpreparedRejected;
+    const bool helmholtzUnitsValid = eigenSolved && maximumRelativeEigenvalueError < 5.0e-3 && diagonalSolved &&
+                                     std::abs(diagonalSolution[0U] - grid->cellDirections[0U].coordinateZ) < 1.0e-12 &&
+                                     oneIterationRejected && unpreparedRejected;
     requireSimulationCondition(failureCount, helmholtzUnitsValid,
-        "Spherical Helmholtz solver reproduces exact Y_1 eigenmode, diagonal L=0 limit, and reports non-convergence honestly");
+                               "Spherical Helmholtz solver reproduces exact Y_1 eigenmode, diagonal L=0 limit, and "
+                               "reports non-convergence honestly");
 }
 
 } // namespace

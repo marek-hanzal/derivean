@@ -19,16 +19,15 @@ inline simulation::ParallelExecutor sharedTestParallelExecutor() {
         workers.workerCount() + 1U,
         [](void* context, std::size_t count, simulation::ParallelExecutor::Task task, void* taskContext) noexcept {
             static_cast<engine::threading::NativeThreadPool*>(context)->executeParallelFor(
-                static_cast<std::uint32_t>(count),
-                [=](std::uint32_t item, std::uint32_t slot) noexcept { task(taskContext, item, slot); }
-            );
+                static_cast<std::uint32_t>(count), [=](std::uint32_t item, std::uint32_t slot) noexcept {
+                    task(taskContext, item, slot);
+                });
         },
     };
 }
 
 inline std::optional<simulation::postImpact::PostImpactPlanetCooling> evaluateSurfaceCoolingParallel(
-    SurfaceCoolingRequest request
-) {
+    SurfaceCoolingRequest request) {
     SurfaceCoolingSession session;
     return sampleSurfaceCooling(session, request, {}, sharedTestParallelExecutor());
 }

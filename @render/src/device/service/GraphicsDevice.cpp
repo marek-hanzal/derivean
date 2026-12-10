@@ -11,13 +11,10 @@ namespace derivean::render::device {
 namespace {
 
 template <typename PipelineType, typename BuilderCallback, typename ReleaserCallback>
-[[nodiscard]] PipelineType* acquireCachedDevicePipeline(
-    std::mutex& cacheMutex,
-    std::unordered_map<std::string, PipelineType*>& cache,
-    std::string cacheKey,
-    BuilderCallback&& buildPipeline,
-    ReleaserCallback&& releasePipeline
-) {
+[[nodiscard]] PipelineType* acquireCachedDevicePipeline(std::mutex& cacheMutex,
+                                                        std::unordered_map<std::string, PipelineType*>& cache,
+                                                        std::string cacheKey, BuilderCallback&& buildPipeline,
+                                                        ReleaserCallback&& releasePipeline) {
     {
         std::scoped_lock lock(cacheMutex);
         const auto existing = cache.find(cacheKey);
@@ -60,8 +57,7 @@ bool GraphicsDevice::initialize(SDL_Window* window) {
             shutdown();
             return false;
         }
-        SDL_SetGPUSwapchainParameters(
-            gpuDevice_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
+        SDL_SetGPUSwapchainParameters(gpuDevice_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
         swapchainFormat_ = SDL_GetGPUSwapchainTextureFormat(gpuDevice_, window_);
     }
 
@@ -83,10 +79,8 @@ bool GraphicsDevice::initialize(SDL_Window* window) {
     if (window_ != nullptr) {
         SDL_GetWindowSizeInPixels(window_, &pixelWidth, &pixelHeight);
     }
-    if (prepareDepthTarget(
-            static_cast<std::uint32_t>(pixelWidth > 0 ? pixelWidth : 1280),
-            static_cast<std::uint32_t>(pixelHeight > 0 ? pixelHeight : 720)
-        ) == nullptr) {
+    if (prepareDepthTarget(static_cast<std::uint32_t>(pixelWidth > 0 ? pixelWidth : 1280),
+                           static_cast<std::uint32_t>(pixelHeight > 0 ? pixelHeight : 720)) == nullptr) {
         shutdown();
         return false;
     }
@@ -94,16 +88,22 @@ bool GraphicsDevice::initialize(SDL_Window* window) {
 }
 
 void GraphicsDevice::shutdown() noexcept {
-    if (gpuDevice_ == nullptr) return;
+    if (gpuDevice_ == nullptr) {
+        return;
+    }
     SDL_WaitForGPUIdle(gpuDevice_);
     {
         std::scoped_lock lock(pipelineCacheMutex_);
         for (const auto& [cacheKey, computePipeline] : computePipelineCache_) {
-            if (computePipeline != nullptr) SDL_ReleaseGPUComputePipeline(gpuDevice_, computePipeline);
+            if (computePipeline != nullptr) {
+                SDL_ReleaseGPUComputePipeline(gpuDevice_, computePipeline);
+            }
         }
         computePipelineCache_.clear();
         for (const auto& [cacheKey, graphicsPipeline] : graphicsPipelineCache_) {
-            if (graphicsPipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, graphicsPipeline);
+            if (graphicsPipeline != nullptr) {
+                SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, graphicsPipeline);
+            }
         }
         graphicsPipelineCache_.clear();
     }
@@ -125,12 +125,11 @@ void GraphicsDevice::shutdown() noexcept {
     depthHeightPixels_ = 0U;
 }
 
-SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(
-    std::uint32_t widthPixels,
-    std::uint32_t heightPixels,
-    decltype(&SDL_CreateGPUTexture) createTexture
-) {
-    if (gpuDevice_ == nullptr || widthPixels == 0U || heightPixels == 0U) return nullptr;
+SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(std::uint32_t widthPixels, std::uint32_t heightPixels,
+                                                   decltype(&SDL_CreateGPUTexture) createTexture) {
+    if (gpuDevice_ == nullptr || widthPixels == 0U || heightPixels == 0U) {
+        return nullptr;
+    }
     if (depthTexture_ != nullptr && depthWidthPixels_ == widthPixels && depthHeightPixels_ == heightPixels) {
         return depthTexture_;
     }
@@ -163,55 +162,56 @@ SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecificatio
 }
 
 SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
-    const ComputePipelineSpecification& specification
-) const {
+    const ComputePipelineSpecification& specification) const {
     return createEmbeddedGpuComputePipeline(gpuDevice_, specification);
 }
 
 SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
-    const ComputePipelineSpecification& specification
-) const {
-    if (gpuDevice_ == nullptr) return nullptr;
-    const std::string cacheKey = std::string(specification.resourcePath) + "|" +
-        std::to_string(specification.readOnlyStorageBufferCount) + "," +
+    const ComputePipelineSpecification& specification) const {
+    if (gpuDevice_ == nullptr) {
+        return nullptr;
+    }
+    const std::string cacheKey =
+        std::string(specification.resourcePath) + "|" + std::to_string(specification.readOnlyStorageBufferCount) + "," +
         std::to_string(specification.readWriteStorageBufferCount) + "," +
-        std::to_string(specification.uniformBufferCount) + "," +
-        std::to_string(specification.samplerCount) + "|" +
-        std::to_string(specification.threadCountX) + "x" +
-        std::to_string(specification.threadCountY) + "x" +
+        std::to_string(specification.uniformBufferCount) + "," + std::to_string(specification.samplerCount) + "|" +
+        std::to_string(specification.threadCountX) + "x" + std::to_string(specification.threadCountY) + "x" +
         std::to_string(specification.threadCountZ);
     return acquireCachedDevicePipeline(
         pipelineCacheMutex_, computePipelineCache_, cacheKey,
-        [&] { return createEmbeddedComputePipeline(specification); },
-        [&](SDL_GPUComputePipeline* pipeline) { SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline); });
+        [&] {
+            return createEmbeddedComputePipeline(specification);
+        },
+        [&](SDL_GPUComputePipeline* pipeline) {
+            SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline);
+        });
 }
 
 SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
-    std::string_view cacheName,
-    SDL_GPUTextureFormat colorFormat,
-    const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder
-) const {
-    if (gpuDevice_ == nullptr) return nullptr;
+    std::string_view cacheName, SDL_GPUTextureFormat colorFormat,
+    const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder) const {
+    if (gpuDevice_ == nullptr) {
+        return nullptr;
+    }
     const std::string cacheKey = std::string(cacheName) + "|" + std::to_string(static_cast<int>(colorFormat));
     return acquireCachedDevicePipeline(
         pipelineCacheMutex_, graphicsPipelineCache_, cacheKey,
-        [&] { return pipelineBuilder(gpuDevice_); },
-        [&](SDL_GPUGraphicsPipeline* pipeline) { SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, pipeline); });
+        [&] {
+            return pipelineBuilder(gpuDevice_);
+        },
+        [&](SDL_GPUGraphicsPipeline* pipeline) {
+            SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, pipeline);
+        });
 }
 
-SDL_GPUBuffer* GraphicsDevice::createInitializedStorageBuffer(
-    SDL_GPUBufferUsageFlags usageFlags,
-    const void* initialDataPointer,
-    std::uint32_t byteCount
-) const {
+SDL_GPUBuffer* GraphicsDevice::createInitializedStorageBuffer(SDL_GPUBufferUsageFlags usageFlags,
+                                                              const void* initialDataPointer,
+                                                              std::uint32_t byteCount) const {
     return uploadInitializedStorageBuffer(gpuDevice_, usageFlags, initialDataPointer, byteCount);
 }
 
-SDL_GPUTexture* GraphicsDevice::createTextureRgba8(
-    const std::uint8_t* pixelData,
-    std::uint32_t widthPixels,
-    std::uint32_t heightPixels
-) const {
+SDL_GPUTexture* GraphicsDevice::createTextureRgba8(const std::uint8_t* pixelData, std::uint32_t widthPixels,
+                                                   std::uint32_t heightPixels) const {
     return uploadTextureRgba8(gpuDevice_, pixelData, widthPixels, heightPixels);
 }
 

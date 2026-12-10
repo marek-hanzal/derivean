@@ -4,8 +4,7 @@
 
 namespace derivean::render::world {
 
-[[nodiscard]] SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(
-    const device::GraphicsDevice& graphicsDevice, bool sky
-);
+[[nodiscard]] SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevice& graphicsDevice,
+                                                                    bool sky);
 
 } // namespace derivean::render::world

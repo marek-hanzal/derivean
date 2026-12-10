@@ -1,7 +1,7 @@
 #pragma once
 
-#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "post-impact-lid-deformation/schema/PostImpactLidDeformation.hpp"
+#include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
 #include "regional-lid-deformation/schema/RegionalLidDeformation.hpp"
 
 #include <glm/geometric.hpp>
@@ -19,11 +19,14 @@ namespace derivean::engine::surfaceExplorer {
         return glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
     };
     const auto up = glm::normalize(vector(edge.voronoiStartDirection) + vector(edge.voronoiEndDirection));
-    const auto across = vector(grid.cellDirections[edge.secondCellIndex]) - vector(grid.cellDirections[edge.firstCellIndex]);
+    const auto across =
+        vector(grid.cellDirections[edge.secondCellIndex]) - vector(grid.cellDirections[edge.firstCellIndex]);
     const auto east = glm::normalize(across - glm::dot(across, up) * up);
-    const double correction = !hasTranslatedLid && contact.loading.sharedSolidDepthMeters > 0.0 ?
-        0.5 * (contact.loading.imposedOffsetMeters - contact.bands.front().slipMeters) : 0.0;
-    return RegionalLidDeformation{east, up, glm::cross(east, up), edge.firstCellIndex, edge.secondCellIndex, correction};
+    const double correction = !hasTranslatedLid && contact.loading.sharedSolidDepthMeters > 0.0
+                                  ? 0.5 * (contact.loading.imposedOffsetMeters - contact.bands.front().slipMeters)
+                                  : 0.0;
+    return RegionalLidDeformation{east,      up, glm::cross(east, up), edge.firstCellIndex, edge.secondCellIndex,
+                                  correction};
 }
 
 } // namespace derivean::engine::surfaceExplorer

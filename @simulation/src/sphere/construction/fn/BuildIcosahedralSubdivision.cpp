@@ -1,7 +1,7 @@
 #include "sphere/construction/fn/BuildIcosahedralSubdivision.hpp"
 
-#include "sphere/construction/fn/OrderedVertexPairKey.hpp"
 #include "geometry/fn/SphericalGeometry.hpp"
+#include "sphere/construction/fn/OrderedVertexPairKey.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <array>
@@ -13,24 +13,22 @@ namespace derivean::simulation::sphere {
 
 namespace {
 
-void buildBaseIcosahedron(
-    std::vector<math::Vector3Double>& verticesOut,
-    std::vector<std::array<std::uint32_t, 3>>& trianglesOut
-) {
+void buildBaseIcosahedron(std::vector<math::Vector3Double>& verticesOut,
+                          std::vector<std::array<std::uint32_t, 3>>& trianglesOut) {
     const double goldenRatio = 0.5 * (1.0 + std::sqrt(5.0));
     const std::array<math::Vector3Double, 12> rawVertices = {{
-        {-1.0,  goldenRatio,  0.0},
-        { 1.0,  goldenRatio,  0.0},
-        {-1.0, -goldenRatio,  0.0},
-        { 1.0, -goldenRatio,  0.0},
-        { 0.0, -1.0,  goldenRatio},
-        { 0.0,  1.0,  goldenRatio},
-        { 0.0, -1.0, -goldenRatio},
-        { 0.0,  1.0, -goldenRatio},
-        { goldenRatio,  0.0, -1.0},
-        { goldenRatio,  0.0,  1.0},
-        {-goldenRatio,  0.0, -1.0},
-        {-goldenRatio,  0.0,  1.0},
+        {-1.0, goldenRatio, 0.0},
+        {1.0, goldenRatio, 0.0},
+        {-1.0, -goldenRatio, 0.0},
+        {1.0, -goldenRatio, 0.0},
+        {0.0, -1.0, goldenRatio},
+        {0.0, 1.0, goldenRatio},
+        {0.0, -1.0, -goldenRatio},
+        {0.0, 1.0, -goldenRatio},
+        {goldenRatio, 0.0, -1.0},
+        {goldenRatio, 0.0, 1.0},
+        {-goldenRatio, 0.0, -1.0},
+        {-goldenRatio, 0.0, 1.0},
     }};
 
     verticesOut.clear();
@@ -40,10 +38,9 @@ void buildBaseIcosahedron(
     }
 
     constexpr std::array<std::array<std::uint32_t, 3>, 20> rawFaces = {{
-        {0, 11, 5},  {0, 5, 1},   {0, 1, 7},   {0, 7, 10},  {0, 10, 11},
-        {1, 5, 9},   {5, 11, 4},  {11, 10, 2}, {10, 7, 6},  {7, 1, 8},
-        {3, 9, 4},   {3, 4, 2},   {3, 2, 6},   {3, 6, 8},   {3, 8, 9},
-        {4, 9, 5},   {2, 4, 11},  {6, 2, 10},  {8, 6, 7},   {9, 8, 1},
+        {0, 11, 5},  {0, 5, 1},  {0, 1, 7},  {0, 7, 10}, {0, 10, 11}, {1, 5, 9}, {5, 11, 4},
+        {11, 10, 2}, {10, 7, 6}, {7, 1, 8},  {3, 9, 4},  {3, 4, 2},   {3, 2, 6}, {3, 6, 8},
+        {3, 8, 9},   {4, 9, 5},  {2, 4, 11}, {6, 2, 10}, {8, 6, 7},   {9, 8, 1},
     }};
 
     trianglesOut.clear();
@@ -139,15 +136,13 @@ void buildIcosahedralSubdivision(VoronoiSphereGrid& grid, std::uint32_t refineme
     for (std::uint32_t triangleIndex = 0; triangleIndex < triangleCount; ++triangleIndex) {
         DelaunayTriangle& triangle = grid.triangles[triangleIndex];
         triangle.vertexIndices = currentLevelTriangles[triangleIndex];
-        triangle.circumcenterDirection = computeSphericalCircumcenter(
-            grid.cellDirections[triangle.vertexIndices[0]],
-            grid.cellDirections[triangle.vertexIndices[1]],
-            grid.cellDirections[triangle.vertexIndices[2]]
-        );
-        triangle.centroidDirection = math::normalizeVector(math::addVectors(
-            math::addVectors(grid.cellDirections[triangle.vertexIndices[0]], grid.cellDirections[triangle.vertexIndices[1]]),
-            grid.cellDirections[triangle.vertexIndices[2]]
-        ));
+        triangle.circumcenterDirection = computeSphericalCircumcenter(grid.cellDirections[triangle.vertexIndices[0]],
+                                                                      grid.cellDirections[triangle.vertexIndices[1]],
+                                                                      grid.cellDirections[triangle.vertexIndices[2]]);
+        triangle.centroidDirection =
+            math::normalizeVector(math::addVectors(math::addVectors(grid.cellDirections[triangle.vertexIndices[0]],
+                                                                    grid.cellDirections[triangle.vertexIndices[1]]),
+                                                   grid.cellDirections[triangle.vertexIndices[2]]));
 
         TriangleHierarchyNode& leafNode = grid.hierarchyNodes[currentLevelNodeIndices[triangleIndex]];
         leafNode.isLeafNode = true;

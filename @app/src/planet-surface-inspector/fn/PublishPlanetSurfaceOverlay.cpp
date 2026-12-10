@@ -5,9 +5,12 @@
 
 namespace derivean::application::ui {
 
-void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed,
-    bool livePlay, double fastForwardRemainingSeconds, PlanetSessionStage sessionStage, PlanetLaunchMode launchMode) {
-    if (!document_) return;
+void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing,
+                                                bool failed, bool livePlay, double fastForwardRemainingSeconds,
+                                                PlanetSessionStage sessionStage, PlanetLaunchMode launchMode) {
+    if (!document_) {
+        return;
+    }
     const auto setDisplay = [&](const char* identifier, const char* displayValue) {
         if (auto* element = document_->GetElementById(identifier)) {
             element->SetProperty("display", displayValue);
@@ -46,10 +49,16 @@ void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCa
 
     if (auto* status = document_->GetElementById("surface-clock-state")) {
         status->SetClass("is-warning", failed || computing);
-        const std::string label = failed ? "Step failed" : fastForwardRemainingSeconds > 0.0
-            ? std::format("Simulating · {:.2f} h remaining", fastForwardRemainingSeconds / 3600.0)
-            : computing ? (livePlay ? "Computing" : "Generating") : running ? "Running" : "Paused";
-        if (status->GetInnerRML() != label) status->SetInnerRML(label);
+        const std::string label =
+            failed ? "Step failed"
+            : fastForwardRemainingSeconds > 0.0
+                ? std::format("Simulating · {:.2f} h remaining", fastForwardRemainingSeconds / 3600.0)
+            : computing ? (livePlay ? "Computing" : "Generating")
+            : running   ? "Running"
+                        : "Paused";
+        if (status->GetInnerRML() != label) {
+            status->SetInnerRML(label);
+        }
     }
 }
 

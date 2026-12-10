@@ -30,20 +30,18 @@ int runTidalDeepEpochPrecisionTests() {
     const double horizonSeconds = baseConfiguration.tidalCalibrationHorizonSeconds;
     std::array<double, 17> deepEpochTimestampsSeconds{};
     deepEpochTimestampsSeconds[8] = horizonSeconds;
-    for (int offset = 1; offset <= 8; ++offset) {
-        deepEpochTimestampsSeconds[static_cast<std::size_t>(8 - offset)] =
-            std::nextafter(deepEpochTimestampsSeconds[static_cast<std::size_t>(9 - offset)], 0.0);
-        deepEpochTimestampsSeconds[static_cast<std::size_t>(8 + offset)] =
-            std::nextafter(deepEpochTimestampsSeconds[static_cast<std::size_t>(7 + offset)],
-                std::numeric_limits<double>::infinity());
+    for (std::size_t offset = 1U; offset <= 8U; ++offset) {
+        deepEpochTimestampsSeconds[8U - offset] = std::nextafter(deepEpochTimestampsSeconds[9U - offset], 0.0);
+        deepEpochTimestampsSeconds[8U + offset] =
+            std::nextafter(deepEpochTimestampsSeconds[7U + offset], std::numeric_limits<double>::infinity());
     }
 
     const double cosineObliquity = std::cos(baseConfiguration.axialObliquityRadians);
     const double sineObliquity = std::sin(baseConfiguration.axialObliquityRadians);
     const double orbitalAngularRateRadiansPerSecond = testTwoPiRadians / baseConfiguration.orbitalPeriodSeconds;
-    const double horizonReferenceRightAscensionModuloTwoPi = std::atan2(
-        cosineObliquity * std::sin(referenceHorizonOrbitalLongitudeModuloTwoPiRadians),
-        std::cos(referenceHorizonOrbitalLongitudeModuloTwoPiRadians));
+    const double horizonReferenceRightAscensionModuloTwoPi =
+        std::atan2(cosineObliquity * std::sin(referenceHorizonOrbitalLongitudeModuloTwoPiRadians),
+                   std::cos(referenceHorizonOrbitalLongitudeModuloTwoPiRadians));
 
     double maximumDeepEpochAbsolutePhaseErrorRadians = 0.0;
     double maximumDeepEpochAdjacentIncrementErrorRadians = 0.0;
@@ -74,38 +72,36 @@ int runTidalDeepEpochPrecisionTests() {
         previousSignedPhaseErrorRadians = signedPhaseErrorRadians;
         hasPreviousDeepEpochSample = true;
 
-        const double sampleOrbitalLongitudeModuloTwoPi =
-            referenceHorizonOrbitalLongitudeModuloTwoPiRadians +
-            orbitalAngularRateRadiansPerSecond * deltaFromHorizonSeconds;
+        const double sampleOrbitalLongitudeModuloTwoPi = referenceHorizonOrbitalLongitudeModuloTwoPiRadians +
+                                                         orbitalAngularRateRadiansPerSecond * deltaFromHorizonSeconds;
         const double sampleReferenceRightAscensionModuloTwoPi = std::atan2(
-            cosineObliquity * std::sin(sampleOrbitalLongitudeModuloTwoPi),
-            std::cos(sampleOrbitalLongitudeModuloTwoPi));
+            cosineObliquity * std::sin(sampleOrbitalLongitudeModuloTwoPi), std::cos(sampleOrbitalLongitudeModuloTwoPi));
         const double sampleReferenceSubsolarWestRadians =
-            referenceHorizonSubsolarWestModuloTwoPiRadians +
-            exactPhaseIncrementFromHorizonRadians -
+            referenceHorizonSubsolarWestModuloTwoPiRadians + exactPhaseIncrementFromHorizonRadians -
             (sampleReferenceRightAscensionModuloTwoPi - horizonReferenceRightAscensionModuloTwoPi);
         const double sampleReferenceSineDeclination = sineObliquity * std::sin(sampleOrbitalLongitudeModuloTwoPi);
         const double sampleReferenceCosineDeclination =
             std::sqrt(std::max(0.0, 1.0 - sampleReferenceSineDeclination * sampleReferenceSineDeclination));
-        const math::Vector3Double sampleReferenceSunDirectionUnit = (sampleIndex == 8U)
-            ? referenceHorizonSunDirectionUnit
-            : math::normalizeVector(math::Vector3Double{
-                  sampleReferenceCosineDeclination * std::cos(sampleReferenceSubsolarWestRadians),
-                  sampleReferenceSineDeclination,
-                  sampleReferenceCosineDeclination * std::sin(sampleReferenceSubsolarWestRadians),
-              });
-        const double sampleSunDirectionErrorRadians = std::acos(std::clamp(
-            math::computeDotProduct(sampleAstronomyState.sunDirectionUnit, sampleReferenceSunDirectionUnit),
-            -1.0, 1.0));
+        const math::Vector3Double sampleReferenceSunDirectionUnit =
+            (sampleIndex == 8U) ? referenceHorizonSunDirectionUnit
+                                : math::normalizeVector(math::Vector3Double{
+                                      sampleReferenceCosineDeclination * std::cos(sampleReferenceSubsolarWestRadians),
+                                      sampleReferenceSineDeclination,
+                                      sampleReferenceCosineDeclination * std::sin(sampleReferenceSubsolarWestRadians),
+                                  });
+        const double sampleSunDirectionErrorRadians = std::acos(
+            std::clamp(math::computeDotProduct(sampleAstronomyState.sunDirectionUnit, sampleReferenceSunDirectionUnit),
+                       -1.0, 1.0));
         maximumDeepEpochSunDirectionErrorRadians =
             std::max(maximumDeepEpochSunDirectionErrorRadians, sampleSunDirectionErrorRadians);
     }
 
     requireSimulationCondition(failureCount,
-        maximumDeepEpochAbsolutePhaseErrorRadians < 0.006 &&
-            maximumDeepEpochAdjacentIncrementErrorRadians < 0.008 &&
-            maximumDeepEpochSunDirectionErrorRadians < 0.007,
-        "#139: 4.5 Gyr deep-epoch absolute phase, adjacent-double smoothness, and Sun direction match 100-digit reference");
+                               maximumDeepEpochAbsolutePhaseErrorRadians < 0.006 &&
+                                   maximumDeepEpochAdjacentIncrementErrorRadians < 0.008 &&
+                                   maximumDeepEpochSunDirectionErrorRadians < 0.007,
+                               "#139: 4.5 Gyr deep-epoch absolute phase, adjacent-double smoothness, and Sun direction "
+                               "match 100-digit reference");
 
     return failureCount;
 }

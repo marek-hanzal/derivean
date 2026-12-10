@@ -11,7 +11,9 @@
 namespace derivean::application::ui {
 
 void DiagnosticHud::publishPlanetSize(const simulation::postImpact::PostImpactPlanetCooling& cooling) {
-    if (document_ == nullptr) return;
+    if (document_ == nullptr) {
+        return;
+    }
     constexpr double referenceRadiusMeters = simulation::postImpact::surfaceRadiusMeters;
     constexpr double referenceAreaSquareMeters = 4.0 * std::numbers::pi * referenceRadiusMeters * referenceRadiusMeters;
     constexpr double circumferencePerRadius = 2.0 * std::numbers::pi;
@@ -22,14 +24,17 @@ void DiagnosticHud::publishPlanetSize(const simulation::postImpact::PostImpactPl
     const double radiusChangeMeters = engine::surfaceExplorer::computeRadialSurfaceElevationMeters(
         cooling.solidLidVolumeChangeCubicMeters / referenceAreaSquareMeters, referenceRadiusMeters);
     const double equivalentRadiusMeters = referenceRadiusMeters + radiusChangeMeters;
-    setDocumentElementNumber(*document_, "planet-reference-radius", "%.0f km", referenceRadiusMeters / metersPerKilometer);
-    setDocumentElementNumber(*document_, "planet-equivalent-radius", "%.3f km", equivalentRadiusMeters / metersPerKilometer);
+    setDocumentElementNumber(*document_, "planet-reference-radius", "%.0f km",
+                             referenceRadiusMeters / metersPerKilometer);
+    setDocumentElementNumber(*document_, "planet-equivalent-radius", "%.3f km",
+                             equivalentRadiusMeters / metersPerKilometer);
     setDocumentElementNumber(*document_, "planet-equivalent-circumference", "%.3f km",
-        circumferencePerRadius * equivalentRadiusMeters / metersPerKilometer);
+                             circumferencePerRadius * equivalentRadiusMeters / metersPerKilometer);
     const double circumferenceChangeMeters = circumferencePerRadius * radiusChangeMeters;
     const bool showMillimeters = circumferenceChangeMeters != 0.0 && std::abs(circumferenceChangeMeters) < 1.0;
     setDocumentElementNumber(*document_, "planet-circumference-change", showMillimeters ? "%+.3g mm" : "%+.2f m",
-        showMillimeters ? circumferenceChangeMeters * millimetersPerMeter : circumferenceChangeMeters);
+                             showMillimeters ? circumferenceChangeMeters * millimetersPerMeter
+                                             : circumferenceChangeMeters);
 }
 
 } // namespace derivean::application::ui

@@ -7,7 +7,7 @@
 namespace derivean::application {
 
 class McpStandardStreams {
-public:
+  public:
     McpStandardStreams() = default;
     ~McpStandardStreams();
     McpStandardStreams(const McpStandardStreams&) = delete;
@@ -19,7 +19,7 @@ public:
     [[nodiscard]] std::ptrdiff_t write(std::string_view bytes) const;
     [[nodiscard]] bool inputDisconnected() const;
 
-private:
+  private:
     int outputDescriptor = -1;
 };
 

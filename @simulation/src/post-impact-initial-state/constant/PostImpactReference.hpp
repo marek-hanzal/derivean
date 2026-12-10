@@ -16,10 +16,12 @@ inline constexpr double surfaceGravityMetersPerSecondSquared =
 inline constexpr double coreMassFraction = 0.325;
 inline constexpr double coreMassKilograms = totalMassKilograms * coreMassFraction;
 inline constexpr double mantleMassKilograms = totalMassKilograms - coreMassKilograms;
-inline constexpr double coreVolumeCubicMeters = (4.0 * std::numbers::pi / 3.0) * coreRadiusMeters * coreRadiusMeters * coreRadiusMeters;
-inline constexpr double mantleVolumeCubicMeters = (4.0 * std::numbers::pi / 3.0) *
-    (surfaceRadiusMeters - coreRadiusMeters) *
-    (surfaceRadiusMeters * surfaceRadiusMeters + surfaceRadiusMeters * coreRadiusMeters + coreRadiusMeters * coreRadiusMeters);
+inline constexpr double coreVolumeCubicMeters =
+    (4.0 * std::numbers::pi / 3.0) * coreRadiusMeters * coreRadiusMeters * coreRadiusMeters;
+inline constexpr double mantleVolumeCubicMeters =
+    (4.0 * std::numbers::pi / 3.0) * (surfaceRadiusMeters - coreRadiusMeters) *
+    (surfaceRadiusMeters * surfaceRadiusMeters + surfaceRadiusMeters * coreRadiusMeters +
+     coreRadiusMeters * coreRadiusMeters);
 inline constexpr double coreDensityKilogramsPerCubicMeter = coreMassKilograms / coreVolumeCubicMeters;
 inline constexpr double mantleDensityKilogramsPerCubicMeter = mantleMassKilograms / mantleVolumeCubicMeters;
 

@@ -14,16 +14,11 @@ MaterialProperties getMaterialProperties(MaterialIdentifier materialIdentifier) 
 //   - VogelFulcherTammannMelt: Giordano, Russell & Dingwell (2008) silicate melt viscosity
 //   - GranularCoulomb: effective grain-collision shear viscosity (Coulomb bed friction applied separately)
 //   - RigidSolid: high solid creep ceiling
-double computeDynamicViscosityPascalSeconds(
-    MaterialIdentifier materialIdentifier,
-    double temperatureKelvin
-) noexcept;
+double computeDynamicViscosityPascalSeconds(MaterialIdentifier materialIdentifier, double temperatureKelvin) noexcept;
 
 // Evaluates thermal-expansion-adjusted bulk density [kg/m^3].
-double computeMaterialDensityKilogramsPerCubicMeter(
-    MaterialIdentifier materialIdentifier,
-    double temperatureKelvin
-) noexcept;
+double computeMaterialDensityKilogramsPerCubicMeter(MaterialIdentifier materialIdentifier,
+                                                    double temperatureKelvin) noexcept;
 
 // Returns Coulomb basal friction coefficient mu = tan(frictionAngleDegrees) for GranularCoulomb
 // materials (Savage & Hutter 1989), and 0.0 for Newtonian/VFT liquids.

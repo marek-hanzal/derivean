@@ -18,13 +18,11 @@ struct WeightedQuantilePartitionResult {
 };
 
 // Exact O(N) 3-way Dutch National Flag area-weighted quickselect matching full sorted cumulative area scan.
-WeightedQuantilePartitionResult selectAreaWeightedQuantileInPlace(
-    std::vector<WeightedScalarSample>& samples,
-    std::size_t rangeBeginIndex,
-    std::size_t rangeEndIndex,
-    double initialAccumulatedArea,
-    double targetAreaSquareMeters
-) noexcept {
+WeightedQuantilePartitionResult selectAreaWeightedQuantileInPlace(std::vector<WeightedScalarSample>& samples,
+                                                                  std::size_t rangeBeginIndex,
+                                                                  std::size_t rangeEndIndex,
+                                                                  double initialAccumulatedArea,
+                                                                  double targetAreaSquareMeters) noexcept {
     WeightedQuantilePartitionResult result{};
     if (rangeBeginIndex >= rangeEndIndex || samples.empty()) {
         return result;
@@ -44,13 +42,11 @@ WeightedQuantilePartitionResult selectAreaWeightedQuantileInPlace(
         const double middleValue = samples[middleIndex].value;
         const double lastValue = samples[lastIndex].value;
         double pivotValue = middleValue;
-        if ((firstValue <= middleValue && middleValue <= lastValue) ||
-            (lastValue <= middleValue && middleValue <= firstValue)) {
-            pivotValue = middleValue;
-        } else if ((middleValue <= firstValue && firstValue <= lastValue) ||
-                   (lastValue <= firstValue && firstValue <= middleValue)) {
+        if ((middleValue <= firstValue && firstValue <= lastValue) ||
+            (lastValue <= firstValue && firstValue <= middleValue)) {
             pivotValue = firstValue;
-        } else {
+        } else if ((firstValue <= lastValue && lastValue <= middleValue) ||
+                   (middleValue <= lastValue && lastValue <= firstValue)) {
             pivotValue = lastValue;
         }
 
@@ -102,12 +98,10 @@ WeightedQuantilePartitionResult selectAreaWeightedQuantileInPlace(
 
 } // namespace
 
-FieldDistributionSummary computeFieldSummaryAndCollectSamples(
-    std::span<const double> cellValues,
-    std::span<const double> cellAreasSquareMeters,
-    std::vector<WeightedScalarSample>& samplesBuffer,
-    double& totalAreaSquareMetersOutput
-) noexcept {
+FieldDistributionSummary computeFieldSummaryAndCollectSamples(std::span<const double> cellValues,
+                                                              std::span<const double> cellAreasSquareMeters,
+                                                              std::vector<WeightedScalarSample>& samplesBuffer,
+                                                              double& totalAreaSquareMetersOutput) {
     FieldDistributionSummary summary{};
     totalAreaSquareMetersOutput = 0.0;
     const std::size_t cellCount = std::min(cellValues.size(), cellAreasSquareMeters.size());
@@ -149,15 +143,13 @@ FieldDistributionSummary computeFieldSummaryAndCollectSamples(
     const double targetArea90 = 0.90 * totalAreaSquareMeters;
 
     // Select p50 first, then narrow p10 strictly to the lower partition and p90 strictly to the upper partition.
-    const WeightedQuantilePartitionResult medianPartition = selectAreaWeightedQuantileInPlace(
-        samplesBuffer, 0U, samplesBuffer.size(), 0.0, targetArea50
-    );
+    const WeightedQuantilePartitionResult medianPartition =
+        selectAreaWeightedQuantileInPlace(samplesBuffer, 0U, samplesBuffer.size(), 0.0, targetArea50);
     summary.percentile50Value = medianPartition.quantileValue;
 
     if (medianPartition.accumulatedAreaBeforeEqual >= targetArea10 && medianPartition.lessEndIndex > 0U) {
-        const WeightedQuantilePartitionResult lowerPartition = selectAreaWeightedQuantileInPlace(
-            samplesBuffer, 0U, medianPartition.lessEndIndex, 0.0, targetArea10
-        );
+        const WeightedQuantilePartitionResult lowerPartition =
+            selectAreaWeightedQuantileInPlace(samplesBuffer, 0U, medianPartition.lessEndIndex, 0.0, targetArea10);
         summary.percentile10Value = lowerPartition.quantileValue;
     } else {
         summary.percentile10Value = medianPartition.quantileValue;
@@ -168,8 +160,7 @@ FieldDistributionSummary computeFieldSummaryAndCollectSamples(
         summary.percentile90Value = medianPartition.quantileValue;
     } else {
         const WeightedQuantilePartitionResult upperPartition = selectAreaWeightedQuantileInPlace(
-            samplesBuffer, medianPartition.equalEndIndex, samplesBuffer.size(), areaThroughMedianBand, targetArea90
-        );
+            samplesBuffer, medianPartition.equalEndIndex, samplesBuffer.size(), areaThroughMedianBand, targetArea90);
         summary.percentile90Value = upperPartition.quantileValue;
     }
     return summary;

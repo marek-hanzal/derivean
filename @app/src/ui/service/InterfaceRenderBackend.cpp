@@ -1,6 +1,5 @@
 #include "ui/service/InterfaceRenderBackend.hpp"
 
-
 #include <cstddef>
 
 namespace derivean::application::ui {
@@ -18,9 +17,7 @@ bool InterfaceRenderBackend::initialize(const render::device::GraphicsDevice& gr
 
     const SDL_GPUTextureFormat colorFormat = graphicsDevice.swapchainFormat();
     interfacePipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
-        "ui/interfaceOverlay",
-        colorFormat,
-        [&](SDL_GPUDevice* device) -> SDL_GPUGraphicsPipeline* {
+        "ui/interfaceOverlay", colorFormat, [&](SDL_GPUDevice* device) -> SDL_GPUGraphicsPipeline* {
             SDL_GPUShader* vertexShader = graphicsDevice.createEmbeddedShader(render::device::ShaderLoadSpecification{
                 .resourcePath = "shader/ui/InterfaceOverlay.vert",
                 .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
@@ -36,8 +33,12 @@ bool InterfaceRenderBackend::initialize(const render::device::GraphicsDevice& gr
                 .uniformBufferCount = 1U,
             });
             if (vertexShader == nullptr || fragmentShader == nullptr) {
-                if (vertexShader != nullptr) SDL_ReleaseGPUShader(device, vertexShader);
-                if (fragmentShader != nullptr) SDL_ReleaseGPUShader(device, fragmentShader);
+                if (vertexShader != nullptr) {
+                    SDL_ReleaseGPUShader(device, vertexShader);
+                }
+                if (fragmentShader != nullptr) {
+                    SDL_ReleaseGPUShader(device, fragmentShader);
+                }
                 return nullptr;
             }
 
@@ -47,9 +48,12 @@ bool InterfaceRenderBackend::initialize(const render::device::GraphicsDevice& gr
             vertexBufferDescription.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
             SDL_GPUVertexAttribute attributes[3]{};
-            attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(Rml::Vertex, position))};
-            attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(Rml::Vertex, colour))};
-            attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(Rml::Vertex, tex_coord))};
+            attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2,
+                             static_cast<Uint32>(offsetof(Rml::Vertex, position))};
+            attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM,
+                             static_cast<Uint32>(offsetof(Rml::Vertex, colour))};
+            attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2,
+                             static_cast<Uint32>(offsetof(Rml::Vertex, tex_coord))};
 
             SDL_GPUColorTargetDescription colorTarget{};
             colorTarget.format = colorFormat;
@@ -79,8 +83,7 @@ bool InterfaceRenderBackend::initialize(const render::device::GraphicsDevice& gr
             SDL_ReleaseGPUShader(device, vertexShader);
             SDL_ReleaseGPUShader(device, fragmentShader);
             return pipeline;
-        }
-    );
+        });
 
     const std::uint8_t whitePixel[4] = {255, 255, 255, 255};
     fallbackWhiteTexture_ = graphicsDevice.createTextureRgba8(whitePixel, 1U, 1U);
@@ -93,8 +96,12 @@ void InterfaceRenderBackend::shutdown() noexcept {
     }
     SDL_WaitForGPUIdle(gpuDevice_);
     for (const auto& [handle, geometry] : geometries_) {
-        if (geometry.vertexBuffer != nullptr) SDL_ReleaseGPUBuffer(gpuDevice_, geometry.vertexBuffer);
-        if (geometry.indexBuffer != nullptr) SDL_ReleaseGPUBuffer(gpuDevice_, geometry.indexBuffer);
+        if (geometry.vertexBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(gpuDevice_, geometry.vertexBuffer);
+        }
+        if (geometry.indexBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(gpuDevice_, geometry.indexBuffer);
+        }
     }
     geometries_.clear();
     for (const auto& [handle, texture] : textures_) {

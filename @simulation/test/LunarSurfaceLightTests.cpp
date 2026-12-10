@@ -24,7 +24,7 @@ constexpr Vector3Double vertical{1.0, 0.0, 0.0};
 constexpr Vector3Double surfacePositionMeters{earthRadiusMeters, 0.0, 0.0};
 
 PlanetSkyAstronomyState arrangeMoon(double phaseDegrees, double distanceMeters = modernDistanceMeters,
-    double altitudeDegrees = 90.0) {
+                                    double altitudeDegrees = 90.0) {
     const double altitude = altitudeDegrees * radiansPerDegree;
     const double phase = phaseDegrees * radiansPerDegree;
     const Vector3Double direction{std::sin(altitude), std::cos(altitude), 0.0};
@@ -32,8 +32,8 @@ PlanetSkyAstronomyState arrangeMoon(double phaseDegrees, double distanceMeters =
     sky.planet.solarConstantWattsPerSquareMeter = 1361.0;
     sky.moon.earthCenteredPositionMeters = addVectors(surfacePositionMeters, scaleVector(direction, distanceMeters));
     const auto moonToSun = addVectors(scaleVector(direction, -std::cos(phase)), {0.0, 0.0, std::sin(phase)});
-    sky.earthCenteredSunPositionMeters = addVectors(sky.moon.earthCenteredPositionMeters,
-        scaleVector(moonToSun, astronomicalUnitMeters));
+    sky.earthCenteredSunPositionMeters =
+        addVectors(sky.moon.earthCenteredPositionMeters, scaleVector(moonToSun, astronomicalUnitMeters));
     return sky;
 }
 
@@ -67,16 +67,18 @@ bool verifyPhaseAndDistance() {
     const double quarterRelative = quarterIrradiance / fullPhaseIrradiance;
     const double crescentRelative = crescentIrradiance / fullPhaseIrradiance;
     const double distanceRatio = gibbousIrradiance / distant.facingMoonWattsPerSquareMeter;
-    std::printf("[moonlight] Near full %.9f W/m2; quarter %.9f W/m2; crescent %.9f W/m2; doubled distance ratio %.5f.\n",
+    std::printf(
+        "[moonlight] Near full %.9f W/m2; quarter %.9f W/m2; crescent %.9f W/m2; doubled distance ratio %.5f.\n",
         gibbousIrradiance, quarterIrradiance, crescentIrradiance, distanceRatio);
     return std::abs(gibbousIrradiance / fullPhaseIrradiance - 0.887) < 0.02 &&
-        std::abs(quarterRelative - 0.091) < 0.003 && std::abs(crescentRelative - 0.012) < 0.001 &&
-        thinCrescent.facingMoonWattsPerSquareMeter > 0.0 && thinCrescent.facingMoonWattsPerSquareMeter < crescentIrradiance &&
-        tightYoungCrescent.facingMoonWattsPerSquareMeter > 0.0 && darkYoungMoon.facingMoonWattsPerSquareMeter == 0.0 &&
-        newMoon.facingMoonWattsPerSquareMeter == 0.0 && newMoon.ontoSurfaceWattsPerSquareMeter == 0.0 &&
-        std::abs(distanceRatio - 4.0) < 0.02 &&
-        young.facingMoonWattsPerSquareMeter > 350.0 * earlyReference.facingMoonWattsPerSquareMeter &&
-        faintSolar.facingMoonWattsPerSquareMeter == 0.5 * gibbousIrradiance;
+           std::abs(quarterRelative - 0.091) < 0.003 && std::abs(crescentRelative - 0.012) < 0.001 &&
+           thinCrescent.facingMoonWattsPerSquareMeter > 0.0 &&
+           thinCrescent.facingMoonWattsPerSquareMeter < crescentIrradiance &&
+           tightYoungCrescent.facingMoonWattsPerSquareMeter > 0.0 &&
+           darkYoungMoon.facingMoonWattsPerSquareMeter == 0.0 && newMoon.facingMoonWattsPerSquareMeter == 0.0 &&
+           newMoon.ontoSurfaceWattsPerSquareMeter == 0.0 && std::abs(distanceRatio - 4.0) < 0.02 &&
+           young.facingMoonWattsPerSquareMeter > 350.0 * earlyReference.facingMoonWattsPerSquareMeter &&
+           faintSolar.facingMoonWattsPerSquareMeter == 0.5 * gibbousIrradiance;
 }
 
 bool verifyHorizonAndSurfaceOrientation() {
@@ -84,16 +86,17 @@ bool verifyHorizonAndSurfaceOrientation() {
     const auto zenith = illuminate(sky);
     const auto onHorizon = illuminate(arrangeMoon(10.0, modernDistanceMeters, 0.0));
     const auto belowHorizon = illuminate(arrangeMoon(10.0, modernDistanceMeters, -0.5));
-    const auto tilted = evaluateLunarSurfaceLight(sky, surfacePositionMeters, {0.5, 0.0, std::sqrt(0.75)}, earthRadiusMeters);
+    const auto tilted =
+        evaluateLunarSurfaceLight(sky, surfacePositionMeters, {0.5, 0.0, std::sqrt(0.75)}, earthRadiusMeters);
     const auto back = evaluateLunarSurfaceLight(sky, surfacePositionMeters, {-1.0, 0.0, 0.0}, earthRadiusMeters);
     const auto facingHorizonRatio = onHorizon.facingMoonWattsPerSquareMeter / zenith.facingMoonWattsPerSquareMeter;
-    return zenith.facingMoonWattsPerSquareMeter > 0.0 &&
-        std::abs(facingHorizonRatio - 0.5) < 0.003 &&
-        onHorizon.ontoSurfaceWattsPerSquareMeter > 0.0 &&
-        onHorizon.ontoSurfaceWattsPerSquareMeter < 0.005 * onHorizon.facingMoonWattsPerSquareMeter &&
-        belowHorizon.facingMoonWattsPerSquareMeter == 0.0 && belowHorizon.ontoSurfaceWattsPerSquareMeter == 0.0 &&
-        std::abs(tilted.ontoSurfaceWattsPerSquareMeter / zenith.ontoSurfaceWattsPerSquareMeter - 0.5) < 0.005 &&
-        back.ontoSurfaceWattsPerSquareMeter == 0.0 && back.facingMoonWattsPerSquareMeter == zenith.facingMoonWattsPerSquareMeter;
+    return zenith.facingMoonWattsPerSquareMeter > 0.0 && std::abs(facingHorizonRatio - 0.5) < 0.003 &&
+           onHorizon.ontoSurfaceWattsPerSquareMeter > 0.0 &&
+           onHorizon.ontoSurfaceWattsPerSquareMeter < 0.005 * onHorizon.facingMoonWattsPerSquareMeter &&
+           belowHorizon.facingMoonWattsPerSquareMeter == 0.0 && belowHorizon.ontoSurfaceWattsPerSquareMeter == 0.0 &&
+           std::abs(tilted.ontoSurfaceWattsPerSquareMeter / zenith.ontoSurfaceWattsPerSquareMeter - 0.5) < 0.005 &&
+           back.ontoSurfaceWattsPerSquareMeter == 0.0 &&
+           back.facingMoonWattsPerSquareMeter == zenith.facingMoonWattsPerSquareMeter;
 }
 
 bool verifyEclipseTransmission() {
@@ -108,16 +111,18 @@ bool verifyEclipseTransmission() {
     constexpr double noEclipseRadiusMeters = 1'000'000.0;
     const auto unobscuredPartial = illuminate(partialSky, noEclipseRadiusMeters);
     const auto unobscuredPenumbral = illuminate(penumbralSky, noEclipseRadiusMeters);
-    const double partialTransmission = partial.facingMoonWattsPerSquareMeter / unobscuredPartial.facingMoonWattsPerSquareMeter;
-    const double penumbralTransmission = penumbral.facingMoonWattsPerSquareMeter / unobscuredPenumbral.facingMoonWattsPerSquareMeter;
+    const double partialTransmission =
+        partial.facingMoonWattsPerSquareMeter / unobscuredPartial.facingMoonWattsPerSquareMeter;
+    const double penumbralTransmission =
+        penumbral.facingMoonWattsPerSquareMeter / unobscuredPenumbral.facingMoonWattsPerSquareMeter;
     std::printf("[moonlight] Total %.9f W/m2; partial transmission %.6f; penumbral transmission %.6f.\n",
-        total.facingMoonWattsPerSquareMeter, partialTransmission, penumbralTransmission);
+                total.facingMoonWattsPerSquareMeter, partialTransmission, penumbralTransmission);
     return evaluateLunarEclipse(totalSky, earthRadiusMeters) == LunarEclipseKind::Total &&
-        evaluateLunarEclipse(partialSky, earthRadiusMeters) == LunarEclipseKind::Partial &&
-        evaluateLunarEclipse(penumbralSky, earthRadiusMeters) == LunarEclipseKind::Penumbral &&
-        total.facingMoonWattsPerSquareMeter == 0.0 && total.ontoSurfaceWattsPerSquareMeter == 0.0 &&
-        partialTransmission > 0.15 && partialTransmission < 0.25 &&
-        penumbralTransmission > partialTransmission && penumbralTransmission < 1.0;
+           evaluateLunarEclipse(partialSky, earthRadiusMeters) == LunarEclipseKind::Partial &&
+           evaluateLunarEclipse(penumbralSky, earthRadiusMeters) == LunarEclipseKind::Penumbral &&
+           total.facingMoonWattsPerSquareMeter == 0.0 && total.ontoSurfaceWattsPerSquareMeter == 0.0 &&
+           partialTransmission > 0.15 && partialTransmission < 0.25 && penumbralTransmission > partialTransmission &&
+           penumbralTransmission < 1.0;
 }
 
 bool verifyMoonlightAtConfirmedClock() {
@@ -128,15 +133,16 @@ bool verifyMoonlightAtConfirmedClock() {
     const auto evaluateUnderMoon = [&](const time::SimulationClock& clock) {
         const auto sky = evaluatePlanetSkyAstronomy(configuration, clock);
         const auto radialDirection = normalizeVector(sky.moon.earthCenteredPositionMeters);
-        return evaluateLunarSurfaceLight(sky, scaleVector(radialDirection, earthRadiusMeters), radialDirection, earthRadiusMeters);
+        return evaluateLunarSurfaceLight(sky, scaleVector(radialDirection, earthRadiusMeters), radialDirection,
+                                         earthRadiusMeters);
     };
     const auto total = evaluateUnderMoon({generationEndSeconds, totalEclipseSeconds});
     const auto normal = evaluateUnderMoon({generationEndSeconds, normalNightSeconds});
     const auto sameInstant = evaluateUnderMoon({generationEndSeconds + 32.0, normalNightSeconds - 32.0});
     return total.ontoSurfaceWattsPerSquareMeter == 0.0 && normal.ontoSurfaceWattsPerSquareMeter > 0.002 &&
-        normal.ontoSurfaceWattsPerSquareMeter == sameInstant.ontoSurfaceWattsPerSquareMeter &&
-        normal.facingMoonWattsPerSquareMeter == sameInstant.facingMoonWattsPerSquareMeter &&
-        computeVectorLength(subtractVectors(normal.directionUnit, sameInstant.directionUnit)) == 0.0;
+           normal.ontoSurfaceWattsPerSquareMeter == sameInstant.ontoSurfaceWattsPerSquareMeter &&
+           normal.facingMoonWattsPerSquareMeter == sameInstant.facingMoonWattsPerSquareMeter &&
+           computeVectorLength(subtractVectors(normal.directionUnit, sameInstant.directionUnit)) == 0.0;
 }
 
 } // namespace
@@ -146,7 +152,8 @@ int runLunarSurfaceLightTests() {
     const bool surface = verifyHorizonAndSurfaceOrientation();
     const bool eclipse = verifyEclipseTransmission();
     const bool confirmedClock = verifyMoonlightAtConfirmedClock();
-    std::printf("[moonlight] Phase and distance %s, local horizon and surface %s, weighted eclipse %s, confirmed clock %s.\n",
+    std::printf(
+        "[moonlight] Phase and distance %s, local horizon and surface %s, weighted eclipse %s, confirmed clock %s.\n",
         phaseAndDistance ? "PASS" : "FAIL", surface ? "PASS" : "FAIL", eclipse ? "PASS" : "FAIL",
         confirmedClock ? "PASS" : "FAIL");
     return phaseAndDistance && surface && eclipse && confirmedClock ? 0 : 1;

@@ -1,7 +1,7 @@
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 
-#include "math/fn/Vector3DoubleOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "math/type/Vector3Double.hpp"
 
 #include <algorithm>
@@ -10,10 +10,7 @@
 
 namespace derivean::engine::globe {
 
-glm::vec2 computeOrbitalFlatMapScale(
-    float viewportAspectRatio,
-    float flatZoom
-) noexcept {
+glm::vec2 computeOrbitalFlatMapScale(float viewportAspectRatio, float flatZoom) noexcept {
     const float effectiveAspect = std::max(viewportAspectRatio, 0.25f);
     const float clampedZoom = std::clamp(flatZoom, 1.0f, 8.0f);
     const float baseHalfHeight = std::min(0.84f, 0.92f * effectiveAspect * 0.5f);
@@ -22,10 +19,7 @@ glm::vec2 computeOrbitalFlatMapScale(
     return glm::vec2{scaleX, scaleY};
 }
 
-float clampOrbitalFlatMapCenterLatitude(
-    float centerLatitudeRadians,
-    float verticalProjectionScale
-) noexcept {
+float clampOrbitalFlatMapCenterLatitude(float centerLatitudeRadians, float verticalProjectionScale) noexcept {
     constexpr float poleLatitudeRadians = std::numbers::pi_v<float> * 0.5f;
     // One viewport half-height spans the inverse projection scale in fractions of a pole latitude.
     const float maximumCenterLatitudeRadians =
@@ -33,17 +27,11 @@ float clampOrbitalFlatMapCenterLatitude(
     return std::clamp(centerLatitudeRadians, -maximumCenterLatitudeRadians, maximumCenterLatitudeRadians);
 }
 
-GlobeRaycastHit raycastOrbitalFlatMap(
-    float normalizedScreenX,
-    float normalizedScreenY,
-    float viewportAspectRatio,
-    float flatCenterLongitudeRadians,
-    float flatCenterLatitudeRadians,
-    float flatZoom
-) noexcept {
+GlobeRaycastHit raycastOrbitalFlatMap(float normalizedScreenX, float normalizedScreenY, float viewportAspectRatio,
+                                      float flatCenterLongitudeRadians, float flatCenterLatitudeRadians,
+                                      float flatZoom) noexcept {
     const bool pointerInsideViewport =
-        normalizedScreenX >= 0.0f && normalizedScreenX < 1.0f &&
-        normalizedScreenY >= 0.0f && normalizedScreenY < 1.0f;
+        normalizedScreenX >= 0.0f && normalizedScreenX < 1.0f && normalizedScreenY >= 0.0f && normalizedScreenY < 1.0f;
     if (!pointerInsideViewport) {
         return GlobeRaycastHit{};
     }
@@ -61,15 +49,11 @@ GlobeRaycastHit raycastOrbitalFlatMap(
     if (std::abs(relativeEastLongitudeRadians) > piDouble || std::abs(latitudeRadians) > piDouble * 0.5) {
         return GlobeRaycastHit{};
     }
-    const double eastLongitudeRadians = std::remainder(
-        relativeEastLongitudeRadians + static_cast<double>(flatCenterLongitudeRadians),
-        2.0 * piDouble
-    );
+    const double eastLongitudeRadians =
+        std::remainder(relativeEastLongitudeRadians + static_cast<double>(flatCenterLongitudeRadians), 2.0 * piDouble);
     // Delegate to the single canonical East-positive ECEF geographic conversion in @simulation.
     const simulation::math::Vector3Double rawDirection = simulation::sphere::computeDirectionFromGeographicDegrees(
-        latitudeRadians * radiansToDegrees,
-        eastLongitudeRadians * radiansToDegrees
-    );
+        latitudeRadians * radiansToDegrees, eastLongitudeRadians * radiansToDegrees);
     return GlobeRaycastHit{
         true,
         simulation::math::normalizeVector(rawDirection),

@@ -20,19 +20,16 @@ DiagnosticHud::~DiagnosticHud() {
     shutdown();
 }
 
-bool DiagnosticHud::initialize(
-    const render::device::GraphicsDevice& graphicsDevice,
-    std::uint32_t viewportWidthPixels,
-    std::uint32_t viewportHeightPixels,
-    float displayDensityScale,
-    const char* documentPath
-) {
+bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDevice, std::uint32_t viewportWidthPixels,
+                               std::uint32_t viewportHeightPixels, float displayDensityScale,
+                               const char* documentPath) {
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
     displayDensityScale_ = (displayDensityScale > 0.0f) ? displayDensityScale : 1.0f;
 
     if (isInterfaceLibraryActive) {
-        std::fprintf(stderr, "[interface] DiagnosticHud::initialize rejected while another RmlUi instance is active.\n");
+        std::fprintf(stderr,
+                     "[interface] DiagnosticHud::initialize rejected while another RmlUi instance is active.\n");
         return false;
     }
 
@@ -55,10 +52,9 @@ bool DiagnosticHud::initialize(
     Rml::LoadFontFace("fonts/Inter.ttf", true);
     Rml::LoadFontFace("fonts/JetBrainsMono-Medium.ttf", false);
 
-    context_ = Rml::CreateContext(
-        "derivean-diagnostics-overlay",
-        Rml::Vector2i(static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_))
-    );
+    context_ =
+        Rml::CreateContext("derivean-diagnostics-overlay", Rml::Vector2i(static_cast<int>(viewportWidthPixels_),
+                                                                         static_cast<int>(viewportHeightPixels_)));
     if (context_ == nullptr) {
         shutdown();
         return false;
@@ -110,16 +106,14 @@ void DiagnosticHud::shutdown() noexcept {
     renderBackend_.shutdown();
 }
 
-void DiagnosticHud::resizeViewport(
-    std::uint32_t viewportWidthPixels,
-    std::uint32_t viewportHeightPixels,
-    float displayDensityScale
-) {
+void DiagnosticHud::resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
+                                   float displayDensityScale) {
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
     displayDensityScale_ = (displayDensityScale > 0.0f) ? displayDensityScale : 1.0f;
     if (context_ != nullptr) {
-        context_->SetDimensions(Rml::Vector2i(static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)));
+        context_->SetDimensions(
+            Rml::Vector2i(static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)));
         context_->SetDensityIndependentPixelRatio(displayDensityScale_);
     }
     if (planetSurfaceInspector_) {

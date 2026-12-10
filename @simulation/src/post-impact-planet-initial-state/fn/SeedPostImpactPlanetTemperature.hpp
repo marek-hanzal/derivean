@@ -1,8 +1,8 @@
 #pragma once
 
-#include "post-impact-planet/schema/PostImpactPlanetColumn.hpp"
-#include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
 #include "mixture-cooling/schema/MixtureEnthalpyTable.hpp"
+#include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
+#include "post-impact-planet/schema/PostImpactPlanetColumn.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <array>
@@ -14,6 +14,7 @@ namespace derivean::simulation::postImpact {
     const sphere::VoronoiSphereGrid& grid, std::uint64_t seed) noexcept;
 
 [[nodiscard]] bool applyPostImpactColumnTemperatureOffset(PostImpactPlanetColumn& column,
-    const mixtureCooling::MixtureEnthalpyTable& table, double surfaceOffsetKelvin) noexcept;
+                                                          const mixtureCooling::MixtureEnthalpyTable& table,
+                                                          double surfaceOffsetKelvin) noexcept;
 
 } // namespace derivean::simulation::postImpact

@@ -11,70 +11,47 @@ namespace derivean::application::input {
 
 void constrainFlatMapLatitude(engine::camera::CameraState& camera, float viewportAspectRatio) noexcept {
     const auto projectionScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
-    camera.orbitalFlatCenterLatRadians = engine::globe::clampOrbitalFlatMapCenterLatitude(
-        camera.orbitalFlatCenterLatRadians, projectionScale.y
-    );
+    camera.orbitalFlatCenterLatRadians =
+        engine::globe::clampOrbitalFlatMapCenterLatitude(camera.orbitalFlatCenterLatRadians, projectionScale.y);
 }
 
-void applyOrbitalPointerDrag(
-    engine::camera::CameraState& camera,
-    const SDL_MouseMotionEvent& motion,
-    float windowWidth,
-    float windowHeight,
-    float aspectRatio
-) {
+void applyOrbitalPointerDrag(engine::camera::CameraState& camera, const SDL_MouseMotionEvent& motion, float windowWidth,
+                             float windowHeight, float aspectRatio) {
     if (camera.orbitalFlatMapEnabled) {
         constexpr float halfTurnRadians = std::numbers::pi_v<float>;
-        const glm::vec2 projectionScale = engine::globe::computeOrbitalFlatMapScale(
-            aspectRatio,
-            camera.orbitalFlatZoom
-        );
+        const glm::vec2 projectionScale =
+            engine::globe::computeOrbitalFlatMapScale(aspectRatio, camera.orbitalFlatZoom);
         const float horizontalMotion = 2.0f * motion.xrel / windowWidth;
         const float verticalMotion = -2.0f * motion.yrel / windowHeight;
         const float longitudeMotionRadians =
             (horizontalMotion / std::max(projectionScale.x, 1.0e-5f)) * halfTurnRadians;
         const float latitudeMotionRadians =
             (verticalMotion / std::max(projectionScale.y, 1.0e-5f)) * (halfTurnRadians * 0.5f);
-        camera.orbitalFlatCenterLonRadians = std::remainder(
-            camera.orbitalFlatCenterLonRadians - longitudeMotionRadians,
-            2.0f * halfTurnRadians
-        );
+        camera.orbitalFlatCenterLonRadians =
+            std::remainder(camera.orbitalFlatCenterLonRadians - longitudeMotionRadians, 2.0f * halfTurnRadians);
         camera.orbitalFlatCenterLatRadians = engine::globe::clampOrbitalFlatMapCenterLatitude(
-            camera.orbitalFlatCenterLatRadians - latitudeMotionRadians, projectionScale.y
-        );
+            camera.orbitalFlatCenterLatRadians - latitudeMotionRadians, projectionScale.y);
     } else {
-        const float altitudeRatio = std::max(
-            0.08f,
-            (camera.orbitalDistanceUnits - engine::globe::orbitalGlobeRenderRadius) /
-                engine::globe::orbitalGlobeRenderRadius
-        );
+        const float altitudeRatio =
+            std::max(0.08f, (camera.orbitalDistanceUnits - engine::globe::orbitalGlobeRenderRadius) /
+                                engine::globe::orbitalGlobeRenderRadius);
         const float dragRadiansPerPixel =
-            (2.0f * altitudeRatio * std::tan(0.5f * camera.verticalFieldOfViewRadians)) /
-            windowHeight;
+            (2.0f * altitudeRatio * std::tan(0.5f * camera.verticalFieldOfViewRadians)) / windowHeight;
         const float orbitScale = dragRadiansPerPixel * 0.85f;
         camera.orbitalAzimuthRadians += motion.xrel * orbitScale;
-        camera.orbitalElevationRadians = std::clamp(
-            camera.orbitalElevationRadians + motion.yrel * orbitScale,
-            -1.48f,
-            1.48f
-        );
+        camera.orbitalElevationRadians =
+            std::clamp(camera.orbitalElevationRadians + motion.yrel * orbitScale, -1.48f, 1.48f);
     }
 }
 
 void applyOrbitalScroll(engine::camera::CameraState& camera, float wheelDelta, float aspectRatio) {
     if (camera.orbitalFlatMapEnabled) {
-        camera.orbitalFlatZoom = std::clamp(
-            camera.orbitalFlatZoom * std::pow(1.12f, wheelDelta),
-            1.0f,
-            8.0f
-        );
+        camera.orbitalFlatZoom = std::clamp(camera.orbitalFlatZoom * std::pow(1.12f, wheelDelta), 1.0f, 8.0f);
         constrainFlatMapLatitude(camera, aspectRatio);
     } else {
-        camera.orbitalDistanceUnits = std::clamp(
-            camera.orbitalDistanceUnits * std::pow(0.90f, wheelDelta),
-            engine::globe::minimumOrbitalGlobeCameraDistanceUnits,
-            engine::globe::maximumOrbitalGlobeCameraDistanceUnits
-        );
+        camera.orbitalDistanceUnits = std::clamp(camera.orbitalDistanceUnits * std::pow(0.90f, wheelDelta),
+                                                 engine::globe::minimumOrbitalGlobeCameraDistanceUnits,
+                                                 engine::globe::maximumOrbitalGlobeCameraDistanceUnits);
     }
 }
 

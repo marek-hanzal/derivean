@@ -14,23 +14,31 @@ namespace derivean::simulation::chronology {
     return time::compareSimulationClocks(confirmed, planetGenerationEnd) >= 0;
 }
 
-[[nodiscard]] inline std::optional<time::SimulationClock> planPlanetAdvance(
-    const time::SimulationClock& confirmed, double seconds) noexcept {
-    if (!std::isfinite(seconds) || seconds <= 0.0) return std::nullopt;
+[[nodiscard]] inline std::optional<time::SimulationClock> planPlanetAdvance(const time::SimulationClock& confirmed,
+                                                                            double seconds) noexcept {
+    if (!std::isfinite(seconds) || seconds <= 0.0) {
+        return std::nullopt;
+    }
     const bool livePlay = isPlanetGenerationComplete(confirmed);
-    if (livePlay && seconds > maximumLiveAdvanceSeconds) return std::nullopt;
+    if (livePlay && seconds > maximumLiveAdvanceSeconds) {
+        return std::nullopt;
+    }
     // Saturate before adding an arbitrarily large generation request to the clock.
-    if (!livePlay && seconds >= planetGenerationEnd.epochSeconds) return planetGenerationEnd;
+    if (!livePlay && seconds >= planetGenerationEnd.epochSeconds) {
+        return planetGenerationEnd;
+    }
     const auto target = time::advanceSimulationClock(confirmed, seconds);
-    if (!livePlay && time::compareSimulationClocks(target, planetGenerationEnd) >= 0) return planetGenerationEnd;
+    if (!livePlay && time::compareSimulationClocks(target, planetGenerationEnd) >= 0) {
+        return planetGenerationEnd;
+    }
     return time::compareSimulationClocks(target, confirmed) > 0 ? std::optional{target} : std::nullopt;
 }
 
 // Requested publication endpoints for an in-progress advance. The solver owns its physical step size.
 // During 0 -> 4.5 Gyr generation, publish progressive early-Hadean cooling frames and geological eon
 // milestones so the globe and progress bar visibly evolve rather than blocking on a single 1 Myr jump.
-[[nodiscard]] inline time::SimulationClock nextPlanetAdvancePublication(
-    const time::SimulationClock& confirmed, const time::SimulationClock& target) noexcept {
+[[nodiscard]] inline time::SimulationClock nextPlanetAdvancePublication(const time::SimulationClock& confirmed,
+                                                                        const time::SimulationClock& target) noexcept {
     if (isPlanetGenerationComplete(confirmed)) {
         constexpr double livePublicationSeconds = 60.0;
         const auto sample = time::advanceSimulationClock(confirmed, livePublicationSeconds);

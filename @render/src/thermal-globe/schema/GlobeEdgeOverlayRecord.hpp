@@ -8,6 +8,7 @@ namespace derivean::render::world {
 struct alignas(16) GlobeEdgeOverlayRecord {
     glm::vec4 colorAndWeight{0.0f, 0.0f, 0.0f, 0.0f};
 };
+
 static_assert(sizeof(GlobeEdgeOverlayRecord) == 16U);
 
 } // namespace derivean::render::world

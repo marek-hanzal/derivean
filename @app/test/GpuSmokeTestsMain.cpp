@@ -37,8 +37,8 @@ int main(int argumentCount, char** argumentValues) {
     }
 
     const bool passed = onlySuite != nullptr
-        ? application::test::runSelectedGpuContract(onlySuite, {graphicsDevice, hiddenWindow})
-        : application::test::runGpuSmokeBenchmark(graphicsDevice, hiddenWindow);
+                            ? application::test::runSelectedGpuContract(onlySuite, {graphicsDevice, hiddenWindow})
+                            : application::test::runGpuSmokeBenchmark(graphicsDevice, hiddenWindow);
     graphicsDevice.shutdown();
     SDL_DestroyWindow(hiddenWindow);
     SDL_Quit();

@@ -9,21 +9,13 @@
 namespace derivean::simulation::secularThermal {
 
 ImplicitSurfaceSkinSolution solveImplicitSurfaceSkinTemperatureKelvin(
-    double previousSurfaceTemperatureKelvin,
-    double mantlePotentialTemperatureKelvin,
-    double mantleMeltFraction,
-    double absorbedSolarFluxWattsPerSquareMeter,
-    double maximumAllowableGeothermalFluxWattsPerSquareMeter,
-    double stepDeltaSeconds
-) noexcept {
-    if (!std::isfinite(previousSurfaceTemperatureKelvin) ||
-        !std::isfinite(mantlePotentialTemperatureKelvin) ||
-        !std::isfinite(mantleMeltFraction) ||
-        !std::isfinite(absorbedSolarFluxWattsPerSquareMeter) ||
-        !std::isfinite(maximumAllowableGeothermalFluxWattsPerSquareMeter) ||
-        !std::isfinite(stepDeltaSeconds) ||
-        stepDeltaSeconds <= 0.0 ||
-        absorbedSolarFluxWattsPerSquareMeter < 0.0 ||
+    double previousSurfaceTemperatureKelvin, double mantlePotentialTemperatureKelvin, double mantleMeltFraction,
+    double absorbedSolarFluxWattsPerSquareMeter, double maximumAllowableGeothermalFluxWattsPerSquareMeter,
+    double stepDeltaSeconds) noexcept {
+    if (!std::isfinite(previousSurfaceTemperatureKelvin) || !std::isfinite(mantlePotentialTemperatureKelvin) ||
+        !std::isfinite(mantleMeltFraction) || !std::isfinite(absorbedSolarFluxWattsPerSquareMeter) ||
+        !std::isfinite(maximumAllowableGeothermalFluxWattsPerSquareMeter) || !std::isfinite(stepDeltaSeconds) ||
+        stepDeltaSeconds <= 0.0 || absorbedSolarFluxWattsPerSquareMeter < 0.0 ||
         maximumAllowableGeothermalFluxWattsPerSquareMeter < 0.0) {
         return ImplicitSurfaceSkinSolution{};
     }
@@ -44,20 +36,14 @@ ImplicitSurfaceSkinSolution solveImplicitSurfaceSkinTemperatureKelvin(
         const double candidateTemperature = baseTemperature + deltaTemperature;
         double negativeGeothermalDerivative = 0.0;
         const double geothermalFlux = evaluateMantleGeothermalHeatFlux(
-            exchangeParameters,
-            candidateTemperature,
-            maximumAllowableGeothermalFluxWattsPerSquareMeter,
-            &negativeGeothermalDerivative
-        );
+            exchangeParameters, candidateTemperature, maximumAllowableGeothermalFluxWattsPerSquareMeter,
+            &negativeGeothermalDerivative);
         double outgoingDerivative = 0.0;
-        const double outgoingFlux = evaluateSurfaceOutgoingLongwaveFlux(
-            exchangeParameters,
-            candidateTemperature,
-            &outgoingDerivative
-        );
+        const double outgoingFlux =
+            evaluateSurfaceOutgoingLongwaveFlux(exchangeParameters, candidateTemperature, &outgoingDerivative);
         return ResidualSample{
-            .residual = skinRatePerKelvin * deltaTemperature + outgoingFlux -
-                geothermalFlux - absorbedSolarFluxWattsPerSquareMeter,
+            .residual = skinRatePerKelvin * deltaTemperature + outgoingFlux - geothermalFlux -
+                        absorbedSolarFluxWattsPerSquareMeter,
             .derivative = skinRatePerKelvin + outgoingDerivative + negativeGeothermalDerivative,
             .geothermalFlux = geothermalFlux,
             .outgoingFlux = outgoingFlux,
@@ -157,9 +143,8 @@ ImplicitSurfaceSkinSolution solveImplicitSurfaceSkinTemperatureKelvin(
         const double deltaScale = std::max(std::abs(deltaEstimate), 1.0e-18);
         if (bracketedLow && bracketedHigh &&
             (bracketWidth <= 1.0e-14 * deltaScale || stepChange <= 1.0e-15 * deltaScale)) {
-            converged = std::abs(sample.residual) <= 1.0e-9 * std::max({
-                1.0, absorbedSolarFluxWattsPerSquareMeter, sample.outgoingFlux, sample.geothermalFlux
-            });
+            converged = std::abs(sample.residual) <= 1.0e-9 * std::max({1.0, absorbedSolarFluxWattsPerSquareMeter,
+                                                                        sample.outgoingFlux, sample.geothermalFlux});
             break;
         }
     }

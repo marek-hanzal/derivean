@@ -21,7 +21,7 @@ namespace derivean::render::world {
 // per-step visual fields (colors, tangent vectors, and Voronoi edge overlays).
 // Upload cache state commits only when finishSubmission(true) confirms GPU command submission.
 class ThermalGlobeStorageBuffers {
-public:
+  public:
     ThermalGlobeStorageBuffers() = default;
     ~ThermalGlobeStorageBuffers();
 
@@ -31,13 +31,9 @@ public:
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     void release() noexcept;
 
-    [[nodiscard]] bool prepareForMap(
-        SDL_GPUCommandBuffer* commandBuffer,
-        const PlanetSurfaceMap* regionalMap,
-        engine::camera::OrbitalDiagnosticOverlayMode mapMode,
-        bool showVectorOverlay,
-        bool showEdgeOverlay
-    );
+    [[nodiscard]] bool prepareForMap(SDL_GPUCommandBuffer* commandBuffer, const PlanetSurfaceMap* regionalMap,
+                                     engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showVectorOverlay,
+                                     bool showEdgeOverlay);
 
     void finishSubmission(bool wasSubmitted) noexcept;
     void bind(SDL_GPURenderPass* renderPass) const noexcept;
@@ -46,7 +42,7 @@ public:
         return hasPendingTopologyUpload_ ? pendingRootHierarchyNodeIndices_ : rootHierarchyNodeIndices_;
     }
 
-private:
+  private:
     SDL_GPUDevice* graphicsDeviceHandle_ = nullptr;
     ResizableStorageBuffer cellTopology_{};
     ResizableStorageBuffer delaunayTriangles_{};

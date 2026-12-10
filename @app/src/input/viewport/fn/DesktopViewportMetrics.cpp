@@ -18,8 +18,10 @@ std::optional<DesktopViewport> readDesktopViewport(SDL_Window* window) noexcept 
         return std::nullopt;
     }
     return DesktopViewport{
-        windowWidth, windowHeight,
-        static_cast<std::uint32_t>(pixelWidth), static_cast<std::uint32_t>(pixelHeight),
+        windowWidth,
+        windowHeight,
+        static_cast<std::uint32_t>(pixelWidth),
+        static_cast<std::uint32_t>(pixelHeight),
     };
 }
 

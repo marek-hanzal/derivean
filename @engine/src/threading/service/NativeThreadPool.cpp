@@ -38,27 +38,33 @@ void NativeThreadPool::stopWorkers() noexcept {
     }
 }
 
-void NativeThreadPool::executeParallelFor(
-    std::uint32_t itemCount,
-    const std::function<void(std::uint32_t)>& taskFunction
-) {
-    executeParallelFor(itemCount, [&](std::uint32_t itemIndex, std::uint32_t) { taskFunction(itemIndex); });
+void NativeThreadPool::executeParallelFor(std::uint32_t itemCount,
+                                          const std::function<void(std::uint32_t)>& taskFunction) {
+    executeParallelFor(itemCount, [&](std::uint32_t itemIndex, std::uint32_t) {
+        taskFunction(itemIndex);
+    });
 }
 
 void NativeThreadPool::runParallelItems(const ParallelTask& task, std::uint32_t itemCount, std::uint32_t workerSlot) {
     const std::uint32_t batchSize = std::max(1U, itemCount / (4U * (workerCount() + 1U)));
     while (true) {
         const auto first = nextParallelItem_.fetch_add(batchSize, std::memory_order_relaxed);
-        if (first >= itemCount) return;
+        if (first >= itemCount) {
+            return;
+        }
         const auto end = std::min<std::uint64_t>(itemCount, first + batchSize);
-        for (auto itemIndex = first; itemIndex < end; ++itemIndex) task(static_cast<std::uint32_t>(itemIndex), workerSlot);
+        for (auto itemIndex = first; itemIndex < end; ++itemIndex) {
+            task(static_cast<std::uint32_t>(itemIndex), workerSlot);
+        }
     }
 }
 
 void NativeThreadPool::executeParallelFor(std::uint32_t itemCount, const ParallelTask& taskFunction) {
     const std::lock_guard serialBatches(batchMutex_);
     if (itemCount <= 1U || workerThreads_.empty()) {
-        for (std::uint32_t itemIndex = 0; itemIndex < itemCount; ++itemIndex) taskFunction(itemIndex, 0U);
+        for (std::uint32_t itemIndex = 0; itemIndex < itemCount; ++itemIndex) {
+            taskFunction(itemIndex, 0U);
+        }
         return;
     }
     const auto requestedWorkers = std::min(itemCount - 1U, workerCount());
@@ -71,20 +77,28 @@ void NativeThreadPool::executeParallelFor(std::uint32_t itemCount, const Paralle
         parallelWorkerTickets_ = requestedWorkers;
         ++parallelBatchGeneration_;
     }
-    for (std::uint32_t worker = 0; worker < requestedWorkers; ++worker) wakeWorkersCondition_.notify_one();
+    for (std::uint32_t worker = 0; worker < requestedWorkers; ++worker) {
+        wakeWorkersCondition_.notify_one();
+    }
     // Only workers that actually claimed a ticket need to complete the batch.
     // Close admission after the calling thread has claimed all outstanding items.
     try {
         runParallelItems(taskFunction, itemCount, 0U);
     } catch (...) {
         const std::lock_guard lock(queueMutex_);
-        if (!parallelFailure_) parallelFailure_ = std::current_exception();
+        if (!parallelFailure_) {
+            parallelFailure_ = std::current_exception();
+        }
     }
     std::unique_lock lock(queueMutex_);
     parallelWorkerTickets_ = 0U;
-    batchFinishedCondition_.wait(lock, [this] { return activeParallelWorkers_ == 0U; });
+    batchFinishedCondition_.wait(lock, [this] {
+        return activeParallelWorkers_ == 0U;
+    });
     activeParallelTask_ = nullptr;
-    if (parallelFailure_) std::rethrow_exception(parallelFailure_);
+    if (parallelFailure_) {
+        std::rethrow_exception(parallelFailure_);
+    }
 }
 
 void NativeThreadPool::enqueueBackgroundTask(std::function<void()> backgroundTask) {
@@ -145,7 +159,9 @@ void NativeThreadPool::workerLoop(std::uint32_t workerSlot) {
                 failure = std::current_exception();
             }
             const std::lock_guard lock(queueMutex_);
-            if (failure && !parallelFailure_) parallelFailure_ = failure;
+            if (failure && !parallelFailure_) {
+                parallelFailure_ = failure;
+            }
             activeParallelWorkers_ -= 1U;
             if (activeParallelWorkers_ == 0U) {
                 batchFinishedCondition_.notify_all();

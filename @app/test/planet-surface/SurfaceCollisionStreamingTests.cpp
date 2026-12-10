@@ -2,13 +2,13 @@
 
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "post-impact-planet/fn/PostImpactPlanetGrid.hpp"
-#include <glm/geometric.hpp>
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include <glm/geometric.hpp>
 
 #include <algorithm>
 #include <array>
@@ -30,7 +30,7 @@ bool verifySurfaceCollisionStreaming() {
     };
     const auto center = glm::normalize(vector(boundary.voronoiStartDirection) + vector(boundary.voronoiEndDirection));
     const auto east = glm::normalize(vector(grid.cellDirections[boundary.secondCellIndex]) -
-        vector(grid.cellDirections[boundary.firstCellIndex]));
+                                     vector(grid.cellDirections[boundary.firstCellIndex]));
     SurfaceRelief relief{};
     relief.regions.emplace();
     relief.regions->columns[boundary.secondCellIndex] = cliff;
@@ -47,16 +47,16 @@ bool verifySurfaceCollisionStreaming() {
         advanceSurfaceExplorer(collision, explorer, cruise, radius, gravity, 100000.0, seconds, &relief);
     };
     const auto eastOfBoundary = [&] {
-        const auto direction = surfaceDirectionToWorld(explorer, {explorer.chartMeters.x / radius, 1.0, explorer.chartMeters.y / radius});
+        const auto direction =
+            surfaceDirectionToWorld(explorer, {explorer.chartMeters.x / radius, 1.0, explorer.chartMeters.y / radius});
         return radius * glm::dot(direction, east);
     };
     moveEast(0.1);
-    const bool stoppedBeforeWall = eastOfBoundary() < 0.0 &&
-        eastOfBoundary() > -1.0 && explorer.altitudeMeters == 0.0;
+    const bool stoppedBeforeWall = eastOfBoundary() < 0.0 && eastOfBoundary() > -1.0 && explorer.altitudeMeters == 0.0;
     const bool reanchored = explorer.surfaceGridOriginCells != glm::uvec2{};
     moveEast(0.1);
-    const bool rebuiltAfterReanchor = eastOfBoundary() < 0.0 &&
-        eastOfBoundary() > -1.0 && explorer.altitudeMeters == 0.0;
+    const bool rebuiltAfterReanchor =
+        eastOfBoundary() < 0.0 && eastOfBoundary() > -1.0 && explorer.altitudeMeters == 0.0;
     relief.regions->columns.fill(flat);
     collision.invalidateTerrain();
     moveEast(0.1);
@@ -76,9 +76,9 @@ bool verifySurfaceCollisionStreaming() {
     }
     std::ranges::sort(durationsMilliseconds);
     std::printf("[surface-collision] fast wall=%d reanchor=%d wall after reanchor=%d refreshed terrain=%d, "
-        "streamed flight median %.3f ms max %.3f ms\n", stoppedBeforeWall, reanchored,
-        rebuiltAfterReanchor, replacedGeometry, durationsMilliseconds[durationsMilliseconds.size() / 2],
-        durationsMilliseconds.back());
+                "streamed flight median %.3f ms max %.3f ms\n",
+                stoppedBeforeWall, reanchored, rebuiltAfterReanchor, replacedGeometry,
+                durationsMilliseconds[durationsMilliseconds.size() / 2], durationsMilliseconds.back());
     return stoppedBeforeWall && reanchored && rebuiltAfterReanchor && replacedGeometry;
 }
 

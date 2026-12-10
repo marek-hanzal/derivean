@@ -1,7 +1,7 @@
 #include "GpuContractTests.hpp"
 
-#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-inspector/schema/PlanetSurfaceInspectorReading.hpp"
@@ -40,11 +40,15 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     constexpr float pixelDensity = 2.0f;
     ui::DiagnosticHud inspector;
     if (!inspector.initialize(graphicsDevice, 2880, 1800, pixelDensity, "ui/planet-surface.rml") ||
-        !inspector.initializePlanetSurfaceInspector()) return false;
+        !inspector.initializePlanetSurfaceInspector()) {
+        return false;
+    }
 
     auto* context = Rml::GetContext("derivean-diagnostics-overlay");
     auto* document = context ? context->GetDocument(0) : nullptr;
-    if (!document) return false;
+    if (!document) {
+        return false;
+    }
     context->SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant, 1.0f);
     const auto element = [&](const char* identifier) {
         return document->GetElementById(identifier);
@@ -52,7 +56,9 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     const auto click = [&](const char* identifier) {
         context->Update();
         auto* button = element(identifier);
-        if (!button || !button->IsVisible(true)) return false;
+        if (!button || !button->IsVisible(true)) {
+            return false;
+        }
         const auto point = center(*button) / pixelDensity;
         const bool pressed = inspector.processMouseButtonDown(point.x, point.y, 0);
         const bool released = inspector.processMouseButtonUp(point.x, point.y, 0);
@@ -64,22 +70,27 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
         auto* toolbar = element("surface-time-controls");
         auto* clock = element("surface-clock");
         if (!toolbar || !clock || element("surface-inspect-toggle") != nullptr ||
-            element("surface-lunar-phase") != nullptr) return false;
+            element("surface-lunar-phase") != nullptr) {
+            return false;
+        }
         const float row = center(*element("reset-time")).y;
-        constexpr std::array buttons{"jump-one-day", "jump-ten-days", "jump-hundred-days", "jump-ten-years",
-            "jump-thousand-years", "jump-hundred-thousand-years", "live-time", "pause-time"};
+        constexpr std::array buttons{"jump-one-day",   "jump-ten-days",       "jump-hundred-days",
+                                     "jump-ten-years", "jump-thousand-years", "jump-hundred-thousand-years",
+                                     "live-time",      "pause-time"};
         bool inlineControls = true;
         for (const char* identifier : buttons) {
             auto* button = element(identifier);
             inlineControls &= button && std::abs(center(*button).y - row) <= 1.0f;
         }
-        const bool separated = topLeft(*clock).x >= bottomRight(*toolbar).x || topLeft(*clock).y >= bottomRight(*toolbar).y;
+        const bool separated =
+            topLeft(*clock).x >= bottomRight(*toolbar).x || topLeft(*clock).y >= bottomRight(*toolbar).y;
         const bool clockAlignedTop = !expectInlineClock || std::abs(topLeft(*clock).y - topLeft(*toolbar).y) <= 6.0f;
         const bool clockCentered = std::abs(center(*clock).x - static_cast<float>(viewport.pixelWidth) * 0.5f) <= 4.0f;
         if (!inlineControls || !separated || !clockAlignedTop || !clockCentered) {
-            std::printf("[surface-hud-layout] %d px: inline=%d separated=%d topAligned=%d centered=%d toolbarY=%.1f clockY=%.1f clockCenterX=%.1f\n",
-                viewport.windowWidth, inlineControls, separated, clockAlignedTop, clockCentered,
-                topLeft(*toolbar).y, topLeft(*clock).y, center(*clock).x);
+            std::printf("[surface-hud-layout] %d px: inline=%d separated=%d topAligned=%d centered=%d toolbarY=%.1f "
+                        "clockY=%.1f clockCenterX=%.1f\n",
+                        viewport.windowWidth, inlineControls, separated, clockAlignedTop, clockCentered,
+                        topLeft(*toolbar).y, topLeft(*clock).y, center(*clock).x);
         }
         return inlineControls && separated && clockAlignedTop && clockCentered;
     };
@@ -95,25 +106,34 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     inspector.publishPlanetSurfaceOverlay(false, true, false, false, false);
     context->Update();
     const bool quiet = !element("surface-inspector")->IsVisible(true) && !element("surface-shear-card") &&
-        !element("surface-planet-size")->IsVisible(true) && element("surface-crosshair")->IsVisible(true) &&
-        element("surface-clock-state")->GetInnerRML() == "Paused" && element("simulation-time")->GetInnerRML() == "100.00 ky";
+                       !element("surface-planet-size")->IsVisible(true) &&
+                       element("surface-crosshair")->IsVisible(true) &&
+                       element("surface-clock-state")->GetInnerRML() == "Paused" &&
+                       element("simulation-time")->GetInnerRML() == "100.00 ky";
 
-    if (!click("finish-planet-generation")) return false;
+    if (!click("finish-planet-generation")) {
+        return false;
+    }
     const auto finishControl = inspector.consumePendingTimeControl();
     if (!finishControl || finishControl->action != orbit::DesktopTimeControl::Action::Jump ||
-        finishControl->durationSeconds != simulation::chronology::planetGenerationEnd.epochSeconds) return false;
+        finishControl->durationSeconds != simulation::chronology::planetGenerationEnd.epochSeconds) {
+        return false;
+    }
 
     const simulation::astronomy::PlanetaryAstronomyState sun{};
     inspector.publishSurfaceSolarClock({}, 0.0, sun);
     const bool calendarHidden = element("surface-geological-date")->GetInnerRML().empty() &&
-        element("surface-solar-calendar")->GetInnerRML().empty();
+                                element("surface-solar-calendar")->GetInnerRML().empty();
     inspector.publishSurfaceSolarClock(simulation::chronology::planetGenerationEnd, 0.0, sun);
     inspector.publishPlanetSurfaceOverlay(false, true, false, false, false, true);
     context->Update();
     const bool calendarAtSolstice = element("surface-geological-date")->GetInnerRML() == "21 Dec 0000" &&
-        element("surface-solar-calendar")->GetInnerRML() == "00:00:00" &&
-        element("jump-one-year")->IsVisible(true) && !element("finish-planet-generation")->IsVisible(true);
-    if (!calendarHidden || !calendarAtSolstice) return false;
+                                    element("surface-solar-calendar")->GetInnerRML() == "00:00:00" &&
+                                    element("jump-one-year")->IsVisible(true) &&
+                                    !element("finish-planet-generation")->IsVisible(true);
+    if (!calendarHidden || !calendarAtSolstice) {
+        return false;
+    }
     inspector.publishSurfaceSolarClock({}, 0.0, sun);
     inspector.publishPlanetSurfaceOverlay(false, true, false, false, false);
 
@@ -128,36 +148,44 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     const bool repeatIgnored = !inspector.takePlanetSurfaceInspectorVisibilityChange();
     inspector.publishPostImpactPlanetOrigin({43, 3757.0, 4243.0});
     inspector.publishPlanetSurfaceReadings({
-        .playerDirection = {1.0, 0.0, 0.0}, .regionIndex = 14, .regionalTemperatureKelvin = 123.0,
-        .regionalSolidDepthMeters = 0.25, .groundElevationMeters = -8.3125, .altitudeMeters = 10.0,
-        .verticalMetersPerSecond = -2.0, .cruiseMetersPerSecond = 20.0, .flying = false, .visibleSurfaceChunks = 1234,
+        .playerDirection = {1.0, 0.0, 0.0},
+        .regionIndex = 14,
+        .regionalTemperatureKelvin = 123.0,
+        .regionalSolidDepthMeters = 0.25,
+        .groundElevationMeters = -8.3125,
+        .altitudeMeters = 10.0,
+        .verticalMetersPerSecond = -2.0,
+        .cruiseMetersPerSecond = 20.0,
+        .flying = false,
+        .visibleSurfaceChunks = 1234,
     });
     context->Update();
     const bool location = element("surface-inspector-location")->IsVisible(true) &&
-        element("impact-seed")->GetInnerRML() == "43" &&
-        element("surface-location")->GetInnerRML().find("0.000000° / ") != std::string::npos &&
-        element("surface-region")->GetInnerRML() == "14" &&
-        element("surface-solid-depth")->GetInnerRML() == "25.00 cm" &&
-        element("surface-ground-elevation")->GetInnerRML() == "-8.3125 m" &&
-        element("surface-motion")->GetInnerRML() == "Falling" &&
-        element("surface-vertical-speed")->GetInnerRML() == "-2.00 m/s" &&
-        !element("surface-cruise-speed-row")->IsVisible(true) &&
-        element("surface-visible-chunks")->GetInnerRML() == "1234";
+                          element("impact-seed")->GetInnerRML() == "43" &&
+                          element("surface-location")->GetInnerRML().find("0.000000° / ") != std::string::npos &&
+                          element("surface-region")->GetInnerRML() == "14" &&
+                          element("surface-solid-depth")->GetInnerRML() == "25.00 cm" &&
+                          element("surface-ground-elevation")->GetInnerRML() == "-8.3125 m" &&
+                          element("surface-motion")->GetInnerRML() == "Falling" &&
+                          element("surface-vertical-speed")->GetInnerRML() == "-2.00 m/s" &&
+                          !element("surface-cruise-speed-row")->IsVisible(true) &&
+                          element("surface-visible-chunks")->GetInnerRML() == "1234";
 
     using engine::camera::OrbitalDiagnosticOverlayMode;
     const render::world::PlanetSurfaceMap map{};
     inspector.publishPlanetMap(true, OrbitalDiagnosticOverlayMode::ThermalState, map, 0);
     inspector.publishPlanetSurfaceOverlay(true, false, false, true, false);
     context->Update();
-    const bool global = element("planet-event-panel")->IsVisible(true) && element("surface-map-scale")->IsVisible(true) &&
+    const bool global =
+        element("planet-event-panel")->IsVisible(true) && element("surface-map-scale")->IsVisible(true) &&
         !element("surface-crosshair")->IsVisible(true) && element("surface-clock-state")->GetInnerRML() == "Generating";
     const bool planetPressed = click("surface-inspect-planet");
     context->Update();
     const bool planetVisible = element("surface-inspector-planet")->IsVisible(true);
     if (!planetPressed || !planetVisible) {
         const auto* hover = context->GetHoverElement();
-        std::printf("[surface-hud-layout] Planet tab input=%d page=%d hover=%s\n",
-            planetPressed, planetVisible, hover ? hover->GetId().c_str() : "[none]");
+        std::printf("[surface-hud-layout] Planet tab input=%d page=%d hover=%s\n", planetPressed, planetVisible,
+                    hover ? hover->GetId().c_str() : "[none]");
         return false;
     }
     auto* scroll = element("surface-inspector-scroll");
@@ -167,19 +195,23 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     SurfaceNavigation navigation{.opened = true};
     const auto before = navigation.camera.orbitalDistanceUnits;
     const bool consumed = handleSurfaceNavigation(wheel, nullptr, compactViewport, inspector, navigation, controls,
-        explorer, simulation::postImpact::surfaceRadiusMeters);
+                                                  explorer, simulation::postImpact::surfaceRadiusMeters);
     context->Update();
     const bool scrolling = consumed && navigation.camera.orbitalDistanceUnits == before &&
-        scroll->GetClientWidth() > 0.0f && scroll->GetClientHeight() > 0.0f &&
-        bottomRight(*element("surface-inspector")).y < compactViewport.pixelHeight;
+                           scroll->GetClientWidth() > 0.0f && scroll->GetClientHeight() > 0.0f &&
+                           bottomRight(*element("surface-inspector")).y < compactViewport.pixelHeight;
     key.key.repeat = false;
     static_cast<void>(handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls));
     const bool closed = inspector.takePlanetSurfaceInspectorVisibilityChange() == false;
     context->Update();
-    const bool closeKeepsMap = !element("surface-inspector")->IsVisible(true) && element("surface-map-layers")->IsVisible(true);
-    const bool passed = wide && compact && quiet && keyboard && repeatIgnored && location && global && scrolling && closed && closeKeepsMap;
-    std::printf("[surface-hud-layout] %s | wide=%d compact=%d quiet=%d keyboard=%d location=%d map=%d scroll=%d close=%d\n",
-        passed ? "PASS" : "FAIL", wide, compact, quiet, keyboard && repeatIgnored, location, global, scrolling, closed && closeKeepsMap);
+    const bool closeKeepsMap =
+        !element("surface-inspector")->IsVisible(true) && element("surface-map-layers")->IsVisible(true);
+    const bool passed = wide && compact && quiet && keyboard && repeatIgnored && location && global && scrolling &&
+                        closed && closeKeepsMap;
+    std::printf(
+        "[surface-hud-layout] %s | wide=%d compact=%d quiet=%d keyboard=%d location=%d map=%d scroll=%d close=%d\n",
+        passed ? "PASS" : "FAIL", wide, compact, quiet, keyboard && repeatIgnored, location, global, scrolling,
+        closed && closeKeepsMap);
     return passed;
 }
 

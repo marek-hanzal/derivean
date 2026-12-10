@@ -4,22 +4,29 @@
 #include <array>
 #include <optional>
 
-namespace Rml { class Element; class ElementDocument; }
+namespace Rml {
+class Element;
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application::ui {
 
 class PlanetSurfaceInspectorControls final : public Rml::EventListener {
-public:
+  public:
     ~PlanetSurfaceInspectorControls() override;
     bool attach(Rml::ElementDocument& document);
 
     void toggle();
     void updateLayout(float viewportWidth);
-    [[nodiscard]] bool visible() const noexcept { return visible_; }
+
+    [[nodiscard]] bool visible() const noexcept {
+        return visible_;
+    }
+
     [[nodiscard]] std::optional<bool> takeVisibilityChange() noexcept;
     void ProcessEvent(Rml::Event& event) override;
 
-private:
+  private:
     void selectPage(std::size_t selection);
 
     Rml::Element* header_ = nullptr;

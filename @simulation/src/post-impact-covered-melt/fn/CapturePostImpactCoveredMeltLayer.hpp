@@ -8,7 +8,7 @@
 namespace derivean::simulation::postImpact {
 
 [[nodiscard]] std::optional<PostImpactCoveredMeltLayer> capturePostImpactCoveredMeltLayer(
-    const PostImpactPlanetSession& session, const RegionalCoolingFrame& frame, const PostImpactMeltConnection& connection,
-    const sphere::VoronoiSphereGrid& grid);
+    const PostImpactPlanetSession& session, const RegionalCoolingFrame& frame,
+    const PostImpactMeltConnection& connection, const sphere::VoronoiSphereGrid& grid);
 
 } // namespace derivean::simulation::postImpact

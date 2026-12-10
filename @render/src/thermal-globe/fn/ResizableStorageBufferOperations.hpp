@@ -9,20 +9,11 @@ namespace derivean::render::world {
 
 void releaseResizableStorageBuffer(SDL_GPUDevice* graphicsDevice, ResizableStorageBuffer& slot) noexcept;
 
-[[nodiscard]] bool stageResizableStorageBufferUpload(
-    SDL_GPUDevice* graphicsDevice,
-    ResizableStorageBuffer& slot,
-    const void* sourceData,
-    std::uint32_t byteCount,
-    bool cycleTransfer,
-    bool& reallocatedOut
-) noexcept;
+[[nodiscard]] bool stageResizableStorageBufferUpload(SDL_GPUDevice* graphicsDevice, ResizableStorageBuffer& slot,
+                                                     const void* sourceData, std::uint32_t byteCount,
+                                                     bool cycleTransfer, bool& reallocatedOut) noexcept;
 
-void recordResizableStorageBufferCopy(
-    SDL_GPUCopyPass* copyPass,
-    const ResizableStorageBuffer& slot,
-    std::uint32_t byteCount,
-    bool cycleDestination
-) noexcept;
+void recordResizableStorageBufferCopy(SDL_GPUCopyPass* copyPass, const ResizableStorageBuffer& slot,
+                                      std::uint32_t byteCount, bool cycleDestination) noexcept;
 
 } // namespace derivean::render::world

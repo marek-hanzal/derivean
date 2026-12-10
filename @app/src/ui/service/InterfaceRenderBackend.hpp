@@ -15,10 +15,13 @@ namespace derivean::application::ui {
 
 // RAII SDL_GPU backend implementing Rml::RenderInterface with batched pre-pass uploads.
 class InterfaceRenderBackend final : public Rml::RenderInterface {
-public:
+  public:
     using TransferBufferMapper = decltype(SDL_MapGPUTransferBuffer);
+
     explicit InterfaceRenderBackend(TransferBufferMapper& mapTransferBuffer = SDL_MapGPUTransferBuffer) noexcept
-        : mapTransferBuffer_(mapTransferBuffer) {}
+        : mapTransferBuffer_(mapTransferBuffer) {
+    }
+
     ~InterfaceRenderBackend() override;
 
     InterfaceRenderBackend(const InterfaceRenderBackend&) = delete;
@@ -32,29 +35,21 @@ public:
     // Resolve the recorded upload batch after this frame's command buffer is submitted or cancelled.
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 
-    Rml::CompiledGeometryHandle CompileGeometry(
-        Rml::Span<const Rml::Vertex> vertices,
-        Rml::Span<const int> indices
-    ) override;
-    void RenderGeometry(
-        Rml::CompiledGeometryHandle geometryHandle,
-        Rml::Vector2f translationPixels,
-        Rml::TextureHandle textureHandle
-    ) override;
+    Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
+                                                Rml::Span<const int> indices) override;
+    void RenderGeometry(Rml::CompiledGeometryHandle geometryHandle, Rml::Vector2f translationPixels,
+                        Rml::TextureHandle textureHandle) override;
     void ReleaseGeometry(Rml::CompiledGeometryHandle geometryHandle) override;
 
     Rml::TextureHandle LoadTexture(Rml::Vector2i& textureDimensions, const Rml::String& sourcePath) override;
-    Rml::TextureHandle GenerateTexture(
-        Rml::Span<const Rml::byte> sourceBytes,
-        Rml::Vector2i sourceDimensions
-    ) override;
+    Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> sourceBytes, Rml::Vector2i sourceDimensions) override;
     void ReleaseTexture(Rml::TextureHandle textureHandle) override;
 
     void EnableScissorRegion(bool enableScissor) override;
     void SetScissorRegion(Rml::Rectanglei regionPixels) override;
     void SetTransform(const Rml::Matrix4f* transform) override;
 
-private:
+  private:
     struct CompiledGpuGeometry {
         SDL_GPUBuffer* vertexBuffer = nullptr;
         SDL_GPUBuffer* indexBuffer = nullptr;

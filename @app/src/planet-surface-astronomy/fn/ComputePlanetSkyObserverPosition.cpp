@@ -14,7 +14,7 @@ simulation::math::Vector3Double computePlanetSkyObserverPosition(
     glm::dvec3 position;
     if (navigation.opened && !navigation.camera.orbitalFlatMapEnabled) {
         position = glm::dvec3(engine::camera::computeActiveCameraPosition(navigation.camera)) *
-            (radiusMeters / engine::globe::orbitalGlobeRenderRadius);
+                   (radiusMeters / engine::globe::orbitalGlobeRenderRadius);
     } else {
         const auto view = readSurfaceExplorerView(explorer, radiusMeters, &relief);
         position = surfaceDirectionToWorld(explorer, view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0});

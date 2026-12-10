@@ -12,14 +12,14 @@
 namespace derivean::application {
 
 class SurfaceCoolingWorker {
-public:
+  public:
     SurfaceCoolingWorker();
     ~SurfaceCoolingWorker();
     void request(SurfaceCoolingRequest request);
     void discardPending();
     [[nodiscard]] std::optional<SurfaceCoolingSnapshot> takeReady();
 
-private:
+  private:
     void run(std::stop_token stop);
 
     std::mutex mutex_;

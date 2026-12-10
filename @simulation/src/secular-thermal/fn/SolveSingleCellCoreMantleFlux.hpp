@@ -8,16 +8,10 @@ namespace derivean::simulation::secularThermal {
 // consistent with the lower-mantle enthalpy update H_lower(t + dt) = H_lower0 + q_CMB * dt
 // for a trial core temperature T_CMB, and outputs dq_CMB / dT_CMB for global Newton closure.
 [[nodiscard]] double solveSingleCellImplicitCoreFluxWattsPerSquareMeter(
-    double candidateCoreTemperatureKelvin,
-    double equilibriumMantleEnthalpyJoulesPerSquareMeter,
-    double preCoreMantleEnthalpyJoulesPerSquareMeter,
-    double preCoreMantleTemperatureKelvin,
-    double conductiveSurfaceConductance,
-    double convectiveSurfacePrefactor,
-    const MantleLayerThermalParameters& lowerLayer,
-    double stepDeltaSeconds,
-    double& cubeRootSeedInOut,
-    double& sensitivityToCoreTemperatureOut
-) noexcept;
+    double candidateCoreTemperatureKelvin, double equilibriumMantleEnthalpyJoulesPerSquareMeter,
+    double preCoreMantleEnthalpyJoulesPerSquareMeter, double preCoreMantleTemperatureKelvin,
+    double conductiveSurfaceConductance, double convectiveSurfacePrefactor,
+    const MantleLayerThermalParameters& lowerLayer, double stepDeltaSeconds, double& cubeRootSeedInOut,
+    double& sensitivityToCoreTemperatureOut) noexcept;
 
 } // namespace derivean::simulation::secularThermal

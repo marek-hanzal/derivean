@@ -20,18 +20,24 @@ constexpr float clusterDiameterDp = 34.0f;
 constexpr double autoFocusDebounceSeconds = 0.25;
 
 void replaceMarkup(Rml::Element& element, std::string& cached, std::string markup) {
-    if (cached == markup) return;
+    if (cached == markup) {
+        return;
+    }
     cached = std::move(markup);
     element.SetInnerRML(cached);
 }
 
 std::optional<std::size_t> readButtonIndex(std::string_view identifier, std::string_view prefix, std::size_t size) {
-    if (!identifier.starts_with(prefix)) return std::nullopt;
+    if (!identifier.starts_with(prefix)) {
+        return std::nullopt;
+    }
     identifier.remove_prefix(prefix.size());
     std::size_t index = 0;
     const auto* end = identifier.data() + identifier.size();
-    const auto parsed = std::from_chars(identifier.data(), end, index);
-    if (parsed.ec != std::errc{} || parsed.ptr != end || index >= size) return std::nullopt;
+    const auto parsed = std::from_chars(identifier.data(), identifier.data() + identifier.size(), index);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || index >= size) {
+        return std::nullopt;
+    }
     return index;
 }
 
@@ -39,7 +45,9 @@ std::optional<std::size_t> readButtonIndex(std::string_view identifier, std::str
 
 PlanetEventMapControls::~PlanetEventMapControls() {
     for (auto* element : {panel_, pins_, popup_}) {
-        if (element) element->RemoveEventListener(Rml::EventId::Click, this);
+        if (element) {
+            element->RemoveEventListener(Rml::EventId::Click, this);
+        }
     }
 }
 
@@ -47,8 +55,12 @@ bool PlanetEventMapControls::initialize(Rml::ElementDocument& document) {
     panel_ = document.GetElementById("planet-event-panel");
     pins_ = document.GetElementById("planet-event-pins");
     popup_ = document.GetElementById("planet-event-popup");
-    if (!panel_ || !pins_ || !popup_) return false;
-    for (auto* element : {panel_, pins_, popup_}) element->AddEventListener(Rml::EventId::Click, this);
+    if (!panel_ || !pins_ || !popup_) {
+        return false;
+    }
+    for (auto* element : {panel_, pins_, popup_}) {
+        element->AddEventListener(Rml::EventId::Click, this);
+    }
     return true;
 }
 
@@ -58,8 +70,9 @@ void PlanetEventMapControls::clearSelection() {
 }
 
 void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraState& camera,
-    glm::vec2 viewportSizePixels, float displayDensity, std::span<const engine::planetEvent::PlanetEvent> events,
-    double frameDeltaSeconds) {
+                                     glm::vec2 viewportSizePixels, float displayDensity,
+                                     std::span<const engine::planetEvent::PlanetEvent> events,
+                                     double frameDeltaSeconds) {
     focusTargets_.clear();
     if (!opened) {
         clearSelection();
@@ -73,8 +86,8 @@ void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraSt
     using enum engine::planetEvent::PlanetEventKind;
     std::vector<const engine::planetEvent::PlanetEvent*> matching;
     if (showFractures_ || showMovement_) {
-        matching = engine::planetEvent::queryPlanetEvents(
-            events, engine::surfaceExplorer::surfaceVoxelHeightMeters, std::nullopt, true);
+        matching = engine::planetEvent::queryPlanetEvents(events, engine::surfaceExplorer::surfaceVoxelHeightMeters,
+                                                          std::nullopt, true);
         std::erase_if(matching, [&](const auto* event) {
             return event->kind == CrustFracture ? !showFractures_ : !showMovement_;
         });
@@ -87,7 +100,7 @@ void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraSt
     hadMatchingEvents_ = hasMatchingNow;
 
     const auto clusters = clusterPlanetEvents(matching, camera, viewportSizePixels.x / viewportSizePixels.y,
-        viewportSizePixels, clusterDiameterDp * displayDensity);
+                                              viewportSizePixels, clusterDiameterDp * displayDensity);
     std::vector<const engine::planetEvent::PlanetEvent*> visible;
     auto previousPins = std::exchange(eventPins_, {});
     eventPins_.reserve(clusters.size());
@@ -106,24 +119,32 @@ void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraSt
             button = std::exchange(previous->button, nullptr);
         } else {
             auto element = pins_->GetOwnerDocument()->CreateElement("button");
-            if (!element) continue;
+            if (!element) {
+                continue;
+            }
             const auto count = identifiers.size();
             element->SetClass("planet-event-pin", true);
             element->SetInnerRML(count > 1 ? std::to_string(count) : "&#9679;");
             button = pins_->AppendChild(std::move(element));
         }
         const auto identifier = std::format("planet-event-pin-{}", eventPins_.size());
-        if (button->GetId() != identifier) button->SetId(identifier);
+        if (button->GetId() != identifier) {
+            button->SetId(identifier);
+        }
         button->SetProperty("left", std::format("{:.0f}px", cluster.position.x));
         button->SetProperty("top", std::format("{:.0f}px", cluster.position.y));
         eventPins_.push_back({button, std::move(identifiers)});
     }
     for (const auto& pin : previousPins) {
-        if (pin.button) pins_->RemoveChild(pin.button);
+        if (pin.button) {
+            pins_->RemoveChild(pin.button);
+        }
     }
     std::vector<glm::dvec3> directions;
     for (const auto* event : matching) {
-        if (std::ranges::find(directions, event->surfaceDirection) != directions.end()) continue;
+        if (std::ranges::find(directions, event->surfaceDirection) != directions.end()) {
+            continue;
+        }
         directions.push_back(event->surfaceDirection);
         focusTargets_.push_back(event->identifier);
     }
@@ -160,22 +181,31 @@ void PlanetEventMapControls::publishDetail(std::span<const engine::planetEvent::
     std::string details;
     std::vector<std::string> remaining;
     for (const auto& identifier : selectedGroup_) {
-        const auto found = std::ranges::find_if(visible, [&](const auto* event) { return event->identifier == identifier; });
-        if (found != visible.end()) remaining.push_back(identifier);
+        const auto found = std::ranges::find_if(visible, [&](const auto* event) {
+            return event->identifier == identifier;
+        });
+        if (found != visible.end()) {
+            remaining.push_back(identifier);
+        }
     }
     selectedGroup_ = std::move(remaining);
     if (std::ranges::find(selectedGroup_, selectedIdentifier_) == selectedGroup_.end()) {
         selectedIdentifier_ = selectedGroup_.size() == 1 ? selectedGroup_.front() : std::string{};
     }
     if (!selectedIdentifier_.empty()) {
-        const auto event = std::ranges::find_if(visible, [&](const auto* item) { return item->identifier == selectedIdentifier_; });
+        const auto event = std::ranges::find_if(visible, [&](const auto* item) {
+            return item->identifier == selectedIdentifier_;
+        });
         details = formatPlanetEventDetail(**event);
     } else if (!selectedGroup_.empty()) {
         details = "<div class='panel-heading'>Events in this group</div>";
         for (std::size_t index = 0; index < selectedGroup_.size(); ++index) {
-            const auto event = std::ranges::find_if(visible, [&](const auto* item) { return item->identifier == selectedGroup_[index]; });
-            details += std::format("<button id='planet-event-detail-{}' class='time-jump-button map-layer-button'>{}</button>",
-                index, (*event)->title);
+            const auto event = std::ranges::find_if(visible, [&](const auto* item) {
+                return item->identifier == selectedGroup_[index];
+            });
+            details +=
+                std::format("<button id='planet-event-detail-{}' class='time-jump-button map-layer-button'>{}</button>",
+                            index, (*event)->title);
         }
         details += "<button id='planet-event-close' class='time-jump-button map-layer-button'>Close</button>";
     }

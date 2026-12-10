@@ -4,13 +4,13 @@
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "thermal-globe/PreviewSpaceSkyFixture.hpp"
 #include "post-impact-initial-state/constant/PostImpactReference.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "thermal-globe/PreviewSpaceSkyFixture.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <cmath>
@@ -39,7 +39,8 @@ bool verifySurfaceFlightControls() {
     advance({.vertical = 1.0, .cruiseMetersPerSecond = 20.0});
     const bool climbsInPlace = std::abs(explorer.altitudeMeters - 35.0) < 1e-4 && explorer.chartMeters == glm::dvec2{};
     advance({.accelerated = true, .vertical = -1.0, .cruiseMetersPerSecond = 20.0});
-    const bool descendsInPlace = std::abs(explorer.altitudeMeters - 25.0) < 1e-4 && explorer.chartMeters == glm::dvec2{};
+    const bool descendsInPlace =
+        std::abs(explorer.altitudeMeters - 25.0) < 1e-4 && explorer.chartMeters == glm::dvec2{};
     advance({.vertical = -1.0, .cruiseMetersPerSecond = maximumFlightMetersPerSecond});
     const bool stopsAtGround = explorer.altitudeMeters == 0.0;
     advance({.vertical = 1.0, .cruiseMetersPerSecond = maximumFlightMetersPerSecond});
@@ -47,7 +48,7 @@ bool verifySurfaceFlightControls() {
     explorer.pitchRadians = 0.0;
     advance({.forward = 1.0, .cruiseMetersPerSecond = 20.0});
     const bool usesCruiseSpeed = std::abs(glm::length(explorer.chartMeters) -
-        10.0 * radiusMeters / (radiusMeters + explorer.altitudeMeters)) < 1e-4;
+                                          10.0 * radiusMeters / (radiusMeters + explorer.altitudeMeters)) < 1e-4;
 
     ui::DiagnosticHud inspector;
     PlanetSurfaceInput controls{.lookCaptured = true};
@@ -65,7 +66,8 @@ bool verifySurfaceFlightControls() {
     event.wheel.y = 100.0f;
     handle(event);
     const bool maximum = controls.cruiseMetersPerSecond == maximumFlightMetersPerSecond &&
-        computeSurfaceFlightSpeed(controls.cruiseMetersPerSecond, explorer.altitudeMeters, true) == maximumFlightMetersPerSecond;
+                         computeSurfaceFlightSpeed(controls.cruiseMetersPerSecond, explorer.altitudeMeters, true) ==
+                             maximumFlightMetersPerSecond;
     event.wheel.y = -100.0f;
     handle(event);
     const bool minimum = controls.cruiseMetersPerSecond == minimumFlightMetersPerSecond;
@@ -104,27 +106,33 @@ bool verifySurfaceFlightControls() {
     handle(event);
     event.key.timestamp += 100'000'000;
     handle(event);
-    const bool releasesAtAltitude = !explorer.flying && !controls.jump && explorer.altitudeMeters == releaseAltitudeMeters;
-    advanceSurfaceExplorer(collision, explorer, readPlanetSurfaceMotion(controls), radiusMeters, gravity, 100000.0, fallSeconds);
+    const bool releasesAtAltitude =
+        !explorer.flying && !controls.jump && explorer.altitudeMeters == releaseAltitudeMeters;
+    advanceSurfaceExplorer(collision, explorer, readPlanetSurfaceMotion(controls), radiusMeters, gravity, 100000.0,
+                           fallSeconds);
     const double expectedAltitudeMeters = releaseAltitudeMeters - 0.5 * gravity * fallSeconds * fallSeconds;
     const bool falls = std::abs(explorer.altitudeMeters - expectedAltitudeMeters) < 1e-4 &&
-        std::abs(explorer.radialVelocityMetersPerSecond + gravity * fallSeconds) < 1e-8;
+                       std::abs(explorer.radialVelocityMetersPerSecond + gravity * fallSeconds) < 1e-8;
     advanceSurfaceExplorer(collision, explorer, {}, radiusMeters, gravity, 100000.0, 3.0);
     const bool lands = explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond == 0.0;
     const bool release = releasesAtAltitude && falls && lands;
 
     const bool flight = climbsInPlace && descendsInPlace && stopsAtGround && verticalLimit && usesCruiseSpeed;
     const bool wheel = doubles && halves && maximum && minimum && wheelOnlyInFlight;
-    std::printf("[surface-flight] vertical/cruise=%d wheel/direction/limits=%d shift click=%d grid toggle=%d double-space fall=%d\n",
-        flight, wheel, shiftedClick && plainClickIgnored, gridToggle, release);
+    std::printf("[surface-flight] vertical/cruise=%d wheel/direction/limits=%d shift click=%d grid toggle=%d "
+                "double-space fall=%d\n",
+                flight, wheel, shiftedClick && plainClickIgnored, gridToggle, release);
     return flight && wheel && shiftedClick && plainClickIgnored && gridToggle && release;
 }
 
-bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
-    SDL_GPUTexture* color, SDL_GPUTexture* depth, glm::uvec2 sizePixels) {
+bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice,
+                           render::world::PlanetSurfaceRenderer& renderer, SDL_GPUTexture* color, SDL_GPUTexture* depth,
+                           glm::uvec2 sizePixels) {
     auto* const device = graphicsDevice.deviceHandle();
     SurfaceTeleport teleport;
-    if (!teleport.initialize(graphicsDevice)) return false;
+    if (!teleport.initialize(graphicsDevice)) {
+        return false;
+    }
     auto explorer = placeSurfaceExplorer(glm::normalize(glm::dvec3(2.0, 1.0, -1.0)));
     explorer.flying = true;
     explorer.altitudeMeters = 24.0;
@@ -136,12 +144,17 @@ bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice, rende
     const auto rememberFrame = [&] {
         render::world::SurfaceDepthProjection projection;
         auto* commands = SDL_AcquireGPUCommandBuffer(device);
-        if (!commands) return false;
-        if (!renderer.draw(commands, color, depth, explorer, stream, radiusMeters, 2300.0f, aspectRatio, buildPreviewSpaceSkyLayout(), nullptr, &projection)) {
+        if (!commands) {
+            return false;
+        }
+        if (!renderer.draw(commands, color, depth, explorer, stream, radiusMeters, 2300.0f, aspectRatio,
+                           buildPreviewSpaceSkyLayout(), nullptr, &projection)) {
             SDL_CancelGPUCommandBuffer(commands);
             return false;
         }
-        if (!SDL_SubmitGPUCommandBuffer(commands)) return false;
+        if (!SDL_SubmitGPUCommandBuffer(commands)) {
+            return false;
+        }
         teleport.rememberPresentedDepth(depth, sizePixels, projection, explorer, radiusMeters);
         return true;
     };
@@ -150,38 +163,54 @@ bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice, rende
     const auto eyeFromCenter = view.eyeMeters + glm::dvec3(0.0, radiusMeters, 0.0);
     const double tangentHalfFieldOfView = std::tan(31.0 * std::numbers::pi / 180.0);
     const auto centerPixelOffset = glm::dvec2(1U - sizePixels.x % 2U, 1U - sizePixels.y % 2U) / glm::dvec2(sizePixels);
-    const auto ray = glm::normalize(view.look + view.right * (centerPixelOffset.x * aspectRatio * tangentHalfFieldOfView) -
-        glm::cross(view.right, view.look) * (centerPixelOffset.y * tangentHalfFieldOfView));
+    const auto ray =
+        glm::normalize(view.look + view.right * (centerPixelOffset.x * aspectRatio * tangentHalfFieldOfView) -
+                       glm::cross(view.right, view.look) * (centerPixelOffset.y * tangentHalfFieldOfView));
     const double alongRay = glm::dot(eyeFromCenter, ray);
-    const double distance = -alongRay - std::sqrt(alongRay * alongRay -
-        (glm::dot(eyeFromCenter, eyeFromCenter) - radiusMeters * radiusMeters));
+    const double distance =
+        -alongRay -
+        std::sqrt(alongRay * alongRay - (glm::dot(eyeFromCenter, eyeFromCenter) - radiusMeters * radiusMeters));
     const auto expectedDirection = glm::normalize(surfaceDirectionToWorld(explorer, eyeFromCenter + distance * ray));
 
-    if (!rememberFrame()) return false;
+    if (!rememberFrame()) {
+        return false;
+    }
     explorer.pitchRadians = -0.2; // The click still addresses the frame the player saw.
     teleport.request();
-    if (!SDL_WaitForGPUIdle(device)) return false;
+    if (!SDL_WaitForGPUIdle(device)) {
+        return false;
+    }
     teleport.applyCompleted(explorer, radiusMeters);
-    const bool reachedGround = explorer.flying && explorer.altitudeMeters == 0.0 && explorer.pitchRadians == -0.2 &&
+    const bool reachedGround =
+        explorer.flying && explorer.altitudeMeters == 0.0 && explorer.pitchRadians == -0.2 &&
         glm::distance(expectedDirection, surfaceExplorerDirection(explorer, radiusMeters)) * radiusMeters < 0.005;
 
     explorer.pitchRadians = 0.5;
     explorer.altitudeMeters = 12.0;
     const auto beforeSky = explorer.chartMeters;
-    if (!rememberFrame()) return false;
+    if (!rememberFrame()) {
+        return false;
+    }
     teleport.request();
-    if (!SDL_WaitForGPUIdle(device)) return false;
+    if (!SDL_WaitForGPUIdle(device)) {
+        return false;
+    }
     teleport.applyCompleted(explorer, radiusMeters);
     const bool skyIgnored = explorer.chartMeters == beforeSky && explorer.altitudeMeters == 12.0;
 
     explorer.pitchRadians = -0.7;
-    if (!rememberFrame()) return false;
+    if (!rememberFrame()) {
+        return false;
+    }
     teleport.request();
     teleport.cancel();
-    if (!SDL_WaitForGPUIdle(device)) return false;
+    if (!SDL_WaitForGPUIdle(device)) {
+        return false;
+    }
     teleport.applyCompleted(explorer, radiusMeters);
     const bool cancelled = explorer.chartMeters == beforeSky && explorer.altitudeMeters == 12.0;
-    std::printf("[surface-teleport] last presented center=%d sky ignored=%d cancelled=%d\n", reachedGround, skyIgnored, cancelled);
+    std::printf("[surface-teleport] last presented center=%d sky ignored=%d cancelled=%d\n", reachedGround, skyIgnored,
+                cancelled);
     return reachedGround && skyIgnored && cancelled;
 }
 

@@ -7,8 +7,6 @@
 namespace derivean::simulation::planetConservation {
 
 [[nodiscard]] PlanetConservationLedger computePlanetConservationLedger(
-    const postImpact::PostImpactPlanetCooling& cooling,
-    const sphere::VoronoiSphereGrid& sphereGrid
-) noexcept;
+    const postImpact::PostImpactPlanetCooling& cooling, const sphere::VoronoiSphereGrid& sphereGrid) noexcept;
 
 } // namespace derivean::simulation::planetConservation

@@ -1,6 +1,5 @@
 #include "camera/fn/CameraOperations.hpp"
 
-
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -21,12 +20,8 @@ glm::mat4 computeCameraViewMatrix(const CameraState& cameraState) noexcept {
     return glm::lookAt(eyePosition, glm::vec3{0.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
 }
 
-glm::mat4 computeReversedZProjectionMatrix(
-    float verticalFieldOfViewRadians,
-    float aspectRatio,
-    float nearPlaneDistance,
-    float farPlaneDistance
-) noexcept {
+glm::mat4 computeReversedZProjectionMatrix(float verticalFieldOfViewRadians, float aspectRatio, float nearPlaneDistance,
+                                           float farPlaneDistance) noexcept {
     const float focalLength = 1.0f / std::tan(0.5f * verticalFieldOfViewRadians);
     const float rangeDivisor = farPlaneDistance - nearPlaneDistance;
 
@@ -39,12 +34,8 @@ glm::mat4 computeReversedZProjectionMatrix(
     return projectionMatrix;
 }
 
-CameraRay computeCameraRayFromNormalizedScreen(
-    const CameraState& cameraState,
-    float aspectRatio,
-    float normalizedScreenX,
-    float normalizedScreenY
-) noexcept {
+CameraRay computeCameraRayFromNormalizedScreen(const CameraState& cameraState, float aspectRatio,
+                                               float normalizedScreenX, float normalizedScreenY) noexcept {
     const glm::vec3 eyePosition = computeActiveCameraPosition(cameraState);
     const glm::vec3 forwardDirection = glm::normalize(-eyePosition);
     const glm::vec3 rightDirection = glm::normalize(glm::cross(forwardDirection, glm::vec3{0.0f, 1.0f, 0.0f}));
@@ -54,11 +45,9 @@ CameraRay computeCameraRayFromNormalizedScreen(
     const float normalizedDeviceX = normalizedScreenX * 2.0f - 1.0f;
     const float normalizedDeviceY = 1.0f - normalizedScreenY * 2.0f;
 
-    const glm::vec3 rayDirection = glm::normalize(
-        forwardDirection +
-        rightDirection * (normalizedDeviceX * aspectRatio * tangentHalfFieldOfView) +
-        upDirection * (normalizedDeviceY * tangentHalfFieldOfView)
-    );
+    const glm::vec3 rayDirection =
+        glm::normalize(forwardDirection + rightDirection * (normalizedDeviceX * aspectRatio * tangentHalfFieldOfView) +
+                       upDirection * (normalizedDeviceY * tangentHalfFieldOfView));
     return CameraRay{eyePosition, rayDirection};
 }
 

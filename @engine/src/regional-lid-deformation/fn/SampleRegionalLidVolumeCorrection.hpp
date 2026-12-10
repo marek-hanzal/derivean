@@ -10,10 +10,13 @@
 namespace derivean::engine::surfaceExplorer {
 
 [[nodiscard]] inline double sampleRegionalLidVolumeCorrection(const RegionalLidDeformation& deformation,
-    std::size_t region, glm::dvec3 direction, double radiusMeters) noexcept {
+                                                              std::size_t region, glm::dvec3 direction,
+                                                              double radiusMeters) noexcept {
     using ::derivean::simulation::postImpact::lidDeformationBankWidthMeters;
     const double up = glm::dot(direction, deformation.up);
-    if (up <= 0.0 || (region != deformation.firstRegion && region != deformation.secondRegion)) return 0.0;
+    if (up <= 0.0 || (region != deformation.firstRegion && region != deformation.secondRegion)) {
+        return 0.0;
+    }
     const double metersPerProjection = radiusMeters / up;
     const double east = metersPerProjection * glm::dot(direction, deformation.east);
     const double south = metersPerProjection * glm::dot(direction, deformation.south);

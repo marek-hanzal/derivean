@@ -32,19 +32,16 @@ namespace {
 }
 
 [[nodiscard]] double solveRadiativeEquilibriumSurfaceTemperatureKelvin(
-    double mantlePotentialTemperatureKelvin,
-    double mantleMeltFraction,
-    double absorbedSolarFluxWattsPerSquareMeter
-) noexcept {
+    double mantlePotentialTemperatureKelvin, double mantleMeltFraction,
+    double absorbedSolarFluxWattsPerSquareMeter) noexcept {
     double lowTemperature = minimumPhysicalTemperatureKelvin;
     double highTemperature = std::max(mantlePotentialTemperatureKelvin, 4500.0);
     for (int iteration = 0; iteration < 48; ++iteration) {
         const double midpoint = 0.5 * (lowTemperature + highTemperature);
         const double incomingFlux = absorbedSolarFluxWattsPerSquareMeter +
-            computeMantleGeothermalHeatFluxWattsPerSquareMeter(
-                mantlePotentialTemperatureKelvin, midpoint, mantleMeltFraction);
-        const double outgoingFlux = computeSurfaceOutgoingLongwaveFluxWattsPerSquareMeter(
-            midpoint, mantleMeltFraction);
+                                    computeMantleGeothermalHeatFluxWattsPerSquareMeter(mantlePotentialTemperatureKelvin,
+                                                                                       midpoint, mantleMeltFraction);
+        const double outgoingFlux = computeSurfaceOutgoingLongwaveFluxWattsPerSquareMeter(midpoint, mantleMeltFraction);
         if (outgoingFlux < incomingFlux) {
             lowTemperature = midpoint;
         } else {
@@ -58,10 +55,8 @@ namespace {
 }
 
 // Deterministic post-Theia zero-mean thermal anomaly field (dipole + low harmonics + degree-4..6 Legendre seeds).
-[[nodiscard]] std::vector<double> buildZeroMeanPostImpactAnomaliesKelvin(
-    const sphere::VoronoiSphereGrid& mesh,
-    std::uint64_t impactSeed
-) {
+[[nodiscard]] std::vector<double> buildZeroMeanPostImpactAnomaliesKelvin(const sphere::VoronoiSphereGrid& mesh,
+                                                                         std::uint64_t impactSeed) {
     const std::size_t cellCount = mesh.totalCellCount;
     const math::Vector3Double impactAxis = sampleDeterministicUnitDirection(impactSeed, 11ULL);
     const math::Vector3Double secondHarmonicAxisA = sampleDeterministicUnitDirection(impactSeed, 23ULL);
@@ -90,10 +85,11 @@ namespace {
         const double fourthSquaredB = fourthDotB * fourthDotB;
         const double fourthLegendreB = 0.125 * (35.0 * fourthSquaredB * fourthSquaredB - 30.0 * fourthSquaredB + 3.0);
         const double fifthSquared = fifthDot * fifthDot;
-        const double fifthLegendre = 0.125 * fifthDot * (63.0 * fifthSquared * fifthSquared - 70.0 * fifthSquared + 15.0);
+        const double fifthLegendre =
+            0.125 * fifthDot * (63.0 * fifthSquared * fifthSquared - 70.0 * fifthSquared + 15.0);
         const double sixthSquared = sixthDot * sixthDot;
         const double sixthLegendre = 0.0625 * (231.0 * sixthSquared * sixthSquared * sixthSquared -
-            315.0 * sixthSquared * sixthSquared + 105.0 * sixthSquared - 5.0);
+                                               315.0 * sixthSquared * sixthSquared + 105.0 * sixthSquared - 5.0);
 
         const double anomaly =
             initialPostImpactDipoleAmplitudeKelvin * dipole +
@@ -114,10 +110,8 @@ namespace {
 
 } // namespace
 
-SecularThermalPlanetState initializeSecularThermalPlanet(
-    const SecularThermalConfiguration& configuration,
-    std::shared_ptr<const sphere::VoronoiSphereGrid> grid
-) {
+SecularThermalPlanetState initializeSecularThermalPlanet(const SecularThermalConfiguration& configuration,
+                                                         std::shared_ptr<const sphere::VoronoiSphereGrid> grid) {
     SecularThermalPlanetState state{};
     state.configuration = configuration;
     if (!std::isfinite(configuration.planetRadiusMeters) ||
@@ -128,8 +122,8 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
         return state;
     }
     if (grid == nullptr) {
-        grid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-            configuration.subdivisionLevel, configuration.planetRadiusMeters);
+        grid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(configuration.subdivisionLevel,
+                                                                         configuration.planetRadiusMeters);
     }
     if (grid == nullptr || !std::isfinite(grid->planetRadiusMeters) ||
         grid->planetRadiusMeters < minimumSupportedPlanetRadiusMeters ||
@@ -149,8 +143,7 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
     }
 
     const auto orbitConfiguration = astronomy::makePostImpactOrbitConfiguration();
-    state.cellInsolationWeightFactors =
-        computeAnnualInsolationWeights(mesh, orbitConfiguration.axialObliquityRadians);
+    state.cellInsolationWeightFactors = computeAnnualInsolationWeights(mesh, orbitConfiguration.axialObliquityRadians);
     const std::vector<double> zeroMeanAnomalies =
         buildZeroMeanPostImpactAnomaliesKelvin(mesh, configuration.impactSeed);
 
@@ -168,23 +161,23 @@ SecularThermalPlanetState initializeSecularThermalPlanet(
 
     state.cells.resize(cellCount);
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double mantleTemperature = std::max(
-            minimumPhysicalTemperatureKelvin,
-            initialPostImpactMeanMantleTemperatureKelvin + zeroMeanAnomalies[cellIndex]);
+        const double mantleTemperature =
+            std::max(minimumPhysicalTemperatureKelvin,
+                     initialPostImpactMeanMantleTemperatureKelvin + zeroMeanAnomalies[cellIndex]);
         const double meltFraction = computeMantleMeltFraction(mantleTemperature);
         const double absorbedSolarFlux =
             (1.0 - bareSilicateBondAlbedo) * initialSolarConstant * state.cellInsolationWeightFactors[cellIndex];
-        const double surfaceTemperature = solveRadiativeEquilibriumSurfaceTemperatureKelvin(
-            mantleTemperature, meltFraction, absorbedSolarFlux);
-        const double geothermalFlux = computeMantleGeothermalHeatFluxWattsPerSquareMeter(
-            mantleTemperature, surfaceTemperature, meltFraction);
-        const double outgoingFlux = computeSurfaceOutgoingLongwaveFluxWattsPerSquareMeter(
-            surfaceTemperature, meltFraction);
+        const double surfaceTemperature =
+            solveRadiativeEquilibriumSurfaceTemperatureKelvin(mantleTemperature, meltFraction, absorbedSolarFlux);
+        const double geothermalFlux =
+            computeMantleGeothermalHeatFluxWattsPerSquareMeter(mantleTemperature, surfaceTemperature, meltFraction);
+        const double outgoingFlux =
+            computeSurfaceOutgoingLongwaveFluxWattsPerSquareMeter(surfaceTemperature, meltFraction);
         const double coreHeatFlux = configuration.enableCoreHeatFlux
-            ? computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(
-                  state.core.coreMantleBoundaryTemperatureKelvin,
-                  mantleTemperature, meltFraction, actualCoreToSurfaceAreaRatio)
-            : 0.0;
+                                        ? computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(
+                                              state.core.coreMantleBoundaryTemperatureKelvin, mantleTemperature,
+                                              meltFraction, actualCoreToSurfaceAreaRatio)
+                                        : 0.0;
         const double upperEnthalpy =
             computeMantleColumnEnthalpyJoulesPerSquareMeter(mantleTemperature, upperMantleColumnMass);
         const double lowerEnthalpy =

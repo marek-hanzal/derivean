@@ -10,9 +10,13 @@
 namespace derivean::application::ui {
 
 bool DiagnosticHud::initializePlanetGridControls() {
-    if (!document_) return false;
+    if (!document_) {
+        return false;
+    }
     auto controls = std::make_unique<PlanetGridControls>();
-    if (!controls->attach(*document_)) return false;
+    if (!controls->attach(*document_)) {
+        return false;
+    }
     planetGridControls_ = std::move(controls);
     return true;
 }
@@ -21,20 +25,20 @@ std::optional<PlanetGridControlAction> DiagnosticHud::takePlanetGridControlActio
     return planetGridControls_ ? planetGridControls_->takeAction() : std::nullopt;
 }
 
-void DiagnosticHud::publishPlanetGridControls(
-    bool visible,
-    std::uint32_t activeSubdivisionLevel,
-    std::size_t cellCount,
-    std::size_t edgeCount,
-    bool showRegionGrid,
-    bool showVectorOverlay,
-    bool showEdgeOverlay
-) {
-    if (!document_) return;
+void DiagnosticHud::publishPlanetGridControls(bool visible, std::uint32_t activeSubdivisionLevel, std::size_t cellCount,
+                                              std::size_t edgeCount, bool showRegionGrid, bool showVectorOverlay,
+                                              bool showEdgeOverlay) {
+    if (!document_) {
+        return;
+    }
     auto* panel = document_->GetElementById("planet-grid-panel");
-    if (!panel) return;
+    if (!panel) {
+        return;
+    }
     panel->SetProperty("display", visible ? "block" : "none");
-    if (!visible) return;
+    if (!visible) {
+        return;
+    }
 
     const auto summary = std::format("{} cells · {} edges", cellCount, edgeCount);
     setDocumentElementText(*document_, "planet-grid-summary", summary.c_str());
@@ -43,7 +47,8 @@ void DiagnosticHud::publishPlanetGridControls(
         button->SetClass("is-active", activeSubdivisionLevel == simulation::sphere::standardPlanetarySubdivisionLevel);
     }
     if (auto* button = document_->GetElementById("planet-grid-level-high-detail")) {
-        button->SetClass("is-active", activeSubdivisionLevel == simulation::sphere::highDetailPlanetarySubdivisionLevel);
+        button->SetClass("is-active",
+                         activeSubdivisionLevel == simulation::sphere::highDetailPlanetarySubdivisionLevel);
     }
     if (auto* button = document_->GetElementById("planet-grid-toggle-mesh")) {
         button->SetClass("is-active", showRegionGrid);

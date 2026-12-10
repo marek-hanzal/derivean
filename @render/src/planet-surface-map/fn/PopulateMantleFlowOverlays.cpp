@@ -6,18 +6,15 @@
 
 namespace derivean::render::world {
 
-void populateMantleFlowOverlays(
-    const simulation::sphere::VoronoiSphereGrid& grid,
-    std::span<const glm::vec3> mantleHorizontalVelocitiesMetersPerSecond,
-    std::span<const double> mantleUpwellingCentimetersPerYear,
-    PlanetSurfaceMap& surfaceMap
-) {
+void populateMantleFlowOverlays(const simulation::sphere::VoronoiSphereGrid& grid,
+                                std::span<const glm::vec3> mantleHorizontalVelocitiesMetersPerSecond,
+                                std::span<const double> mantleUpwellingCentimetersPerYear,
+                                PlanetSurfaceMap& surfaceMap) {
     const std::size_t cellCount = grid.totalCellCount;
     const std::size_t edgeCount = grid.edges.size();
     surfaceMap.tangentVectorsAndStrengths.assign(cellCount, glm::vec4{0.0f});
     surfaceMap.edgeOverlayColorsAndWeights.assign(edgeCount, glm::vec4{0.0f});
-    if (cellCount == 0U ||
-        mantleHorizontalVelocitiesMetersPerSecond.size() != cellCount ||
+    if (cellCount == 0U || mantleHorizontalVelocitiesMetersPerSecond.size() != cellCount ||
         mantleUpwellingCentimetersPerYear.size() != cellCount) {
         return;
     }
@@ -66,16 +63,15 @@ void populateMantleFlowOverlays(
         const double firstUpwelling = mantleUpwellingCentimetersPerYear[edge.firstCellIndex];
         const double secondUpwelling = mantleUpwellingCentimetersPerYear[edge.secondCellIndex];
         const bool crossesZeroDivergence =
-            (firstUpwelling > 0.0 && secondUpwelling <= 0.0) ||
-            (firstUpwelling <= 0.0 && secondUpwelling > 0.0);
+            (firstUpwelling > 0.0 && secondUpwelling <= 0.0) || (firstUpwelling <= 0.0 && secondUpwelling > 0.0);
         if (crossesZeroDivergence) {
             surfaceMap.edgeOverlayColorsAndWeights[edgeIndex] = glm::vec4{1.0f, 0.82f, 0.28f, 1.25f};
             continue;
         }
         const double meanUpwelling = 0.5 * (firstUpwelling + secondUpwelling);
         if (maximumUpwelling > 1.0e-9 && meanUpwelling >= 0.55 * maximumUpwelling) {
-            const float strength = static_cast<float>(
-                std::clamp((meanUpwelling / maximumUpwelling - 0.55) / 0.45, 0.0, 1.0));
+            const float strength =
+                static_cast<float>(std::clamp((meanUpwelling / maximumUpwelling - 0.55) / 0.45, 0.0, 1.0));
             surfaceMap.edgeOverlayColorsAndWeights[edgeIndex] = glm::vec4{
                 1.0f,
                 0.42f + 0.18f * strength,
@@ -83,8 +79,8 @@ void populateMantleFlowOverlays(
                 0.90f + 0.65f * strength,
             };
         } else if (maximumDownwelling > 1.0e-9 && -meanUpwelling >= 0.55 * maximumDownwelling) {
-            const float strength = static_cast<float>(
-                std::clamp((-meanUpwelling / maximumDownwelling - 0.55) / 0.45, 0.0, 1.0));
+            const float strength =
+                static_cast<float>(std::clamp((-meanUpwelling / maximumDownwelling - 0.55) / 0.45, 0.0, 1.0));
             surfaceMap.edgeOverlayColorsAndWeights[edgeIndex] = glm::vec4{
                 0.24f + 0.30f * strength,
                 0.82f + 0.14f * strength,

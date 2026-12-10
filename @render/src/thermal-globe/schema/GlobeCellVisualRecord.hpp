@@ -9,6 +9,7 @@ struct alignas(16) GlobeCellVisualRecord {
     glm::vec4 colorAndScalar{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 tangentVectorAndStrength{0.0f, 0.0f, 0.0f, 0.0f};
 };
+
 static_assert(sizeof(GlobeCellVisualRecord) == 32U);
 
 } // namespace derivean::render::world

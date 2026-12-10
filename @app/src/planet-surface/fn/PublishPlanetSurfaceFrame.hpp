@@ -11,17 +11,13 @@ namespace derivean::application {
 
 [[nodiscard]] SurfaceSkyObservation readPlanetSurfaceSky(const PlanetSurfaceSessionState& session);
 [[nodiscard]] PlanetSessionStage resolveCurrentPlanetSessionStage(const PlanetSurfaceSessionState& session);
-[[nodiscard]] ProbedPlanetCell resolveCurrentProbedPlanetCell(
-    const PlanetSurfaceSessionState& session,
-    PlanetSessionStage sessionStage
-);
+[[nodiscard]] ProbedPlanetCell resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState& session,
+                                                              PlanetSessionStage sessionStage);
 
 [[nodiscard]] McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session);
 
-[[nodiscard]] render::world::SpaceSkyLayout publishPlanetSurfaceHud(
-    PlanetSurfaceSessionState& session,
-    double realSeconds,
-    float& localSurfaceTemperatureKelvinOut
-);
+[[nodiscard]] render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState& session,
+                                                                    double realSeconds,
+                                                                    float& localSurfaceTemperatureKelvinOut);
 
 } // namespace derivean::application

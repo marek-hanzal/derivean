@@ -12,8 +12,7 @@ namespace derivean::simulation::postImpact {
 [[nodiscard]] PostImpactMeltConnection measurePostImpactMeltConnection(
     std::span<const mixtureRadialCooling::MixtureCoolingShell> geometry,
     std::array<std::span<const mixtureRadialCooling::CompactMixtureCoolingShell>, 2> columns,
-    std::array<std::span<const double>, 2> initialEnthalpy,
-    std::array<double, 2> solidSurfaceDepthsMeters,
+    std::array<std::span<const double>, 2> initialEnthalpy, std::array<double, 2> solidSurfaceDepthsMeters,
     std::size_t edgeIndex, const sphere::VoronoiSphereEdge& edge, double radiusMeters,
     std::array<std::span<const mixtureRadialCooling::MixtureCoolingShell>, 2> regionalGeometry = {}) noexcept;
 

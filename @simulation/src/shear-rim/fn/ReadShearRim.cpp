@@ -8,11 +8,15 @@ ShearRimReading readShearRim(const CoupledShearReading& shear) noexcept {
     ShearRimReading result{};
     double lastFractureAge = 0.0;
     for (const auto& contact : shear.contacts) {
-        if (contact.loading.strikeLengthMeters == 0.0) continue;
+        if (contact.loading.strikeLengthMeters == 0.0) {
+            continue;
+        }
         ++result.contactCount;
         const auto shallowAge = contact.bands.front().fractureAgeSeconds;
         const auto deepAge = contact.bands.back().fractureAgeSeconds;
-        if (!shallowAge || !deepAge || contact.loading.sharedSolidDepthMeters == 0.0) continue;
+        if (!shallowAge || !deepAge || contact.loading.sharedSolidDepthMeters == 0.0) {
+            continue;
+        }
         ++result.throughCutContactCount;
         lastFractureAge = std::max({lastFractureAge, *shallowAge, *deepAge});
     }

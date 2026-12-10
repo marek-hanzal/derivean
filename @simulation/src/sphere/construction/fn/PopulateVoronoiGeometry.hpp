@@ -8,8 +8,7 @@ namespace derivean::simulation::sphere {
 
 struct VoronoiSphereGrid;
 
-void populateVoronoiGeometry(
-    VoronoiSphereGrid& grid, const std::vector<std::array<std::uint32_t, 6>>& orderedIncidentTriangles
-);
+void populateVoronoiGeometry(VoronoiSphereGrid& grid,
+                             const std::vector<std::array<std::uint32_t, 6>>& orderedIncidentTriangles);
 
 } // namespace derivean::simulation::sphere

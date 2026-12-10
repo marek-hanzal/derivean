@@ -17,7 +17,9 @@ bool verifyMeltCooling() {
     constexpr double later = 652.0 * yearSeconds;
     const PostImpactMeltCoolingPlan plan{{start}, coveredMeltControlMassFraction};
     const auto& base = sharedDefaultSeedSessionAt649Years();
-    if (!base) return false;
+    if (!base) {
+        return false;
+    }
     const auto executor = makeTestParallelExecutor();
     auto sequence = *base;
     auto balanced = *base;
@@ -26,11 +28,16 @@ bool verifyMeltCooling() {
     balanced.meltCoolingPlan = PostImpactMeltCoolingPlan{{start}, 0.0};
 
     const auto prepared = samplePostImpactPlanetCooling(sequence, start, executor);
-    if (!prepared || !prepared->meltCooling) return false;
+    if (!prepared || !prepared->meltCooling) {
+        return false;
+    }
     const auto& initial = *prepared->meltCooling;
     if (initial.netMassTowardSecondKilograms >= 0.0 || initial.preparationWorkJoules <= 0.0 ||
-        initial.coverGravitationalEnergyJoules <= 0.0 || initial.compressionEnergyJoules >= initial.preparationWorkJoules ||
-        initial.coverDisplacementsMeters[0] <= 0.0 || initial.coverDisplacementsMeters[1] >= 0.0 || initial.complete) return false;
+        initial.coverGravitationalEnergyJoules <= 0.0 ||
+        initial.compressionEnergyJoules >= initial.preparationWorkJoules ||
+        initial.coverDisplacementsMeters[0] <= 0.0 || initial.coverDisplacementsMeters[1] >= 0.0 || initial.complete) {
+        return false;
+    }
     const double midpointAge = start + (initial.finishAgeSeconds - start) / 2.0;
     const auto midway = samplePostImpactPlanetCooling(sequence, midpointAge, executor);
     const auto finish = samplePostImpactPlanetCooling(sequence, initial.finishAgeSeconds, executor);
@@ -39,34 +46,48 @@ bool verifyMeltCooling() {
     const auto controlFinish = samplePostImpactPlanetCooling(balanced, initial.finishAgeSeconds, executor);
     const auto control = samplePostImpactPlanetCooling(balanced, later, executor);
     if (!midway || !finish || !next || !replay || !control || !midway->meltCooling || !finish->meltCooling ||
-        !next->meltCooling || !replay->meltCooling || !controlFinish || !controlFinish->meltCooling || !control->meltCooling) return false;
+        !next->meltCooling || !replay->meltCooling || !controlFinish || !controlFinish->meltCooling ||
+        !control->meltCooling) {
+        return false;
+    }
     const auto& half = *midway->meltCooling;
     const auto& end = *finish->meltCooling;
     const auto& cooled = *next->meltCooling;
     const double residual = next->storedEnergyLossJoules + next->absorbedEnergyJoules - next->radiatedEnergyJoules;
-    const auto mass = [](const auto& reading) { return reading.massesKilograms[0] + reading.massesKilograms[1]; };
-    const double storedWork = half.kineticEnergyJoules + half.compressionEnergyJoules + half.coverGravitationalEnergyJoules;
+    const auto mass = [](const auto& reading) {
+        return reading.massesKilograms[0] + reading.massesKilograms[1];
+    };
+    const double storedWork =
+        half.kineticEnergyJoules + half.compressionEnergyJoules + half.coverGravitationalEnergyJoules;
     return std::abs(storedWork - initial.preparationWorkJoules) <= 1e-12 * initial.preparationWorkJoules &&
-        half.coverDisplacementsMeters[0] > 0.0 && half.coverDisplacementsMeters[0] < initial.coverDisplacementsMeters[0] &&
-        end.coverDisplacementsMeters == std::array{0.0, 0.0} && controlFinish->meltCooling->coverDisplacementsMeters == end.coverDisplacementsMeters &&
-        initial.netMassTowardSecondKilograms < half.netMassTowardSecondKilograms && half.netMassTowardSecondKilograms < 0.0 &&
-        half.massesKilograms != initial.massesKilograms && !half.complete && half.kineticEnergyJoules > 0.0 &&
-        std::abs(mass(half) - mass(initial)) < 1e-14 * mass(initial) && end.complete && end.netMassTowardSecondKilograms == 0.0 &&
-        end.netEnthalpyTowardSecondJoules != 0.0 && end.massesKilograms == cooled.massesKilograms &&
-        end.enthalpiesJoules != cooled.enthalpiesJoules &&
-        std::abs(end.unresolvedMechanicalEnergyJoules - end.preparationWorkJoules) < 1e-12 * end.preparationWorkJoules &&
-        end.unresolvedMomentumTowardSecondKilogramMetersPerSecond > 0.0 &&
-        cooled == *replay->meltCooling && next->surfaceTemperaturesKelvin == replay->surfaceTemperaturesKelvin &&
-        next->storedEnergyLossJoules == replay->storedEnergyLossJoules && next->radiatedEnergyJoules == replay->radiatedEnergyJoules &&
-        controlFinish->meltCooling->netEnthalpyTowardSecondJoules == 0.0 && end.enthalpiesJoules != controlFinish->meltCooling->enthalpiesJoules &&
-        cooled.enthalpiesJoules != control->meltCooling->enthalpiesJoules && std::abs(residual) < 1e-10 * next->radiatedEnergyJoules;
+           half.coverDisplacementsMeters[0] > 0.0 &&
+           half.coverDisplacementsMeters[0] < initial.coverDisplacementsMeters[0] &&
+           end.coverDisplacementsMeters == std::array{0.0, 0.0} &&
+           controlFinish->meltCooling->coverDisplacementsMeters == end.coverDisplacementsMeters &&
+           initial.netMassTowardSecondKilograms < half.netMassTowardSecondKilograms &&
+           half.netMassTowardSecondKilograms < 0.0 && half.massesKilograms != initial.massesKilograms &&
+           !half.complete && half.kineticEnergyJoules > 0.0 &&
+           std::abs(mass(half) - mass(initial)) < 1e-14 * mass(initial) && end.complete &&
+           end.netMassTowardSecondKilograms == 0.0 && end.netEnthalpyTowardSecondJoules != 0.0 &&
+           end.massesKilograms == cooled.massesKilograms && end.enthalpiesJoules != cooled.enthalpiesJoules &&
+           std::abs(end.unresolvedMechanicalEnergyJoules - end.preparationWorkJoules) <
+               1e-12 * end.preparationWorkJoules &&
+           end.unresolvedMomentumTowardSecondKilogramMetersPerSecond > 0.0 && cooled == *replay->meltCooling &&
+           next->surfaceTemperaturesKelvin == replay->surfaceTemperaturesKelvin &&
+           next->storedEnergyLossJoules == replay->storedEnergyLossJoules &&
+           next->radiatedEnergyJoules == replay->radiatedEnergyJoules &&
+           controlFinish->meltCooling->netEnthalpyTowardSecondJoules == 0.0 &&
+           end.enthalpiesJoules != controlFinish->meltCooling->enthalpiesJoules &&
+           cooled.enthalpiesJoules != control->meltCooling->enthalpiesJoules &&
+           std::abs(residual) < 1e-10 * next->radiatedEnergyJoules;
 }
 
 } // namespace
 
 int runPostImpactMeltCoolingTests() {
     const bool coupled = verifyMeltCooling();
-    std::printf("[covered melt cooling] changed mass, retained thermal feedback, energy and checkpoint replay=%d\n", coupled);
+    std::printf("[covered melt cooling] changed mass, retained thermal feedback, energy and checkpoint replay=%d\n",
+                coupled);
     return coupled ? 0 : 1;
 }
 

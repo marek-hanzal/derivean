@@ -18,11 +18,11 @@ namespace {
 }
 
 [[nodiscard]] double integrateSolidTemperatureChange(double outerDepthMeters, double outerTemperatureKelvin,
-    double innerDepthMeters, double innerTemperatureKelvin) noexcept {
+                                                     double innerDepthMeters, double innerTemperatureKelvin) noexcept {
     // Simpson's rule integrates linear temperature times the quadratic spherical area factor exactly.
     const double outer = weightedTemperatureChange(outerDepthMeters, outerTemperatureKelvin);
-    const double middle = weightedTemperatureChange(
-        std::midpoint(outerDepthMeters, innerDepthMeters), std::midpoint(outerTemperatureKelvin, innerTemperatureKelvin));
+    const double middle = weightedTemperatureChange(std::midpoint(outerDepthMeters, innerDepthMeters),
+                                                    std::midpoint(outerTemperatureKelvin, innerTemperatureKelvin));
     const double inner = weightedTemperatureChange(innerDepthMeters, innerTemperatureKelvin);
     return (innerDepthMeters - outerDepthMeters) * (outer + 4.0 * middle + inner) / 6.0;
 }
@@ -34,25 +34,33 @@ PostImpactLidVolumeChange measurePostImpactLidVolumeChange(
     double solidDepthMeters) noexcept {
     const double depth = std::clamp(solidDepthMeters, 0.0, surfaceRadiusMeters - coreRadiusMeters);
     const double phaseChange = measurePostImpactVolumeChangeCubicMetersPerSquareMeter(depth);
-    if (depth == 0.0 || shells.empty()) return {phaseChange, 0.0};
+    if (depth == 0.0 || shells.empty()) {
+        return {phaseChange, 0.0};
+    }
     double outerDepth = 0.0;
     double outerTemperature = surfaceTemperatureKelvin - samplePostImpactSolidusKelvin(shells, 0.0);
     double integratedTemperatureChange = 0.0;
     for (const auto& shell : shells) {
-        if (shell.midpointDepthMeters >= depth) break;
-        const double innerTemperature = shell.equilibrium.temperatureKelvin - readPostImpactSilicatePhase(shell).solidusKelvin;
-        integratedTemperatureChange += integrateSolidTemperatureChange(outerDepth, outerTemperature,
-            shell.midpointDepthMeters, innerTemperature);
+        if (shell.midpointDepthMeters >= depth) {
+            break;
+        }
+        const double innerTemperature =
+            shell.equilibrium.temperatureKelvin - readPostImpactSilicatePhase(shell).solidusKelvin;
+        integratedTemperatureChange +=
+            integrateSolidTemperatureChange(outerDepth, outerTemperature, shell.midpointDepthMeters, innerTemperature);
         outerDepth = shell.midpointDepthMeters;
         outerTemperature = innerTemperature;
     }
-    const double bottomTemperature = mixtureRadialCooling::sampleMixtureRadialTemperature(shells, surfaceTemperatureKelvin, depth) -
+    const double bottomTemperature =
+        mixtureRadialCooling::sampleMixtureRadialTemperature(shells, surfaceTemperatureKelvin, depth) -
         samplePostImpactSolidusKelvin(shells, depth);
-    integratedTemperatureChange += integrateSolidTemperatureChange(outerDepth, outerTemperature, depth, bottomTemperature);
+    integratedTemperatureChange +=
+        integrateSolidTemperatureChange(outerDepth, outerTemperature, depth, bottomTemperature);
 
     constexpr double solidVolumeRatio = mantleDensityKilogramsPerCubicMeter / mantleSolidDensityKilogramsPerCubicMeter;
-    const double solidCooling = solidVolumeRatio * silicateElasticity::forsteriteVolumetricThermalExpansionPerKelvinAt1200Kelvin *
-        integratedTemperatureChange;
+    const double solidCooling = solidVolumeRatio *
+                                silicateElasticity::forsteriteVolumetricThermalExpansionPerKelvinAt1200Kelvin *
+                                integratedTemperatureChange;
     return {phaseChange + solidCooling, solidCooling};
 }
 

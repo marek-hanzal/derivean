@@ -59,9 +59,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     SurfaceTeleport teleport;
     if (!graphicsDevice.initialize(window) || !renderer.initialize(graphicsDevice) ||
         !teleport.initialize(graphicsDevice) ||
-        !inspector.initialize(
-            graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
-            input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
+        !inspector.initialize(graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
+                              input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
         !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls() ||
         !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetLandingControls() ||
         !inspector.initializePlanetGridControls()) {
@@ -97,14 +96,14 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.terrain.regions = buildRegionalSurfaceRelief(session.coolingReadings, planetSurfaceRadiusMeters);
     session.secularThermalState = makeInitialPlanetSecularThermalState(session.activeImpactSeed);
     session.surfaceMap = buildActivePlanetSurfaceMap(session, session.coolingReadings, *session.terrain.regions);
-    session.planetEvents = engine::planetEvent::readRegionalLidEvents(
-        session.coolingReadings, *session.terrain.regions, planetSurfaceRadiusMeters);
+    session.planetEvents = engine::planetEvent::readRegionalLidEvents(session.coolingReadings, *session.terrain.regions,
+                                                                      planetSurfaceRadiusMeters);
     session.hasLanded = session.automatedPlayerMcp;
     session.orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
     session.orbitConfiguration.modernSolarCoronaDensityModel =
         simulation::astronomy::SolarCoronaDensityModel::PredictiveScienceEclipse2020;
-    session.astronomy = simulation::astronomy::evaluatePlanetSkyAstronomy(
-        session.orbitConfiguration, session.astronomyClock);
+    session.astronomy =
+        simulation::astronomy::evaluatePlanetSkyAstronomy(session.orbitConfiguration, session.astronomyClock);
 
     inspector.publishPlanetSize(session.coolingReadings);
     inspector.publishPostImpactPlanetOrigin(session.coolingReadings.origin);
@@ -112,8 +111,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
 
     std::jthread highDetailGridPrewarmThread;
     if (launchMode == PlanetLaunchMode::GenerationInspector) {
-        const float aspectRatio = input::computeDrawableAspectRatio(
-            session.viewport.pixelWidth, session.viewport.pixelHeight);
+        const float aspectRatio =
+            input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight);
         session.navigation.opened = true;
         session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
         session.navigation.globeSubdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel;
@@ -125,15 +124,18 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             static_cast<void>(simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
                 simulation::sphere::highDetailPlanetarySubdivisionLevel, planetSurfaceRadiusMeters));
         });
-        centerSurfaceNavigationOn(
-            session.navigation.camera, surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters), aspectRatio);
+        centerSurfaceNavigationOn(session.navigation.camera,
+                                  surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters), aspectRatio);
         keepGlobeCameraOutsideMoon(session.navigation.camera, session.astronomy.moon, planetSurfaceRadiusMeters);
-        if (!inspector.planetSurfaceInspectorVisible()) inspector.togglePlanetSurfaceInspector();
+        if (!inspector.planetSurfaceInspectorVisible()) {
+            inspector.togglePlanetSurfaceInspector();
+        }
     } else if (!session.automatedPlayerMcp) {
         startPlayerGenerationSession(session);
     }
 
-    const double chartHorizonMeters = outerSurfaceChartExtentMeters - reanchorDistanceMeters - surfaceStreamAnchorStepMeters;
+    const double chartHorizonMeters =
+        outerSurfaceChartExtentMeters - reanchorDistanceMeters - surfaceStreamAnchorStepMeters;
     const double maximumAltitudeMeters =
         std::hypot(planetSurfaceRadiusMeters, chartHorizonMeters) - planetSurfaceRadiusMeters - eyeHeightMeters;
     auto previousFrame = SDL_GetTicksNS();
@@ -143,27 +145,31 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         previousFrame = now;
 
         processPlanetSurfaceEvents(session, events);
-        if (!session.controls.running) break;
+        if (!session.controls.running) {
+            break;
+        }
 
         pollPlanetCoolingWorker(session);
-        if (mcp && !mcp->poll(mcpTools)) break;
+        if (mcp && !mcp->poll(mcpTools)) {
+            break;
+        }
         advanceLivePlanetClock(session, realSeconds);
 
         session.navigation.sessionStage = resolveCurrentPlanetSessionStage(session);
         teleport.applyCompleted(session.explorer, planetSurfaceRadiusMeters);
         if (!session.navigation.opened) {
-            advanceSurfaceExplorer(
-                collision, session.explorer, readPlanetSurfaceMotion(session.controls), planetSurfaceRadiusMeters,
-                simulation::postImpact::surfaceGravityMetersPerSecondSquared,
-                maximumAltitudeMeters, std::min(realSeconds, 0.1), &session.terrain);
+            advanceSurfaceExplorer(collision, session.explorer, readPlanetSurfaceMotion(session.controls),
+                                   planetSurfaceRadiusMeters,
+                                   simulation::postImpact::surfaceGravityMetersPerSecondSquared, maximumAltitudeMeters,
+                                   std::min(realSeconds, 0.1), &session.terrain);
             updateSurfaceChunkStream(session.stream, session.explorer.chartMeters);
         }
 
         float localSurfaceTemperatureKelvin = 0.0f;
         const auto skyLayout = publishPlanetSurfaceHud(session, realSeconds, localSurfaceTemperatureKelvin);
-        if (!renderSurfaceFrame(
-                window, graphicsDevice, renderer, inspector, session.explorer, session.stream, session.navigation,
-                localSurfaceTemperatureKelvin, session.terrain, session.surfaceMap, session.controls, teleport, skyLayout)) {
+        if (!renderSurfaceFrame(window, graphicsDevice, renderer, inspector, session.explorer, session.stream,
+                                session.navigation, localSurfaceTemperatureKelvin, session.terrain, session.surfaceMap,
+                                session.controls, teleport, skyLayout)) {
             std::fprintf(stderr, "[surface] Could not draw the frame: %s\n", SDL_GetError());
             return 1;
         }

@@ -10,8 +10,8 @@
 namespace derivean::render::world {
 
 void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStream& stream,
-    const engine::surfaceExplorer::SurfaceExplorerView& view, double planetRadiusMeters,
-    double tangentOfHalfViewAngle, double aspectRatio, std::vector<glm::vec4>& visible,
-    const engine::surfaceExplorer::SurfaceRelief* relief = nullptr);
+                                const engine::surfaceExplorer::SurfaceExplorerView& view, double planetRadiusMeters,
+                                double tangentOfHalfViewAngle, double aspectRatio, std::vector<glm::vec4>& visible,
+                                const engine::surfaceExplorer::SurfaceRelief* relief = nullptr);
 
 } // namespace derivean::render::world

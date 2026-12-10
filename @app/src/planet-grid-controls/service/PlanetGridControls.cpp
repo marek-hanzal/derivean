@@ -9,11 +9,21 @@
 namespace derivean::application::ui {
 
 PlanetGridControls::~PlanetGridControls() {
-    if (standardLevelButton_) standardLevelButton_->RemoveEventListener(Rml::EventId::Click, this);
-    if (highDetailLevelButton_) highDetailLevelButton_->RemoveEventListener(Rml::EventId::Click, this);
-    if (toggleVoronoiGridButton_) toggleVoronoiGridButton_->RemoveEventListener(Rml::EventId::Click, this);
-    if (toggleVectorOverlayButton_) toggleVectorOverlayButton_->RemoveEventListener(Rml::EventId::Click, this);
-    if (toggleEdgeOverlayButton_) toggleEdgeOverlayButton_->RemoveEventListener(Rml::EventId::Click, this);
+    if (standardLevelButton_) {
+        standardLevelButton_->RemoveEventListener(Rml::EventId::Click, this);
+    }
+    if (highDetailLevelButton_) {
+        highDetailLevelButton_->RemoveEventListener(Rml::EventId::Click, this);
+    }
+    if (toggleVoronoiGridButton_) {
+        toggleVoronoiGridButton_->RemoveEventListener(Rml::EventId::Click, this);
+    }
+    if (toggleVectorOverlayButton_) {
+        toggleVectorOverlayButton_->RemoveEventListener(Rml::EventId::Click, this);
+    }
+    if (toggleEdgeOverlayButton_) {
+        toggleEdgeOverlayButton_->RemoveEventListener(Rml::EventId::Click, this);
+    }
 }
 
 bool PlanetGridControls::attach(Rml::ElementDocument& document) {
@@ -22,8 +32,8 @@ bool PlanetGridControls::attach(Rml::ElementDocument& document) {
     toggleVoronoiGridButton_ = document.GetElementById("planet-grid-toggle-mesh");
     toggleVectorOverlayButton_ = document.GetElementById("planet-grid-toggle-vectors");
     toggleEdgeOverlayButton_ = document.GetElementById("planet-grid-toggle-edges");
-    if (!standardLevelButton_ || !highDetailLevelButton_ ||
-        !toggleVoronoiGridButton_ || !toggleVectorOverlayButton_ || !toggleEdgeOverlayButton_) {
+    if (!standardLevelButton_ || !highDetailLevelButton_ || !toggleVoronoiGridButton_ || !toggleVectorOverlayButton_ ||
+        !toggleEdgeOverlayButton_) {
         return false;
     }
     standardLevelButton_->AddEventListener(Rml::EventId::Click, this);

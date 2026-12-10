@@ -8,12 +8,14 @@
 
 namespace derivean::application {
 
-bool lookTowardEclipse(engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const SurfaceSkyObservation& observation, double planetRadiusMeters) noexcept {
+bool lookTowardEclipse(engine::surfaceExplorer::SurfaceExplorer& explorer, const SurfaceSkyObservation& observation,
+                       double planetRadiusMeters) noexcept {
     using namespace simulation::astronomy;
     using namespace engine::surfaceExplorer;
     const bool solar = observation.solarEclipse.kind != SolarDiscOccultationKind::None;
-    if (!solar && (observation.lunarEclipse == LunarEclipseKind::None || !observation.moonAboveHorizon)) return false;
+    if (!solar && (observation.lunarEclipse == LunarEclipseKind::None || !observation.moonAboveHorizon)) {
+        return false;
+    }
     const auto& target = solar ? observation.solarEclipse.sunDirectionUnit : observation.moon.directionUnit;
     const glm::dvec3 worldTarget{target.coordinateX, target.coordinateY, target.coordinateZ};
     const auto view = readSurfaceExplorerView(explorer, planetRadiusMeters);

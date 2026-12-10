@@ -29,58 +29,75 @@ inline std::optional<simulation::math::Vector3Double> findSolarShadowAxisObserve
     constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
     const auto& moon = sky.moon.earthCenteredPositionMeters;
     const auto shadowDirection = normalizeVector(subtractVectors(moon, sky.earthCenteredSunPositionMeters));
-    if (computeDotProduct(moon, shadowDirection) >= 0.0) return std::nullopt;
+    if (computeDotProduct(moon, shadowDirection) >= 0.0) {
+        return std::nullopt;
+    }
     const auto closest = projectOntoTangentPlane(moon, shadowDirection);
     const double squaredDistance = computeVectorLengthSquared(closest);
-    if (squaredDistance >= radius * radius) return std::nullopt;
+    if (squaredDistance >= radius * radius) {
+        return std::nullopt;
+    }
     return subtractVectors(closest, scaleVector(shadowDirection, std::sqrt(radius * radius - squaredDistance)));
 }
 
 inline EclipseSkyScene makeEclipseScene(const simulation::astronomy::PlanetSkyAstronomyState& sky,
-    const simulation::math::Vector3Double& observer) {
+                                        const simulation::math::Vector3Double& observer) {
     constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
     const auto observation = observeSurfaceSky(sky, observer, radius);
-    return {observer, observation, render::world::buildPlanetSpaceSkyLayout(sky, observation.moon,
-        observation.solarEclipse, observation.lunarEclipse, radius)};
+    return {observer, observation,
+            render::world::buildPlanetSpaceSkyLayout(sky, observation.moon, observation.solarEclipse,
+                                                     observation.lunarEclipse, radius)};
 }
 
 inline std::optional<std::array<EclipseSkyScene, 3>> findSolarEclipseScenes(
-    simulation::astronomy::SolarCoronaDensityModel model = simulation::astronomy::SolarCoronaDensityModel::SaitoQuietSun) {
+    simulation::astronomy::SolarCoronaDensityModel model =
+        simulation::astronomy::SolarCoronaDensityModel::SaitoQuietSun) {
     using namespace simulation::astronomy;
     using namespace simulation::math;
     constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
     auto configuration = makePostImpactOrbitConfiguration();
     configuration.modernSolarCoronaDensityModel = model;
     const auto stateAtHour = [&](double hour) {
-        return evaluatePlanetSkyAstronomy(configuration, {simulation::chronology::planetGenerationEnd.epochSeconds, hour * 3600.0});
+        return evaluatePlanetSkyAstronomy(configuration,
+                                          {simulation::chronology::planetGenerationEnd.epochSeconds, hour * 3600.0});
     };
     const auto totalSky = stateAtHour(7177.0);
     const auto totalObserver = findSolarShadowAxisObserver(totalSky);
-    if (!totalObserver) return std::nullopt;
+    if (!totalObserver) {
+        return std::nullopt;
+    }
     const auto total = makeEclipseScene(totalSky, *totalObserver);
-    if (total.observation.solarEclipse.kind != SolarDiscOccultationKind::Total) return std::nullopt;
+    if (total.observation.solarEclipse.kind != SolarDiscOccultationKind::Total) {
+        return std::nullopt;
+    }
 
     const auto up = normalizeVector(*totalObserver);
     const auto sideways = normalizeVector(computeCrossProduct({0.0, 1.0, 0.0}, up));
     std::optional<EclipseSkyScene> partial;
     for (int step = 1; step <= 60; ++step) {
         const double angle = 0.005 * step;
-        const auto observer = scaleVector(addVectors(scaleVector(up, std::cos(angle)), scaleVector(sideways, std::sin(angle))), radius);
+        const auto observer =
+            scaleVector(addVectors(scaleVector(up, std::cos(angle)), scaleVector(sideways, std::sin(angle))), radius);
         const auto scene = makeEclipseScene(totalSky, observer);
         const double obscuration = scene.observation.solarEclipse.obscuredSolarDiscFraction;
-        if (scene.observation.solarEclipse.kind == SolarDiscOccultationKind::Partial && obscuration >= 0.25 && obscuration <= 0.70) {
+        if (scene.observation.solarEclipse.kind == SolarDiscOccultationKind::Partial && obscuration >= 0.25 &&
+            obscuration <= 0.70) {
             partial = scene;
             break;
         }
     }
-    if (!partial) return std::nullopt;
+    if (!partial) {
+        return std::nullopt;
+    }
 
     // Locate an annular event in the same live orbit used by the game.
     constexpr int searchHours = 12 * 366 * 24;
     for (int hour = 0; hour < searchHours; ++hour) {
         const auto sky = stateAtHour(hour);
         const auto observer = findSolarShadowAxisObserver(sky);
-        if (!observer) continue;
+        if (!observer) {
+            continue;
+        }
         const auto scene = makeEclipseScene(sky, *observer);
         if (scene.observation.solarEclipse.kind == SolarDiscOccultationKind::Annular &&
             scene.observation.solarEclipse.obscuredSolarDiscFraction < 0.97) {
@@ -96,26 +113,34 @@ inline std::optional<std::array<EclipseSkyScene, 3>> findLunarEclipseScenes() {
     constexpr double radius = simulation::postImpact::surfaceRadiusMeters;
     const auto configuration = makePostImpactOrbitConfiguration();
     const auto sceneAtHour = [&](double hour) {
-        const auto sky = evaluatePlanetSkyAstronomy(configuration,
-            {simulation::chronology::planetGenerationEnd.epochSeconds, hour * 3600.0});
+        const auto sky = evaluatePlanetSkyAstronomy(
+            configuration, {simulation::chronology::planetGenerationEnd.epochSeconds, hour * 3600.0});
         return makeEclipseScene(sky, scaleVector(normalizeVector(sky.moon.earthCenteredPositionMeters), radius));
     };
     const auto total = sceneAtHour(3277.5);
-    if (total.observation.lunarEclipse != LunarEclipseKind::Total) return std::nullopt;
+    if (total.observation.lunarEclipse != LunarEclipseKind::Total) {
+        return std::nullopt;
+    }
     std::optional<EclipseSkyScene> partial;
     std::optional<EclipseSkyScene> penumbral;
     for (int step = 1; step <= 120; ++step) {
         const auto scene = sceneAtHour(3277.5 - step * 0.05);
-        if (scene.observation.lunarEclipse == LunarEclipseKind::Partial) partial = scene;
+        if (scene.observation.lunarEclipse == LunarEclipseKind::Partial) {
+            partial = scene;
+        }
         if (scene.observation.lunarEclipse == LunarEclipseKind::Penumbral) {
             penumbral = scene;
             // Move farther into the partial phase for an easily visible umbral edge.
             const auto stronger = sceneAtHour(3277.5 - step * 0.05 + 0.30);
-            if (stronger.observation.lunarEclipse == LunarEclipseKind::Partial) partial = stronger;
+            if (stronger.observation.lunarEclipse == LunarEclipseKind::Partial) {
+                partial = stronger;
+            }
             break;
         }
     }
-    if (!partial || !penumbral) return std::nullopt;
+    if (!partial || !penumbral) {
+        return std::nullopt;
+    }
     return std::array{*penumbral, *partial, total};
 }
 
@@ -131,12 +156,15 @@ inline std::optional<double> findVisibleLunarEclipseFromSpawn() {
     auto deepest = LunarEclipseKind::None;
     for (int interval = 0; interval < searchIntervals; ++interval) {
         const double seconds = 900.0 * interval;
-        const auto sky = evaluatePlanetSkyAstronomy(configuration, {simulation::chronology::planetGenerationEnd.epochSeconds, seconds});
+        const auto sky = evaluatePlanetSkyAstronomy(
+            configuration, {simulation::chronology::planetGenerationEnd.epochSeconds, seconds});
         const auto eclipse = evaluateLunarEclipse(sky, radius);
         if (eclipse > deepest && computeDotProduct(up, normalizeVector(sky.moon.earthCenteredPositionMeters)) > 0.3) {
             visible = seconds;
             deepest = eclipse;
-            if (eclipse == LunarEclipseKind::Total) break;
+            if (eclipse == LunarEclipseKind::Total) {
+                break;
+            }
         }
     }
     return visible;

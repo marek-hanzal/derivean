@@ -41,12 +41,16 @@ void requestPlanetCooling(PlanetSurfaceSessionState& session, const SimulationCl
 }
 
 const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds) {
-    if (session.computing || session.advancing) return "A step is already computing. Poll game_get_state.";
+    if (session.computing || session.advancing) {
+        return "A step is already computing. Poll game_get_state.";
+    }
     if (isPlanetGenerationComplete(session.confirmedClock) && durationSeconds > maximumLiveAdvanceSeconds) {
         return "Live fast-forward is limited to one Julian year per request.";
     }
     const auto next = planPlanetAdvance(session.confirmedClock, durationSeconds);
-    if (!next) return "This duration is too small to advance the current clock.";
+    if (!next) {
+        return "This duration is too small to advance the current clock.";
+    }
     session.runningClock = false;
     session.targetClock = *next;
     session.advancing = true;
@@ -55,9 +59,9 @@ const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double dura
 }
 
 void startPlayerGenerationSession(PlanetSurfaceSessionState& session) {
-    preparePlayerGenerationGlobe(
-        session.window, session.viewport, *session.inspector, session.navigation, session.controls,
-        *session.teleport, session.explorer, session.astronomy.moon, planetSurfaceRadiusMeters, session.hasLanded);
+    preparePlayerGenerationGlobe(session.window, session.viewport, *session.inspector, session.navigation,
+                                 session.controls, *session.teleport, session.explorer, session.astronomy.moon,
+                                 planetSurfaceRadiusMeters, session.hasLanded);
     static_cast<void>(requestPlanetAdvance(session, planetGenerationEnd.epochSeconds));
 }
 
@@ -71,8 +75,8 @@ void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet)
     session.navigation.lastClickPositionPixels.reset();
     session.navigation.landingConfirmedByAction = false;
     session.secularThermalState = makeInitialPlanetSecularThermalState(session.activeImpactSeed);
-    publishPlanetCoolingSnapshot(
-        session, session.initialPlanet, refreshPlanet || session.coolingReadings.meltCooling.has_value());
+    publishPlanetCoolingSnapshot(session, session.initialPlanet,
+                                 refreshPlanet || session.coolingReadings.meltCooling.has_value());
     session.targetClock = session.confirmedClock = {};
     synchronizePlanetAstronomy(session);
     session.runningClock = session.computing = session.failed = session.advancing = false;
@@ -83,40 +87,45 @@ void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet)
 
 void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::DesktopTimeControl& timeControl) {
     switch (timeControl.action) {
-        case TimeAction::Reset:
-            resetPlanetToOrigin(session, !areSimulationClocksEqual(session.confirmedClock, {}));
-            break;
-        case TimeAction::Jump:
-            static_cast<void>(requestPlanetAdvance(session, timeControl.durationSeconds));
-            break;
-        case TimeAction::Live:
-        case TimeAction::Pause:
-        case TimeAction::Stop:
-            if (session.advancing) {
-                session.targetClock = session.computing ? session.requestedClock : session.confirmedClock;
-            }
-            session.advancing = false;
-            session.runningClock = timeControl.action == TimeAction::Live;
-            break;
+    case TimeAction::Reset:
+        resetPlanetToOrigin(session, !areSimulationClocksEqual(session.confirmedClock, {}));
+        break;
+    case TimeAction::Jump:
+        static_cast<void>(requestPlanetAdvance(session, timeControl.durationSeconds));
+        break;
+    case TimeAction::Live:
+    case TimeAction::Pause:
+    case TimeAction::Stop:
+        if (session.advancing) {
+            session.targetClock = session.computing ? session.requestedClock : session.confirmedClock;
+        }
+        session.advancing = false;
+        session.runningClock = timeControl.action == TimeAction::Live;
+        break;
     }
 }
 
-const char* applyPlanetCoveredMelt(
-    PlanetSurfaceSessionState& session,
-    double massFraction,
-    double releaseFraction
-) {
-    if (session.computing || session.advancing) return "Wait for the current planet step.";
-    if (session.meltCoolingPlan) return "This timeline already contains a covered melt release.";
+const char* applyPlanetCoveredMelt(PlanetSurfaceSessionState& session, double massFraction, double releaseFraction) {
+    if (session.computing || session.advancing) {
+        return "Wait for the current planet step.";
+    }
+    if (session.meltCoolingPlan) {
+        return "This timeline already contains a covered melt release.";
+    }
     const auto& layer = session.coolingReadings.coveredMeltLayer;
     if (!layer || layer->referencePressureDifferencePascals != 0.0) {
         return "No eligible liquid layer under solid cover.";
     }
     const auto release = simulation::postImpact::startPostImpactCoveredMeltFlow(*layer, massFraction);
-    if (!release) return "The selected covered melt release is outside its physical range.";
-    const auto next = releaseFraction == 0.0 ? std::optional{session.confirmedClock} :
-        planPlanetAdvance(session.confirmedClock, release->durationSeconds * releaseFraction);
-    if (!next) return "The covered melt duration cannot advance this clock.";
+    if (!release) {
+        return "The selected covered melt release is outside its physical range.";
+    }
+    const auto next = releaseFraction == 0.0
+                          ? std::optional{session.confirmedClock}
+                          : planPlanetAdvance(session.confirmedClock, release->durationSeconds * releaseFraction);
+    if (!next) {
+        return "The covered melt duration cannot advance this clock.";
+    }
     session.meltCoolingPlan = simulation::postImpact::PostImpactMeltCoolingPlan{session.confirmedClock, massFraction};
     session.runningClock = false;
     session.targetClock = *next;
@@ -125,9 +134,8 @@ const char* applyPlanetCoveredMelt(
 }
 
 void switchPlanetImpactSeed(PlanetSurfaceSessionState& session, ImpactSeedStep step) {
-    const std::uint64_t nextSeed = step == ImpactSeedStep::Next
-        ? session.activeImpactSeed + std::uint64_t{1}
-        : session.activeImpactSeed - std::uint64_t{1};
+    const std::uint64_t nextSeed = step == ImpactSeedStep::Next ? session.activeImpactSeed + std::uint64_t{1}
+                                                                : session.activeImpactSeed - std::uint64_t{1};
     auto next = evaluateSurfaceCooling({{}, nextSeed, std::nullopt});
     if (!next) {
         std::fprintf(stderr, "[surface] Could not initialize the selected impact seed.\n");
@@ -140,8 +148,10 @@ void switchPlanetImpactSeed(PlanetSurfaceSessionState& session, ImpactSeedStep s
 }
 
 void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session) {
-    const auto result = session.coolingWorker->takeReady();
-    if (!result) return;
+    auto result = session.coolingWorker->takeReady();
+    if (!result) {
+        return;
+    }
     session.computing = false;
     session.activeGenerationStepStart.reset();
     if (result->cooling && result->secularThermal) {
@@ -153,10 +163,9 @@ void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session) {
             session.benchmark.cumulativeGenerationWallMilliseconds += result->computeWallMilliseconds;
         }
         session.secularThermalState = std::move(*result->secularThermal);
-        publishPlanetCoolingSnapshot(
-            session, *result->cooling,
-            toTotalSeconds(result->clock) != toTotalSeconds(session.confirmedClock) ||
-                result->cooling->meltCooling != session.coolingReadings.meltCooling);
+        publishPlanetCoolingSnapshot(session, *result->cooling,
+                                     toTotalSeconds(result->clock) != toTotalSeconds(session.confirmedClock) ||
+                                         result->cooling->meltCooling != session.coolingReadings.meltCooling);
         session.confirmedClock = result->clock;
         if (enteringLivePlay) {
             session.targetClock = session.confirmedClock;
@@ -168,7 +177,9 @@ void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session) {
         synchronizePlanetAstronomy(session);
     } else {
         session.failed = true;
-        if (!session.coolingReadings.meltCooling) session.meltCoolingPlan.reset();
+        if (!session.coolingReadings.meltCooling) {
+            session.meltCoolingPlan.reset();
+        }
         session.runningClock = session.advancing = false;
         session.targetClock = session.confirmedClock;
         std::fprintf(stderr, "[surface] Cooling failed at %.17g seconds.\n", toTotalSeconds(result->clock));
@@ -184,10 +195,10 @@ void advanceLivePlanetClock(PlanetSurfaceSessionState& session, double realSecon
             compareSimulationClocks(session.targetClock, planetGenerationEnd) >= 0) {
             session.targetClock = planetGenerationEnd;
         }
-        const bool reachedRefreshDelta =
-            computeSimulationClockDifferenceSeconds(session.targetClock, session.confirmedClock) >= liveClockRefreshSeconds;
+        const bool reachedRefreshDelta = computeSimulationClockDifferenceSeconds(
+                                             session.targetClock, session.confirmedClock) >= liveClockRefreshSeconds;
         const bool reachedGenerationBoundary = !isPlanetGenerationComplete(session.confirmedClock) &&
-            areSimulationClocksEqual(session.targetClock, planetGenerationEnd);
+                                               areSimulationClocksEqual(session.targetClock, planetGenerationEnd);
         if (!session.computing && (reachedRefreshDelta || reachedGenerationBoundary)) {
             requestPlanetCooling(session, session.targetClock);
         }

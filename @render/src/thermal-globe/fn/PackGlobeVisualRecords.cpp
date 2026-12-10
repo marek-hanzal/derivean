@@ -4,12 +4,9 @@
 
 namespace derivean::render::world {
 
-void packGlobeCellVisualRecords(
-    const PlanetSurfaceMap& regionalMap,
-    engine::camera::OrbitalDiagnosticOverlayMode mapMode,
-    bool showVectorOverlay,
-    std::vector<GlobeCellVisualRecord>& recordsOut
-) {
+void packGlobeCellVisualRecords(const PlanetSurfaceMap& regionalMap,
+                                engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showVectorOverlay,
+                                std::vector<GlobeCellVisualRecord>& recordsOut) {
     if (regionalMap.grid == nullptr) {
         recordsOut.clear();
         return;
@@ -27,10 +24,7 @@ void packGlobeCellVisualRecords(
     }
 }
 
-void packGlobeEdgeOverlayRecords(
-    const PlanetSurfaceMap& regionalMap,
-    std::vector<GlobeEdgeOverlayRecord>& recordsOut
-) {
+void packGlobeEdgeOverlayRecords(const PlanetSurfaceMap& regionalMap, std::vector<GlobeEdgeOverlayRecord>& recordsOut) {
     if (regionalMap.grid == nullptr ||
         regionalMap.edgeOverlayColorsAndWeights.size() != regionalMap.grid->edges.size()) {
         recordsOut.clear();

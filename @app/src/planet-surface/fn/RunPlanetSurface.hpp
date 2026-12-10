@@ -8,10 +8,7 @@ namespace derivean::application {
 
 class McpSession;
 
-int runPlanetSurface(
-    SDL_Window* window,
-    PlanetLaunchMode launchMode = PlanetLaunchMode::Player,
-    McpSession* mcp = nullptr
-);
+int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode = PlanetLaunchMode::Player,
+                     McpSession* mcp = nullptr);
 
 } // namespace derivean::application

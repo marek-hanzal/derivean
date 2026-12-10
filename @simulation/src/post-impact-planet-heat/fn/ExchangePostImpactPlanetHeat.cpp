@@ -9,7 +9,8 @@
 
 namespace derivean::simulation::postImpact {
 
-PlanetHeatAdjacency buildPlanetHeatAdjacency(const sphere::VoronoiSphereGrid& grid, const PostImpactCoolingSetup& setup) {
+PlanetHeatAdjacency buildPlanetHeatAdjacency(const sphere::VoronoiSphereGrid& grid,
+                                             const PostImpactCoolingSetup& setup) {
     PlanetHeatAdjacency result{};
     for (const auto& edge : grid.edges) {
         const double ratio = edge.edgeLengthMeters / edge.centerDistanceMeters;
@@ -22,17 +23,23 @@ PlanetHeatAdjacency buildPlanetHeatAdjacency(const sphere::VoronoiSphereGrid& gr
     double outerDepth = 0.0;
     for (const auto& shell : setup.shells) {
         const double innerDepth = shell.inwardBoundaryDepthMeters;
-        if (innerDepth > mantleDepth) break;
-        result.mantleShellConductancePerRatio.push_back(mantleConductivityWattsPerMeterKelvin * (innerDepth - outerDepth));
+        if (innerDepth > mantleDepth) {
+            break;
+        }
+        result.mantleShellConductancePerRatio.push_back(mantleConductivityWattsPerMeterKelvin *
+                                                        (innerDepth - outerDepth));
         outerDepth = innerDepth;
     }
     return result;
 }
 
 std::optional<double> gatherPostImpactPlanetHeat(const sphere::VoronoiSphereGrid& grid,
-    const PlanetHeatAdjacency& adjacency, const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
-    std::span<const mixtureRadialCooling::MixtureCoolingShell> geometry, const RegionalCoolingFrame& previous,
-    RegionalCoolingColumn& trial, std::span<const double> regionalEnthalpy, std::size_t region, double stepSeconds) noexcept {
+                                                 const PlanetHeatAdjacency& adjacency,
+                                                 const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
+                                                 std::span<const mixtureRadialCooling::MixtureCoolingShell> geometry,
+                                                 const RegionalCoolingFrame& previous, RegionalCoolingColumn& trial,
+                                                 std::span<const double> regionalEnthalpy, std::size_t region,
+                                                 double stepSeconds) noexcept {
     const double inverseArea = grid.cellInverseAreasPerSquareMeter[region];
     const auto& sourceColumn = previous.columns[region];
     const auto& neighbors = adjacency.neighbors[region];
@@ -52,22 +59,30 @@ std::optional<double> gatherPostImpactPlanetHeat(const sphere::VoronoiSphereGrid
         for (std::size_t neighborIndex = 0; neighborIndex < neighbors.size(); ++neighborIndex) {
             const auto neighbor = neighbors[neighborIndex];
             const double difference = neighboringShells[neighborIndex][shellIndex].equilibrium.temperatureKelvin -
-                shell.equilibrium.temperatureKelvin;
+                                      shell.equilibrium.temperatureKelvin;
             // Each orientation uses the same conductance and an exactly opposite temperature difference.
             const double heat = heatPerRatio * neighbor.lengthToDistanceRatio * difference;
             heatIntoShell += heat;
-            if (region < neighbor.region) transferredHeat += std::abs(heat);
+            if (region < neighbor.region) {
+                transferredHeat += std::abs(heat);
+            }
         }
         if (heatIntoShell == 0.0) {
             trial.shells[shellIndex] = shell;
             continue;
         }
-        const double weight = heatPerRatio * adjacency.ratioSums[region] * inverseArea * shell.equilibrium.temperatureSlopeKelvinPerJoule;
-        if (weight > 1.0) return std::nullopt;
+        const double weight =
+            heatPerRatio * adjacency.ratioSums[region] * inverseArea * shell.equilibrium.temperatureSlopeKelvinPerJoule;
+        if (weight > 1.0) {
+            return std::nullopt;
+        }
         const double change = shell.enthalpyChangeJoulesPerSquareMeter + heatIntoShell * inverseArea;
-        const auto equilibrium = mixtureRadialCooling::equilibrateCoolingShell(enthalpyTable, geometry[shellIndex],
-            regionalEnthalpy[shellIndex] + change, shell.equilibrium.upperEnthalpyKnotIndex);
-        if (!equilibrium) return std::nullopt;
+        const auto equilibrium = mixtureRadialCooling::equilibrateCoolingShell(
+            enthalpyTable, geometry[shellIndex], regionalEnthalpy[shellIndex] + change,
+            shell.equilibrium.upperEnthalpyKnotIndex);
+        if (!equilibrium) {
+            return std::nullopt;
+        }
         trial.shells[shellIndex] = {change, *equilibrium, shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin};
     }
     const auto coreShells = std::span{sourceColumn.shells}.subspan(mantleShellCount);

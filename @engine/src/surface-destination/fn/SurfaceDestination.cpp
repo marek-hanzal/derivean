@@ -21,11 +21,12 @@ SurfaceExplorer placeSurfaceExplorer(glm::dvec3 unitDirection) noexcept {
     return explorer;
 }
 
-SurfaceExplorer relocateSurfaceExplorer(const SurfaceExplorer& current, glm::dvec3 unitDirection, double radiusMeters) noexcept {
+SurfaceExplorer relocateSurfaceExplorer(const SurfaceExplorer& current, glm::dvec3 unitDirection,
+                                        double radiusMeters) noexcept {
     const double up = glm::dot(unitDirection, current.up);
     if (up > 0.0) {
-        const auto chartMeters = (radiusMeters / up) * glm::dvec2(
-            glm::dot(unitDirection, current.east), glm::dot(unitDirection, current.south));
+        const auto chartMeters = (radiusMeters / up) * glm::dvec2(glm::dot(unitDirection, current.east),
+                                                                  glm::dot(unitDirection, current.south));
         if (glm::dot(chartMeters, chartMeters) < reanchorDistanceMeters * reanchorDistanceMeters) {
             // A nearby destination uses the already streamed lattice and its occupied columns.
             SurfaceExplorer explorer;
@@ -45,19 +46,26 @@ glm::dvec3 surfaceExplorerDirection(const SurfaceExplorer& explorer, double radi
     return glm::normalize(explorer.up + explorer.east * offset.x + explorer.south * offset.y);
 }
 
-std::optional<glm::dvec3> pickSurfaceDestination(const camera::CameraState& camera, glm::vec2 normalizedPointer, float aspectRatio) noexcept {
+std::optional<glm::dvec3> pickSurfaceDestination(const camera::CameraState& camera, glm::vec2 normalizedPointer,
+                                                 float aspectRatio) noexcept {
     if (camera.orbitalFlatMapEnabled) {
         const auto hit = globe::raycastOrbitalFlatMap(normalizedPointer.x, normalizedPointer.y, aspectRatio,
-            camera.orbitalFlatCenterLonRadians, camera.orbitalFlatCenterLatRadians, camera.orbitalFlatZoom);
-        if (!hit.hasValidHit) return std::nullopt;
+                                                      camera.orbitalFlatCenterLonRadians,
+                                                      camera.orbitalFlatCenterLatRadians, camera.orbitalFlatZoom);
+        if (!hit.hasValidHit) {
+            return std::nullopt;
+        }
         return glm::dvec3{hit.unitDirection.coordinateX, hit.unitDirection.coordinateY, hit.unitDirection.coordinateZ};
     }
-    const auto ray = camera::computeCameraRayFromNormalizedScreen(camera, aspectRatio, normalizedPointer.x, normalizedPointer.y);
+    const auto ray =
+        camera::computeCameraRayFromNormalizedScreen(camera, aspectRatio, normalizedPointer.x, normalizedPointer.y);
     const glm::dvec3 origin(ray.origin), direction(ray.directionUnit);
     const double forwardDistance = -glm::dot(origin, direction);
     const double discriminant = globe::orbitalGlobeRenderRadius * globe::orbitalGlobeRenderRadius -
-        (glm::dot(origin, origin) - forwardDistance * forwardDistance);
-    if (discriminant < 0.0 || forwardDistance <= 0.0) return std::nullopt;
+                                (glm::dot(origin, origin) - forwardDistance * forwardDistance);
+    if (discriminant < 0.0 || forwardDistance <= 0.0) {
+        return std::nullopt;
+    }
     return glm::normalize(origin + direction * (forwardDistance - std::sqrt(discriminant)));
 }
 

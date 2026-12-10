@@ -2,11 +2,11 @@
 
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 
-
 namespace derivean::engine::camera {
 
 struct CameraState {
-    // Orbital planet preview state (3D sphere + 2:1 equirectangular flat map, unlit toggle & live GPU diagnostic overlays).
+    // Orbital planet preview state (3D sphere + 2:1 equirectangular flat map, unlit toggle & live GPU diagnostic
+    // overlays).
     float orbitalAzimuthRadians = 0.55f;
     float orbitalElevationRadians = 0.30f;
     float orbitalDistanceUnits = 26.0f;

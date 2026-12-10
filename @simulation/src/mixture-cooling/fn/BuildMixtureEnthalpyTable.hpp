@@ -10,7 +10,6 @@ namespace derivean::simulation::mixtureCooling {
 
 // Keep the returned table for all evaluations with the same materials and enthalpy reference.
 [[nodiscard]] std::optional<MixtureEnthalpyTable> buildMixtureEnthalpyTable(
-    std::span<const materialEnthalpy::MaterialEnthalpyProperties> materials, double referenceTemperatureKelvin
-);
+    std::span<const materialEnthalpy::MaterialEnthalpyProperties> materials, double referenceTemperatureKelvin);
 
 } // namespace derivean::simulation::mixtureCooling

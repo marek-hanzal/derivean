@@ -24,8 +24,7 @@ int runSimulationClockRolloverContinuityTests() {
     time::SimulationClock postRolloverClock = liveClock;
     int rolloverTickIndex = -1;
     for (int tickIndex = 1; tickIndex <= 5184005; ++tickIndex) {
-        const time::SimulationClock nextClock =
-            time::advanceSimulationClock(liveClock, testCanonicalMicroStepSeconds);
+        const time::SimulationClock nextClock = time::advanceSimulationClock(liveClock, testCanonicalMicroStepSeconds);
         if (nextClock.epochSeconds != liveClock.epochSeconds) {
             preRolloverClock = liveClock;
             postRolloverClock = nextClock;
@@ -51,14 +50,14 @@ int runSimulationClockRolloverContinuityTests() {
     const double rolloverTickJumpErrorRadians =
         std::abs(rolloverSubsolarIncrementRadians - unrolledSubsolarIncrementRadians);
 
-    const auto preRolloverArc = astronomy::computeSolarIntervalArcParameters(
-        orbitConfiguration, preRolloverClock, testCanonicalMicroStepSeconds);
-    const auto postRolloverArc = astronomy::computeSolarIntervalArcParameters(
-        orbitConfiguration, postRolloverClock, testCanonicalMicroStepSeconds);
-    const double preRolloverArcEndSubsolarWestRadians = wrapSignedAngleRadians(
-        preRolloverArc.startSubsolarWestRadians + preRolloverArc.totalDeltaHourAngleRadians);
-    const double rolloverArcContinuityErrorRadians = std::abs(wrapSignedAngleRadians(
-        postRolloverArc.startSubsolarWestRadians - preRolloverArcEndSubsolarWestRadians));
+    const auto preRolloverArc = astronomy::computeSolarIntervalArcParameters(orbitConfiguration, preRolloverClock,
+                                                                             testCanonicalMicroStepSeconds);
+    const auto postRolloverArc = astronomy::computeSolarIntervalArcParameters(orbitConfiguration, postRolloverClock,
+                                                                              testCanonicalMicroStepSeconds);
+    const double preRolloverArcEndSubsolarWestRadians =
+        wrapSignedAngleRadians(preRolloverArc.startSubsolarWestRadians + preRolloverArc.totalDeltaHourAngleRadians);
+    const double rolloverArcContinuityErrorRadians = std::abs(
+        wrapSignedAngleRadians(postRolloverArc.startSubsolarWestRadians - preRolloverArcEndSubsolarWestRadians));
     const double rolloverIncrementVersusArcErrorRadians =
         std::abs(rolloverSubsolarIncrementRadians - preRolloverArc.totalDeltaHourAngleRadians);
 
@@ -74,8 +73,8 @@ int runSimulationClockRolloverContinuityTests() {
         const time::SimulationClock splitNormalized = time::normalizeSimulationClock(splitOriginal);
         const time::SimulationClock splitPlusOneDay = time::makeSimulationClock(
             baseEpochSeconds + testFullDaySeconds, sampleLocalOffsetSeconds - testFullDaySeconds);
-        const time::SimulationClock splitPlusOneMillion = time::makeSimulationClock(
-            baseEpochSeconds + 1.0e6, sampleLocalOffsetSeconds - 1.0e6);
+        const time::SimulationClock splitPlusOneMillion =
+            time::makeSimulationClock(baseEpochSeconds + 1.0e6, sampleLocalOffsetSeconds - 1.0e6);
 
         const auto referenceState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, splitOriginal);
         for (const time::SimulationClock& alternateClock : {splitNormalized, splitPlusOneDay, splitPlusOneMillion}) {
@@ -83,9 +82,9 @@ int runSimulationClockRolloverContinuityTests() {
                 maximumDecompositionPhaseDifferenceRadians = 1.0;
             }
             const auto alternateState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, alternateClock);
-            maximumDecompositionPhaseDifferenceRadians = std::max(
-                maximumDecompositionPhaseDifferenceRadians,
-                computeMaximumAstronomyPhaseDifferenceRadians(referenceState, alternateState));
+            maximumDecompositionPhaseDifferenceRadians =
+                std::max(maximumDecompositionPhaseDifferenceRadians,
+                         computeMaximumAstronomyPhaseDifferenceRadians(referenceState, alternateState));
         }
 
         astronomy::PlanetaryOrbitConfiguration constantSpinConfiguration = orbitConfiguration;
@@ -94,21 +93,20 @@ int runSimulationClockRolloverContinuityTests() {
             astronomy::evaluatePlanetaryAstronomy(constantSpinConfiguration, splitOriginal);
         const auto constantShiftedState =
             astronomy::evaluatePlanetaryAstronomy(constantSpinConfiguration, splitPlusOneDay);
-        maximumDecompositionPhaseDifferenceRadians = std::max(
-            maximumDecompositionPhaseDifferenceRadians,
-            computeMaximumAstronomyPhaseDifferenceRadians(constantOriginalState, constantShiftedState));
+        maximumDecompositionPhaseDifferenceRadians =
+            std::max(maximumDecompositionPhaseDifferenceRadians,
+                     computeMaximumAstronomyPhaseDifferenceRadians(constantOriginalState, constantShiftedState));
     }
 
-    requireSimulationCondition(failureCount,
+    requireSimulationCondition(
+        failureCount,
         rolloverTickIndex >= 5183999 && rolloverTickIndex <= 5184002 &&
-            std::abs(postRolloverClock.localSeconds) < 1.0 &&
-            rolledVersusUnrolledPhaseDifferenceRadians < 1.0e-12 &&
+            std::abs(postRolloverClock.localSeconds) < 1.0 && rolledVersusUnrolledPhaseDifferenceRadians < 1.0e-12 &&
             std::abs(rolloverSubsolarIncrementRadians - 1.212308e-6) < 1.0e-9 &&
-            rolloverTickJumpErrorRadians < 1.0e-12 &&
-            rolloverIncrementVersusArcErrorRadians < 1.0e-11 &&
-            rolloverArcContinuityErrorRadians < 1.0e-11 &&
-            maximumDecompositionPhaseDifferenceRadians < 1.0e-12,
-        "#132 v2: 4.5 Gyr 1-day rollover (5,184,000 ticks), arbitrary clock splits, and solar arc endpoints are jump-free (< 1e-11 rad)");
+            rolloverTickJumpErrorRadians < 1.0e-12 && rolloverIncrementVersusArcErrorRadians < 1.0e-11 &&
+            rolloverArcContinuityErrorRadians < 1.0e-11 && maximumDecompositionPhaseDifferenceRadians < 1.0e-12,
+        "#132 v2: 4.5 Gyr 1-day rollover (5,184,000 ticks), arbitrary clock splits, and solar arc endpoints are "
+        "jump-free (< 1e-11 rad)");
 
     return failureCount;
 }

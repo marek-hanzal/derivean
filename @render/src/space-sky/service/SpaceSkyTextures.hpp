@@ -9,7 +9,7 @@ class GraphicsDevice;
 namespace derivean::render::world {
 
 class SpaceSkyTextures {
-public:
+  public:
     SpaceSkyTextures() = default;
     ~SpaceSkyTextures();
     SpaceSkyTextures(const SpaceSkyTextures&) = delete;
@@ -18,7 +18,7 @@ public:
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     void bind(SDL_GPURenderPass* renderPass) const noexcept;
 
-private:
+  private:
     void release() noexcept;
 
     SDL_GPUDevice* gpuDevice_ = nullptr;

@@ -25,15 +25,10 @@ constexpr double baseIcosahedronEdgeArcRadians = 1.1071487177940905;
     return baseIcosahedronEdgeArcRadians * (planetRadiusMeters * 1.0e-3);
 }
 
-[[nodiscard]] double computeNominalSpacingKilometers(
-    std::uint32_t subdivisionLevel,
-    double planetRadiusMeters
-) noexcept {
-    const std::uint32_t clampedLevel = std::clamp(
-        subdivisionLevel,
-        minimumPlanetarySubdivisionLevel,
-        maximumPlanetarySubdivisionLevel
-    );
+[[nodiscard]] double computeNominalSpacingKilometers(std::uint32_t subdivisionLevel,
+                                                     double planetRadiusMeters) noexcept {
+    const std::uint32_t clampedLevel =
+        std::clamp(subdivisionLevel, minimumPlanetarySubdivisionLevel, maximumPlanetarySubdivisionLevel);
     return computeBaseEdgeKilometers(planetRadiusMeters) / std::ldexp(1.0, static_cast<int>(clampedLevel));
 }
 
@@ -43,11 +38,9 @@ std::uint32_t resolveGeodesicRefinementPasses(double targetCellSpacingKilometers
     const double baseEdgeKilometers = computeBaseEdgeKilometers(planetRadiusMeters);
     const double safeTargetKilometers = std::clamp(targetCellSpacingKilometers, 40.0, baseEdgeKilometers);
     const double exactPasses = std::log2(baseEdgeKilometers / safeTargetKilometers);
-    return static_cast<std::uint32_t>(std::clamp(
-        std::round(exactPasses),
-        static_cast<double>(minimumPlanetarySubdivisionLevel),
-        static_cast<double>(maximumPlanetarySubdivisionLevel)
-    ));
+    return static_cast<std::uint32_t>(std::clamp(std::round(exactPasses),
+                                                 static_cast<double>(minimumPlanetarySubdivisionLevel),
+                                                 static_cast<double>(maximumPlanetarySubdivisionLevel)));
 }
 
 struct VoronoiGridCacheKey {
@@ -61,8 +54,10 @@ struct VoronoiGridCacheKey {
 struct VoronoiGridCacheKeyHash {
     std::size_t operator()(const VoronoiGridCacheKey& key) const noexcept {
         std::size_t hashValue = std::hash<std::uint32_t>{}(key.refinementPasses);
-        hashValue ^= std::hash<std::uint64_t>{}(key.radiusBits) + 0x9E3779B97F4A7C15ULL + (hashValue << 6U) + (hashValue >> 2U);
-        hashValue ^= std::hash<std::uint32_t>{}(key.lloydIterations) + 0x9E3779B97F4A7C15ULL + (hashValue << 6U) + (hashValue >> 2U);
+        hashValue ^=
+            std::hash<std::uint64_t>{}(key.radiusBits) + 0x9E3779B97F4A7C15ULL + (hashValue << 6U) + (hashValue >> 2U);
+        hashValue ^= std::hash<std::uint32_t>{}(key.lloydIterations) + 0x9E3779B97F4A7C15ULL + (hashValue << 6U) +
+                     (hashValue >> 2U);
         return hashValue;
     }
 };
@@ -78,15 +73,9 @@ VoronoiGridCacheStorage& getVoronoiGridCacheStorage() {
 }
 
 [[nodiscard]] std::shared_ptr<const VoronoiSphereGrid> acquireCachedGridByRefinementPasses(
-    std::uint32_t refinementPasses,
-    double planetRadiusMeters,
-    std::uint32_t lloydRelaxationIterations
-) {
-    const std::uint32_t clampedPasses = std::clamp(
-        refinementPasses,
-        minimumPlanetarySubdivisionLevel,
-        maximumPlanetarySubdivisionLevel
-    );
+    std::uint32_t refinementPasses, double planetRadiusMeters, std::uint32_t lloydRelaxationIterations) {
+    const std::uint32_t clampedPasses =
+        std::clamp(refinementPasses, minimumPlanetarySubdivisionLevel, maximumPlanetarySubdivisionLevel);
     const VoronoiGridCacheKey cacheKey{
         clampedPasses,
         std::bit_cast<std::uint64_t>(planetRadiusMeters),
@@ -126,44 +115,25 @@ VoronoiGridCacheStorage& getVoronoiGridCacheStorage() {
 
 } // namespace
 
-VoronoiSphereGrid buildVoronoiSphereGrid(
-    double targetCellSpacingKilometers,
-    double planetRadiusMeters,
-    std::uint32_t lloydRelaxationIterations
-) {
+VoronoiSphereGrid buildVoronoiSphereGrid(double targetCellSpacingKilometers, double planetRadiusMeters,
+                                         std::uint32_t lloydRelaxationIterations) {
     const std::uint32_t refinementPasses =
         resolveGeodesicRefinementPasses(targetCellSpacingKilometers, planetRadiusMeters);
-    VoronoiSphereGrid grid = *acquireCachedGridByRefinementPasses(
-        refinementPasses,
-        planetRadiusMeters,
-        lloydRelaxationIterations
-    );
+    VoronoiSphereGrid grid =
+        *acquireCachedGridByRefinementPasses(refinementPasses, planetRadiusMeters, lloydRelaxationIterations);
     grid.targetCellSpacingKilometers = targetCellSpacingKilometers;
     return grid;
 }
 
-VoronoiSphereGrid buildVoronoiSphereGridForSubdivisionLevel(
-    std::uint32_t subdivisionLevel,
-    double planetRadiusMeters,
-    std::uint32_t lloydRelaxationIterations
-) {
-    return *acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        subdivisionLevel,
-        planetRadiusMeters,
-        lloydRelaxationIterations
-    );
+VoronoiSphereGrid buildVoronoiSphereGridForSubdivisionLevel(std::uint32_t subdivisionLevel, double planetRadiusMeters,
+                                                            std::uint32_t lloydRelaxationIterations) {
+    return *acquireSharedVoronoiSphereGridForSubdivisionLevel(subdivisionLevel, planetRadiusMeters,
+                                                              lloydRelaxationIterations);
 }
 
 std::shared_ptr<const VoronoiSphereGrid> acquireSharedVoronoiSphereGridForSubdivisionLevel(
-    std::uint32_t subdivisionLevel,
-    double planetRadiusMeters,
-    std::uint32_t lloydRelaxationIterations
-) {
-    return acquireCachedGridByRefinementPasses(
-        subdivisionLevel,
-        planetRadiusMeters,
-        lloydRelaxationIterations
-    );
+    std::uint32_t subdivisionLevel, double planetRadiusMeters, std::uint32_t lloydRelaxationIterations) {
+    return acquireCachedGridByRefinementPasses(subdivisionLevel, planetRadiusMeters, lloydRelaxationIterations);
 }
 
 } // namespace derivean::simulation::sphere

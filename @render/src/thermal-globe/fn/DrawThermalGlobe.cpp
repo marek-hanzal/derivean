@@ -53,31 +53,20 @@ SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevic
     });
 }
 
-bool drawThermalGlobe(
-    SDL_GPUCommandBuffer* commandBuffer,
-    SDL_GPUTexture* colorTarget,
-    SDL_GPUGraphicsPipeline* pipeline,
-    const SpaceSkyTextures& skyTextures,
-    ThermalGlobeStorageBuffers& storageBuffers,
-    const engine::camera::CameraState& camera,
-    float viewportAspectRatio,
-    float temperatureKelvin,
-    float emissivity,
-    const SpaceSkyLayout& spaceSky,
-    std::optional<SurfaceLocationMarker> playerMarker,
-    const PlanetSurfaceMap* regionalMap,
-    engine::camera::OrbitalDiagnosticOverlayMode mapMode,
-    bool showRegionGrid,
-    bool showVectorOverlay,
-    bool showEdgeOverlay
-) {
+bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
+                      SDL_GPUGraphicsPipeline* pipeline, const SpaceSkyTextures& skyTextures,
+                      ThermalGlobeStorageBuffers& storageBuffers, const engine::camera::CameraState& camera,
+                      float viewportAspectRatio, float temperatureKelvin, float emissivity,
+                      const SpaceSkyLayout& spaceSky, std::optional<SurfaceLocationMarker> playerMarker,
+                      const PlanetSurfaceMap* regionalMap, engine::camera::OrbitalDiagnosticOverlayMode mapMode,
+                      bool showRegionGrid, bool showVectorOverlay, bool showEdgeOverlay) {
     if (!storageBuffers.prepareForMap(commandBuffer, regionalMap, mapMode, showVectorOverlay, showEdgeOverlay)) {
         return false;
     }
 
-    const auto projection = engine::camera::computeReversedZProjectionMatrix(
-        camera.verticalFieldOfViewRadians, viewportAspectRatio, engine::globe::orbitalGlobeNearPlaneDistanceUnits, 100.0f
-    );
+    const auto projection =
+        engine::camera::computeReversedZProjectionMatrix(camera.verticalFieldOfViewRadians, viewportAspectRatio,
+                                                         engine::globe::orbitalGlobeNearPlaneDistanceUnits, 100.0f);
     const auto mapScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
     const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(camera);
     const auto observer = engine::camera::computeActiveCameraPosition(camera);
@@ -87,14 +76,20 @@ bool drawThermalGlobe(
     ThermalGlobeUniforms uniforms{
         .inverseViewProjection = glm::inverse(viewProjection),
         .cameraPositionAndRadius = {observer, globeRadius},
-        .temperatureEmissivityAndMapCenter = {
-            temperatureKelvin, emissivity, camera.orbitalFlatCenterLonRadians, camera.orbitalFlatCenterLatRadians,
-        },
-        .mapScaleAndVisibility = {
-            mapScale.x, mapScale.y,
-            camera.orbitalFlatMapEnabled ? 1.0f : 0.0f,
-            camera.orbitalUnlitEnabled ? 1.0f : 0.0f,
-        },
+        .temperatureEmissivityAndMapCenter =
+            {
+                temperatureKelvin,
+                emissivity,
+                camera.orbitalFlatCenterLonRadians,
+                camera.orbitalFlatCenterLatRadians,
+            },
+        .mapScaleAndVisibility =
+            {
+                mapScale.x,
+                mapScale.y,
+                camera.orbitalFlatMapEnabled ? 1.0f : 0.0f,
+                camera.orbitalUnlitEnabled ? 1.0f : 0.0f,
+            },
         .spaceSky = spaceSky,
         .flatMarkerLocationAndHeading = {},
         .globeMarkerNormalAndDepth = {},
@@ -123,10 +118,10 @@ bool drawThermalGlobe(
             uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, globeRadius);
         }
         const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
-        const bool vectorsAvailable = showVectorOverlay &&
-            regionalMap->tangentVectorsAndStrengths.size() == grid.totalCellCount;
+        const bool vectorsAvailable =
+            showVectorOverlay && regionalMap->tangentVectorsAndStrengths.size() == grid.totalCellCount;
         const bool edgeOverlaysAvailable = showEdgeOverlay && !grid.edges.empty() &&
-            regionalMap->edgeOverlayColorsAndWeights.size() == grid.edges.size();
+                                           regionalMap->edgeOverlayColorsAndWeights.size() == grid.edges.size();
         uniforms.regionalMapOptionsAndMetersPerOrbitalUnit = {
             1.0f,
             layer != nullptr ? 1.0f : 0.0f,

@@ -9,9 +9,10 @@ namespace derivean::simulation::postImpact {
 }
 
 // Use the fixed-volume frame of the central bank and its surrounding mantle reservoir.
-[[nodiscard]] inline LidSubstrateExchange computeLidSubstrateExchange(
-    double centralArea, double surroundingArea, double relativeDisplacementMeters) noexcept {
-    const double transferredVolume = communicatingLidAreaSquareMeters(centralArea, surroundingArea) * relativeDisplacementMeters;
+[[nodiscard]] inline LidSubstrateExchange computeLidSubstrateExchange(double centralArea, double surroundingArea,
+                                                                      double relativeDisplacementMeters) noexcept {
+    const double transferredVolume =
+        communicatingLidAreaSquareMeters(centralArea, surroundingArea) * relativeDisplacementMeters;
     return {transferredVolume / centralArea, -transferredVolume / surroundingArea};
 }
 

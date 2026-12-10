@@ -13,15 +13,14 @@ PackedGlobeVoronoiTopology packGlobeVoronoiTopology(const simulation::sphere::Vo
     const std::size_t hierarchyNodeCount = grid.hierarchyNodes.size();
 
     packed.cells.resize(cellCount);
-    const double inversePlanetRadius =
-        grid.planetRadiusMeters > 0.0 ? (1.0 / grid.planetRadiusMeters) : 0.0;
+    const double inversePlanetRadius = grid.planetRadiusMeters > 0.0 ? (1.0 / grid.planetRadiusMeters) : 0.0;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& direction = grid.cellDirections[cellIndex];
-        const double cellArea = cellIndex < grid.cellAreasSquareMeters.size() ? grid.cellAreasSquareMeters[cellIndex] : 0.0;
-        const double characteristicAngularRadius =
-            cellArea > 0.0 && inversePlanetRadius > 0.0
-                ? std::sqrt(cellArea / std::numbers::pi) * inversePlanetRadius
-                : 0.0;
+        const double cellArea =
+            cellIndex < grid.cellAreasSquareMeters.size() ? grid.cellAreasSquareMeters[cellIndex] : 0.0;
+        const double characteristicAngularRadius = cellArea > 0.0 && inversePlanetRadius > 0.0
+                                                       ? std::sqrt(cellArea / std::numbers::pi) * inversePlanetRadius
+                                                       : 0.0;
 
         GlobeVoronoiCellRecord record{};
         record.directionAndAngularRadius = glm::vec4{
@@ -31,8 +30,7 @@ PackedGlobeVoronoiTopology packGlobeVoronoiTopology(const simulation::sphere::Vo
             static_cast<float>(characteristicAngularRadius),
         };
 
-        const std::uint32_t neighborCount = std::min<std::uint32_t>(
-            grid.cellPolygonVertexCounts[cellIndex], 6U);
+        const std::uint32_t neighborCount = std::min<std::uint32_t>(grid.cellPolygonVertexCounts[cellIndex], 6U);
         record.neighborCellsHighAndCount.z = neighborCount;
 
         for (std::uint32_t slot = 0U; slot < neighborCount; ++slot) {
@@ -56,18 +54,20 @@ PackedGlobeVoronoiTopology packGlobeVoronoiTopology(const simulation::sphere::Vo
     for (std::size_t triangleIndex = 0U; triangleIndex < triangleCount; ++triangleIndex) {
         const auto& triangle = grid.triangles[triangleIndex];
         packed.triangles[triangleIndex] = GlobeDelaunayTriangleRecord{
-            .vertexIndicesAndPadding = {
-                triangle.vertexIndices[0],
-                triangle.vertexIndices[1],
-                triangle.vertexIndices[2],
-                0U,
-            },
-            .neighborTriangleIndicesAndPadding = {
-                triangle.neighborTriangleIndices[0],
-                triangle.neighborTriangleIndices[1],
-                triangle.neighborTriangleIndices[2],
-                0U,
-            },
+            .vertexIndicesAndPadding =
+                {
+                    triangle.vertexIndices[0],
+                    triangle.vertexIndices[1],
+                    triangle.vertexIndices[2],
+                    0U,
+                },
+            .neighborTriangleIndicesAndPadding =
+                {
+                    triangle.neighborTriangleIndices[0],
+                    triangle.neighborTriangleIndices[1],
+                    triangle.neighborTriangleIndices[2],
+                    0U,
+                },
         };
     }
 

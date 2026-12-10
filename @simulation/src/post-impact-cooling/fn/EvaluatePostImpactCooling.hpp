@@ -10,13 +10,13 @@
 
 namespace derivean::simulation::postImpact {
 
-[[nodiscard]] std::optional<PostImpactCoolingState> samplePostImpactCooling(
-    PostImpactRadialSession& session, double elapsedSeconds, std::stop_token stop = {});
+[[nodiscard]] std::optional<PostImpactCoolingState> samplePostImpactCooling(PostImpactRadialSession& session,
+                                                                            double elapsedSeconds,
+                                                                            std::stop_token stop = {});
 
 [[nodiscard]] std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
     double elapsedSeconds, std::uint32_t samplesPerDoubling = coolingSamplesPerDoubling,
     double emissivity = bareSurfaceEmissivity, MantleConvection convection = MantleConvection::Enabled,
-    PostImpactPhaseLaw phaseLaw = PostImpactPhaseLaw::ShallowReference
-);
+    PostImpactPhaseLaw phaseLaw = PostImpactPhaseLaw::ShallowReference);
 
 } // namespace derivean::simulation::postImpact

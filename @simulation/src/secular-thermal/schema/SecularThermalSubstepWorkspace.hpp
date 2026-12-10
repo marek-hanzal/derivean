@@ -24,17 +24,12 @@ struct SecularThermalSubstepWorkspace {
     MantleConvectionWorkspace convectionWorkspace{};
 
     explicit SecularThermalSubstepWorkspace(std::size_t cellCount)
-        : upperMantleEnthalpies(cellCount, 0.0),
-          lowerMantleEnthalpies(cellCount, 0.0),
-          upperMantleTemperatures(cellCount, 0.0),
-          lowerMantleTemperatures(cellCount, 0.0),
-          lowerMeltFractions(cellCount, 0.0),
-          preCoreLowerTemperatures(cellCount, 0.0),
-          coreFluxes(cellCount, 0.0),
-          absorbedSolarFluxes(cellCount, 0.0),
-          startConvectionPotentials(cellCount, 0.0),
-          startDynamicViscosities(cellCount, 0.0),
-          skinSolutions(cellCount) {}
+        : upperMantleEnthalpies(cellCount, 0.0), lowerMantleEnthalpies(cellCount, 0.0),
+          upperMantleTemperatures(cellCount, 0.0), lowerMantleTemperatures(cellCount, 0.0),
+          lowerMeltFractions(cellCount, 0.0), preCoreLowerTemperatures(cellCount, 0.0), coreFluxes(cellCount, 0.0),
+          absorbedSolarFluxes(cellCount, 0.0), startConvectionPotentials(cellCount, 0.0),
+          startDynamicViscosities(cellCount, 0.0), skinSolutions(cellCount) {
+    }
 };
 
 } // namespace derivean::simulation::secularThermal

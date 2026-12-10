@@ -16,8 +16,6 @@ namespace derivean::render::world {
 [[nodiscard]] PlanetSurfaceMap buildProjectedPlanetSurfaceMap(
     std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> targetGrid,
     const simulation::postImpact::PostImpactPlanetCooling& cooling,
-    const engine::surfaceExplorer::RegionalSurfaceRelief& relief,
-    std::uint64_t visualRevision = 0U
-);
+    const engine::surfaceExplorer::RegionalSurfaceRelief& relief, std::uint64_t visualRevision = 0U);
 
 } // namespace derivean::render::world

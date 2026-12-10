@@ -20,15 +20,19 @@ inline constexpr double referenceIronDensityContribution =
     referenceDispersedIronVolumeFraction * referenceMoltenIronDensityKilogramsPerCubicMeter;
 inline constexpr double referenceSilicateDensityContribution =
     (1.0 - referenceDispersedIronVolumeFraction) * thermalSphere::referenceThermalSphere.densityKilogramsPerCubicMeter;
-inline constexpr double referenceIronMassKilograms = referenceMixtureMassKilograms * referenceIronDensityContribution /
+inline constexpr double referenceIronMassKilograms =
+    referenceMixtureMassKilograms * referenceIronDensityContribution /
     (referenceIronDensityContribution + referenceSilicateDensityContribution);
 inline constexpr std::array referenceIronSilicateMixture{
     MixtureConstituent{referenceIronMassKilograms, materialEnthalpy::referencePureIronEnthalpy},
-    MixtureConstituent{referenceMixtureMassKilograms - referenceIronMassKilograms, {
-        .solidSpecificHeatJoulesPerKilogramKelvin = thermalSphere::referenceThermalSphere.specificHeatCapacityJoulesPerKilogramKelvin,
-        .liquidSpecificHeatJoulesPerKilogramKelvin = thermalSphere::referenceThermalSphere.specificHeatCapacityJoulesPerKilogramKelvin,
-        .fusion = phaseChange::dryPeridotitePhaseChange,
-    }},
+    MixtureConstituent{referenceMixtureMassKilograms - referenceIronMassKilograms,
+                       {
+                           .solidSpecificHeatJoulesPerKilogramKelvin =
+                               thermalSphere::referenceThermalSphere.specificHeatCapacityJoulesPerKilogramKelvin,
+                           .liquidSpecificHeatJoulesPerKilogramKelvin =
+                               thermalSphere::referenceThermalSphere.specificHeatCapacityJoulesPerKilogramKelvin,
+                           .fusion = phaseChange::dryPeridotitePhaseChange,
+                       }},
 };
 
 } // namespace derivean::simulation::mixtureCooling

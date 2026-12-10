@@ -98,6 +98,7 @@ rule("embed-application-resources")
 
 target("derivean")
     set_kind("binary")
+    set_warnings("all", "extra")
     add_rules("embed-application-resources")
     add_files("src/**.cpp")
     add_includedirs("src")
@@ -115,6 +116,7 @@ target("derivean")
 target("derivean-gpu-tests")
     set_kind("binary")
     set_default(false)
+    set_warnings("all", "extra")
     add_rules("embed-application-resources")
     add_files("test/**.cpp", "src/ui/**.cpp", "src/input/**.cpp",
         "src/planet-surface-astronomy/**.cpp", "src/planet-surface-clock/**.cpp", "src/planet-surface-inspector/**.cpp",

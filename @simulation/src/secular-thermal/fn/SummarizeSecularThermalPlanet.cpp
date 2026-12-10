@@ -51,8 +51,8 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
         const double columnMantleEnthalpy =
             cell.upperMantleColumnEnthalpyJoulesPerSquareMeter + cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter;
         mantleAndSkinEnergyJoules +=
-            (columnMantleEnthalpy +
-             surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin * cell.surfaceTemperatureKelvin) * area;
+            (columnMantleEnthalpy + surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin * cell.surfaceTemperatureKelvin) *
+            area;
         if (cell.mantleUpwellingVelocityMetersPerSecond > 0.0) {
             maximumUpwelling = std::max(maximumUpwelling, cell.mantleUpwellingVelocityMetersPerSecond);
             upwellingAreaSum += area;
@@ -132,7 +132,8 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
 
     auto interiorConfiguration = state.configuration.interiorConfiguration;
     interiorConfiguration.enableRadiogenicDecay = state.configuration.enableRadiogenicHeating;
-    state.radiogenicPowerWatts = mantleTotalMassKilograms *
+    state.radiogenicPowerWatts =
+        mantleTotalMassKilograms *
         interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfiguration, state.elapsedSeconds);
 
     const auto orbitConfiguration = astronomy::makePostImpactOrbitConfiguration();
@@ -158,10 +159,9 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
 
     const double storedEnergyChangeJoules =
         state.ledger.currentTotalEnergyJoules - state.ledger.initialTotalEnergyJoules;
-    const double netExternalInputJoules =
-        state.ledger.cumulativeRadiogenicEnergyJoules +
-        state.ledger.cumulativeSolarAbsorbedEnergyJoules -
-        state.ledger.cumulativeRadiatedEnergyJoules;
+    const double netExternalInputJoules = state.ledger.cumulativeRadiogenicEnergyJoules +
+                                          state.ledger.cumulativeSolarAbsorbedEnergyJoules -
+                                          state.ledger.cumulativeRadiatedEnergyJoules;
     state.ledger.energyBalanceResidualJoules = storedEnergyChangeJoules - netExternalInputJoules;
 
     const double energyScaleJoules = std::max({
@@ -171,8 +171,7 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
         std::abs(state.ledger.cumulativeSolarAbsorbedEnergyJoules),
         1.0,
     });
-    state.ledger.relativeEnergyBalanceResidual =
-        state.ledger.energyBalanceResidualJoules / energyScaleJoules;
+    state.ledger.relativeEnergyBalanceResidual = state.ledger.energyBalanceResidualJoules / energyScaleJoules;
     state.ledger.energyBalanceWithinTolerance =
         std::isfinite(state.ledger.energyBalanceResidualJoules) &&
         std::isfinite(state.ledger.relativeEnergyBalanceResidual) &&

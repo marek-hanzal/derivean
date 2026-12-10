@@ -17,8 +17,7 @@ MaterialIdentifier resolveThermodynamicMaterialIdentifier(MaterialIdentifier mat
     }
     const MaterialProperties baseProperties = getMaterialProperties(baseMaterial);
     if (isMoltenMaterial(materialIdentifier) ||
-        (baseProperties.rheologyModel == RheologyModel::RigidSolid &&
-         baseProperties.solidusTemperatureKelvin > 0.0 &&
+        (baseProperties.rheologyModel == RheologyModel::RigidSolid && baseProperties.solidusTemperatureKelvin > 0.0 &&
          baseProperties.latentHeatFusionJoulesPerKilogram > 0.0)) {
         return makeMoltenMaterial(baseMaterial);
     }
@@ -37,8 +36,7 @@ MaterialIdentifier resolveSolidPhaseMaterialIdentifier(MaterialIdentifier materi
 }
 
 double computeLatentTemperatureEquivalentKelvin(const MaterialProperties& properties) noexcept {
-    if (properties.rheologyModel == RheologyModel::GranularCoulomb ||
-        properties.solidusTemperatureKelvin <= 0.0 ||
+    if (properties.rheologyModel == RheologyModel::GranularCoulomb || properties.solidusTemperatureKelvin <= 0.0 ||
         properties.latentHeatFusionJoulesPerKilogram <= 0.0 ||
         properties.specificHeatCapacityJoulesPerKilogramKelvin <= 0.0) {
         return 0.0;
@@ -58,8 +56,8 @@ double computeSolidSpecificHeatCapacityRatio(MaterialIdentifier materialIdentifi
         thermodynamicProperties.specificHeatCapacityJoulesPerKilogramKelvin <= 0.0) {
         return 1.0;
     }
-    // Feistel & Wagner (2006, IAPWS-06) for H2O Ice Ih (2097 J/(kg*K)) vs Wagner & Pruss (2002) liquid Water (4182 J/(kg*K));
-    // Schon (2015) for solid silicate rock vs molten silicate c_p.
+    // Feistel & Wagner (2006, IAPWS-06) for H2O Ice Ih (2097 J/(kg*K)) vs Wagner & Pruss (2002) liquid Water (4182
+    // J/(kg*K)); Schon (2015) for solid silicate rock vs molten silicate c_p.
     return solidProperties.specificHeatCapacityJoulesPerKilogramKelvin /
            thermodynamicProperties.specificHeatCapacityJoulesPerKilogramKelvin;
 }
@@ -91,10 +89,8 @@ double computeLockupSpecificEnthalpyEquivalentKelvin(MaterialIdentifier material
     return solidusEnthalpy + lockupMeltFraction * (liquidusEnthalpy - solidusEnthalpy);
 }
 
-double computeSpecificEnthalpyEquivalentKelvin(
-    double temperatureKelvin,
-    MaterialIdentifier materialIdentifier
-) noexcept {
+double computeSpecificEnthalpyEquivalentKelvin(double temperatureKelvin,
+                                               MaterialIdentifier materialIdentifier) noexcept {
     const MaterialIdentifier thermodynamicMaterial = resolveThermodynamicMaterialIdentifier(materialIdentifier);
     const MaterialProperties properties = getMaterialProperties(thermodynamicMaterial);
     const double latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(properties);
@@ -120,12 +116,11 @@ double computeSpecificEnthalpyEquivalentKelvin(
     return solidusEnthalpy + meltFraction * (liquidusEnthalpy - solidusEnthalpy);
 }
 
-PhaseEquilibriumState equilibratePhaseFromEnthalpy(
-    double specificEnthalpyEquivalentKelvin,
-    MaterialIdentifier lithologyMaterialIdentifier
-) noexcept {
+PhaseEquilibriumState equilibratePhaseFromEnthalpy(double specificEnthalpyEquivalentKelvin,
+                                                   MaterialIdentifier lithologyMaterialIdentifier) noexcept {
     const MaterialIdentifier baseLithology = extractBaseMaterial(lithologyMaterialIdentifier);
-    const MaterialIdentifier thermodynamicMaterial = resolveThermodynamicMaterialIdentifier(lithologyMaterialIdentifier);
+    const MaterialIdentifier thermodynamicMaterial =
+        resolveThermodynamicMaterialIdentifier(lithologyMaterialIdentifier);
     const MaterialProperties properties = getMaterialProperties(thermodynamicMaterial);
     const double latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(properties);
 
@@ -158,10 +153,12 @@ PhaseEquilibriumState equilibratePhaseFromEnthalpy(
         equilibrium.solidFraction = 0.0;
     } else {
         const double denominator = std::max(enthalpyLiquidus - enthalpySolidus, 1.0e-9);
-        equilibrium.meltFraction = std::clamp((specificEnthalpyEquivalentKelvin - enthalpySolidus) / denominator, 0.0, 1.0);
+        equilibrium.meltFraction =
+            std::clamp((specificEnthalpyEquivalentKelvin - enthalpySolidus) / denominator, 0.0, 1.0);
         equilibrium.solidFraction = 1.0 - equilibrium.meltFraction;
         equilibrium.temperatureKelvin =
-            solidusTemperatureKelvin + equilibrium.meltFraction * (liquidusTemperatureKelvin - solidusTemperatureKelvin);
+            solidusTemperatureKelvin +
+            equilibrium.meltFraction * (liquidusTemperatureKelvin - solidusTemperatureKelvin);
     }
 
     equilibrium.isRheologicallyLocked = (equilibrium.solidFraction >= rheologicalLockupSolidFraction);
@@ -172,8 +169,7 @@ PhaseEquilibriumState equilibratePhaseFromEnthalpy(
         equilibrium.effectiveMaterialIdentifier =
             equilibrium.isRheologicallyLocked ? MaterialIdentifier::Basalt : MaterialIdentifier::SilicateMagma;
     } else if (properties.rheologyModel == RheologyModel::VogelFulcherTammannMelt ||
-               properties.rheologyModel == RheologyModel::RigidSolid ||
-               isMoltenMaterial(lithologyMaterialIdentifier)) {
+               properties.rheologyModel == RheologyModel::RigidSolid || isMoltenMaterial(lithologyMaterialIdentifier)) {
         equilibrium.effectiveMaterialIdentifier =
             equilibrium.isRheologicallyLocked ? baseLithology : makeMoltenMaterial(baseLithology);
     } else {
@@ -190,16 +186,14 @@ double computeMobileLiquidFraction(double solidFraction) noexcept {
     return std::clamp(1.0 - (clampedSolid / rheologicalLockupSolidFraction), 0.0, 1.0);
 }
 
-double computeSuspensionDynamicViscosityPascalSeconds(
-    MaterialIdentifier lithologyMaterialIdentifier,
-    double temperatureKelvin,
-    double solidFraction
-) noexcept {
+double computeSuspensionDynamicViscosityPascalSeconds(MaterialIdentifier lithologyMaterialIdentifier,
+                                                      double temperatureKelvin, double solidFraction) noexcept {
     const double clampedSolid = std::clamp(solidFraction, 0.0, 1.0);
     if (clampedSolid >= rheologicalLockupSolidFraction) {
         return 1.0e12;
     }
-    const MaterialIdentifier thermodynamicMaterial = resolveThermodynamicMaterialIdentifier(lithologyMaterialIdentifier);
+    const MaterialIdentifier thermodynamicMaterial =
+        resolveThermodynamicMaterialIdentifier(lithologyMaterialIdentifier);
     const double meltViscosity = computeDynamicViscosityPascalSeconds(thermodynamicMaterial, temperatureKelvin);
     if (clampedSolid <= 0.0) {
         return meltViscosity;

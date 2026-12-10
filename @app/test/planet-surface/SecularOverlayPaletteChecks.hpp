@@ -13,16 +13,15 @@
 namespace derivean::application::test {
 
 [[nodiscard]] inline bool verifyConvectionPaletteVectorsAndZeroBoundary(
-    const simulation::sphere::VoronoiSphereGrid& fineGrid,
-    const render::world::PlanetSurfaceMap& projectedFineMap,
-    Rml::Element* rampElement
-) {
+    const simulation::sphere::VoronoiSphereGrid& fineGrid, const render::world::PlanetSurfaceMap& projectedFineMap,
+    Rml::Element* rampElement) {
     const auto nanSequentialColor = render::world::surfaceMapColor(std::numeric_limits<double>::quiet_NaN());
     const auto nanDivergingColor = render::world::divergingConvectionColor(std::numeric_limits<double>::quiet_NaN());
     const bool vikPaletteEndpointsMatch =
-        std::isfinite(nanSequentialColor.r) && std::isfinite(nanSequentialColor.g) && std::isfinite(nanSequentialColor.b) &&
-        std::isfinite(nanDivergingColor.r) && std::isfinite(nanDivergingColor.g) && std::isfinite(nanDivergingColor.b) &&
-        rampElement && rampElement->GetNumChildren() == 9 &&
+        std::isfinite(nanSequentialColor.r) && std::isfinite(nanSequentialColor.g) &&
+        std::isfinite(nanSequentialColor.b) && std::isfinite(nanDivergingColor.r) &&
+        std::isfinite(nanDivergingColor.g) && std::isfinite(nanDivergingColor.b) && rampElement &&
+        rampElement->GetNumChildren() == 9 &&
         rampElement->GetChild(0)->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(2, 10, 39, 255) &&
         rampElement->GetChild(4)->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(246, 245, 244, 255) &&
         rampElement->GetChild(8)->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(39, 4, 8, 255);
@@ -34,10 +33,9 @@ namespace derivean::application::test {
         const float speed = glm::length(velocity);
         if (arrow.w > 0.1f && speed > 1.0e-18f) {
             const auto& direction = fineGrid.cellDirections[cellIndex];
-            const float normalDot = std::abs(
-                arrow.x * static_cast<float>(direction.coordinateX) +
-                arrow.y * static_cast<float>(direction.coordinateY) +
-                arrow.z * static_cast<float>(direction.coordinateZ));
+            const float normalDot = std::abs(arrow.x * static_cast<float>(direction.coordinateX) +
+                                             arrow.y * static_cast<float>(direction.coordinateY) +
+                                             arrow.z * static_cast<float>(direction.coordinateZ));
             if (normalDot < 1.0e-3f && glm::dot(glm::vec3{arrow.x, arrow.y, arrow.z}, velocity / speed) > 0.999f) {
                 flowVectorsAlignedWithVelocity = true;
                 break;
@@ -58,9 +56,9 @@ namespace derivean::application::test {
     }
 
     return vikPaletteEndpointsMatch && flowVectorsAlignedWithVelocity && zeroDivergenceBoundaryHighlighted &&
-        projectedFineMap.mantleConvection.minimum < 0.0 && projectedFineMap.mantleConvection.maximum > 0.0 &&
-        projectedFineMap.mantleConvection.minimum == -projectedFineMap.mantleConvection.maximum &&
-        !projectedFineMap.mantleHorizontalVelocitiesMetersPerSecond.empty();
+           projectedFineMap.mantleConvection.minimum < 0.0 && projectedFineMap.mantleConvection.maximum > 0.0 &&
+           projectedFineMap.mantleConvection.minimum == -projectedFineMap.mantleConvection.maximum &&
+           !projectedFineMap.mantleHorizontalVelocitiesMetersPerSecond.empty();
 }
 
 } // namespace derivean::application::test

@@ -8,7 +8,7 @@
 namespace derivean::application::ui {
 
 class InterfaceFileBackend final : public Rml::FileInterface {
-public:
+  public:
     Rml::FileHandle Open(const Rml::String& resourcePath) override;
     void Close(Rml::FileHandle fileHandle) override;
     std::size_t Read(void* destinationBuffer, std::size_t requestedBytes, Rml::FileHandle fileHandle) override;
@@ -16,7 +16,7 @@ public:
     std::size_t Tell(Rml::FileHandle fileHandle) override;
     std::size_t Length(Rml::FileHandle fileHandle) override;
 
-private:
+  private:
     struct OpenEmbeddedStream {
         const std::uint8_t* dataPointer = nullptr;
         std::size_t byteCount = 0;

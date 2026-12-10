@@ -1,0 +1,26 @@
+{
+  "threshold": 0,
+  "minLines": 10,
+  "minTokens": 100,
+  "mode": "mild",
+  "formatsExts": {
+    "cpp": ["cpp", "hpp", "slang"]
+  },
+  "path": [
+    "@simulation/src",
+    "@engine/src",
+    "@render/src",
+    "@render/shader",
+    "@app/src"
+  ],
+  "ignore": [
+    "**/.out/**",
+    "**/.xmake/**",
+    "**/build/**"
+  ],
+  "ignorePattern": [
+    "(?m)^#include\\s.*$"
+  ],
+  "reporters": ["console"],
+  "silent": false
+}

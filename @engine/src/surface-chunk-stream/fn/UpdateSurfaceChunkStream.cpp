@@ -12,8 +12,8 @@ namespace {
 [[nodiscard]] bool shouldRefine(glm::ivec2 center, int west, int north, int edge) noexcept {
     const int eastDistance = std::max({west - center.x, center.x - west - edge, 0});
     const int southDistance = std::max({north - center.y, center.y - north - edge, 0});
-    return edge > smallestSurfaceChunkMeters && std::max(eastDistance, southDistance) <
-        surfaceDetailClearanceMeters + surfaceRefinementRangeInChunks * edge;
+    return edge > smallestSurfaceChunkMeters &&
+           std::max(eastDistance, southDistance) < surfaceDetailClearanceMeters + surfaceRefinementRangeInChunks * edge;
 }
 
 void selectSurfaceChunks(std::vector<SurfaceChunk>& result, glm::ivec2 center, int west, int north, int edge) {
@@ -37,8 +37,10 @@ void selectSurfaceChunks(std::vector<SurfaceChunk>& result, glm::ivec2 center, i
 
 void updateSurfaceChunkStream(SurfaceChunkStream& stream, glm::dvec2 chartPositionMeters) {
     const glm::ivec2 center{
-        static_cast<int>(std::round(chartPositionMeters.x / surfaceStreamAnchorStepMeters)) * surfaceStreamAnchorStepMeters,
-        static_cast<int>(std::round(chartPositionMeters.y / surfaceStreamAnchorStepMeters)) * surfaceStreamAnchorStepMeters,
+        static_cast<int>(std::round(chartPositionMeters.x / surfaceStreamAnchorStepMeters)) *
+            surfaceStreamAnchorStepMeters,
+        static_cast<int>(std::round(chartPositionMeters.y / surfaceStreamAnchorStepMeters)) *
+            surfaceStreamAnchorStepMeters,
     };
     if (!stream.chunks.empty() && stream.centerMeters == center) {
         return;
@@ -63,24 +65,26 @@ void updateSurfaceChunkStream(SurfaceChunkStream& stream, glm::dvec2 chartPositi
             // Refinement is monotone across ancestors. A tile is selected when it is a leaf
             // under the same split rule and its parent is refined (or the tile is a root).
             return !shouldRefine(center, snapDown(east, coarseEdge), snapDown(south, coarseEdge), coarseEdge) &&
-                (coarseEdge == extent || shouldRefine(center, snapDown(east, parentEdge), snapDown(south, parentEdge), parentEdge));
+                   (coarseEdge == extent ||
+                    shouldRefine(center, snapDown(east, parentEdge), snapDown(south, parentEdge), parentEdge));
         };
         const auto hasFinerNeighbor = [&](int east, int south) {
             return east >= -extent && east < extent && south >= -extent && south < extent &&
-                shouldRefine(center, snapDown(east, edge), snapDown(south, edge), edge);
+                   shouldRefine(center, snapDown(east, edge), snapDown(south, edge), edge);
         };
-        chunk.coarseEdges = static_cast<std::uint8_t>(
-            (hasCoarserNeighbor(west - 1, north + edge / 2) ? westCoarseEdge : 0U) |
-            (hasCoarserNeighbor(west + edge, north + edge / 2) ? eastCoarseEdge : 0U) |
-            (hasCoarserNeighbor(west + edge / 2, north - 1) ? northCoarseEdge : 0U) |
-            (hasCoarserNeighbor(west + edge / 2, north + edge) ? southCoarseEdge : 0U));
+        chunk.coarseEdges =
+            static_cast<std::uint8_t>((hasCoarserNeighbor(west - 1, north + edge / 2) ? westCoarseEdge : 0U) |
+                                      (hasCoarserNeighbor(west + edge, north + edge / 2) ? eastCoarseEdge : 0U) |
+                                      (hasCoarserNeighbor(west + edge / 2, north - 1) ? northCoarseEdge : 0U) |
+                                      (hasCoarserNeighbor(west + edge / 2, north + edge) ? southCoarseEdge : 0U));
         // A coarser leaf can contain this hypothetical same-size tile.
-        const auto finer = static_cast<std::uint8_t>(
-            (hasFinerNeighbor(west - 1, north + edge / 2) ? westCoarseEdge : 0U) |
-            (hasFinerNeighbor(west + edge, north + edge / 2) ? eastCoarseEdge : 0U) |
-            (hasFinerNeighbor(west + edge / 2, north - 1) ? northCoarseEdge : 0U) |
-            (hasFinerNeighbor(west + edge / 2, north + edge) ? southCoarseEdge : 0U));
-        chunk.fineEdges = finer & ~chunk.coarseEdges;
+        const auto finer =
+            static_cast<std::uint8_t>((hasFinerNeighbor(west - 1, north + edge / 2) ? westCoarseEdge : 0U) |
+                                      (hasFinerNeighbor(west + edge, north + edge / 2) ? eastCoarseEdge : 0U) |
+                                      (hasFinerNeighbor(west + edge / 2, north - 1) ? northCoarseEdge : 0U) |
+                                      (hasFinerNeighbor(west + edge / 2, north + edge) ? southCoarseEdge : 0U));
+        chunk.fineEdges =
+            static_cast<std::uint8_t>(static_cast<unsigned>(finer) & ~static_cast<unsigned>(chunk.coarseEdges));
     }
 }
 

@@ -6,16 +6,13 @@
 
 namespace derivean::simulation::planet {
 
-ElevationHistogram computeAreaWeightedElevationHistogram(
-    std::span<const double> cellElevationsMeters,
-    std::span<const double> cellAreasSquareMeters
-) noexcept {
+ElevationHistogram computeAreaWeightedElevationHistogram(std::span<const double> cellElevationsMeters,
+                                                         std::span<const double> cellAreasSquareMeters) {
     ElevationHistogram histogram{};
     std::vector<WeightedScalarSample> samplesBuffer;
     double totalAreaSquareMeters = 0.0;
     const FieldDistributionSummary summary = computeFieldSummaryAndCollectSamples(
-        cellElevationsMeters, cellAreasSquareMeters, samplesBuffer, totalAreaSquareMeters
-    );
+        cellElevationsMeters, cellAreasSquareMeters, samplesBuffer, totalAreaSquareMeters);
     if (samplesBuffer.empty() || totalAreaSquareMeters <= 0.0) {
         return histogram;
     }
@@ -47,13 +44,8 @@ ElevationHistogram computeAreaWeightedElevationHistogram(
         // Bin directly from the already-filtered contiguous samples buffer without rescanning inputs.
         for (const WeightedScalarSample& sample : samplesBuffer) {
             const double normalizedBin = (sample.value - histogram.minimumElevationMeters) * inverseBinWidth;
-            const std::uint32_t binIndex = static_cast<std::uint32_t>(
-                std::clamp(
-                    static_cast<int>(std::floor(normalizedBin)),
-                    0,
-                    static_cast<int>(kElevationHistogramBinCount - 1U)
-                )
-            );
+            const std::uint32_t binIndex = static_cast<std::uint32_t>(std::clamp(
+                static_cast<int>(std::floor(normalizedBin)), 0, static_cast<int>(kElevationHistogramBinCount - 1U)));
             binAreas[binIndex] += sample.areaSquareMeters;
         }
     }

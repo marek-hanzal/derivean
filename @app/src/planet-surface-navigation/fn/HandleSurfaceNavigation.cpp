@@ -1,8 +1,8 @@
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 
-#include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
 #include "input/orbit/fn/OrbitalPointerControls.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -18,12 +18,9 @@ namespace {
 constexpr std::uint64_t doubleClickWindowNanoseconds = 400'000'000U;
 constexpr float doubleClickDistancePixels = 8.0f;
 
-[[nodiscard]] bool matchesPendingDoubleClick(
-    const SurfaceNavigation& navigation,
-    const glm::vec2& clickPositionPixels,
-    std::uint64_t clickTimestampNanoseconds,
-    std::uint8_t buttonClickCount
-) noexcept {
+[[nodiscard]] bool matchesPendingDoubleClick(const SurfaceNavigation& navigation, const glm::vec2& clickPositionPixels,
+                                             std::uint64_t clickTimestampNanoseconds,
+                                             std::uint8_t buttonClickCount) noexcept {
     if (buttonClickCount >= 2U) {
         return true;
     }
@@ -35,19 +32,18 @@ constexpr float doubleClickDistancePixels = 8.0f;
         return false;
     }
     return clickTimestampNanoseconds >= navigation.lastClickTimestampNanoseconds &&
-        clickTimestampNanoseconds - navigation.lastClickTimestampNanoseconds <= doubleClickWindowNanoseconds;
+           clickTimestampNanoseconds - navigation.lastClickTimestampNanoseconds <= doubleClickWindowNanoseconds;
 }
 
 } // namespace
 
 bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const input::DesktopViewport& viewport,
-    ui::DiagnosticHud& inspector, SurfaceNavigation& navigation, PlanetSurfaceInput& controls,
-    engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters) {
+                             ui::DiagnosticHud& inspector, SurfaceNavigation& navigation, PlanetSurfaceInput& controls,
+                             engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters) {
     using namespace engine::surfaceExplorer;
     const float aspectRatio = input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight);
-    const bool globeExitLocked = navigation.opened &&
-        (navigation.sessionStage == PlanetSessionStage::Generating ||
-         navigation.sessionStage == PlanetSessionStage::ChooseLanding);
+    const bool globeExitLocked = navigation.opened && (navigation.sessionStage == PlanetSessionStage::Generating ||
+                                                       navigation.sessionStage == PlanetSessionStage::ChooseLanding);
 
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
         if (event.key.key == SDLK_TAB) {
@@ -65,8 +61,10 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             controls.lookCaptured = false;
             controls.recaptureAfterInspection = false;
             SDL_SetWindowRelativeMouseMode(window, false);
-            if (navigation.opened) centerSurfaceNavigationOn(navigation.camera,
-                surfaceExplorerDirection(explorer, radiusMeters), aspectRatio);
+            if (navigation.opened) {
+                centerSurfaceNavigationOn(navigation.camera, surfaceExplorerDirection(explorer, radiusMeters),
+                                          aspectRatio);
+            }
             return true;
         }
         if (navigation.opened && event.key.key == SDLK_ESCAPE) {
@@ -108,7 +106,9 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
         }
     }
 
-    if (!navigation.opened) return false;
+    if (!navigation.opened) {
+        return false;
+    }
     const auto windowWidth = static_cast<float>(viewport.windowWidth);
     const auto windowHeight = static_cast<float>(viewport.windowHeight);
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
@@ -137,13 +137,14 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
         const bool overControl = inspector.processMouseButtonUp(event.button.x, event.button.y, 0);
         if (!navigation.dragged && !overControl && navigation.sessionStage != PlanetSessionStage::Generating) {
             const glm::vec2 clickPositionPixels{event.button.x, event.button.y};
-            const auto destination = pickSurfaceDestination(navigation.camera,
-                {clickPositionPixels.x / windowWidth, clickPositionPixels.y / windowHeight}, aspectRatio);
+            const auto destination = pickSurfaceDestination(
+                navigation.camera, {clickPositionPixels.x / windowWidth, clickPositionPixels.y / windowHeight},
+                aspectRatio);
             if (destination) {
                 const std::uint64_t clickTimestampNanoseconds =
                     event.button.timestamp == 0U ? SDL_GetTicksNS() : event.button.timestamp;
-                const bool doubleClicked = matchesPendingDoubleClick(
-                    navigation, clickPositionPixels, clickTimestampNanoseconds, event.button.clicks);
+                const bool doubleClicked = matchesPendingDoubleClick(navigation, clickPositionPixels,
+                                                                     clickTimestampNanoseconds, event.button.clicks);
                 if (!doubleClicked) {
                     navigation.pickedSurfaceDirection = *destination;
                     navigation.lastClickPositionPixels = clickPositionPixels;

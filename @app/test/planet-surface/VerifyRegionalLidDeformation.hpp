@@ -4,8 +4,8 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "regional-surface-relief/fn/BuildRegionalSurfaceRelief.hpp"
-#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 
 #include <Jolt/Physics/Collision/CastResult.h>
@@ -18,13 +18,19 @@
 
 namespace derivean::application::test {
 
-[[nodiscard]] inline bool verifyRegionalLidDeformation(const simulation::postImpact::PostImpactPlanetCooling& cooling, std::size_t contactIndex) {
+[[nodiscard]] inline bool verifyRegionalLidDeformation(const simulation::postImpact::PostImpactPlanetCooling& cooling,
+                                                       std::size_t contactIndex) {
     using namespace engine::surfaceExplorer;
     using namespace render::world;
     constexpr double radiusMeters = simulation::postImpact::surfaceRadiusMeters;
-    if (!cooling.lidDeformation || !cooling.lidDeformation->shear.contacts[contactIndex].bands.front().fractureAgeSeconds) return false;
+    if (!cooling.lidDeformation ||
+        !cooling.lidDeformation->shear.contacts[contactIndex].bands.front().fractureAgeSeconds) {
+        return false;
+    }
     const auto regionalRelief = buildRegionalSurfaceRelief(cooling, radiusMeters);
-    if (contactIndex >= regionalRelief.lidDeformations.size()) return false;
+    if (contactIndex >= regionalRelief.lidDeformations.size()) {
+        return false;
+    }
     const auto& site = regionalRelief.lidDeformations[contactIndex];
     SurfaceRelief relief{};
     relief.regions = regionalRelief;
@@ -41,19 +47,25 @@ namespace derivean::application::test {
     const double firstCorrection = sampleRegionalLidVolumeCorrection(site, site.firstRegion, first, radiusMeters);
     const double secondCorrection = sampleRegionalLidVolumeCorrection(site, site.secondRegion, second, radiusMeters);
     if (std::abs(firstCorrection + secondCorrection) > 1e-12 ||
-        sampleRegionalLidVolumeCorrection(site, site.firstRegion, site.up + 0.01 * site.east, radiusMeters) != 0.0) return false;
+        sampleRegionalLidVolumeCorrection(site, site.firstRegion, site.up + 0.01 * site.east, radiusMeters) != 0.0) {
+        return false;
+    }
 
     const std::array<glm::vec4, 2> chunks{{{-2.0f, 0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 2.0f, 0.0f}}};
     PlanetSurfaceUniforms uniforms{};
     RegionalSurfaceGeometry geometry;
     buildRegionalSurfaceGeometry(geometry, uniforms, chunks, explorer, radiusMeters, &relief);
     bool sawSharedRiser = false;
-    for (std::size_t word = uniforms.regionalGeometry.x; word < geometry.drawWords.size(); word += surfaceWallDrawWords) {
+    for (std::size_t word = uniforms.regionalGeometry.x; word < geometry.drawWords.size();
+         word += surfaceWallDrawWords) {
         const auto edge = geometry.drawWords[word];
         if (edge.x != 0.0f || edge.z != 0.0f || std::min(edge.y, edge.w) != 0.0f ||
-            std::max(edge.y, edge.w) != 2.0f * samplingDistance) continue;
+            std::max(edge.y, edge.w) != 2.0f * samplingDistance) {
+            continue;
+        }
         const auto heights = geometry.drawWords[word + 2U];
-        sawSharedRiser = heights.x == std::min(firstGround, secondGround) && heights.y == std::max(firstGround, secondGround);
+        sawSharedRiser =
+            heights.x == std::min(firstGround, secondGround) && heights.y == std::max(firstGround, secondGround);
         break;
     }
 
@@ -65,7 +77,7 @@ namespace derivean::application::test {
         const float localEdge = highSecond ? 0.0f : static_cast<float>(smallestSurfaceChunkMeters);
         const float towardWall = highSecond ? 1.0f : -1.0f;
         const JPH::Vec3 origin{localEdge - towardWall * static_cast<float>(samplingDistance),
-            static_cast<float>(elevation), static_cast<float>(samplingDistance)};
+                               static_cast<float>(elevation), static_cast<float>(samplingDistance)};
         const JPH::Vec3 direction{towardWall * static_cast<float>(2.0 * samplingDistance), 0.0f, 0.0f};
         return shape->CastRay({origin - shape->GetCenterOfMass(), direction}, {}, hit);
     };
@@ -81,9 +93,9 @@ namespace derivean::application::test {
     const auto& firstColumn = regionalRelief.columns[site.firstRegion];
     const auto& secondColumn = regionalRelief.columns[site.secondRegion];
     const bool usesMovedColumns = firstGround == surfaceVoxelColumnElevationMeters(firstColumn) &&
-        secondGround == surfaceVoxelColumnElevationMeters(secondColumn);
+                                  secondGround == surfaceVoxelColumnElevationMeters(secondColumn);
     std::printf("[regional-lid-slip] contact %zu: step %+.4f m, projected columns=%d mesh=%d collider=%d\n",
-        contactIndex, measuredStep, usesMovedColumns, sawSharedRiser, matchingCollider);
+                contactIndex, measuredStep, usesMovedColumns, sawSharedRiser, matchingCollider);
     return usesMovedColumns && sawSharedRiser && matchingCollider;
 }
 

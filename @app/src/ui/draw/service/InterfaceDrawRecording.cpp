@@ -20,20 +20,16 @@ struct InterfaceFragmentUniforms {
 
 } // namespace
 
-void InterfaceRenderBackend::beginFrameRecording(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels) {
+void InterfaceRenderBackend::beginFrameRecording(std::uint32_t viewportWidthPixels,
+                                                 std::uint32_t viewportHeightPixels) {
     viewportWidthPixels_ = std::max<std::uint32_t>(viewportWidthPixels, 1U);
     viewportHeightPixels_ = std::max<std::uint32_t>(viewportHeightPixels, 1U);
-    projectionMatrix_ = glm::ortho(
-        0.0f,
-        static_cast<float>(viewportWidthPixels_),
-        static_cast<float>(viewportHeightPixels_),
-        0.0f,
-        -1.0f,
-        1.0f
-    );
+    projectionMatrix_ = glm::ortho(0.0f, static_cast<float>(viewportWidthPixels_),
+                                   static_cast<float>(viewportHeightPixels_), 0.0f, -1.0f, 1.0f);
     activeProjectionMatrix_ = projectionMatrix_;
     scissorEnabled_ = false;
-    activeScissorRectangle_ = SDL_Rect{0, 0, static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)};
+    activeScissorRectangle_ =
+        SDL_Rect{0, 0, static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)};
     recordedDrawCommands_.clear();
 }
 
@@ -58,13 +54,14 @@ void InterfaceRenderBackend::SetTransform(const Rml::Matrix4f* transform) {
     glm::mat4 elementTransform{1.0f};
     for (int columnIndex = 0; columnIndex < 4; ++columnIndex) {
         const auto column = transform->GetColumn(columnIndex);
-        elementTransform[columnIndex] = {column[0], column[1], column[2], column[3]};
+        elementTransform[columnIndex] = {column.x, column.y, column.z, column.w};
     }
     // Rml transforms window coordinates after applying its layout translation.
     activeProjectionMatrix_ *= elementTransform;
 }
 
-void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture) {
+void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer,
+                                                SDL_GPUTexture* colorTargetTexture) {
     if (gpuDevice_ == nullptr || commandBuffer == nullptr || colorTargetTexture == nullptr) {
         return;
     }
@@ -84,8 +81,8 @@ void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuf
         SDL_BindGPUGraphicsPipeline(renderPass, interfacePipeline_);
 
         for (const RecordedDrawCommand& drawCommand : recordedDrawCommands_) {
-            if ((drawCommand.requiresPendingUploads && !uploadBatchRecorded_) ||
-                drawCommand.scissorRectangle.w <= 0 || drawCommand.scissorRectangle.h <= 0) {
+            if ((drawCommand.requiresPendingUploads && !uploadBatchRecorded_) || drawCommand.scissorRectangle.w <= 0 ||
+                drawCommand.scissorRectangle.h <= 0) {
                 continue;
             }
             SDL_SetGPUScissor(renderPass, &drawCommand.scissorRectangle);

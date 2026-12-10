@@ -1,8 +1,8 @@
 #pragma once
 
-#include "material/type/MaterialProperties.hpp"
 #include "material/catalog/constant/ReferencePhaseProperties.hpp"
 #include "material/catalog/type/SilicateMeltVogelFulcherParameters.hpp"
+#include "material/type/MaterialProperties.hpp"
 
 #include <algorithm>
 
@@ -11,20 +11,11 @@ namespace derivean::simulation::material {
 // Silicate igneous rock family (Schon 2015 petrophysics at ~290 K, 101.325 kPa; Salisbury & D'Aria 1992
 // TIR emissivity; Giordano et al. 2008 Table 1 VFT melt parameters; Walker & Mullins 1981 melt tension).
 constexpr MaterialProperties makeSilicateIgneousRock(
-    std::string_view displayName,
-    std::uint32_t surfaceColorHex,
-    double surfaceRoughness,
-    double thermalEmissivity,
-    double densityKilogramsPerCubicMeter,
-    double compressiveStrengthMegapascals,
-    double frictionAngleDegrees,
-    double thermalConductivityWattsPerMeterKelvin,
-    double specificHeatCapacityJoulesPerKilogramKelvin,
-    double solidusTemperatureKelvin,
-    double liquidusTemperatureKelvin,
-    double latentHeatFusionJoulesPerKilogram,
-    SilicateMeltVogelFulcherParameters vogelFulcherParameters
-) noexcept {
+    std::string_view displayName, std::uint32_t surfaceColorHex, double surfaceRoughness, double thermalEmissivity,
+    double densityKilogramsPerCubicMeter, double compressiveStrengthMegapascals, double frictionAngleDegrees,
+    double thermalConductivityWattsPerMeterKelvin, double specificHeatCapacityJoulesPerKilogramKelvin,
+    double solidusTemperatureKelvin, double liquidusTemperatureKelvin, double latentHeatFusionJoulesPerKilogram,
+    SilicateMeltVogelFulcherParameters vogelFulcherParameters) noexcept {
     MaterialProperties properties{};
     properties.displayName = displayName;
     properties.phase = MaterialPhase::Solid;
@@ -60,38 +51,17 @@ constexpr MaterialProperties makeSilicateIgneousRock(
 // Silicate sedimentary, metamorphic, and pyroclastic crustal rocks with explicit VFT melt family proxy
 // and explicit emissivity/fusion enthalpy (never silently inheriting a single default rock template).
 constexpr MaterialProperties makeSilicateCrustalRock(
-    std::string_view displayName,
-    MaterialOrigin origin,
-    std::uint32_t surfaceColorHex,
-    double surfaceRoughness,
-    double thermalEmissivity,
-    double densityKilogramsPerCubicMeter,
-    double compressiveStrengthMegapascals,
-    double frictionAngleDegrees,
-    double porosityFraction,
-    double hydraulicConductivityMetersPerSecond,
-    double thermalConductivityWattsPerMeterKelvin,
-    double specificHeatCapacityJoulesPerKilogramKelvin,
-    double solidusTemperatureKelvin,
-    double liquidusTemperatureKelvin,
-    double latentHeatFusionJoulesPerKilogram,
-    SilicateMeltVogelFulcherParameters vogelFulcherParameters
-) noexcept {
+    std::string_view displayName, MaterialOrigin origin, std::uint32_t surfaceColorHex, double surfaceRoughness,
+    double thermalEmissivity, double densityKilogramsPerCubicMeter, double compressiveStrengthMegapascals,
+    double frictionAngleDegrees, double porosityFraction, double hydraulicConductivityMetersPerSecond,
+    double thermalConductivityWattsPerMeterKelvin, double specificHeatCapacityJoulesPerKilogramKelvin,
+    double solidusTemperatureKelvin, double liquidusTemperatureKelvin, double latentHeatFusionJoulesPerKilogram,
+    SilicateMeltVogelFulcherParameters vogelFulcherParameters) noexcept {
     MaterialProperties properties = makeSilicateIgneousRock(
-        displayName,
-        surfaceColorHex,
-        surfaceRoughness,
-        thermalEmissivity,
-        densityKilogramsPerCubicMeter,
-        compressiveStrengthMegapascals,
-        frictionAngleDegrees,
-        thermalConductivityWattsPerMeterKelvin,
-        specificHeatCapacityJoulesPerKilogramKelvin,
-        solidusTemperatureKelvin,
-        liquidusTemperatureKelvin,
-        latentHeatFusionJoulesPerKilogram,
-        vogelFulcherParameters
-    );
+        displayName, surfaceColorHex, surfaceRoughness, thermalEmissivity, densityKilogramsPerCubicMeter,
+        compressiveStrengthMegapascals, frictionAngleDegrees, thermalConductivityWattsPerMeterKelvin,
+        specificHeatCapacityJoulesPerKilogramKelvin, solidusTemperatureKelvin, liquidusTemperatureKelvin,
+        latentHeatFusionJoulesPerKilogram, vogelFulcherParameters);
     properties.origin = origin;
     properties.porosityFraction = porosityFraction;
     properties.hydraulicConductivityMetersPerSecond = hydraulicConductivityMetersPerSecond;

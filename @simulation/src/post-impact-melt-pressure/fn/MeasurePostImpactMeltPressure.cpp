@@ -14,7 +14,9 @@ std::optional<PostImpactMeltPressure> measurePostImpactMeltPressure(
     if (columns[0].size() != columns[1].size() || !(passage.shallowDepthMeters >= 0.0) ||
         !(passage.deepDepthMeters > passage.shallowDepthMeters) ||
         !(passage.deepDepthMeters <= surfaceRadiusMeters - coreRadiusMeters) ||
-        !std::isfinite(surfaceEdgeLengthMeters) || surfaceEdgeLengthMeters <= 0.0) return std::nullopt;
+        !std::isfinite(surfaceEdgeLengthMeters) || surfaceEdgeLengthMeters <= 0.0) {
+        return std::nullopt;
+    }
 
     PostImpactMeltPressure result;
     std::array<double, 2> pressureAtTopPascals{};
@@ -27,27 +29,36 @@ std::optional<PostImpactMeltPressure> measurePostImpactMeltPressure(
         const double bottomDepthMeters = first.inwardBoundaryDepthMeters;
         const double referenceVolume = first.volumePerSquareMeter;
         if (!(bottomDepthMeters > topDepthMeters && bottomDepthMeters <= passage.deepDepthMeters) ||
-            bottomDepthMeters != second.inwardBoundaryDepthMeters ||
-            !(referenceVolume > 0.0) || !std::isfinite(referenceVolume) || referenceVolume != second.volumePerSquareMeter ||
+            bottomDepthMeters != second.inwardBoundaryDepthMeters || !(referenceVolume > 0.0) ||
+            !std::isfinite(referenceVolume) || referenceVolume != second.volumePerSquareMeter ||
             first.constituentsPerSquareMeter.back().massKilograms != 0.0 ||
-            second.constituentsPerSquareMeter.back().massKilograms != 0.0) return std::nullopt;
+            second.constituentsPerSquareMeter.back().massKilograms != 0.0) {
+            return std::nullopt;
+        }
 
         const double firstMassPerSquareMeter = first.constituentsPerSquareMeter.front().massKilograms;
         const double secondMassPerSquareMeter = second.constituentsPerSquareMeter.front().massKilograms;
-        const std::array densities{firstMassPerSquareMeter / referenceVolume, secondMassPerSquareMeter / referenceVolume};
-        if (!std::isfinite(densities[0]) || !std::isfinite(densities[1]) || densities[0] < 0.0 || densities[1] < 0.0) return std::nullopt;
+        const std::array densities{firstMassPerSquareMeter / referenceVolume,
+                                   secondMassPerSquareMeter / referenceVolume};
+        if (!std::isfinite(densities[0]) || !std::isfinite(densities[1]) || densities[0] < 0.0 || densities[1] < 0.0) {
+            return std::nullopt;
+        }
         const double densityDifference = (firstMassPerSquareMeter - secondMassPerSquareMeter) / referenceVolume;
 
         if (topDepthMeters >= passage.shallowDepthMeters) {
             const double midpointMeters = std::midpoint(topDepthMeters, bottomDepthMeters);
-            const double areaSquareMeters = computePostImpactMeltFaceAreaSquareMeters(surfaceEdgeLengthMeters, surfaceRadiusMeters,
-                topDepthMeters, bottomDepthMeters);
+            const double areaSquareMeters = computePostImpactMeltFaceAreaSquareMeters(
+                surfaceEdgeLengthMeters, surfaceRadiusMeters, topDepthMeters, bottomDepthMeters);
             const double midpointPotential = integratePostImpactMantleGravity(topDepthMeters, midpointMeters);
-            // Integrate the pressure difference directly. Subtracting the full overburden pressures loses small contrasts.
+            // Integrate the pressure difference directly. Subtracting the full overburden pressures loses small
+            // contrasts.
             const double differencePascals = pressureDifferenceAtTopPascals + densityDifference * midpointPotential;
-            result.layers.push_back({topDepthMeters, bottomDepthMeters, areaSquareMeters,
-                {pressureAtTopPascals[0] + densities[0] * midpointPotential,
-                    pressureAtTopPascals[1] + densities[1] * midpointPotential}, differencePascals});
+            result.layers.push_back({topDepthMeters,
+                                     bottomDepthMeters,
+                                     areaSquareMeters,
+                                     {pressureAtTopPascals[0] + densities[0] * midpointPotential,
+                                      pressureAtTopPascals[1] + densities[1] * midpointPotential},
+                                     differencePascals});
             wetAreaSquareMeters += areaSquareMeters;
             result.pressureForceTowardSecondNewtons += areaSquareMeters * differencePascals;
         } else if (bottomDepthMeters > passage.shallowDepthMeters) {
@@ -56,8 +67,11 @@ std::optional<PostImpactMeltPressure> measurePostImpactMeltPressure(
 
         if (bottomDepthMeters == passage.deepDepthMeters) {
             if (!(wetAreaSquareMeters > 0.0) || !std::isfinite(wetAreaSquareMeters) ||
-                !std::isfinite(result.pressureForceTowardSecondNewtons)) return std::nullopt;
-            result.areaWeightedPressureDifferencePascals = result.pressureForceTowardSecondNewtons / wetAreaSquareMeters;
+                !std::isfinite(result.pressureForceTowardSecondNewtons)) {
+                return std::nullopt;
+            }
+            result.areaWeightedPressureDifferencePascals =
+                result.pressureForceTowardSecondNewtons / wetAreaSquareMeters;
             return result;
         }
         const double layerPotential = integratePostImpactMantleGravity(topDepthMeters, bottomDepthMeters);

@@ -1,16 +1,36 @@
-[env]
-XMAKE_CONFIGDIR = "{{ config_root }}/../.out/simulation/xmake"
-
 [tasks.configure]
 hide = true
-run = "[ -f ../.out/simulation/xmake/macosx/arm64/xmake.conf ] || xmake config --yes --mode=release --builddir=../.out/simulation/build"
+env.XMAKE_CONFIGDIR = "{{ config_root }}/../.out/simulation/xmake"
+run = "[ -f ../.out/simulation/xmake/.xmake/macosx/arm64/xmake.conf ] || xmake config --yes --mode=release --builddir=../.out/simulation/build"
 
 [tasks.build]
 description = "Build simulation contracts library and pure unit tests"
 depends = ["configure"]
+env.XMAKE_CONFIGDIR = "{{ config_root }}/../.out/simulation/xmake"
 run = "xmake build --yes derivean-simulation simulation-tests"
 
 [tasks.test]
 description = "Run deterministic CPU physics, material, astronomy, and post-impact cooling tests"
 depends = ["build"]
 run = "../.out/simulation/simulation-tests"
+
+[tasks.test-asan]
+description = "Run all CPU simulation tests under AddressSanitizer + UndefinedBehaviorSanitizer"
+env.XMAKE_CONFIGDIR = "{{ config_root }}/../.out/simulation/xmake-asan"
+env.ASAN_OPTIONS = "detect_leaks=0"
+env.UBSAN_OPTIONS = "halt_on_error=1:print_stacktrace=1"
+run = [
+  "xmake config --yes --mode=release --builddir=../.out/simulation/build-asan --cxflags='-g -fno-omit-frame-pointer' --policies=build.sanitizer.address,build.sanitizer.undefined",
+  "xmake build --yes simulation-tests",
+  "../.out/simulation/asan/simulation-tests",
+]
+
+[tasks.test-tsan]
+description = "Run multithreaded CPU simulation suites under ThreadSanitizer"
+env.XMAKE_CONFIGDIR = "{{ config_root }}/../.out/simulation/xmake-tsan"
+env.TSAN_OPTIONS = "halt_on_error=1"
+run = [
+  "xmake config --yes --mode=release --builddir=../.out/simulation/build-tsan --cxflags='-g -fno-omit-frame-pointer' --policies=build.sanitizer.thread",
+  "xmake build --yes simulation-tests",
+  "../.out/simulation/tsan/simulation-tests --only postImpactPlanetCooling --only postImpactConvectiveFace --only postImpactLidNeighbor --only postImpactMeltCooling",
+]

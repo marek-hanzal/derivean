@@ -33,7 +33,9 @@ LunarEclipseKind evaluateLunarEclipse(const PlanetSkyAstronomyState& sky, double
     const auto shadowDirectionUnit = scaleVector(sky.earthCenteredSunPositionMeters, -1.0 / sunDistanceMeters);
     const auto& moonCenter = sky.moon.earthCenteredPositionMeters;
     const double axialMeters = computeDotProduct(moonCenter, shadowDirectionUnit);
-    if (!(axialMeters > 0.0)) return LunarEclipseKind::None;
+    if (!(axialMeters > 0.0)) {
+        return LunarEclipseKind::None;
+    }
     const double radialMeters = computeVectorLength(computeCrossProduct(moonCenter, shadowDirectionUnit));
 
     // Common tangents of the Sun and Earth spheres define the umbra and penumbra
@@ -41,23 +43,29 @@ LunarEclipseKind evaluateLunarEclipse(const PlanetSkyAstronomyState& sky, double
     // center is less than one lunar radius from the cone's surface.
     const double umbraSineHalfAngle = (nominalSolarRadiusMeters - planetRadiusMeters) / sunDistanceMeters;
     const double umbraApexMeters = planetRadiusMeters / umbraSineHalfAngle;
-    const double umbraDistance = signedConeDistanceMeters(umbraApexMeters - axialMeters,
-        radialMeters, umbraSineHalfAngle);
-    if (umbraDistance <= -lunarMeanRadiusMeters) return LunarEclipseKind::Total;
-    if (umbraDistance < lunarMeanRadiusMeters) return LunarEclipseKind::Partial;
+    const double umbraDistance =
+        signedConeDistanceMeters(umbraApexMeters - axialMeters, radialMeters, umbraSineHalfAngle);
+    if (umbraDistance <= -lunarMeanRadiusMeters) {
+        return LunarEclipseKind::Total;
+    }
+    if (umbraDistance < lunarMeanRadiusMeters) {
+        return LunarEclipseKind::Partial;
+    }
 
     const double penumbraSineHalfAngle = (nominalSolarRadiusMeters + planetRadiusMeters) / sunDistanceMeters;
     const double penumbraApexMeters = planetRadiusMeters / penumbraSineHalfAngle;
-    const double penumbraDistance = signedConeDistanceMeters(penumbraApexMeters + axialMeters,
-        radialMeters, penumbraSineHalfAngle);
+    const double penumbraDistance =
+        signedConeDistanceMeters(penumbraApexMeters + axialMeters, radialMeters, penumbraSineHalfAngle);
     return penumbraDistance < lunarMeanRadiusMeters ? LunarEclipseKind::Penumbral : LunarEclipseKind::None;
 }
 
 double computeLunarDirectSunlightFraction(const PlanetSkyAstronomyState& sky,
-    const math::Vector3Double& lunarSurfacePositionMeters, double planetRadiusMeters) noexcept {
+                                          const math::Vector3Double& lunarSurfacePositionMeters,
+                                          double planetRadiusMeters) noexcept {
     return 1.0 - computeSolarDiscOccultation(
-        math::subtractVectors(sky.earthCenteredSunPositionMeters, lunarSurfacePositionMeters),
-        math::scaleVector(lunarSurfacePositionMeters, -1.0), planetRadiusMeters).obscuredSolarDiscFraction;
+                     math::subtractVectors(sky.earthCenteredSunPositionMeters, lunarSurfacePositionMeters),
+                     math::scaleVector(lunarSurfacePositionMeters, -1.0), planetRadiusMeters)
+                     .obscuredSolarDiscFraction;
 }
 
 } // namespace derivean::simulation::astronomy

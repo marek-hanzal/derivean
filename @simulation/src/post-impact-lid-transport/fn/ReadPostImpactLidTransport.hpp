@@ -5,7 +5,6 @@
 
 namespace derivean::simulation::postImpact {
 
-[[nodiscard]] std::optional<PostImpactLidTransport> readPostImpactLidTransport(
-    const PostImpactLidDeformation& lid);
+[[nodiscard]] std::optional<PostImpactLidTransport> readPostImpactLidTransport(const PostImpactLidDeformation& lid);
 
 } // namespace derivean::simulation::postImpact

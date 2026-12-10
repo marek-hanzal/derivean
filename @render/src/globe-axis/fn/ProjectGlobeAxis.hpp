@@ -13,7 +13,8 @@ namespace derivean::render::world {
         return clip.y / clip.w;
     };
     const float guideRadius = guideRadiusRatio * globeRadius;
-    return {projectHeight(globeRadius), projectHeight(-globeRadius), projectHeight(guideRadius), projectHeight(-guideRadius)};
+    return {projectHeight(globeRadius), projectHeight(-globeRadius), projectHeight(guideRadius),
+            projectHeight(-guideRadius)};
 }
 
 } // namespace derivean::render::world

@@ -25,19 +25,20 @@ namespace derivean::simulation::chronology {
 
 [[nodiscard]] constexpr std::string_view geologicalEonName(GeologicalEon eon) noexcept {
     switch (eon) {
-        case GeologicalEon::Hadean:
-            return "Hadean";
-        case GeologicalEon::Archean:
-            return "Archean";
-        case GeologicalEon::Proterozoic:
-            return "Proterozoic";
-        case GeologicalEon::Phanerozoic:
-            return "Phanerozoic";
+    case GeologicalEon::Hadean:
+        return "Hadean";
+    case GeologicalEon::Archean:
+        return "Archean";
+    case GeologicalEon::Proterozoic:
+        return "Proterozoic";
+    case GeologicalEon::Phanerozoic:
+        return "Phanerozoic";
     }
     return "Hadean";
 }
 
-[[nodiscard]] inline double computePlanetGenerationProgressFraction(const time::SimulationClock& elapsedClock) noexcept {
+[[nodiscard]] inline double computePlanetGenerationProgressFraction(
+    const time::SimulationClock& elapsedClock) noexcept {
     if (time::compareSimulationClocks(elapsedClock, {}) <= 0) {
         return 0.0;
     }

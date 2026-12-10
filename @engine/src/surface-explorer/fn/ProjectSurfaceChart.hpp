@@ -12,8 +12,7 @@ namespace derivean::engine::surfaceExplorer {
     const glm::dvec2 scaled = chartMeters / radiusMeters;
     const double squaredOffset = scaled.x * scaled.x + scaled.y * scaled.y;
     const double length = std::sqrt(1.0 + squaredOffset);
-    return {chartMeters.x / length, -radiusMeters * squaredOffset / (length * (1.0 + length)),
-        chartMeters.y / length};
+    return {chartMeters.x / length, -radiusMeters * squaredOffset / (length * (1.0 + length)), chartMeters.y / length};
 }
 
 } // namespace derivean::engine::surfaceExplorer

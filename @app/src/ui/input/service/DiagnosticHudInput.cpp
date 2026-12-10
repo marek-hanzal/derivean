@@ -25,18 +25,14 @@ void DiagnosticHud::attachTimeControlButton(const char* elementIdentifier, orbit
     }
 }
 
-
-void DiagnosticHud::attachOverlayModeButton(
-    const char* elementIdentifier,
-    engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode
-) {
+void DiagnosticHud::attachOverlayModeButton(const char* elementIdentifier,
+                                            engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode) {
     if (document_ == nullptr) {
         return;
     }
     if (Rml::Element* buttonElement = document_->GetElementById(elementIdentifier)) {
-        auto listener = std::make_unique<OverlayModeButtonListener>(
-            pendingOrbitalDiagnosticOverlayMode_, targetOverlayMode
-        );
+        auto listener =
+            std::make_unique<OverlayModeButtonListener>(pendingOrbitalDiagnosticOverlayMode_, targetOverlayMode);
         buttonElement->AddEventListener(Rml::EventId::Click, listener.get());
         overlayModeListeners_.push_back(std::move(listener));
     }
@@ -46,8 +42,8 @@ std::optional<orbit::DesktopTimeControl> DiagnosticHud::consumePendingTimeContro
     return std::exchange(pendingTimeControl_, std::nullopt);
 }
 
-std::optional<engine::camera::OrbitalDiagnosticOverlayMode>
-DiagnosticHud::consumePendingOrbitalDiagnosticOverlayMode() noexcept {
+std::optional<engine::camera::OrbitalDiagnosticOverlayMode> DiagnosticHud::
+    consumePendingOrbitalDiagnosticOverlayMode() noexcept {
     const std::optional<engine::camera::OrbitalDiagnosticOverlayMode> overlayMode =
         pendingOrbitalDiagnosticOverlayMode_;
     pendingOrbitalDiagnosticOverlayMode_.reset();
@@ -61,12 +57,9 @@ bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
     Rml::Element* hoveredElement = context_->GetHoverElement();
     while (hoveredElement != nullptr) {
         if (hoveredElement->GetTagName() == "button" || hoveredElement->GetId() == "surface-map-panels" ||
-            hoveredElement->GetId() == "surface-inspector" ||
-            hoveredElement->GetId() == "surface-time-controls" ||
-            hoveredElement->GetId() == "surface-map-scale" ||
-            hoveredElement->GetId() == "planet-generation-banner" ||
-            hoveredElement->GetId() == "planet-grid-panel" ||
-            hoveredElement->GetId() == "planet-event-panel" ||
+            hoveredElement->GetId() == "surface-inspector" || hoveredElement->GetId() == "surface-time-controls" ||
+            hoveredElement->GetId() == "surface-map-scale" || hoveredElement->GetId() == "planet-generation-banner" ||
+            hoveredElement->GetId() == "planet-grid-panel" || hoveredElement->GetId() == "planet-event-panel" ||
             hoveredElement->GetId() == "planet-event-popup") {
             return true;
         }
@@ -85,7 +78,9 @@ void DiagnosticHud::processMouseMotion(float logicalPositionX, float logicalPosi
 }
 
 bool DiagnosticHud::processPlanetSurfaceHudWheel(float logicalPositionX, float logicalPositionY, float wheelDelta) {
-    if (!context_) return false;
+    if (!context_) {
+        return false;
+    }
     processMouseMotion(logicalPositionX, logicalPositionY);
     for (auto* element = context_->GetHoverElement(); element; element = element->GetParentNode()) {
         const auto& identifier = element->GetId();

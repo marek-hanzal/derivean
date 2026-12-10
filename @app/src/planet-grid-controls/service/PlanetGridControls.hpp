@@ -5,18 +5,21 @@
 #include <RmlUi/Core/EventListener.h>
 #include <optional>
 
-namespace Rml { class Element; class ElementDocument; }
+namespace Rml {
+class Element;
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application::ui {
 
 class PlanetGridControls final : public Rml::EventListener {
-public:
+  public:
     ~PlanetGridControls() override;
     bool attach(Rml::ElementDocument& document);
     void ProcessEvent(Rml::Event& event) override;
     [[nodiscard]] std::optional<PlanetGridControlAction> takeAction() noexcept;
 
-private:
+  private:
     Rml::Element* standardLevelButton_ = nullptr;
     Rml::Element* highDetailLevelButton_ = nullptr;
     Rml::Element* toggleVoronoiGridButton_ = nullptr;

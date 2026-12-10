@@ -15,51 +15,67 @@ namespace derivean::engine::surfaceExplorer {
 
 namespace {
 
-[[nodiscard]] bool mayOverlapProjectedArea(const std::array<glm::dvec3, 4>& corners,
-    glm::dvec3 up, glm::dvec3 east, glm::dvec3 south, glm::dvec2 halfExtentMeters, double radiusMeters) {
+[[nodiscard]] bool mayOverlapProjectedArea(const std::array<glm::dvec3, 4>& corners, glm::dvec3 up, glm::dvec3 east,
+                                           glm::dvec3 south, glm::dvec2 halfExtentMeters, double radiusMeters) {
     glm::dvec2 minimum{std::numeric_limits<double>::infinity()};
     glm::dvec2 maximum = -minimum;
     int front = 0;
     for (const auto& direction : corners) {
         const double depth = glm::dot(direction, up);
-        if (depth <= 0.0) continue;
+        if (depth <= 0.0) {
+            continue;
+        }
         ++front;
-        const auto footprint = (radiusMeters / depth) * glm::dvec2{glm::dot(direction, east), glm::dot(direction, south)};
+        const auto footprint =
+            (radiusMeters / depth) * glm::dvec2{glm::dot(direction, east), glm::dot(direction, south)};
         minimum = glm::min(minimum, footprint);
         maximum = glm::max(maximum, footprint);
     }
-    if (front == 0) return false;
+    if (front == 0) {
+        return false;
+    }
     // Inside one tangent hemisphere the projected extrema lie at the corners.
     return front != static_cast<int>(corners.size()) ||
-        (minimum.x <= halfExtentMeters.x && maximum.x >= -halfExtentMeters.x &&
-            minimum.y <= halfExtentMeters.y && maximum.y >= -halfExtentMeters.y);
+           (minimum.x <= halfExtentMeters.x && maximum.x >= -halfExtentMeters.x && minimum.y <= halfExtentMeters.y &&
+            maximum.y >= -halfExtentMeters.y);
 }
 
 [[nodiscard]] std::optional<float> findUniformElevation(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
-    double radiusMeters, glm::ivec2 minimumCell) {
-    if (!relief) return 0.0f;
+                                                        double radiusMeters, glm::ivec2 minimumCell) {
+    if (!relief) {
+        return 0.0f;
+    }
     constexpr int width = static_cast<int>(cellsPerSurfaceChunkSide);
     const auto worldCorner = [&](int east, int south) {
         const auto chart = glm::dvec2(minimumCell + glm::ivec2{east, south}) / (radiusMeters * surfaceCellsPerMeter);
         return surfaceDirectionToWorld(explorer, {chart.x, 1.0, chart.y});
     };
-    const std::array corners{worldCorner(-1, -1), worldCorner(width + 1, -1),
-        worldCorner(-1, width + 1), worldCorner(width + 1, width + 1)};
-    if (!relief->regions) return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->reference));
+    const std::array corners{worldCorner(-1, -1), worldCorner(width + 1, -1), worldCorner(-1, width + 1),
+                             worldCorner(width + 1, width + 1)};
+    if (!relief->regions) {
+        return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->reference));
+    }
     const auto regionAt = [](glm::dvec3 direction) {
-        return ::derivean::simulation::postImpact::locatePostImpactPlanetRegion({direction.x, direction.y, direction.z});
+        return ::derivean::simulation::postImpact::locatePostImpactPlanetRegion(
+            {direction.x, direction.y, direction.z});
     };
     const std::size_t region = regionAt(corners.front());
     // A spherical Voronoi cell is an intersection of half spaces through the sphere centre.
     for (std::size_t corner = 1; corner < corners.size(); ++corner) {
-        if (regionAt(corners[corner]) != region) return std::nullopt;
+        if (regionAt(corners[corner]) != region) {
+            return std::nullopt;
+        }
     }
     const double bankWidth = ::derivean::simulation::postImpact::lidDeformationBankWidthMeters;
     for (const auto& deformation : relief->regions->lidDeformations) {
         if (deformation.firstVolumeCorrectionCubicMetersPerSquareMeter == 0.0 ||
-            (region != deformation.firstRegion && region != deformation.secondRegion)) continue;
+            (region != deformation.firstRegion && region != deformation.secondRegion)) {
+            continue;
+        }
         if (mayOverlapProjectedArea(corners, deformation.up, deformation.east, deformation.south,
-            {bankWidth, 0.5 * bankWidth}, radiusMeters)) return std::nullopt;
+                                    {bankWidth, 0.5 * bankWidth}, radiusMeters)) {
+            return std::nullopt;
+        }
     }
     return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->regions->columns[region]));
 }
@@ -67,7 +83,7 @@ namespace {
 } // namespace
 
 JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
-    double radiusMeters, glm::ivec2 minimumCell) {
+                                                    double radiusMeters, glm::ivec2 minimumCell) {
     constexpr int width = static_cast<int>(cellsPerSurfaceChunkSide);
     constexpr float cellMeters = 1.0f / static_cast<float>(surfaceCellsPerMeter);
     JPH::TriangleList triangles;
@@ -81,7 +97,9 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explo
     // Sample one extra cell on each side so we emit only exposed faces, including across tile joins.
     std::array<std::array<float, width + 2>, width + 2> elevations{};
     const auto sampleElevation = [&](int east, int south) {
-        if (!relief) return 0.0f;
+        if (!relief) {
+            return 0.0f;
+        }
         const auto center = readSurfaceVoxelCellCenterMeters(minimumCell + glm::ivec2{east, south}) / radiusMeters;
         const auto direction = surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y});
         return static_cast<float>(sampleSurfaceReliefElevationMeters(*relief, direction, radiusMeters));
@@ -97,7 +115,9 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explo
                 uniform = uniform && top == reference;
             }
         }
-        if (uniform) uniformElevation = reference;
+        if (uniform) {
+            uniformElevation = reference;
+        }
     }
 
     if (uniformElevation) {
@@ -116,28 +136,30 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explo
                 const float westHeight = elevations[south + 1][east];
                 if (westHeight < height) {
                     appendQuad({westEdge, westHeight, northEdge}, {westEdge, westHeight, southEdge},
-                        {westEdge, height, southEdge}, {westEdge, height, northEdge});
+                               {westEdge, height, southEdge}, {westEdge, height, northEdge});
                 }
                 const float eastHeight = elevations[south + 1][east + 2];
                 if (eastHeight < height) {
                     appendQuad({eastEdge, eastHeight, southEdge}, {eastEdge, eastHeight, northEdge},
-                        {eastEdge, height, northEdge}, {eastEdge, height, southEdge});
+                               {eastEdge, height, northEdge}, {eastEdge, height, southEdge});
                 }
                 const float northHeight = elevations[south][east + 1];
                 if (northHeight < height) {
                     appendQuad({eastEdge, northHeight, northEdge}, {westEdge, northHeight, northEdge},
-                        {westEdge, height, northEdge}, {eastEdge, height, northEdge});
+                               {westEdge, height, northEdge}, {eastEdge, height, northEdge});
                 }
                 const float southHeight = elevations[south + 2][east + 1];
                 if (southHeight < height) {
                     appendQuad({westEdge, southHeight, southEdge}, {eastEdge, southHeight, southEdge},
-                        {eastEdge, height, southEdge}, {westEdge, height, southEdge});
+                               {eastEdge, height, southEdge}, {westEdge, height, southEdge});
                 }
             }
         }
     }
     const auto shape = JPH::MeshShapeSettings(triangles).Create();
-    if (shape.HasError()) throw std::runtime_error(shape.GetError().c_str());
+    if (shape.HasError()) {
+        throw std::runtime_error(shape.GetError().c_str());
+    }
     return shape.Get();
 }
 

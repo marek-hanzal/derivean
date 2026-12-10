@@ -18,7 +18,9 @@ namespace derivean::render::world {
     using ::derivean::simulation::postImpact::lidDeformationBankWidthMeters;
     if (deformation.firstVolumeCorrectionCubicMetersPerSquareMeter == 0.0 ||
         // The entire streamed chart is within 30 degrees of its origin.
-        glm::dot(deformation.up, explorer.up) < 0.5) return std::nullopt;
+        glm::dot(deformation.up, explorer.up) < 0.5) {
+        return std::nullopt;
+    }
     const double slope = lidDeformationBankWidthMeters / radiusMeters;
     const double infinity = std::numeric_limits<double>::infinity();
     glm::dvec2 minimum{infinity};
@@ -27,7 +29,7 @@ namespace derivean::render::world {
         for (double along : {-0.5 * slope, 0.5 * slope}) {
             const auto corner = deformation.up + across * deformation.east + along * deformation.south;
             const auto chart = radiusMeters / glm::dot(corner, explorer.up) *
-                glm::dvec2(glm::dot(corner, explorer.east), glm::dot(corner, explorer.south));
+                               glm::dvec2(glm::dot(corner, explorer.east), glm::dot(corner, explorer.south));
             minimum = glm::min(minimum, chart);
             maximum = glm::max(maximum, chart);
         }

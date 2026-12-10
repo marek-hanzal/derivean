@@ -1,7 +1,11 @@
 #include "MixtureCoolingTests.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <exception>
+#include <string_view>
+#include <vector>
 
 namespace derivean::simulation::test {
 int runVoronoiSphereGridTests();
@@ -89,29 +93,54 @@ constexpr SimulationTestSuite simulationTestSuites[]{
 
 } // namespace
 
-int main(int argumentCount, char*[]) {
-    if (argumentCount != 1) {
-        std::puts("Usage: simulation-tests");
-        return 2;
+int main(int argumentCount, char* argumentValues[]) try {
+    std::vector<std::string_view> selectedSuites;
+    for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
+        const std::string_view argument{argumentValues[argumentIndex]};
+        if (argument == "--only" && argumentIndex + 1 < argumentCount) {
+            selectedSuites.emplace_back(argumentValues[++argumentIndex]);
+        } else {
+            std::puts("Usage: simulation-tests [--only <suite> ...]");
+            return 2;
+        }
+    }
+
+    for (const std::string_view requestedName : selectedSuites) {
+        const bool exists = std::ranges::any_of(simulationTestSuites, [&](const SimulationTestSuite& suite) {
+            return requestedName == suite.name;
+        });
+        if (!exists) {
+            std::fprintf(stderr, "Unknown simulation test suite: %.*s\n", static_cast<int>(requestedName.size()),
+                         requestedName.data());
+            return 2;
+        }
     }
 
     int failureCount = 0;
     const auto suiteStart = std::chrono::steady_clock::now();
     for (const SimulationTestSuite& suite : simulationTestSuites) {
+        if (!selectedSuites.empty() &&
+            std::ranges::find(selectedSuites, std::string_view{suite.name}) == selectedSuites.end()) {
+            continue;
+        }
         const auto start = std::chrono::steady_clock::now();
         const int suiteFailures = suite.run();
         const double elapsedSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        std::printf("[test-sim] timing %-34s = %5.2fs (%s)\n",
-            suite.name, elapsedSeconds, suiteFailures == 0 ? "PASS" : "FAIL");
+        std::printf("[test-sim] timing %-34s = %5.2fs (%s)\n", suite.name, elapsedSeconds,
+                    suiteFailures == 0 ? "PASS" : "FAIL");
         failureCount += suiteFailures;
     }
     const double totalElapsedSeconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - suiteStart).count();
 
     if (failureCount > 0) {
-        std::fprintf(stderr, "Simulation tests FAILED with %d failure(s) in %.2fs.\n", failureCount, totalElapsedSeconds);
+        std::fprintf(stderr, "Simulation tests FAILED with %d failure(s) in %.2fs.\n", failureCount,
+                     totalElapsedSeconds);
         return 1;
     }
     std::printf("All simulation tests PASSED in %.2fs.\n", totalElapsedSeconds);
     return 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "Simulation tests threw an unexpected exception: %s\n", error.what());
+    return 1;
 }

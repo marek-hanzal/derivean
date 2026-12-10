@@ -12,16 +12,10 @@ namespace derivean::simulation::secularThermal {
 // + buoyancy-driven magma-ocean turbulent mixing (active only when convection is enabled and g > 0).
 // Returns false on invalid/non-finite inputs without mutating state.
 [[nodiscard]] bool applyConservativeMantleVerticalMixing(
-    std::size_t cellCount,
-    const SecularThermalConfiguration& configuration,
-    double stepDeltaSeconds,
-    double upperMantleColumnMassKilogramsPerSquareMeter,
-    double lowerMantleColumnMassKilogramsPerSquareMeter,
-    std::span<const double> startDynamicViscositiesPascalSeconds,
-    std::span<double> upperMantleEnthalpiesInOut,
-    std::span<double> lowerMantleEnthalpiesInOut,
-    std::span<double> upperMantleTemperaturesInOut,
-    std::span<double> lowerMantleTemperaturesInOut
-) noexcept;
+    std::size_t cellCount, const SecularThermalConfiguration& configuration, double stepDeltaSeconds,
+    double upperMantleColumnMassKilogramsPerSquareMeter, double lowerMantleColumnMassKilogramsPerSquareMeter,
+    std::span<const double> startDynamicViscositiesPascalSeconds, std::span<double> upperMantleEnthalpiesInOut,
+    std::span<double> lowerMantleEnthalpiesInOut, std::span<double> upperMantleTemperaturesInOut,
+    std::span<double> lowerMantleTemperaturesInOut) noexcept;
 
 } // namespace derivean::simulation::secularThermal

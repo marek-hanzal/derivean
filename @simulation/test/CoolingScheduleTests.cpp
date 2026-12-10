@@ -11,12 +11,17 @@ bool verifiesAcceptedRetryEndpoint() {
         double observedSeconds = 0.0;
         bool event = false;
     };
+
     const auto evaluate = [](const Point& current, Point& trial, double step, double age, double, bool sample) {
-        if (step > 1.0) return false;
+        if (step > 1.0) {
+            return false;
+        }
         trial = Point{age + step, current.event || (!sample && age + step >= 1.0)};
         return true;
     };
-    const auto read = [](const Point& point, double) { return point; };
+    const auto read = [](const Point& point, double) {
+        return point;
+    };
     const auto sample = [&](CoolingStepCursor& cursor, Point& accepted, Point& trial, double seconds) {
         return sampleCoolingSchedule(cursor, accepted, trial, seconds, 2.0, 0.1, evaluate, read, {});
     };
@@ -33,9 +38,9 @@ bool verifiesAcceptedRetryEndpoint() {
     Point directAccepted;
     Point directTrial;
     const auto direct = sample(directCursor, directAccepted, directTrial, 1.5);
-    return before && !before->event && boundaryUnchanged && at && at->event && boundaryAccepted &&
-        after && direct && direct->event && after->observedSeconds == direct->observedSeconds &&
-        after->event == direct->event && cursor.ageSeconds == directCursor.ageSeconds;
+    return before && !before->event && boundaryUnchanged && at && at->event && boundaryAccepted && after && direct &&
+           direct->event && after->observedSeconds == direct->observedSeconds && after->event == direct->event &&
+           cursor.ageSeconds == directCursor.ageSeconds;
 }
 
 } // namespace

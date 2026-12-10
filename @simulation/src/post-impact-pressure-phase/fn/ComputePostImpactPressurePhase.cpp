@@ -10,7 +10,9 @@ std::optional<phaseChange::PhaseChangeProperties> computePostImpactPressurePhase
     // Monteux, Andrault & Samuel (2016), equations (10)–(13), F-peridotitic model.
     constexpr double branchPressurePascals = 20.0e9;
     constexpr double maximumPressurePascals = 140.0e9;
-    if (!(pressurePascals >= 0.0 && pressurePascals <= maximumPressurePascals)) return std::nullopt;
+    if (!(pressurePascals >= 0.0 && pressurePascals <= maximumPressurePascals)) {
+        return std::nullopt;
+    }
     const auto meltingTemperature = [pressurePascals](double kelvin, double pressureScalePascals, double exponent) {
         return kelvin * std::pow(1.0 + pressurePascals / pressureScalePascals, 1.0 / exponent);
     };

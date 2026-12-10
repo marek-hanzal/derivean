@@ -13,16 +13,10 @@ namespace derivean::simulation::secularThermal {
 // scratchPreCoreTemperaturesKelvin is read on entry as an optional warm-start guess (0.0 falls back
 // safely to midpoint search) and overwritten with exact pre-core temperatures.
 [[nodiscard]] double solveCoupledCoreMantleTransferJoules(
-    double initialCoreTemperatureKelvin,
-    double initialCoreEnthalpyJoules,
-    std::span<const double> preCoreMantleEnthalpiesJoulesPerSquareMeter,
-    std::span<const double> cellMeltFractions,
-    std::span<const double> cellAreasSquareMeters,
-    double mantleColumnMassKilogramsPerSquareMeter,
-    double coreToSurfaceAreaRatio,
-    double stepDeltaSeconds,
-    std::span<double> scratchPreCoreTemperaturesKelvin,
-    std::span<double> coreFluxesOut
-) noexcept;
+    double initialCoreTemperatureKelvin, double initialCoreEnthalpyJoules,
+    std::span<const double> preCoreMantleEnthalpiesJoulesPerSquareMeter, std::span<const double> cellMeltFractions,
+    std::span<const double> cellAreasSquareMeters, double mantleColumnMassKilogramsPerSquareMeter,
+    double coreToSurfaceAreaRatio, double stepDeltaSeconds, std::span<double> scratchPreCoreTemperaturesKelvin,
+    std::span<double> coreFluxesOut) noexcept;
 
 } // namespace derivean::simulation::secularThermal

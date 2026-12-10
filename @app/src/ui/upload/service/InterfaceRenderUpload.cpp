@@ -10,12 +10,9 @@ namespace {
 constexpr std::size_t maximumTransferBytes = std::numeric_limits<std::uint32_t>::max();
 
 template <typename Upload, typename Resources>
-void discardReleasedUploads(
-    std::vector<std::uint8_t>& bytes,
-    std::vector<Upload>& uploads,
-    const Resources& liveResources
-) {
-    std::erase_if(uploads, [&](const Upload& upload) {
+void discardReleasedUploads(std::vector<std::uint8_t>& bytes, std::vector<Upload>& uploads,
+                            const Resources& liveResources) noexcept {
+    std::erase_if(uploads, [&](const Upload& upload) noexcept {
         return !liveResources.contains(upload.resourceHandle);
     });
     std::uint32_t nextOffset = 0;
@@ -26,7 +23,9 @@ void discardReleasedUploads(
         }
         nextOffset += upload.byteCount;
     }
-    bytes.resize(nextOffset);
+    if (nextOffset < bytes.size()) {
+        bytes.erase(bytes.begin() + static_cast<std::ptrdiff_t>(nextOffset), bytes.end());
+    }
 }
 
 } // namespace
@@ -45,8 +44,7 @@ bool InterfaceRenderBackend::recordPendingUploads(SDL_GPUCommandBuffer* commandB
 
     if (totalUploadBytes > stagingCapacityBytes_) {
         const auto allocatedBytes = static_cast<std::uint32_t>(
-            std::clamp(totalUploadBytes * 2U, std::size_t{256U * 1024U}, maximumTransferBytes)
-        );
+            std::clamp(totalUploadBytes * 2U, std::size_t{256U * 1024U}, maximumTransferBytes));
         SDL_GPUTransferBufferCreateInfo transferInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, allocatedBytes, 0};
         SDL_GPUTransferBuffer* replacement = SDL_CreateGPUTransferBuffer(gpuDevice_, &transferInfo);
         if (replacement == nullptr) {

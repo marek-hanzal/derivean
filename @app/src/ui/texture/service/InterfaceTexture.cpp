@@ -1,18 +1,16 @@
 #include "ui/service/InterfaceRenderBackend.hpp"
 
-
 #include <cstring>
 
 namespace derivean::application::ui {
 
-Rml::TextureHandle InterfaceRenderBackend::LoadTexture(Rml::Vector2i& /*textureDimensions*/, const Rml::String& /*sourcePath*/) {
+Rml::TextureHandle InterfaceRenderBackend::LoadTexture(Rml::Vector2i& /*textureDimensions*/,
+                                                       const Rml::String& /*sourcePath*/) {
     return 0;
 }
 
-Rml::TextureHandle InterfaceRenderBackend::GenerateTexture(
-    Rml::Span<const Rml::byte> sourceBytes,
-    Rml::Vector2i sourceDimensions
-) {
+Rml::TextureHandle InterfaceRenderBackend::GenerateTexture(Rml::Span<const Rml::byte> sourceBytes,
+                                                           Rml::Vector2i sourceDimensions) {
     if (gpuDevice_ == nullptr || sourceDimensions.x <= 0 || sourceDimensions.y <= 0) {
         return 0;
     }
@@ -44,8 +42,7 @@ Rml::TextureHandle InterfaceRenderBackend::GenerateTexture(
     std::memcpy(pendingTextureBytes_.data() + textureOffset, sourceBytes.data(), byteCount);
     const Rml::TextureHandle assignedHandle = nextTextureHandle_++;
     pendingTextureUploads_.push_back(
-        PendingTextureUpload{texture, assignedHandle, textureOffset, byteCount, widthPixels, heightPixels}
-    );
+        PendingTextureUpload{texture, assignedHandle, textureOffset, byteCount, widthPixels, heightPixels});
     textures_[assignedHandle] = CompiledGpuTexture{texture};
     return assignedHandle;
 }

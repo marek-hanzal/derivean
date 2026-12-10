@@ -10,7 +10,8 @@ struct PlanetSkyAstronomyState;
 // Both irradiances account for the spherical horizon. The facing-Moon plane
 // is perpendicular to the disk center; the surface plane uses the given normal.
 [[nodiscard]] LunarSurfaceLight evaluateLunarSurfaceLight(const PlanetSkyAstronomyState& sky,
-    const math::Vector3Double& surfacePositionMeters, const math::Vector3Double& surfaceNormal,
-    double planetRadiusMeters) noexcept;
+                                                          const math::Vector3Double& surfacePositionMeters,
+                                                          const math::Vector3Double& surfaceNormal,
+                                                          double planetRadiusMeters) noexcept;
 
 } // namespace derivean::simulation::astronomy

@@ -21,8 +21,8 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
     const double secondsPerYear = chronology::secondsPerJulianYear;
 
     // 1. Berger (1978) obliquity insolation & bidirectional Year-0 CMB conduction (hot magma ocean heats cooler core).
-    const auto standardInitial = initializeSecularThermalPlanet(
-        {.subdivisionLevel = sphere::standardPlanetarySubdivisionLevel});
+    const auto standardInitial =
+        initializeSecularThermalPlanet({.subdivisionLevel = sphere::standardPlanetarySubdivisionLevel});
     const auto orbitConfiguration = astronomy::makePostImpactOrbitConfiguration();
     const double exactPolarWeight = std::sin(orbitConfiguration.axialObliquityRadians) / std::numbers::pi;
     double weightedSum = 0.0;
@@ -38,24 +38,34 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
         const double weight = standardInitial.cellInsolationWeightFactors[cellIndex];
         const double sineLatitude = standardInitial.grid->cellDirections[cellIndex].coordinateY;
         weightedSum += weight * standardInitial.grid->cellAreasSquareMeters[cellIndex];
-        if (sineLatitude > 0.0) { northernSum += weight; ++northernCount; }
-        else if (sineLatitude < 0.0) { southernSum += weight; ++southernCount; }
-        if (std::abs(sineLatitude) < 0.12) { equatorialSum += weight; ++equatorialCount; }
-        if (std::abs(sineLatitude) > 0.96) { polarSum += weight; ++polarCount; }
+        if (sineLatitude > 0.0) {
+            northernSum += weight;
+            ++northernCount;
+        } else if (sineLatitude < 0.0) {
+            southernSum += weight;
+            ++southernCount;
+        }
+        if (std::abs(sineLatitude) < 0.12) {
+            equatorialSum += weight;
+            ++equatorialCount;
+        }
+        if (std::abs(sineLatitude) > 0.96) {
+            polarSum += weight;
+            ++polarCount;
+        }
     }
     const double meanWeight = weightedSum / standardInitial.grid->totalSurfaceAreaSquareMeters;
     const double equatorialMean = equatorialSum / static_cast<double>(equatorialCount);
     const double polarMean = polarSum / static_cast<double>(polarCount);
     const bool insolationAndYearZeroCoreValid =
-        standardInitial.lastAdvanceSucceeded &&
-        std::abs(meanWeight - 0.25) < 1.0e-12 &&
-        std::abs(northernSum / static_cast<double>(northernCount) -
-                 southernSum / static_cast<double>(southernCount)) < 2.0e-3 &&
-        equatorialMean > 0.29 && equatorialMean < 0.33 &&
-        std::abs(polarMean - exactPolarWeight) < 0.02 &&
+        standardInitial.lastAdvanceSucceeded && std::abs(meanWeight - 0.25) < 1.0e-12 &&
+        std::abs(northernSum / static_cast<double>(northernCount) - southernSum / static_cast<double>(southernCount)) <
+            2.0e-3 &&
+        equatorialMean > 0.29 && equatorialMean < 0.33 && std::abs(polarMean - exactPolarWeight) < 0.02 &&
         standardInitial.core.coreMantleBoundaryTotalPowerWatts < -1.0e12;
     requireSimulationCondition(failureCount, insolationAndYearZeroCoreValid,
-        "Year-0 initialization satisfies Berger (1978) insolation normalization and conducts magma-ocean heat into cooler core");
+                               "Year-0 initialization satisfies Berger (1978) insolation normalization and conducts "
+                               "magma-ocean heat into cooler core");
 
     // 2. Canonical path-independence (direct, split, and cancelled/resumed runs) in early and convective eras.
     const SecularThermalConfiguration coarseConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel};
@@ -83,19 +93,23 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
         sampleSecularThermalPlanetAtTarget(cancelledSession, earlyHorizonSeconds, resumedSample);
 
     bool earlyBitIdentical = directEarly.lastAdvanceSucceeded && splitSucceeded && stopRespected && resumedSucceeded &&
-        earlySample.elapsedSeconds == earlyHorizonSeconds &&
-        resumedSample.elapsedSeconds == earlyHorizonSeconds &&
-        earlySample.completedSubstepCount == directEarly.completedSubstepCount &&
-        resumedSample.completedSubstepCount == directEarly.completedSubstepCount &&
-        earlySample.core.coreEnthalpyJoules == directEarly.core.coreEnthalpyJoules &&
-        resumedSample.core.coreEnthalpyJoules == directEarly.core.coreEnthalpyJoules;
+                             earlySample.elapsedSeconds == earlyHorizonSeconds &&
+                             resumedSample.elapsedSeconds == earlyHorizonSeconds &&
+                             earlySample.completedSubstepCount == directEarly.completedSubstepCount &&
+                             resumedSample.completedSubstepCount == directEarly.completedSubstepCount &&
+                             earlySample.core.coreEnthalpyJoules == directEarly.core.coreEnthalpyJoules &&
+                             resumedSample.core.coreEnthalpyJoules == directEarly.core.coreEnthalpyJoules;
     for (std::size_t cellIndex = 0U; earlyBitIdentical && cellIndex < directEarly.cells.size(); ++cellIndex) {
-        earlyBitIdentical =
-            earlySample.cells[cellIndex].surfaceTemperatureKelvin == directEarly.cells[cellIndex].surfaceTemperatureKelvin &&
-            earlySample.cells[cellIndex].mantlePotentialTemperatureKelvin == directEarly.cells[cellIndex].mantlePotentialTemperatureKelvin &&
-            earlySample.cells[cellIndex].mantleConvectionPotentialPascals == directEarly.cells[cellIndex].mantleConvectionPotentialPascals &&
-            resumedSample.cells[cellIndex].surfaceTemperatureKelvin == directEarly.cells[cellIndex].surfaceTemperatureKelvin &&
-            resumedSample.cells[cellIndex].mantlePotentialTemperatureKelvin == directEarly.cells[cellIndex].mantlePotentialTemperatureKelvin;
+        earlyBitIdentical = earlySample.cells[cellIndex].surfaceTemperatureKelvin ==
+                                directEarly.cells[cellIndex].surfaceTemperatureKelvin &&
+                            earlySample.cells[cellIndex].mantlePotentialTemperatureKelvin ==
+                                directEarly.cells[cellIndex].mantlePotentialTemperatureKelvin &&
+                            earlySample.cells[cellIndex].mantleConvectionPotentialPascals ==
+                                directEarly.cells[cellIndex].mantleConvectionPotentialPascals &&
+                            resumedSample.cells[cellIndex].surfaceTemperatureKelvin ==
+                                directEarly.cells[cellIndex].surfaceTemperatureKelvin &&
+                            resumedSample.cells[cellIndex].mantlePotentialTemperatureKelvin ==
+                                directEarly.cells[cellIndex].mantlePotentialTemperatureKelvin;
     }
 
     const double convectiveHorizonSeconds = 500.0e6 * secondsPerYear;
@@ -110,25 +124,26 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
         advanceSecularThermalCanonicalSteps(splitConvectiveSession, convectiveHorizonSeconds) &&
         sampleSecularThermalPlanetAtTarget(splitConvectiveSession, convectiveHorizonSeconds, convectiveSample);
     bool convectiveBitIdentical = directConvective.lastAdvanceSucceeded && convectiveSplitSucceeded &&
-        convectiveSample.elapsedSeconds == convectiveHorizonSeconds &&
-        convectiveSample.completedSubstepCount == directConvective.completedSubstepCount &&
-        convectiveSample.rootMeanSquareMantleSpeedMetersPerSecond ==
-            directConvective.rootMeanSquareMantleSpeedMetersPerSecond &&
-        convectiveSample.core.coreMantleBoundaryTemperatureKelvin ==
-            directConvective.core.coreMantleBoundaryTemperatureKelvin;
+                                  convectiveSample.elapsedSeconds == convectiveHorizonSeconds &&
+                                  convectiveSample.completedSubstepCount == directConvective.completedSubstepCount &&
+                                  convectiveSample.rootMeanSquareMantleSpeedMetersPerSecond ==
+                                      directConvective.rootMeanSquareMantleSpeedMetersPerSecond &&
+                                  convectiveSample.core.coreMantleBoundaryTemperatureKelvin ==
+                                      directConvective.core.coreMantleBoundaryTemperatureKelvin;
     for (std::size_t cellIndex = 0U; convectiveBitIdentical && cellIndex < directConvective.cells.size(); ++cellIndex) {
-        convectiveBitIdentical =
-            convectiveSample.cells[cellIndex].mantlePotentialTemperatureKelvin ==
-                directConvective.cells[cellIndex].mantlePotentialTemperatureKelvin &&
-            convectiveSample.cells[cellIndex].lowerMantlePotentialTemperatureKelvin ==
-                directConvective.cells[cellIndex].lowerMantlePotentialTemperatureKelvin &&
-            convectiveSample.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond ==
-                directConvective.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond;
+        convectiveBitIdentical = convectiveSample.cells[cellIndex].mantlePotentialTemperatureKelvin ==
+                                     directConvective.cells[cellIndex].mantlePotentialTemperatureKelvin &&
+                                 convectiveSample.cells[cellIndex].lowerMantlePotentialTemperatureKelvin ==
+                                     directConvective.cells[cellIndex].lowerMantlePotentialTemperatureKelvin &&
+                                 convectiveSample.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond ==
+                                     directConvective.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond;
     }
     requireSimulationCondition(failureCount, earlyBitIdentical && convectiveBitIdentical,
-        "Canonical stepping is bit-identical across direct jumps, intermediate stops, and cancellations in early and convective eras");
+                               "Canonical stepping is bit-identical across direct jumps, intermediate stops, and "
+                               "cancellations in early and convective eras");
 
-    // 3. Invalid planet radii (< 6,371 km Earth PREM shell), grid-radius mismatch, invalid targets, and radius-invariant core power.
+    // 3. Invalid planet radii (< 6,371 km Earth PREM shell), grid-radius mismatch, invalid targets, and
+    // radius-invariant core power.
     bool invalidGeometriesRejected = true;
     for (const double invalidRadiusMeters : {3'000'000.0, 3'500'000.0, 4'151'000.0, 6'000'000.0}) {
         SecularThermalConfiguration invalidRadiusConfiguration = coarseConfiguration;
@@ -153,7 +168,8 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
 
     auto tinyStepState = initializeSecularThermalPlanet(coarseConfiguration);
     const bool tinyStepSucceeded = advanceSecularThermalPlanet(tinyStepState, 5.0e-10) &&
-        tinyStepState.elapsedSeconds == 5.0e-10 && tinyStepState.ledger.energyBalanceWithinTolerance;
+                                   tinyStepState.elapsedSeconds == 5.0e-10 &&
+                                   tinyStepState.ledger.energyBalanceWithinTolerance;
     const bool invalidTargetsRejected =
         !advanceSecularThermalPlanet(tinyStepState, 0.0) &&
         !advanceSecularThermalPlanet(tinyStepState, std::numeric_limits<double>::quiet_NaN());
@@ -163,13 +179,13 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
     const auto singleRadiusPlanet = initializeSecularThermalPlanet(coarseConfiguration);
     const auto doubleRadiusPlanet = initializeSecularThermalPlanet(doubleRadiusConfiguration);
     const double corePowerRatio = doubleRadiusPlanet.core.coreMantleBoundaryTotalPowerWatts /
-        singleRadiusPlanet.core.coreMantleBoundaryTotalPowerWatts;
-    const bool guardsAndScalingValid = invalidGeometriesRejected &&
-        fineStepSucceeded && fineStepState.completedSubstepCount >= 5U &&
-        tinyStepSucceeded && invalidTargetsRejected &&
-        std::abs(corePowerRatio - 1.0) < 1.0e-9;
+                                  singleRadiusPlanet.core.coreMantleBoundaryTotalPowerWatts;
+    const bool guardsAndScalingValid = invalidGeometriesRejected && fineStepSucceeded &&
+                                       fineStepState.completedSubstepCount >= 5U && tinyStepSucceeded &&
+                                       invalidTargetsRejected && std::abs(corePowerRatio - 1.0) < 1.0e-9;
     requireSimulationCondition(failureCount, guardsAndScalingValid,
-        "Unsupported radii (<6371 km), grid mismatches, invalid targets, sub-nanosecond steps, and radius-invariant core power hold");
+                               "Unsupported radii (<6371 km), grid mismatches, invalid targets, sub-nanosecond steps, "
+                               "and radius-invariant core power hold");
 }
 
 } // namespace

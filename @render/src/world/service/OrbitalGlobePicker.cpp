@@ -62,10 +62,10 @@ void OrbitalGlobePicker::shutdown() noexcept {
 }
 
 bool OrbitalGlobePicker::submit(const OrbitalGlobeDepthFrame& frame, glm::vec2 normalizedPointer) {
-    if (fence_ != nullptr || pipeline_ == nullptr || frame.texture == nullptr ||
-        frame.sizePixels.x == 0U || frame.sizePixels.y == 0U ||
-        !(normalizedPointer.x >= 0.0f && normalizedPointer.x < 1.0f &&
-          normalizedPointer.y >= 0.0f && normalizedPointer.y < 1.0f)) {
+    if (fence_ != nullptr || pipeline_ == nullptr || frame.texture == nullptr || frame.sizePixels.x == 0U ||
+        frame.sizePixels.y == 0U ||
+        !(normalizedPointer.x >= 0.0f && normalizedPointer.x < 1.0f && normalizedPointer.y >= 0.0f &&
+          normalizedPointer.y < 1.0f)) {
         return false;
     }
     const glm::dvec2 size(frame.sizePixels);
@@ -127,9 +127,8 @@ std::optional<OrbitalGlobePickResult> OrbitalGlobePicker::poll() {
     if (!(depth > 0.0f && depth <= 1.0f)) {
         return OrbitalGlobePickResult{};
     }
-    const glm::dvec4 position = inverseViewProjection_ * glm::dvec4{
-        normalizedPixelCenter_.x * 2.0 - 1.0, 1.0 - normalizedPixelCenter_.y * 2.0, depth, 1.0
-    };
+    const glm::dvec4 position = inverseViewProjection_ * glm::dvec4{normalizedPixelCenter_.x * 2.0 - 1.0,
+                                                                    1.0 - normalizedPixelCenter_.y * 2.0, depth, 1.0};
     if (position.w <= 0.0 || !std::isfinite(position.w)) {
         return OrbitalGlobePickResult{};
     }

@@ -9,7 +9,8 @@
 
 namespace derivean::application::ui {
 
-[[nodiscard]] constexpr std::string_view nameOfSolarEclipse(simulation::astronomy::SolarDiscOccultationKind kind) noexcept {
+[[nodiscard]] constexpr std::string_view nameOfSolarEclipse(
+    simulation::astronomy::SolarDiscOccultationKind kind) noexcept {
     constexpr std::array<std::string_view, 4> names{"None", "Partial", "Annular", "Total"};
     return names[static_cast<std::size_t>(kind)];
 }

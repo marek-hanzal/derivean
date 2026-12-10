@@ -1,7 +1,7 @@
 #pragma once
 
-#include "post-impact-planet/schema/RegionalCoolingFrame.hpp"
 #include "post-impact-planet-initial-state/schema/PostImpactPlanetOrigin.hpp"
+#include "post-impact-planet/schema/RegionalCoolingFrame.hpp"
 
 namespace derivean::simulation::postImpact {
 

@@ -6,9 +6,6 @@
 namespace derivean::application {
 
 // Drains pending SDL events and HUD control actions, updating navigation, explorer shortcuts, and timeline requests.
-void processPlanetSurfaceEvents(
-    PlanetSurfaceSessionState& session,
-    input::DesktopEventQueue& events
-);
+void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::DesktopEventQueue& events);
 
 } // namespace derivean::application

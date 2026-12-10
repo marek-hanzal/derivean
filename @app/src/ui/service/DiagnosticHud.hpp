@@ -25,32 +25,44 @@
 #include <span>
 #include <vector>
 
-namespace derivean::application { struct PlanetGenerationDiagnosticsReading; struct PlanetSurfaceInspectorReading; struct SurfaceSkyObservation; }
-namespace derivean::render::world { struct PlanetSurfaceMap; }
-namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; struct PostImpactPlanetOrigin; }
-namespace derivean::simulation::astronomy { struct PlanetaryAstronomyState; struct LunarObservation; }
+namespace derivean::application {
+struct PlanetGenerationDiagnosticsReading;
+struct PlanetSurfaceInspectorReading;
+struct SurfaceSkyObservation;
+} // namespace derivean::application
+
+namespace derivean::render::world {
+struct PlanetSurfaceMap;
+}
+
+namespace derivean::simulation::postImpact {
+struct PostImpactPlanetCooling;
+struct PostImpactPlanetOrigin;
+} // namespace derivean::simulation::postImpact
+
+namespace derivean::simulation::astronomy {
+struct PlanetaryAstronomyState;
+struct LunarObservation;
+} // namespace derivean::simulation::astronomy
 
 namespace derivean::application::ui {
 
 // RAII owner for the embedded RmlUi context and planetary desktop HUD.
 class DiagnosticHud {
-public:
+  public:
     DiagnosticHud() = default;
     ~DiagnosticHud();
 
     DiagnosticHud(const DiagnosticHud&) = delete;
     DiagnosticHud& operator=(const DiagnosticHud&) = delete;
 
-    bool initialize(
-        const render::device::GraphicsDevice& graphicsDevice,
-        std::uint32_t viewportWidthPixels,
-        std::uint32_t viewportHeightPixels,
-        float displayDensityScale,
-        const char* documentPath = "ui/planet-surface.rml"
-    );
+    bool initialize(const render::device::GraphicsDevice& graphicsDevice, std::uint32_t viewportWidthPixels,
+                    std::uint32_t viewportHeightPixels, float displayDensityScale,
+                    const char* documentPath = "ui/planet-surface.rml");
     void shutdown() noexcept;
 
-    void resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels, float displayDensityScale);
+    void resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
+                        float displayDensityScale);
     void processMouseMotion(float logicalPositionX, float logicalPositionY);
     bool processMouseButtonDown(float logicalPositionX, float logicalPositionY, int buttonIndex);
     bool processMouseButtonUp(float logicalPositionX, float logicalPositionY, int buttonIndex);
@@ -60,7 +72,7 @@ public:
 
     bool initializePlanetEventControls();
     void publishPlanetEvents(bool opened, const engine::camera::CameraState& camera,
-        std::span<const engine::planetEvent::PlanetEvent> events, double frameDeltaSeconds = 0.0);
+                             std::span<const engine::planetEvent::PlanetEvent> events, double frameDeltaSeconds = 0.0);
     std::optional<PlanetEventMapAction> takePlanetEventMapAction() noexcept;
 
     void updateTelemetry(const HudClockTelemetry& telemetry);
@@ -69,72 +81,66 @@ public:
     [[nodiscard]] bool planetSurfaceInspectorVisible() const noexcept;
     [[nodiscard]] std::optional<bool> takePlanetSurfaceInspectorVisibilityChange() noexcept;
     void publishPlanetSurfaceReadings(const PlanetSurfaceInspectorReading& reading);
-    void publishSurfaceSolarClock(const simulation::time::SimulationClock& ageSinceImpact,
-        double longitudeDegrees, const simulation::astronomy::PlanetaryAstronomyState& astronomy);
+    void publishSurfaceSolarClock(const simulation::time::SimulationClock& ageSinceImpact, double longitudeDegrees,
+                                  const simulation::astronomy::PlanetaryAstronomyState& astronomy);
     void publishSurfaceMoon(const simulation::astronomy::LunarObservation& moon);
     void publishSurfaceEclipse(const SurfaceSkyObservation& observation, bool observingFromSurface);
     void publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed,
-        bool livePlay = false, double fastForwardRemainingSeconds = 0.0,
-        PlanetSessionStage sessionStage = PlanetSessionStage::LivePlay,
-        PlanetLaunchMode launchMode = PlanetLaunchMode::Player);
+                                     bool livePlay = false, double fastForwardRemainingSeconds = 0.0,
+                                     PlanetSessionStage sessionStage = PlanetSessionStage::LivePlay,
+                                     PlanetLaunchMode launchMode = PlanetLaunchMode::Player);
     bool initializePlanetLandingControls();
     [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
     bool initializePlanetGridControls();
     [[nodiscard]] std::optional<PlanetGridControlAction> takePlanetGridControlAction() noexcept;
-    void publishPlanetGridControls(
-        bool visible,
-        std::uint32_t activeSubdivisionLevel,
-        std::size_t cellCount,
-        std::size_t edgeCount,
-        bool showRegionGrid,
-        bool showVectorOverlay,
-        bool showEdgeOverlay
-    );
+    void publishPlanetGridControls(bool visible, std::uint32_t activeSubdivisionLevel, std::size_t cellCount,
+                                   std::size_t edgeCount, bool showRegionGrid, bool showVectorOverlay,
+                                   bool showEdgeOverlay);
     void publishPlanetGenerationDiagnostics(const PlanetGenerationDiagnosticsReading& reading);
     bool initializeImpactSeedControls();
     std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;
     void publishPostImpactPlanetOrigin(const simulation::postImpact::PostImpactPlanetOrigin& origin);
     void publishPlanetSize(const simulation::postImpact::PostImpactPlanetCooling& cooling);
     void publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
-        const render::world::PlanetSurfaceMap& map, std::size_t localRegion,
-        std::optional<std::size_t> authoritativeCoolingRegion = std::nullopt,
-        bool showSecularThermalLayers = false);
+                          const render::world::PlanetSurfaceMap& map, std::size_t localRegion,
+                          std::optional<std::size_t> authoritativeCoolingRegion = std::nullopt,
+                          bool showSecularThermalLayers = false);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 
-private:
+  private:
     class TimeControlButtonListener final : public Rml::EventListener {
-    public:
-        TimeControlButtonListener(
-            std::optional<orbit::DesktopTimeControl>& pendingControl, orbit::DesktopTimeControl control
-        ) noexcept : pendingControl_(pendingControl), control_(control) {}
+      public:
+        TimeControlButtonListener(std::optional<orbit::DesktopTimeControl>& pendingControl,
+                                  orbit::DesktopTimeControl control) noexcept
+            : pendingControl_(pendingControl), control_(control) {
+        }
+
         void ProcessEvent(Rml::Event& event) override;
 
-    private:
+      private:
         std::optional<orbit::DesktopTimeControl>& pendingControl_;
         orbit::DesktopTimeControl control_;
     };
 
     class OverlayModeButtonListener final : public Rml::EventListener {
-    public:
-        OverlayModeButtonListener(
-            std::optional<engine::camera::OrbitalDiagnosticOverlayMode>& pendingOverlayMode,
-            engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode
-        ) noexcept
-            : pendingOverlayMode_(pendingOverlayMode), targetOverlayMode_(targetOverlayMode) {}
+      public:
+        OverlayModeButtonListener(std::optional<engine::camera::OrbitalDiagnosticOverlayMode>& pendingOverlayMode,
+                                  engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode) noexcept
+            : pendingOverlayMode_(pendingOverlayMode), targetOverlayMode_(targetOverlayMode) {
+        }
+
         void ProcessEvent(Rml::Event& event) override;
 
-    private:
+      private:
         std::optional<engine::camera::OrbitalDiagnosticOverlayMode>& pendingOverlayMode_;
         engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode_ =
             engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     };
 
     void attachTimeControlButton(const char* elementIdentifier, orbit::DesktopTimeControl control);
-    void attachOverlayModeButton(
-        const char* elementIdentifier,
-        engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode
-    );
+    void attachOverlayModeButton(const char* elementIdentifier,
+                                 engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode);
     bool isHoveringInteractiveElement() const noexcept;
 
     InterfaceSystemBackend systemBackend_;

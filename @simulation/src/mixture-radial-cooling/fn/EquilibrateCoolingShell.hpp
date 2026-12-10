@@ -16,14 +16,18 @@ namespace derivean::simulation::mixtureRadialCooling {
     if (liquid.heatCapacityJoulesPerSquareMeterKelvin > 0.0 &&
         enthalpyJoulesPerSquareMeter > liquid.enthalpyJoulesPerSquareMeter &&
         std::isfinite(enthalpyJoulesPerSquareMeter)) {
-        const double temperature = liquid.temperatureKelvin + (enthalpyJoulesPerSquareMeter -
-            liquid.enthalpyJoulesPerSquareMeter) / liquid.heatCapacityJoulesPerSquareMeterKelvin;
-        if (!std::isfinite(temperature)) return std::nullopt;
-        return mixtureCooling::MixtureEquilibrium{temperature, 1.0,
-            1.0 / liquid.heatCapacityJoulesPerSquareMeterKelvin, table.knots.size()};
+        const double temperature =
+            liquid.temperatureKelvin + (enthalpyJoulesPerSquareMeter - liquid.enthalpyJoulesPerSquareMeter) /
+                                           liquid.heatCapacityJoulesPerSquareMeterKelvin;
+        if (!std::isfinite(temperature)) {
+            return std::nullopt;
+        }
+        return mixtureCooling::MixtureEquilibrium{temperature, 1.0, 1.0 / liquid.heatCapacityJoulesPerSquareMeterKelvin,
+                                                  table.knots.size()};
     }
-    return mixtureCooling::equilibrateMixtureEnthalpy(table,
-        mixtureCooling::mixtureConstituentMasses(geometry.constituentsPerSquareMeter), enthalpyJoulesPerSquareMeter, hint);
+    return mixtureCooling::equilibrateMixtureEnthalpy(
+        table, mixtureCooling::mixtureConstituentMasses(geometry.constituentsPerSquareMeter),
+        enthalpyJoulesPerSquareMeter, hint);
 }
 
 } // namespace derivean::simulation::mixtureRadialCooling

@@ -30,10 +30,7 @@ void clearConvectionVelocities(SecularThermalPlanetState& state) noexcept {
 
 } // namespace
 
-bool solveMantleConvectionVelocityField(
-    SecularThermalPlanetState& state,
-    MantleConvectionWorkspace& workspace
-) {
+bool solveMantleConvectionVelocityField(SecularThermalPlanetState& state, MantleConvectionWorkspace& workspace) {
     if (state.grid == nullptr || state.cells.size() != state.grid->totalCellCount ||
         state.grid->totalSurfaceAreaSquareMeters <= 0.0) {
         return false;
@@ -61,18 +58,14 @@ bool solveMantleConvectionVelocityField(
     double weightedBulkTemperatureSum = 0.0;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& cell = state.cells[cellIndex];
-        const double bulkTemperature =
-            upperMantleMassFraction * cell.mantlePotentialTemperatureKelvin +
-            lowerMantleMassFraction * cell.lowerMantlePotentialTemperatureKelvin;
+        const double bulkTemperature = upperMantleMassFraction * cell.mantlePotentialTemperatureKelvin +
+                                       lowerMantleMassFraction * cell.lowerMantlePotentialTemperatureKelvin;
         weightedBulkTemperatureSum += bulkTemperature * grid.cellAreasSquareMeters[cellIndex];
     }
     const double meanBulkTemperatureKelvin = weightedBulkTemperatureSum / grid.totalSurfaceAreaSquareMeters;
 
-    const double buoyancyPressurePerKelvin =
-        upperMantleReferenceDensityKilogramsPerCubicMeter *
-        surfaceGravity *
-        mantleThermalExpansivityPerKelvin *
-        mantleTotalThicknessMeters;
+    const double buoyancyPressurePerKelvin = upperMantleReferenceDensityKilogramsPerCubicMeter * surfaceGravity *
+                                             mantleThermalExpansivityPerKelvin * mantleTotalThicknessMeters;
     if (!std::isfinite(buoyancyPressurePerKelvin) || buoyancyPressurePerKelvin <= 0.0) {
         clearConvectionVelocities(state);
         return true;
@@ -82,9 +75,8 @@ bool solveMantleConvectionVelocityField(
     double maximumBuoyancyMagnitudePascals = 0.0;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& cell = state.cells[cellIndex];
-        const double bulkTemperature =
-            upperMantleMassFraction * cell.mantlePotentialTemperatureKelvin +
-            lowerMantleMassFraction * cell.lowerMantlePotentialTemperatureKelvin;
+        const double bulkTemperature = upperMantleMassFraction * cell.mantlePotentialTemperatureKelvin +
+                                       lowerMantleMassFraction * cell.lowerMantlePotentialTemperatureKelvin;
         const double buoyancyPascals = buoyancyPressurePerKelvin * (bulkTemperature - meanBulkTemperatureKelvin);
         maximumBuoyancyMagnitudePascals = std::max(maximumBuoyancyMagnitudePascals, std::abs(buoyancyPascals));
         const double weightedSource = grid.cellAreasSquareMeters[cellIndex] * buoyancyPascals;
@@ -93,25 +85,18 @@ bool solveMantleConvectionVelocityField(
         rightHandSideNormSquared += weightedSource * weightedSource;
     }
 
-    if (maximumBuoyancyMagnitudePascals <= 1.0e-9 ||
-        !std::isfinite(rightHandSideNormSquared) || rightHandSideNormSquared <= 0.0) {
+    if (maximumBuoyancyMagnitudePascals <= 1.0e-9 || !std::isfinite(rightHandSideNormSquared) ||
+        rightHandSideNormSquared <= 0.0) {
         clearConvectionVelocities(state);
         return true;
     }
 
     // 2. Solve SPD spherical scalar Brinkman momentum balance (A - L_visc^2 * Laplacian) * Phi = A * B.
-    constexpr double shearLengthSquared =
-        mantleViscousShearLengthScaleMeters * mantleViscousShearLengthScaleMeters;
-    const bool converged = solveScreenedSphericalHelmholtz(
-        grid,
-        workspace,
-        shearLengthSquared,
-        mantleConvectionPotentialRelativeTolerance,
-        mantleConvectionPotentialMaximumIterations,
-        workspace.helmholtzRightHandSide,
-        rightHandSideNormSquared,
-        workspace.helmholtzSolution
-    );
+    constexpr double shearLengthSquared = mantleViscousShearLengthScaleMeters * mantleViscousShearLengthScaleMeters;
+    const bool converged =
+        solveScreenedSphericalHelmholtz(grid, workspace, shearLengthSquared, mantleConvectionPotentialRelativeTolerance,
+                                        mantleConvectionPotentialMaximumIterations, workspace.helmholtzRightHandSide,
+                                        rightHandSideNormSquared, workspace.helmholtzSolution);
     if (!converged) {
         return false;
     }
@@ -132,25 +117,20 @@ bool solveMantleConvectionVelocityField(
         auto& secondCell = state.cells[compactEdge.secondCellIndex];
 
         const double edgeVelocity = computeMantleEdgeHorizontalVelocityFromInverseDistanceMetersPerSecond(
-            firstCell.mantleConvectionPotentialPascals,
-            secondCell.mantleConvectionPotentialPascals,
-            firstCell.mantleDynamicViscosityPascalSeconds,
-            secondCell.mantleDynamicViscosityPascalSeconds,
-            compactEdge.inverseCenterDistancePerMeter
-        );
+            firstCell.mantleConvectionPotentialPascals, secondCell.mantleConvectionPotentialPascals,
+            firstCell.mantleDynamicViscosityPascalSeconds, secondCell.mantleDynamicViscosityPascalSeconds,
+            compactEdge.inverseCenterDistancePerMeter);
         const double volumeFluxPerDepth = compactEdge.edgeLengthMeters * edgeVelocity;
         firstCell.mantleUpwellingVelocityMetersPerSecond += volumeFluxPerDepth;
         secondCell.mantleUpwellingVelocityMetersPerSecond -= volumeFluxPerDepth;
 
         const double vectorWeight = 0.5 * edge.centerDistanceMeters * compactEdge.edgeLengthMeters * edgeVelocity;
-        firstCell.mantleHorizontalVelocityMetersPerSecond = math::addVectors(
-            firstCell.mantleHorizontalVelocityMetersPerSecond,
-            math::scaleVector(edge.outwardTangentFromFirst, vectorWeight)
-        );
-        secondCell.mantleHorizontalVelocityMetersPerSecond = math::addVectors(
-            secondCell.mantleHorizontalVelocityMetersPerSecond,
-            math::scaleVector(edge.outwardTangentFromSecond, -vectorWeight)
-        );
+        firstCell.mantleHorizontalVelocityMetersPerSecond =
+            math::addVectors(firstCell.mantleHorizontalVelocityMetersPerSecond,
+                             math::scaleVector(edge.outwardTangentFromFirst, vectorWeight));
+        secondCell.mantleHorizontalVelocityMetersPerSecond =
+            math::addVectors(secondCell.mantleHorizontalVelocityMetersPerSecond,
+                             math::scaleVector(edge.outwardTangentFromSecond, -vectorWeight));
     }
 
     double speedSquaredAreaSum = 0.0;
@@ -168,8 +148,8 @@ bool solveMantleConvectionVelocityField(
         maximumSpeed = std::max(maximumSpeed, speed);
     }
 
-    state.rootMeanSquareMantleSpeedMetersPerSecond = computeAreaWeightedRootMeanSquareSpeedMetersPerSecond(
-        speedSquaredAreaSum, grid.totalSurfaceAreaSquareMeters);
+    state.rootMeanSquareMantleSpeedMetersPerSecond =
+        computeAreaWeightedRootMeanSquareSpeedMetersPerSecond(speedSquaredAreaSum, grid.totalSurfaceAreaSquareMeters);
     state.maximumMantleSpeedMetersPerSecond = maximumSpeed;
     return true;
 }

@@ -26,10 +26,8 @@ inline constexpr DoubleDoubleValue negateDoubleDouble(const DoubleDoubleValue& v
 }
 
 // Total order on normalized non-overlapping double-word values (-1 if left < right, 0 if equal, +1 if left > right).
-inline constexpr int compareDoubleDouble(
-    const DoubleDoubleValue& leftValue,
-    const DoubleDoubleValue& rightValue
-) noexcept {
+inline constexpr int compareDoubleDouble(const DoubleDoubleValue& leftValue,
+                                         const DoubleDoubleValue& rightValue) noexcept {
     if (leftValue.highPart < rightValue.highPart) {
         return -1;
     }
@@ -45,25 +43,19 @@ inline constexpr int compareDoubleDouble(
     return 0;
 }
 
-inline constexpr DoubleDoubleValue maxDoubleDouble(
-    const DoubleDoubleValue& leftValue,
-    const DoubleDoubleValue& rightValue
-) noexcept {
+inline constexpr DoubleDoubleValue maxDoubleDouble(const DoubleDoubleValue& leftValue,
+                                                   const DoubleDoubleValue& rightValue) noexcept {
     return (compareDoubleDouble(leftValue, rightValue) >= 0) ? leftValue : rightValue;
 }
 
-inline constexpr DoubleDoubleValue minDoubleDouble(
-    const DoubleDoubleValue& leftValue,
-    const DoubleDoubleValue& rightValue
-) noexcept {
+inline constexpr DoubleDoubleValue minDoubleDouble(const DoubleDoubleValue& leftValue,
+                                                   const DoubleDoubleValue& rightValue) noexcept {
     return (compareDoubleDouble(leftValue, rightValue) <= 0) ? leftValue : rightValue;
 }
 
-inline constexpr DoubleDoubleValue clampDoubleDouble(
-    const DoubleDoubleValue& value,
-    const DoubleDoubleValue& minimumValue,
-    const DoubleDoubleValue& maximumValue
-) noexcept {
+inline constexpr DoubleDoubleValue clampDoubleDouble(const DoubleDoubleValue& value,
+                                                     const DoubleDoubleValue& minimumValue,
+                                                     const DoubleDoubleValue& maximumValue) noexcept {
     return minDoubleDouble(maxDoubleDouble(value, minimumValue), maximumValue);
 }
 
@@ -86,39 +78,30 @@ inline DoubleDoubleValue makeDoubleDoubleFromProduct(double firstValue, double s
 
 // Accurate double-word addition (Joldes, Muller & Popescu 2017, Algorithm 6: AccurateDWPlusDW),
 // using unconditional TwoSum renormalization steps so no operand magnitude precondition can ever be violated.
-inline DoubleDoubleValue addDoubleDouble(
-    const DoubleDoubleValue& leftValue,
-    const DoubleDoubleValue& rightValue
-) noexcept {
+inline DoubleDoubleValue addDoubleDouble(const DoubleDoubleValue& leftValue,
+                                         const DoubleDoubleValue& rightValue) noexcept {
     const DoubleDoubleValue highSum = makeDoubleDoubleFromSum(leftValue.highPart, rightValue.highPart);
     const DoubleDoubleValue lowSum = makeDoubleDoubleFromSum(leftValue.lowPart, rightValue.lowPart);
-    const DoubleDoubleValue combinedHigh =
-        makeDoubleDoubleFromSum(highSum.highPart, highSum.lowPart + lowSum.highPart);
+    const DoubleDoubleValue combinedHigh = makeDoubleDoubleFromSum(highSum.highPart, highSum.lowPart + lowSum.highPart);
     return makeDoubleDoubleFromSum(combinedHigh.highPart, combinedHigh.lowPart + lowSum.lowPart);
 }
 
-inline DoubleDoubleValue subtractDoubleDouble(
-    const DoubleDoubleValue& leftValue,
-    const DoubleDoubleValue& rightValue
-) noexcept {
+inline DoubleDoubleValue subtractDoubleDouble(const DoubleDoubleValue& leftValue,
+                                              const DoubleDoubleValue& rightValue) noexcept {
     return addDoubleDouble(leftValue, negateDoubleDouble(rightValue));
 }
 
 // Accurate FMA double-word multiplication (Joldes, Muller & Popescu 2017, Algorithm 12: DWTimesDW).
-inline DoubleDoubleValue multiplyDoubleDouble(
-    const DoubleDoubleValue& leftValue,
-    const DoubleDoubleValue& rightValue
-) noexcept {
+inline DoubleDoubleValue multiplyDoubleDouble(const DoubleDoubleValue& leftValue,
+                                              const DoubleDoubleValue& rightValue) noexcept {
     const DoubleDoubleValue highProduct = makeDoubleDoubleFromProduct(leftValue.highPart, rightValue.highPart);
     const double crossTerms = std::fma(leftValue.highPart, rightValue.lowPart, leftValue.lowPart * rightValue.highPart);
     return makeDoubleDoubleFromSum(highProduct.highPart, highProduct.lowPart + crossTerms);
 }
 
 // Accurate three-term double-word division preserving full 106-bit significand precision.
-inline DoubleDoubleValue divideDoubleDouble(
-    const DoubleDoubleValue& numerator,
-    const DoubleDoubleValue& denominator
-) noexcept {
+inline DoubleDoubleValue divideDoubleDouble(const DoubleDoubleValue& numerator,
+                                            const DoubleDoubleValue& denominator) noexcept {
     const double quotientHigh = numerator.highPart / denominator.highPart;
     const DoubleDoubleValue firstResidual =
         subtractDoubleDouble(numerator, multiplyDoubleDouble(denominator, makeDoubleDouble(quotientHigh)));
@@ -176,7 +159,8 @@ inline DoubleDoubleValue wrapRevolutionsToMinusPiPiDoubleDouble(const DoubleDoub
         return DoubleDoubleValue{0.0, 0.0};
     }
     const double integerRevolutionsHigh = std::round(revolutions.highPart);
-    DoubleDoubleValue fractionalRevolutions = subtractDoubleDouble(revolutions, makeDoubleDouble(integerRevolutionsHigh));
+    DoubleDoubleValue fractionalRevolutions =
+        subtractDoubleDouble(revolutions, makeDoubleDouble(integerRevolutionsHigh));
     const double integerRevolutionsResidual = std::round(fractionalRevolutions.highPart);
     if (integerRevolutionsResidual != 0.0) {
         fractionalRevolutions =
@@ -193,15 +177,11 @@ inline DoubleDoubleValue wrapAngleToMinusPiPiDoubleDouble(const DoubleDoubleValu
     const DoubleDoubleValue revolutions = divideDoubleDouble(angleRadians, kTwoPiDoubleDouble);
     const double integerRevolutionsHigh = std::round(revolutions.highPart);
     DoubleDoubleValue remainder = subtractDoubleDouble(
-        angleRadians,
-        multiplyDoubleDouble(makeDoubleDouble(integerRevolutionsHigh), kTwoPiDoubleDouble)
-    );
+        angleRadians, multiplyDoubleDouble(makeDoubleDouble(integerRevolutionsHigh), kTwoPiDoubleDouble));
     const double integerRevolutionsResidual = std::round(remainder.highPart / kTwoPiDoubleDouble.highPart);
     if (integerRevolutionsResidual != 0.0) {
         remainder = subtractDoubleDouble(
-            remainder,
-            multiplyDoubleDouble(makeDoubleDouble(integerRevolutionsResidual), kTwoPiDoubleDouble)
-        );
+            remainder, multiplyDoubleDouble(makeDoubleDouble(integerRevolutionsResidual), kTwoPiDoubleDouble));
     }
     return remainder;
 }

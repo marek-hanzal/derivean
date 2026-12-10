@@ -24,18 +24,12 @@ inline void closeInspectorQuietly(ui::DiagnosticHud& inspector) noexcept {
     }
 }
 
-inline void preparePlayerGenerationGlobe(
-    SDL_Window* window,
-    const input::DesktopViewport& viewport,
-    ui::DiagnosticHud& inspector,
-    SurfaceNavigation& navigation,
-    PlanetSurfaceInput& controls,
-    SurfaceTeleport& teleport,
-    const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const simulation::astronomy::LunarOrbitState& lunarAstronomy,
-    double radiusMeters,
-    bool& hasLanded
-) {
+inline void preparePlayerGenerationGlobe(SDL_Window* window, const input::DesktopViewport& viewport,
+                                         ui::DiagnosticHud& inspector, SurfaceNavigation& navigation,
+                                         PlanetSurfaceInput& controls, SurfaceTeleport& teleport,
+                                         const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                         const simulation::astronomy::LunarOrbitState& lunarAstronomy,
+                                         double radiusMeters, bool& hasLanded) {
     const float aspectRatio = input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight);
     hasLanded = false;
     navigation.opened = true;
@@ -51,20 +45,14 @@ inline void preparePlayerGenerationGlobe(
     teleport.cancel();
     closeInspectorQuietly(inspector);
     centerSurfaceNavigationOn(navigation.camera,
-        engine::surfaceExplorer::surfaceExplorerDirection(explorer, radiusMeters), aspectRatio);
+                              engine::surfaceExplorer::surfaceExplorerDirection(explorer, radiusMeters), aspectRatio);
     keepGlobeCameraOutsideMoon(navigation.camera, lunarAstronomy, radiusMeters);
 }
 
-inline void confirmPlanetLandingAtSite(
-    SDL_Window* window,
-    ui::DiagnosticHud& inspector,
-    SurfaceNavigation& navigation,
-    PlanetSurfaceInput& controls,
-    SurfaceTeleport& teleport,
-    engine::surfaceExplorer::SurfaceExplorer& explorer,
-    double radiusMeters,
-    bool& hasLanded
-) {
+inline void confirmPlanetLandingAtSite(SDL_Window* window, ui::DiagnosticHud& inspector, SurfaceNavigation& navigation,
+                                       PlanetSurfaceInput& controls, SurfaceTeleport& teleport,
+                                       engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                       bool& hasLanded) {
     const glm::dvec3 landingDirection = navigation.pickedSurfaceDirection.value_or(
         engine::surfaceExplorer::surfaceExplorerDirection(explorer, radiusMeters));
     explorer = engine::surfaceExplorer::relocateSurfaceExplorer(explorer, landingDirection, radiusMeters);

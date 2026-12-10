@@ -4,9 +4,8 @@
 
 namespace derivean::simulation::astronomy {
 
-MeanSolarCalendarReading computeMeanSolarCalendar(
-    const DoubleDoubleValue& elapsedMeanSolarDays, double longitudeDegrees
-) noexcept {
+MeanSolarCalendarReading computeMeanSolarCalendar(const DoubleDoubleValue& elapsedMeanSolarDays,
+                                                  double longitudeDegrees) noexcept {
     constexpr int secondsPerDisplayDay = 86400;
     const double wholeElapsedDays = std::floor(elapsedMeanSolarDays.highPart);
     // Keep the low word when several trillion days have passed. Apply the longitude

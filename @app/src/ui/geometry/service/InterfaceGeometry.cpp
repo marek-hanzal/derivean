@@ -1,14 +1,11 @@
 #include "ui/service/InterfaceRenderBackend.hpp"
 
-
 #include <cstring>
 
 namespace derivean::application::ui {
 
-Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(
-    Rml::Span<const Rml::Vertex> vertices,
-    Rml::Span<const int> indices
-) {
+Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
+                                                                    Rml::Span<const int> indices) {
     if (gpuDevice_ == nullptr || vertices.empty() || indices.empty()) {
         return 0;
     }
@@ -25,8 +22,12 @@ Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(
     SDL_GPUBuffer* vertexBuffer = SDL_CreateGPUBuffer(gpuDevice_, &vertexInfo);
     SDL_GPUBuffer* indexBuffer = SDL_CreateGPUBuffer(gpuDevice_, &indexInfo);
     if (vertexBuffer == nullptr || indexBuffer == nullptr) {
-        if (vertexBuffer != nullptr) SDL_ReleaseGPUBuffer(gpuDevice_, vertexBuffer);
-        if (indexBuffer != nullptr) SDL_ReleaseGPUBuffer(gpuDevice_, indexBuffer);
+        if (vertexBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(gpuDevice_, vertexBuffer);
+        }
+        if (indexBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(gpuDevice_, indexBuffer);
+        }
         return 0;
     }
 
@@ -49,11 +50,8 @@ Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(
     return assignedHandle;
 }
 
-void InterfaceRenderBackend::RenderGeometry(
-    Rml::CompiledGeometryHandle geometryHandle,
-    Rml::Vector2f translationPixels,
-    Rml::TextureHandle textureHandle
-) {
+void InterfaceRenderBackend::RenderGeometry(Rml::CompiledGeometryHandle geometryHandle, Rml::Vector2f translationPixels,
+                                            Rml::TextureHandle textureHandle) {
     const auto geometryIterator = geometries_.find(geometryHandle);
     if (geometryIterator == geometries_.end()) {
         return;
@@ -69,9 +67,9 @@ void InterfaceRenderBackend::RenderGeometry(
         requiresPendingUploads |= !textureIterator->second.isUploaded;
     }
 
-    SDL_Rect scissor = scissorEnabled_
-        ? activeScissorRectangle_
-        : SDL_Rect{0, 0, static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)};
+    SDL_Rect scissor = scissorEnabled_ ? activeScissorRectangle_
+                                       : SDL_Rect{0, 0, static_cast<int>(viewportWidthPixels_),
+                                                  static_cast<int>(viewportHeightPixels_)};
     recordedDrawCommands_.push_back(RecordedDrawCommand{
         geometryIterator->second.vertexBuffer,
         geometryIterator->second.indexBuffer,

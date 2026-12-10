@@ -6,7 +6,7 @@
 namespace derivean::application::input {
 
 class DesktopEventQueue final {
-public:
+  public:
     DesktopEventQueue() = default;
     ~DesktopEventQueue();
 
@@ -16,7 +16,7 @@ public:
     [[nodiscard]] bool initialize(SDL_Window* window) noexcept;
     [[nodiscard]] bool poll(SDL_Event& event) const noexcept;
 
-private:
+  private:
     static bool SDLCALL preserveResize(void* context, SDL_Event* event) noexcept;
 
     Uint32 resizeEventType_ = 0;

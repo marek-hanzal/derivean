@@ -19,7 +19,8 @@ namespace {
 
 [[nodiscard]] nlohmann::json readShearBand(const simulation::shearFracture::ShearBandReading& band) {
     return {
-        {"failedAtSeconds", band.fractureAgeSeconds ? nlohmann::json(*band.fractureAgeSeconds) : nlohmann::json(nullptr)},
+        {"failedAtSeconds",
+         band.fractureAgeSeconds ? nlohmann::json(*band.fractureAgeSeconds) : nlohmann::json(nullptr)},
         {"shearStressPascals", band.stressPascals},
         {"slipMeters", band.slipMeters},
         {"shearStressBeforeFracturePascals", band.stressBeforeFracturePascals},
@@ -29,7 +30,8 @@ namespace {
 }
 
 [[nodiscard]] nlohmann::json readLidContact(const simulation::postImpact::PostImpactLidDeformation& lid,
-    const engine::surfaceExplorer::RegionalSurfaceRelief& relief, std::size_t contactIndex, double radiusMeters) {
+                                            const engine::surfaceExplorer::RegionalSurfaceRelief& relief,
+                                            std::size_t contactIndex, double radiusMeters) {
     const auto& contact = lid.shear.contacts[contactIndex];
     const auto& site = relief.lidDeformations[contactIndex];
     return {
@@ -54,9 +56,10 @@ namespace {
         {"supportOffsetMeters", lid.shear.supportOffsetMeters},
         {"contactCount", rim.contactCount},
         {"throughCutContactCount", rim.throughCutContactCount},
-        {"throughCutAgeSeconds", rim.throughCutAgeSeconds ?
-            nlohmann::json(*rim.throughCutAgeSeconds) : nlohmann::json(nullptr)},
-        {"neighborShallowStressChangeAtPrimaryFracturePascals", lid.shear.neighborShallowStressChangeAtPrimaryFracturePascals},
+        {"throughCutAgeSeconds",
+         rim.throughCutAgeSeconds ? nlohmann::json(*rim.throughCutAgeSeconds) : nlohmann::json(nullptr)},
+        {"neighborShallowStressChangeAtPrimaryFracturePascals",
+         lid.shear.neighborShallowStressChangeAtPrimaryFracturePascals},
         {"drivingWorkJoules", work.drivingWorkJoules},
         {"confinementWorkJoules", work.confinementWorkJoules},
         {"elasticEnergyJoules", work.elasticEnergyJoules},
@@ -68,14 +71,16 @@ namespace {
 }
 
 [[nodiscard]] nlohmann::json readLidTransport(const simulation::postImpact::PostImpactLidTransport& transport,
-    const engine::surfaceExplorer::RegionalSurfaceRelief& relief) {
+                                              const engine::surfaceExplorer::RegionalSurfaceRelief& relief) {
     using namespace simulation::postImpact;
     constexpr double layerHeight = engine::surfaceExplorer::surfaceVoxelHeightMeters;
     const auto& grid = postImpactPlanetGrid();
     auto columns = nlohmann::json::array();
     const auto& changes = transport.substrateVolumeChangeCubicMetersPerSquareMeter;
     for (std::size_t region = 0; region < changes.size(); ++region) {
-        if (changes[region] == 0.0) continue;
+        if (changes[region] == 0.0) {
+            continue;
+        }
         const double volume = grid.cellAreasSquareMeters[region] * changes[region];
         const auto& column = relief.columns[region];
         columns.push_back({
@@ -83,15 +88,18 @@ namespace {
             {"substrateVolumeChangeCubicMeters", volume},
             {"substrateMassChangeKilograms", volume * mantleDensityKilogramsPerCubicMeter},
             {"surfaceElevationMeters", column.topLayer * layerHeight},
-            {"solidBaseElevationMeters", column.solidBaseLayer ?
-                nlohmann::json(*column.solidBaseLayer * layerHeight) : nlohmann::json(nullptr)},
+            {"solidBaseElevationMeters",
+             column.solidBaseLayer ? nlohmann::json(*column.solidBaseLayer * layerHeight) : nlohmann::json(nullptr)},
         });
     }
     return columns;
 }
 
-[[nodiscard]] nlohmann::json readMeltPassage(const std::optional<simulation::postImpact::PostImpactMeltPassage>& passage) {
-    if (!passage) return nullptr;
+[[nodiscard]] nlohmann::json readMeltPassage(
+    const std::optional<simulation::postImpact::PostImpactMeltPassage>& passage) {
+    if (!passage) {
+        return nullptr;
+    }
     return {
         {"shallowDepthMeters", passage->shallowDepthMeters},
         {"deepDepthMeters", passage->deepDepthMeters},
@@ -100,8 +108,11 @@ namespace {
     };
 }
 
-[[nodiscard]] nlohmann::json readMeltPressure(const std::optional<simulation::postImpact::PostImpactMeltPressure>& pressure) {
-    if (!pressure) return nullptr;
+[[nodiscard]] nlohmann::json readMeltPressure(
+    const std::optional<simulation::postImpact::PostImpactMeltPressure>& pressure) {
+    if (!pressure) {
+        return nullptr;
+    }
     auto layers = nlohmann::json::array();
     for (const auto& layer : pressure->layers) {
         layers.push_back({
@@ -132,17 +143,21 @@ namespace {
         {"phaseLaw", connection.pressureDependentPhaseLaw ? "pressure_dependent" : "shallow_reference"},
         {"passage", readMeltPassage(connection.passage)},
         {"hydrostaticPressure", readMeltPressure(connection.pressure)},
-        {"phaseComparison", {
-            {"phaseLaw", connection.pressureDependentPhaseLaw ? "shallow_reference" : "pressure_dependent"},
-            {"available", connection.comparisonAvailable},
-            {"passage", readMeltPassage(connection.comparisonPassage)},
-        }},
+        {"phaseComparison",
+         {
+             {"phaseLaw", connection.pressureDependentPhaseLaw ? "shallow_reference" : "pressure_dependent"},
+             {"available", connection.comparisonAvailable},
+             {"passage", readMeltPassage(connection.comparisonPassage)},
+         }},
     };
 }
 
-[[nodiscard]] nlohmann::json readMeltCooling(const std::optional<simulation::postImpact::PostImpactMeltCoolingReading>& cooling,
+[[nodiscard]] nlohmann::json readMeltCooling(
+    const std::optional<simulation::postImpact::PostImpactMeltCoolingReading>& cooling,
     const engine::surfaceExplorer::RegionalSurfaceRelief& relief) {
-    if (!cooling) return nullptr;
+    if (!cooling) {
+        return nullptr;
+    }
     const auto& first = relief.columns[cooling->regions[0]];
     const auto& second = relief.columns[cooling->regions[1]];
     return {
@@ -163,7 +178,8 @@ namespace {
         {"compressionEnergyJoules", cooling->compressionEnergyJoules},
         {"kineticEnergyJoules", cooling->kineticEnergyJoules},
         {"unresolvedMechanicalEnergyJoules", cooling->unresolvedMechanicalEnergyJoules},
-        {"unresolvedMomentumTowardSecondKilogramMetersPerSecond", cooling->unresolvedMomentumTowardSecondKilogramMetersPerSecond},
+        {"unresolvedMomentumTowardSecondKilogramMetersPerSecond",
+         cooling->unresolvedMomentumTowardSecondKilogramMetersPerSecond},
         {"complete", cooling->complete},
     };
 }
@@ -171,8 +187,8 @@ namespace {
 } // namespace
 
 nlohmann::json readPlanetSurfaceMcp(const simulation::postImpact::PostImpactPlanetCooling& planet, std::uint64_t seed,
-    std::size_t regionIndex, double groundElevationMeters, double altitudeMeters,
-    const engine::surfaceExplorer::RegionalSurfaceRelief& relief, double radiusMeters) {
+                                    std::size_t regionIndex, double groundElevationMeters, double altitudeMeters,
+                                    const engine::surfaceExplorer::RegionalSurfaceRelief& relief, double radiusMeters) {
     const auto limits = std::ranges::minmax(planet.surfaceTemperaturesKelvin);
     auto contacts = nlohmann::json::array();
     if (planet.lidDeformation) {
@@ -192,16 +208,19 @@ nlohmann::json readPlanetSurfaceMcp(const simulation::postImpact::PostImpactPlan
         {"neighborLidContact", contacts.size() < 2 ? nlohmann::json(nullptr) : contacts[1]},
         {"lidContacts", std::move(contacts)},
         {"lidSupport", planet.lidDeformation ? readLidSupport(*planet.lidDeformation) : nlohmann::json(nullptr)},
-        {"lidTransport", planet.lidTransport ? readLidTransport(*planet.lidTransport, relief) : nlohmann::json(nullptr)},
-        {"meltConnection", planet.meltConnection ? readMeltConnection(*planet.meltConnection) : nlohmann::json(nullptr)},
+        {"lidTransport",
+         planet.lidTransport ? readLidTransport(*planet.lidTransport, relief) : nlohmann::json(nullptr)},
+        {"meltConnection",
+         planet.meltConnection ? readMeltConnection(*planet.meltConnection) : nlohmann::json(nullptr)},
         {"meltCooling", readMeltCooling(planet.meltCooling, relief)},
-        {"playerRegion", {
-            {"index", regionIndex},
-            {"surfaceTemperatureKelvin", planet.surfaceTemperaturesKelvin[regionIndex]},
-            {"solidLayerMeters", planet.surfaceContraction[regionIndex].solidDepthMeters},
-            {"groundElevationMeters", groundElevationMeters},
-            {"altitudeMeters", altitudeMeters},
-        }},
+        {"playerRegion",
+         {
+             {"index", regionIndex},
+             {"surfaceTemperatureKelvin", planet.surfaceTemperaturesKelvin[regionIndex]},
+             {"solidLayerMeters", planet.surfaceContraction[regionIndex].solidDepthMeters},
+             {"groundElevationMeters", groundElevationMeters},
+             {"altitudeMeters", altitudeMeters},
+         }},
     };
 }
 

@@ -15,7 +15,8 @@ ThermalGlobeStorageBuffers::~ThermalGlobeStorageBuffers() {
 
 void ThermalGlobeStorageBuffers::release() noexcept {
     if (graphicsDeviceHandle_ != nullptr) {
-        for (ResizableStorageBuffer* slot : {&edgeOverlays_, &cellVisuals_, &hierarchyNodes_, &delaunayTriangles_, &cellTopology_}) {
+        for (ResizableStorageBuffer* slot :
+             {&edgeOverlays_, &cellVisuals_, &hierarchyNodes_, &delaunayTriangles_, &cellTopology_}) {
             releaseResizableStorageBuffer(graphicsDeviceHandle_, *slot);
         }
         graphicsDeviceHandle_ = nullptr;
@@ -44,11 +45,13 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
     const GlobeHierarchyNodeRecord fallbackNode{};
     const GlobeCellVisualRecord fallbackVisual{};
     const GlobeEdgeOverlayRecord fallbackEdge{};
+
     struct InitialSlotUpload {
         ResizableStorageBuffer* slot;
         const void* data;
         std::uint32_t byteCount;
     };
+
     const InitialSlotUpload initialUploads[5] = {
         {&cellTopology_, &fallbackCell, sizeof(fallbackCell)},
         {&delaunayTriangles_, &fallbackTriangle, sizeof(fallbackTriangle)},
@@ -58,8 +61,8 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
     };
     for (const auto& entry : initialUploads) {
         bool reallocated = false;
-        if (!stageResizableStorageBufferUpload(
-                graphicsDeviceHandle_, *entry.slot, entry.data, entry.byteCount, false, reallocated)) {
+        if (!stageResizableStorageBufferUpload(graphicsDeviceHandle_, *entry.slot, entry.data, entry.byteCount, false,
+                                               reallocated)) {
             release();
             return false;
         }
@@ -68,7 +71,9 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
     auto* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDeviceHandle_);
     auto* copyPass = commandBuffer != nullptr ? SDL_BeginGPUCopyPass(commandBuffer) : nullptr;
     if (copyPass == nullptr) {
-        if (commandBuffer != nullptr) SDL_CancelGPUCommandBuffer(commandBuffer);
+        if (commandBuffer != nullptr) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+        }
         release();
         return false;
     }
@@ -83,14 +88,12 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
     return true;
 }
 
-bool ThermalGlobeStorageBuffers::prepareForMap(
-    SDL_GPUCommandBuffer* commandBuffer,
-    const PlanetSurfaceMap* regionalMap,
-    engine::camera::OrbitalDiagnosticOverlayMode mapMode,
-    bool showVectorOverlay,
-    bool showEdgeOverlay
-) {
-    if (graphicsDeviceHandle_ == nullptr || commandBuffer == nullptr) return false;
+bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuffer, const PlanetSurfaceMap* regionalMap,
+                                               engine::camera::OrbitalDiagnosticOverlayMode mapMode,
+                                               bool showVectorOverlay, bool showEdgeOverlay) {
+    if (graphicsDeviceHandle_ == nullptr || commandBuffer == nullptr) {
+        return false;
+    }
     pendingGrid_.reset();
     hasPendingTopologyUpload_ = false;
     hasPendingUpload_ = false;
@@ -99,20 +102,22 @@ bool ThermalGlobeStorageBuffers::prepareForMap(
     }
 
     const bool topologyChanged = uploadedGrid_ != regionalMap->grid;
-    const bool visualsChanged = topologyChanged || !hasUploadedVisuals_ ||
-        regionalMap->visualRevision == 0U ||
-        regionalMap->visualRevision != uploadedVisualRevision_ ||
-        mapMode != uploadedMapMode_ ||
-        showVectorOverlay != uploadedVectorOverlay_ ||
-        showEdgeOverlay != uploadedEdgeOverlay_;
-    if (!topologyChanged && !visualsChanged) return true;
+    const bool visualsChanged = topologyChanged || !hasUploadedVisuals_ || regionalMap->visualRevision == 0U ||
+                                regionalMap->visualRevision != uploadedVisualRevision_ || mapMode != uploadedMapMode_ ||
+                                showVectorOverlay != uploadedVectorOverlay_ || showEdgeOverlay != uploadedEdgeOverlay_;
+    if (!topologyChanged && !visualsChanged) {
+        return true;
+    }
 
-    const auto stageTrackedUpload = [&](ResizableStorageBuffer& slot, const void* data, std::uint32_t bytes, bool invalidateGrid) {
+    const auto stageTrackedUpload = [&](ResizableStorageBuffer& slot, const void* data, std::uint32_t bytes,
+                                        bool invalidateGrid) {
         bool slotReallocated = false;
-        const bool staged = stageResizableStorageBufferUpload(
-            graphicsDeviceHandle_, slot, data, bytes, true, slotReallocated);
+        const bool staged =
+            stageResizableStorageBufferUpload(graphicsDeviceHandle_, slot, data, bytes, true, slotReallocated);
         if (slotReallocated) {
-            if (invalidateGrid) uploadedGrid_.reset();
+            if (invalidateGrid) {
+                uploadedGrid_.reset();
+            }
             hasUploadedVisuals_ = false;
         }
         return staged;
@@ -128,8 +133,10 @@ bool ThermalGlobeStorageBuffers::prepareForMap(
             return false;
         }
         cellTopologyBytes = static_cast<std::uint32_t>(packedTopology.cells.size() * sizeof(GlobeVoronoiCellRecord));
-        triangleBytes = static_cast<std::uint32_t>(packedTopology.triangles.size() * sizeof(GlobeDelaunayTriangleRecord));
-        hierarchyBytes = static_cast<std::uint32_t>(packedTopology.hierarchyNodes.size() * sizeof(GlobeHierarchyNodeRecord));
+        triangleBytes =
+            static_cast<std::uint32_t>(packedTopology.triangles.size() * sizeof(GlobeDelaunayTriangleRecord));
+        hierarchyBytes =
+            static_cast<std::uint32_t>(packedTopology.hierarchyNodes.size() * sizeof(GlobeHierarchyNodeRecord));
         if (!stageTrackedUpload(cellTopology_, packedTopology.cells.data(), cellTopologyBytes, true) ||
             !stageTrackedUpload(delaunayTriangles_, packedTopology.triangles.data(), triangleBytes, true) ||
             !stageTrackedUpload(hierarchyNodes_, packedTopology.hierarchyNodes.data(), hierarchyBytes, true)) {
@@ -140,19 +147,25 @@ bool ThermalGlobeStorageBuffers::prepareForMap(
     packGlobeCellVisualRecords(*regionalMap, mapMode, showVectorOverlay, scratchCellVisuals_);
     const std::uint32_t cellVisualBytes =
         static_cast<std::uint32_t>(scratchCellVisuals_.size() * sizeof(GlobeCellVisualRecord));
-    if (!stageTrackedUpload(cellVisuals_, scratchCellVisuals_.data(), cellVisualBytes, false)) return false;
+    if (!stageTrackedUpload(cellVisuals_, scratchCellVisuals_.data(), cellVisualBytes, false)) {
+        return false;
+    }
 
     std::uint32_t edgeOverlayBytes = 0U;
     if (showEdgeOverlay) {
         packGlobeEdgeOverlayRecords(*regionalMap, scratchEdgeOverlays_);
         if (!scratchEdgeOverlays_.empty()) {
             edgeOverlayBytes = static_cast<std::uint32_t>(scratchEdgeOverlays_.size() * sizeof(GlobeEdgeOverlayRecord));
-            if (!stageTrackedUpload(edgeOverlays_, scratchEdgeOverlays_.data(), edgeOverlayBytes, false)) return false;
+            if (!stageTrackedUpload(edgeOverlays_, scratchEdgeOverlays_.data(), edgeOverlayBytes, false)) {
+                return false;
+            }
         }
     }
 
     auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) return false;
+    if (copyPass == nullptr) {
+        return false;
+    }
     if (topologyChanged) {
         recordResizableStorageBufferCopy(copyPass, cellTopology_, cellTopologyBytes, true);
         recordResizableStorageBufferCopy(copyPass, delaunayTriangles_, triangleBytes, true);
@@ -196,11 +209,8 @@ void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
 
 void ThermalGlobeStorageBuffers::bind(SDL_GPURenderPass* renderPass) const noexcept {
     SDL_GPUBuffer* const buffers[5] = {
-        cellTopology_.buffer,
-        delaunayTriangles_.buffer,
-        hierarchyNodes_.buffer,
-        cellVisuals_.buffer,
-        edgeOverlays_.buffer,
+        cellTopology_.buffer, delaunayTriangles_.buffer, hierarchyNodes_.buffer,
+        cellVisuals_.buffer,  edgeOverlays_.buffer,
     };
     SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, buffers, 5U);
 }

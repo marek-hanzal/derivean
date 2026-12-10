@@ -13,12 +13,13 @@
 namespace derivean::simulation::test {
 
 class PersistentTestThreadPool final {
-public:
-    PersistentTestThreadPool()
-        : slotCount_(std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1U, 16U)) {
+  public:
+    PersistentTestThreadPool() : slotCount_(std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1U, 16U)) {
         workers_.reserve(slotCount_ > 1U ? slotCount_ - 1U : 0U);
         for (std::size_t slotIndex = 1U; slotIndex < slotCount_; ++slotIndex) {
-            workers_.emplace_back([this, slotIndex] { workerLoop(slotIndex); });
+            workers_.emplace_back([this, slotIndex] {
+                workerLoop(slotIndex);
+            });
         }
     }
 
@@ -44,11 +45,15 @@ public:
         };
     }
 
-private:
+  private:
     void dispatch(std::size_t itemCount, ParallelExecutor::Task task, void* taskContext) noexcept {
-        if (itemCount == 0U) return;
+        if (itemCount == 0U) {
+            return;
+        }
         if (slotCount_ <= 1U || itemCount == 1U) {
-            for (std::size_t item = 0U; item < itemCount; ++item) task(taskContext, item, 0U);
+            for (std::size_t item = 0U; item < itemCount; ++item) {
+                task(taskContext, item, 0U);
+            }
             return;
         }
         const std::size_t activeWorkers = std::min(workers_.size(), itemCount - 1U);
@@ -65,13 +70,17 @@ private:
         workAvailable_.notify_all();
         runItems(0U);
         std::unique_lock lock(mutex_);
-        batchCompleted_.wait(lock, [&] { return remainingWorkers_ == 0U; });
+        batchCompleted_.wait(lock, [&] {
+            return remainingWorkers_ == 0U;
+        });
     }
 
     void runItems(std::size_t slotIndex) noexcept {
         for (;;) {
             const std::size_t item = nextItem_.fetch_add(1U, std::memory_order_relaxed);
-            if (item >= itemCount_) return;
+            if (item >= itemCount_) {
+                return;
+            }
             task_(taskContext_, item, slotIndex);
         }
     }
@@ -80,8 +89,12 @@ private:
         std::size_t seenGeneration = 0U;
         for (;;) {
             std::unique_lock lock(mutex_);
-            workAvailable_.wait(lock, [&] { return stopping_ || generation_ != seenGeneration; });
-            if (stopping_) return;
+            workAvailable_.wait(lock, [&] {
+                return stopping_ || generation_ != seenGeneration;
+            });
+            if (stopping_) {
+                return;
+            }
             seenGeneration = generation_;
             const bool participate = slotIndex <= activeWorkerLimit_;
             lock.unlock();
@@ -111,7 +124,7 @@ private:
     std::vector<std::jthread> workers_;
 };
 
-[[nodiscard]] inline ParallelExecutor makeTestParallelExecutor() noexcept {
+[[nodiscard]] inline ParallelExecutor makeTestParallelExecutor() {
     static PersistentTestThreadPool pool;
     return pool.executor();
 }

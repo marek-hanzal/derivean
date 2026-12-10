@@ -21,15 +21,9 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     using namespace simulation::chronology;
     using namespace simulation::time;
 
-    auto physics = readPlanetSurfaceMcp(
-        input.coolingReadings,
-        input.activeImpactSeed,
-        input.playerRegionIndex,
-        input.playerGroundElevationMeters,
-        input.playerAltitudeMeters,
-        input.regionalRelief,
-        input.radiusMeters
-    );
+    auto physics = readPlanetSurfaceMcp(input.coolingReadings, input.activeImpactSeed, input.playerRegionIndex,
+                                        input.playerGroundElevationMeters, input.playerAltitudeMeters,
+                                        input.regionalRelief, input.radiusMeters);
     const auto calendar = readPlanetCalendarDate(input.confirmedClock);
     const auto& moon = input.skyObservation.moon;
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);

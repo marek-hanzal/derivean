@@ -19,15 +19,12 @@
 namespace derivean::application {
 
 [[nodiscard]] inline ProbedPlanetCell buildProbedPlanetCell(
-    const glm::dvec3& unitDirection,
-    const simulation::postImpact::PostImpactPlanetCooling& cooling,
+    const glm::dvec3& unitDirection, const simulation::postImpact::PostImpactPlanetCooling& cooling,
     const engine::surfaceExplorer::RegionalSurfaceRelief& regionalRelief,
     const simulation::time::SimulationClock& confirmedClock,
-    const simulation::astronomy::PlanetaryAstronomyState& planetAstronomy,
-    double radiusMeters,
+    const simulation::astronomy::PlanetaryAstronomyState& planetAstronomy, double radiusMeters,
     const simulation::sphere::VoronoiSphereGrid* activeDisplayGrid = nullptr,
-    std::span<const double> displayCellTemperatures = {}
-) noexcept {
+    std::span<const double> displayCellTemperatures = {}) noexcept {
     const glm::dvec3 normalizedDirection = glm::normalize(unitDirection);
     const simulation::math::Vector3Double sphereDirection{
         normalizedDirection.x,
@@ -36,26 +33,28 @@ namespace derivean::application {
     };
     const std::size_t regionIndex = simulation::postImpact::locatePostImpactPlanetRegion(sphereDirection);
     const auto& displayGrid = (activeDisplayGrid != nullptr && activeDisplayGrid->totalCellCount > 0U)
-        ? *activeDisplayGrid
-        : simulation::postImpact::postImpactPlanetGrid();
+                                  ? *activeDisplayGrid
+                                  : simulation::postImpact::postImpactPlanetGrid();
     const std::size_t gridCellIndex = simulation::sphere::locateVoronoiCell(displayGrid, sphereDirection);
     const std::uint8_t polygonSideCount = gridCellIndex < displayGrid.cellPolygonVertexCounts.size()
-        ? displayGrid.cellPolygonVertexCounts[gridCellIndex]
-        : 0U;
+                                              ? displayGrid.cellPolygonVertexCounts[gridCellIndex]
+                                              : 0U;
     const double cellAreaSquareKilometers = gridCellIndex < displayGrid.cellAreasSquareMeters.size()
-        ? displayGrid.cellAreasSquareMeters[gridCellIndex] * 1.0e-6
-        : 0.0;
+                                                ? displayGrid.cellAreasSquareMeters[gridCellIndex] * 1.0e-6
+                                                : 0.0;
 
     const auto geographicCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(sphereDirection);
     const bool hasCalendar = simulation::chronology::isPlanetGenerationComplete(confirmedClock);
-    const double localSolarSecondOfDay = hasCalendar
-        ? static_cast<double>(simulation::astronomy::computeMeanSolarCalendar(
-              planetAstronomy.elapsedMeanSolarDays, geographicCoordinates.longitudeDegrees).secondOfDay)
-        : 0.0;
+    const double localSolarSecondOfDay =
+        hasCalendar
+            ? static_cast<double>(simulation::astronomy::computeMeanSolarCalendar(
+                                      planetAstronomy.elapsedMeanSolarDays, geographicCoordinates.longitudeDegrees)
+                                      .secondOfDay)
+            : 0.0;
     const double authoritativeTemperatureKelvin = cooling.surfaceTemperaturesKelvin[regionIndex];
     const double projectedTemperatureKelvin = gridCellIndex < displayCellTemperatures.size()
-        ? displayCellTemperatures[gridCellIndex]
-        : authoritativeTemperatureKelvin;
+                                                  ? displayCellTemperatures[gridCellIndex]
+                                                  : authoritativeTemperatureKelvin;
     return ProbedPlanetCell{
         .unitDirection = normalizedDirection,
         .regionIndex = regionIndex,

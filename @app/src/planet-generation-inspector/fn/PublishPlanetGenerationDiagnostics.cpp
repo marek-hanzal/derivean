@@ -38,7 +38,9 @@ namespace {
 } // namespace
 
 void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDiagnosticsReading& reading) {
-    if (!document_) return;
+    if (!document_) {
+        return;
+    }
     auto& document = *document_;
 
     const bool showGeneratingBanner = reading.sessionStage == PlanetSessionStage::Generating;
@@ -63,18 +65,19 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         setDocumentElementNumber(document, "generation-banner-progress", "%.1f%%", progressPercent);
         setDocumentElementText(document, "generation-banner-seed", std::to_string(reading.impactSeed).c_str());
         setDocumentElementNumber(document, "generation-banner-wall-time", "%.1f s",
-            reading.benchmark.cumulativeGenerationWallMilliseconds / 1000.0);
+                                 reading.benchmark.cumulativeGenerationWallMilliseconds / 1000.0);
         if (auto* fill = document.GetElementById("generation-progress-fill")) {
             fill->SetProperty("width", std::format("{:.2f}%", progressPercent));
         }
         if (auto* status = document.GetElementById("generation-banner-status")) {
             status->SetClass("is-warning", reading.failed);
-            const char* message = reading.failed
-                ? "Generation step failed · Click Retry generation or press R"
-                : reading.computing
-                    ? "Drag to orbit · Scroll to zoom · Landing unlocks at 4.50 billion years"
-                    : "Generation paused · Click Retry generation or press R";
-            if (status->GetInnerRML() != message) status->SetInnerRML(message);
+            const char* message = reading.failed ? "Generation step failed · Click Retry generation or press R"
+                                  : reading.computing
+                                      ? "Drag to orbit · Scroll to zoom · Landing unlocks at 4.50 billion years"
+                                      : "Generation paused · Click Retry generation or press R";
+            if (status->GetInnerRML() != message) {
+                status->SetInnerRML(message);
+            }
         }
         if (auto* retryButton = document.GetElementById("retry-planet-generation")) {
             retryButton->SetProperty("display", reading.failed || !reading.computing ? "inline-block" : "none");
@@ -82,15 +85,15 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     }
 
     const auto& cell = reading.probedCell;
-    const std::string cellCoordinates =
-        std::format("{:+.4f}° / {:+.4f}°", cell.latitudeDegrees, cell.longitudeDegrees);
+    const std::string cellCoordinates = std::format("{:+.4f}° / {:+.4f}°", cell.latitudeDegrees, cell.longitudeDegrees);
     if (showChooseLandingBanner) {
         setDocumentElementText(document, "landing-site-coordinates", cellCoordinates.c_str());
         setDocumentElementNumber(document, "landing-site-elevation", "%+.2f m", cell.elevationMeters);
         setDocumentElementNumber(document, "landing-site-temperature", "%.2f K", cell.surfaceTemperatureKelvin);
         setDocumentElementNumber(document, "landing-site-solid-depth", "%.1f m", cell.solidDepthMeters);
         setDocumentElementText(document, "landing-site-solar-time",
-            cell.hasLocalSolarTime ? formatLocalSolarClock(cell.localSolarSecondOfDay).c_str() : "--:--:--");
+                               cell.hasLocalSolarTime ? formatLocalSolarClock(cell.localSolarSecondOfDay).c_str()
+                                                      : "--:--:--");
     }
 
     const bool showInspectorDiagnostics = reading.launchMode == PlanetLaunchMode::GenerationInspector;
@@ -102,20 +105,23 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     }
     if (auto* explorerReadingsSection = document.GetElementById("surface-explorer-readings")) {
         explorerReadingsSection->SetProperty("display",
-            showInspectorDiagnostics && reading.navigationOpen ? "none" : "block");
+                                             showInspectorDiagnostics && reading.navigationOpen ? "none" : "block");
     }
     if (auto* secularSection = document.GetElementById("surface-secular-thermal")) {
         secularSection->SetProperty("display",
-            showInspectorDiagnostics && reading.secularThermal.has_value() ? "block" : "none");
+                                    showInspectorDiagnostics && reading.secularThermal.has_value() ? "block" : "none");
     }
     if (auto* ledgerSection = document.GetElementById("surface-conservation-ledger")) {
         ledgerSection->SetProperty("display", showInspectorDiagnostics ? "block" : "none");
     }
-    if (!showInspectorDiagnostics) return;
+    if (!showInspectorDiagnostics) {
+        return;
+    }
 
-    const std::string gridCellLabel = cell.gridTotalCellCount > 0U
-        ? std::format("{} / {} ({}-gon)", cell.gridCellIndex, cell.gridTotalCellCount, cell.gridPolygonSideCount)
-        : std::to_string(cell.regionIndex);
+    const std::string gridCellLabel =
+        cell.gridTotalCellCount > 0U
+            ? std::format("{} / {} ({}-gon)", cell.gridCellIndex, cell.gridTotalCellCount, cell.gridPolygonSideCount)
+            : std::to_string(cell.regionIndex);
     setDocumentElementText(document, "probe-cell-grid-index", gridCellLabel.c_str());
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
     setDocumentElementText(document, "probe-cell-region", std::to_string(cell.regionIndex).c_str());
@@ -126,65 +132,62 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
 
     if (reading.secularThermal) {
         const auto& secular = *reading.secularThermal;
-        constexpr double metersPerSecondToCentimetersPerYear =
-            100.0 * simulation::chronology::secondsPerJulianYear;
+        constexpr double metersPerSecondToCentimetersPerYear = 100.0 * simulation::chronology::secondsPerJulianYear;
         setDocumentElementNumber(document, "probe-cell-mantle-temperature", "%.1f K",
-            secular.probedMantlePotentialTemperatureKelvin);
-        const std::string probedFluxText = secular.probedGeothermalHeatFluxWattsPerSquareMeter >= 1.0
-            ? std::format("{:.1f} W/m²", secular.probedGeothermalHeatFluxWattsPerSquareMeter)
-            : std::format("{:.2f} mW/m²", secular.probedGeothermalHeatFluxWattsPerSquareMeter * 1.0e3);
+                                 secular.probedMantlePotentialTemperatureKelvin);
+        const std::string probedFluxText =
+            secular.probedGeothermalHeatFluxWattsPerSquareMeter >= 1.0
+                ? std::format("{:.1f} W/m²", secular.probedGeothermalHeatFluxWattsPerSquareMeter)
+                : std::format("{:.2f} mW/m²", secular.probedGeothermalHeatFluxWattsPerSquareMeter * 1.0e3);
         setDocumentElementText(document, "probe-cell-geothermal-flux", probedFluxText.c_str());
-        const std::string probedMeltText = std::format("{:.0f}% · {:.1f} km",
-            secular.probedMantleMeltFraction * 100.0,
-            secular.probedThermalLithosphereThicknessMeters * 1.0e-3);
+        const std::string probedMeltText = std::format("{:.0f}% · {:.1f} km", secular.probedMantleMeltFraction * 100.0,
+                                                       secular.probedThermalLithosphereThicknessMeters * 1.0e-3);
         setDocumentElementText(document, "probe-cell-melt-lithosphere", probedMeltText.c_str());
         const double probedSpeedCentimetersPerYear =
             secular.probedMantleHorizontalSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear;
         const double probedUpwellingCentimetersPerYear =
             secular.probedMantleUpwellingVelocityMetersPerSecond * metersPerSecondToCentimetersPerYear;
-        const std::string probedFlowText = std::format("{:.2f} cm/yr · {:+.2f}",
-            probedSpeedCentimetersPerYear, probedUpwellingCentimetersPerYear);
+        const std::string probedFlowText =
+            std::format("{:.2f} cm/yr · {:+.2f}", probedSpeedCentimetersPerYear, probedUpwellingCentimetersPerYear);
         setDocumentElementText(document, "probe-cell-mantle-flow", probedFlowText.c_str());
         setDocumentElementNumber(document, "probe-cell-mantle-viscosity", "%.2e Pa·s",
-            secular.probedMantleDynamicViscosityPascalSeconds);
+                                 secular.probedMantleDynamicViscosityPascalSeconds);
 
-        const std::string regimeText = secular.isMagmaOceanLockedUp
-            ? (secular.magmaOceanLockupAgeYears
-                ? std::format("Solid mantle ({:.2f} Myr)", *secular.magmaOceanLockupAgeYears * 1.0e-6)
-                : std::string("Solid mantle"))
-            : std::format("Magma ocean ({:.0f}% melt)", secular.meanMantleMeltFraction * 100.0);
+        const std::string regimeText =
+            secular.isMagmaOceanLockedUp
+                ? (secular.magmaOceanLockupAgeYears
+                       ? std::format("Solid mantle ({:.2f} Myr)", *secular.magmaOceanLockupAgeYears * 1.0e-6)
+                       : std::string("Solid mantle"))
+                : std::format("Magma ocean ({:.0f}% melt)", secular.meanMantleMeltFraction * 100.0);
         setDocumentElementText(document, "secular-thermal-regime", regimeText.c_str());
         setDocumentElementNumber(document, "secular-mantle-temperature", "%.1f K",
-            secular.meanMantlePotentialTemperatureKelvin);
-        const std::string lowerContrastText = std::format("{:.1f} K · Δ{:.1f} K",
-            secular.meanLowerMantlePotentialTemperatureKelvin,
-            secular.mantlePotentialTemperatureContrastKelvin);
+                                 secular.meanMantlePotentialTemperatureKelvin);
+        const std::string lowerContrastText =
+            std::format("{:.1f} K · Δ{:.1f} K", secular.meanLowerMantlePotentialTemperatureKelvin,
+                        secular.mantlePotentialTemperatureContrastKelvin);
         setDocumentElementText(document, "secular-lower-mantle-contrast", lowerContrastText.c_str());
-        const std::string convectionSummaryText = std::format("{:.2f} / {:.2f} cm/yr · {}",
+        const std::string convectionSummaryText = std::format(
+            "{:.2f} / {:.2f} cm/yr · {}",
             secular.rootMeanSquareMantleSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear,
-            secular.maximumMantleSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear,
-            secular.activePlumeCount);
+            secular.maximumMantleSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear, secular.activePlumeCount);
         setDocumentElementText(document, "secular-mantle-convection", convectionSummaryText.c_str());
-        const std::string meanFluxText = secular.meanGeothermalHeatFluxWattsPerSquareMeter >= 1.0
-            ? std::format("{:.1f} W/m² · {:.1f} TW",
-                secular.meanGeothermalHeatFluxWattsPerSquareMeter,
-                secular.totalGeothermalPowerWatts * 1.0e-12)
-            : std::format("{:.1f} mW/m² · {:.1f} TW",
-                secular.meanGeothermalHeatFluxWattsPerSquareMeter * 1.0e3,
-                secular.totalGeothermalPowerWatts * 1.0e-12);
+        const std::string meanFluxText =
+            secular.meanGeothermalHeatFluxWattsPerSquareMeter >= 1.0
+                ? std::format("{:.1f} W/m² · {:.1f} TW", secular.meanGeothermalHeatFluxWattsPerSquareMeter,
+                              secular.totalGeothermalPowerWatts * 1.0e-12)
+                : std::format("{:.1f} mW/m² · {:.1f} TW", secular.meanGeothermalHeatFluxWattsPerSquareMeter * 1.0e3,
+                              secular.totalGeothermalPowerWatts * 1.0e-12);
         setDocumentElementText(document, "secular-geothermal-flux", meanFluxText.c_str());
         setDocumentElementNumber(document, "secular-radiogenic-power", "%.1f TW",
-            secular.radiogenicPowerWatts * 1.0e-12);
-        const std::string coreText = std::format("{:.0f} K · {:.0f} km",
-            secular.coreMantleBoundaryTemperatureKelvin,
-            secular.innerCoreRadiusMeters * 1.0e-3);
+                                 secular.radiogenicPowerWatts * 1.0e-12);
+        const std::string coreText = std::format("{:.0f} K · {:.0f} km", secular.coreMantleBoundaryTemperatureKelvin,
+                                                 secular.innerCoreRadiusMeters * 1.0e-3);
         setDocumentElementText(document, "secular-core-state", coreText.c_str());
         setDocumentElementNumber(document, "secular-core-boundary-power", "%.1f TW",
-            secular.coreMantleBoundaryTotalPowerWatts * 1.0e-12);
+                                 secular.coreMantleBoundaryTotalPowerWatts * 1.0e-12);
         setDocumentElementNumber(document, "secular-solar-constant", "%.1f W/m²",
-            secular.solarConstantWattsPerSquareMeter);
-        setDocumentElementNumber(document, "secular-energy-drift", "%+.3e",
-            secular.relativeEnergyBalanceResidual);
+                                 secular.solarConstantWattsPerSquareMeter);
+        setDocumentElementNumber(document, "secular-energy-drift", "%+.3e", secular.relativeEnergyBalanceResidual);
         if (auto* secularDrift = document.GetElementById("secular-energy-drift")) {
             secularDrift->SetClass("is-warning", !secular.energyBalanceWithinTolerance);
         }
@@ -206,14 +209,17 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         residualElement->SetClass("is-warning", !ledger.energyBalanceWithinTolerance);
     }
     setDocumentElementText(document, "ledger-temperature-range",
-        std::format("{:.1f} / {:.1f} / {:.1f} K",
-            ledger.minimumSurfaceTemperatureKelvin,
-            ledger.areaWeightedMeanSurfaceTemperatureKelvin,
-            ledger.maximumSurfaceTemperatureKelvin).c_str());
-    setDocumentElementNumber(document, "ledger-solid-volume-change", "%+.3e m³", ledger.solidLidVolumeChangeCubicMeters);
+                           std::format("{:.1f} / {:.1f} / {:.1f} K", ledger.minimumSurfaceTemperatureKelvin,
+                                       ledger.areaWeightedMeanSurfaceTemperatureKelvin,
+                                       ledger.maximumSurfaceTemperatureKelvin)
+                               .c_str());
+    setDocumentElementNumber(document, "ledger-solid-volume-change", "%+.3e m³",
+                             ledger.solidLidVolumeChangeCubicMeters);
     setDocumentElementNumber(document, "benchmark-last-step", "%.1f ms", reading.benchmark.lastStepWallMilliseconds);
-    setDocumentElementNumber(document, "benchmark-total-time", "%.1f ms", reading.benchmark.cumulativeGenerationWallMilliseconds);
-    setDocumentElementText(document, "benchmark-step-count", std::to_string(reading.benchmark.completedStepCount).c_str());
+    setDocumentElementNumber(document, "benchmark-total-time", "%.1f ms",
+                             reading.benchmark.cumulativeGenerationWallMilliseconds);
+    setDocumentElementText(document, "benchmark-step-count",
+                           std::to_string(reading.benchmark.completedStepCount).c_str());
 }
 
 } // namespace derivean::application::ui

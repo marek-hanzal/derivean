@@ -5,18 +5,21 @@
 #include <RmlUi/Core/EventListener.h>
 #include <optional>
 
-namespace Rml { class Element; class ElementDocument; }
+namespace Rml {
+class Element;
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application::ui {
 
 class ImpactSeedControls final : public Rml::EventListener {
-public:
+  public:
     ~ImpactSeedControls() override;
     bool attach(Rml::ElementDocument& document);
     void ProcessEvent(Rml::Event& event) override;
     [[nodiscard]] std::optional<ImpactSeedStep> takeStep() noexcept;
 
-private:
+  private:
     Rml::Element* previous_ = nullptr;
     Rml::Element* next_ = nullptr;
     std::optional<ImpactSeedStep> pendingStep_;

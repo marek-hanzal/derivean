@@ -29,22 +29,18 @@ inline std::uint32_t computeUnitDirectionMortonCode(const math::Vector3Double& u
 
 } // namespace
 
-void orderVoronoiCellsSpatially(
-    VoronoiSphereGrid& grid, std::vector<std::array<std::uint32_t, 6>>& orderedIncidentTriangles
-) {
+void orderVoronoiCellsSpatially(VoronoiSphereGrid& grid,
+                                std::vector<std::array<std::uint32_t, 6>>& orderedIncidentTriangles) {
     // Spatial Morton Z-order permutation of cells improves L1/L2 cache locality in edge-based finite-volume loops.
     std::vector<std::uint32_t> sortedOldCellOrder(grid.totalCellCount);
     for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
         sortedOldCellOrder[cellIndex] = cellIndex;
     }
-    std::sort(
-        sortedOldCellOrder.begin(),
-        sortedOldCellOrder.end(),
-        [&](std::uint32_t firstOldIndex, std::uint32_t secondOldIndex) {
-            return computeUnitDirectionMortonCode(grid.cellDirections[firstOldIndex]) <
-                   computeUnitDirectionMortonCode(grid.cellDirections[secondOldIndex]);
-        }
-    );
+    std::sort(sortedOldCellOrder.begin(), sortedOldCellOrder.end(),
+              [&](std::uint32_t firstOldIndex, std::uint32_t secondOldIndex) {
+                  return computeUnitDirectionMortonCode(grid.cellDirections[firstOldIndex]) <
+                         computeUnitDirectionMortonCode(grid.cellDirections[secondOldIndex]);
+              });
 
     std::vector<std::uint32_t> oldToNewCellIndex(grid.totalCellCount);
     std::vector<math::Vector3Double> reorderedDirections(grid.totalCellCount);

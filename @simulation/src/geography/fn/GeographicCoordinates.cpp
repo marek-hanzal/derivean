@@ -10,11 +10,8 @@
 
 namespace derivean::simulation::sphere {
 
-void computeGeographicEastNorthTangents(
-    const math::Vector3Double& unitNormal,
-    math::Vector3Double& eastTangent,
-    math::Vector3Double& northTangent
-) noexcept {
+void computeGeographicEastNorthTangents(const math::Vector3Double& unitNormal, math::Vector3Double& eastTangent,
+                                        math::Vector3Double& northTangent) noexcept {
     const double horizontalLength = std::hypot(unitNormal.coordinateX, unitNormal.coordinateZ);
     if (horizontalLength == 0.0) {
         computeLocalEastNorthTangents(unitNormal, eastTangent, northTangent);
@@ -24,9 +21,7 @@ void computeGeographicEastNorthTangents(
     northTangent = math::normalizeVector(math::computeCrossProduct(unitNormal, eastTangent));
 }
 
-GeographicCoordinatesDegrees computeGeographicCoordinatesDegrees(
-    const math::Vector3Double& unitDirection
-) noexcept {
+GeographicCoordinatesDegrees computeGeographicCoordinatesDegrees(const math::Vector3Double& unitDirection) noexcept {
     constexpr double radiansToDegrees = 180.0 / std::numbers::pi;
     const double clampedY = std::clamp(unitDirection.coordinateY, -1.0, 1.0);
     const double latitudeDegrees = std::asin(clampedY) * radiansToDegrees;
@@ -40,10 +35,7 @@ GeographicCoordinatesDegrees computeGeographicCoordinatesDegrees(
     return GeographicCoordinatesDegrees{latitudeDegrees, longitudeDegrees};
 }
 
-math::Vector3Double computeDirectionFromGeographicDegrees(
-    double latitudeDegrees,
-    double longitudeDegrees
-) noexcept {
+math::Vector3Double computeDirectionFromGeographicDegrees(double latitudeDegrees, double longitudeDegrees) noexcept {
     constexpr double degreesToRadians = std::numbers::pi / 180.0;
     const double latitudeRadians = latitudeDegrees * degreesToRadians;
     const double longitudeRadians = longitudeDegrees * degreesToRadians;

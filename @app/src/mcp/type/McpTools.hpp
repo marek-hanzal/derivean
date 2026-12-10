@@ -18,7 +18,8 @@ struct McpTools {
     std::function<const char*(double seconds)> step;
     std::function<const char*(bool running)> setRunning;
     std::function<void()> reset;
-    std::function<nlohmann::json(double minimumMeters, std::optional<engine::planetEvent::PlanetEventKind>)> findPlanetEvents{};
+    std::function<nlohmann::json(double minimumMeters, std::optional<engine::planetEvent::PlanetEventKind>)>
+        findPlanetEvents{};
     std::function<const char*(double massFraction, double releaseFraction)> applyCoveredMelt{};
 };
 

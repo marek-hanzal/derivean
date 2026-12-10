@@ -17,8 +17,8 @@ render::world::SpaceSkyLayout buildPreviewSpaceSkyLayout() noexcept {
     const glm::vec3 moonDirection = glm::normalize(-0.85f * towardObserver + 0.61f * rightAxis + 0.32f * upAxis);
     const glm::vec3 galacticNorth = glm::normalize(upAxis + 0.55f * rightAxis + 0.07f * towardObserver);
     const glm::vec3 towardGalacticCenter = -towardObserver + 0.56f * rightAxis;
-    const glm::vec3 galacticCenter = glm::normalize(
-        towardGalacticCenter - galacticNorth * glm::dot(towardGalacticCenter, galacticNorth));
+    const glm::vec3 galacticCenter =
+        glm::normalize(towardGalacticCenter - galacticNorth * glm::dot(towardGalacticCenter, galacticNorth));
     const glm::vec3 galacticEast = glm::cross(galacticNorth, galacticCenter);
     const glm::vec3 moonRight = glm::normalize(glm::cross(moonDirection, glm::vec3{0.0f, 1.0f, 0.0f}));
     const glm::vec3 moonUp = glm::cross(moonRight, moonDirection);

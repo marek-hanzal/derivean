@@ -8,32 +8,44 @@
 
 namespace derivean::simulation::postImpact {
 
-std::optional<PostImpactRadialSession> buildPostImpactRadialSession(std::uint32_t samplesPerDoubling,
-    double emissivity, MantleConvection convection, PostImpactPhaseLaw phaseLaw) {
+std::optional<PostImpactRadialSession> buildPostImpactRadialSession(std::uint32_t samplesPerDoubling, double emissivity,
+                                                                    MantleConvection convection,
+                                                                    PostImpactPhaseLaw phaseLaw) {
     if (!(emissivity >= 0.0 && emissivity <= 1.0)) {
         return std::nullopt;
     }
     auto setup = buildPostImpactCoolingSetup(samplesPerDoubling, phaseLaw);
-    if (!setup) return std::nullopt;
-    if (convection == MantleConvection::Enabled) initializeMantleAdiabat(setup->shells);
+    if (!setup) {
+        return std::nullopt;
+    }
+    if (convection == MantleConvection::Enabled) {
+        initializeMantleAdiabat(setup->shells);
+    }
     const auto firstStep = setup->firstStepSeconds;
     PostImpactRadialSession session{std::move(*setup), emissivity, convection, {0.0, firstStep}, {}, {}, {}};
-    session.confirmed = {std::move(session.setup.shells), {mantlePotentialTemperatureKelvin,
-        material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, mantlePotentialTemperatureKelvin, 0.0)}};
+    session.confirmed = {std::move(session.setup.shells),
+                         {mantlePotentialTemperatureKelvin, material::computeRadiativeHeatFluxWattsPerSquareMeter(
+                                                                emissivity, mantlePotentialTemperatureKelvin, 0.0)}};
     session.trial = session.confirmed;
     session.scratch.resize(session.confirmed.shells.size());
     return session;
 }
 
 bool advancePostImpactRadialTrial(PostImpactRadialSession& session, const PostImpactRadialFrame& current,
-    PostImpactRadialFrame& trial, double stepSeconds, double startAgeSeconds, double convectionDecisionStepSeconds) {
+                                  PostImpactRadialFrame& trial, double stepSeconds, double startAgeSeconds,
+                                  double convectionDecisionStepSeconds) {
     trial = current;
-    if (session.convection == MantleConvection::Enabled) preparePostImpactConvection(trial.shells, current.boundary.temperatureKelvin);
+    if (session.convection == MantleConvection::Enabled) {
+        preparePostImpactConvection(trial.shells, current.boundary.temperatureKelvin);
+    }
     const bool allowSplit = current.allowSplitConvection ||
-        maySplitPostImpactConvection(session.setup, startAgeSeconds, convectionDecisionStepSeconds);
-    const auto surface = advancePostImpactColumnCooling(session.setup, trial.shells, session.scratch, session.emissivity,
-        stepSeconds, allowSplit, trial.allowSplitConvection);
-    if (!surface) return false;
+                            maySplitPostImpactConvection(session.setup, startAgeSeconds, convectionDecisionStepSeconds);
+    const auto surface =
+        advancePostImpactColumnCooling(session.setup, trial.shells, session.scratch, session.emissivity, stepSeconds,
+                                       allowSplit, trial.allowSplitConvection);
+    if (!surface) {
+        return false;
+    }
     trial.boundary.temperatureKelvin = *surface;
     trial.boundary.radiativeFluxWattsPerSquareMeter =
         material::computeRadiativeHeatFluxWattsPerSquareMeter(session.emissivity, *surface, 0.0);

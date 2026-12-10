@@ -52,7 +52,8 @@ int runPlanetConservationAndEonTests() {
         classifyGeologicalEon(planetGenerationEnd) == GeologicalEon::Phanerozoic &&
         geologicalEonName(GeologicalEon::Phanerozoic) == "Phanerozoic";
     requireCondition(failureCount, eonsValid,
-        "Geological eon classification matches independent ICS 2024 boundaries (469/2000/3961.2 Myr) to 1-second precision");
+                     "Geological eon classification matches independent ICS 2024 boundaries (469/2000/3961.2 Myr) to "
+                     "1-second precision");
 
     const bool progressValid =
         computePlanetGenerationProgressFraction(clockAtYears(-10.0)) == 0.0 &&
@@ -63,14 +64,13 @@ int runPlanetConservationAndEonTests() {
         computePlanetGenerationProgressFraction(clockAtYears(5'000'000'000.0)) == 1.0 &&
         !planPlanetAdvance({}, 0.0).has_value() &&
         !planPlanetAdvance({}, std::numeric_limits<double>::quiet_NaN()).has_value() &&
-        time::compareSimulationClocks(
-            nextPlanetAdvancePublication(clockAtYears(100'000'000.0), planetGenerationEnd),
-            independentArcheanBoundary) == 0 &&
-        time::compareSimulationClocks(
-            nextPlanetAdvancePublication(clockAtYears(3'500'000'000.0), planetGenerationEnd),
-            independentPhanerozoicBoundary) == 0;
+        time::compareSimulationClocks(nextPlanetAdvancePublication(clockAtYears(100'000'000.0), planetGenerationEnd),
+                                      independentArcheanBoundary) == 0 &&
+        time::compareSimulationClocks(nextPlanetAdvancePublication(clockAtYears(3'500'000'000.0), planetGenerationEnd),
+                                      independentPhanerozoicBoundary) == 0;
     requireCondition(failureCount, progressValid,
-        "Generation progress stays strictly <1.0 before 4.5 Gyr and publication milestones align exactly with ICS eon boundaries");
+                     "Generation progress stays strictly <1.0 before 4.5 Gyr and publication milestones align exactly "
+                     "with ICS eon boundaries");
 
     const auto& sphereGrid = postImpact::postImpactPlanetGrid();
     postImpact::PostImpactPlanetCooling zeroOriginCooling{};
@@ -97,32 +97,31 @@ int runPlanetConservationAndEonTests() {
 
     double expectedAreaWeightedSum = 0.0;
     for (std::size_t regionIndex = 0U; regionIndex < sphereGrid.cellAreasSquareMeters.size(); ++regionIndex) {
-        expectedAreaWeightedSum += balancedCooling.surfaceTemperaturesKelvin[regionIndex] * sphereGrid.cellAreasSquareMeters[regionIndex];
+        expectedAreaWeightedSum +=
+            balancedCooling.surfaceTemperaturesKelvin[regionIndex] * sphereGrid.cellAreasSquareMeters[regionIndex];
     }
     const double expectedMeanKelvin = expectedAreaWeightedSum / sphereGrid.totalSurfaceAreaSquareMeters;
 
     postImpact::PostImpactPlanetCooling driftedCooling = balancedCooling;
-    driftedCooling.storedEnergyLossJoules = balancedCooling.storedEnergyLossJoules + 1.0e-8 * balancedCooling.radiatedEnergyJoules;
+    driftedCooling.storedEnergyLossJoules =
+        balancedCooling.storedEnergyLossJoules + 1.0e-8 * balancedCooling.radiatedEnergyJoules;
     const PlanetConservationLedger driftedLedger = computePlanetConservationLedger(driftedCooling, sphereGrid);
 
     const bool ledgerValid =
-        originLedger.energyBalanceWithinTolerance &&
-        originLedger.relativeEnergyBalanceResidual == 0.0 &&
+        originLedger.energyBalanceWithinTolerance && originLedger.relativeEnergyBalanceResidual == 0.0 &&
         !zeroRadiationLeakLedger.energyBalanceWithinTolerance &&
-        zeroRadiationLeakLedger.energyBalanceResidualJoules == 1.0 &&
-        !nonFiniteLedger.energyBalanceWithinTolerance &&
+        zeroRadiationLeakLedger.energyBalanceResidualJoules == 1.0 && !nonFiniteLedger.energyBalanceWithinTolerance &&
         std::isnan(nonFiniteLedger.relativeEnergyBalanceResidual) &&
-        balancedLedger.energyBalanceResidualJoules == 0.0 &&
-        balancedLedger.relativeEnergyBalanceResidual == 0.0 &&
-        balancedLedger.energyBalanceWithinTolerance &&
-        balancedLedger.minimumSurfaceTemperatureKelvin == 280.0 &&
-        balancedLedger.maximumSurfaceTemperatureKelvin == 280.0 + static_cast<double>(balancedCooling.surfaceTemperaturesKelvin.size() - 1U) &&
+        balancedLedger.energyBalanceResidualJoules == 0.0 && balancedLedger.relativeEnergyBalanceResidual == 0.0 &&
+        balancedLedger.energyBalanceWithinTolerance && balancedLedger.minimumSurfaceTemperatureKelvin == 280.0 &&
+        balancedLedger.maximumSurfaceTemperatureKelvin ==
+            280.0 + static_cast<double>(balancedCooling.surfaceTemperaturesKelvin.size() - 1U) &&
         std::abs(balancedLedger.areaWeightedMeanSurfaceTemperatureKelvin - expectedMeanKelvin) < 1.0e-12 &&
-        balancedLedger.solidLidVolumeChangeCubicMeters == -1.5e16 &&
-        !driftedLedger.energyBalanceWithinTolerance &&
+        balancedLedger.solidLidVolumeChangeCubicMeters == -1.5e16 && !driftedLedger.energyBalanceWithinTolerance &&
         std::abs(driftedLedger.relativeEnergyBalanceResidual - 1.0e-8) < 1.0e-12;
     requireCondition(failureCount, ledgerValid,
-        "Planet conservation ledger validates origin zero, rejects zero-radiation leaks and NaN, and flags residual drift");
+                     "Planet conservation ledger validates origin zero, rejects zero-radiation leaks and NaN, and "
+                     "flags residual drift");
 
     return failureCount;
 }

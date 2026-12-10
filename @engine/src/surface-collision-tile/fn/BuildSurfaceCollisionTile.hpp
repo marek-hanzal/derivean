@@ -9,7 +9,8 @@ namespace derivean::engine::surfaceExplorer {
 struct SurfaceExplorer;
 struct SurfaceRelief;
 
-[[nodiscard]] JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(
-    const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::ivec2 minimumCell);
+[[nodiscard]] JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explorer,
+                                                                  const SurfaceRelief* relief, double radiusMeters,
+                                                                  glm::ivec2 minimumCell);
 
 } // namespace derivean::engine::surfaceExplorer

@@ -2,7 +2,10 @@
 
 #include "math/type/Vector3Double.hpp"
 
-namespace derivean::engine::surfaceExplorer { struct SurfaceExplorer; struct SurfaceRelief; }
+namespace derivean::engine::surfaceExplorer {
+struct SurfaceExplorer;
+struct SurfaceRelief;
+} // namespace derivean::engine::surfaceExplorer
 
 namespace derivean::application {
 

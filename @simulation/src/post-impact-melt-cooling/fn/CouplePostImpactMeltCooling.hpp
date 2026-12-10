@@ -9,10 +9,11 @@ namespace derivean::simulation::postImpact {
 
 [[nodiscard]] std::span<const mixtureRadialCooling::MixtureCoolingShell> readRegionalCoolingShells(
     const PostImpactPlanetSession& session, std::size_t region) noexcept;
-[[nodiscard]] std::optional<double> nextPostImpactMeltCoolingCheckpoint(const PostImpactPlanetSession& session) noexcept;
+[[nodiscard]] std::optional<double> nextPostImpactMeltCoolingCheckpoint(
+    const PostImpactPlanetSession& session) noexcept;
 [[nodiscard]] bool couplePostImpactMeltCooling(PostImpactPlanetSession& session, RegionalCoolingFrame& frame,
-    const std::optional<PostImpactCoveredMeltLayer>& initialLayer);
+                                               const std::optional<PostImpactCoveredMeltLayer>& initialLayer);
 [[nodiscard]] PostImpactMeltCoolingReading readPostImpactMeltCooling(const PostImpactPlanetSession& session,
-    const RegionalCoolingFrame& frame) noexcept;
+                                                                     const RegionalCoolingFrame& frame) noexcept;
 
 } // namespace derivean::simulation::postImpact

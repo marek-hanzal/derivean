@@ -6,17 +6,12 @@
 
 namespace derivean::simulation::secularThermal {
 
-void prepareMantleConvectionWorkspace(
-    const sphere::VoronoiSphereGrid& grid,
-    MantleConvectionWorkspace& workspace
-) {
+void prepareMantleConvectionWorkspace(const sphere::VoronoiSphereGrid& grid, MantleConvectionWorkspace& workspace) {
     const std::size_t cellCount = grid.totalCellCount;
     const std::size_t edgeCount = grid.edges.size();
 
-    if (workspace.preparedGridPointer == &grid &&
-        workspace.preparedCellCount == cellCount &&
-        workspace.preparedEdgeCount == edgeCount &&
-        workspace.preparedPlanetRadiusMeters == grid.planetRadiusMeters) {
+    if (workspace.preparedGridPointer == &grid && workspace.preparedCellCount == cellCount &&
+        workspace.preparedEdgeCount == edgeCount && workspace.preparedPlanetRadiusMeters == grid.planetRadiusMeters) {
         return;
     }
 
@@ -50,9 +45,7 @@ void prepareMantleConvectionWorkspace(
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
         const auto& edge = grid.edges[edgeIndex];
-        const double inverseCenterDistance = edge.centerDistanceMeters > 0.0
-            ? (1.0 / edge.centerDistanceMeters)
-            : 0.0;
+        const double inverseCenterDistance = edge.centerDistanceMeters > 0.0 ? (1.0 / edge.centerDistanceMeters) : 0.0;
         const double ratio = edge.edgeLengthMeters * inverseCenterDistance;
         workspace.compactEdges[edgeIndex] = CompactConvectionEdge{
             .firstCellIndex = edge.firstCellIndex,
@@ -81,10 +74,9 @@ void prepareMantleConvectionWorkspace(
                 workspace.cellStencilEdgeRatios[stencilBase + slot] = 0.0;
             }
         }
-        maximumDiffusionGeometryFactor = std::max(
-            maximumDiffusionGeometryFactor,
-            workspace.cellEdgeRatioSums[cellIndex] * grid.cellInverseAreasPerSquareMeter[cellIndex]
-        );
+        maximumDiffusionGeometryFactor =
+            std::max(maximumDiffusionGeometryFactor,
+                     workspace.cellEdgeRatioSums[cellIndex] * grid.cellInverseAreasPerSquareMeter[cellIndex]);
     }
     workspace.maximumDiffusionGeometryFactorPerSquareMeter = maximumDiffusionGeometryFactor;
 }

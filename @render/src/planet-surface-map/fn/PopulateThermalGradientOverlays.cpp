@@ -8,11 +8,8 @@
 
 namespace derivean::render::world {
 
-void populateThermalGradientOverlays(
-    const simulation::sphere::VoronoiSphereGrid& grid,
-    std::span<const double> surfaceTemperaturesKelvin,
-    PlanetSurfaceMap& surfaceMap
-) {
+void populateThermalGradientOverlays(const simulation::sphere::VoronoiSphereGrid& grid,
+                                     std::span<const double> surfaceTemperaturesKelvin, PlanetSurfaceMap& surfaceMap) {
     const std::size_t cellCount = grid.totalCellCount;
     const std::size_t edgeCount = grid.edges.size();
     surfaceMap.tangentVectorsAndStrengths.assign(cellCount, glm::vec4{0.0f});
@@ -31,10 +28,9 @@ void populateThermalGradientOverlays(
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         areaWeightedTemperatureSum += surfaceTemperaturesKelvin[cellIndex] * grid.cellAreasSquareMeters[cellIndex];
     }
-    const double meanTemperatureKelvin =
-        grid.totalSurfaceAreaSquareMeters > 0.0
-            ? areaWeightedTemperatureSum / grid.totalSurfaceAreaSquareMeters
-            : 0.5 * (minimumTemperature + maximumTemperature);
+    const double meanTemperatureKelvin = grid.totalSurfaceAreaSquareMeters > 0.0
+                                             ? areaWeightedTemperatureSum / grid.totalSurfaceAreaSquareMeters
+                                             : 0.5 * (minimumTemperature + maximumTemperature);
 
     // Discrete Gauss-theorem negative surface temperature gradient (K/m) on orthogonal
     // Voronoi-Delaunay cells (Ringler et al. 2010):
@@ -51,18 +47,19 @@ void populateThermalGradientOverlays(
             const bool isFirstCell = edge.firstCellIndex == cellIndex;
             const std::uint32_t neighborCellIndex = isFirstCell ? edge.secondCellIndex : edge.firstCellIndex;
             const auto& outwardTangent = isFirstCell ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-            const double temperatureDrop = surfaceTemperaturesKelvin[cellIndex] - surfaceTemperaturesKelvin[neighborCellIndex];
+            const double temperatureDrop =
+                surfaceTemperaturesKelvin[cellIndex] - surfaceTemperaturesKelvin[neighborCellIndex];
             accumulatedGradient = simulation::math::addVectors(
                 accumulatedGradient,
-                simulation::math::scaleVector(outwardTangent, edge.edgeLengthMeters * temperatureDrop)
-            );
+                simulation::math::scaleVector(outwardTangent, edge.edgeLengthMeters * temperatureDrop));
         }
         const double inverseDoubleArea = 0.5 * grid.cellInverseAreasPerSquareMeter[cellIndex];
         const auto rawGradient = simulation::math::scaleVector(accumulatedGradient, inverseDoubleArea);
-        const auto tangentGradient = simulation::math::projectOntoTangentPlane(rawGradient, grid.cellDirections[cellIndex]);
+        const auto tangentGradient =
+            simulation::math::projectOntoTangentPlane(rawGradient, grid.cellDirections[cellIndex]);
         negativeGradientVectors[cellIndex] = tangentGradient;
-        maximumGradientMagnitude = std::max(
-            maximumGradientMagnitude, simulation::math::computeVectorLength(tangentGradient));
+        maximumGradientMagnitude =
+            std::max(maximumGradientMagnitude, simulation::math::computeVectorLength(tangentGradient));
     }
 
     if (maximumGradientMagnitude > 1.0e-18) {
@@ -85,9 +82,8 @@ void populateThermalGradientOverlays(
     // Highlight Voronoi edges crossing the planetary mean isotherm and steep thermal boundaries.
     double maximumEdgeGradient = 0.0;
     for (const auto& edge : grid.edges) {
-        const double difference = std::abs(
-            surfaceTemperaturesKelvin[edge.firstCellIndex] - surfaceTemperaturesKelvin[edge.secondCellIndex]
-        );
+        const double difference =
+            std::abs(surfaceTemperaturesKelvin[edge.firstCellIndex] - surfaceTemperaturesKelvin[edge.secondCellIndex]);
         const double gradient = edge.centerDistanceMeters > 0.0 ? difference / edge.centerDistanceMeters : 0.0;
         maximumEdgeGradient = std::max(maximumEdgeGradient, gradient);
     }
@@ -98,8 +94,8 @@ void populateThermalGradientOverlays(
         const double secondTemperature = surfaceTemperaturesKelvin[edge.secondCellIndex];
         const double firstOffset = firstTemperature - meanTemperatureKelvin;
         const double secondOffset = secondTemperature - meanTemperatureKelvin;
-        const bool crossesMeanIsotherm = (firstOffset > 0.0 && secondOffset <= 0.0) ||
-            (firstOffset <= 0.0 && secondOffset > 0.0);
+        const bool crossesMeanIsotherm =
+            (firstOffset > 0.0 && secondOffset <= 0.0) || (firstOffset <= 0.0 && secondOffset > 0.0);
         if (crossesMeanIsotherm) {
             surfaceMap.edgeOverlayColorsAndWeights[edgeIndex] = glm::vec4{1.0f, 0.78f, 0.24f, 1.45f};
             continue;

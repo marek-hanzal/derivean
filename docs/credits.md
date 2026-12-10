@@ -652,3 +652,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** RCSS transforms and transform origins for the elastic specimen drawing. [Animations, transitions, and transforms](https://mikke89.github.io/RmlUiDoc/pages/rcss/animations_transitions_transforms.html).
 - **GLM** (MIT License) — Graphics vector and matrix math. https://github.com/g-truc/glm
 - **Inter** (Rasmus Andersson, SIL OFL 1.1) and **JetBrains Mono** (JetBrains, SIL OFL 1.1) — Embedded HUD typefaces.
+- **LLVM Project contributors (2026).** *LLVM 23.1.5 (`clang-format`, `clang-tidy`, AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer)* (Apache-2.0 with LLVM Exception). https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.5
+  - **Informs:** Automated C++23 source formatting (`.clang-format`), static analysis (`.clang-tidy`), and runtime memory/UB/data-race verification tasks in `mise.toml` and `@simulation/mise.toml`.
+- **Kucherenko, A., and contributors (2026).** *jscpd 5.4.2* (MIT License). https://github.com/kucherenko/jscpd
+  - **Informs:** Token-based zero-clone duplication detection across C++, header, and Slang sources configured in `jscpd.json` and `mise.toml`.

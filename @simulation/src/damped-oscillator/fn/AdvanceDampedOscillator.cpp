@@ -16,7 +16,8 @@ struct OscillatorStepWeights {
 
 [[nodiscard]] OscillatorStepWeights computeStepWeights(double dampingRatio, double time) noexcept {
     if (dampingRatio > 1.0) {
-        const double halfSeparation = std::min(dampingRatio, std::sqrt(dampingRatio - 1.0) * std::sqrt(dampingRatio + 1.0));
+        const double halfSeparation =
+            std::min(dampingRatio, std::sqrt(dampingRatio - 1.0) * std::sqrt(dampingRatio + 1.0));
         const double halfFastRate = 0.5 * dampingRatio + 0.5 * halfSeparation;
         // The roots' product is one. The reciprocal avoids subtracting nearly equal rates in highly viscous systems.
         const double slowRate = 0.5 / halfFastRate;
@@ -37,13 +38,12 @@ struct OscillatorStepWeights {
 
 } // namespace
 
-std::optional<DampedOscillatorState> advanceDampedOscillator(
-    DampedOscillatorState state, double naturalFrequencyRadiansPerSecond, double dampingRatePerSecond,
-    double stepSeconds) noexcept {
+std::optional<DampedOscillatorState> advanceDampedOscillator(DampedOscillatorState state,
+                                                             double naturalFrequencyRadiansPerSecond,
+                                                             double dampingRatePerSecond, double stepSeconds) noexcept {
     if (!std::isfinite(naturalFrequencyRadiansPerSecond) || naturalFrequencyRadiansPerSecond <= 0.0 ||
-        !std::isfinite(dampingRatePerSecond) || dampingRatePerSecond < 0.0 ||
-        !std::isfinite(stepSeconds) || stepSeconds < 0.0 ||
-        !std::isfinite(state.displacement) || !std::isfinite(state.displacementRatePerSecond)) {
+        !std::isfinite(dampingRatePerSecond) || dampingRatePerSecond < 0.0 || !std::isfinite(stepSeconds) ||
+        stepSeconds < 0.0 || !std::isfinite(state.displacement) || !std::isfinite(state.displacementRatePerSecond)) {
         return std::nullopt;
     }
     const double dampingRatio = (0.5 * dampingRatePerSecond) / naturalFrequencyRadiansPerSecond;
@@ -58,7 +58,8 @@ std::optional<DampedOscillatorState> advanceDampedOscillator(
     const double normalizedRate = state.displacementRatePerSecond / naturalFrequencyRadiansPerSecond;
     const DampedOscillatorState next{
         weights.displacementWeight * state.displacement + weights.couplingWeight * normalizedRate,
-        (weights.rateWeight * normalizedRate - weights.couplingWeight * state.displacement) * naturalFrequencyRadiansPerSecond,
+        (weights.rateWeight * normalizedRate - weights.couplingWeight * state.displacement) *
+            naturalFrequencyRadiansPerSecond,
     };
     if (!std::isfinite(next.displacement) || !std::isfinite(next.displacementRatePerSecond)) {
         return std::nullopt;

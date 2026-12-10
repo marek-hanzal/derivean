@@ -2,8 +2,8 @@
 
 #include "mixture-radial-cooling/fn/SampleMixtureRadialTemperature.hpp"
 #include "post-impact-convection/fn/PreparePostImpactConvection.hpp"
-#include "post-impact-cooling/fn/SamplePostImpactRadialFrame.hpp"
 #include "post-impact-cooling/fn/MeasurePostImpactSolidDepth.hpp"
+#include "post-impact-cooling/fn/SamplePostImpactRadialFrame.hpp"
 #include "post-impact-initial-state/fn/SamplePostImpactState.hpp"
 #include "post-impact-relief/fn/MeasurePostImpactLidVolumeChange.hpp"
 
@@ -43,24 +43,36 @@ namespace {
         boundary.temperatureKelvin,
         mixtureRadialCooling::sampleMixtureRadialTemperature(shells, boundary.temperatureKelvin, 1.0),
         mixtureRadialCooling::sampleMixtureRadialTemperature(shells, boundary.temperatureKelvin, 10.0),
-        centerTemperature, solidDepth,
-        bodyHeatLoss * area, boundary.emittedJoulesPerSquareMeter * area, boundary.radiativeFluxWattsPerSquareMeter * area,
-        mantleMass * area, coreMass * area, peakMantleConvectivePower, volumeChange.totalCubicMetersPerSquareMeter,
+        centerTemperature,
+        solidDepth,
+        bodyHeatLoss * area,
+        boundary.emittedJoulesPerSquareMeter * area,
+        boundary.radiativeFluxWattsPerSquareMeter * area,
+        mantleMass * area,
+        coreMass * area,
+        peakMantleConvectivePower,
+        volumeChange.totalCubicMetersPerSquareMeter,
     };
 }
 
 } // namespace
 
-std::optional<PostImpactCoolingState> samplePostImpactCooling(
-    PostImpactRadialSession& session, double elapsedSeconds, std::stop_token stop) {
-    return samplePostImpactRadialFrame(session, elapsedSeconds,
-        [&](const auto& frame, double) { return measureCooling(frame, session.convection); }, stop);
+std::optional<PostImpactCoolingState> samplePostImpactCooling(PostImpactRadialSession& session, double elapsedSeconds,
+                                                              std::stop_token stop) {
+    return samplePostImpactRadialFrame(
+        session, elapsedSeconds,
+        [&](const auto& frame, double) {
+            return measureCooling(frame, session.convection);
+        },
+        stop);
 }
 
-std::optional<PostImpactCoolingState> evaluatePostImpactCooling(
-    double elapsedSeconds, std::uint32_t samplesPerDoubling, double emissivity, MantleConvection convection,
-    PostImpactPhaseLaw phaseLaw) {
-    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) return std::nullopt;
+std::optional<PostImpactCoolingState> evaluatePostImpactCooling(double elapsedSeconds, std::uint32_t samplesPerDoubling,
+                                                                double emissivity, MantleConvection convection,
+                                                                PostImpactPhaseLaw phaseLaw) {
+    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) {
+        return std::nullopt;
+    }
     auto session = buildPostImpactRadialSession(samplesPerDoubling, emissivity, convection, phaseLaw);
     return session ? samplePostImpactCooling(*session, elapsedSeconds) : std::nullopt;
 }

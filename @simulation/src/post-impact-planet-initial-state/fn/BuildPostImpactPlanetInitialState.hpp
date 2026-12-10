@@ -9,6 +9,7 @@
 namespace derivean::simulation::postImpact {
 
 [[nodiscard]] std::optional<PostImpactPlanetInitialState> buildPostImpactPlanetInitialState(
-    const PostImpactCoolingSetup& setup, const sphere::VoronoiSphereGrid& grid, std::optional<std::uint64_t> impactSeed);
+    const PostImpactCoolingSetup& setup, const sphere::VoronoiSphereGrid& grid,
+    std::optional<std::uint64_t> impactSeed);
 
 } // namespace derivean::simulation::postImpact

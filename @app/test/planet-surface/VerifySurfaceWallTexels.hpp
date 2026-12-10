@@ -12,8 +12,10 @@
 namespace derivean::application::test {
 
 template <typename ReadLuminance>
-[[nodiscard]] bool verifySurfaceWallTexels(const ReadLuminance& luminance, const engine::surfaceExplorer::SurfaceExplorerView& view,
-    double wallEastMeters, double layerHeightMeters, unsigned width, unsigned height) {
+[[nodiscard]] bool verifySurfaceWallTexels(const ReadLuminance& luminance,
+                                           const engine::surfaceExplorer::SurfaceExplorerView& view,
+                                           double wallEastMeters, double layerHeightMeters, unsigned width,
+                                           unsigned height) {
     using namespace engine::surfaceExplorer;
     constexpr double voxelWidthMeters = 1.0 / surfaceCellsPerMeter;
     constexpr unsigned texelsPerAxis = 8U;
@@ -23,7 +25,8 @@ template <typename ReadLuminance>
     const auto cameraUp = glm::cross(view.right, view.look);
     const auto read = [&](double column, double row) {
         const auto relative = glm::dvec3{wallEastMeters, bottomMeters + row * layerHeightMeters / texelsPerAxis,
-            northMeters + column * voxelWidthMeters / texelsPerAxis} - view.eyeMeters;
+                                         northMeters + column * voxelWidthMeters / texelsPerAxis} -
+                              view.eyeMeters;
         const double scale = focalLengthPixels / glm::dot(relative, view.look);
         const auto pixelColumn = static_cast<unsigned>(0.5 * width + scale * glm::dot(relative, view.right));
         const auto pixelRow = static_cast<unsigned>(0.5 * height - scale * glm::dot(relative, cameraUp));
@@ -38,14 +41,21 @@ template <typename ReadLuminance>
             const int center = read(column + 0.5, row + 0.5);
             measuredColors[row][column] = center;
             constantInteriors += std::abs(center - read(column + 0.25, row + 0.25)) <= 1 &&
-                std::abs(center - read(column + 0.75, row + 0.75)) <= 1;
-            if (column > 0) horizontalChanges += center != measuredColors[row][column - 1U];
-            if (row > 0) verticalChanges += center != measuredColors[row - 1U][column];
+                                 std::abs(center - read(column + 0.75, row + 0.75)) <= 1;
+            if (column > 0) {
+                horizontalChanges += center != measuredColors[row][column - 1U];
+            }
+            if (row > 0) {
+                verticalChanges += center != measuredColors[row - 1U][column];
+            }
         }
     }
-    const bool passed = constantInteriors == texelsPerAxis * texelsPerAxis && horizontalChanges > 20U && verticalChanges > 20U;
-    std::printf("[planet-surface] eight texels per axis on a %.4f m × %.4f m wall face: %s (%u/%u transitions, %u/64 flat interiors)\n",
-        voxelWidthMeters, layerHeightMeters, passed ? "PASS" : "FAIL", horizontalChanges, verticalChanges, constantInteriors);
+    const bool passed =
+        constantInteriors == texelsPerAxis * texelsPerAxis && horizontalChanges > 20U && verticalChanges > 20U;
+    std::printf("[planet-surface] eight texels per axis on a %.4f m × %.4f m wall face: %s (%u/%u transitions, %u/64 "
+                "flat interiors)\n",
+                voxelWidthMeters, layerHeightMeters, passed ? "PASS" : "FAIL", horizontalChanges, verticalChanges,
+                constantInteriors);
     return passed;
 }
 

@@ -17,6 +17,135 @@ run = [
   "mise -C @app run test",
 ]
 
+[tasks.clangd]
+description = "Generate compile_commands.json databases for clangd and clang-tidy under .out/clangd"
+dir = "{{ config_root }}"
+run = [
+  "cd @app && ([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake project --kind=compile_commands --lsp=clangd ../.out/clangd/app",
+  "cd @simulation && XMAKE_CONFIGDIR=../.out/simulation/xmake sh -c '([ -f ../.out/simulation/xmake/.xmake/macosx/arm64/xmake.conf ] || xmake config --yes --mode=release --builddir=../.out/simulation/build) && xmake project --kind=compile_commands --lsp=clangd ../.out/clangd/simulation'",
+]
+
+[tasks.format]
+description = "Format all C++ sources and tests according to .clang-format"
+dir = "{{ config_root }}"
+run = """
+find @simulation/src @simulation/test @engine/src @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
+"""
+
+[tasks.format.tools."github:llvm/llvm-project"]
+version = "llvmorg-23.1.5"
+bin_path = "bin"
+
+[tasks.format.tools."github:llvm/llvm-project".platforms.macos-arm64]
+asset_pattern = "LLVM-23.1.5-macOS-ARM64.tar.xz"
+checksum = "sha256:aba592b4a15e8f90c634c5367b51ec8418b8bcd2829865db331a17dc9418dcff"
+
+[tasks.format.tools."github:llvm/llvm-project".platforms.windows-x64]
+url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/clang%2Bllvm-23.1.5-x86_64-pc-windows-msvc.tar.zst"
+checksum = "sha256:b2be33385ddc86e83511417a060de927ae8b09d1f3017cc3cdce5c73cd5029d7"
+strip_components = 1
+
+[tasks.format-check]
+description = "Verify all C++ sources and tests match .clang-format without modifying files"
+dir = "{{ config_root }}"
+run = """
+find @simulation/src @simulation/test @engine/src @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
+"""
+
+[tasks.format-check.tools."github:llvm/llvm-project"]
+version = "llvmorg-23.1.5"
+bin_path = "bin"
+
+[tasks.format-check.tools."github:llvm/llvm-project".platforms.macos-arm64]
+asset_pattern = "LLVM-23.1.5-macOS-ARM64.tar.xz"
+checksum = "sha256:aba592b4a15e8f90c634c5367b51ec8418b8bcd2829865db331a17dc9418dcff"
+
+[tasks.format-check.tools."github:llvm/llvm-project".platforms.windows-x64]
+url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/clang%2Bllvm-23.1.5-x86_64-pc-windows-msvc.tar.zst"
+checksum = "sha256:b2be33385ddc86e83511417a060de927ae8b09d1f3017cc3cdce5c73cd5029d7"
+strip_components = 1
+
+[tasks.lint-duplication]
+description = "Detect copy-paste code duplication across C++, headers, and Slang shaders (zero-clone threshold)"
+dir = "{{ config_root }}"
+tools."npm:jscpd" = "5.4.2"
+run = "jscpd --config jscpd.json"
+
+[tasks.lint-tidy]
+description = "Run clang-tidy static analysis across all C++ translation units"
+dir = "{{ config_root }}"
+depends = ["clangd"]
+run = """
+python3 - <<'PY'
+import concurrent.futures, json, os, subprocess, sys
+
+databases = [".out/clangd/app", ".out/clangd/simulation"]
+jobs = []
+seen = set()
+for database in databases:
+    with open(os.path.join(database, "compile_commands.json"), encoding="utf-8") as handle:
+        for entry in json.load(handle):
+            full_path = os.path.normpath(os.path.join(entry["directory"], entry["file"]))
+            if f"{os.sep}.out{os.sep}" in full_path or full_path in seen:
+                continue
+            seen.add(full_path)
+            jobs.append((database, full_path))
+
+def check_unit(job):
+    database, full_path = job
+    result = subprocess.run(
+        ["clang-tidy", "--quiet", "-p", database, full_path],
+        capture_output=True,
+        text=True,
+    )
+    return full_path, result.returncode, result.stdout, result.stderr
+
+failures = 0
+worker_count = min(os.cpu_count() or 4, 10)
+with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
+    for full_path, code, stdout, stderr in pool.map(check_unit, jobs):
+        if code != 0:
+            failures += 1
+            if stdout:
+                sys.stdout.write(stdout)
+            if stderr:
+                sys.stderr.write(stderr)
+
+if failures > 0:
+    print(f"clang-tidy FAILED on {failures} of {len(jobs)} translation units.", file=sys.stderr)
+    sys.exit(1)
+print(f"clang-tidy PASSED across {len(jobs)} translation units (0 warnings).")
+PY
+"""
+
+[tasks.lint-tidy.tools."github:llvm/llvm-project"]
+version = "llvmorg-23.1.5"
+bin_path = "bin"
+
+[tasks.lint-tidy.tools."github:llvm/llvm-project".platforms.macos-arm64]
+asset_pattern = "LLVM-23.1.5-macOS-ARM64.tar.xz"
+checksum = "sha256:aba592b4a15e8f90c634c5367b51ec8418b8bcd2829865db331a17dc9418dcff"
+
+[tasks.lint-tidy.tools."github:llvm/llvm-project".platforms.windows-x64]
+url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/clang%2Bllvm-23.1.5-x86_64-pc-windows-msvc.tar.zst"
+checksum = "sha256:b2be33385ddc86e83511417a060de927ae8b09d1f3017cc3cdce5c73cd5029d7"
+strip_components = 1
+
+[tasks.lint]
+description = "Run formatting check, duplication detection (jscpd), and clang-tidy static analysis"
+run = [
+  "mise run format-check",
+  "mise run lint-duplication",
+  "mise run lint-tidy",
+]
+
+[tasks.sanitize]
+description = "Run CPU simulation suites under ASan+UBSan and TSan"
+run = [
+  "mise -C @simulation run test-asan",
+  "mise -C @simulation run test-tsan",
+]
+
 [tasks.release]
 description = "Release verification checks (single-binary static link)"
 run = [

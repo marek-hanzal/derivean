@@ -5,7 +5,6 @@
 
 #include <optional>
 
-
 namespace derivean::engine::surfaceExplorer {
 
 struct SurfaceRelief {

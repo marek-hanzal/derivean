@@ -9,9 +9,12 @@
 namespace derivean::application {
 
 [[nodiscard]] inline bool placeExplorerAtLidDeformation(engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::SurfaceRelief& relief, double radiusMeters, std::size_t contactIndex = 0) {
+                                                        const engine::surfaceExplorer::SurfaceRelief& relief,
+                                                        double radiusMeters, std::size_t contactIndex = 0) {
     using namespace engine::surfaceExplorer;
-    if (!relief.regions || contactIndex >= relief.regions->lidDeformations.size()) return false;
+    if (!relief.regions || contactIndex >= relief.regions->lidDeformations.size()) {
+        return false;
+    }
     const auto& site = relief.regions->lidDeformations[contactIndex];
     // View either bank from six metres away on the lower side. This distance only positions the camera.
     constexpr double viewingDistanceMeters = 6.0;
@@ -27,7 +30,8 @@ namespace derivean::application {
     const auto worldNorth = surfaceDirectionToWorld(explorer, localNorth);
     const auto towardSeam = firstBank ? site.east : -site.east;
     explorer.yawRadians += std::atan2(glm::dot(towardSeam, worldRight), glm::dot(towardSeam, worldNorth));
-    explorer.pitchRadians = std::atan2(0.5 * std::abs(secondGround - firstGround) - eyeHeightMeters, viewingDistanceMeters);
+    explorer.pitchRadians =
+        std::atan2(0.5 * std::abs(secondGround - firstGround) - eyeHeightMeters, viewingDistanceMeters);
     return true;
 }
 

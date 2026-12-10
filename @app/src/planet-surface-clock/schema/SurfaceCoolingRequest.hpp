@@ -13,7 +13,7 @@ namespace derivean::application {
 struct SurfaceCoolingRequest {
     simulation::time::SimulationClock clock;
     std::uint64_t impactSeed = simulation::postImpact::referenceImpactThermalSeed;
-    std::optional<simulation::postImpact::PostImpactMeltCoolingPlan> meltCoolingPlan;
+    std::optional<simulation::postImpact::PostImpactMeltCoolingPlan> meltCoolingPlan = std::nullopt;
     bool evaluateSecularThermal = false;
     std::uint32_t secularSubdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel;
 };

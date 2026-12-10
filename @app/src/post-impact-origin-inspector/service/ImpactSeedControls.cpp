@@ -7,14 +7,20 @@
 namespace derivean::application::ui {
 
 ImpactSeedControls::~ImpactSeedControls() {
-    if (previous_) previous_->RemoveEventListener(Rml::EventId::Click, this);
-    if (next_) next_->RemoveEventListener(Rml::EventId::Click, this);
+    if (previous_) {
+        previous_->RemoveEventListener(Rml::EventId::Click, this);
+    }
+    if (next_) {
+        next_->RemoveEventListener(Rml::EventId::Click, this);
+    }
 }
 
 bool ImpactSeedControls::attach(Rml::ElementDocument& document) {
     previous_ = document.GetElementById("previous-impact-seed");
     next_ = document.GetElementById("next-impact-seed");
-    if (!previous_ || !next_) return false;
+    if (!previous_ || !next_) {
+        return false;
+    }
     previous_->AddEventListener(Rml::EventId::Click, this);
     next_->AddEventListener(Rml::EventId::Click, this);
     return true;

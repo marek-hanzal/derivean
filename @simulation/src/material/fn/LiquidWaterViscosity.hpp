@@ -23,9 +23,9 @@ inline WaterViscosityScalar computeLiquidWaterViscosityPascalSeconds(WaterViscos
     using std::exp2;
     using std::log2;
 #endif
-    const WaterViscosityScalar reducedTemperature = clamp(
-        temperatureKelvin, WaterViscosityScalar(253.15), WaterViscosityScalar(383.15)
-    ) / WaterViscosityScalar(300.0);
+    const WaterViscosityScalar reducedTemperature =
+        clamp(temperatureKelvin, WaterViscosityScalar(253.15), WaterViscosityScalar(383.15)) /
+        WaterViscosityScalar(300.0);
     const WaterViscosityScalar logReducedTemperature = log2(reducedTemperature);
     const WaterViscosityScalar viscosityMicropascalSeconds =
         WaterViscosityScalar(280.68) * exp2(WaterViscosityScalar(-1.9) * logReducedTemperature) +

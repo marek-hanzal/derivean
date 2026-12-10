@@ -15,9 +15,8 @@ struct WeightedEnthalpyKnot {
     double liquidSideJoules;
 };
 
-[[nodiscard]] WeightedEnthalpyKnot weighKnot(
-    const MixtureEnthalpyKnot& knot, std::span<const double> massesKilograms
-) noexcept {
+[[nodiscard]] WeightedEnthalpyKnot weighKnot(const MixtureEnthalpyKnot& knot,
+                                             std::span<const double> massesKilograms) noexcept {
     WeightedEnthalpyKnot weighted{knot.temperatureKelvin, 0.0, 0.0};
     for (std::size_t index = 0; index < massesKilograms.size(); ++index) {
         const double mass = massesKilograms[index];
@@ -35,16 +34,17 @@ struct WeightedEnthalpyKnot {
 // At a plateau both endpoints retain zero slope. A regular knot belongs to the interval above it.
 [[nodiscard]] bool atOrBelowKnot(double enthalpyJoules, const WeightedEnthalpyKnot& knot) noexcept {
     return enthalpyJoules < knot.liquidSideJoules ||
-        (enthalpyJoules == knot.liquidSideJoules && knot.liquidSideJoules > knot.solidSideJoules);
+           (enthalpyJoules == knot.liquidSideJoules && knot.liquidSideJoules > knot.solidSideJoules);
 }
 
 } // namespace
 
-std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
-    const MixtureEnthalpyTable& table, std::span<const double> massesKilograms, double enthalpyJoules,
-    std::size_t upperKnotHint
-) noexcept {
-    if (!std::isfinite(enthalpyJoules) || enthalpyJoules < 0.0 || massesKilograms.size() != table.liquidSpecificHeats.size()) {
+std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(const MixtureEnthalpyTable& table,
+                                                             std::span<const double> massesKilograms,
+                                                             double enthalpyJoules,
+                                                             std::size_t upperKnotHint) noexcept {
+    if (!std::isfinite(enthalpyJoules) || enthalpyJoules < 0.0 ||
+        massesKilograms.size() != table.liquidSpecificHeats.size()) {
         return std::nullopt;
     }
     double liquidHeatCapacity = 0.0;
@@ -83,15 +83,16 @@ std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
         }
         if (atOrBelowKnot(enthalpyJoules, upper)) {
             if (upper.liquidSideJoules > upper.solidSideJoules && enthalpyJoules >= upper.solidSideJoules) {
-                const double meltFraction = (enthalpyJoules - upper.solidSideJoules) /
-                    (upper.liquidSideJoules - upper.solidSideJoules);
+                const double meltFraction =
+                    (enthalpyJoules - upper.solidSideJoules) / (upper.liquidSideJoules - upper.solidSideJoules);
                 return MixtureEquilibrium{upper.temperatureKelvin, meltFraction, 0.0, upperIndex};
             }
             const double enthalpySpan = upper.solidSideJoules - lower.liquidSideJoules;
             const double progress = (enthalpyJoules - lower.liquidSideJoules) / enthalpySpan;
             const double temperature = std::lerp(lower.temperatureKelvin, upper.temperatureKelvin, progress);
-            return MixtureEquilibrium{temperature, aboveReferenceEnthalpy && temperature == lower.temperatureKelvin ? 1.0 : 0.0,
-                (upper.temperatureKelvin - lower.temperatureKelvin) / enthalpySpan, upperIndex};
+            return MixtureEquilibrium{temperature,
+                                      aboveReferenceEnthalpy && temperature == lower.temperatureKelvin ? 1.0 : 0.0,
+                                      (upper.temperatureKelvin - lower.temperatureKelvin) / enthalpySpan, upperIndex};
         }
         lower = upper;
     }
@@ -103,9 +104,8 @@ std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
     return MixtureEquilibrium{temperature, aboveReferenceEnthalpy ? 1.0 : 0.0, 1.0 / liquidHeatCapacity, upperIndex};
 }
 
-std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
-    std::span<const MixtureConstituent> constituents, double referenceTemperatureKelvin, double enthalpyJoules
-) {
+std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(std::span<const MixtureConstituent> constituents,
+                                                             double referenceTemperatureKelvin, double enthalpyJoules) {
     std::vector<materialEnthalpy::MaterialEnthalpyProperties> materials;
     std::vector<double> masses;
     materials.reserve(constituents.size());

@@ -48,11 +48,9 @@ Rml::CompiledGeometryHandle compileTile(ui::InterfaceRenderBackend& backend) {
     return backend.CompileGeometry({vertices.data(), vertices.size()}, {indices.data(), indices.size()});
 }
 
-std::optional<PixelSamples> submitAndReadPixels(
-    SDL_GPUCommandBuffer* commandBuffer,
-    const OffscreenGpuReadbackTarget& readbackTarget,
-    ui::InterfaceRenderBackend& backend
-) {
+std::optional<PixelSamples> submitAndReadPixels(SDL_GPUCommandBuffer* commandBuffer,
+                                                const OffscreenGpuReadbackTarget& readbackTarget,
+                                                ui::InterfaceRenderBackend& backend) {
     if (!readbackTarget.recordDownload(commandBuffer)) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
         backend.finishFrameSubmission(false);
@@ -61,13 +59,17 @@ std::optional<PixelSamples> submitAndReadPixels(
     bool wasSubmitted = false;
     const bool completed = readbackTarget.submitAndWait(commandBuffer, nullptr, &wasSubmitted);
     backend.finishFrameSubmission(wasSubmitted);
-    if (!completed) return std::nullopt;
+    if (!completed) {
+        return std::nullopt;
+    }
     const auto* pixels = readbackTarget.mapPixels();
-    if (pixels == nullptr) return std::nullopt;
+    if (pixels == nullptr) {
+        return std::nullopt;
+    }
     PixelSamples samples{};
     for (std::uint32_t sampleIndex = 0U; sampleIndex < samples.size(); ++sampleIndex) {
-        samples[sampleIndex] = readbackTarget.readRgba(
-            pixels, tileWidthPixels * sampleIndex + tileWidthPixels / 2U, targetHeightPixels / 2U);
+        samples[sampleIndex] = readbackTarget.readRgba(pixels, tileWidthPixels * sampleIndex + tileWidthPixels / 2U,
+                                                       targetHeightPixels / 2U);
     }
     readbackTarget.unmapPixels();
     return samples;
@@ -81,9 +83,9 @@ bool matchPixels(const std::optional<PixelSamples>& actual, const PixelSamples& 
     for (std::size_t sampleIndex = 0U; sampleIndex < expected.size(); ++sampleIndex) {
         const auto& pixel = (*actual)[sampleIndex];
         if (pixel != expected[sampleIndex]) {
-            std::fprintf(stderr, "[test-273] %s: tile %zu was (%u,%u,%u,%u), expected (%u,%u,%u,%u)\n",
-                phase, sampleIndex, pixel[0], pixel[1], pixel[2], pixel[3],
-                expected[sampleIndex][0], expected[sampleIndex][1], expected[sampleIndex][2], expected[sampleIndex][3]);
+            std::fprintf(stderr, "[test-273] %s: tile %zu was (%u,%u,%u,%u), expected (%u,%u,%u,%u)\n", phase,
+                         sampleIndex, pixel[0], pixel[1], pixel[2], pixel[3], expected[sampleIndex][0],
+                         expected[sampleIndex][1], expected[sampleIndex][2], expected[sampleIndex][3]);
             return false;
         }
     }
@@ -103,7 +105,9 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
 
     const auto beginFrame = [&]() -> SDL_GPUCommandBuffer* {
         auto* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
-        if (commandBuffer == nullptr) return nullptr;
+        if (commandBuffer == nullptr) {
+            return nullptr;
+        }
         SDL_GPUColorTargetInfo clearTarget{};
         clearTarget.texture = readbackTarget.colorTexture();
         clearTarget.clear_color = {0.0f, 0.0f, 1.0f, 1.0f};
@@ -133,18 +137,23 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
     const auto residentRed = generate(red);
     auto* commandBuffer = beginFrame();
     if (commandBuffer == nullptr || residentGeometry == 0 || residentRed == 0) {
-        if (commandBuffer != nullptr) SDL_CancelGPUCommandBuffer(commandBuffer);
+        if (commandBuffer != nullptr) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+        }
         return false;
     }
     paint(residentGeometry, residentRed, 0);
-    if (!matchPixels(readFrame(commandBuffer), {red, blue, blue, blue, blue}, "resident control")) return false;
+    if (!matchPixels(readFrame(commandBuffer), {red, blue, blue, blue, blue}, "resident control")) {
+        return false;
+    }
 
     commandBuffer = beginFrame();
-    if (commandBuffer == nullptr) return false;
+    if (commandBuffer == nullptr) {
+        return false;
+    }
     // Shift the top right about the tile's bottom edge. At the sampled row the tile covers its neighbor's center.
-    const auto shear = Rml::Matrix4f::FromRows(
-        {1.0f, -2.0f, 0.0f, 2.0f * tileHeightPixels}, {0.0f, 1.0f, 0.0f, 0.0f},
-        {0.0f, 0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f});
+    const auto shear = Rml::Matrix4f::FromRows({1.0f, -2.0f, 0.0f, 2.0f * tileHeightPixels}, {0.0f, 1.0f, 0.0f, 0.0f},
+                                               {0.0f, 0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f});
     backend.SetTransform(&shear);
     paint(residentGeometry, residentRed, 1);
     backend.SetTransform(nullptr);
@@ -159,8 +168,11 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
     const auto newGeometry = compileTile(backend);
     const auto newGreen = generate(green);
     commandBuffer = beginFrame();
-    if (commandBuffer == nullptr || releasedGeometry == 0 || releasedTexture == 0 || newGeometry == 0 || newGreen == 0) {
-        if (commandBuffer != nullptr) SDL_CancelGPUCommandBuffer(commandBuffer);
+    if (commandBuffer == nullptr || releasedGeometry == 0 || releasedTexture == 0 || newGeometry == 0 ||
+        newGreen == 0) {
+        if (commandBuffer != nullptr) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+        }
         return false;
     }
     paint(residentGeometry, residentRed, 0);
@@ -179,7 +191,9 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
     const auto newYellow = generate(yellow);
     commandBuffer = beginFrame();
     if (commandBuffer == nullptr || newYellow == 0) {
-        if (commandBuffer != nullptr) SDL_CancelGPUCommandBuffer(commandBuffer);
+        if (commandBuffer != nullptr) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+        }
         return false;
     }
     paint(residentGeometry, newGreen, 1);
@@ -187,10 +201,14 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
     backend.uploadAndDrawFrame(commandBuffer, readbackTarget.colorTexture());
     const bool cancelled = SDL_CancelGPUCommandBuffer(commandBuffer);
     backend.finishFrameSubmission(false);
-    if (!cancelled) return false;
+    if (!cancelled) {
+        return false;
+    }
 
     commandBuffer = beginFrame();
-    if (commandBuffer == nullptr) return false;
+    if (commandBuffer == nullptr) {
+        return false;
+    }
     paint(residentGeometry, residentRed, 0);
     paint(residentGeometry, newGreen, 1);
     paint(newGeometry, residentRed, 2);
@@ -202,13 +220,16 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
     }
 
     commandBuffer = beginFrame();
-    if (commandBuffer == nullptr) return false;
+    if (commandBuffer == nullptr) {
+        return false;
+    }
     paint(newGeometry, newGreen, 1);
     backend.ReleaseGeometry(newGeometry);
     backend.ReleaseTexture(newGreen);
-    const bool passed = matchPixels(readFrame(commandBuffer), {blue, green, blue, blue, blue}, "release after recording");
+    const bool passed =
+        matchPixels(readFrame(commandBuffer), {blue, green, blue, blue, blue}, "release after recording");
     std::printf("[test-273] Resident draw, transform, same-handle retry, cancelled upload and deferred release: %s\n",
-        passed ? "PASS" : "FAIL");
+                passed ? "PASS" : "FAIL");
     return passed;
 }
 

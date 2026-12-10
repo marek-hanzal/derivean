@@ -8,6 +8,7 @@ add_requires("derivean-webp-decoder 1.6.0", {system = false})
 
 target("derivean-render")
     set_kind("static")
+    set_warnings("all", "extra")
     set_languages("cxx23")
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})

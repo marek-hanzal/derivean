@@ -25,15 +25,18 @@ int runSynchronousTidalSpinTests() {
     const double powerIncreasePerSecond = (1.0 - initialNormalizedPower) / duration;
     // At calibration age u = 1. Integrate n(u) = n(1) u^(-3/13) over the next calibration interval.
     const double expected = presentLunarRate * 1.3 *
-        (std::pow(1.0 + powerIncreasePerSecond * duration, 10.0 / 13.0) - 1.0) / powerIncreasePerSecond;
+                            (std::pow(1.0 + powerIncreasePerSecond * duration, 10.0 / 13.0) - 1.0) /
+                            powerIncreasePerSecond;
     const double oneStep = evaluatePlanetaryAstronomy(synchronous, duration).integratedSpinAngleRadians;
     const double firstHalf = evaluatePlanetaryAstronomy(synchronous, duration / 2.0).integratedSpinAngleRadians;
-    const auto secondHalfArc = astronomy::computeSolarIntervalArcParameters(synchronous, duration / 2.0, duration / 2.0);
-    const double twoSteps = firstHalf + secondHalfArc.totalDeltaHourAngleRadians + secondHalfArc.deltaOrbitalLongitudeRadians;
-    const bool synchronousValid = std::abs(oneStep - expected) < expected * 2.0e-14 &&
-        std::abs(twoSteps - expected) < expected * 2.0e-14;
+    const auto secondHalfArc =
+        astronomy::computeSolarIntervalArcParameters(synchronous, duration / 2.0, duration / 2.0);
+    const double twoSteps =
+        firstHalf + secondHalfArc.totalDeltaHourAngleRadians + secondHalfArc.deltaOrbitalLongitudeRadians;
+    const bool synchronousValid =
+        std::abs(oneStep - expected) < expected * 2.0e-14 && std::abs(twoSteps - expected) < expected * 2.0e-14;
     std::printf("%s: #187 synchronous phase, one step %.10e rad, two steps %.10e rad, analytic %.10e rad\n",
-        synchronousValid ? "PASS" : "FAIL", oneStep, twoSteps, expected);
+                synchronousValid ? "PASS" : "FAIL", oneStep, twoSteps, expected);
 
     // In root coordinates r = sqrt(a/a_present), choose raw rate n(1)(15 - 14r).
     // It crosses the synchronous rate n(1)/r^3 at r = 1/2 and r = 1. Both ends are synchronous.
@@ -58,24 +61,25 @@ int runSynchronousTidalSpinTests() {
     };
     const auto rawPrimitive = [&](double distanceRoot) {
         return presentLunarRate * (15.0 * std::pow(distanceRoot, 13) - 13.0 * std::pow(distanceRoot, 14)) /
-            transitionPowerPerSecond;
+               transitionPowerPerSecond;
     };
-    const double transitionExpected = synchronousPrimitive(0.5) - synchronousPrimitive(startRoot) +
-        rawPrimitive(1.0) - rawPrimitive(0.5) + synchronousPrimitive(endRoot) - synchronousPrimitive(1.0);
+    const double transitionExpected = synchronousPrimitive(0.5) - synchronousPrimitive(startRoot) + rawPrimitive(1.0) -
+                                      rawPrimitive(0.5) + synchronousPrimitive(endRoot) - synchronousPrimitive(1.0);
     const auto transitionState = evaluatePlanetaryAstronomy(transitioning, transitionDuration);
     const double middleSeconds = ageAtRoot(0.75) - transitioning.initialEpochAgeSeconds;
-    const auto afterMiddleArc = astronomy::computeSolarIntervalArcParameters(
-        transitioning, middleSeconds, transitionDuration - middleSeconds
-    );
-    const double transitionComposed = evaluatePlanetaryAstronomy(transitioning, middleSeconds).integratedSpinAngleRadians +
+    const auto afterMiddleArc =
+        astronomy::computeSolarIntervalArcParameters(transitioning, middleSeconds, transitionDuration - middleSeconds);
+    const double transitionComposed =
+        evaluatePlanetaryAstronomy(transitioning, middleSeconds).integratedSpinAngleRadians +
         afterMiddleArc.totalDeltaHourAngleRadians + afterMiddleArc.deltaOrbitalLongitudeRadians;
     const bool transitionValid =
         std::abs(transitionState.integratedSpinAngleRadians - transitionExpected) < transitionExpected * 2.0e-14 &&
         std::abs(transitionComposed - transitionExpected) < transitionExpected * 2.0e-14 &&
-        std::abs(transitionState.wrappedIntegratedSpinAngleRadians - std::remainder(transitionExpected, twoPi)) < 1.0e-10;
+        std::abs(transitionState.wrappedIntegratedSpinAngleRadians - std::remainder(transitionExpected, twoPi)) <
+            1.0e-10;
     std::printf("%s: #187 two crossings, one step %.10e rad, two steps %.10e rad, analytic %.10e rad\n",
-        transitionValid ? "PASS" : "FAIL", transitionState.integratedSpinAngleRadians,
-        transitionComposed, transitionExpected);
+                transitionValid ? "PASS" : "FAIL", transitionState.integratedSpinAngleRadians, transitionComposed,
+                transitionExpected);
 
     // A clamped distance gives a constant synchronous rate, followed by the same lunar primitive.
     auto floorConfiguration = transitioning;
@@ -87,12 +91,13 @@ int runSynchronousTidalSpinTests() {
     const auto floorState = evaluatePlanetaryAstronomy(floorConfiguration, floorEndAge / 2.0);
     const auto unclampedState = evaluatePlanetaryAstronomy(floorConfiguration, ageAtRoot(floorTestEndRoot));
     const double unclampedExpected = floorRate * floorEndAge + synchronousPrimitive(floorTestEndRoot) -
-        synchronousPrimitive(std::pow(floorPower, 1.0 / 13.0));
-    const bool floorValid = std::abs(floorState.spinAngularVelocityRadiansPerSecond - floorRate) < floorRate * 2.0e-14 &&
+                                     synchronousPrimitive(std::pow(floorPower, 1.0 / 13.0));
+    const bool floorValid =
+        std::abs(floorState.spinAngularVelocityRadiansPerSecond - floorRate) < floorRate * 2.0e-14 &&
         std::abs(floorState.integratedSpinAngleRadians - floorRate * floorEndAge / 2.0) < unclampedExpected * 2.0e-14 &&
         std::abs(unclampedState.integratedSpinAngleRadians - unclampedExpected) < unclampedExpected * 2.0e-14;
     std::printf("%s: #187 synchronous phase through the constant-distance floor, %.10e rad, analytic %.10e rad\n",
-        floorValid ? "PASS" : "FAIL", unclampedState.integratedSpinAngleRadians, unclampedExpected);
+                floorValid ? "PASS" : "FAIL", unclampedState.integratedSpinAngleRadians, unclampedExpected);
 
     return static_cast<int>(!synchronousValid) + static_cast<int>(!transitionValid) + static_cast<int>(!floorValid);
 }

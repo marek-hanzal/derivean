@@ -40,34 +40,36 @@ bool verifyFrameAndClock() {
 
     const double solarRotationPerDay = 14.1844 * radiansPerDegree;
     const auto nextPrime = addVectors(scaleVector(expectedPrime, std::cos(solarRotationPerDay)),
-        scaleVector(expectedLongitude, std::sin(solarRotationPerDay)));
+                                      scaleVector(expectedLongitude, std::sin(solarRotationPerDay)));
     const auto configuration = makePostImpactOrbitConfiguration();
     const auto sky = evaluatePlanetSkyAstronomy(configuration, boundary);
     const auto matching = evaluateSolarCorona(boundary, sky.planet.wrappedSpinPhaseRadians);
     auto volumeConfiguration = configuration;
     volumeConfiguration.modernSolarCoronaDensityModel = SolarCoronaDensityModel::PredictiveScienceEclipse2020;
     const auto volume = evaluatePlanetSkyAstronomy(volumeConfiguration, boundary).solarCorona;
-    const auto earlyVolume = evaluatePlanetSkyAstronomy(volumeConfiguration, {boundary.epochSeconds, -0.125}).solarCorona;
+    const auto earlyVolume =
+        evaluatePlanetSkyAstronomy(volumeConfiguration, {boundary.epochSeconds, -0.125}).solarCorona;
     return isClose(anchor.primeMeridianDirectionUnit, expectedPrime) &&
-        isClose(anchor.positiveLongitudeDirectionUnit, expectedLongitude) &&
-        isClose(anchor.northDirectionUnit, expectedNorth) &&
-        isClose(computeCrossProduct(anchor.primeMeridianDirectionUnit, anchor.positiveLongitudeDirectionUnit),
-            anchor.northDirectionUnit) &&
-        std::abs(anchor.wrappedPrimeMeridianAngleRadians - 84.176 * radiansPerDegree) < 1.0e-14 &&
-        isClose(nextDay.primeMeridianDirectionUnit, nextPrime) && isClose(nextDay.northDirectionUnit, expectedNorth) &&
-        isClose(spinQuarter.northDirectionUnit,
-            {-expectedNorth.coordinateZ, expectedNorth.coordinateY, expectedNorth.coordinateX}) &&
-        isClose(reSplit.primeMeridianDirectionUnit, shortAdvance.primeMeridianDirectionUnit) &&
-        reSplit.wrappedPrimeMeridianAngleRadians == shortAdvance.wrappedPrimeMeridianAngleRadians &&
-        shortAdvance.wrappedPrimeMeridianAngleRadians > anchor.wrappedPrimeMeridianAngleRadians &&
-        previous.wrappedPrimeMeridianAngleRadians < anchor.wrappedPrimeMeridianAngleRadians &&
-        previous.densityModel == SolarCoronaDensityModel::Unavailable &&
-        sky.solarCorona.densityModel == SolarCoronaDensityModel::SaitoQuietSun &&
-        volume.densityModel == SolarCoronaDensityModel::PredictiveScienceEclipse2020 &&
-        earlyVolume.densityModel == SolarCoronaDensityModel::Unavailable &&
-        isClose(volume.primeMeridianDirectionUnit, matching.primeMeridianDirectionUnit) &&
-        isClose(sky.solarCorona.primeMeridianDirectionUnit, matching.primeMeridianDirectionUnit) &&
-        isClose(sky.solarCorona.northDirectionUnit, matching.northDirectionUnit);
+           isClose(anchor.positiveLongitudeDirectionUnit, expectedLongitude) &&
+           isClose(anchor.northDirectionUnit, expectedNorth) &&
+           isClose(computeCrossProduct(anchor.primeMeridianDirectionUnit, anchor.positiveLongitudeDirectionUnit),
+                   anchor.northDirectionUnit) &&
+           std::abs(anchor.wrappedPrimeMeridianAngleRadians - 84.176 * radiansPerDegree) < 1.0e-14 &&
+           isClose(nextDay.primeMeridianDirectionUnit, nextPrime) &&
+           isClose(nextDay.northDirectionUnit, expectedNorth) &&
+           isClose(spinQuarter.northDirectionUnit,
+                   {-expectedNorth.coordinateZ, expectedNorth.coordinateY, expectedNorth.coordinateX}) &&
+           isClose(reSplit.primeMeridianDirectionUnit, shortAdvance.primeMeridianDirectionUnit) &&
+           reSplit.wrappedPrimeMeridianAngleRadians == shortAdvance.wrappedPrimeMeridianAngleRadians &&
+           shortAdvance.wrappedPrimeMeridianAngleRadians > anchor.wrappedPrimeMeridianAngleRadians &&
+           previous.wrappedPrimeMeridianAngleRadians < anchor.wrappedPrimeMeridianAngleRadians &&
+           previous.densityModel == SolarCoronaDensityModel::Unavailable &&
+           sky.solarCorona.densityModel == SolarCoronaDensityModel::SaitoQuietSun &&
+           volume.densityModel == SolarCoronaDensityModel::PredictiveScienceEclipse2020 &&
+           earlyVolume.densityModel == SolarCoronaDensityModel::Unavailable &&
+           isClose(volume.primeMeridianDirectionUnit, matching.primeMeridianDirectionUnit) &&
+           isClose(sky.solarCorona.primeMeridianDirectionUnit, matching.primeMeridianDirectionUnit) &&
+           isClose(sky.solarCorona.northDirectionUnit, matching.northDirectionUnit);
 }
 
 bool verifyRadialBoundaries() {
@@ -76,10 +78,14 @@ bool verifyRadialBoundaries() {
     for (int hour = 0; hour < 48; ++hour) {
         const auto corona = evaluateSolarCorona({boundary.epochSeconds, hour * 3600.0}, hour * 0.13);
         const auto direction = addVectors(scaleVector(corona.primeMeridianDirectionUnit, std::sqrt(0.75)),
-            scaleVector(corona.northDirectionUnit, 0.5));
-        const auto inner = sampleCoronalElectronsPerCubicMeter(corona, scaleVector(direction, 1.05 * nominalSolarRadiusMeters));
-        const auto outer = sampleCoronalElectronsPerCubicMeter(corona, scaleVector(direction, 3.0 * nominalSolarRadiusMeters));
-        if (!inner || !outer || *inner <= *outer || *outer <= 0.0) return false;
+                                          scaleVector(corona.northDirectionUnit, 0.5));
+        const auto inner =
+            sampleCoronalElectronsPerCubicMeter(corona, scaleVector(direction, 1.05 * nominalSolarRadiusMeters));
+        const auto outer =
+            sampleCoronalElectronsPerCubicMeter(corona, scaleVector(direction, 3.0 * nominalSolarRadiusMeters));
+        if (!inner || !outer || *inner <= *outer || *outer <= 0.0) {
+            return false;
+        }
     }
     return true;
 }
@@ -98,21 +104,25 @@ bool verifyDensities() {
     const auto polarDensity = sampleCoronalElectronsPerCubicMeter(modern, north);
     const auto southDensity = sampleCoronalElectronsPerCubicMeter(modern, scaleVector(north, -1.0));
     const auto thirtyDegreeDensity = sampleCoronalElectronsPerCubicMeter(modern, northThirty);
-    if (!equatorialDensity || !rotatedDensity || !polarDensity || !southDensity || !thirtyDegreeDensity) return false;
+    if (!equatorialDensity || !rotatedDensity || !polarDensity || !southDensity || !thirtyDegreeDensity) {
+        return false;
+    }
 
-    const auto relativeError = [](double actual, double expected) { return std::abs(actual / expected - 1.0); };
+    const auto relativeError = [](double actual, double expected) {
+        return std::abs(actual / expected - 1.0);
+    };
     const auto inner = sampleCoronalElectronsPerCubicMeter(modern, scaleVector(equator, 1.06 / 2.0));
     const auto outer = sampleCoronalElectronsPerCubicMeter(modern, scaleVector(equator, 2.95 / 2.0));
     std::printf("[solar-corona] At two solar radii, equator %.8g, latitude 30 %.8g, pole %.8g electrons/m3.\n",
-        *equatorialDensity, *thirtyDegreeDensity, *polarDensity);
+                *equatorialDensity, *thirtyDegreeDensity, *polarDensity);
     return relativeError(*equatorialDensity, 2.91717447101487e12) < 1.0e-7 &&
-        relativeError(*thirtyDegreeDensity, 1.42958947955979e12) < 1.0e-12 &&
-        relativeError(*polarDensity, 1.25794982910156e11) < 1.0e-12 &&
-        relativeError(*rotatedDensity, *equatorialDensity) < 1.0e-7 && *southDensity == *polarDensity &&
-        inner && outer && *inner > *equatorialDensity && *outer < *equatorialDensity &&
-        !sampleCoronalElectronsPerCubicMeter(earlier, equator) &&
-        !sampleCoronalElectronsPerCubicMeter(modern, scaleVector(equator, 0.52)) &&
-        !sampleCoronalElectronsPerCubicMeter(modern, scaleVector(equator, 1.51));
+           relativeError(*thirtyDegreeDensity, 1.42958947955979e12) < 1.0e-12 &&
+           relativeError(*polarDensity, 1.25794982910156e11) < 1.0e-12 &&
+           relativeError(*rotatedDensity, *equatorialDensity) < 1.0e-7 && *southDensity == *polarDensity && inner &&
+           outer && *inner > *equatorialDensity && *outer < *equatorialDensity &&
+           !sampleCoronalElectronsPerCubicMeter(earlier, equator) &&
+           !sampleCoronalElectronsPerCubicMeter(modern, scaleVector(equator, 0.52)) &&
+           !sampleCoronalElectronsPerCubicMeter(modern, scaleVector(equator, 1.51));
 }
 
 } // namespace
@@ -120,8 +130,8 @@ bool verifyDensities() {
 int runSolarCoronaTests() {
     const bool frame = verifyFrameAndClock();
     const bool density = verifyDensities() && verifyRadialBoundaries();
-    std::printf("[solar-corona] Frame and clock %s; density and validity %s.\n",
-        frame ? "PASS" : "FAIL", density ? "PASS" : "FAIL");
+    std::printf("[solar-corona] Frame and clock %s; density and validity %s.\n", frame ? "PASS" : "FAIL",
+                density ? "PASS" : "FAIL");
     return frame && density ? 0 : 1;
 }
 

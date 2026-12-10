@@ -14,9 +14,10 @@
 
 namespace derivean::render::world {
 
-[[nodiscard]] inline glm::vec4 projectFlatSurfaceMarker(const engine::camera::CameraState& camera,
-    glm::vec2 mapScale, const SurfaceLocationMarker& marker) noexcept {
-    const simulation::math::Vector3Double normal{marker.surfaceDirection.x, marker.surfaceDirection.y, marker.surfaceDirection.z};
+[[nodiscard]] inline glm::vec4 projectFlatSurfaceMarker(const engine::camera::CameraState& camera, glm::vec2 mapScale,
+                                                        const SurfaceLocationMarker& marker) noexcept {
+    const simulation::math::Vector3Double normal{marker.surfaceDirection.x, marker.surfaceDirection.y,
+                                                 marker.surfaceDirection.z};
     const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(normal);
     constexpr double radiansPerDegree = std::numbers::pi / 180.0;
     const double latitude = geographic.latitudeDegrees * radiansPerDegree;
@@ -24,10 +25,13 @@ namespace derivean::render::world {
 
     simulation::math::Vector3Double east, north;
     simulation::sphere::computeGeographicEastNorthTangents(normal, east, north);
-    const double eastHeading = glm::dot(marker.tangentHeading, glm::dvec3{east.coordinateX, east.coordinateY, east.coordinateZ});
-    const double northHeading = glm::dot(marker.tangentHeading, glm::dvec3{north.coordinateX, north.coordinateY, north.coordinateZ});
+    const double eastHeading =
+        glm::dot(marker.tangentHeading, glm::dvec3{east.coordinateX, east.coordinateY, east.coordinateZ});
+    const double northHeading =
+        glm::dot(marker.tangentHeading, glm::dvec3{north.coordinateX, north.coordinateY, north.coordinateZ});
     // A degree of longitude spans cos(latitude) times the surface distance of a degree of latitude.
-    const auto projectedHeading = glm::normalize(glm::dvec2{eastHeading, northHeading * std::max(std::cos(latitude), 1.0e-5)});
+    const auto projectedHeading =
+        glm::normalize(glm::dvec2{eastHeading, northHeading * std::max(std::cos(latitude), 1.0e-5)});
     return {location, glm::vec2(projectedHeading)};
 }
 

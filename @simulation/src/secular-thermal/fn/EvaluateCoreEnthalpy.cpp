@@ -14,8 +14,7 @@ constexpr double coreSensibleHeatCapacityJoulesPerKelvin =
     coreTotalMassKilograms * coreSpecificHeatCapacityJoulesPerKilogramKelvin;
 
 [[nodiscard]] double computeInnerCoreMassDerivativeKilogramsPerKelvin(
-    double coreMantleBoundaryTemperatureKelvin
-) noexcept {
+    double coreMantleBoundaryTemperatureKelvin) noexcept {
     if (coreMantleBoundaryTemperatureKelvin >= innerCoreNucleationCoreMantleBoundaryTemperatureKelvin) {
         return 0.0;
     }
@@ -38,25 +37,23 @@ double computeInnerCoreRadiusMeters(double coreMantleBoundaryTemperatureKelvin) 
     if (coreMantleBoundaryTemperatureKelvin >= innerCoreNucleationCoreMantleBoundaryTemperatureKelvin) {
         return 0.0;
     }
-    const double normalizedCooling = std::clamp(
-        (innerCoreNucleationCoreMantleBoundaryTemperatureKelvin - coreMantleBoundaryTemperatureKelvin) /
-            innerCoreFullScaleCoolingSpanKelvin,
-        0.0,
-        1.0
-    );
+    const double normalizedCooling =
+        std::clamp((innerCoreNucleationCoreMantleBoundaryTemperatureKelvin - coreMantleBoundaryTemperatureKelvin) /
+                       innerCoreFullScaleCoolingSpanKelvin,
+                   0.0, 1.0);
     return innerCoreMaximumScaleRadiusMeters * std::sqrt(normalizedCooling);
 }
 
 double computeInnerCoreMassKilograms(double coreMantleBoundaryTemperatureKelvin) noexcept {
     const double radiusMeters = computeInnerCoreRadiusMeters(coreMantleBoundaryTemperatureKelvin);
-    return (4.0 / 3.0) * std::numbers::pi * innerCoreReferenceDensityKilogramsPerCubicMeter *
-        radiusMeters * radiusMeters * radiusMeters;
+    return (4.0 / 3.0) * std::numbers::pi * innerCoreReferenceDensityKilogramsPerCubicMeter * radiusMeters *
+           radiusMeters * radiusMeters;
 }
 
 double computeCoreEnthalpyJoules(double coreMantleBoundaryTemperatureKelvin) noexcept {
     const double clampedTemperature = std::max(minimumPhysicalTemperatureKelvin, coreMantleBoundaryTemperatureKelvin);
     return coreSensibleHeatCapacityJoulesPerKelvin * clampedTemperature -
-        innerCoreCrystallizationEnergyJoulesPerKilogram * computeInnerCoreMassKilograms(clampedTemperature);
+           innerCoreCrystallizationEnergyJoulesPerKilogram * computeInnerCoreMassKilograms(clampedTemperature);
 }
 
 double computeCoreEnthalpyDerivativeJoulesPerKelvin(double coreMantleBoundaryTemperatureKelvin) noexcept {
@@ -64,8 +61,8 @@ double computeCoreEnthalpyDerivativeJoulesPerKelvin(double coreMantleBoundaryTem
         return 0.0;
     }
     return coreSensibleHeatCapacityJoulesPerKelvin -
-        innerCoreCrystallizationEnergyJoulesPerKilogram *
-            computeInnerCoreMassDerivativeKilogramsPerKelvin(coreMantleBoundaryTemperatureKelvin);
+           innerCoreCrystallizationEnergyJoulesPerKilogram *
+               computeInnerCoreMassDerivativeKilogramsPerKelvin(coreMantleBoundaryTemperatureKelvin);
 }
 
 double invertCoreTemperatureFromEnthalpyKelvin(double coreEnthalpyJoules) noexcept {
@@ -103,8 +100,8 @@ double invertCoreTemperatureFromEnthalpyKelvin(double coreEnthalpyJoules) noexce
         const double derivative = computeCoreEnthalpyDerivativeJoulesPerKelvin(estimate);
         const double newtonCandidate = estimate - residual / derivative;
         estimate = (newtonCandidate > lowTemperature && newtonCandidate < highTemperature)
-            ? newtonCandidate
-            : 0.5 * (lowTemperature + highTemperature);
+                       ? newtonCandidate
+                       : 0.5 * (lowTemperature + highTemperature);
     }
     return estimate;
 }
@@ -116,17 +113,13 @@ double computeCoreToSurfaceAreaRatio(double planetSurfaceAreaSquareMeters) noexc
     return coreMantleBoundarySurfaceAreaSquareMeters / planetSurfaceAreaSquareMeters;
 }
 
-double computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(
-    double coreMantleBoundaryTemperatureKelvin,
-    double mantlePotentialTemperatureKelvin,
-    double mantleMeltFraction,
-    double coreToSurfaceAreaRatio,
-    double* temperatureJumpDerivativeOut
-) noexcept {
-    if (!std::isfinite(coreMantleBoundaryTemperatureKelvin) ||
-        !std::isfinite(mantlePotentialTemperatureKelvin) ||
-        !std::isfinite(coreToSurfaceAreaRatio) ||
-        coreToSurfaceAreaRatio <= 0.0) {
+double computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(double coreMantleBoundaryTemperatureKelvin,
+                                                                     double mantlePotentialTemperatureKelvin,
+                                                                     double mantleMeltFraction,
+                                                                     double coreToSurfaceAreaRatio,
+                                                                     double* temperatureJumpDerivativeOut) noexcept {
+    if (!std::isfinite(coreMantleBoundaryTemperatureKelvin) || !std::isfinite(mantlePotentialTemperatureKelvin) ||
+        !std::isfinite(coreToSurfaceAreaRatio) || coreToSurfaceAreaRatio <= 0.0) {
         if (temperatureJumpDerivativeOut != nullptr) {
             *temperatureJumpDerivativeOut = 0.0;
         }
@@ -137,17 +130,15 @@ double computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(
     const double temperatureJumpKelvin = coreMantleBoundaryTemperatureKelvin - mantleBaseTemperatureKelvin;
     const double conductiveSurfaceConductance =
         coreMantleBoundaryConductiveTransferCoefficientWattsPerSquareMeterKelvin * coreToSurfaceAreaRatio;
-    const double convectiveSurfacePrefactor =
-        coreMantleBoundaryConvectiveTransferCoefficientWattsPerSquareMeterKelvin *
-        coreToSurfaceAreaRatio *
-        computeCoreMantleBoundaryMagmaBoost(mantleMeltFraction) /
-        std::cbrt(coreMantleBoundaryReferenceTemperatureDifferenceKelvin);
+    const double convectiveSurfacePrefactor = coreMantleBoundaryConvectiveTransferCoefficientWattsPerSquareMeterKelvin *
+                                              coreToSurfaceAreaRatio *
+                                              computeCoreMantleBoundaryMagmaBoost(mantleMeltFraction) /
+                                              std::cbrt(coreMantleBoundaryReferenceTemperatureDifferenceKelvin);
 
     double cubeRootSeed = 0.0;
     double jumpDerivative = 0.0;
     const double fluxAtSurface = evaluateCoreMantleBoundarySurfaceFluxAndDerivative(
-        temperatureJumpKelvin, conductiveSurfaceConductance, convectiveSurfacePrefactor,
-        cubeRootSeed, jumpDerivative);
+        temperatureJumpKelvin, conductiveSurfaceConductance, convectiveSurfacePrefactor, cubeRootSeed, jumpDerivative);
     if (temperatureJumpDerivativeOut != nullptr) {
         *temperatureJumpDerivativeOut = jumpDerivative;
     }

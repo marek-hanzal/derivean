@@ -1,29 +1,19 @@
 #pragma once
 
-#include "material/type/MaterialProperties.hpp"
 #include "material/catalog/type/SilicateMeltVogelFulcherParameters.hpp"
+#include "material/type/MaterialProperties.hpp"
 
 namespace derivean::simulation::material {
 
 constexpr MaterialProperties makeLiquid(
-    std::string_view displayName,
-    RheologyModel rheologyModel,
-    std::uint32_t surfaceColorHex,
-    double surfaceRoughness,
-    double thermalEmissivity,
-    double transparencyFactor,
-    double densityKilogramsPerCubicMeter,
-    double referenceTemperatureKelvin,
-    double thermalConductivityWattsPerMeterKelvin,
-    double specificHeatCapacityJoulesPerKilogramKelvin,
-    double solidusTemperatureKelvin,
-    double liquidusTemperatureKelvin,
-    double latentHeatFusionJoulesPerKilogram,
-    double referenceDynamicViscosityPascalSeconds,
-    double surfaceTensionNewtonsPerMeter,
+    std::string_view displayName, RheologyModel rheologyModel, std::uint32_t surfaceColorHex, double surfaceRoughness,
+    double thermalEmissivity, double transparencyFactor, double densityKilogramsPerCubicMeter,
+    double referenceTemperatureKelvin, double thermalConductivityWattsPerMeterKelvin,
+    double specificHeatCapacityJoulesPerKilogramKelvin, double solidusTemperatureKelvin,
+    double liquidusTemperatureKelvin, double latentHeatFusionJoulesPerKilogram,
+    double referenceDynamicViscosityPascalSeconds, double surfaceTensionNewtonsPerMeter,
     SilicateMeltVogelFulcherParameters vogelFulcherParameters,
-    double refractiveIndexRelativeToAir = MaterialProperties{}.refractiveIndexRelativeToAir
-) noexcept {
+    double refractiveIndexRelativeToAir = MaterialProperties{}.refractiveIndexRelativeToAir) noexcept {
     MaterialProperties properties{};
     properties.displayName = displayName;
     properties.phase = MaterialPhase::Liquid;

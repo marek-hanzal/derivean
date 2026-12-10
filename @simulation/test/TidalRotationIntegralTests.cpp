@@ -13,7 +13,8 @@ namespace derivean::simulation::test {
 int runTidalRotationIntegralTests() {
     int failureCount = 0;
 
-    // Issue #139: Tidal rotation integral quadratic Taylor coefficient (-2/169), branch-boundary continuity, and analytic agreement.
+    // Issue #139: Tidal rotation integral quadratic Taylor coefficient (-2/169), branch-boundary continuity, and
+    // analytic agreement.
     const astronomy::PlanetaryOrbitConfiguration baseConfiguration{};
     const double normalizedInitialDistance =
         baseConfiguration.initialEarthMoonDistanceMeters / baseConfiguration.presentEarthMoonDistanceMeters;
@@ -21,10 +22,10 @@ int runTidalRotationIntegralTests() {
     const double normalizedDistancePowerRatePerSecond =
         (1.0 - normalizedDistancePowerZero) / baseConfiguration.tidalCalibrationHorizonSeconds;
     const double totalMass = baseConfiguration.earthMassKilograms + baseConfiguration.moonMassKilograms;
-    const double reducedMass =
-        (baseConfiguration.earthMassKilograms * baseConfiguration.moonMassKilograms) / totalMass;
+    const double reducedMass = (baseConfiguration.earthMassKilograms * baseConfiguration.moonMassKilograms) / totalMass;
     const double orbitalAngularMomentumScale =
-        (reducedMass * std::sqrt(testGravitationalConstant * totalMass * baseConfiguration.presentEarthMoonDistanceMeters)) /
+        (reducedMass *
+         std::sqrt(testGravitationalConstant * totalMass * baseConfiguration.presentEarthMoonDistanceMeters)) /
         baseConfiguration.earthMomentOfInertiaKilogramMetersSquared;
 
     const std::array<double, 2> probeInitialAgesSeconds{0.0, baseConfiguration.tidalCalibrationHorizonSeconds};
@@ -47,13 +48,13 @@ int runTidalRotationIntegralTests() {
         for (const double targetRelativeProgress : probeRelativeProgressValues) {
             const double stepDurationSeconds =
                 (targetRelativeProgress * normalizedDistancePowerStart) / normalizedDistancePowerRatePerSecond;
-            const auto evaluatedState =
-                astronomy::evaluatePlanetaryAstronomy(epochConfiguration, stepDurationSeconds);
+            const auto evaluatedState = astronomy::evaluatePlanetaryAstronomy(epochConfiguration, stepDurationSeconds);
             const int panelCount = (targetRelativeProgress > 0.05) ? 16 : 1;
             const double referenceSpinPhaseRadians =
                 evaluateFourPointQuadratureSpinPhaseRadians(epochConfiguration, stepDurationSeconds, panelCount);
             const double relativeSpinPhaseError =
-                std::abs(evaluatedState.integratedSpinAngleRadians - referenceSpinPhaseRadians) / referenceSpinPhaseRadians;
+                std::abs(evaluatedState.integratedSpinAngleRadians - referenceSpinPhaseRadians) /
+                referenceSpinPhaseRadians;
             maximumQuadratureRelativeError = std::max(maximumQuadratureRelativeError, relativeSpinPhaseError);
         }
 
@@ -79,10 +80,9 @@ int runTidalRotationIntegralTests() {
                 epochConfiguration, aboveBoundaryDurationSeconds, boundaryPanelCount);
             const double expectedBelowReferenceRate = expectedBelowPhaseRadians / belowBoundaryDurationSeconds;
             const double expectedAboveReferenceRate = expectedAbovePhaseRadians / aboveBoundaryDurationSeconds;
-            const double boundaryContinuityError =
-                std::abs((aboveBoundaryMeanRate - belowBoundaryMeanRate) -
-                         (expectedAboveReferenceRate - expectedBelowReferenceRate)) /
-                expectedBelowReferenceRate;
+            const double boundaryContinuityError = std::abs((aboveBoundaryMeanRate - belowBoundaryMeanRate) -
+                                                            (expectedAboveReferenceRate - expectedBelowReferenceRate)) /
+                                                   expectedBelowReferenceRate;
             maximumBoundaryContinuityError = std::max(maximumBoundaryContinuityError, boundaryContinuityError);
 
             if (initialAgeSeconds == baseConfiguration.tidalCalibrationHorizonSeconds &&
@@ -123,14 +123,14 @@ int runTidalRotationIntegralTests() {
             normalizedDistancePowerZero + normalizedDistancePowerRatePerSecond * largeSpanDurationSeconds;
         const double analyticIntegral =
             (13.0 / (14.0 * normalizedDistancePowerRatePerSecond)) *
-            (std::pow(normalizedDistancePowerEnd, 14.0 / 13.0) -
-             std::pow(normalizedDistancePowerZero, 14.0 / 13.0));
+            (std::pow(normalizedDistancePowerEnd, 14.0 / 13.0) - std::pow(normalizedDistancePowerZero, 14.0 / 13.0));
         const double analyticSpinPhaseRadians =
             (baseConfiguration.presentSiderealAngularVelocityRadiansPerSecond + orbitalAngularMomentumScale) *
                 largeSpanDurationSeconds -
             orbitalAngularMomentumScale * analyticIntegral;
         const double largeSpanRelativeError =
-            std::abs(evaluatedLargeState.integratedSpinAngleRadians - analyticSpinPhaseRadians) / analyticSpinPhaseRadians;
+            std::abs(evaluatedLargeState.integratedSpinAngleRadians - analyticSpinPhaseRadians) /
+            analyticSpinPhaseRadians;
         maximumLargeSpanRelativeError = std::max(maximumLargeSpanRelativeError, largeSpanRelativeError);
     }
 
@@ -150,18 +150,18 @@ int runTidalRotationIntegralTests() {
         zeroDurationState.integratedSpinAngleRadians == 0.0 &&
         std::isfinite(constantDistanceState.integratedSpinAngleRadians) &&
         std::abs(constantDistanceState.integratedSpinAngleRadians - expectedConstantDistancePhaseRadians) /
-                expectedConstantDistancePhaseRadians < 1.0e-14 &&
+                expectedConstantDistancePhaseRadians <
+            1.0e-14 &&
         std::isfinite(clampedInitialDistanceState.integratedSpinAngleRadians) &&
         clampedInitialDistanceState.integratedSpinAngleRadians > 0.0;
 
     requireSimulationCondition(failureCount,
-        maximumQuadratureRelativeError < 1.0e-14 &&
-            maximumBoundaryContinuityError < 1.0e-14 &&
-            maximumBoundarySemigroupError < 1.0e-14 &&
-            presentTaylorBoundaryAbsoluteJumpRadians < 1.0e-5 &&
-            maximumLargeSpanRelativeError < 1.0e-13 &&
-            edgeCasesValid,
-        "#139: Tidal rotation integral matches quadrature/analytic references across all branches (-2/169 Taylor, small-x expm1, large-x antiderivative)");
+                               maximumQuadratureRelativeError < 1.0e-14 && maximumBoundaryContinuityError < 1.0e-14 &&
+                                   maximumBoundarySemigroupError < 1.0e-14 &&
+                                   presentTaylorBoundaryAbsoluteJumpRadians < 1.0e-5 &&
+                                   maximumLargeSpanRelativeError < 1.0e-13 && edgeCasesValid,
+                               "#139: Tidal rotation integral matches quadrature/analytic references across all "
+                               "branches (-2/169 Taylor, small-x expm1, large-x antiderivative)");
 
     return failureCount;
 }

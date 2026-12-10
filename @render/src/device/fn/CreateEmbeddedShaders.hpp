@@ -13,14 +13,10 @@ inline constexpr SDL_GPUShaderFormat embeddedGpuShaderFormat = SDL_GPU_SHADERFOR
 inline constexpr SDL_GPUShaderFormat embeddedGpuShaderFormat = SDL_GPU_SHADERFORMAT_DXIL;
 #endif
 
-[[nodiscard]] SDL_GPUShader* createEmbeddedGraphicsShader(
-    SDL_GPUDevice* gpuDevice,
-    const ShaderLoadSpecification& specification
-) noexcept;
+[[nodiscard]] SDL_GPUShader* createEmbeddedGraphicsShader(SDL_GPUDevice* gpuDevice,
+                                                          const ShaderLoadSpecification& specification) noexcept;
 
 [[nodiscard]] SDL_GPUComputePipeline* createEmbeddedGpuComputePipeline(
-    SDL_GPUDevice* gpuDevice,
-    const ComputePipelineSpecification& specification
-) noexcept;
+    SDL_GPUDevice* gpuDevice, const ComputePipelineSpecification& specification) noexcept;
 
 } // namespace derivean::render::device

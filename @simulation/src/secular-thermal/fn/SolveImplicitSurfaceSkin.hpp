@@ -9,12 +9,8 @@ namespace derivean::simulation::secularThermal {
 // using the single-owner constitutive laws from EvaluateMantleEnthalpy.hpp.
 // Returns converged=false on invalid inputs (dt <= 0, NaN) or if residual fails physical flux tolerance.
 [[nodiscard]] ImplicitSurfaceSkinSolution solveImplicitSurfaceSkinTemperatureKelvin(
-    double previousSurfaceTemperatureKelvin,
-    double mantlePotentialTemperatureKelvin,
-    double mantleMeltFraction,
-    double absorbedSolarFluxWattsPerSquareMeter,
-    double maximumAllowableGeothermalFluxWattsPerSquareMeter,
-    double stepDeltaSeconds
-) noexcept;
+    double previousSurfaceTemperatureKelvin, double mantlePotentialTemperatureKelvin, double mantleMeltFraction,
+    double absorbedSolarFluxWattsPerSquareMeter, double maximumAllowableGeothermalFluxWattsPerSquareMeter,
+    double stepDeltaSeconds) noexcept;
 
 } // namespace derivean::simulation::secularThermal

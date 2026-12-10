@@ -17,7 +17,10 @@
 namespace derivean::application {
 
 SurfaceCoolingWorker::SurfaceCoolingWorker()
-    : worker_([this](std::stop_token stop) { run(stop); }) {}
+    : worker_([this](std::stop_token stop) {
+          run(stop);
+      }) {
+}
 
 SurfaceCoolingWorker::~SurfaceCoolingWorker() {
     worker_.request_stop();
@@ -63,15 +66,19 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
     simulation::ParallelExecutor executor{};
     if (performanceWorkers) {
         executor = {&*performanceWorkers, performanceWorkers->workerCount() + 1U,
-            [](void* context, std::size_t count, simulation::ParallelExecutor::Task task, void* taskContext) {
-                static_cast<NativeThreadPool*>(context)->executeParallelFor(static_cast<std::uint32_t>(count),
-                    [=](std::uint32_t item, std::uint32_t slot) { task(taskContext, item, slot); });
-            }};
+                    [](void* context, std::size_t count, simulation::ParallelExecutor::Task task, void* taskContext) {
+                        static_cast<NativeThreadPool*>(context)->executeParallelFor(
+                            static_cast<std::uint32_t>(count), [=](std::uint32_t item, std::uint32_t slot) {
+                                task(taskContext, item, slot);
+                            });
+                    }};
     }
     SurfaceCoolingSession session;
     std::optional<simulation::secularThermal::SecularThermalPlanetState> secularCanonicalSession;
     std::unique_lock lock(mutex_);
-    while (wake_.wait(lock, stop, [&] { return pendingRequest_.has_value(); }) && !stop.stop_requested()) {
+    while (wake_.wait(lock, stop, [&] {
+        return pendingRequest_.has_value();
+    }) && !stop.stop_requested()) {
         const auto request = *std::exchange(pendingRequest_, std::nullopt);
         const auto revision = revision_;
         const bool reset = std::exchange(resetSession_, false);
@@ -89,7 +96,8 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
             result = sampleSurfaceCooling(session, request, cancellation, executor);
             if (result && request.evaluateSecularThermal && !cancellation.stop_requested()) {
                 const double targetSeconds = std::max(0.0, simulation::time::toTotalSeconds(request.clock));
-                const bool needsReinitialize = !secularCanonicalSession ||
+                const bool needsReinitialize =
+                    !secularCanonicalSession ||
                     secularCanonicalSession->configuration.impactSeed != request.impactSeed ||
                     secularCanonicalSession->configuration.subdivisionLevel != request.secularSubdivisionLevel ||
                     targetSeconds < secularCanonicalSession->elapsedSeconds;
@@ -102,14 +110,15 @@ void SurfaceCoolingWorker::run(std::stop_token stop) {
                 simulation::secularThermal::SecularThermalPlanetState sampledState{};
                 const bool canonicalAdvanced = simulation::secularThermal::advanceSecularThermalCanonicalSteps(
                     *secularCanonicalSession, targetSeconds, cancellation);
-                const bool sampled = canonicalAdvanced &&
-                    simulation::secularThermal::sampleSecularThermalPlanetAtTarget(
-                        *secularCanonicalSession, targetSeconds, sampledState, cancellation);
+                const bool sampled =
+                    canonicalAdvanced && simulation::secularThermal::sampleSecularThermalPlanetAtTarget(
+                                             *secularCanonicalSession, targetSeconds, sampledState, cancellation);
                 if (sampled) {
                     secularResult = std::move(sampledState);
                 } else {
                     if (!cancellation.stop_requested()) {
-                        std::fprintf(stderr, "[surface] Secular thermal step failed for target %.3f s\n", targetSeconds);
+                        std::fprintf(stderr, "[surface] Secular thermal step failed for target %.3f s\n",
+                                     targetSeconds);
                     }
                     result.reset();
                 }

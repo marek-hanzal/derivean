@@ -9,22 +9,25 @@
 #include <span>
 #include <vector>
 
-namespace Rml { class Element; class ElementDocument; }
+namespace Rml {
+class Element;
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application {
 
 class PlanetEventMapControls final : public Rml::EventListener {
-public:
+  public:
     ~PlanetEventMapControls() override;
     bool initialize(Rml::ElementDocument& document);
 
     void publish(bool opened, const engine::camera::CameraState& camera, glm::vec2 viewportSizePixels,
-        float displayDensity, std::span<const engine::planetEvent::PlanetEvent> events,
-        double frameDeltaSeconds = 0.0);
+                 float displayDensity, std::span<const engine::planetEvent::PlanetEvent> events,
+                 double frameDeltaSeconds = 0.0);
     [[nodiscard]] std::optional<PlanetEventMapAction> takeAction() noexcept;
     void ProcessEvent(Rml::Event& event) override;
 
-private:
+  private:
     struct EventPin {
         Rml::Element* button;
         std::vector<std::string> eventIdentifiers;

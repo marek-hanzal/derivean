@@ -8,7 +8,7 @@
 
 namespace derivean::simulation::postImpact {
 
-[[nodiscard]] std::optional<PostImpactCoolingSetup> buildPostImpactCoolingSetup(std::uint32_t samplesPerDoubling,
-    PostImpactPhaseLaw phaseLaw = PostImpactPhaseLaw::ShallowReference);
+[[nodiscard]] std::optional<PostImpactCoolingSetup> buildPostImpactCoolingSetup(
+    std::uint32_t samplesPerDoubling, PostImpactPhaseLaw phaseLaw = PostImpactPhaseLaw::ShallowReference);
 
 } // namespace derivean::simulation::postImpact

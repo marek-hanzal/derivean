@@ -11,7 +11,9 @@ namespace derivean::simulation::astronomy {
 inline constexpr double lunarGeometricAlbedo = 0.12;
 
 [[nodiscard]] inline double computeLunarScatteringPhaseFactor(double phaseAngleRadians) noexcept {
-    if (phaseAngleRadians == 0.0) return 1.0;
+    if (phaseAngleRadians == 0.0) {
+        return 1.0;
+    }
 
     // The scattering factor inferred from Krisciunas and Schaefer's disk phase
     // law bottoms out near 155 degrees. Hold it there for thinner crescents
@@ -25,8 +27,8 @@ inline constexpr double lunarGeometricAlbedo = 0.12;
     const double measuredDiskPhase = std::pow(10.0, -0.4 * magnitudeChange);
     // Disk integral for a distant observer of a Lommel–Seeliger sphere,
     // normalized to full Moon (Muinonen and Lumme, see credits).
-    const double uncalibratedDiskPhase = 1.0 + std::sin(halfAngle) * std::tan(halfAngle) *
-        std::log(std::tan(halfAngle / 2.0));
+    const double uncalibratedDiskPhase =
+        1.0 + std::sin(halfAngle) * std::tan(halfAngle) * std::log(std::tan(halfAngle / 2.0));
     return measuredDiskPhase / uncalibratedDiskPhase;
 }
 

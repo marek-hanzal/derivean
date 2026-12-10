@@ -1,7 +1,7 @@
 #pragma once
 
-#include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
 #include "post-impact-lid-deformation/schema/PostImpactLidDeformation.hpp"
+#include "post-impact-planet/constant/PostImpactPlanetResolution.hpp"
 #include "post-impact-planet/schema/RegionalCoolingColumn.hpp"
 
 #include <array>

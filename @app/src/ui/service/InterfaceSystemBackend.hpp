@@ -5,7 +5,7 @@
 namespace derivean::application::ui {
 
 class InterfaceSystemBackend final : public Rml::SystemInterface {
-public:
+  public:
     double GetElapsedTime() override;
     bool LogMessage(Rml::Log::Type messageType, const Rml::String& message) override;
 };

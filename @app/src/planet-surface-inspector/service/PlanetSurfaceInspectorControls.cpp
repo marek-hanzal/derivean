@@ -9,7 +9,9 @@ namespace derivean::application::ui {
 
 PlanetSurfaceInspectorControls::~PlanetSurfaceInspectorControls() {
     for (auto* tab : tabs_) {
-        if (tab) tab->RemoveEventListener(Rml::EventId::Click, this);
+        if (tab) {
+            tab->RemoveEventListener(Rml::EventId::Click, this);
+        }
     }
 }
 
@@ -30,10 +32,16 @@ bool PlanetSurfaceInspectorControls::attach(Rml::ElementDocument& document) {
     for (std::size_t index = 0; index < tabs_.size(); ++index) {
         tabs_[index] = document.GetElementById(tabNames[index]);
         pages_[index] = document.GetElementById(pageNames[index]);
-        if (!tabs_[index] || !pages_[index]) return false;
+        if (!tabs_[index] || !pages_[index]) {
+            return false;
+        }
     }
-    if (!header_ || !inspector_ || !scroll_) return false;
-    for (auto* tab : tabs_) tab->AddEventListener(Rml::EventId::Click, this);
+    if (!header_ || !inspector_ || !scroll_) {
+        return false;
+    }
+    for (auto* tab : tabs_) {
+        tab->AddEventListener(Rml::EventId::Click, this);
+    }
     return true;
 }
 

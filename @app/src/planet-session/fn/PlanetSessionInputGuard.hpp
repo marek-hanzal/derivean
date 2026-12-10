@@ -6,12 +6,8 @@
 
 namespace derivean::application {
 
-[[nodiscard]] inline bool isKeyBlockedByGlobeLock(
-    const SDL_Event& event,
-    PlanetSessionStage sessionStage,
-    bool navigationOpened,
-    bool generationFailed
-) noexcept {
+[[nodiscard]] inline bool isKeyBlockedByGlobeLock(const SDL_Event& event, PlanetSessionStage sessionStage,
+                                                  bool navigationOpened, bool generationFailed) noexcept {
     if (!navigationOpened || event.type != SDL_EVENT_KEY_DOWN) {
         return false;
     }

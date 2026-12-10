@@ -8,8 +8,9 @@
 
 namespace derivean::simulation::time {
 
-inline constexpr double kMacroEpochAdvanceThresholdSeconds = 86400.0;       // Exact 1 day
-inline constexpr double kLocalClockRolloverThresholdSeconds = 86400.0;      // Exact 1 day (5.184e6 ticks @ 60 Hz; exact multiple of 128 s, ulp <= 1.46e-11 s)
+inline constexpr double kMacroEpochAdvanceThresholdSeconds = 86400.0; // Exact 1 day
+inline constexpr double kLocalClockRolloverThresholdSeconds =
+    86400.0; // Exact 1 day (5.184e6 ticks @ 60 Hz; exact multiple of 128 s, ulp <= 1.46e-11 s)
 
 // Exact error-free sum (Knuth 1997, TAOCP Vol. 2, §4.2.2, Theorem B: TwoSum) returning a
 // non-overlapping pair (epochSeconds, localSeconds) where epochSeconds + localSeconds equals
@@ -57,8 +58,7 @@ inline SimulationClock advanceSimulationClock(const SimulationClock& clock, doub
         updatedClock.localSeconds += deltaSeconds;
     }
     if (std::abs(updatedClock.localSeconds) >= kLocalClockRolloverThresholdSeconds) {
-        const SimulationClock rolledClock =
-            computeErrorFreeSum(updatedClock.epochSeconds, updatedClock.localSeconds);
+        const SimulationClock rolledClock = computeErrorFreeSum(updatedClock.epochSeconds, updatedClock.localSeconds);
         updatedClock.epochSeconds = rolledClock.epochSeconds;
         updatedClock.localSeconds = rolledClock.localSeconds;
     }
@@ -67,10 +67,8 @@ inline SimulationClock advanceSimulationClock(const SimulationClock& clock, doub
 
 // Returns the signed elapsed duration (endClock - startClock) [s] with full local precision even
 // at 4.5 Gyr epochs and across differing (epochSeconds, localSeconds) splits.
-inline double computeSimulationClockDifferenceSeconds(
-    const SimulationClock& endClock,
-    const SimulationClock& startClock
-) noexcept {
+inline double computeSimulationClockDifferenceSeconds(const SimulationClock& endClock,
+                                                      const SimulationClock& startClock) noexcept {
     if (endClock.epochSeconds == startClock.epochSeconds) {
         return endClock.localSeconds - startClock.localSeconds;
     }
@@ -83,10 +81,7 @@ inline double computeSimulationClockDifferenceSeconds(
 }
 
 // Exact total ordering on represented physical instants (-1 if left < right, 0 if equal, +1 if left > right).
-inline int compareSimulationClocks(
-    const SimulationClock& leftClock,
-    const SimulationClock& rightClock
-) noexcept {
+inline int compareSimulationClocks(const SimulationClock& leftClock, const SimulationClock& rightClock) noexcept {
     if (leftClock.epochSeconds == rightClock.epochSeconds) {
         if (leftClock.localSeconds < rightClock.localSeconds) {
             return -1;
@@ -113,10 +108,7 @@ inline int compareSimulationClocks(
     return 0;
 }
 
-inline bool areSimulationClocksEqual(
-    const SimulationClock& leftClock,
-    const SimulationClock& rightClock
-) noexcept {
+inline bool areSimulationClocksEqual(const SimulationClock& leftClock, const SimulationClock& rightClock) noexcept {
     return compareSimulationClocks(leftClock, rightClock) == 0;
 }
 
@@ -134,8 +126,7 @@ inline SimulationClock clampNonNegativeSimulationClock(const SimulationClock& cl
 // residual precision around epochSeconds and the 53-bit FP64 ULP of localSeconds.
 inline double computeSimulationClockResolutionSeconds(const SimulationClock& clock) noexcept {
     constexpr double kDoubleEpsilon = std::numeric_limits<double>::epsilon();
-    const double epochResidualResolutionSeconds =
-        std::abs(clock.epochSeconds) * (kDoubleEpsilon * kDoubleEpsilon);
+    const double epochResidualResolutionSeconds = std::abs(clock.epochSeconds) * (kDoubleEpsilon * kDoubleEpsilon);
     const double localResolutionSeconds = std::abs(clock.localSeconds) * kDoubleEpsilon;
     return std::max({
         epochResidualResolutionSeconds,
@@ -146,10 +137,8 @@ inline double computeSimulationClockResolutionSeconds(const SimulationClock& clo
 
 // Preserves a high-precision SimulationClock whenever its mirrored scalar total matches, while safely
 // adopting direct legacy scalar assignments (e.g. test fixtures setting elapsedSimulationSeconds directly).
-inline SimulationClock resolveSynchronizedSimulationClock(
-    const SimulationClock& storedClock,
-    double mirroredTotalSeconds
-) noexcept {
+inline SimulationClock resolveSynchronizedSimulationClock(const SimulationClock& storedClock,
+                                                          double mirroredTotalSeconds) noexcept {
     if (mirroredTotalSeconds != toTotalSeconds(storedClock)) {
         return makeSimulationClock(mirroredTotalSeconds);
     }

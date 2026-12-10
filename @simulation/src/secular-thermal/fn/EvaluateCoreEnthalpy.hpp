@@ -27,8 +27,7 @@ namespace derivean::simulation::secularThermal {
 
 // Magma-ocean convective boundary-layer transfer enhancement factor (1 in solid mantle, up to boost in full melt).
 [[nodiscard]] inline double computeCoreMantleBoundaryMagmaBoost(double mantleMeltFraction) noexcept {
-    return 1.0 + (coreMantleBoundaryMagmaOceanTransferBoostFactor - 1.0) *
-        std::clamp(mantleMeltFraction, 0.0, 1.0);
+    return 1.0 + (coreMantleBoundaryMagmaOceanTransferBoostFactor - 1.0) * std::clamp(mantleMeltFraction, 0.0, 1.0);
 }
 
 // Halley-refined cube root using a positive warm-start seed within [0.5, 2] of value, falling back to std::cbrt.
@@ -52,13 +51,11 @@ namespace derivean::simulation::secularThermal {
 
 // Single-owner bidirectional CMB flux law projected to unit planetary surface area:
 // Fourier conduction for both signs of dT plus supercritical dT^(4/3) convection strictly for unstable dT > 0.
-[[nodiscard]] inline double evaluateCoreMantleBoundarySurfaceFluxAndDerivative(
-    double temperatureJumpKelvin,
-    double conductiveSurfaceConductance,
-    double convectiveSurfacePrefactor,
-    double& cubeRootSeedInOut,
-    double& jumpDerivativeOut
-) noexcept {
+[[nodiscard]] inline double evaluateCoreMantleBoundarySurfaceFluxAndDerivative(double temperatureJumpKelvin,
+                                                                               double conductiveSurfaceConductance,
+                                                                               double convectiveSurfacePrefactor,
+                                                                               double& cubeRootSeedInOut,
+                                                                               double& jumpDerivativeOut) noexcept {
     double flux = conductiveSurfaceConductance * temperatureJumpKelvin;
     double derivative = conductiveSurfaceConductance;
     if (temperatureJumpKelvin > 0.0 && convectiveSurfacePrefactor > 0.0) {
@@ -75,13 +72,10 @@ namespace derivean::simulation::secularThermal {
 // Core-mantle boundary heat flux projected to unit planetary surface area [W/m^2]
 // so integrating over actual mesh surface area equals 4*pi*R_CMB^2 * q_CMB identically.
 [[nodiscard]] double computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(
-    double coreMantleBoundaryTemperatureKelvin,
-    double mantlePotentialTemperatureKelvin,
-    double mantleMeltFraction,
-    double coreToSurfaceAreaRatio =
-        coreMantleBoundarySurfaceAreaSquareMeters /
-        (4.0 * 3.14159265358979323846 * planetReferenceRadiusMeters * planetReferenceRadiusMeters),
-    double* temperatureJumpDerivativeOut = nullptr
-) noexcept;
+    double coreMantleBoundaryTemperatureKelvin, double mantlePotentialTemperatureKelvin, double mantleMeltFraction,
+    double coreToSurfaceAreaRatio = coreMantleBoundarySurfaceAreaSquareMeters /
+                                    (4.0 * 3.14159265358979323846 * planetReferenceRadiusMeters *
+                                     planetReferenceRadiusMeters),
+    double* temperatureJumpDerivativeOut = nullptr) noexcept;
 
 } // namespace derivean::simulation::secularThermal

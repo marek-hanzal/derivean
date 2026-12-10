@@ -18,19 +18,23 @@ namespace derivean::application::test {
 
 namespace {
 
-[[nodiscard]] bool sameThermalSample(const simulation::postImpact::PostImpactPlanetCooling& first, const simulation::postImpact::PostImpactPlanetCooling& second) {
-    if (first.origin != second.origin ||
-        first.lidBoundaryLoads != second.lidBoundaryLoads ||
+[[nodiscard]] bool sameThermalSample(const simulation::postImpact::PostImpactPlanetCooling& first,
+                                     const simulation::postImpact::PostImpactPlanetCooling& second) {
+    if (first.origin != second.origin || first.lidBoundaryLoads != second.lidBoundaryLoads ||
         first.surfaceTemperaturesKelvin != second.surfaceTemperaturesKelvin ||
         first.radiatedEnergyJoules != second.radiatedEnergyJoules ||
         first.transferredHeatFromWarmRegionsJoules != second.transferredHeatFromWarmRegionsJoules ||
-        first.lidDeformation != second.lidDeformation ||
-        first.lidTransport != second.lidTransport || first.meltCooling != second.meltCooling) return false;
+        first.lidDeformation != second.lidDeformation || first.lidTransport != second.lidTransport ||
+        first.meltCooling != second.meltCooling) {
+        return false;
+    }
     for (std::size_t region = 0; region < first.surfaceContraction.size(); ++region) {
         const auto& left = first.surfaceContraction[region];
         const auto& right = second.surfaceContraction[region];
         if (left.solidDepthMeters != right.solidDepthMeters ||
-            left.volumeChangeCubicMetersPerSquareMeter != right.volumeChangeCubicMetersPerSquareMeter) return false;
+            left.volumeChangeCubicMetersPerSquareMeter != right.volumeChangeCubicMetersPerSquareMeter) {
+            return false;
+        }
     }
     return true;
 }
@@ -48,10 +52,9 @@ namespace {
     const auto timeout = std::chrono::steady_clock::now() + 5s;
     while (std::chrono::steady_clock::now() < timeout) {
         if (const auto snapshot = worker.takeReady()) {
-            return simulation::time::areSimulationClocksEqual(snapshot->clock, replacementClock) &&
-                snapshot->cooling &&
-                snapshot->cooling->origin.impactSeed == alternateSeed &&
-                snapshot->cooling->radiatedEnergyJoules > 0.0;
+            return simulation::time::areSimulationClocksEqual(snapshot->clock, replacementClock) && snapshot->cooling &&
+                   snapshot->cooling->origin.impactSeed == alternateSeed &&
+                   snapshot->cooling->radiatedEnergyJoules > 0.0;
         }
         std::this_thread::sleep_for(1ms);
     }
@@ -73,22 +76,23 @@ namespace {
         }
         return std::nullopt;
     };
-    const auto sameSecular = [](
-        const simulation::secularThermal::SecularThermalPlanetState& first,
-        const simulation::secularThermal::SecularThermalPlanetState& second
-    ) {
-        if (first.elapsedSeconds != second.elapsedSeconds ||
-            first.cells.size() != second.cells.size() ||
+    const auto sameSecular = [](const simulation::secularThermal::SecularThermalPlanetState& first,
+                                const simulation::secularThermal::SecularThermalPlanetState& second) {
+        if (first.elapsedSeconds != second.elapsedSeconds || first.cells.size() != second.cells.size() ||
             first.core.coreMantleBoundaryTemperatureKelvin != second.core.coreMantleBoundaryTemperatureKelvin ||
             first.ledger.relativeEnergyBalanceResidual != second.ledger.relativeEnergyBalanceResidual) {
             return false;
         }
         for (std::size_t cellIndex = 0U; cellIndex < first.cells.size(); ++cellIndex) {
             if (first.cells[cellIndex].surfaceTemperatureKelvin != second.cells[cellIndex].surfaceTemperatureKelvin ||
-                first.cells[cellIndex].mantlePotentialTemperatureKelvin != second.cells[cellIndex].mantlePotentialTemperatureKelvin ||
-                first.cells[cellIndex].lowerMantlePotentialTemperatureKelvin != second.cells[cellIndex].lowerMantlePotentialTemperatureKelvin ||
-                first.cells[cellIndex].mantleConvectionPotentialPascals != second.cells[cellIndex].mantleConvectionPotentialPascals ||
-                first.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond != second.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond) {
+                first.cells[cellIndex].mantlePotentialTemperatureKelvin !=
+                    second.cells[cellIndex].mantlePotentialTemperatureKelvin ||
+                first.cells[cellIndex].lowerMantlePotentialTemperatureKelvin !=
+                    second.cells[cellIndex].lowerMantlePotentialTemperatureKelvin ||
+                first.cells[cellIndex].mantleConvectionPotentialPascals !=
+                    second.cells[cellIndex].mantleConvectionPotentialPascals ||
+                first.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond !=
+                    second.cells[cellIndex].mantleUpwellingVelocityMetersPerSecond) {
                 return false;
             }
         }
@@ -125,12 +129,11 @@ namespace {
     std::this_thread::sleep_for(2ms);
     const auto afterCancel = waitForSnapshot(oneThousandYears);
 
-    return direct && direct->cooling && direct->secularThermal &&
-        midpoint && midpoint->cooling && midpoint->secularThermal &&
-        viaMidpoint && viaMidpoint->cooling && viaMidpoint->secularThermal &&
-        afterCancel && afterCancel->cooling && afterCancel->secularThermal &&
-        sameSecular(*direct->secularThermal, *viaMidpoint->secularThermal) &&
-        sameSecular(*direct->secularThermal, *afterCancel->secularThermal);
+    return direct && direct->cooling && direct->secularThermal && midpoint && midpoint->cooling &&
+           midpoint->secularThermal && viaMidpoint && viaMidpoint->cooling && viaMidpoint->secularThermal &&
+           afterCancel && afterCancel->cooling && afterCancel->secularThermal &&
+           sameSecular(*direct->secularThermal, *viaMidpoint->secularThermal) &&
+           sameSecular(*direct->secularThermal, *afterCancel->secularThermal);
 }
 
 [[nodiscard]] bool verifySeededReplay() {
@@ -145,10 +148,9 @@ namespace {
     const auto switched = sampleSurfaceCooling(session, {{oneDaySeconds}, referenceImpactThermalSeed}, {}, executor);
     const auto direct = evaluateSurfaceCoolingParallel({{oneDaySeconds}, referenceImpactThermalSeed});
     const auto restored = sampleSurfaceCooling(session, initialRequest, {}, executor);
-    return initial && evolved && switched && direct && restored  &&
-        initial->origin == evolved->origin &&
-        evolved->surfaceTemperaturesKelvin != switched->surfaceTemperaturesKelvin &&
-        sameThermalSample(*switched, *direct) && sameThermalSample(*restored, *initial);
+    return initial && evolved && switched && direct && restored && initial->origin == evolved->origin &&
+           evolved->surfaceTemperaturesKelvin != switched->surfaceTemperaturesKelvin &&
+           sameThermalSample(*switched, *direct) && sameThermalSample(*restored, *initial);
 }
 
 } // namespace
@@ -160,22 +162,28 @@ bool verifySurfaceCoolingSession() {
     constexpr double daySeconds = 86400.0;
     SurfaceCoolingSession session;
     bool checkpoints = true;
-    for (const double ageSeconds : {daySeconds, 14.0 * daySeconds, 18.0 * daySeconds, 24.0 * daySeconds, 24.0 * daySeconds + 0.25}) {
+    for (const double ageSeconds :
+         {daySeconds, 14.0 * daySeconds, 18.0 * daySeconds, 24.0 * daySeconds, 24.0 * daySeconds + 0.25}) {
         const auto current = sampleSurfaceCooling(session, {{ageSeconds}}, {}, executor);
         const auto replay = evaluateSurfaceCoolingParallel({{ageSeconds}});
         checkpoints &= current && replay && sameThermalSample(*current, *replay);
     }
-    if (!session.planet || !session.readings) return false;
+    if (!session.planet || !session.readings) {
+        return false;
+    }
     const auto before = session.planet->cursor.ageSeconds;
     std::size_t dispatched = 0U;
-    const simulation::ParallelExecutor trackDispatch{&dispatched, 1U,
+    const simulation::ParallelExecutor trackDispatch{
+        &dispatched, 1U,
         [](void* context, std::size_t count, simulation::ParallelExecutor::Task task, void* taskContext) {
             ++*static_cast<std::size_t*>(context);
-            for (std::size_t item = 0; item < count; ++item) task(taskContext, item, 0U);
+            for (std::size_t item = 0; item < count; ++item) {
+                task(taskContext, item, 0U);
+            }
         }};
     const auto cached = sampleSurfaceCooling(session, {{24.0 * daySeconds + 0.25}}, {}, trackDispatch);
     const bool usesCachedPlanet = dispatched == 0U && cached && session.planet->cursor.ageSeconds == before &&
-        cached->radiatedEnergyJoules == session.readings->radiatedEnergyJoules;
+                                  cached->radiatedEnergyJoules == session.readings->radiatedEnergyJoules;
 
     const double seekAge = 24.0 * daySeconds + 0.125;
     const auto sought = sampleSurfaceCooling(session, {{seekAge}}, {}, trackDispatch);
@@ -188,34 +196,42 @@ bool verifySurfaceCoolingSession() {
             std::array<std::atomic<int>, 642> visits{};
             std::array<std::atomic<int>, 4> active{};
             workers.executeParallelFor(batch, [&](std::uint32_t item, std::uint32_t slot) {
-                if (item >= batch || slot >= active.size()) { validSlots.store(false); return; }
-                if (active[slot].fetch_add(1) != 0) validSlots.store(false);
+                if (item >= batch || slot >= active.size()) {
+                    validSlots.store(false);
+                    return;
+                }
+                if (active[slot].fetch_add(1) != 0) {
+                    validSlots.store(false);
+                }
                 ++visits[item];
                 --active[slot];
             });
             for (std::uint32_t item = 0; item < batch; ++item) {
-                if (visits[item] != 1) validSlots.store(false);
+                if (visits[item] != 1) {
+                    validSlots.store(false);
+                }
             }
         }
     }
     constexpr double thousandYearsSeconds = 1000.0 * 365.25 * daySeconds;
     const auto late = sampleSurfaceCooling(session, {{thousandYearsSeconds}}, {}, executor);
-    const bool loadedLid = late &&
-        std::ranges::any_of(late->lidBoundaryLoads, [](const auto& boundary) {
-            return boundary.firstForcePerWidthNewtonsPerMeter != 0.0;
-        });
+    const bool loadedLid = late && std::ranges::any_of(late->lidBoundaryLoads, [](const auto& boundary) {
+                               return boundary.firstForcePerWidthNewtonsPerMeter != 0.0;
+                           });
     const auto fractured = sampleSurfaceCooling(session, {{100.0 * thousandYearsSeconds}}, {}, executor);
     const auto& fracturedReplay = sharedHundredThousandYearCooling();
     const bool faultReplay = fractured && fracturedReplay && sameThermalSample(*fractured, *fracturedReplay) &&
-        fractured->lidDeformation && fractured->lidDeformation->shear.contacts.front().bands.front().fractureAgeSeconds;
+                             fractured->lidDeformation &&
+                             fractured->lidDeformation->shear.contacts.front().bands.front().fractureAgeSeconds;
     const bool cancelled = verifySupersededRequest();
     const bool seedReplay = verifySeededReplay();
     const bool secularPathIndependent = verifySecularWorkerPathIndependence();
-    const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots &&
-        cancelled && loadedLid && faultReplay && secularPathIndependent;
-    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded lid=%d seed replay=%d fault replay=%d secular path=%d\n",
-        passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled, loadedLid,
-        seedReplay, faultReplay, secularPathIndependent);
+    const bool passed = seedReplay && checkpoints && usesCachedPlanet && backwardReplay && validSlots && cancelled &&
+                        loadedLid && faultReplay && secularPathIndependent;
+    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d loaded "
+                "lid=%d seed replay=%d fault replay=%d secular path=%d\n",
+                passed ? "PASS" : "FAIL", checkpoints, usesCachedPlanet, backwardReplay, validSlots.load(), cancelled,
+                loadedLid, seedReplay, faultReplay, secularPathIndependent);
     return passed;
 }
 

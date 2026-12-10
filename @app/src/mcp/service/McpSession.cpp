@@ -17,29 +17,41 @@ bool McpSession::poll(const McpTools& tools) {
     constexpr std::size_t maximumLineBytes = 32 * 1024;
     if (!pendingReply.empty()) {
         const auto written = streams.write(pendingReply);
-        if (written < 0) return false;
+        if (written < 0) {
+            return false;
+        }
         pendingReply.erase(0, static_cast<std::size_t>(written));
-        if (written > 0) stalledSince.reset();
+        if (written > 0) {
+            stalledSince.reset();
+        }
         if (written == 0) {
-            if (streams.inputDisconnected()) return false;
+            if (streams.inputDisconnected()) {
+                return false;
+            }
             // Windows can still report queued input after its writer has closed.
             // Bound shutdown even when the pipe cannot yet report the disconnection.
             constexpr auto maximumOutputStall = std::chrono::seconds(10);
             const auto now = std::chrono::steady_clock::now();
-            if (!stalledSince) stalledSince = now;
+            if (!stalledSince) {
+                stalledSince = now;
+            }
             if (now - *stalledSince >= maximumOutputStall) {
                 std::fprintf(stderr, "[mcp] The client stalled on reading stdout. Closing the session.\n");
                 return false;
             }
         }
-        if (!pendingReply.empty()) return true;
+        if (!pendingReply.empty()) {
+            return true;
+        }
     }
 
     auto newline = input.find('\n');
     if (newline == std::string::npos) {
         std::array<char, 4096> chunk;
         const auto received = streams.read(chunk);
-        if (received <= 0) return received == 0;
+        if (received <= 0) {
+            return received == 0;
+        }
         input.append(chunk.data(), static_cast<std::size_t>(received));
         newline = input.find('\n');
     }

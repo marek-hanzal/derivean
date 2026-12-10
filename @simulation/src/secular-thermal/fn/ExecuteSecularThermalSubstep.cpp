@@ -17,16 +17,13 @@
 
 namespace derivean::simulation::secularThermal {
 
-bool executeSecularThermalSubstep(
-    SecularThermalPlanetState& state,
-    double stepDeltaSeconds,
-    double exactEndElapsedSeconds,
-    const astronomy::PlanetaryOrbitConfiguration& orbitConfiguration,
-    const interior::PlanetInteriorConfiguration& interiorConfiguration,
-    SecularThermalSubstepWorkspace& scratch
-) {
-    if (!std::isfinite(stepDeltaSeconds) || stepDeltaSeconds <= 0.0 ||
-        !std::isfinite(exactEndElapsedSeconds) || exactEndElapsedSeconds <= state.elapsedSeconds) {
+bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepDeltaSeconds,
+                                  double exactEndElapsedSeconds,
+                                  const astronomy::PlanetaryOrbitConfiguration& orbitConfiguration,
+                                  const interior::PlanetInteriorConfiguration& interiorConfiguration,
+                                  SecularThermalSubstepWorkspace& scratch) {
+    if (!std::isfinite(stepDeltaSeconds) || stepDeltaSeconds <= 0.0 || !std::isfinite(exactEndElapsedSeconds) ||
+        exactEndElapsedSeconds <= state.elapsedSeconds) {
         return false;
     }
 
@@ -36,20 +33,18 @@ bool executeSecularThermalSubstep(
     const double upperMantleColumnMass = upperMantleMassFraction * mantleColumnMass;
     const double lowerMantleColumnMass = lowerMantleMassFraction * mantleColumnMass;
     const double actualCoreToSurfaceAreaRatio = computeCoreToSurfaceAreaRatio(grid.totalSurfaceAreaSquareMeters);
-    const double minimumUpperMantleEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
-        minimumPhysicalTemperatureKelvin, upperMantleColumnMass);
+    const double minimumUpperMantleEnthalpy =
+        computeMantleColumnEnthalpyJoulesPerSquareMeter(minimumPhysicalTemperatureKelvin, upperMantleColumnMass);
 
-    const double totalRadiogenicEnergyPerSquareMeter = mantleColumnMass *
-        interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
-            interiorConfiguration, state.elapsedSeconds, stepDeltaSeconds);
-    const double upperRadiogenicEnergyPerSquareMeter =
-        upperMantleMassFraction * totalRadiogenicEnergyPerSquareMeter;
+    const double totalRadiogenicEnergyPerSquareMeter =
+        mantleColumnMass * interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
+                               interiorConfiguration, state.elapsedSeconds, stepDeltaSeconds);
+    const double upperRadiogenicEnergyPerSquareMeter = upperMantleMassFraction * totalRadiogenicEnergyPerSquareMeter;
     const double lowerRadiogenicEnergyPerSquareMeter =
         totalRadiogenicEnergyPerSquareMeter - upperRadiogenicEnergyPerSquareMeter;
 
-    const double midpointAgeSeconds = state.configuration.enableEvolvingSolarConstant
-        ? (state.elapsedSeconds + 0.5 * stepDeltaSeconds)
-        : 0.0;
+    const double midpointAgeSeconds =
+        state.configuration.enableEvolvingSolarConstant ? (state.elapsedSeconds + 0.5 * stepDeltaSeconds) : 0.0;
     const double solarConstant =
         astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, midpointAgeSeconds).solarConstantWattsPerSquareMeter;
 
@@ -64,13 +59,8 @@ bool executeSecularThermalSubstep(
             std::max(0.0, (availableUpperEnthalpy - minimumUpperMantleEnthalpy) / stepDeltaSeconds);
 
         const auto skinSolution = solveImplicitSurfaceSkinTemperatureKelvin(
-            cell.surfaceTemperatureKelvin,
-            cell.mantlePotentialTemperatureKelvin,
-            cell.mantleMeltFraction,
-            absorbedSolarFlux,
-            maximumAllowableGeothermalFlux,
-            stepDeltaSeconds
-        );
+            cell.surfaceTemperatureKelvin, cell.mantlePotentialTemperatureKelvin, cell.mantleMeltFraction,
+            absorbedSolarFlux, maximumAllowableGeothermalFlux, stepDeltaSeconds);
         if (!skinSolution.converged) {
             return false;
         }
@@ -92,17 +82,10 @@ bool executeSecularThermalSubstep(
     double stepCoreTransferredEnergyJoules = 0.0;
     if (state.configuration.enableCoreHeatFlux) {
         stepCoreTransferredEnergyJoules = solveCoupledCoreMantleTransferJoules(
-            state.core.coreMantleBoundaryTemperatureKelvin,
-            state.core.coreEnthalpyJoules,
-            scratch.lowerMantleEnthalpies,
-            scratch.lowerMeltFractions,
-            grid.cellAreasSquareMeters,
-            lowerMantleColumnMass,
-            actualCoreToSurfaceAreaRatio,
-            stepDeltaSeconds,
-            scratch.preCoreLowerTemperatures,
-            scratch.coreFluxes
-        );
+            state.core.coreMantleBoundaryTemperatureKelvin, state.core.coreEnthalpyJoules,
+            scratch.lowerMantleEnthalpies, scratch.lowerMeltFractions, grid.cellAreasSquareMeters,
+            lowerMantleColumnMass, actualCoreToSurfaceAreaRatio, stepDeltaSeconds, scratch.preCoreLowerTemperatures,
+            scratch.coreFluxes);
     } else {
         std::fill(scratch.coreFluxes.begin(), scratch.coreFluxes.end(), 0.0);
     }
@@ -113,19 +96,10 @@ bool executeSecularThermalSubstep(
 
     // 3. Apply conservative 2-layer Boussinesq convection advection, lateral diffusion, and vertical mixing.
     if (!applyConservativeMantleTransport(
-            grid,
-            state.configuration,
-            stepDeltaSeconds,
-            state.rootMeanSquareMantleSpeedMetersPerSecond,
-            upperMantleColumnMass,
-            lowerMantleColumnMass,
-            scratch.startConvectionPotentials,
-            scratch.startDynamicViscosities,
-            scratch.upperMantleEnthalpies,
-            scratch.lowerMantleEnthalpies,
-            scratch.upperMantleTemperatures,
-            scratch.lowerMantleTemperatures,
-            scratch.convectionWorkspace)) {
+            grid, state.configuration, stepDeltaSeconds, state.rootMeanSquareMantleSpeedMetersPerSecond,
+            upperMantleColumnMass, lowerMantleColumnMass, scratch.startConvectionPotentials,
+            scratch.startDynamicViscosities, scratch.upperMantleEnthalpies, scratch.lowerMantleEnthalpies,
+            scratch.upperMantleTemperatures, scratch.lowerMantleTemperatures, scratch.convectionWorkspace)) {
         return false;
     }
 
@@ -173,8 +147,9 @@ bool executeSecularThermalSubstep(
         cell.coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter = coreFlux;
         cell.absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux;
         cell.outgoingLongwaveFluxWattsPerSquareMeter = skinSolution.outgoingLongwaveFluxWattsPerSquareMeter;
-        cell.thermalLithosphereThicknessMeters = computeThermalLithosphereThicknessMeters(
-            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, skinSolution.geothermalHeatFluxWattsPerSquareMeter);
+        cell.thermalLithosphereThicknessMeters =
+            computeThermalLithosphereThicknessMeters(nextUpperTemperature, skinSolution.surfaceTemperatureKelvin,
+                                                     skinSolution.geothermalHeatFluxWattsPerSquareMeter);
 
         stepRadiogenicEnergyJoules += totalRadiogenicEnergyPerSquareMeter * cellArea;
         stepSolarAbsorbedEnergyJoules += absorbedSolarFlux * cellArea * stepDeltaSeconds;

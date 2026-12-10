@@ -8,10 +8,10 @@
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 
 #include <array>
@@ -49,13 +49,18 @@ constexpr std::uint32_t transitionVertexCount = surfaceIndicesCount + 4U * cells
     return indices;
 }
 
-
 } // namespace
 
 PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
-    if (transfer_ != nullptr) SDL_ReleaseGPUTransferBuffer(device_, transfer_);
-    if (chunks_ != nullptr) SDL_ReleaseGPUBuffer(device_, chunks_);
-    if (indices_ != nullptr) SDL_ReleaseGPUBuffer(device_, indices_);
+    if (transfer_ != nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device_, transfer_);
+    }
+    if (chunks_ != nullptr) {
+        SDL_ReleaseGPUBuffer(device_, chunks_);
+    }
+    if (indices_ != nullptr) {
+        SDL_ReleaseGPUBuffer(device_, indices_);
+    }
 }
 
 bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -67,9 +72,10 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     skyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, true);
     globePipeline_ = acquireThermalGlobePipeline(graphicsDevice);
     constexpr auto indices = buildSurfaceIndexGrid();
-    indices_ = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_INDEX, indices.data(), sizeof(indices));
-    return surfacePipeline_ != nullptr && skyPipeline_ != nullptr && globePipeline_ != nullptr &&
-        indices_ != nullptr && sky_.initialize(graphicsDevice) && globeStorageBuffers_.initialize(graphicsDevice);
+    indices_ =
+        graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_INDEX, indices.data(), sizeof(indices));
+    return surfacePipeline_ != nullptr && skyPipeline_ != nullptr && globePipeline_ != nullptr && indices_ != nullptr &&
+           sky_.initialize(graphicsDevice) && globeStorageBuffers_.initialize(graphicsDevice);
 }
 
 bool PlanetSurfaceRenderer::uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands) {
@@ -82,14 +88,20 @@ bool PlanetSurfaceRenderer::uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands
         const SDL_GPUBufferCreateInfo storageInformation{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, capacity, 0U};
         const SDL_GPUTransferBufferCreateInfo transferInformation{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, capacity, 0U};
         auto* storage = SDL_CreateGPUBuffer(device_, &storageInformation);
-        if (storage == nullptr) return false;
+        if (storage == nullptr) {
+            return false;
+        }
         auto* transfer = SDL_CreateGPUTransferBuffer(device_, &transferInformation);
         if (transfer == nullptr) {
             SDL_ReleaseGPUBuffer(device_, storage);
             return false;
         }
-        if (transfer_ != nullptr) SDL_ReleaseGPUTransferBuffer(device_, transfer_);
-        if (chunks_ != nullptr) SDL_ReleaseGPUBuffer(device_, chunks_);
+        if (transfer_ != nullptr) {
+            SDL_ReleaseGPUTransferBuffer(device_, transfer_);
+        }
+        if (chunks_ != nullptr) {
+            SDL_ReleaseGPUBuffer(device_, chunks_);
+        }
         chunks_ = storage;
         transfer_ = transfer;
         chunkCapacityBytes_ = capacity;
@@ -111,26 +123,30 @@ bool PlanetSurfaceRenderer::uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands
     return true;
 }
 
-bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
-    const SurfaceExplorer& explorer, const SurfaceChunkStream& stream, double radiusMeters, float surfaceTemperatureKelvin, float aspectRatio,
-    const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
-    SurfaceDepthProjection* depthProjection, bool showVoxelGrid) {
+bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
+                                 SDL_GPUTexture* depthTarget, const SurfaceExplorer& explorer,
+                                 const SurfaceChunkStream& stream, double radiusMeters, float surfaceTemperatureKelvin,
+                                 float aspectRatio, const SpaceSkyLayout& skyLayout,
+                                 const engine::surfaceExplorer::SurfaceRelief* relief,
+                                 SurfaceDepthProjection* depthProjection, bool showVoxelGrid) {
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
     const auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
     selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief);
     const auto viewUp = glm::cross(view.right, view.look);
     const glm::dvec3 sun(skyLayout.sunDirectionAndIrradianceScale);
-    const glm::vec3 localSun(glm::dvec3{glm::dot(sun, explorer.east), glm::dot(sun, explorer.up), glm::dot(sun, explorer.south)});
-    const auto projection = engine::camera::computeReversedZProjectionMatrix(
-        verticalFieldOfView, aspectRatio, 0.06f, 4.0f * outerSurfaceChartExtentMeters);
+    const glm::vec3 localSun(
+        glm::dvec3{glm::dot(sun, explorer.east), glm::dot(sun, explorer.up), glm::dot(sun, explorer.south)});
+    const auto projection = engine::camera::computeReversedZProjectionMatrix(verticalFieldOfView, aspectRatio, 0.06f,
+                                                                             4.0f * outerSurfaceChartExtentMeters);
     if (surfaceTemperatureKelvin != previousSurfaceTemperatureKelvin_) {
         previousSurfaceTemperatureKelvin_ = surfaceTemperatureKelvin;
         emissionRadiance_ = computeSurfaceEmissionRadiance(surfaceTemperatureKelvin);
     }
     PlanetSurfaceUniforms surface{
         projection * glm::lookAt(glm::vec3{0.0f}, glm::vec3(view.look), glm::vec3(viewUp)),
-        {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)}, {localSun, static_cast<float>(cellsPerSurfaceChunkSide)},
+        {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)},
+        {localSun, static_cast<float>(cellsPerSurfaceChunkSide)},
         {emissionRadiance_, skyLayout.sunDirectionAndIrradianceScale.w},
         {explorer.surfaceGridOriginCells, surfaceCellsPerMeter, 0U},
     };
@@ -138,27 +154,36 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         const auto localSphere = [&explorer](glm::vec4 worldSphere) {
             const glm::dvec3 point(worldSphere);
             return glm::vec4(glm::dvec4{glm::dot(point, explorer.east), glm::dot(point, explorer.up),
-                glm::dot(point, explorer.south), worldSphere.w});
+                                        glm::dot(point, explorer.south), worldSphere.w});
         };
         surface.localEclipseGeometry = {localSphere(skyLayout.eclipseGeometry.sunCenterAndRadius),
-            localSphere(skyLayout.eclipseGeometry.moonCenterAndRadius)};
+                                        localSphere(skyLayout.eclipseGeometry.moonCenterAndRadius)};
     }
     surface.regionalGeometry.y = skyLayout.solarDiscAndEclipseModes.w > 0.5f ? 1U : 0U;
     surface.voxelGridVisible = showVoxelGrid;
-    if (depthProjection) *depthProjection = {surface.viewProjection, view.eyeMeters};
+    if (depthProjection) {
+        *depthProjection = {surface.viewProjection, view.eyeMeters};
+    }
     buildRegionalSurfaceGeometry(regionalGeometry_, surface, visibleChunks_, explorer, radiusMeters, relief);
-    if (!uploadSurfaceGeometry(commands)) return false;
+    if (!uploadSurfaceGeometry(commands)) {
+        return false;
+    }
     const PlanetSurfaceSkyUniforms sky{
         {glm::vec3(surfaceDirectionToWorld(explorer, view.look)), 0.94f},
         {glm::vec3(surfaceDirectionToWorld(explorer, view.right)) * tangentHalfAngle * aspectRatio, 0.0f},
-        {glm::vec3(surfaceDirectionToWorld(explorer, viewUp)) * tangentHalfAngle, 0.0f}, skyLayout,
+        {glm::vec3(surfaceDirectionToWorld(explorer, viewUp)) * tangentHalfAngle, 0.0f},
+        skyLayout,
     };
 
-    const SDL_GPUColorTargetInfo color{.texture = colorTarget, .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE};
+    const SDL_GPUColorTargetInfo color{
+        .texture = colorTarget, .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE};
     const SDL_GPUDepthStencilTargetInfo depth{
-        .texture = depthTarget, .clear_depth = 0.0f, .load_op = SDL_GPU_LOADOP_CLEAR,
+        .texture = depthTarget,
+        .clear_depth = 0.0f,
+        .load_op = SDL_GPU_LOADOP_CLEAR,
         .store_op = depthProjection ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
-        .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
+        .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
+        .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
     };
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1U, &depth);
     if (pass == nullptr) {

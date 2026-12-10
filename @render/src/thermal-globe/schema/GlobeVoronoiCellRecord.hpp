@@ -12,6 +12,7 @@ struct alignas(16) GlobeVoronoiCellRecord {
     glm::uvec4 incidentEdgesLow{0U, 0U, 0U, 0U};
     glm::uvec4 incidentEdgesHigh{0U, 0U, 0U, 0U};
 };
+
 static_assert(sizeof(GlobeVoronoiCellRecord) == 80U);
 
 } // namespace derivean::render::world

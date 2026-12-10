@@ -17,7 +17,8 @@ void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
     const math::Vector3Double eastNinetyDirection = sphere::computeDirectionFromGeographicDegrees(0.0, 90.0);
     const math::Vector3Double westNinetyDirection = sphere::computeDirectionFromGeographicDegrees(0.0, -90.0);
     const math::Vector3Double positiveAntimeridianDirection = sphere::computeDirectionFromGeographicDegrees(0.0, 180.0);
-    const math::Vector3Double negativeAntimeridianDirection = sphere::computeDirectionFromGeographicDegrees(0.0, -180.0);
+    const math::Vector3Double negativeAntimeridianDirection =
+        sphere::computeDirectionFromGeographicDegrees(0.0, -180.0);
     const math::Vector3Double northPoleDirection = sphere::computeDirectionFromGeographicDegrees(90.0, 0.0);
     const math::Vector3Double southPoleDirection = sphere::computeDirectionFromGeographicDegrees(-90.0, 0.0);
 
@@ -35,13 +36,10 @@ void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
     const bool cardinalDirectionsValid =
         std::abs(primeMeridianDirection.coordinateX - 1.0) < 1.0e-14 &&
         std::abs(primeMeridianDirection.coordinateY) < 1.0e-14 &&
-        std::abs(primeMeridianDirection.coordinateZ) < 1.0e-14 &&
-        !std::signbit(primeMeridianDirection.coordinateZ) &&
-        std::abs(eastNinetyDirection.coordinateX) < 1.0e-14 &&
-        std::abs(eastNinetyDirection.coordinateY) < 1.0e-14 &&
+        std::abs(primeMeridianDirection.coordinateZ) < 1.0e-14 && !std::signbit(primeMeridianDirection.coordinateZ) &&
+        std::abs(eastNinetyDirection.coordinateX) < 1.0e-14 && std::abs(eastNinetyDirection.coordinateY) < 1.0e-14 &&
         std::abs(eastNinetyDirection.coordinateZ + 1.0) < 1.0e-14 &&
-        std::abs(westNinetyDirection.coordinateX) < 1.0e-14 &&
-        std::abs(westNinetyDirection.coordinateY) < 1.0e-14 &&
+        std::abs(westNinetyDirection.coordinateX) < 1.0e-14 && std::abs(westNinetyDirection.coordinateY) < 1.0e-14 &&
         std::abs(westNinetyDirection.coordinateZ - 1.0) < 1.0e-14 &&
         std::abs(positiveAntimeridianDirection.coordinateX + 1.0) < 1.0e-14 &&
         std::abs(negativeAntimeridianDirection.coordinateX + 1.0) < 1.0e-14 &&
@@ -53,12 +51,14 @@ void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
         std::abs(westNinetyCoordinates.longitudeDegrees + 90.0) < 1.0e-12 &&
         std::abs(exactAntimeridianPositiveZero.longitudeDegrees - 180.0) < 1.0e-12 &&
         std::abs(exactAntimeridianNegativeZero.longitudeDegrees - 180.0) < 1.0e-12;
-    requireSimulationCondition(failureCount, cardinalDirectionsValid,
+    requireSimulationCondition(
+        failureCount, cardinalDirectionsValid,
         "#138: Geographic conversion uses East-positive longitude (-Z is +90E, +Z is -90W, -X is +/-180, no -0.0)");
 
     const math::Vector3Double eastAcrossDatelineDirection = sphere::computeDirectionFromGeographicDegrees(15.0, 180.5);
     const math::Vector3Double westEquivalentDirection = sphere::computeDirectionFromGeographicDegrees(15.0, -179.5);
-    const math::Vector3Double westAcrossDatelineDirection = sphere::computeDirectionFromGeographicDegrees(-25.0, -180.5);
+    const math::Vector3Double westAcrossDatelineDirection =
+        sphere::computeDirectionFromGeographicDegrees(-25.0, -180.5);
     const math::Vector3Double eastEquivalentDirection = sphere::computeDirectionFromGeographicDegrees(-25.0, 179.5);
     const sphere::GeographicCoordinatesDegrees eastAcrossDatelineCoordinates =
         sphere::computeGeographicCoordinatesDegrees(eastAcrossDatelineDirection);
@@ -72,7 +72,8 @@ void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
         std::abs(eastAcrossDatelineCoordinates.longitudeDegrees + 179.5) < 1.0e-12 &&
         std::abs(westAcrossDatelineCoordinates.latitudeDegrees + 25.0) < 1.0e-12 &&
         std::abs(westAcrossDatelineCoordinates.longitudeDegrees - 179.5) < 1.0e-12;
-    requireSimulationCondition(failureCount, antimeridianCrossingValid,
+    requireSimulationCondition(
+        failureCount, antimeridianCrossingValid,
         "#138: Antimeridian/dateline crossing wraps +180.5 -> -179.5 and -180.5 -> +179.5 continuously");
 
     constexpr double testLatitudesDegrees[] = {-75.0, -45.0, -14.0, 0.0, 14.0, 45.0, 75.0};
@@ -95,8 +96,7 @@ void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
             const math::Vector3Double localEastTangent =
                 math::normalizeVector(math::computeCrossProduct(northPoleAxis, direction));
 
-            if (lengthError > 1.0e-14 ||
-                std::abs(recovered.latitudeDegrees - latitudeDegrees) > 1.0e-11 ||
+            if (lengthError > 1.0e-14 || std::abs(recovered.latitudeDegrees - latitudeDegrees) > 1.0e-11 ||
                 std::abs(recovered.longitudeDegrees - longitudeDegrees) > 1.0e-11 ||
                 math::computeDotProduct(direction, reconstructed) < 1.0 - 1.0e-14 ||
                 math::computeDotProduct(finiteDifferenceEast, localEastTangent) < 0.999999) {
@@ -105,7 +105,8 @@ void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
         }
     }
     requireSimulationCondition(failureCount, roundTripAndEastTangentValid,
-        "#138: Geographic <-> unit-vector round-trip (<1e-11 deg) and local ENU east tangent agreement hold across S^2");
+                               "#138: Geographic <-> unit-vector round-trip (<1e-11 deg) and local ENU east tangent "
+                               "agreement hold across S^2");
 }
 
 void verifyElevationHistogramInvariants(int& failureCount) {
@@ -115,16 +116,18 @@ void verifyElevationHistogramInvariants(int& failureCount) {
         planet::computeAreaWeightedElevationHistogram(bimodalElevations, bimodalAreas);
     const double expectedMeanElevation = 0.70 * (-2000.0) + 0.30 * 4000.0;
     double manualBinSum = 0.0;
-    for (double fraction : bimodalHistogram.binAreaFractions) manualBinSum += fraction;
+    for (double fraction : bimodalHistogram.binAreaFractions) {
+        manualBinSum += fraction;
+    }
 
     const std::array<double, 3> flatElevations = {125.0, 125.0, 125.0};
     const std::array<double, 3> flatAreas = {10.0, 20.0, 30.0};
     const planet::ElevationHistogram flatHistogram =
         planet::computeAreaWeightedElevationHistogram(flatElevations, flatAreas);
 
-    requireSimulationCondition(failureCount,
-        std::abs(bimodalHistogram.totalSurfaceAreaFraction - 1.0) < 1.0e-12 &&
-            std::abs(manualBinSum - 1.0) < 1.0e-12 &&
+    requireSimulationCondition(
+        failureCount,
+        std::abs(bimodalHistogram.totalSurfaceAreaFraction - 1.0) < 1.0e-12 && std::abs(manualBinSum - 1.0) < 1.0e-12 &&
             std::abs(bimodalHistogram.minimumElevationMeters - (-2000.0)) < 1.0e-12 &&
             std::abs(bimodalHistogram.maximumElevationMeters - 4000.0) < 1.0e-12 &&
             std::abs(bimodalHistogram.meanElevationMeters - expectedMeanElevation) < 1.0e-12 &&

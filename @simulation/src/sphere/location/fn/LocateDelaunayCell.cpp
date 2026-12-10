@@ -12,11 +12,9 @@ namespace derivean::simulation::sphere {
 
 namespace {
 
-DelaunayBarycentricLocation walkDelaunayFromStartingTriangle(
-    const VoronoiSphereGrid& grid,
-    const math::Vector3Double& unitDirection,
-    std::uint32_t startingTriangleIndex
-) noexcept {
+DelaunayBarycentricLocation walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& grid,
+                                                             const math::Vector3Double& unitDirection,
+                                                             std::uint32_t startingTriangleIndex) noexcept {
     std::uint32_t currentTriangleIndex = startingTriangleIndex;
     double signedVolume0 = 0.0;
     double signedVolume1 = 0.0;
@@ -78,15 +76,14 @@ DelaunayBarycentricLocation walkDelaunayFromStartingTriangle(
 
 } // namespace
 
-DelaunayBarycentricLocation locateDelaunayBarycentric(
-    const VoronoiSphereGrid& grid,
-    const math::Vector3Double& unitDirection
-) noexcept {
+DelaunayBarycentricLocation locateDelaunayBarycentric(const VoronoiSphereGrid& grid,
+                                                      const math::Vector3Double& unitDirection) noexcept {
     // Descend icosahedral hierarchy in O(log(totalCellCount)) dot products.
     std::uint32_t activeNodeIndex = grid.rootHierarchyNodeIndices[0];
     double bestRootDot = -2.0;
     for (const std::uint32_t rootIndex : grid.rootHierarchyNodeIndices) {
-        const double alignment = math::computeDotProduct(unitDirection, grid.hierarchyNodes[rootIndex].centroidDirection);
+        const double alignment =
+            math::computeDotProduct(unitDirection, grid.hierarchyNodes[rootIndex].centroidDirection);
         if (alignment > bestRootDot) {
             bestRootDot = alignment;
             activeNodeIndex = rootIndex;
@@ -99,7 +96,8 @@ DelaunayBarycentricLocation locateDelaunayBarycentric(
         double bestChildDot = -2.0;
         for (std::uint32_t childSlot = 0; childSlot < 4U; ++childSlot) {
             const std::uint32_t candidateIndex = children[childSlot];
-            const double alignment = math::computeDotProduct(unitDirection, grid.hierarchyNodes[candidateIndex].centroidDirection);
+            const double alignment =
+                math::computeDotProduct(unitDirection, grid.hierarchyNodes[candidateIndex].centroidDirection);
             if (alignment > bestChildDot) {
                 bestChildDot = alignment;
                 bestChild = candidateIndex;
@@ -108,16 +106,16 @@ DelaunayBarycentricLocation locateDelaunayBarycentric(
         activeNodeIndex = bestChild;
     }
 
-    return walkDelaunayFromStartingTriangle(grid, unitDirection, grid.hierarchyNodes[activeNodeIndex].leafTriangleIndex);
+    return walkDelaunayFromStartingTriangle(grid, unitDirection,
+                                            grid.hierarchyNodes[activeNodeIndex].leafTriangleIndex);
 }
 
-DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(
-    const VoronoiSphereGrid& grid,
-    const math::Vector3Double& unitDirection,
-    std::uint32_t& hintTriangleIndex
-) noexcept {
+DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(const VoronoiSphereGrid& grid,
+                                                              const math::Vector3Double& unitDirection,
+                                                              std::uint32_t& hintTriangleIndex) noexcept {
     if (hintTriangleIndex < static_cast<std::uint32_t>(grid.triangles.size())) {
-        const double alignment = math::computeDotProduct(unitDirection, grid.triangles[hintTriangleIndex].centroidDirection);
+        const double alignment =
+            math::computeDotProduct(unitDirection, grid.triangles[hintTriangleIndex].centroidDirection);
         if (alignment > 0.85) {
             const DelaunayBarycentricLocation location =
                 walkDelaunayFromStartingTriangle(grid, unitDirection, hintTriangleIndex);
@@ -130,10 +128,7 @@ DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(
     return location;
 }
 
-std::uint32_t locateVoronoiCell(
-    const VoronoiSphereGrid& grid,
-    const math::Vector3Double& unitDirection
-) noexcept {
+std::uint32_t locateVoronoiCell(const VoronoiSphereGrid& grid, const math::Vector3Double& unitDirection) noexcept {
     return locateDelaunayBarycentric(grid, unitDirection).nearestCellIndex;
 }
 

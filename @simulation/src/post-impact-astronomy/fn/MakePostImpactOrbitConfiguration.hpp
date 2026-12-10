@@ -14,11 +14,12 @@ namespace derivean::simulation::astronomy {
     constexpr double tropicalYearSeconds = 365.2422 * chronology::secondsPerJulianDay;
     constexpr double revolutionRadians = 2.0 * std::numbers::pi;
     constexpr double decemberSolsticeRadians = -std::numbers::pi / 2.0;
-    const double generationOrbitRemainderSeconds = std::fmod(chronology::planetGenerationEnd.epochSeconds, tropicalYearSeconds);
+    const double generationOrbitRemainderSeconds =
+        std::fmod(chronology::planetGenerationEnd.epochSeconds, tropicalYearSeconds);
     configuration.tidalCalibrationHorizonSeconds = chronology::planetGenerationEnd.epochSeconds;
     configuration.orbitalPeriodSeconds = tropicalYearSeconds;
-    configuration.initialOrbitalLongitudeRadians = decemberSolsticeRadians -
-        revolutionRadians * (generationOrbitRemainderSeconds / tropicalYearSeconds);
+    configuration.initialOrbitalLongitudeRadians =
+        decemberSolsticeRadians - revolutionRadians * (generationOrbitRemainderSeconds / tropicalYearSeconds);
     return configuration;
 }
 

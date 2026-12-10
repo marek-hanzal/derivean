@@ -1,17 +1,17 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "time/type/SimulationClock.hpp"
 
-#include "astronomy/solar/constant/OrbitalRevolutionRadians.hpp"
-#include "astronomy/solar/fn/ComputeRightAscensionReduction.hpp"
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "astronomy/fn/TidalSpin.hpp"
+#include "astronomy/solar/constant/OrbitalRevolutionRadians.hpp"
+#include "astronomy/solar/fn/ComputeRightAscensionReduction.hpp"
 #include "lunar-orbit/fn/EvaluateLunarOrbit.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "solar-corona/fn/EvaluateSolarCorona.hpp"
 #include "tidal-orbit/schema/LunarTidalTrajectory.hpp"
-#include "math/fn/Vector3DoubleOperations.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
@@ -22,7 +22,8 @@ namespace derivean::simulation::astronomy {
 namespace {
 
 PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfiguration& configuration,
-    const time::SimulationClock& elapsedSimulationClock, LunarTidalTrajectory* lunarTrajectory) noexcept {
+                                                  const time::SimulationClock& elapsedSimulationClock,
+                                                  LunarTidalTrajectory* lunarTrajectory) noexcept {
     PlanetaryAstronomyState state{};
     const time::SimulationClock clampedClock = time::clampNonNegativeSimulationClock(elapsedSimulationClock);
     const DoubleDoubleValue zero = makeDoubleDouble(0.0);
@@ -38,10 +39,9 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
     const double normalizedSolarAge =
         state.geologicalAgeSeconds / std::max(configuration.solarMainSequenceAgeSeconds, 1.0);
     const double goughFactor = std::max(0.1, 1.0 + 0.4 * (1.0 - normalizedSolarAge));
-    state.solarConstantWattsPerSquareMeter =
-        configuration.enableSolarInsolation
-            ? (configuration.presentSolarConstantWattsPerSquareMeter / goughFactor)
-            : 0.0;
+    state.solarConstantWattsPerSquareMeter = configuration.enableSolarInsolation
+                                                 ? (configuration.presentSolarConstantWattsPerSquareMeter / goughFactor)
+                                                 : 0.0;
 
     // Unified 106-bit double-word tidal spin & orbital phase evaluation (#132):
     // Combining (epochSeconds, localSeconds) via exact Knuth TwoSum makes wrapped spin phase,
@@ -49,22 +49,16 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
     // physical instant is split across epochSeconds and localSeconds (zero rollover jump at 4.5 Gyr)
     // while preserving full sub-tick accuracy for both positive and negative local residuals.
     DoubleDoubleValue integratedSpinAngleDoubleDouble = zero;
-    evaluateTidalSpinAndPhase(
-        configuration,
-        initialEpochAgeDoubleDouble,
-        elapsedSecondsDoubleDouble,
-        state.earthMoonDistanceMeters,
-        state.spinAngularVelocityRadiansPerSecond,
-        integratedSpinAngleDoubleDouble, lunarTrajectory
-    );
+    evaluateTidalSpinAndPhase(configuration, initialEpochAgeDoubleDouble, elapsedSecondsDoubleDouble,
+                              state.earthMoonDistanceMeters, state.spinAngularVelocityRadiansPerSecond,
+                              integratedSpinAngleDoubleDouble, lunarTrajectory);
     state.integratedSpinAngleRadians = toDoubleValue(integratedSpinAngleDoubleDouble);
     const DoubleDoubleValue wrappedIntegratedSpinAngleDoubleDouble =
         wrapAngleToMinusPiPiDoubleDouble(integratedSpinAngleDoubleDouble);
     state.wrappedIntegratedSpinAngleRadians =
         convertWrappedAngleToMinusPiPiDouble(wrappedIntegratedSpinAngleDoubleDouble);
-    const auto wrappedSpinPhase = wrapAngleToMinusPiPiDoubleDouble(
-        addDoubleDouble(makeDoubleDouble(configuration.initialSpinPhaseRadians), wrappedIntegratedSpinAngleDoubleDouble)
-    );
+    const auto wrappedSpinPhase = wrapAngleToMinusPiPiDoubleDouble(addDoubleDouble(
+        makeDoubleDouble(configuration.initialSpinPhaseRadians), wrappedIntegratedSpinAngleDoubleDouble));
     state.wrappedSpinPhaseRadians = convertWrappedAngleToMinusPiPiDouble(wrappedSpinPhase);
 
     const double clampedOrbitalPeriodSeconds = std::max(configuration.orbitalPeriodSeconds, 1.0);
@@ -79,27 +73,20 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
     // The mean Sun advances with the uniform orbit (USNO, The Equation of Time).
     const auto meanSolarOriginRevolutions = divideDoubleDouble(
         makeDoubleDouble(configuration.initialSpinPhaseRadians - configuration.initialOrbitalLongitudeRadians),
-        kTwoPiDoubleDouble
-    );
-    state.elapsedMeanSolarDays = addDoubleDouble(meanSolarOriginRevolutions,
-        subtractDoubleDouble(divideDoubleDouble(integratedSpinAngleDoubleDouble, kTwoPiDoubleDouble),
-            orbitRevolutionsDoubleDouble));
+        kTwoPiDoubleDouble);
+    state.elapsedMeanSolarDays =
+        addDoubleDouble(meanSolarOriginRevolutions,
+                        subtractDoubleDouble(divideDoubleDouble(integratedSpinAngleDoubleDouble, kTwoPiDoubleDouble),
+                                             orbitRevolutionsDoubleDouble));
 
     const DoubleDoubleValue initialOrbitalLongitudeDoubleDouble =
         makeDoubleDouble(configuration.initialOrbitalLongitudeRadians);
     const DoubleDoubleValue orbitalLongitudeDoubleDouble = addDoubleDouble(
-        initialOrbitalLongitudeDoubleDouble,
-        multiplyDoubleDouble(kTwoPiDoubleDouble, orbitRevolutionsDoubleDouble)
-    );
+        initialOrbitalLongitudeDoubleDouble, multiplyDoubleDouble(kTwoPiDoubleDouble, orbitRevolutionsDoubleDouble));
     state.orbitalLongitudeRadians = toDoubleValue(orbitalLongitudeDoubleDouble);
-    const DoubleDoubleValue wrappedOrbitalLongitudeDoubleDouble = wrapAngleToMinusPiPiDoubleDouble(
-        addDoubleDouble(
-            initialOrbitalLongitudeDoubleDouble,
-            wrapRevolutionsToMinusPiPiDoubleDouble(orbitRevolutionsDoubleDouble)
-        )
-    );
-    state.wrappedOrbitalLongitudeRadians =
-        convertWrappedAngleToMinusPiPiDouble(wrappedOrbitalLongitudeDoubleDouble);
+    const DoubleDoubleValue wrappedOrbitalLongitudeDoubleDouble = wrapAngleToMinusPiPiDoubleDouble(addDoubleDouble(
+        initialOrbitalLongitudeDoubleDouble, wrapRevolutionsToMinusPiPiDoubleDouble(orbitRevolutionsDoubleDouble)));
+    state.wrappedOrbitalLongitudeRadians = convertWrappedAngleToMinusPiPiDouble(wrappedOrbitalLongitudeDoubleDouble);
 
     const double sineObliquity = std::sin(configuration.axialObliquityRadians);
     const double sineOrbitalLongitude = std::sin(state.wrappedOrbitalLongitudeRadians);
@@ -108,26 +95,23 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
     const double cosineDeclination = std::sqrt(std::max(0.0, 1.0 - sineDeclination * sineDeclination));
     state.solarDeclinationRadians = std::asin(sineDeclination);
 
-    // USNO solar coordinates: smooth unwrapped equatorial right ascension alpha(lambda) on the tilted circular orbit (#82).
+    // USNO solar coordinates: smooth unwrapped equatorial right ascension alpha(lambda) on the tilted circular orbit
+    // (#82).
     const double rightAscensionReductionRadians = computeRightAscensionReduction(
-        sineOrbitalLongitude, cosineOrbitalLongitude, configuration.axialObliquityRadians
-    );
+        sineOrbitalLongitude, cosineOrbitalLongitude, configuration.axialObliquityRadians);
     const double unwrappedRightAscensionRadians = state.orbitalLongitudeRadians + rightAscensionReductionRadians;
 
     // Planet rotates eastward (+Y right-hand spin => east = cross(+Y, n)); at (1,0,0), east is -Z and west is +Z.
-    // Increasing subsolarWestAngle sweeps the subsolar point westward so the Sun rises in the East and sets in the West.
+    // Increasing subsolarWestAngle sweeps the subsolar point westward so the Sun rises in the East and sets in the
+    // West.
     state.subsolarWestAngleRadians =
         configuration.initialSpinPhaseRadians + state.integratedSpinAngleRadians - unwrappedRightAscensionRadians;
-    const DoubleDoubleValue wrappedSubsolarWestAngleDoubleDouble = wrapAngleToMinusPiPiDoubleDouble(
-        subtractDoubleDouble(
-            addDoubleDouble(
-                makeDoubleDouble(configuration.initialSpinPhaseRadians), wrappedIntegratedSpinAngleDoubleDouble
-            ),
-            addDoubleDouble(wrappedOrbitalLongitudeDoubleDouble, makeDoubleDouble(rightAscensionReductionRadians))
-        )
-    );
-    state.wrappedSubsolarWestAngleRadians =
-        convertWrappedAngleToMinusPiPiDouble(wrappedSubsolarWestAngleDoubleDouble);
+    const DoubleDoubleValue wrappedSubsolarWestAngleDoubleDouble =
+        wrapAngleToMinusPiPiDoubleDouble(subtractDoubleDouble(
+            addDoubleDouble(makeDoubleDouble(configuration.initialSpinPhaseRadians),
+                            wrappedIntegratedSpinAngleDoubleDouble),
+            addDoubleDouble(wrappedOrbitalLongitudeDoubleDouble, makeDoubleDouble(rightAscensionReductionRadians))));
+    state.wrappedSubsolarWestAngleRadians = convertWrappedAngleToMinusPiPiDouble(wrappedSubsolarWestAngleDoubleDouble);
     state.sunDirectionUnit = math::normalizeVector(math::Vector3Double{
         cosineDeclination * std::cos(state.wrappedSubsolarWestAngleRadians),
         sineDeclination,
@@ -139,28 +123,26 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
 } // namespace
 
 PlanetaryAstronomyState evaluatePlanetaryAstronomy(const PlanetaryOrbitConfiguration& configuration,
-    const time::SimulationClock& elapsedSimulationClock) noexcept {
+                                                   const time::SimulationClock& elapsedSimulationClock) noexcept {
     return evaluatePlanetaryGeometry(configuration, elapsedSimulationClock, nullptr);
 }
 
 PlanetSkyAstronomyState evaluatePlanetSkyAstronomy(const PlanetaryOrbitConfiguration& configuration,
-    const time::SimulationClock& elapsedSimulationClock) noexcept {
+                                                   const time::SimulationClock& elapsedSimulationClock) noexcept {
     LunarTidalTrajectory trajectory{};
     const auto planet = evaluatePlanetaryGeometry(configuration, elapsedSimulationClock, &trajectory);
     return {
         .planet = planet,
         .moon = evaluateLunarOrbit(trajectory, planet.earthMoonDistanceMeters, configuration.axialObliquityRadians,
-            planet.wrappedSpinPhaseRadians),
+                                   planet.wrappedSpinPhaseRadians),
         .earthCenteredSunPositionMeters = math::scaleVector(planet.sunDirectionUnit, astronomicalUnitMeters),
         .solarCorona = evaluateSolarCorona(elapsedSimulationClock, planet.wrappedSpinPhaseRadians,
-            configuration.modernSolarCoronaDensityModel),
+                                           configuration.modernSolarCoronaDensityModel),
     };
 }
 
-PlanetaryAstronomyState evaluatePlanetaryAstronomy(
-    const PlanetaryOrbitConfiguration& configuration,
-    double elapsedSimulationSeconds
-) noexcept {
+PlanetaryAstronomyState evaluatePlanetaryAstronomy(const PlanetaryOrbitConfiguration& configuration,
+                                                   double elapsedSimulationSeconds) noexcept {
     return evaluatePlanetaryAstronomy(configuration, time::makeSimulationClock(elapsedSimulationSeconds));
 }
 

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "material/type/MaterialProperties.hpp"
 #include "material/catalog/constant/ReferencePhaseProperties.hpp"
+#include "material/type/MaterialProperties.hpp"
 
 #include <algorithm>
 
@@ -9,18 +9,10 @@ namespace derivean::simulation::material {
 
 // solidus = liquidus = latentHeatFusion = 0 and all silicate VFT / melt-tension fields stay 0.
 constexpr MaterialProperties makeNonMeltingOrganicSolid(
-    std::string_view displayName,
-    std::uint32_t surfaceColorHex,
-    double surfaceRoughness,
-    double thermalEmissivity,
-    double densityKilogramsPerCubicMeter,
-    double compressiveStrengthMegapascals,
-    double frictionAngleDegrees,
-    double porosityFraction,
-    double hydraulicConductivityMetersPerSecond,
-    double thermalConductivityWattsPerMeterKelvin,
-    double specificHeatCapacityJoulesPerKilogramKelvin
-) noexcept {
+    std::string_view displayName, std::uint32_t surfaceColorHex, double surfaceRoughness, double thermalEmissivity,
+    double densityKilogramsPerCubicMeter, double compressiveStrengthMegapascals, double frictionAngleDegrees,
+    double porosityFraction, double hydraulicConductivityMetersPerSecond, double thermalConductivityWattsPerMeterKelvin,
+    double specificHeatCapacityJoulesPerKilogramKelvin) noexcept {
     MaterialProperties properties{};
     properties.displayName = displayName;
     properties.phase = MaterialPhase::Solid;
@@ -125,21 +117,11 @@ constexpr MaterialProperties makeDrySnow() noexcept {
 // Salisbury & D'Aria 1992 broadband TIR emissivity). VFT melt parameters remain 0 because
 // GranularCoulomb rheology does not execute VFT melt flow or GPU phase transition.
 constexpr MaterialProperties makeSilicateGranular(
-    std::string_view displayName,
-    std::uint32_t surfaceColorHex,
-    double surfaceRoughness,
-    double thermalEmissivity,
-    double densityKilogramsPerCubicMeter,
-    double frictionAngleDegrees,
-    double cohesionKilopascals,
-    double porosityFraction,
-    double hydraulicConductivityMetersPerSecond,
-    double thermalConductivityWattsPerMeterKelvin,
-    double specificHeatCapacityJoulesPerKilogramKelvin,
-    double solidusTemperatureKelvin,
-    double liquidusTemperatureKelvin,
-    double grainSizeMeters
-) noexcept {
+    std::string_view displayName, std::uint32_t surfaceColorHex, double surfaceRoughness, double thermalEmissivity,
+    double densityKilogramsPerCubicMeter, double frictionAngleDegrees, double cohesionKilopascals,
+    double porosityFraction, double hydraulicConductivityMetersPerSecond, double thermalConductivityWattsPerMeterKelvin,
+    double specificHeatCapacityJoulesPerKilogramKelvin, double solidusTemperatureKelvin,
+    double liquidusTemperatureKelvin, double grainSizeMeters) noexcept {
     MaterialProperties properties{};
     properties.displayName = displayName;
     properties.phase = MaterialPhase::Granular;
@@ -171,19 +153,13 @@ constexpr MaterialProperties makeSilicateGranular(
 }
 
 // Non-melting organic granular litter/bryophytes (Moss, Leaf; Salisbury & D'Aria 1992 emissivity 0.96).
-constexpr MaterialProperties makeOrganicGranular(
-    std::string_view displayName,
-    std::uint32_t surfaceColorHex,
-    double surfaceRoughness,
-    double densityKilogramsPerCubicMeter,
-    double frictionAngleDegrees,
-    double cohesionKilopascals,
-    double porosityFraction,
-    double hydraulicConductivityMetersPerSecond,
-    double thermalConductivityWattsPerMeterKelvin,
-    double specificHeatCapacityJoulesPerKilogramKelvin,
-    double grainSizeMeters
-) noexcept {
+constexpr MaterialProperties makeOrganicGranular(std::string_view displayName, std::uint32_t surfaceColorHex,
+                                                 double surfaceRoughness, double densityKilogramsPerCubicMeter,
+                                                 double frictionAngleDegrees, double cohesionKilopascals,
+                                                 double porosityFraction, double hydraulicConductivityMetersPerSecond,
+                                                 double thermalConductivityWattsPerMeterKelvin,
+                                                 double specificHeatCapacityJoulesPerKilogramKelvin,
+                                                 double grainSizeMeters) noexcept {
     MaterialProperties properties{};
     properties.displayName = displayName;
     properties.phase = MaterialPhase::Granular;

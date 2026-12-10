@@ -31,8 +31,7 @@ inline Vector3Double scaleVector(const Vector3Double& vector, double scalarFacto
 }
 
 inline double computeDotProduct(const Vector3Double& firstVector, const Vector3Double& secondVector) noexcept {
-    return firstVector.coordinateX * secondVector.coordinateX +
-           firstVector.coordinateY * secondVector.coordinateY +
+    return firstVector.coordinateX * secondVector.coordinateX + firstVector.coordinateY * secondVector.coordinateY +
            firstVector.coordinateZ * secondVector.coordinateZ;
 }
 

@@ -4,8 +4,13 @@
 
 #include <vector>
 
-namespace derivean::engine::surfaceExplorer { struct RegionalSurfaceRelief; }
-namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; }
+namespace derivean::engine::surfaceExplorer {
+struct RegionalSurfaceRelief;
+}
+
+namespace derivean::simulation::postImpact {
+struct PostImpactPlanetCooling;
+}
 
 namespace derivean::engine::planetEvent {
 

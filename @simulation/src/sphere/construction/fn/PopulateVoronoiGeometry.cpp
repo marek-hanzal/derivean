@@ -1,7 +1,7 @@
 #include "sphere/construction/fn/PopulateVoronoiGeometry.hpp"
 
-#include "sphere/construction/fn/OrderedVertexPairKey.hpp"
 #include "geometry/fn/SphericalGeometry.hpp"
+#include "sphere/construction/fn/OrderedVertexPairKey.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
@@ -10,9 +10,8 @@
 
 namespace derivean::simulation::sphere {
 
-void populateVoronoiGeometry(
-    VoronoiSphereGrid& grid, const std::vector<std::array<std::uint32_t, 6>>& orderedIncidentTriangles
-) {
+void populateVoronoiGeometry(VoronoiSphereGrid& grid,
+                             const std::vector<std::array<std::uint32_t, 6>>& orderedIncidentTriangles) {
     const auto triangleCount = static_cast<std::uint32_t>(grid.triangles.size());
     const double planetRadiusMeters = grid.planetRadiusMeters;
     // Build exact Voronoi polygon corners, tangent bases, Girard spherical areas, and SCVT centroidality metric.
@@ -30,7 +29,8 @@ void populateVoronoiGeometry(
 
     for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
         const math::Vector3Double& centerDirection = grid.cellDirections[cellIndex];
-        computeLocalEastNorthTangents(centerDirection, grid.cellEastTangents[cellIndex], grid.cellNorthTangents[cellIndex]);
+        computeLocalEastNorthTangents(centerDirection, grid.cellEastTangents[cellIndex],
+                                      grid.cellNorthTangents[cellIndex]);
 
         const std::uint8_t vertexCount = grid.cellPolygonVertexCounts[cellIndex];
         double polygonSolidAngle = 0.0;
@@ -68,6 +68,7 @@ void populateVoronoiGeometry(
         std::uint32_t triangleIndex = 0U;
         std::uint32_t edgeSlot = 0U;
     };
+
     std::unordered_map<std::uint64_t, EdgeAdjacencyRecord> sharedEdgeLookup;
     sharedEdgeLookup.reserve(static_cast<std::size_t>(triangleCount) * 2U);
 
@@ -87,7 +88,8 @@ void populateVoronoiGeometry(
             } else {
                 const EdgeAdjacencyRecord partnerRecord = foundIterator->second;
                 grid.triangles[triangleIndex].neighborTriangleIndices[edgeSlot] = partnerRecord.triangleIndex;
-                grid.triangles[partnerRecord.triangleIndex].neighborTriangleIndices[partnerRecord.edgeSlot] = triangleIndex;
+                grid.triangles[partnerRecord.triangleIndex].neighborTriangleIndices[partnerRecord.edgeSlot] =
+                    triangleIndex;
 
                 const std::uint32_t firstCellIndex = std::min(vertexA, vertexB);
                 const std::uint32_t secondCellIndex = std::max(vertexA, vertexB);
@@ -101,7 +103,8 @@ void populateVoronoiGeometry(
 
                 const math::Vector3Double& firstDirection = grid.cellDirections[firstCellIndex];
                 const math::Vector3Double& secondDirection = grid.cellDirections[secondCellIndex];
-                const math::Vector3Double& voronoiStart = grid.triangles[partnerRecord.triangleIndex].circumcenterDirection;
+                const math::Vector3Double& voronoiStart =
+                    grid.triangles[partnerRecord.triangleIndex].circumcenterDirection;
                 const math::Vector3Double& voronoiEnd = grid.triangles[triangleIndex].circumcenterDirection;
 
                 const double voronoiEdgeLengthMeters =
@@ -110,12 +113,11 @@ void populateVoronoiGeometry(
                     computeGreatCircleArcLengthMeters(firstDirection, secondDirection, planetRadiusMeters);
                 grid.minimumCellWidthMeters = std::min(grid.minimumCellWidthMeters, centerDistanceMeters);
 
-                const math::Vector3Double outwardTangentFromFirst = math::normalizeVector(
-                    math::projectOntoTangentPlane(math::subtractVectors(secondDirection, firstDirection), firstDirection)
-                );
-                const math::Vector3Double outwardTangentFromSecond = math::normalizeVector(
-                    math::projectOntoTangentPlane(math::subtractVectors(firstDirection, secondDirection), secondDirection)
-                );
+                const math::Vector3Double outwardTangentFromFirst = math::normalizeVector(math::projectOntoTangentPlane(
+                    math::subtractVectors(secondDirection, firstDirection), firstDirection));
+                const math::Vector3Double outwardTangentFromSecond =
+                    math::normalizeVector(math::projectOntoTangentPlane(
+                        math::subtractVectors(firstDirection, secondDirection), secondDirection));
                 const math::Vector3Double midpointDirection =
                     math::normalizeVector(math::addVectors(voronoiStart, voronoiEnd));
 
@@ -135,16 +137,13 @@ void populateVoronoiGeometry(
     }
 
     // Sort undirected edges by firstCellIndex so finite-volume flux sweeps stream sequentially through L1/L2 cache.
-    std::sort(
-        grid.edges.begin(),
-        grid.edges.end(),
-        [](const VoronoiSphereEdge& firstEdge, const VoronoiSphereEdge& secondEdge) {
-            if (firstEdge.firstCellIndex != secondEdge.firstCellIndex) {
-                return firstEdge.firstCellIndex < secondEdge.firstCellIndex;
-            }
-            return firstEdge.secondCellIndex < secondEdge.secondCellIndex;
-        }
-    );
+    std::sort(grid.edges.begin(), grid.edges.end(),
+              [](const VoronoiSphereEdge& firstEdge, const VoronoiSphereEdge& secondEdge) {
+                  if (firstEdge.firstCellIndex != secondEdge.firstCellIndex) {
+                      return firstEdge.firstCellIndex < secondEdge.firstCellIndex;
+                  }
+                  return firstEdge.secondCellIndex < secondEdge.secondCellIndex;
+              });
 
     // Populate per-cell incident edge index & sign tables for lock-free GPU compute flux accumulation.
     grid.cellIncidentEdgeIndices.assign(grid.totalCellCount, std::array<std::uint32_t, 6>{0U, 0U, 0U, 0U, 0U, 0U});
@@ -164,7 +163,8 @@ void populateVoronoiGeometry(
         }
     }
 
-    const double meanCellAreaSquareMeters = grid.totalSurfaceAreaSquareMeters / static_cast<double>(grid.totalCellCount);
+    const double meanCellAreaSquareMeters =
+        grid.totalSurfaceAreaSquareMeters / static_cast<double>(grid.totalCellCount);
     grid.meanCellSpacingKilometers = std::sqrt(meanCellAreaSquareMeters) * 1.0e-3;
     grid.maximumCentroidOffsetFraction =
         (grid.minimumCellWidthMeters > 0.0) ? (maximumCentroidOffsetMeters / grid.minimumCellWidthMeters) : 0.0;

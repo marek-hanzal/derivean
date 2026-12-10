@@ -12,11 +12,8 @@ void startPlayerGenerationSession(PlanetSurfaceSessionState& session);
 void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet);
 void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::DesktopTimeControl& timeControl);
 
-[[nodiscard]] const char* applyPlanetCoveredMelt(
-    PlanetSurfaceSessionState& session,
-    double massFraction,
-    double releaseFraction
-);
+[[nodiscard]] const char* applyPlanetCoveredMelt(PlanetSurfaceSessionState& session, double massFraction,
+                                                 double releaseFraction);
 
 void switchPlanetImpactSeed(PlanetSurfaceSessionState& session, ImpactSeedStep step);
 void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session);

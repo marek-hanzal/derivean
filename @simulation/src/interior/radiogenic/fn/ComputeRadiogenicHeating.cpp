@@ -26,10 +26,8 @@ std::array<RadiogenicIsotope, 4> getRadiogenicIsotopes(const PlanetInteriorConfi
 
 } // namespace
 
-double computeInstantaneousRadiogenicPowerWattsPerKilogram(
-    const PlanetInteriorConfiguration& configuration,
-    double planetaryAgeSeconds
-) noexcept {
+double computeInstantaneousRadiogenicPowerWattsPerKilogram(const PlanetInteriorConfiguration& configuration,
+                                                           double planetaryAgeSeconds) noexcept {
     if (!configuration.enableRadiogenicDecay) {
         return 0.0;
     }
@@ -48,11 +46,9 @@ double computeInstantaneousRadiogenicPowerWattsPerKilogram(
     return totalPowerWattsPerKilogram;
 }
 
-double computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
-    const PlanetInteriorConfiguration& configuration,
-    double startPlanetaryAgeSeconds,
-    double deltaSeconds
-) noexcept {
+double computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(const PlanetInteriorConfiguration& configuration,
+                                                                double startPlanetaryAgeSeconds,
+                                                                double deltaSeconds) noexcept {
     if (!configuration.enableRadiogenicDecay || deltaSeconds <= 0.0) {
         return 0.0;
     }
@@ -69,25 +65,23 @@ double computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
         const double powerAtStart =
             isotope.presentPowerWattsPerKilogram * std::exp(decayConstant * timeBeforePresentAtStart);
         const double decayArgument = decayConstant * deltaSeconds;
-        const double integratedDuration = (decayArgument < 1.0e-7)
-            ? (deltaSeconds * (1.0 - 0.5 * decayArgument + (1.0 / 6.0) * decayArgument * decayArgument))
-            : (-std::expm1(-decayArgument) / decayConstant);
+        const double integratedDuration =
+            (decayArgument < 1.0e-7)
+                ? (deltaSeconds * (1.0 - 0.5 * decayArgument + (1.0 / 6.0) * decayArgument * decayArgument))
+                : (-std::expm1(-decayArgument) / decayConstant);
         totalSpecificEnergyJoulesPerKilogram += powerAtStart * integratedDuration;
     }
     return totalSpecificEnergyJoulesPerKilogram;
 }
 
-double computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
-    const PlanetInteriorConfiguration& configuration,
-    double startPlanetaryAgeSeconds,
-    double deltaSeconds
-) noexcept {
+double computeIntervalRadiogenicMantleDeltaTemperatureKelvin(const PlanetInteriorConfiguration& configuration,
+                                                             double startPlanetaryAgeSeconds,
+                                                             double deltaSeconds) noexcept {
     if (configuration.mantleSpecificHeatCapacityJoulesPerKilogramKelvin <= 0.0) {
         return 0.0;
     }
-    return computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
-               configuration, startPlanetaryAgeSeconds, deltaSeconds
-           ) /
+    return computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(configuration, startPlanetaryAgeSeconds,
+                                                                    deltaSeconds) /
            configuration.mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
 }
 

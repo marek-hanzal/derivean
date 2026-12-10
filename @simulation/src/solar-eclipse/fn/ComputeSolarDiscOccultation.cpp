@@ -20,25 +20,32 @@ double circularSegmentArea(double radius, double chordOffset) noexcept {
 } // namespace
 
 SolarDiscOccultation computeSolarDiscOccultation(const math::Vector3Double& observerToSunMeters,
-    const math::Vector3Double& observerToOcculterMeters, double occulterRadiusMeters) noexcept {
+                                                 const math::Vector3Double& observerToOcculterMeters,
+                                                 double occulterRadiusMeters) noexcept {
     using namespace math;
     const double distanceToSunMeters = computeVectorLength(observerToSunMeters);
-    if (!(distanceToSunMeters > nominalSolarRadiusMeters && std::isfinite(distanceToSunMeters))) return {};
+    if (!(distanceToSunMeters > nominalSolarRadiusMeters && std::isfinite(distanceToSunMeters))) {
+        return {};
+    }
     SolarDiscOccultation observation{
         .sunDirectionUnit = scaleVector(observerToSunMeters, 1.0 / distanceToSunMeters),
         .solarAngularRadiusRadians = std::asin(nominalSolarRadiusMeters / distanceToSunMeters),
     };
     const double distanceToOcculterMeters = computeVectorLength(observerToOcculterMeters);
     if (!(occulterRadiusMeters > 0.0 && distanceToOcculterMeters > occulterRadiusMeters &&
-          distanceToOcculterMeters < distanceToSunMeters)) return observation;
+          distanceToOcculterMeters < distanceToSunMeters)) {
+        return observation;
+    }
 
     const auto occulterDirectionUnit = scaleVector(observerToOcculterMeters, 1.0 / distanceToOcculterMeters);
-    const double separationRadians = std::atan2(
-        computeVectorLength(computeCrossProduct(observation.sunDirectionUnit, occulterDirectionUnit)),
-        computeDotProduct(observation.sunDirectionUnit, occulterDirectionUnit));
+    const double separationRadians =
+        std::atan2(computeVectorLength(computeCrossProduct(observation.sunDirectionUnit, occulterDirectionUnit)),
+                   computeDotProduct(observation.sunDirectionUnit, occulterDirectionUnit));
     const double occulterAngularRadius = std::asin(occulterRadiusMeters / distanceToOcculterMeters);
     const double solarAngularRadius = observation.solarAngularRadiusRadians;
-    if (separationRadians >= solarAngularRadius + occulterAngularRadius) return observation;
+    if (separationRadians >= solarAngularRadius + occulterAngularRadius) {
+        return observation;
+    }
     if (occulterAngularRadius >= separationRadians + solarAngularRadius) {
         observation.kind = SolarDiscOccultationKind::Total;
         observation.obscuredSolarDiscFraction = 1.0;
@@ -54,10 +61,11 @@ SolarDiscOccultation computeSolarDiscOccultation(const math::Vector3Double& obse
         return observation;
     }
     const double separationInSolarRadii = separationRadians / solarAngularRadius;
-    const double solarChordOffset = 0.5 * (separationInSolarRadii +
-        (1.0 - occulterRadiusInSolarRadii * occulterRadiusInSolarRadii) / separationInSolarRadii);
+    const double solarChordOffset =
+        0.5 * (separationInSolarRadii +
+               (1.0 - occulterRadiusInSolarRadii * occulterRadiusInSolarRadii) / separationInSolarRadii);
     const double overlap = circularSegmentArea(1.0, solarChordOffset) +
-        circularSegmentArea(occulterRadiusInSolarRadii, separationInSolarRadii - solarChordOffset);
+                           circularSegmentArea(occulterRadiusInSolarRadii, separationInSolarRadii - solarChordOffset);
     observation.kind = SolarDiscOccultationKind::Partial;
     observation.obscuredSolarDiscFraction = std::clamp(overlap / std::numbers::pi, 0.0, 1.0);
     return observation;

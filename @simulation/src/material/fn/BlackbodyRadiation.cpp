@@ -15,23 +15,20 @@ double evaluateCieXMatchingFunction(double wavelengthNanometers) noexcept {
     const double firstTerm = (wavelengthNanometers - 442.0) * (wavelengthNanometers < 442.0 ? 0.0624 : 0.0374);
     const double secondTerm = (wavelengthNanometers - 599.8) * (wavelengthNanometers < 599.8 ? 0.0264 : 0.0323);
     const double thirdTerm = (wavelengthNanometers - 501.1) * (wavelengthNanometers < 501.1 ? 0.0490 : 0.0382);
-    return 0.362 * std::exp(-0.5 * firstTerm * firstTerm) +
-           1.056 * std::exp(-0.5 * secondTerm * secondTerm) -
+    return 0.362 * std::exp(-0.5 * firstTerm * firstTerm) + 1.056 * std::exp(-0.5 * secondTerm * secondTerm) -
            0.065 * std::exp(-0.5 * thirdTerm * thirdTerm);
 }
 
 double evaluateCieYMatchingFunction(double wavelengthNanometers) noexcept {
     const double firstTerm = (wavelengthNanometers - 568.8) * (wavelengthNanometers < 568.8 ? 0.0213 : 0.0247);
     const double secondTerm = (wavelengthNanometers - 530.9) * (wavelengthNanometers < 530.9 ? 0.0613 : 0.0322);
-    return 0.821 * std::exp(-0.5 * firstTerm * firstTerm) +
-           0.286 * std::exp(-0.5 * secondTerm * secondTerm);
+    return 0.821 * std::exp(-0.5 * firstTerm * firstTerm) + 0.286 * std::exp(-0.5 * secondTerm * secondTerm);
 }
 
 double evaluateCieZMatchingFunction(double wavelengthNanometers) noexcept {
     const double firstTerm = (wavelengthNanometers - 437.0) * (wavelengthNanometers < 437.0 ? 0.0845 : 0.0278);
     const double secondTerm = (wavelengthNanometers - 459.0) * (wavelengthNanometers < 459.0 ? 0.0385 : 0.0725);
-    return 1.217 * std::exp(-0.5 * firstTerm * firstTerm) +
-           0.681 * std::exp(-0.5 * secondTerm * secondTerm);
+    return 1.217 * std::exp(-0.5 * firstTerm * firstTerm) + 0.681 * std::exp(-0.5 * secondTerm * secondTerm);
 }
 
 // Planck's spectral radiance B_lambda(lambda, T) in W/(sr*m^3) (Planck 1901).
@@ -84,11 +81,8 @@ LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept {
     };
 }
 
-double computeRadiativeHeatFluxWattsPerSquareMeter(
-    double thermalEmissivity,
-    double temperatureKelvin,
-    double spaceTemperatureKelvin
-) noexcept {
+double computeRadiativeHeatFluxWattsPerSquareMeter(double thermalEmissivity, double temperatureKelvin,
+                                                   double spaceTemperatureKelvin) noexcept {
     if (thermalEmissivity <= 0.0) {
         return 0.0;
     }
@@ -103,8 +97,7 @@ double computeRadiativeHeatFluxWattsPerSquareMeter(
     const double temperatureSumKelvin = surfaceTemperatureKelvin + backgroundTemperatureKelvin;
     const double sumOfSquaredTemperatures =
         surfaceTemperatureKelvin * surfaceTemperatureKelvin + backgroundTemperatureKelvin * backgroundTemperatureKelvin;
-    return thermalEmissivity *
-           stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+    return thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
            ((temperatureDifferenceKelvin * temperatureSumKelvin) * sumOfSquaredTemperatures);
 }
 

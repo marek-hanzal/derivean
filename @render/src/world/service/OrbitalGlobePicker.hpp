@@ -3,13 +3,15 @@
 #include "world/type/OrbitalGlobeDepthFrame.hpp"
 #include "world/type/OrbitalGlobePickResult.hpp"
 
-namespace derivean::render::device { class GraphicsDevice; }
+namespace derivean::render::device {
+class GraphicsDevice;
+}
 
 namespace derivean::render::world {
 
 // Owns one in-flight depth sample. A fence protects the download buffer and retained projection.
 class OrbitalGlobePicker {
-public:
+  public:
     OrbitalGlobePicker() = default;
     ~OrbitalGlobePicker();
     OrbitalGlobePicker(const OrbitalGlobePicker&) = delete;
@@ -20,7 +22,7 @@ public:
     [[nodiscard]] bool submit(const OrbitalGlobeDepthFrame& frame, glm::vec2 normalizedPointer);
     [[nodiscard]] std::optional<OrbitalGlobePickResult> poll();
 
-private:
+  private:
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUComputePipeline* pipeline_ = nullptr;
     SDL_GPUSampler* sampler_ = nullptr;

@@ -16,7 +16,7 @@ namespace derivean::engine::threading {
 
 // Native workers with an OS performance or efficiency scheduling preference.
 class NativeThreadPool {
-public:
+  public:
     NativeThreadPool(ThreadQualityOfService qualityOfService, std::uint32_t workerCount = 0U);
     ~NativeThreadPool();
 
@@ -34,10 +34,15 @@ public:
 
     void waitForBackgroundTasks();
 
-    std::uint32_t workerCount() const noexcept { return static_cast<std::uint32_t>(workerThreads_.size()); }
-    ThreadQualityOfService qualityOfService() const noexcept { return qualityOfService_; }
+    std::uint32_t workerCount() const noexcept {
+        return static_cast<std::uint32_t>(workerThreads_.size());
+    }
 
-private:
+    ThreadQualityOfService qualityOfService() const noexcept {
+        return qualityOfService_;
+    }
+
+  private:
     void stopWorkers() noexcept;
     void workerLoop(std::uint32_t workerSlot);
     void runParallelItems(const ParallelTask& task, std::uint32_t itemCount, std::uint32_t workerSlot);

@@ -10,7 +10,6 @@ namespace derivean::simulation::postImpact {
 
 [[nodiscard]] std::vector<mixtureRadialCooling::MixtureCoolingShell> buildPostImpactCoolingShells(
     const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, double firstThicknessMeters, double growth,
-    PostImpactPhaseLaw phaseLaw
-);
+    PostImpactPhaseLaw phaseLaw);
 
 } // namespace derivean::simulation::postImpact

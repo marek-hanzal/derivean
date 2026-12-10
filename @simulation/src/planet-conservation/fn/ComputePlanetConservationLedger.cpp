@@ -9,10 +9,8 @@
 
 namespace derivean::simulation::planetConservation {
 
-PlanetConservationLedger computePlanetConservationLedger(
-    const postImpact::PostImpactPlanetCooling& cooling,
-    const sphere::VoronoiSphereGrid& sphereGrid
-) noexcept {
+PlanetConservationLedger computePlanetConservationLedger(const postImpact::PostImpactPlanetCooling& cooling,
+                                                         const sphere::VoronoiSphereGrid& sphereGrid) noexcept {
     PlanetConservationLedger ledger{};
     ledger.radiatedEnergyJoules = cooling.radiatedEnergyJoules;
     ledger.absorbedSolarEnergyJoules = cooling.absorbedEnergyJoules;
@@ -21,10 +19,8 @@ PlanetConservationLedger computePlanetConservationLedger(
         cooling.storedEnergyLossJoules + cooling.absorbedEnergyJoules - cooling.radiatedEnergyJoules;
 
     const bool energyInputsFinite =
-        std::isfinite(cooling.radiatedEnergyJoules) &&
-        std::isfinite(cooling.absorbedEnergyJoules) &&
-        std::isfinite(cooling.storedEnergyLossJoules) &&
-        std::isfinite(ledger.energyBalanceResidualJoules);
+        std::isfinite(cooling.radiatedEnergyJoules) && std::isfinite(cooling.absorbedEnergyJoules) &&
+        std::isfinite(cooling.storedEnergyLossJoules) && std::isfinite(ledger.energyBalanceResidualJoules);
     if (!energyInputsFinite) {
         ledger.relativeEnergyBalanceResidual = std::numeric_limits<double>::quiet_NaN();
         ledger.energyBalanceWithinTolerance = false;
@@ -48,7 +44,8 @@ PlanetConservationLedger computePlanetConservationLedger(
     }
     ledger.solidLidVolumeChangeCubicMeters = cooling.solidLidVolumeChangeCubicMeters;
 
-    const std::size_t regionCount = std::min(cooling.surfaceTemperaturesKelvin.size(), sphereGrid.cellAreasSquareMeters.size());
+    const std::size_t regionCount =
+        std::min(cooling.surfaceTemperaturesKelvin.size(), sphereGrid.cellAreasSquareMeters.size());
     if (regionCount == 0U) {
         return ledger;
     }

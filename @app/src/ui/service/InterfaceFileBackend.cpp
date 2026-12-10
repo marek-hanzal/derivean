@@ -30,7 +30,8 @@ void InterfaceFileBackend::Close(Rml::FileHandle fileHandle) {
     openStreams_.erase(fileHandle);
 }
 
-std::size_t InterfaceFileBackend::Read(void* destinationBuffer, std::size_t requestedBytes, Rml::FileHandle fileHandle) {
+std::size_t InterfaceFileBackend::Read(void* destinationBuffer, std::size_t requestedBytes,
+                                       Rml::FileHandle fileHandle) {
     const auto streamIterator = openStreams_.find(fileHandle);
     if (streamIterator == openStreams_.end() || destinationBuffer == nullptr) {
         return 0;

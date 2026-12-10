@@ -17,7 +17,8 @@ struct alignas(16) SpaceSkyLayout {
     glm::vec4 galacticAxisEast;
     glm::vec4 galacticAxisNorth;
     EclipseGeometry eclipseGeometry{};
-    glm::vec4 solarDiscAndEclipseModes{}; // Sine of solar angular radius, total occultation, lunar eclipse, planet shadow possible.
+    glm::vec4 solarDiscAndEclipseModes{}; // Sine of solar angular radius, total occultation, lunar eclipse, planet
+                                          // shadow possible.
     SolarOpticsLayout solarOptics{};
 };
 
