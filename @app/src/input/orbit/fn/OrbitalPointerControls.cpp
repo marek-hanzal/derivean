@@ -2,17 +2,12 @@
 
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
-#include "world/type/SimulationWorldState.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
 
 namespace derivean::application::input {
-
-void invalidateOrbitalPointerPicking(DesktopInputState& inputState) noexcept {
-    ++inputState.orbitalPointerGeneration;
-}
 
 void constrainFlatMapLatitude(engine::camera::CameraState& camera, float viewportAspectRatio) noexcept {
     const auto projectionScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);

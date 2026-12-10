@@ -1,8 +1,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
-#include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
-#include "time/fn/SimulationClockOperations.hpp"
 #include "ui/fn/ApplyHudTelemetry.hpp"
 #include "ui/overlay/constant/OrbitalOverlaySelectors.hpp"
 
@@ -76,7 +74,6 @@ bool DiagnosticHud::initialize(
     using TimeAction = orbit::DesktopTimeControl::Action;
     attachTimeControlButton("live-time", {TimeAction::Live});
     attachTimeControlButton("pause-time", {TimeAction::Pause});
-    attachTimeControlButton("stop-time-jump", {TimeAction::Stop});
     attachTimeControlButton("reset-time", {TimeAction::Reset});
     for (const auto& preset : orbit::desktopTimeJumpPresets) {
         attachTimeControlButton(preset.elementIdentifier, {TimeAction::Jump, preset.durationSeconds});
@@ -110,7 +107,6 @@ void DiagnosticHud::shutdown() noexcept {
     }
     timeControlListeners_.clear();
     pendingTimeControl_.reset();
-    observedOrbitalTimeJump_.reset();
     overlayModeListeners_.clear();
     renderBackend_.shutdown();
 }
@@ -132,44 +128,11 @@ void DiagnosticHud::resizeViewport(
     }
 }
 
-void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& report, double wallClockSeconds) {
+void DiagnosticHud::updateTelemetry(const HudClockTelemetry& telemetry) {
     if (document_ == nullptr) {
         return;
     }
-    std::optional<double> estimatedWaitSeconds;
-    if (const auto& jump = report.orbitalTimeJump) {
-        using simulation::time::areSimulationClocksEqual;
-        using simulation::time::computeSimulationClockDifferenceSeconds;
-        const double completedSeconds = computeSimulationClockDifferenceSeconds(
-            report.worldElapsedSimulationClock, jump->startClock
-        );
-        const double remainingSeconds = computeSimulationClockDifferenceSeconds(
-            jump->targetClock, report.worldElapsedSimulationClock
-        );
-        using simulation::astronomy::computeCanonicalGeologicalEpochQuantumSeconds;
-        const double targetQuantumSeconds = computeCanonicalGeologicalEpochQuantumSeconds(jump->targetClock);
-        const double currentQuantumSeconds =
-            computeCanonicalGeologicalEpochQuantumSeconds(report.worldElapsedSimulationClock);
-        // Early geological epochs advance at smaller quanta. Their throughput cannot predict a long later epoch.
-        if (remainingSeconds >= targetQuantumSeconds && currentQuantumSeconds < targetQuantumSeconds) {
-            observedOrbitalTimeJump_.reset();
-        } else if (!observedOrbitalTimeJump_ ||
-                   !areSimulationClocksEqual(jump->startClock, observedOrbitalTimeJump_->startClock) ||
-                   !areSimulationClocksEqual(jump->targetClock, observedOrbitalTimeJump_->targetClock)) {
-            observedOrbitalTimeJump_ = jump;
-            firstObservedJumpCompletedSeconds_ = completedSeconds;
-            firstObservedJumpWallSeconds_ = wallClockSeconds;
-        } else {
-            const double measuredSimulationSeconds = completedSeconds - firstObservedJumpCompletedSeconds_;
-            const double measuredWallSeconds = wallClockSeconds - firstObservedJumpWallSeconds_;
-            if (measuredSimulationSeconds > 0.0 && measuredWallSeconds > 0.0) {
-                estimatedWaitSeconds = remainingSeconds * measuredWallSeconds / measuredSimulationSeconds;
-            }
-        }
-    } else {
-        observedOrbitalTimeJump_.reset();
-    }
-    applyTelemetryReportToDocument(*document_, report, estimatedWaitSeconds);
+    applyClockTelemetryToDocument(*document_, telemetry);
 }
 
 void DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture) {

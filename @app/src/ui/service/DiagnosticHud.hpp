@@ -4,13 +4,12 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "orbit/time/type/DesktopTimeControl.hpp"
 #include "planet-event-map/service/PlanetEventMapControls.hpp"
+#include "planet-surface-inspector/service/PlanetSurfaceInspectorControls.hpp"
 #include "post-impact-origin-inspector/service/ImpactSeedControls.hpp"
+#include "ui/schema/HudClockTelemetry.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
 #include "ui/service/InterfaceSystemBackend.hpp"
-#include "world/type/FrameDiagnosticReport.hpp"
-
-#include "planet-surface-inspector/service/PlanetSurfaceInspectorControls.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -19,17 +18,17 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace derivean::application { struct PlanetSurfaceInspectorReading; struct SurfaceSkyObservation; }
 namespace derivean::render::world { struct PlanetSurfaceMap; }
 namespace derivean::simulation::postImpact { struct PostImpactPlanetCooling; struct PostImpactPlanetOrigin; }
-
 namespace derivean::simulation::astronomy { struct PlanetaryAstronomyState; struct LunarObservation; }
 
 namespace derivean::application::ui {
 
-// RAII owner for the embedded RmlUi context and real-time scientific diagnostic HUD.
+// RAII owner for the embedded RmlUi context and planetary desktop HUD.
 class DiagnosticHud {
 public:
     DiagnosticHud() = default;
@@ -43,7 +42,7 @@ public:
         std::uint32_t viewportWidthPixels,
         std::uint32_t viewportHeightPixels,
         float displayDensityScale,
-        const char* documentPath = "ui/hud.rml"
+        const char* documentPath = "ui/planet-surface.rml"
     );
     void shutdown() noexcept;
 
@@ -60,7 +59,7 @@ public:
         std::span<const engine::planetEvent::PlanetEvent> events);
     std::optional<PlanetEventMapAction> takePlanetEventMapAction() noexcept;
 
-    void updateTelemetry(const engine::world::FrameDiagnosticReport& report, double wallClockSeconds = 0.0);
+    void updateTelemetry(const HudClockTelemetry& telemetry);
     bool initializePlanetSurfaceInspector();
     void togglePlanetSurfaceInspector();
     [[nodiscard]] bool planetSurfaceInspectorVisible() const noexcept;
@@ -131,9 +130,6 @@ private:
     std::uint32_t viewportHeightPixels_ = 720;
     float displayDensityScale_ = 1.0f;
     std::optional<orbit::DesktopTimeControl> pendingTimeControl_;
-    std::optional<engine::world::OrbitalTimeJump> observedOrbitalTimeJump_;
-    double firstObservedJumpWallSeconds_ = 0.0;
-    double firstObservedJumpCompletedSeconds_ = 0.0;
     std::optional<engine::camera::OrbitalDiagnosticOverlayMode> pendingOrbitalDiagnosticOverlayMode_;
 };
 

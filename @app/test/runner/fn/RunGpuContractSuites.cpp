@@ -1,18 +1,7 @@
 #include "runner/fn/RunGpuContractSuites.hpp"
 
-#include "AblationExperimentDurationContractTests.hpp"
-#include "CrustAgeOverlayContractTests.hpp"
-#include "DepthTargetResizeTests.hpp"
-#include "DesktopMapResizeTests.hpp"
-#include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
-#include "OrbitalGlobePickingTests.hpp"
-#include "ProductionPassPlanContractTests.hpp"
-#include "SmallAngleCoriolisTests.hpp"
-#include "clock/radiation/RadiationClockChecks.hpp"
-#include "clock/radiation/RadiativePhaseBoundaryTests.hpp"
-#include "sky/OrbitalAtmosphereTransportTests.hpp"
-#include "clock/scheduling/DesktopSchedulerRollbackTests.hpp"
+#include "LongitudeSignContractTests.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -27,8 +16,8 @@ struct GpuContractSuite {
     std::string_view selector;
     const char* fullTimingLabel;
     bool (*run)(const GpuContractContext&);
+    bool includeInFastLoop = false;
     bool reportInSummary = false;
-    std::string_view selectorAlias{};
 };
 
 template <auto verify>
@@ -36,67 +25,48 @@ bool runDeviceContract(const GpuContractContext& context) {
     return verify(context.graphicsDevice);
 }
 
-template <auto verify>
-bool runWindowContract(const GpuContractContext& context) {
-    return verify(context.window);
-}
-
 constexpr GpuContractSuite suites[]{
-    {"depth-target-resize", "depthTargetResize296", runDeviceContract<verifyDepthTargetResize>},
-    {"radiative", "radiativeSlice1And76", runDeviceContract<verifyRadiativeCoolingAndDeepTimeJump>, true},
-    {"radiative-phase-boundary", "radiativePhaseBoundary352", runDeviceContract<verifyRadiativePhaseBoundaryTransit>},
-    {"cold-radiative-warming", "coldRadiativeWarming353", runDeviceContract<clock::radiation::verifyColdRadiativeWarmingSemigroup>},
-    {"readback", "asyncReadback75", runDeviceContract<verifyAsyncPlanetReadbackSurvival>, true},
-    {"hud-frame-timing", "hudFrameTiming297", runDeviceContract<verifyHudFrameTiming>},
-    {"hud-upload-retry", "hudUploadRecovery273", runDeviceContract<verifyHudUploadRecovery>},
-    {"material-inspector", "materialInspector361", runDeviceContract<verifyMaterialInspectorClearsStaleValues>},
-    {"phase", "phaseTransition77", runDeviceContract<verifyPhaseTransitionAndSolidification77>, true},
-    {"solar", "solarSlice3And79", runDeviceContract<verifySolarAstronomyAndCoriolis79>, true},
-    {"coriolis", "smallAngleCoriolis355", runDeviceContract<verifySmallAngleCoriolis>},
-    {"time", "planetaryClock", runDeviceContract<verifyPlanetSchedulerAndSolarClock>, true},
-    {"interior", "interiorSlice41And93", runDeviceContract<verifyInteriorThermalEngineAndCrustGrowth93>, true},
-    {"temperature-rate", "temperatureRate158", runDeviceContract<verifyLiveTemperatureRate>},
-    {"crust-age", "crustAge167", runDeviceContract<verifyCrustAgePrecision>},
-    {"star-sampling", "siderealStarSampling286", runDeviceContract<verifySiderealStarSampling>},
-    {"orbital-atmosphere", "orbitalAtmosphere295", runDeviceContract<verifyOrbitalAtmosphereTransport>},
-    {"orbital-globe-picking", "orbitalGlobePicking148", runDeviceContract<verifyOrbitalGlobePicking>},
-    {"flat-map", "flatMap149", runDeviceContract<verifyFlatMapProjection>},
-    {"crust-age-overlay", "crustAgeOverlay327", runDeviceContract<verifyCrustAgeOverlay>},
-    {"desktop-map-resize", "desktopMapResize313", runWindowContract<verifyDesktopMapResize>},
-    {"warp", "geologicalWarp97", runDeviceContract<verifyGeologicalWarpOverlaysAndAblation97>, false, "geological"},
-    {"pass-plan", "productionPassPlan136", runDeviceContract<verifyProductionPassPlanContracts136>},
-
-    {"scheduler-rollback", "schedulerRollback107", runDeviceContract<clock::scheduling::verifyDesktopSchedulerRollback>},
-    {"planet-authority", "planetAuthority381", runDeviceContract<verifyPlanetAuthorityAndResetRetry>},
-    {"fast", {}, runDeviceContract<verifyFastPhysicsAndMathContracts>},
-    {"live-phase-optics", {}, runDeviceContract<verifyLivePhaseOptics>},
-    {"orbital-jump", {}, runDeviceContract<verifyOrbitalWarpWorkBudget>},
-    {"hud-clock", {}, runDeviceContract<verifyHudSnapshotClock>},
-    {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
-    {"regional-relief", "regionalRelief", [](const GpuContractContext&) { return verifyRegionalSurfaceRelief(); }},
-    {"surface-cooling-session", "surfaceCoolingSession", [](const GpuContractContext&) { return verifySurfaceCoolingSession(); }},
-    {"planet-event-map", "planetEventMap", runDeviceContract<verifyPlanetEventMap>},
-    {"surface-hud-layout", "surfaceHudLayout", runDeviceContract<verifySurfaceHudLayout>},
-    {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
-    {"eclipse-optics", "eclipseOptics", runDeviceContract<verifyEclipseOptics>},
-    {"planet-inspection", {}, runDeviceContract<verifyBlockingPlanetInspectionPreservesAsyncSnapshot>},
-    {"radiogenic", {}, runDeviceContract<verifyIndependentRadiogenicHeating>},
-    {"ablation-submission", {}, runDeviceContract<verifyAblationFrameSubmission282>},
+    {"hud-upload-retry", "hudUploadRecovery", runDeviceContract<verifyHudUploadRecovery>, true, true},
+    {"flat-map-longitude", "flatMapLongitude", [](const GpuContractContext&) { return verifyLongitudeSignFastContracts138(); }, true, true},
+    {"surface-hud-layout", "surfaceHudLayout", runDeviceContract<verifySurfaceHudLayout>, true, true},
+    {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>, true, true},
+    {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>, true, true},
+    {"eclipse-optics", "eclipseOptics", runDeviceContract<verifyEclipseOptics>, true, true},
+    {"regional-relief", "regionalRelief", [](const GpuContractContext&) { return verifyRegionalSurfaceRelief(); }, false, true},
+    {"surface-cooling-session", "surfaceCoolingSession", [](const GpuContractContext&) { return verifySurfaceCoolingSession(); }, false, true},
+    {"planet-event-map", "planetEventMap", runDeviceContract<verifyPlanetEventMap>, false, true},
 };
+
+bool runFastGpuContracts(const GpuContractContext& context) {
+    bool passed = true;
+    for (const auto& suite : suites) {
+        if (!suite.includeInFastLoop) continue;
+        const auto start = std::chrono::steady_clock::now();
+        const bool suitePassed = suite.run(context);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        std::printf("[test-gpu] fast   %-22s = %5.2fs (%s)\n", suite.fullTimingLabel, seconds, suitePassed ? "PASS" : "FAIL");
+        passed &= suitePassed;
+    }
+    return passed;
+}
 
 } // namespace
 
 bool runSelectedGpuContract(const char* selector, const GpuContractContext& context) {
     const auto start = std::chrono::steady_clock::now();
     const std::string_view name(selector);
-    const auto suite = std::find_if(std::begin(suites), std::end(suites), [&](const GpuContractSuite& entry) {
-        return !name.empty() && (name == entry.selector || name == entry.selectorAlias);
-    });
     bool passed = false;
-    if (suite == std::end(suites)) {
-        std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", selector);
+    if (name == "fast") {
+        passed = runFastGpuContracts(context);
     } else {
-        passed = suite->run(context);
+        const auto suite = std::find_if(std::begin(suites), std::end(suites), [&](const GpuContractSuite& entry) {
+            return !name.empty() && name == entry.selector;
+        });
+        if (suite == std::end(suites)) {
+            std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", selector);
+        } else {
+            passed = suite->run(context);
+        }
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("[test-gpu] suite=%s result=%s elapsed=%.2fs\n", selector, passed ? "PASS" : "FAIL", seconds);
@@ -106,9 +76,6 @@ bool runSelectedGpuContract(const char* selector, const GpuContractContext& cont
 GpuContractResults runFullGpuContracts(const GpuContractContext& context) {
     GpuContractResults results;
     for (const auto& suite : suites) {
-        if (suite.fullTimingLabel == nullptr) {
-            continue;
-        }
         const auto start = std::chrono::steady_clock::now();
         const bool passed = suite.run(context);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

@@ -29,7 +29,6 @@ target("derivean-render")
         local renderDirectory = os.scriptdir()
         local shaderIncludeDirectory = path.join(renderDirectory, "shader")
         local simulationIncludeDirectory = path.join(renderDirectory, "../@simulation/src")
-        local sharedWaterViscosity = path.join(simulationIncludeDirectory, "material/fn/LiquidWaterViscosity.hpp")
         local compiledOutputRoot = path.join(renderDirectory, "../.out/shaders")
         local embeddedOutputPath = path.join(renderDirectory, "../.out/embedded/RenderResources.cpp")
 
@@ -44,10 +43,7 @@ target("derivean-render")
         local entries = {}
         local shaderFiles = os.files(path.join(shaderIncludeDirectory, "**.slang"))
         table.sort(shaderFiles)
-        local latestHeaderMtime = os.mtime(sharedWaterViscosity)
-        for _, sharedHeader in ipairs(os.files(path.join(simulationIncludeDirectory, "surface/geometry/constant/*.inc"))) do
-            latestHeaderMtime = math.max(latestHeaderMtime, os.mtime(sharedHeader))
-        end
+        local latestHeaderMtime = 0
         local compilationRecipeMtime = os.mtime(path.join(renderDirectory, "xmake.lua"))
         for _, candidatePath in ipairs(shaderFiles) do
             local candidateName = path.filename(candidatePath)

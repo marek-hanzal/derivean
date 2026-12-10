@@ -14,16 +14,12 @@ description = "Build and launch native DeRivean desktop application"
 depends = ["build"]
 run = "../.out/app/derivean"
 
-[tasks.diagnostics]
-description = "Build and run headless GPU production simulation diagnostics CLI"
-run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-diagnostics && ../.out/app/derivean-diagnostics"
-
 [tasks.smoke-fast]
-description = "Build and run sub-5s GPU physics & math contract loop (never linked into derivean)"
+description = "Build and run fast production GPU & surface contract loop (never linked into derivean)"
 run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-gpu-tests && ../.out/app/derivean-gpu-tests --fast"
 
 [tasks.smoke]
-description = "Build and run full planetary GPU endurance and visual verification suite"
+description = "Build and run full production GPU and visual verification suite"
 run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-gpu-tests && ../.out/app/derivean-gpu-tests"
 
 [tasks.verify-single-binary]
@@ -38,7 +34,3 @@ if otool -L ../.out/app/derivean | tail -n +2 | grep -v -E '^[[:space:]]+(/Syste
 fi
 echo "OK: 100% single-binary static link (system frameworks only)."
 """
-
-[tasks.test-sphere-geometry]
-description = "Build and run the production sphere geometry shader contract in a separate GPU test binary"
-run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-sphere-geometry-tests && xmake run derivean-sphere-geometry-tests"

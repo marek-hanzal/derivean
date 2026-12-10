@@ -116,15 +116,13 @@ target("derivean-gpu-tests")
     set_kind("binary")
     set_default(false)
     add_rules("embed-application-resources")
-    add_files("test/**.cpp", "src/frame/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "src/cooling-telemetry/**.cpp",
+    add_files("test/**.cpp", "src/ui/**.cpp", "src/input/**.cpp",
         "src/planet-surface-astronomy/**.cpp", "src/planet-surface-clock/**.cpp", "src/planet-surface-inspector/**.cpp",
         "src/surface-eclipse-look/**.cpp", "src/eclipse-hud/**.cpp",
         "src/planet-surface-navigation/**.cpp", "src/planet-surface-input/**.cpp", "src/planet-surface-teleport/**.cpp",
         "src/planet-event-map/**.cpp", "src/planet-event-cluster/**.cpp",
-        "src/planet-map-inspector/**.cpp", "src/regional-lid-load-inspector/**.cpp", "src/post-impact-origin-inspector/**.cpp",
-        "tool/AblationExperimentRunner.cpp", "tool/ablation/**.cpp")
-    remove_files("test/surface/geometry/**.cpp")
-    add_includedirs("src", "test", "tool")
+        "src/planet-map-inspector/**.cpp", "src/regional-lid-load-inspector/**.cpp", "src/post-impact-origin-inspector/**.cpp")
+    add_includedirs("src", "test")
     add_deps("derivean-engine", "derivean-render")
     add_packages("libsdl3", "rmlui")
     set_targetdir("../.out/app")
@@ -135,58 +133,3 @@ target("derivean-gpu-tests")
             add_ldflags("-Wl,-dead_strip", {force = true})
         end
     end
-
-target("derivean-diagnostics")
-    set_kind("binary")
-    set_default(false)
-    add_files("tool/**.cpp")
-    add_includedirs("tool")
-    add_deps("derivean-engine", "derivean-render")
-    add_packages("libsdl3")
-    set_targetdir("../.out/app")
-
-    if is_plat("macosx") then
-        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
-        if is_mode("release") then
-            add_ldflags("-Wl,-dead_strip", {force = true})
-        end
-    end
-
-target("derivean-sphere-geometry-tests")
-    set_kind("binary")
-    set_default(false)
-    add_files("test/surface/geometry/*.cpp")
-    add_deps("derivean-engine", "derivean-render")
-    add_packages("libsdl3")
-    set_targetdir("../.out/app")
-
-    if is_plat("macosx") then
-        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
-    end
-
-    before_build(function (target)
-        import("core.project.depend")
-        local applicationDirectory = os.scriptdir()
-        local shaderDirectory = path.join(applicationDirectory, "../@render/shader")
-        local simulationDirectory = path.join(applicationDirectory, "../@simulation/src")
-        local source = path.join(applicationDirectory, "test/surface/geometry/SphereSurfaceGeometryProbe.comp.slang")
-        local format = target:is_plat("macosx") and "metallib" or "dxil"
-        local output = path.join(applicationDirectory, "../.out/geometry/SphereSurfaceGeometryProbe." .. format)
-        local compiler = os.getenv("SLANGC") or "slangc"
-        local inputs = os.files(path.join(shaderDirectory, "simulation/**.slang"))
-        table.join2(inputs, os.files(path.join(simulationDirectory, "surface/geometry/constant/*.inc")))
-        table.insert(inputs, source)
-        depend.on_changed(function ()
-            os.mkdir(path.directory(output))
-            local arguments = {
-                source, "-I", shaderDirectory, "-I", simulationDirectory, "-matrix-layout-column-major",
-                "-target", format, "-entry", "csMain", "-stage", "compute", "-o", output,
-            }
-            if format == "dxil" then
-                table.insert(arguments, "-profile")
-                table.insert(arguments, "sm_6_2")
-                table.insert(arguments, "-DDERIVEAN_DXIL")
-            end
-            os.vrunv(compiler, arguments)
-        end, {dependfile = target:dependfile(output), files = inputs, values = {compiler, format}, changed = not os.isfile(output)})
-    end)
