@@ -2,13 +2,14 @@
 
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "solar-corona/schema/SolarCoronaDensityModel.hpp"
+#include "solar-orbit/schema/SolarOrbitElements.hpp"
 
-#include <numbers>
+#include <optional>
 
 namespace derivean::simulation::astronomy {
 
 // Authoritative planetary orbit, stellar luminosity evolution, axial obliquity, and continuous
-// Earth-Moon tidal spin-down parameters (Darwin 1879; Goldreich & Soter 1966; Berger 1978;
+// Earth-Moon tidal spin-down parameters (Darwin 1879; Goldreich & Soter 1966; Laskar et al. 2004;
 // Gough 1981; Williams 1994; Kopp & Lean 2011; Farhat et al. 2022).
 struct PlanetaryOrbitConfiguration {
     bool enableSolarInsolation = true;
@@ -19,14 +20,14 @@ struct PlanetaryOrbitConfiguration {
     double presentSolarConstantWattsPerSquareMeter = 1361.0;
     double solarMainSequenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds;
 
-    // Geological epoch at simulation t = 0 [s]. 0.0 = initial epoch (~972 W/m^2, ~5.18 h day);
-    // 4.568e9 Julian yr = present-day Earth (1361.0 W/m^2, 24.0 h day, 384,400 km Moon).
+    // At one astronomical unit, the reference flux grows from about 972 to 1361 W/m².
+    // Epoch zero and the generation horizon anchor the stellar and tidal histories.
     double initialEpochAgeSeconds = 0.0;
 
-    // Axial obliquity [rad] (23.4393 deg) and sidereal orbital period [s] (Berger 1978).
-    double axialObliquityRadians = 23.4393 * (std::numbers::pi / 180.0);
+    // If elements are prescribed, use them at all epochs. Otherwise sample La2004.
+    std::optional<SolarOrbitElements> fixedSolarOrbit;
     double orbitalPeriodSeconds = 365.25636 * 86400.0;
-    double initialOrbitalLongitudeRadians = 0.0;
+    double initialMeanSolarLongitudeRadians = 0.0;
     double initialSpinPhaseRadians = 0.0;
 
     // Continuous Earth-Moon tidal braking parameters (Darwin 1879; Goldreich & Soter 1966; Farhat et al. 2022).

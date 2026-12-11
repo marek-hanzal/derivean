@@ -1,10 +1,9 @@
-// 294 lines. One eclipse fixture shares a GPU capture and sky geometry across all optical comparisons.
+// 295 lines. One eclipse fixture shares a GPU capture and sky geometry across all optical comparisons.
 #include "EclipseScenes.hpp"
 #include "EclipseSkyCapture.hpp"
 #include "GpuContractTests.hpp"
 #include "VerifyCoronalDensityTextureUpload.hpp"
 
-#include "astronomy/constant/AstronomicalUnit.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -58,7 +57,9 @@ bool verifySolarPhotosphere(EclipseSkyCapture& capture, const render::world::Spa
     for (int column = capture.width / 2 - 20; column <= capture.width / 2 + 20; ++column) {
         brighterThanHalf += capture.brightness(column, centreRow) > 125U;
     }
-    const double nominalAngularRadius = std::asin(nominalSolarRadiusMeters / astronomicalUnitMeters);
+    const auto sunCenter = glm::dvec3(clear.eclipseGeometry.sunCenterAndRadius);
+    const double distanceMeters = glm::length(sunCenter) * simulation::planet::planetReferenceRadiusMeters;
+    const double nominalAngularRadius = std::asin(nominalSolarRadiusMeters / distanceMeters);
     const double expectedPixels = capture.height * std::tan(nominalAngularRadius) / std::tan(gameFieldOfView / 2.0);
     const auto measuredAngularRadius = std::asin(clear.solarDiscAndEclipseModes.x);
     if (!capture.capture(clear, direction, closeupFieldOfView, solarFilteredExposure) ||

@@ -144,8 +144,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         }
         const auto skyLayout = preparePlanetSurfaceFrame(session, realSeconds);
         const FrameIdentity identity{session.worldRunIdentifier, session.snapshotRevision,
-                                     session.timeline.confirmedClock,
-                                     readPlanetView(session.navigation, inspector.visible())};
+                                     session.timeline.confirmedClock, readPlanetView(session)};
         return renderSurfaceFrame(window, mcp ? &frame : nullptr, identity, session.viewport.pixelWidth,
                                   session.viewport.pixelHeight, *graphicsDevice, *renderer, inspector, session.explorer,
                                   session.stream, session.navigation, session.terrain, session.surfaceMap,

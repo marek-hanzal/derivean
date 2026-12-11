@@ -1,11 +1,11 @@
 #include "lunar-observation/fn/ObserveMoon.hpp"
 
-#include "astronomy/constant/AstronomicalUnit.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/constant/OrbitalRevolutionRadians.hpp"
 #include "lunar-observation/fn/ComputeIlluminatedLunarDiscFraction.hpp"
 #include "lunar-orbit/constant/LunarOrbitReference.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "solar-orbit/fn/SolarIrradiance.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,7 +21,6 @@ LunarObservation observeMoon(const PlanetSkyAstronomyState& sky,
     const auto direction = normalizeVector(toMoon);
     const auto sunward = normalizeVector(moonToSun);
     const double incidenceCosine = std::clamp(computeDotProduct(scaleVector(direction, -1.0), sunward), -1.0, 1.0);
-    const double distanceScale = astronomicalUnitMeters / computeVectorLength(moonToSun);
     const double sineAngularRadius =
         distanceMeters > lunarMeanRadiusMeters ? lunarMeanRadiusMeters / distanceMeters : 0.0;
 
@@ -37,7 +36,8 @@ LunarObservation observeMoon(const PlanetSkyAstronomyState& sky,
         distanceMeters,
         std::asin(sineAngularRadius),
         computeIlluminatedLunarDiscFraction(incidenceCosine, sineAngularRadius),
-        sky.planet.solarConstantWattsPerSquareMeter * distanceScale * distanceScale,
+        solarIrradianceAtDistance(sky.planet.referenceSolarIrradianceWattsPerSquareMeter,
+                                  computeVectorLength(moonToSun)),
         static_cast<LunarPhase>((nearestStage + phasesPerCycle) % phasesPerCycle),
     };
 }

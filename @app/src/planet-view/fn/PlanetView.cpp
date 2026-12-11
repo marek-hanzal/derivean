@@ -9,6 +9,19 @@
 
 namespace derivean::application {
 
+PlanetView readPlanetView(const PlanetSurfaceSessionState& session) {
+    const auto& navigation = session.navigation;
+    const auto page = session.launchMode == PlanetLaunchMode::GenerationInspector
+                          ? session.inspector->planetInspectorPage()
+                          : std::nullopt;
+    return {navigation.opened,
+            navigation.camera.orbitalFlatMapEnabled,
+            navigation.mapMode,
+            navigation.showRegionGrid,
+            session.inspector->visible(),
+            page};
+}
+
 void setPlanetLayer(PlanetSurfaceSessionState& session, engine::camera::OrbitalDiagnosticOverlayMode mode) {
     if (mode != session.navigation.mapMode) {
         session.navigation.mapMode = mode;
@@ -39,6 +52,9 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
     setPlanetLayer(session, view.layer);
     if (view.mapOpen) {
         keepGlobeCameraOutsideMoon(navigation.camera, session.planetState.astronomy.moon, radiusMeters);
+    }
+    if (view.inspectorPage) {
+        session.inspector->selectPlanetInspectorPage(*view.inspectorPage);
     }
     session.inspector->setVisible(view.hudVisible);
     return nullptr;

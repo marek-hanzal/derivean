@@ -3,6 +3,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <array>
 #include <optional>
+#include <string_view>
 
 namespace Rml {
 class Element;
@@ -26,14 +27,21 @@ class PlanetSurfaceInspectorControls final : public Rml::EventListener {
     [[nodiscard]] std::optional<bool> takeVisibilityChange() noexcept;
     void ProcessEvent(Rml::Event& event) override;
 
-  private:
+    static constexpr std::array<std::string_view, 3> pageNames{"location", "planet", "simulation"};
     void selectPage(std::size_t selection);
+
+    [[nodiscard]] std::size_t selectedPage() const noexcept {
+        return selectedPage_;
+    }
+
+  private:
+    std::size_t selectedPage_ = 0;
 
     Rml::Element* header_ = nullptr;
     Rml::Element* inspector_ = nullptr;
     Rml::Element* scroll_ = nullptr;
-    std::array<Rml::Element*, 3> tabs_{};
-    std::array<Rml::Element*, 3> pages_{};
+    std::array<Rml::Element*, pageNames.size()> tabs_{};
+    std::array<Rml::Element*, pageNames.size()> pages_{};
     bool visible_ = false;
     std::optional<bool> visibilityChange_;
 };

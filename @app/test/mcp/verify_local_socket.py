@@ -145,8 +145,12 @@ def verify_frames(binary, headless):
                            "hudVisible": False},
                           {"voronoi": True},
                           {"projection": "flat"}, {"layer": "natural-surface"}]
-            if not headless:
-                variations.append({"hudVisible": True})
+            if headless:
+                client.call("game_set_view", {"inspectorPage": "planet"}, expect_error=True)
+            else:
+                client.call("game_set_view", {"inspectorPage": "unknown"}, expect_error=True)
+                variations.append({"hudVisible": True, "inspectorPage": "planet"})
+                variations.append({"inspectorPage": "location"})
             previous = None
             for settings in variations:
                 view = client.call("game_set_view", settings)

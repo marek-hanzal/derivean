@@ -3,6 +3,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <algorithm>
+#include <string>
 #include <utility>
 
 namespace derivean::application::ui {
@@ -19,19 +20,10 @@ bool PlanetSurfaceInspectorControls::attach(Rml::ElementDocument& document) {
     header_ = document.GetElementById("surface-hud");
     inspector_ = document.GetElementById("surface-inspector");
     scroll_ = document.GetElementById("surface-inspector-scroll");
-    constexpr std::array tabNames{
-        "surface-inspect-location",
-        "surface-inspect-planet",
-        "surface-inspect-simulation",
-    };
-    constexpr std::array pageNames{
-        "surface-inspector-location",
-        "surface-inspector-planet",
-        "surface-inspector-simulation",
-    };
-    for (std::size_t index = 0; index < tabs_.size(); ++index) {
-        tabs_[index] = document.GetElementById(tabNames[index]);
-        pages_[index] = document.GetElementById(pageNames[index]);
+    for (std::size_t index = 0; index < pageNames.size(); ++index) {
+        const std::string name(pageNames[index]);
+        tabs_[index] = document.GetElementById("surface-inspect-" + name);
+        pages_[index] = document.GetElementById("surface-inspector-" + name);
         if (!tabs_[index] || !pages_[index]) {
             return false;
         }
@@ -61,6 +53,10 @@ std::optional<bool> PlanetSurfaceInspectorControls::takeVisibilityChange() noexc
 }
 
 void PlanetSurfaceInspectorControls::selectPage(std::size_t selection) {
+    if (selection >= pageNames.size()) {
+        return;
+    }
+    selectedPage_ = selection;
     for (std::size_t index = 0; index < tabs_.size(); ++index) {
         tabs_[index]->SetClass("is-active", index == selection);
         pages_[index]->SetProperty("display", index == selection ? "block" : "none");

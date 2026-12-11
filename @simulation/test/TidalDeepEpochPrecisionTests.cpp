@@ -17,7 +17,7 @@ int runTidalDeepEpochPrecisionTests() {
 
     // 100-digit decimal reference over exact IEEE 754 binary inputs at 4.50 Gyr sidereal calibration and +-8 adjacent
     // doubles.
-    astronomy::PlanetaryOrbitConfiguration baseConfiguration{};
+    auto baseConfiguration = circularOrbit();
     baseConfiguration.tidalCalibrationHorizonSeconds = 4.50e9 * 365.25636 * 86400.0;
     constexpr double referenceHorizonPhaseIntegerRadians = 13962164103125.0;
     constexpr double referenceHorizonPhaseFractionalRadians = 0.10354825085266333167;
@@ -38,8 +38,8 @@ int runTidalDeepEpochPrecisionTests() {
             std::nextafter(deepEpochTimestampsSeconds[7U + offset], std::numeric_limits<double>::infinity());
     }
 
-    const double cosineObliquity = std::cos(baseConfiguration.axialObliquityRadians);
-    const double sineObliquity = std::sin(baseConfiguration.axialObliquityRadians);
+    const double cosineObliquity = std::cos(baseConfiguration.fixedSolarOrbit->axialObliquityRadians);
+    const double sineObliquity = std::sin(baseConfiguration.fixedSolarOrbit->axialObliquityRadians);
     const double orbitalAngularRateRadiansPerSecond = testTwoPiRadians / baseConfiguration.orbitalPeriodSeconds;
     const double horizonReferenceRightAscensionModuloTwoPi =
         std::atan2(cosineObliquity * std::sin(referenceHorizonOrbitalLongitudeModuloTwoPiRadians),

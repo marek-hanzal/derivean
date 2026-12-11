@@ -17,7 +17,7 @@ int runSynchronousTidalSpinTests() {
     astronomy::PlanetaryOrbitConfiguration synchronous{};
     synchronous.initialEpochAgeSeconds = synchronous.tidalCalibrationHorizonSeconds;
     synchronous.presentSiderealAngularVelocityRadiansPerSecond = 1.0e-6;
-    synchronous.axialObliquityRadians = 0.0;
+    synchronous.fixedSolarOrbit = astronomy::SolarOrbitElements{};
     const double totalMass = synchronous.earthMassKilograms + synchronous.moonMassKilograms;
     const double presentDistance = synchronous.presentEarthMoonDistanceMeters;
     const double presentLunarRate = std::sqrt(gravitationalConstant * totalMass / std::pow(presentDistance, 3));

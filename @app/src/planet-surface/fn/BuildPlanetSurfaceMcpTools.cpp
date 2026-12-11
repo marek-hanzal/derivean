@@ -39,6 +39,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "Read the last committed planet snapshot. Seed and cellCount identify the selected inputs. "
             "The inspector, map and cell queries use that same Voronoi grid. Astronomy and cell geometry "
             "are available. Material, temperature, relief evolution and tectonics have no model yet. "
+            "Sun distance and normal irradiance are geocentric. The reference flux is at one astronomical unit. "
+            "Orbit source la2004-boundary holds the nearest supported elements outside the modeled interval. "
             "For comparisons across views, use moon.earthCenteredPositionMeters in planet-fixed axes. "
             "The phase name is geocentric. The other moon readings use the current observer. "
             "acceptedTicks includes one pending tick, if any. completedTicks counts atomic publications. "
@@ -71,7 +73,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .computing = session.computing || session.advancing,
                     .failed = session.failed,
                 });
-                state["view"] = describePlanetView(readPlanetView(session.navigation, session.inspector->visible()));
+                state["view"] = describePlanetView(readPlanetView(session));
                 return state;
             },
         .setView =

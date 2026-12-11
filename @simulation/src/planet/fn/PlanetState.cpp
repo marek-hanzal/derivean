@@ -18,7 +18,9 @@ std::optional<PlanetState> evaluateInstant(PlanetState candidate, time::Simulati
     candidate.clock = target;
     candidate.astronomy = astronomy::evaluatePlanetSkyAstronomy(orbit, target);
     const auto& planet = candidate.astronomy.planet;
-    if (!std::isfinite(planet.wrappedSpinPhaseRadians) || !std::isfinite(planet.solarConstantWattsPerSquareMeter) ||
+    if (!std::isfinite(planet.wrappedSpinPhaseRadians) ||
+        !std::isfinite(planet.referenceSolarIrradianceWattsPerSquareMeter) ||
+        !std::isfinite(planet.sunDistanceMeters) || planet.sunDistanceMeters <= 0.0 ||
         !std::isfinite(planet.earthMoonDistanceMeters) || !std::isfinite(planet.sunDirectionUnit.coordinateX) ||
         !std::isfinite(planet.sunDirectionUnit.coordinateY) || !std::isfinite(planet.sunDirectionUnit.coordinateZ)) {
         return std::nullopt;

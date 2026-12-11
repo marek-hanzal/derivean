@@ -80,6 +80,8 @@ class DiagnosticHud {
     void updateTelemetry(const HudClockTelemetry& telemetry);
     bool initializePlanetSurfaceInspector();
     void togglePlanetSurfaceInspector();
+    [[nodiscard]] std::optional<std::size_t> planetInspectorPage() const noexcept;
+    void selectPlanetInspectorPage(std::size_t selection);
     [[nodiscard]] bool planetSurfaceInspectorVisible() const noexcept;
     [[nodiscard]] std::optional<bool> takePlanetSurfaceInspectorVisibilityChange() noexcept;
     void publishPlanetSurfaceReadings(const PlanetSurfaceInspectorReading& reading);

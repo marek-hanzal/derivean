@@ -9,6 +9,7 @@
 namespace derivean::application {
 namespace {
 using nlohmann::json;
+constexpr auto& inspectorPages = ui::PlanetSurfaceInspectorControls::pageNames;
 
 std::string_view layerName(const ui::OrbitalOverlaySelector& selector) {
     return std::string_view(selector.elementIdentifier).substr(std::string_view("overlay-").size());
@@ -27,6 +28,10 @@ json planetViewProperties() {
               {"enum", {"globe", "flat"}},
               {"description", "Projection remembered on the surface. Requires projection=surface."}}},
             {"layer", {{"type", "string"}, {"enum", std::move(layers)}}},
+            {"inspectorPage",
+             {{"type", "string"},
+              {"enum", inspectorPages},
+              {"description", "Select a tab in the windowed generation inspector."}}},
             {"voronoi", {{"type", "boolean"}}},
             {"hudVisible", {{"type", "boolean"}}}};
 }
@@ -39,6 +44,9 @@ json describePlanetView(const PlanetView& view) {
                   {"layer", layer == selectors.end() ? std::string_view{} : layerName(*layer)},
                   {"voronoi", view.voronoi},
                   {"hudVisible", view.hudVisible}};
+    if (view.inspectorPage) {
+        settings["inspectorPage"] = inspectorPages[*view.inspectorPage];
+    }
     if (!view.mapOpen) {
         settings["mapProjection"] = mapProjection;
     }
@@ -49,7 +57,7 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
     if (arguments.empty()) {
         return {.errorMessage = "Supply at least one view setting."};
     }
-    auto view = readPlanetView(session.navigation, session.inspector->visible());
+    auto view = readPlanetView(session);
     bool mapSetting = false;
     for (const auto& [key, value] : arguments.items()) {
         if (key == "projection") {
@@ -66,6 +74,15 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
                 return {.errorMessage = "A remembered globe or flat map requires projection=surface."};
             }
             view.flat = value == "flat";
+        } else if (key == "inspectorPage") {
+            if (!view.inspectorPage || !value.is_string()) {
+                return {.errorMessage = "A page name requires the windowed generation inspector."};
+            }
+            const auto page = std::ranges::find(inspectorPages, value.get_ref<const std::string&>());
+            if (page == inspectorPages.end()) {
+                return {.errorMessage = "Unknown inspector page."};
+            }
+            view.inspectorPage = static_cast<std::size_t>(page - inspectorPages.begin());
         } else if (key == "layer") {
             const auto& selectors = ui::orbitalOverlaySelectors;
             const auto found = std::ranges::find_if(selectors, [&](const auto& selector) {
@@ -95,6 +112,6 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
     if (const char* error = applyPlanetView(session, view)) {
         return {.errorMessage = error};
     }
-    return {.structuredContent = describePlanetView(readPlanetView(session.navigation, session.inspector->visible()))};
+    return {.structuredContent = describePlanetView(readPlanetView(session))};
 }
 } // namespace derivean::application

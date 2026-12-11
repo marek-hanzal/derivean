@@ -11,6 +11,8 @@
 #include "lunar-orbit/fn/EvaluateLunarOrbit.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "solar-corona/fn/EvaluateSolarCorona.hpp"
+#include "solar-orbit/fn/EarthSolarOrbit.hpp"
+#include "solar-orbit/fn/SolarOrbitGeometry.hpp"
 #include "tidal-orbit/schema/LunarTidalTrajectory.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -39,9 +41,9 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
     const double normalizedSolarAge =
         state.geologicalAgeSeconds / std::max(configuration.solarMainSequenceAgeSeconds, 1.0);
     const double goughFactor = std::max(0.1, 1.0 + 0.4 * (1.0 - normalizedSolarAge));
-    state.solarConstantWattsPerSquareMeter = configuration.enableSolarInsolation
-                                                 ? (configuration.presentSolarConstantWattsPerSquareMeter / goughFactor)
-                                                 : 0.0;
+    state.referenceSolarIrradianceWattsPerSquareMeter =
+        configuration.enableSolarInsolation ? (configuration.presentSolarConstantWattsPerSquareMeter / goughFactor)
+                                            : 0.0;
 
     // Unified 106-bit double-word tidal spin & orbital phase evaluation (#132):
     // Combining (epochSeconds, localSeconds) via exact Knuth TwoSum makes wrapped spin phase,
@@ -72,33 +74,42 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
         divideDoubleDouble(elapsedSecondsDoubleDouble, makeDoubleDouble(clampedOrbitalPeriodSeconds));
     // The mean Sun advances with the uniform orbit (USNO, The Equation of Time).
     const auto meanSolarOriginRevolutions = divideDoubleDouble(
-        makeDoubleDouble(configuration.initialSpinPhaseRadians - configuration.initialOrbitalLongitudeRadians),
+        makeDoubleDouble(configuration.initialSpinPhaseRadians - configuration.initialMeanSolarLongitudeRadians),
         kTwoPiDoubleDouble);
     state.elapsedMeanSolarDays =
         addDoubleDouble(meanSolarOriginRevolutions,
                         subtractDoubleDouble(divideDoubleDouble(integratedSpinAngleDoubleDouble, kTwoPiDoubleDouble),
                                              orbitRevolutionsDoubleDouble));
 
-    const DoubleDoubleValue initialOrbitalLongitudeDoubleDouble =
-        makeDoubleDouble(configuration.initialOrbitalLongitudeRadians);
-    const DoubleDoubleValue orbitalLongitudeDoubleDouble = addDoubleDouble(
-        initialOrbitalLongitudeDoubleDouble, multiplyDoubleDouble(kTwoPiDoubleDouble, orbitRevolutionsDoubleDouble));
-    state.orbitalLongitudeRadians = toDoubleValue(orbitalLongitudeDoubleDouble);
-    const DoubleDoubleValue wrappedOrbitalLongitudeDoubleDouble = wrapAngleToMinusPiPiDoubleDouble(addDoubleDouble(
-        initialOrbitalLongitudeDoubleDouble, wrapRevolutionsToMinusPiPiDoubleDouble(orbitRevolutionsDoubleDouble)));
+    const double secondsFromReference = toDoubleValue(subtractDoubleDouble(
+        geologicalAgeDoubleDouble, makeDoubleDouble(chronology::planetGenerationEnd.epochSeconds)));
+    state.solarOrbit =
+        configuration.fixedSolarOrbit ? *configuration.fixedSolarOrbit : earthSolarOrbit(secondsFromReference);
+    const auto meanOrigin = makeDoubleDouble(configuration.initialMeanSolarLongitudeRadians);
+    const auto wrappedMean = wrapAngleToMinusPiPiDoubleDouble(
+        addDoubleDouble(meanOrigin, wrapRevolutionsToMinusPiPiDoubleDouble(orbitRevolutionsDoubleDouble)));
+    double distanceInSemimajorAxes;
+    const auto correction =
+        makeDoubleDouble(solarEquationOfCenter(toDoubleValue(wrappedMean), state.solarOrbit, distanceInSemimajorAxes));
+    state.sunDistanceMeters = astronomicalUnitMeters * distanceInSemimajorAxes;
+    const auto wrappedOrbitalLongitudeDoubleDouble =
+        wrapAngleToMinusPiPiDoubleDouble(addDoubleDouble(wrappedMean, correction));
     state.wrappedOrbitalLongitudeRadians = convertWrappedAngleToMinusPiPiDouble(wrappedOrbitalLongitudeDoubleDouble);
+    state.orbitalLongitudeRadians = toDoubleValue(addDoubleDouble(
+        addDoubleDouble(meanOrigin, multiplyDoubleDouble(kTwoPiDoubleDouble, orbitRevolutionsDoubleDouble)),
+        correction));
 
-    const double sineObliquity = std::sin(configuration.axialObliquityRadians);
+    const double sineObliquity = std::sin(state.solarOrbit.axialObliquityRadians);
     const double sineOrbitalLongitude = std::sin(state.wrappedOrbitalLongitudeRadians);
     const double cosineOrbitalLongitude = std::cos(state.wrappedOrbitalLongitudeRadians);
     const double sineDeclination = std::clamp(sineObliquity * sineOrbitalLongitude, -1.0, 1.0);
     const double cosineDeclination = std::sqrt(std::max(0.0, 1.0 - sineDeclination * sineDeclination));
     state.solarDeclinationRadians = std::asin(sineDeclination);
 
-    // USNO solar coordinates: smooth unwrapped equatorial right ascension alpha(lambda) on the tilted circular orbit
+    // USNO solar coordinates: smooth unwrapped equatorial right ascension alpha(lambda) on the tilted orbit
     // (#82).
     const double rightAscensionReductionRadians = computeRightAscensionReduction(
-        sineOrbitalLongitude, cosineOrbitalLongitude, configuration.axialObliquityRadians);
+        sineOrbitalLongitude, cosineOrbitalLongitude, state.solarOrbit.axialObliquityRadians);
     const double unwrappedRightAscensionRadians = state.orbitalLongitudeRadians + rightAscensionReductionRadians;
 
     // Planet rotates eastward (+Y right-hand spin => east = cross(+Y, n)); at (1,0,0), east is -Z and west is +Z.
@@ -133,9 +144,9 @@ PlanetSkyAstronomyState evaluatePlanetSkyAstronomy(const PlanetaryOrbitConfigura
     const auto planet = evaluatePlanetaryGeometry(configuration, elapsedSimulationClock, &trajectory);
     return {
         .planet = planet,
-        .moon = evaluateLunarOrbit(trajectory, planet.earthMoonDistanceMeters, configuration.axialObliquityRadians,
+        .moon = evaluateLunarOrbit(trajectory, planet.earthMoonDistanceMeters, planet.solarOrbit.axialObliquityRadians,
                                    planet.wrappedSpinPhaseRadians),
-        .earthCenteredSunPositionMeters = math::scaleVector(planet.sunDirectionUnit, astronomicalUnitMeters),
+        .earthCenteredSunPositionMeters = math::scaleVector(planet.sunDirectionUnit, planet.sunDistanceMeters),
         .solarCorona = evaluateSolarCorona(elapsedSimulationClock, planet.wrappedSpinPhaseRadians,
                                            configuration.modernSolarCoronaDensityModel),
     };

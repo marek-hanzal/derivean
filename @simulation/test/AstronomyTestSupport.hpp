@@ -12,6 +12,13 @@
 
 namespace derivean::simulation::test {
 
+inline astronomy::PlanetaryOrbitConfiguration circularOrbit() {
+    astronomy::PlanetaryOrbitConfiguration configuration{};
+    configuration.fixedSolarOrbit =
+        astronomy::SolarOrbitElements{.axialObliquityRadians = 23.4393 * std::numbers::pi / 180.0};
+    return configuration;
+}
+
 inline constexpr double testTwoPiRadians = 2.0 * std::numbers::pi;
 inline constexpr double testSecondsPerSiderealYear = 365.25636 * 86400.0;
 inline constexpr double testGravitationalConstant = 6.67430e-11;

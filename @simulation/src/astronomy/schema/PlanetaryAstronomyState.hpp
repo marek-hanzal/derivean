@@ -1,14 +1,18 @@
 #pragma once
 
+#include "astronomy/constant/AstronomicalUnit.hpp"
 #include "astronomy/schema/DoubleDoubleValue.hpp"
 #include "math/schema/Vector3Double.hpp"
+#include "solar-orbit/schema/SolarOrbitElements.hpp"
 
 namespace derivean::simulation::astronomy {
 
 // Authoritative instantaneous planetary astronomy state at elapsedSimulationClock.
 struct PlanetaryAstronomyState {
     double geologicalAgeSeconds = 0.0;
-    double solarConstantWattsPerSquareMeter = 972.142857;
+    SolarOrbitElements solarOrbit;
+    double sunDistanceMeters = astronomicalUnitMeters;
+    double referenceSolarIrradianceWattsPerSquareMeter = 972.142857;
     double earthMoonDistanceMeters = 25484000.0;
     double spinAngularVelocityRadiansPerSecond = 3.3695e-4;
     double siderealDaySeconds = 18647.0;

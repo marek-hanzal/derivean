@@ -3,6 +3,7 @@
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "astronomy/solar/constant/OrbitalRevolutionRadians.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "kepler-orbit/fn/SolveEccentricAnomaly.hpp"
 #include "lunar-orbit/constant/LunarOrbitReference.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "tidal-orbit/schema/LunarTidalTrajectory.hpp"
@@ -38,13 +39,7 @@ LunarOrbitState evaluateLunarOrbit(const LunarTidalTrajectory& trajectory, doubl
         initialLunarMeanLongitudeDegrees - initialLunarArgumentOfLatitudeDegrees, -referenceLunarNodalPeriodDays);
     const double meanAnomaly = std::remainder(meanLongitude - perigee, orbitalRevolutionRadians);
     const double argumentOfPerigee = perigee - ascendingNode;
-    // Kepler's equation as in ancient/original Orbit.cpp. The low lunar eccentricity
-    // converges from the mean anomaly in a bounded number of Newton iterations.
-    double eccentricAnomaly = meanAnomaly;
-    for (int iteration = 0; iteration < 4; ++iteration) {
-        eccentricAnomaly -= (eccentricAnomaly - lunarOrbitEccentricity * std::sin(eccentricAnomaly) - meanAnomaly) /
-                            (1.0 - lunarOrbitEccentricity * std::cos(eccentricAnomaly));
-    }
+    const double eccentricAnomaly = solveEccentricAnomaly(meanAnomaly, lunarOrbitEccentricity);
     const double sineNode = std::sin(ascendingNode);
     const double cosineNode = std::cos(ascendingNode);
     const double sineInclination = std::sin(lunarOrbitInclinationRadians);

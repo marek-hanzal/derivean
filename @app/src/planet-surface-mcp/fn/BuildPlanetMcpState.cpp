@@ -6,6 +6,7 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "planet-session/fn/PlanetSessionStageName.hpp"
+#include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <nlohmann/json.hpp>
@@ -20,6 +21,8 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     using namespace simulation::time;
 
     const auto calendar = readPlanetCalendarDate(input.confirmedClock);
+    const auto& planet = input.astronomy.planet;
+    const auto& orbit = planet.solarOrbit;
     const auto& moon = input.skyObservation.moon;
     const auto& lunarPosition = input.astronomy.moon.earthCenteredPositionMeters;
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);
@@ -79,12 +82,21 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"longitudeDegrees", input.probedCell.longitudeDegrees},
         }},
         {"sun", {
-            {"declinationRadians", input.astronomy.planet.solarDeclinationRadians},
-            {"irradianceWattsPerSquareMeter", input.astronomy.planet.solarConstantWattsPerSquareMeter},
+            {"declinationRadians", planet.solarDeclinationRadians},
+            {"distanceMeters", planet.sunDistanceMeters},
+            {"referenceIrradianceWattsPerSquareMeter", planet.referenceSolarIrradianceWattsPerSquareMeter},
+            {"irradianceWattsPerSquareMeter", simulation::astronomy::solarIrradianceAtDistance(
+                planet.referenceSolarIrradianceWattsPerSquareMeter, planet.sunDistanceMeters)},
+            {"orbitalEccentricity", orbit.eccentricity},
+            {"axialObliquityRadians", orbit.axialObliquityRadians},
+            {"earthPerihelionLongitudeRadians", orbit.perihelionLongitudeRadians},
+            {"orbitSource", orbit.usesBoundaryElements ? "la2004-boundary" : "la2004"},
+            {"solarLongitudeRadians", planet.wrappedOrbitalLongitudeRadians},
+            {"meanSolarDaySeconds", planet.solarDaySeconds},
             {"directionUnit", {
-                input.astronomy.planet.sunDirectionUnit.coordinateX,
-                input.astronomy.planet.sunDirectionUnit.coordinateY,
-                input.astronomy.planet.sunDirectionUnit.coordinateZ,
+                planet.sunDirectionUnit.coordinateX,
+                planet.sunDirectionUnit.coordinateY,
+                planet.sunDirectionUnit.coordinateZ,
             }},
         }},
         {"moon", {

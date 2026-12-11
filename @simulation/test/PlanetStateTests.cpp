@@ -40,11 +40,12 @@ int runPlanetStateTests() {
     if (end) {
         const time::SimulationClock live{end->clock.epochSeconds, 0.25};
         const auto next = planet::advancePlanet(*end, live);
-        requireSimulationCondition(failures,
-                                   next && time::areSimulationClocksEqual(next->clock, live) &&
-                                       next->astronomy.planet.wrappedSpinPhaseRadians !=
-                                           end->astronomy.planet.wrappedSpinPhaseRadians,
-                                   "A quarter second changes astronomy even at deep time");
+        requireSimulationCondition(
+            failures,
+            next && time::areSimulationClocksEqual(next->clock, live) &&
+                next->astronomy.planet.sunDistanceMeters != end->astronomy.planet.sunDistanceMeters &&
+                next->astronomy.planet.wrappedSpinPhaseRadians != end->astronomy.planet.wrappedSpinPhaseRadians,
+            "A quarter second changes astronomy even at deep time");
         requireSimulationCondition(failures,
                                    !planet::advancePlanet(*end, {}) && !planet::advancePlanet(*end, end->clock) &&
                                        !planet::advancePlanet(*end, {std::numeric_limits<double>::infinity()}),

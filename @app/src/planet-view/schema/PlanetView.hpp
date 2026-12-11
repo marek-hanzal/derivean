@@ -1,6 +1,9 @@
 #pragma once
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 
+#include <cstddef>
+#include <optional>
+
 namespace derivean::application {
 
 struct PlanetView {
@@ -9,6 +12,7 @@ struct PlanetView {
     engine::camera::OrbitalDiagnosticOverlayMode layer;
     bool voronoi;
     bool hudVisible;
+    std::optional<std::size_t> inspectorPage;
 };
 
 } // namespace derivean::application

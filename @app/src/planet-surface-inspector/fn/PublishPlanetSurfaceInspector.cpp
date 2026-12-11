@@ -28,6 +28,19 @@ void DiagnosticHud::togglePlanetSurfaceInspector() {
     }
 }
 
+std::optional<std::size_t> DiagnosticHud::planetInspectorPage() const noexcept {
+    if (!planetSurfaceInspector_) {
+        return std::nullopt;
+    }
+    return planetSurfaceInspector_->selectedPage();
+}
+
+void DiagnosticHud::selectPlanetInspectorPage(std::size_t selection) {
+    if (planetSurfaceInspector_ && planetSurfaceInspector_->selectedPage() != selection) {
+        planetSurfaceInspector_->selectPage(selection);
+    }
+}
+
 bool DiagnosticHud::planetSurfaceInspectorVisible() const noexcept {
     return planetSurfaceInspector_ && planetSurfaceInspector_->visible();
 }

@@ -10,7 +10,7 @@ struct PlanetSkyAstronomyState;
 
 // Evaluates continuous Faint Young Sun luminosity (Gough 1981), continuous analytical Earth-Moon
 // tidal spin-down conserving total Earth-Moon angular momentum (Darwin 1879; Goldreich & Soter 1966;
-// Farhat et al. 2022), and exact ECEF subsolar direction with axial obliquity (Berger 1978; USNO).
+// Farhat et al. 2022), and planet-fixed Sun geometry (La2004 elements and Kepler motion).
 // The SimulationClock overload preserves full sub-tick angular resolution at 1 My, 9 My, and 4.5 Gyr+ (#132).
 PlanetaryAstronomyState evaluatePlanetaryAstronomy(const PlanetaryOrbitConfiguration& configuration,
                                                    const time::SimulationClock& elapsedSimulationClock) noexcept;

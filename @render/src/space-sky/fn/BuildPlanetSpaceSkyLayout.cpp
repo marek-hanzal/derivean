@@ -13,6 +13,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "solar-corona/constant/SaitoQuietSunDensity.hpp"
 #include "solar-eclipse/schema/SolarDiscOccultation.hpp"
+#include "solar-orbit/fn/SolarIrradiance.hpp"
 
 #include <cmath>
 #include <numbers>
@@ -31,23 +32,23 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(const ::derivean::simulation::astronomy
         return glm::vec4{static_cast<float>(direction.coordinateX), static_cast<float>(direction.coordinateY),
                          static_cast<float>(direction.coordinateZ), static_cast<float>(value)};
     };
-    const float irradianceScale =
-        static_cast<float>(computeAuthoritativeSolarIrradianceScale(astronomy.solarConstantWattsPerSquareMeter));
+    const double referenceIrradiance = astronomy.referenceSolarIrradianceWattsPerSquareMeter;
+    const auto irradianceScale = computeAuthoritativeSolarIrradianceScale(
+        solarIrradianceAtDistance(referenceIrradiance, astronomy.sunDistanceMeters));
     SolarOpticsLayout solarOptics{};
     solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.y = static_cast<float>(nominalSolarRadiusMeters);
-    // Normalize the linear limb law to the same irradiance reference as the terrain.
-    // The projected disk solid angle at one AU gives the center radiance.
+    // Solar radiance is intrinsic. The changing projected disc area already
+    // accounts for distance, so only terrain illumination uses the local flux.
     constexpr double limbDarkening = 0.5;
     constexpr double referenceSineRadius = nominalSolarRadiusMeters / astronomicalUnitMeters;
     constexpr double projectedSolidAngleAtOneAstronomicalUnit =
         std::numbers::pi * referenceSineRadius * referenceSineRadius;
-    const double centerRadiance =
-        irradianceScale / (projectedSolidAngleAtOneAstronomicalUnit * (1.0 - limbDarkening / 3.0));
+    const double centerRadiance = computeAuthoritativeSolarIrradianceScale(referenceIrradiance) /
+                                  (projectedSolidAngleAtOneAstronomicalUnit * (1.0 - limbDarkening / 3.0));
     if (irradianceScale > 0.0f) {
         // A blackbody at the effective temperature gives the broadband photospheric chromaticity.
         using namespace ::derivean::simulation::material;
-        const double surfaceFluxWattsPerSquareMeter =
-            astronomy.solarConstantWattsPerSquareMeter / (referenceSineRadius * referenceSineRadius);
+        const double surfaceFluxWattsPerSquareMeter = referenceIrradiance / (referenceSineRadius * referenceSineRadius);
         const double effectiveTemperatureKelvin = std::sqrt(
             std::sqrt(surfaceFluxWattsPerSquareMeter / stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth));
         const auto color = computeBlackbodyLinearRgb(effectiveTemperatureKelvin);

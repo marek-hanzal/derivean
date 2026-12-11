@@ -105,7 +105,8 @@ int runAstronomyCalendarAndBoundaryTests() {
         requireSimulationCondition(
             failureCount,
             std::abs(boundarySky.planet.earthMoonDistanceMeters - 384'400'000.0) < 0.01 &&
-                std::abs(boundarySky.planet.solarDeclinationRadians + gameOrbit.axialObliquityRadians) < 1.0e-12 &&
+                std::abs(boundarySky.planet.solarDeclinationRadians +
+                         boundarySky.planet.solarOrbit.axialObliquityRadians) < 1.0e-12 &&
                 astronomy::evaluatePlanetaryAstronomy(
                     gameOrbit, time::advanceSimulationClock(boundary, 182.0 * chronology::secondsPerJulianDay))
                         .solarDeclinationRadians > 0.40 &&
@@ -120,7 +121,7 @@ int runAstronomyCalendarAndBoundaryTests() {
     {
         astronomy::PlanetaryOrbitConfiguration orbit{};
         orbit.enableTidalSpinEvolution = false;
-        orbit.axialObliquityRadians = 0.0;
+        orbit.fixedSolarOrbit = astronomy::SolarOrbitElements{};
         orbit.orbitalPeriodSeconds = 86400.0;
         orbit.initialSpinPhaseRadians = 0.125;
         const double orbitalAngularSpeedRadiansPerSecond = testTwoPiRadians / orbit.orbitalPeriodSeconds;

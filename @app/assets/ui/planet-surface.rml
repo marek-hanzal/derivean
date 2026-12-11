@@ -97,6 +97,11 @@
                         </div>
                         <div id="surface-planet-astronomy" class="surface-inspector-section">
                             <div class="panel-heading">Orbit and Moon</div>
+                            <div class="metric-row"><span class="metric-label">Orbit elements</span><span id="surface-orbit-source" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Eccentricity</span><span id="surface-orbit-eccentricity" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Axial tilt</span><span id="surface-axial-tilt" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Sun distance</span><span id="surface-sun-distance" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Normal irradiance</span><span id="surface-sun-irradiance" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Mean solar day</span><span id="surface-solar-day-length" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Moon diameter / distance</span><span id="surface-lunar-size" class="metric-value"></span></div>
                         </div>
