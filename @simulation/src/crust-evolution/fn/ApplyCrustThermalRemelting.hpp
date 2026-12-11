@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
+#include "crust-evolution/fn/ApplyBasalCrustThermalRemelting.hpp"
 #include "crust-evolution/fn/ApplySurfaceQuenchSolidification.hpp"
 #include "crust-evolution/schema/CrustSubcycleRates.hpp"
 #include "crust-evolution/schema/LocalCrustRemeltingSummary.hpp"
@@ -78,22 +79,36 @@ namespace derivean::simulation::crustEvolution {
 // Dispatches local thermal remelting (phi_crust > 0.40) and Stefan surface quench solidification smoothly across the
 // shared 100 m crust-cover scale (eliminating any 1e-6 kg/m^2 trace-film quench cliff while keeping thick molten lids
 // >= 100 m strictly in remelting for that subcycle), and updates preQuenchCoverWeightOutput for plate-age telescoping.
-inline void applyLocalSurfacePhaseExchange(
+[[nodiscard]] inline bool applyLocalCrustPhaseExchange(
     const secularThermal::SecularThermalCellState& thermal, bool hasPostTransportCrust,
     double postTransportCrustTemperatureKelvin, double surfaceGravityMetersPerSecondSquared,
-    double cellAreaSquareMeters, double inverseAreaPerSquareMeter, double subcycleDeltaSeconds, bool coupled,
-    double& remainingUpperRadiogenicBudgetKilograms, double& availableMantleMassKilograms, double& newBasaltKilograms,
-    double& newContinentalKilograms, double& clampedSedimentKilograms, double& crustAgeMassKilogramSeconds,
-    double& newCrustEnthalpyJoules, double& newBasaltRadiogenicKilograms, double& newContinentalRadiogenicKilograms,
+    double cellAreaSquareMeters, double inverseAreaPerSquareMeter, double subcycleDeltaSeconds,
+    double clampedElapsedEndSeconds, bool coupled, double& remainingUpperRadiogenicBudgetKilograms,
+    double& availableMantleMassKilograms, double& newBasaltKilograms, double& newContinentalKilograms,
+    double& clampedSedimentKilograms, double& crustAgeMassKilogramSeconds, double& newCrustEnthalpyJoules,
+    double& newBasaltRadiogenicKilograms, double& newContinentalRadiogenicKilograms,
     double& newSedimentRadiogenicKilograms, double& newUpperMantleMassKilograms, double& newUpperMantleEnthalpyJoules,
-    double& newUpperMantleRadiogenicKilograms, double& preQuenchCoverWeightOutput,
+    double& newUpperMantleRadiogenicKilograms, double& slabCoolingDeltaJoules, double& preQuenchCoverWeightOutput,
     CrustSubcycleRates& subcycleRates) noexcept {
-    const double preRemeltCoverWeight = computeCrustCoverWeight(newBasaltKilograms * inverseAreaPerSquareMeter,
-                                                                newContinentalKilograms * inverseAreaPerSquareMeter,
-                                                                clampedSedimentKilograms * inverseAreaPerSquareMeter);
-    if (hasPostTransportCrust && postTransportCrustTemperatureKelvin > 0.0 &&
-        secularThermal::computeMantleMeltFraction(postTransportCrustTemperatureKelvin) >
-            secularThermal::magmaOceanRheologicalLockupMeltFraction) {
+    const auto remeltBase = [&](double durationSeconds, int substepCount) noexcept {
+        return applyBasalSuperLiquidusCrustRemelting(
+            thermal, postTransportCrustTemperatureKelvin, surfaceGravityMetersPerSecondSquared, cellAreaSquareMeters,
+            inverseAreaPerSquareMeter, durationSeconds, clampedElapsedEndSeconds, coupled, availableMantleMassKilograms,
+            newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, crustAgeMassKilogramSeconds,
+            newCrustEnthalpyJoules, newBasaltRadiogenicKilograms, newUpperMantleMassKilograms,
+            newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms, slabCoolingDeltaJoules, subcycleRates,
+            substepCount);
+    };
+    const auto coverWeight = [&]() noexcept {
+        return computeCrustCoverWeight(newBasaltKilograms * inverseAreaPerSquareMeter,
+                                       newContinentalKilograms * inverseAreaPerSquareMeter,
+                                       clampedSedimentKilograms * inverseAreaPerSquareMeter);
+    };
+    const double preRemeltCoverWeight = coverWeight();
+    const bool remeltingBulkCrust = hasPostTransportCrust && postTransportCrustTemperatureKelvin > 0.0 &&
+                                    secularThermal::computeMantleMeltFraction(postTransportCrustTemperatureKelvin) >
+                                        secularThermal::magmaOceanRheologicalLockupMeltFraction;
+    if (remeltingBulkCrust) {
         const auto remelting = applyLocalCrustThermalRemelting(
             postTransportCrustTemperatureKelvin, subcycleDeltaSeconds, coupled, availableMantleMassKilograms,
             newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, crustAgeMassKilogramSeconds,
@@ -105,25 +120,59 @@ inline void applyLocalSurfacePhaseExchange(
         subcycleRates.sedimentToMantleRecycledDeltaKilograms += remelting.recycledSedimentKilograms;
         if (preRemeltCoverWeight >= 1.0) {
             preQuenchCoverWeightOutput = preRemeltCoverWeight;
-            return;
+            return remeltBase(subcycleDeltaSeconds, 4);
         }
     }
-    preQuenchCoverWeightOutput = computeCrustCoverWeight(newBasaltKilograms * inverseAreaPerSquareMeter,
-                                                         newContinentalKilograms * inverseAreaPerSquareMeter,
-                                                         clampedSedimentKilograms * inverseAreaPerSquareMeter);
-    const double upperRadiogenicBeforeQuench = newUpperMantleRadiogenicKilograms;
-    const double quenchedBasaltKilograms = applyLocalSurfaceQuenchSolidificationWithCoverWeight(
-        thermal, postTransportCrustTemperatureKelvin, preRemeltCoverWeight, surfaceGravityMetersPerSecondSquared,
-        cellAreaSquareMeters, inverseAreaPerSquareMeter, subcycleDeltaSeconds, coupled, availableMantleMassKilograms,
-        newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, newCrustEnthalpyJoules,
-        newBasaltRadiogenicKilograms, newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules,
-        newUpperMantleRadiogenicKilograms);
-    subcycleRates.mantleToBasaltDeltaKilograms += quenchedBasaltKilograms;
-    if (coupled && quenchedBasaltKilograms > 0.0) {
-        remainingUpperRadiogenicBudgetKilograms =
-            std::max(0.0, remainingUpperRadiogenicBudgetKilograms -
-                              std::max(0.0, upperRadiogenicBeforeQuench - newUpperMantleRadiogenicKilograms));
+    preQuenchCoverWeightOutput = remeltingBulkCrust ? coverWeight() : preRemeltCoverWeight;
+    if (thermal.mantleToCrustHeatFluxWattsPerSquareMeter <= 0.0 ||
+        thermal.surfaceTemperatureKelvin >= secularThermal::mantleEffectiveSolidusTemperatureKelvin) {
+        return remeltBase(subcycleDeltaSeconds, 4);
     }
+    const double donorTemperatureKelvin = coupled ? secularThermal::invertMantleTemperatureFromEnthalpyKelvin(
+                                                        newUpperMantleEnthalpyJoules / newUpperMantleMassKilograms, 1.0,
+                                                        thermal.mantlePotentialTemperatureKelvin)
+                                                  : thermal.mantlePotentialTemperatureKelvin;
+    const double donorMeltFraction = secularThermal::computeMantleMeltFraction(donorTemperatureKelvin);
+    if (donorMeltFraction <= 0.0) {
+        return remeltBase(subcycleDeltaSeconds, 4);
+    }
+
+    // Center a Stefan exchange between each pair of basal Heun substeps (Strang 1968, docs/credits.md).
+    // Both interfaces see the previous stage's mass and enthalpy. Only the complete interval advances the ages.
+    double remainingMeltKilograms = computeQuenchDonorLimitKilograms(newUpperMantleMassKilograms, donorMeltFraction);
+    for (int pairIndex = 0; pairIndex < 2; ++pairIndex) {
+        if (!remeltBase(0.25 * subcycleDeltaSeconds, 1)) {
+            return false;
+        }
+        const double crustKilograms = newBasaltKilograms + newContinentalKilograms + clampedSedimentKilograms;
+        const double crustTemperatureKelvin =
+            coupled ? computeCrustMeanTemperatureFromMassAndEnthalpyKelvin(crustKilograms * inverseAreaPerSquareMeter,
+                                                                           std::max(0.0, newCrustEnthalpyJoules) *
+                                                                               inverseAreaPerSquareMeter,
+                                                                           postTransportCrustTemperatureKelvin)
+                    : postTransportCrustTemperatureKelvin;
+        const double upperRadiogenicBeforeQuench = newUpperMantleRadiogenicKilograms;
+        double availableKilograms =
+            coupled ? std::min(availableMantleMassKilograms, remainingMeltKilograms) : availableMantleMassKilograms;
+        const double quenchedBasaltKilograms = applyLocalSurfaceQuenchSolidificationWithCoverWeight(
+            thermal, crustTemperatureKelvin, remeltingBulkCrust ? preRemeltCoverWeight : coverWeight(),
+            surfaceGravityMetersPerSecondSquared, cellAreaSquareMeters, inverseAreaPerSquareMeter,
+            0.5 * subcycleDeltaSeconds, coupled, availableKilograms, newBasaltKilograms, newContinentalKilograms,
+            clampedSedimentKilograms, newCrustEnthalpyJoules, newBasaltRadiogenicKilograms, newUpperMantleMassKilograms,
+            newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms);
+        availableMantleMassKilograms -= quenchedBasaltKilograms;
+        subcycleRates.mantleToBasaltDeltaKilograms += quenchedBasaltKilograms;
+        if (coupled && quenchedBasaltKilograms > 0.0) {
+            remainingMeltKilograms -= quenchedBasaltKilograms;
+            remainingUpperRadiogenicBudgetKilograms =
+                std::max(0.0, remainingUpperRadiogenicBudgetKilograms -
+                                  std::max(0.0, upperRadiogenicBeforeQuench - newUpperMantleRadiogenicKilograms));
+        }
+        if (!remeltBase(0.25 * subcycleDeltaSeconds, 1)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // Preserve persistent plateThermalAgeSeconds across stationary subcycles (zero subcycle-count decay on < 100 m solid

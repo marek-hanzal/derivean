@@ -12,6 +12,12 @@
 
 namespace derivean::simulation::crustEvolution {
 
+// A subcycle may freeze at most the initial local melt, retaining the donor floor even across split exchanges.
+[[nodiscard]] inline double computeQuenchDonorLimitKilograms(double mantleMassKilograms,
+                                                             double donorMeltFraction) noexcept {
+    return std::clamp(donorMeltFraction, 0.0, 0.5) * mantleMassKilograms;
+}
+
 // Local conductive Stefan quench solidification (Turcotte & Schubert 2014 Ch. 4 §4.18, Eqs. 4.138-4.141;
 // Solomatov 2000): grows chilled solid basaltic crust strictly from local liquid mantle melt (donorMeltFraction > 0,
 // vanishing continuously at phi_m -> 0+ and capped by local melt mass phi_m * M_upper) under subcooling below solidus
@@ -155,8 +161,7 @@ namespace derivean::simulation::crustEvolution {
             ? stefanRequestedMassKilograms
             : (extractedInterfaceEnergyJoules / solidificationEnthalpyReleaseJoulesPerKilogram);
     const double localMeltMassLimitKilograms =
-        coupled ? std::min(std::max(0.0, 0.5 * newUpperMantleMassKilograms),
-                           std::max(0.0, donorMeltFraction * newUpperMantleMassKilograms))
+        coupled ? computeQuenchDonorLimitKilograms(newUpperMantleMassKilograms, donorMeltFraction)
                 : availableMantleMassKilograms;
     const double quenchedMassKilograms =
         std::min({std::max(0.0, availableMantleMassKilograms), localMeltMassLimitKilograms,

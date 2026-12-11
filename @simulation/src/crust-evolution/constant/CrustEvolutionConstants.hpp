@@ -79,26 +79,23 @@ inline constexpr double dryPeridotiteSolidusQuadraticValidityPressurePascals = 1
 inline constexpr double garnetGranuliteTransitionPressurePascals = 0.70e9;
 inline constexpr double arclogiteTransitionPressurePascals = 1.0e9;
 
-// Anhydrous basalt / quartz-eclogite solidus and pressure-narrowing melting interval across 1-20 GPa (Cohen, Ito &
-// Kennedy 1967: ~1,438 K solidus / ~1,663 K liquidus at 1.0 GPa; Pertermann & Hirschmann 2003: G2 pyroxene-eclogite
-// 1,583 +/- 12 K solidus and ~190-215 K span at 3.0 GPa vs 1,448 +/- 12 K solidus / 1,688 +/- 15 K liquidus at 2.0 GPa,
-// ~10-68 K bulk-composition scatter; Yasuda, Fujii & Kurita 1994: ~1,588 K at 3 GPa to ~2,373 K at 20 GPa with melting
-// interval narrowing from 225 K at 1 GPa to <140 K at 5 GPa and <100 K at 20 GPa -> ~2,469 K liquidus vs ~2,473 K).
-// Validity: calibrated on 1-20 GPa dry basalt/eclogite; P < 1 GPa holds the 1.0 GPa operational floor (basal remelting
-// stays inactive at g = 0 / isothermal / sub-liquidus); P > 20 GPa extrapolates monotonically with >= 95 K span (#405).
-inline constexpr double maficRootDryAnatexisSolidusAtOneGigapascalKelvin = 1'438.0;
-inline constexpr double maficRootDryAnatexisSolidusPressureScaleKelvin = 118.0;
-inline constexpr double maficRootDryAnatexisSolidusPressureExponent = 0.73;
-inline constexpr double maficRootDryAnatexisSolidusLiquidusIntervalKelvin = 225.0;
-inline constexpr double maficRootDryAnatexisHighPressureIntervalFloorKelvin = 95.0;
-inline constexpr double maficRootDryAnatexisIntervalNarrowingPressureScalePascals = 2.8e9;
-
 // Stagnant-lid sub-lithospheric convective rheological temperature scale factor DeltaT_rh = 2.24 * T_m^2 / T_act
 // governing the active convective boundary sublayer resistance beneath a melting base (Davaille & Jaupart 1994;
 // Solomatov 1995).
 inline constexpr double subLithosphericConvectiveRheologicalScaleFactor = 2.24;
 
 // --- 2. DeRivean Continuum Closures, Calibration & Numerical Budgets ---
+
+// Effective dry mafic melting curve, held constant below 1 GPa and extrapolated above 20 GPa.
+// The 1438 K solidus and 225 K interval are game assumptions. Cohen et al. (1967, p. 498)
+// measured a 1538 K liquidus at 1 GPa for their sample. See docs/architecture.md,
+// "Basalt melting evidence", for scope and sensitivity, and docs/credits.md for experiments.
+inline constexpr double maficRootDryAnatexisSolidusAtOneGigapascalKelvin = 1'438.0;
+inline constexpr double maficRootDryAnatexisSolidusPressureScaleKelvin = 118.0;
+inline constexpr double maficRootDryAnatexisSolidusPressureExponent = 0.73;
+inline constexpr double maficRootDryAnatexisSolidusLiquidusIntervalKelvin = 225.0;
+inline constexpr double maficRootDryAnatexisHighPressureIntervalFloorKelvin = 95.0;
+inline constexpr double maficRootDryAnatexisIntervalNarrowingPressureScalePascals = 2.8e9;
 
 // Effective ridge decompression melt-onset cutoff (1,423 K, calibrated slightly above Hirschmann 2000's 1,393.8 K
 // zero-pressure dry peridotite solidus polynomial to represent finite melt extraction onset), power-law exponent, and

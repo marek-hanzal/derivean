@@ -1,7 +1,6 @@
 #include "crust-evolution/fn/ApplyCrustLocalProcesses.hpp"
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
-#include "crust-evolution/fn/ApplyBasalCrustThermalRemelting.hpp"
 #include "crust-evolution/fn/ApplyCrustRootDelamination.hpp"
 #include "crust-evolution/fn/ApplyCrustThermalRemelting.hpp"
 #include "crust-evolution/fn/ApplyHotspotPlumeVolcanism.hpp"
@@ -101,21 +100,15 @@ bool applyCrustLocalProcessesAndFinalize(const sphere::VoronoiSphereGrid& grid,
                                  std::max(0.0, newCrustEnthalpyJoules) * inverseArea, cell.crustMeanTemperatureKelvin)
                            : cell.crustMeanTemperatureKelvin);
         double preQuenchCoverWeight = 0.0;
-        applyLocalSurfacePhaseExchange(
-            thermalCells[cellIndex], hasPostTransportCrust, postTransportCrustTemperatureKelvin,
-            surfaceGravityMetersPerSecondSquared, cellArea, inverseArea, subcycleDeltaSeconds, coupled,
-            transportDeltas.remainingUpperRadiogenicBudgetKilograms[cellIndex], availableMantleMassKilograms,
-            newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, newAgeMass, newCrustEnthalpyJoules,
-            newBasaltRadiogenicKilograms, newContinentalRadiogenicKilograms, newSedimentRadiogenicKilograms,
-            newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
-            preQuenchCoverWeight, subcycleRates);
-        if (!applyBasalSuperLiquidusCrustRemelting(
-                thermalCells[cellIndex], postTransportCrustTemperatureKelvin, surfaceGravityMetersPerSecondSquared,
-                cellArea, inverseArea, subcycleDeltaSeconds, clampedElapsedEndSeconds, coupled,
+        if (!applyLocalCrustPhaseExchange(
+                thermalCells[cellIndex], hasPostTransportCrust, postTransportCrustTemperatureKelvin,
+                surfaceGravityMetersPerSecondSquared, cellArea, inverseArea, subcycleDeltaSeconds,
+                clampedElapsedEndSeconds, coupled, transportDeltas.remainingUpperRadiogenicBudgetKilograms[cellIndex],
                 availableMantleMassKilograms, newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms,
-                newAgeMass, newCrustEnthalpyJoules, newBasaltRadiogenicKilograms, newUpperMantleMassKilograms,
-                newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
-                transportDeltas.slabCoolingDeltaJoules[cellIndex], subcycleRates)) {
+                newAgeMass, newCrustEnthalpyJoules, newBasaltRadiogenicKilograms, newContinentalRadiogenicKilograms,
+                newSedimentRadiogenicKilograms, newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules,
+                newUpperMantleRadiogenicKilograms, transportDeltas.slabCoolingDeltaJoules[cellIndex],
+                preQuenchCoverWeight, subcycleRates)) {
             return false;
         }
 

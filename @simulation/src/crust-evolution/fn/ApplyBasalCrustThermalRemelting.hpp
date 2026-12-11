@@ -33,8 +33,9 @@ namespace derivean::simulation::crustEvolution {
     double& newBasaltKilograms, double newContinentalKilograms, double clampedSedimentKilograms, double& newAgeMass,
     double& newCrustEnthalpyJoules, double& newBasaltRadiogenicKilograms, double& newUpperMantleMassKilograms,
     double& newUpperMantleEnthalpyJoules, double& newUpperMantleRadiogenicKilograms, double& slabCoolingDeltaJoules,
-    CrustSubcycleRates& subcycleRates) noexcept {
-    if (!areLocalRootThermalAndMantleInputsValid(thermal, surfaceGravityMetersPerSecondSquared, subcycleDeltaSeconds,
+    CrustSubcycleRates& subcycleRates, int integrationSubstepCount = 4) noexcept {
+    if (integrationSubstepCount <= 0 ||
+        !areLocalRootThermalAndMantleInputsValid(thermal, surfaceGravityMetersPerSecondSquared, subcycleDeltaSeconds,
                                                  coupled, newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules,
                                                  newUpperMantleRadiogenicKilograms)) {
         return false;
@@ -127,18 +128,6 @@ namespace derivean::simulation::crustEvolution {
         return (netMeltingHeatFlux * cellAreaSquareMeters) / secularThermal::mantleSilicateLatentHeatJoulesPerKilogram;
     };
 
-    double initialLiquidus = 0.0, initialMantleTemperature = 0.0;
-    const double initialRate = evaluateInterfaceMeltingRateKilogramsPerSecond(
-        newBasaltKilograms, newCrustEnthalpyJoules, newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules,
-        initialLiquidus, initialMantleTemperature);
-    if (!std::isfinite(initialRate)) {
-        return false;
-    }
-    if (initialRate <= 0.0) {
-        return true;
-    }
-
-    constexpr int integrationSubstepCount = 4;
     const double substepSeconds = subcycleDeltaSeconds / static_cast<double>(integrationSubstepCount);
     const double currentAgeSeconds = std::clamp(newAgeMass / initialTotalKilograms, 0.0, clampedElapsedEndSeconds);
     for (int substepIndex = 0; substepIndex < integrationSubstepCount; ++substepIndex) {

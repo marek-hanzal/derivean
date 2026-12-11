@@ -112,8 +112,8 @@ namespace derivean::simulation::crustEvolution {
         halfCrustResistance, subCrustMantleResistance, bareMantleResistance);
 }
 
-// Smooth concave 1-20 GPa anhydrous basalt/eclogite solidus (Cohen, Ito & Kennedy 1967; Pertermann & Hirschmann 2003;
-// Yasuda, Fujii & Kurita 1994). Holds 1,438 K operational floor for P < 1 GPa and extrapolates monotonically > 20 GPa.
+// Effective dry basalt/eclogite solidus. The shallow floor and high-pressure extension are
+// model choices. See "Basalt melting evidence" in docs/architecture.md and docs/credits.md.
 [[nodiscard]] inline double computeDryMaficRootAnatexisSolidusTemperatureKelvin(double basePressurePascals) noexcept {
     if (!std::isfinite(basePressurePascals) || basePressurePascals <= arclogiteTransitionPressurePascals) {
         return maficRootDryAnatexisSolidusAtOneGigapascalKelvin;
@@ -124,8 +124,7 @@ namespace derivean::simulation::crustEvolution {
                (std::pow(normalizedPressure, maficRootDryAnatexisSolidusPressureExponent) - 1.0);
 }
 
-// Smooth pressure-narrowing anhydrous basalt/eclogite melting interval matching Cohen et al. (1967) (225 K @ 1 GPa),
-// Pertermann & Hirschmann (2003) (~181-210 K @ 2-3 GPa), and Yasuda et al. (1994) (<140 K @ 5 GPa, <100 K @ 20 GPa).
+// Model interpolation between the assumed 225 K starting interval and a 95 K asymptote.
 [[nodiscard]] inline double computeDryMaficRootMeltingIntervalKelvin(double basePressurePascals) noexcept {
     if (!std::isfinite(basePressurePascals) || basePressurePascals <= arclogiteTransitionPressurePascals) {
         return maficRootDryAnatexisSolidusLiquidusIntervalKelvin;
