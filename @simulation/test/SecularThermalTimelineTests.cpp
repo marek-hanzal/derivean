@@ -1,6 +1,7 @@
 #include "PlanetConservationChecks.hpp"
 #include "SimulationTestSupport.hpp"
 
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
@@ -30,19 +31,10 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
     highDetailConfiguration.subdivisionLevel = sphere::highDetailPlanetarySubdivisionLevel;
 
     SecularThermalPlanetState mediumState{};
-    double mediumWallMilliseconds = 0.0;
     SecularThermalPlanetState highDetailState{};
-    double highDetailWallMilliseconds = 0.0;
     std::jthread meshConvergenceThread([&] {
-        const auto mediumStart = std::chrono::steady_clock::now();
         mediumState = evaluateSecularThermalPlanetAtAge(mediumConfiguration, fullAgeSeconds);
-        mediumWallMilliseconds =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mediumStart).count();
-
-        const auto highDetailStart = std::chrono::steady_clock::now();
         highDetailState = evaluateSecularThermalPlanetAtAge(highDetailConfiguration, highDetailHorizonSeconds);
-        highDetailWallMilliseconds =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - highDetailStart).count();
     });
 
     auto state = initializeSecularThermalPlanet(standardConfiguration);
@@ -74,6 +66,24 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
         initialViscosityValid && laterViscosityValid && reachedFullAge && state.elapsedSeconds == fullAgeSeconds &&
             hasConservativeMantleEvolution(state),
         "L=4 unclamped viscosity at 10 Myr and 1 Gyr, closed ledgers and <1e-12 divergence at 4.568 Gyr");
+
+    // At the reference age all four decay factors are one. Partitioning must preserve
+    // total power to the same relative tolerance as the radiogenic mass inventory.
+    const auto& interior = standardConfiguration.interiorConfiguration;
+    const double referencePowerWatts =
+        mantleTotalMassKilograms *
+        (interior.uranium238PresentPowerWattsPerKilogram + interior.uranium235PresentPowerWattsPerKilogram +
+         interior.thorium232PresentPowerWattsPerKilogram + interior.potassium40PresentPowerWattsPerKilogram);
+    requireSimulationNear(failureCount, "L=4 at 4.568 Gyr, four-isotope radiogenic power", state.radiogenicPowerWatts,
+                          referencePowerWatts, referencePowerWatts * 1.0e-12, "W");
+    requireSimulationNear(failureCount, "L=4 at 4.568 Gyr, mantle plus crust",
+                          state.mantleRadiogenicPowerWatts + state.crustRadiogenicPowerWatts, referencePowerWatts,
+                          referencePowerWatts * 1.0e-12, "W");
+    // At the solar reference age Gough's luminosity factor is unity. Use the same
+    // irradiance resolution as the independent orbital test.
+    requireSimulationNear(failureCount, "L=4 at 4.568 Gyr, solar irradiance", state.solarConstantWattsPerSquareMeter,
+                          astronomy::PlanetaryOrbitConfiguration{}.presentSolarConstantWattsPerSquareMeter, 0.1,
+                          "W/m^2");
 
     // 2. Causal ablations (zero gravity, disabled convection, no radiogenics, no core) & 5x step refinement.
     const SecularThermalConfiguration baselineCoarseConfiguration{.subdivisionLevel =
@@ -147,70 +157,54 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
         std::abs(computeBulkMantleTemperature(baselineCoarse) - computeBulkMantleTemperature(refinedConvectiveState));
     const double convectiveCoreDifference = std::abs(baselineCoarse.core.coreMantleBoundaryTemperatureKelvin -
                                                      refinedConvectiveState.core.coreMantleBoundaryTemperatureKelvin);
-    const bool convergedAndDeterministic =
+    requireSimulationCondition(
+        failureCount,
         repeatedBaseline.lastAdvanceSucceeded && refinedConvectiveState.lastAdvanceSucceeded &&
-        refinedNonConvectiveState.lastAdvanceSucceeded && bareConvectiveState.lastAdvanceSucceeded &&
-        refinedBareConvectiveState.lastAdvanceSucceeded && nonConvectiveDifference < 1.5 &&
-        bareConvectiveBulkDifference < 5.0 && bareConvectiveCoreDifference < 5.0 && convectiveBulkDifference < 12.0 &&
-        convectiveCoreDifference < 10.0 &&
-        baselineCoarse.meanMantlePotentialTemperatureKelvin == repeatedBaseline.meanMantlePotentialTemperatureKelvin &&
-        baselineCoarse.ledger.energyBalanceResidualJoules == repeatedBaseline.ledger.energyBalanceResidualJoules;
-    if (currentTest.verbose) {
-        std::printf("[secular-convergence] 1D dT=%.3f K, bare-conv dT=%.3f K (dT_cmb=%.3f K), coupled dT=%.3f K "
-                    "(dT_cmb=%.3f K)\n",
-                    nonConvectiveDifference, bareConvectiveBulkDifference, bareConvectiveCoreDifference,
-                    convectiveBulkDifference, convectiveCoreDifference);
-    }
-    requireSimulationCondition(failureCount, convergedAndDeterministic,
-                               "4.568 Gyr integration is bit-deterministic and converges under 5x step refinement");
+            refinedNonConvectiveState.lastAdvanceSucceeded && bareConvectiveState.lastAdvanceSucceeded &&
+            refinedBareConvectiveState.lastAdvanceSucceeded &&
+            baselineCoarse.meanMantlePotentialTemperatureKelvin ==
+                repeatedBaseline.meanMantlePotentialTemperatureKelvin &&
+            baselineCoarse.ledger.energyBalanceResidualJoules == repeatedBaseline.ledger.energyBalanceResidualJoules,
+        "Expected successful 4.568 Gyr refinement runs and identical baseline temperature and energy replay");
+    requireSimulationNear(failureCount, "5x refinement, no convection, mantle difference", nonConvectiveDifference, 0.0,
+                          1.5, "K");
+    requireSimulationNear(failureCount, "5x refinement, bare mantle difference", bareConvectiveBulkDifference, 0.0, 5.0,
+                          "K");
+    requireSimulationNear(failureCount, "5x refinement, bare core difference", bareConvectiveCoreDifference, 0.0, 5.0,
+                          "K");
+    requireSimulationNear(failureCount, "5x refinement, coupled mantle difference", convectiveBulkDifference, 0.0, 12.0,
+                          "K");
+    requireSimulationNear(failureCount, "5x refinement, coupled core difference", convectiveCoreDifference, 0.0, 10.0,
+                          "K");
 
-    // 3. Full 4.568 Gyr 4x mesh convergence (L=3 642 cells vs L=4 2,562 cells) and L=5 (10,242 cells) lockup/quench
-    //    verification against canonical L=4.
+    // 3. Compare bulk and shell temperatures at matching ages against L=4.
     meshConvergenceThread.join();
-    const double mediumBulkDifference =
-        std::abs(computeBulkMantleTemperature(mediumState) - computeBulkMantleTemperature(state));
-    const bool mediumValid = mediumState.lastAdvanceSucceeded && mediumState.elapsedSeconds == fullAgeSeconds &&
-                             mediumState.cells.size() == 642U && mediumState.ledger.energyBalanceWithinTolerance &&
-                             mediumState.crust.massLedger.massBalanceWithinTolerance &&
-                             std::abs(mediumState.ledger.relativeEnergyBalanceResidual) < 1.0e-11 &&
-                             mediumBulkDifference < 25.0;
-    if (currentTest.verbose) {
-        std::printf("[secular-thermal] L=3 (642 cells) 0->4.568 Gyr in %.1f ms (%llu steps), "
-                    "T_u=%.1f K (L4=%.1f K, T_l=%.1f K, L4=%.1f K), plumes=%u, R_ic=%.1f km, drift=%.3e (%s)\n",
-                    mediumWallMilliseconds, static_cast<unsigned long long>(mediumState.completedSubstepCount),
-                    mediumState.meanMantlePotentialTemperatureKelvin, state.meanMantlePotentialTemperatureKelvin,
-                    mediumState.meanLowerMantlePotentialTemperatureKelvin,
-                    state.meanLowerMantlePotentialTemperatureKelvin, mediumState.activePlumeCount,
-                    mediumState.core.innerCoreRadiusMeters * 1.0e-3, mediumState.ledger.relativeEnergyBalanceResidual,
-                    mediumValid ? "PASS" : "FAIL");
-    }
-    requireSimulationCondition(failureCount, mediumValid,
-                               "L=3 mass and energy budgets, bulk temperature within 25 K of L=4 at 4.568 Gyr");
-
-    const double highDetailBulkDifference = std::abs(computeBulkMantleTemperature(highDetailState) -
-                                                     computeBulkMantleTemperature(standardHighDetailSample));
-    const bool highDetailValid =
+    requireSimulationCondition(failureCount,
+                               mediumState.lastAdvanceSucceeded && mediumState.elapsedSeconds == fullAgeSeconds &&
+                                   mediumState.cells.size() == 642U &&
+                                   mediumState.ledger.energyBalanceWithinTolerance &&
+                                   mediumState.crust.massLedger.massBalanceWithinTolerance,
+                               "Expected L=3 to reach 4.568 Gyr with 642 cells and closed mass and energy ledgers");
+    requireSimulationNear(failureCount, "L=3, 4.568 Gyr, relative energy residual",
+                          mediumState.ledger.relativeEnergyBalanceResidual, 0.0, 1.0e-11, "relative");
+    requireSimulationNear(failureCount, "L=3 vs L=4, 4.568 Gyr, bulk mantle", computeBulkMantleTemperature(mediumState),
+                          computeBulkMantleTemperature(state), 25.0, "K");
+    requireSimulationCondition(
+        failureCount,
         highDetailState.lastAdvanceSucceeded && highDetailState.elapsedSeconds == highDetailHorizonSeconds &&
-        highDetailState.cells.size() == 10242U && highDetailState.ledger.energyBalanceWithinTolerance &&
-        highDetailState.crust.massLedger.massBalanceWithinTolerance &&
-        std::abs(highDetailState.ledger.relativeEnergyBalanceResidual) < 1.0e-11 && highDetailBulkDifference < 12.0 &&
-        std::abs(highDetailState.meanMantlePotentialTemperatureKelvin -
-                 standardHighDetailSample.meanMantlePotentialTemperatureKelvin) < 18.0 &&
-        std::abs(highDetailState.meanLowerMantlePotentialTemperatureKelvin -
-                 standardHighDetailSample.meanLowerMantlePotentialTemperatureKelvin) < 18.0;
-    if (currentTest.verbose) {
-        std::printf("[secular-thermal] L=5 (10242 cells) 0->5 Myr in %.1f ms (%llu steps), "
-                    "T_u=%.1f K (L4=%.1f K, T_l=%.1f K, L4=%.1f K), lockup=%d, drift=%.3e (%s)\n",
-                    highDetailWallMilliseconds, static_cast<unsigned long long>(highDetailState.completedSubstepCount),
-                    highDetailState.meanMantlePotentialTemperatureKelvin,
-                    standardHighDetailSample.meanMantlePotentialTemperatureKelvin,
-                    highDetailState.meanLowerMantlePotentialTemperatureKelvin,
-                    standardHighDetailSample.meanLowerMantlePotentialTemperatureKelvin,
-                    highDetailState.isMagmaOceanLockedUp ? 1 : 0, highDetailState.ledger.relativeEnergyBalanceResidual,
-                    highDetailValid ? "PASS" : "FAIL");
-    }
-    requireSimulationCondition(failureCount, highDetailValid,
-                               "L=5 mass and energy, bulk within 12 K and each shell within 18 K of L=4 at 5 Myr");
+            highDetailState.cells.size() == 10242U && highDetailState.ledger.energyBalanceWithinTolerance &&
+            highDetailState.crust.massLedger.massBalanceWithinTolerance,
+        "Expected L=5 to reach 5 Myr with 10242 cells and closed mass and energy ledgers");
+    requireSimulationNear(failureCount, "L=5, 5 Myr, relative energy residual",
+                          highDetailState.ledger.relativeEnergyBalanceResidual, 0.0, 1.0e-11, "relative");
+    requireSimulationNear(failureCount, "L=5 vs L=4, 5 Myr, bulk mantle", computeBulkMantleTemperature(highDetailState),
+                          computeBulkMantleTemperature(standardHighDetailSample), 12.0, "K");
+    requireSimulationNear(failureCount, "L=5 vs L=4, 5 Myr, upper mantle",
+                          highDetailState.meanMantlePotentialTemperatureKelvin,
+                          standardHighDetailSample.meanMantlePotentialTemperatureKelvin, 18.0, "K");
+    requireSimulationNear(failureCount, "L=5 vs L=4, 5 Myr, lower mantle",
+                          highDetailState.meanLowerMantlePotentialTemperatureKelvin,
+                          standardHighDetailSample.meanLowerMantlePotentialTemperatureKelvin, 18.0, "K");
 }
 
 } // namespace

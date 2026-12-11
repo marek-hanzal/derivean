@@ -10,7 +10,6 @@
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 
 #include <cmath>
-#include <cstdio>
 
 namespace derivean::simulation::test {
 
@@ -76,19 +75,15 @@ void verifyThermalSelfRegulation(int& failureCount) {
         std::abs(hotterState.meanMantlePotentialTemperatureKelvin - colderState.meanMantlePotentialTemperatureKelvin);
     const double finalLowerGapKelvin = std::abs(hotterState.meanLowerMantlePotentialTemperatureKelvin -
                                                 colderState.meanLowerMantlePotentialTemperatureKelvin);
-    if (currentTest.verbose) {
-        std::printf(
-            "[secular-validation] +/-150 K perturbation (Tozer 1972) -> 4.568 Gyr gap = %.2f K upper / %.2f K lower "
-            "(cold=%.1f K, hot=%.1f K)\n",
-            finalUpperGapKelvin, finalLowerGapKelvin, colderState.meanMantlePotentialTemperatureKelvin,
-            hotterState.meanMantlePotentialTemperatureKelvin);
-    }
     requireSimulationCondition(
         failureCount,
-        initialPerturbationVerified && bothPerturbedAdvanced && finalUpperGapKelvin < 0.1 * initialUpperGapKelvin &&
-            finalLowerGapKelvin < 0.1 * initialLowerGapKelvin && hasConservativeMantleEvolution(colderState) &&
+        initialPerturbationVerified && bothPerturbedAdvanced && hasConservativeMantleEvolution(colderState) &&
             hasConservativeMantleEvolution(hotterState),
-        "Tozer (1972) viscosity self-regulation damps verified +/-150 K Year-0 perturbation by >10x at 4.568 Gyr");
+        "Expected +/-150 K offsets, stronger thermal losses in hotter states and conserved inventories at 4.568 Gyr");
+    requireSimulationNear(failureCount, "Tozer (1972), +/-150 K, 4.568 Gyr upper gap", finalUpperGapKelvin, 0.0,
+                          0.1 * initialUpperGapKelvin, "K");
+    requireSimulationNear(failureCount, "Tozer (1972), +/-150 K, 4.568 Gyr lower gap", finalLowerGapKelvin, 0.0,
+                          0.1 * initialLowerGapKelvin, "K");
 }
 
 } // namespace derivean::simulation::test

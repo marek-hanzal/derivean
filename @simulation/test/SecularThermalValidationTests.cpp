@@ -83,11 +83,10 @@ void verifyMultiSeedConservation(int& failureCount) {
     constexpr std::array<std::uint64_t, 3U> impactSeeds{42ULL, 43ULL, 44ULL};
     // Sample at least 90% of canonical increments. Split time-area weights at the 2 Myr audit boundary.
     const double lockupBoundarySeconds = 2.0e6 * chronology::secondsPerJulianYear;
-    bool allSeedsPhysical = true;
-    bool allSeedsViscositySaturationValid = true;
     for (std::size_t index = 0U; index < impactSeeds.size(); ++index) {
         auto state = initializeSecularThermalPlanet(
             {.impactSeed = impactSeeds[index], .subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel});
+        bool allProbesReached = state.lastAdvanceSucceeded;
         double preLockupTimeAreaTotal = 0.0;
         double preLockupFloorTimeArea = 0.0;
         double preLockupCeilingTimeArea = 0.0;
@@ -153,7 +152,7 @@ void verifyMultiSeedConservation(int& failureCount) {
             const bool reached = (auditAgeYears >= chronology::planetGenerationYears)
                                      ? advanceSecularThermalPlanet(state, targetSeconds)
                                      : advanceSecularThermalCanonicalSteps(state, targetSeconds);
-            allSeedsPhysical = allSeedsPhysical && reached;
+            allProbesReached = allProbesReached && reached;
             if (state.completedSubstepCount > stepsBefore) {
                 const double completedStepYears =
                     (state.elapsedSeconds - elapsedBefore) /
@@ -174,29 +173,46 @@ void verifyMultiSeedConservation(int& failureCount) {
             postLockupTimeAreaTotal > 0.0 ? 100.0 * postLockupFloorTimeArea / postLockupTimeAreaTotal : 0.0;
         const double postCeilingPercent =
             postLockupTimeAreaTotal > 0.0 ? 100.0 * postLockupCeilingTimeArea / postLockupTimeAreaTotal : 0.0;
-        if (currentTest.verbose) {
-            std::printf(
-                "[secular-validation] L=%u seed=%llu sampled=%llu/%llu steps | pre-2Myr floor=%.2f%% ceil=%.2f%% | "
-                "post-2Myr active=%.4f%%/%.4f%%\n",
-                static_cast<unsigned>(state.configuration.subdivisionLevel),
-                static_cast<unsigned long long>(impactSeeds[index]), static_cast<unsigned long long>(auditedStepCount),
-                static_cast<unsigned long long>(state.completedSubstepCount), preFloorPercent,
-                preLockupTimeAreaTotal > 0.0 ? 100.0 * preLockupCeilingTimeArea / preLockupTimeAreaTotal : 0.0,
-                postFloorPercent, postCeilingPercent);
-        }
-        allSeedsViscositySaturationValid =
-            allSeedsViscositySaturationValid &&
+        char details[384];
+        std::snprintf(details, sizeof(details),
+                      "L=%u seed=%llu, sampled %llu/%llu steps (expected >=90%%), area-time relative error %.6g/%.6g "
+                      "(expected <=1e-9), "
+                      "clamped floor/ceiling before 2 Myr %.6g%%/%.6g%% (expected positive/zero), after %.6g%%/%.6g%% "
+                      "(expected zero)",
+                      static_cast<unsigned>(state.configuration.subdivisionLevel),
+                      static_cast<unsigned long long>(impactSeeds[index]),
+                      static_cast<unsigned long long>(auditedStepCount),
+                      static_cast<unsigned long long>(state.completedSubstepCount),
+                      std::abs(preLockupTimeAreaTotal - expectedPreTimeArea) / expectedPreTimeArea,
+                      std::abs(postLockupTimeAreaTotal - expectedPostTimeArea) / expectedPostTimeArea, preFloorPercent,
+                      preLockupTimeAreaTotal > 0.0 ? 100.0 * preLockupCeilingTimeArea / preLockupTimeAreaTotal : 0.0,
+                      postFloorPercent, postCeilingPercent);
+        const bool saturationValid =
             static_cast<double>(auditedStepCount) >= 0.90 * static_cast<double>(state.completedSubstepCount) &&
             std::abs(preLockupTimeAreaTotal - expectedPreTimeArea) <= 1.0e-9 * expectedPreTimeArea &&
             std::abs(postLockupTimeAreaTotal - expectedPostTimeArea) <= 1.0e-9 * expectedPostTimeArea &&
             preLockupFloorTimeArea > 0.0 && preLockupCeilingTimeArea == 0.0 && postLockupFloorTimeArea == 0.0 &&
             postLockupCeilingTimeArea == 0.0;
+        requireSimulationCondition(failureCount, saturationValid, details);
+        std::snprintf(details, sizeof(details),
+                      "Seed %llu, expected 4.568 Gyr and conservative mantle evolution, reached %.9g Gyr, relative "
+                      "energy %.6g, L1 %.6g, peak %.6g (expected < 1e-11)",
+                      static_cast<unsigned long long>(impactSeeds[index]),
+                      state.elapsedSeconds / chronology::secondsPerJulianYear * 1.0e-9,
+                      state.ledger.relativeEnergyBalanceResidual,
+                      state.ledger.accumulatedAbsoluteRelativeEnergyResidual,
+                      state.ledger.maximumSubstepRelativeEnergyResidual);
+        requireSimulationCondition(failureCount,
+                                   allProbesReached && state.elapsedSeconds == fullAgeSeconds &&
+                                       hasConservativeMantleEvolution(state),
+                                   details);
         seedStates[index] = std::move(state);
-        allSeedsPhysical = allSeedsPhysical && hasConservativeMantleEvolution(seedStates[index]);
     }
-    const bool zeroPostLockupViscositySaturation = allSeedsViscositySaturationValid;
 
     auto hasSpatialDifference = [](const SecularThermalPlanetState& first, const SecularThermalPlanetState& second) {
+        if (first.cells.size() != second.cells.size()) {
+            return false;
+        }
         for (std::size_t cellIndex = 0U; cellIndex < first.cells.size(); ++cellIndex) {
             if (std::abs(first.cells[cellIndex].mantlePotentialTemperatureKelvin -
                          second.cells[cellIndex].mantlePotentialTemperatureKelvin) > 1.0) {
@@ -207,10 +223,8 @@ void verifyMultiSeedConservation(int& failureCount) {
     };
     requireSimulationCondition(
         failureCount,
-        allSeedsPhysical && zeroPostLockupViscositySaturation && hasSpatialDifference(seedStates[0U], seedStates[1U]) &&
-            hasSpatialDifference(seedStates[0U], seedStates[2U]),
-        "Multiple impact seeds produce distinct spatial states with 0% post-lockup floor/ceiling "
-        "viscosity saturation and closed L1/substep conservation");
+        hasSpatialDifference(seedStates[0U], seedStates[1U]) && hasSpatialDifference(seedStates[0U], seedStates[2U]),
+        "Impact seeds 43 and 44 each differ from 42 in at least one mantle cell by more than 1 K");
 }
 
 } // namespace

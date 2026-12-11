@@ -2,6 +2,7 @@
 #include "SecularThermalTestSupport.hpp"
 #include "SimulationTestSupport.hpp"
 
+#include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "secular-thermal/fn/StepSecularThermalPlanet.hpp"
@@ -12,6 +13,41 @@
 #include <limits>
 
 namespace derivean::simulation::test {
+
+namespace {
+
+// Measure actual matter before and after the disposable tail. A stale crust summary must
+// not look like physical growth. Integrate each lithology independently over the sphere.
+void verifyMeanThickness(int& failureCount, const secularThermal::SecularThermalPlanetState& state,
+                         const char* inputs) {
+    using namespace crustEvolution;
+    if (!state.grid || state.crust.cells.size() != state.grid->cellAreasSquareMeters.size() ||
+        state.crust.cells.empty()) {
+        requireSimulationCondition(failureCount, false, "Expected one crust column per grid area");
+        return;
+    }
+    double basaltKilograms = 0.0;
+    double felsicKilograms = 0.0;
+    double sedimentKilograms = 0.0;
+    for (std::size_t index = 0; index < state.crust.cells.size(); ++index) {
+        const auto& cell = state.crust.cells[index];
+        const double area = state.grid->cellAreasSquareMeters[index];
+        basaltKilograms += cell.oceanicBasaltMassPerSquareMeter * area;
+        felsicKilograms += cell.continentalFelsicMassPerSquareMeter * area;
+        sedimentKilograms += cell.sedimentMassPerSquareMeter * area;
+    }
+    const double volumeCubicMeters = basaltKilograms / oceanicBasaltDensityKilogramsPerCubicMeter +
+                                     felsicKilograms / continentalFelsicDensityKilogramsPerCubicMeter +
+                                     sedimentKilograms / sedimentDensityKilogramsPerCubicMeter;
+    const double expectedMeters = volumeCubicMeters / state.grid->totalSurfaceAreaSquareMeters;
+    // Both positive sums accumulate at most one rounding per column, plus density and area conversions.
+    const double toleranceMeters = (2.0 * static_cast<double>(state.crust.cells.size()) + 8.0) *
+                                   std::numeric_limits<double>::epsilon() * std::max(1.0, expectedMeters);
+    requireSimulationNear(failureCount, inputs, state.crust.meanCrustThicknessMeters, expectedMeters, toleranceMeters,
+                          "m");
+}
+
+} // namespace
 
 int runCrustStepSensitivityTests() {
     using namespace secularThermal;
@@ -26,6 +62,7 @@ int runCrustStepSensitivityTests() {
     if (!ready) {
         return failureCount;
     }
+    verifyMeanThickness(failureCount, initial, "Seed 42, L=4, mean crust thickness before refinement");
     auto control = initial;
     const bool advanced = advanceSecularThermalCanonicalSteps(control, 1'531'000.0 * secondsPerYear) &&
                           control.elapsedSeconds > initial.elapsedSeconds;
@@ -58,6 +95,10 @@ int runCrustStepSensitivityTests() {
                           inputs, canonical.elapsedSeconds / secondsPerYear);
             requireSimulationCondition(failureCount, false, details);
             continue;
+        }
+        verifyMeanThickness(failureCount, canonical, inputs);
+        if (sample.elapsedSeconds > canonical.elapsedSeconds) {
+            verifyMeanThickness(failureCount, sample, inputs);
         }
         const auto steps = sample.completedSubstepCount - initial.completedSubstepCount;
         const double growthMeters = sample.crust.meanCrustThicknessMeters - initial.crust.meanCrustThicknessMeters;

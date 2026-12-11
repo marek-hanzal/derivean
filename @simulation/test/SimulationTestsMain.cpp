@@ -144,9 +144,13 @@ int main(int argumentCount, char* argumentValues[]) try {
     std::atomic<std::size_t> nextWorkIndex{0U};
     std::atomic<std::size_t> checks{0U};
     std::atomic<int> failures{0};
+    // mise starts the binary from @simulation. Print the corresponding repository-root path,
+    // preserving sanitizer subdirectories and explicitly supplied executable paths.
+    const std::string_view program{argumentValues[0]};
+    const char* executable = program.starts_with("../.out/simulation/") ? argumentValues[0] + 3 : argumentValues[0];
     const auto executeSuite = [&](const SimulationTestSuite& suite) {
         const auto suiteStart = std::chrono::steady_clock::now();
-        currentTest = {.suiteName = suite.name, .verbose = verbose};
+        currentTest = {.executable = executable, .suiteName = suite.name, .verbose = verbose};
         int suiteFailures = 0;
         for (const auto run : {suite.core, suite.integration, suite.extended}) {
             if (!run) {

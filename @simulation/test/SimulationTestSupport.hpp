@@ -9,6 +9,7 @@ namespace derivean::simulation::test {
 
 // Workers reuse threads. Reset the context for each scheduled suite before running any checks.
 struct SimulationTestContext {
+    const char* executable = "";
     const char* suiteName = "";
     const char* groupArguments = "";
     bool verbose = false;
@@ -18,8 +19,8 @@ struct SimulationTestContext {
 inline thread_local SimulationTestContext currentTest{};
 
 inline void reportSimulationFailure(const char* description, const std::source_location& location) noexcept {
-    std::fprintf(stderr, "[FAIL] %s (%s:%u) %s\n  Rerun .out/simulation/simulation-tests %s--only %s --verbose\n",
-                 currentTest.suiteName, location.file_name(), static_cast<unsigned>(location.line()), description,
+    std::fprintf(stderr, "[FAIL] %s (%s:%u) %s\n  Rerun \"%s\" %s--only %s --verbose\n", currentTest.suiteName,
+                 location.file_name(), static_cast<unsigned>(location.line()), description, currentTest.executable,
                  currentTest.groupArguments, currentTest.suiteName);
     std::fflush(stderr);
 }

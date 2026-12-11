@@ -1,4 +1,4 @@
-// The grid topology and locator oracle share one exhaustive subdivision sweep (316 lines).
+// The grid topology and locator oracle share one exhaustive subdivision sweep (318 lines).
 #include "SimulationTestSupport.hpp"
 
 #include "math/fn/DeterministicHash.hpp"
@@ -271,12 +271,14 @@ void verifyPlanetarySubdivisionLevels(int& failureCount) {
 
         const bool levelPassed = countsMatch && relativeAreaError < 1.0e-12 && pentagonCount == 12U &&
                                  incidentEdgesConsistent && locatorMatchesBruteForce;
-        char details[256];
+        char details[384];
         std::snprintf(details, sizeof(details),
-                      "[%s] Subdivision level=%u (%u cells, %u edges, %u triangles, build %.1f ms, areaError=%.2e, "
-                      "expected < 1e-12)",
-                      levelPassed ? "PASS" : "FAIL", subdivisionLevel, expectedCells, expectedEdges, expectedTriangles,
-                      buildMilliseconds, relativeAreaError);
+                      "L=%u (%.1f ms) cells/edges/triangles expected %u/%u/%u, actual %u/%zu/%zu, pentagons %u/12, "
+                      "area error %.6g (expected < 1e-12), expected cache/edges/locator 1/1/1, actual %d/%d/%d",
+                      subdivisionLevel, buildMilliseconds, expectedCells, expectedEdges, expectedTriangles,
+                      sharedGrid ? sharedGrid->totalCellCount : 0U, sharedGrid ? sharedGrid->edges.size() : 0U,
+                      sharedGrid ? sharedGrid->triangles.size() : 0U, pentagonCount, relativeAreaError,
+                      sharedGrid && sharedGrid == cachedSharedGrid, incidentEdgesConsistent, locatorMatchesBruteForce);
         requireSimulationCondition(failureCount, levelPassed, details);
     }
 
