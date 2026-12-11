@@ -22,17 +22,23 @@ namespace derivean::simulation::secularThermal {
 
 [[nodiscard]] inline double crustFormationStepSeconds(const SecularThermalPlanetState& state) noexcept {
     using namespace crustEvolution;
+    // Diffusion time across the existing 100 m seal. Limiting only
+    // partially molten cells misses the heat history inherited at entry.
+    constexpr double sealSeconds = crustVolatileSealingThicknessMeters * crustVolatileSealingThicknessMeters /
+                                   oceanicLithosphereThermalDiffusivitySquareMetersPerSecond;
     double integratedSquaredRate = 0.0;
     if (state.configuration.enableCrustEvolution && state.configuration.enableTectonicPlates) {
         for (std::size_t index = 0; index < state.cells.size(); ++index) {
             const auto& cell = state.cells[index];
-            if (needsFormationResolution(cell)) {
+            if (cell.mantleMeltFraction >= magmaOceanCouplingUpperMeltFraction) {
+                constexpr double hotSeconds = 2.0 * sealSeconds;
+                integratedSquaredRate += state.grid->cellAreasSquareMeters[index] / (hotSeconds * hotSeconds);
+            } else if (needsFormationResolution(cell)) {
                 const double thicknessMeters = cell.thermalLithosphereThicknessMeters;
                 const double diffusionSeconds =
                     thicknessMeters * thicknessMeters / oceanicLithosphereThermalDiffusivitySquareMetersPerSecond;
-                const double localSeconds =
-                    std::min(moltenCrustAssimilationTimescaleSeconds / 16.0,
-                             (moltenCrustAssimilationTimescaleSeconds + diffusionSeconds) / 64.0);
+                const double localSeconds = std::min(moltenCrustAssimilationTimescaleSeconds / 16.0,
+                                                     sealSeconds / 2.0 + diffusionSeconds / 16.0);
                 integratedSquaredRate += state.grid->cellAreasSquareMeters[index] / (localSeconds * localSeconds);
             }
         }

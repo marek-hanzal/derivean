@@ -41,6 +41,8 @@ int runLunarAstronomyTests();
 int runSolarCoronaTests();
 int runSynchronousTidalSpinTests();
 int runCrustStepSensitivityTests();
+int runProductionCrustStepSensitivityTests();
+int runEarlyCrustConvergenceTests();
 int runMechanicalOnsetConvergenceTests();
 int runTectonicPlatesTimelineTests();
 int runCrustEvolutionTimelineTests();
@@ -69,7 +71,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "crustStepSensitivity",
      .core = runHotspotPlumeRootTests,
      .integration = runCrustStepSensitivityTests,
-     .extended = runMechanicalOnsetConvergenceTests},
+     .extended = runProductionCrustStepSensitivityTests},
+    {.name = "crustFromOrigin", .extended = runEarlyCrustConvergenceTests},
+    {.name = "mechanicalOnset", .extended = runMechanicalOnsetConvergenceTests},
     {.name = "simulationWake", .integration = runSimulationWakeReplayTests},
     {.name = "voronoiSphereGrid", .core = runVoronoiSphereGridTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},

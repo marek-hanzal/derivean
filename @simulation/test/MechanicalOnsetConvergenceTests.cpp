@@ -61,6 +61,48 @@ bool measureFormation(SecularThermalPlanetState state, double maximumYears, doub
 }
 } // namespace
 
+// Include the complete cooling trajectory. Starting from a shared crystal
+// fraction just before 1 Myr would hide error inherited at first sealing.
+int runEarlyCrustConvergenceTests() {
+    int failureCount = 0;
+    constexpr std::array probeYears{1'150'000.0, 1'250'000.0};
+    constexpr double assimilationYears = crustEvolution::moltenCrustAssimilationTimescaleSeconds / secondsPerYear;
+    constexpr std::array limitsYears{SecularThermalConfiguration{}.maximumSecularStepYears, assimilationYears / 256.0,
+                                     assimilationYears / 512.0};
+    constexpr double toleranceMeters = crustVolatileSealingThicknessMeters / 10.0;
+    std::array<std::array<double, probeYears.size()>, limitsYears.size()> growthMeters{};
+    for (std::size_t run = 0; run < limitsYears.size(); ++run) {
+        auto state = initializeSecularThermalPlanet({.impactSeed = 42, .subdivisionLevel = 4});
+        const auto initialMeters = state.crust.meanCrustThicknessMeters;
+        state.configuration.maximumSecularStepYears = limitsYears[run];
+        for (std::size_t probe = 0; probe < probeYears.size(); ++probe) {
+            const double seconds = probeYears[probe] * secondsPerYear;
+            SecularThermalPlanetState sample;
+            const bool valid = advanceSecularThermalCanonicalSteps(state, seconds) &&
+                               sampleSecularThermalPlanetAtTarget(state, seconds, sample) &&
+                               hasClosedLedgerAndIndependentEnergy(sample) && hasConservedInventories(sample);
+            char inputs[160];
+            std::snprintf(inputs, sizeof(inputs), "Seed 42 L=4 from origin, %.0f yr, limit %.4f yr", probeYears[probe],
+                          limitsYears[run]);
+            requireSimulationCondition(failureCount, valid, inputs);
+            if (!valid) {
+                return failureCount;
+            }
+            growthMeters[run][probe] = sample.crust.meanCrustThicknessMeters - initialMeters;
+        }
+    }
+    for (std::size_t probe = 0; probe < probeYears.size(); ++probe) {
+        for (std::size_t run = 0; run + 1 < limitsYears.size(); ++run) {
+            char inputs[160];
+            std::snprintf(inputs, sizeof(inputs), "Seed 42 L=4 from origin, %.0f yr, %.4f vs %.4f yr",
+                          probeYears[probe], limitsYears[run], limitsYears.back());
+            requireSimulationNear(failureCount, inputs, growthMeters[run][probe], growthMeters.back()[probe],
+                                  run == 0 ? toleranceMeters : toleranceMeters / 2.0, "m growth");
+        }
+    }
+    return failureCount;
+}
+
 int runMechanicalOnsetConvergenceTests() {
     int failureCount = 0;
     auto initial = initializeSecularThermalPlanet({.impactSeed = 42, .subdivisionLevel = 4});

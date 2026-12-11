@@ -111,6 +111,7 @@ void completePlanetTick(PlanetSurfaceSessionState& session) try {
         session.astronomyClock = candidate.astronomyClock;
         ++session.snapshotRevision;
         if (newThermalSample) {
+            session.coolingWorker->confirmPending();
             session.secularThermalState = std::move(candidate.secularThermalState);
             session.terrain = std::move(candidate.terrain);
             session.planetEvents = std::move(candidate.planetEvents);

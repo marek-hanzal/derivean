@@ -8,6 +8,8 @@
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "secular-thermal/fn/StepSecularThermalPlanet.hpp"
 
+#include "sphere/constant/PlanetaryGridResolution.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -66,25 +68,25 @@ int runHotspotPlumeRootTests() {
     return failureCount;
 }
 
-int runCrustStepSensitivityTests() {
+namespace {
+int verifyCrustStepSensitivity(std::uint32_t subdivisionLevel) {
     using namespace secularThermal;
     constexpr double secondsPerYear = chronology::secondsPerJulianYear;
     int failureCount = 0;
 
     // Bracket the original quench transition by age. Step numbers shift as the solver evolves.
-    auto initial = initializeSecularThermalPlanet({.impactSeed = 42, .subdivisionLevel = 4});
+    auto initial = initializeSecularThermalPlanet({.impactSeed = 42, .subdivisionLevel = subdivisionLevel});
     const bool ready =
         initial.lastAdvanceSucceeded && advanceSecularThermalPlanet(initial, 1'406'769.07 * secondsPerYear);
-    requireSimulationCondition(failureCount, ready, "Seed 42, L=4, canonical advance to the 1,406,769.07 yr probe");
+    requireSimulationCondition(failureCount, ready, "Seed 42, canonical advance to the 1,406,769.07 yr probe");
     if (!ready) {
         return failureCount;
     }
-    verifyMeanThickness(failureCount, initial, "Seed 42, L=4, mean crust thickness before refinement");
+    verifyMeanThickness(failureCount, initial, "Seed 42, mean crust thickness before refinement");
     auto control = initial;
     const bool advanced = advanceSecularThermalPlanet(control, 1'530'922.20 * secondsPerYear) &&
                           control.elapsedSeconds > initial.elapsedSeconds;
-    requireSimulationCondition(failureCount, advanced,
-                               "Seed 42, L=4, expected a nonempty canonical interval by 1.531 Myr");
+    requireSimulationCondition(failureCount, advanced, "Seed 42, expected a nonempty canonical interval by 1.531 Myr");
     if (!advanced) {
         return failureCount;
     }
@@ -95,7 +97,7 @@ int runCrustStepSensitivityTests() {
     SecularThermalPlanetState tinySample{};
     const double tinyTarget = initial.elapsedSeconds + 0.015625;
     const bool tinySucceeded = sampleSecularThermalPlanetAtTarget(initial, tinyTarget, tinySample);
-    requireSimulationCondition(failureCount, tinySucceeded, "Seed 42, L=4, 15.625 ms readout succeeds");
+    requireSimulationCondition(failureCount, tinySucceeded, "Seed 42, 15.625 ms readout succeeds");
     if (tinySucceeded) {
         verifyMeanThickness(failureCount, tinySample, "Independent inventory after 15.625 ms");
         // Even a bare Stefan front with diffusivity 1e-6 m²/s travels less than 1 mm here.
@@ -107,7 +109,7 @@ int runCrustStepSensitivityTests() {
     const double controlGrowthMeters = control.crust.meanCrustThicknessMeters - initial.crust.meanCrustThicknessMeters;
     const double durationYears = (control.elapsedSeconds - initial.elapsedSeconds) / secondsPerYear;
     auto previousSteps = control.completedSubstepCount - initial.completedSubstepCount;
-    for (const int divisions : {1, 8, 16, 128, 256}) {
+    for (const int divisions : {1, 8, 16, 128, 256, 512}) {
         auto canonical = initial;
         if (divisions > 1) {
             canonical.configuration.maximumSecularStepYears = durationYears / divisions;
@@ -117,7 +119,7 @@ int runCrustStepSensitivityTests() {
                              sampleSecularThermalPlanetAtTarget(canonical, control.elapsedSeconds, sample) &&
                              sample.elapsedSeconds == control.elapsedSeconds;
         char inputs[256];
-        std::snprintf(inputs, sizeof(inputs), "Seed 42 L=4 %.9f -> %.9f yr, maximum step %.9f yr",
+        std::snprintf(inputs, sizeof(inputs), "Seed 42 L=%u %.9f -> %.9f yr, maximum step %.9f yr", subdivisionLevel,
                       initial.elapsedSeconds / secondsPerYear, control.elapsedSeconds / secondsPerYear,
                       canonical.configuration.maximumSecularStepYears);
         if (!reached) {
@@ -145,7 +147,7 @@ int runCrustStepSensitivityTests() {
         if (divisions > 1) {
             requireSimulationNear(failureCount, inputs, growthMeters, controlGrowthMeters, toleranceMeters, "m growth");
         }
-        if (divisions == 256) {
+        if (divisions == 512) {
             requireSimulationNear(failureCount, inputs, growthMeters, previousGrowthMeters, toleranceMeters / 2.0,
                                   "m growth under refinement");
         }
@@ -197,6 +199,17 @@ int runCrustStepSensitivityTests() {
                               "relative radiogenic mass");
     }
     return failureCount;
+}
+
+} // namespace
+
+int runCrustStepSensitivityTests() {
+    // One fewer spatial subdivision keeps the same coupled interval in the rapid loop.
+    return verifyCrustStepSensitivity(sphere::standardPlanetarySubdivisionLevel - 1);
+}
+
+int runProductionCrustStepSensitivityTests() {
+    return verifyCrustStepSensitivity(sphere::standardPlanetarySubdivisionLevel);
 }
 
 } // namespace derivean::simulation::test

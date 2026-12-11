@@ -18,12 +18,28 @@ using namespace simulation::time;
 constexpr double movementIntervalSeconds = 1.0 / 128.0;
 
 bool atRest(const SurfaceExplorer& explorer, const SurfaceMotion& held) noexcept {
-    return held.forward == 0.0 && held.lateral == 0.0 && !held.jump &&
-           (explorer.flying ? held.vertical == 0.0
-                            : explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond == 0.0);
+    return !drivesSurfaceMotion(held, explorer.flying) && !held.jump &&
+           (explorer.flying || (explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond == 0.0));
 }
 
 } // namespace
+
+double drivenSurfaceMotionSeconds(const SurfaceMotionTimeline& timeline, bool flying, SimulationClock target) noexcept {
+    auto cursor = timeline.confirmed;
+    bool driven = drivesSurfaceMotion(timeline.held, flying);
+    double seconds = 0.0;
+    for (const auto& input : timeline.inputs) {
+        if (compareSimulationClocks(input.clock, target) >= 0) {
+            break;
+        }
+        if (driven) {
+            seconds += computeSimulationClockDifferenceSeconds(input.clock, cursor);
+        }
+        cursor = input.clock;
+        driven = drivesSurfaceMotion(input.motion, input.flying);
+    }
+    return seconds + (driven ? computeSimulationClockDifferenceSeconds(target, cursor) : 0.0);
+}
 
 bool queueSurfaceMotion(SurfaceMotionTimeline& timeline, const TimedSurfaceMotion& input) {
     const auto& motion = input.motion;

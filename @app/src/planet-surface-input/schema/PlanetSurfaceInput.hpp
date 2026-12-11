@@ -17,6 +17,7 @@ struct PlanetSurfaceInput {
     bool recaptureAfterInspection = false;
     bool showVoxelGrid = true;
     bool jump = false;
+    bool movementBlocksAdvance = false;
     bool teleportRequested = false;
     SDL_Keymod heldModifiers = SDL_KMOD_NONE;
     double cruiseMetersPerSecond = engine::surfaceExplorer::flightMetersPerSecond;

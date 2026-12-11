@@ -102,6 +102,33 @@ void prepareLiveWorld(PlanetSurfaceSessionState& session, SurfacePlayerCollision
     session.secularThermalState.elapsedSeconds = toApproximateTotalSeconds(origin);
 }
 
+bool verifyFastForwardAdmission() {
+    PlanetSurfaceSessionState session;
+    SurfacePlayerCollision collision;
+    SurfaceCoolingWorker worker;
+    prepareLiveWorld(session, collision);
+    session.coolingWorker = &worker;
+    session.runningClock = true;
+    const auto origin = session.timeline.confirmedClock;
+    const auto year = simulation::chronology::secondsPerJulianYear;
+    session.motion.held.forward = 1.0;
+    const auto target = advanceSimulationClock(origin, year);
+    if (!requestPlanetAdvance(session, year) || !session.runningClock || session.computing ||
+        session.motion.held.forward != 1.0 || !session.controls.movementBlocksAdvance ||
+        !areSimulationClocksEqual(session.timeline.targetClock, origin) || session.timeline.acceptedTicks != 0 ||
+        session.snapshotRevision != 1 || drivenSurfaceMotionSeconds(session.motion, false, target) != year) {
+        return false;
+    }
+    if (!queueSurfaceMotion(session.motion, {advanceSimulationClock(origin, 0.5), {}}) ||
+        drivenSurfaceMotionSeconds(session.motion, false, target) != 0.5 || requestPlanetAdvance(session, year)) {
+        return false;
+    }
+    worker.discardPending();
+    return session.timeline.acceptedTicks == 1 && session.timeline.completedTicks == 0 &&
+           areSimulationClocksEqual(session.timeline.targetClock, target) && !session.controls.movementBlocksAdvance &&
+           session.motion.inputs.size() == 1 && !session.runningClock;
+}
+
 bool verifyInputDuringTick() {
     PlanetSurfaceSessionState session;
     SurfacePlayerCollision collision;
@@ -184,10 +211,12 @@ bool verifyLiveSource(int frequency, SurfaceExplorer& explorer) {
 bool verifyPlanetTicks() {
     const bool atomic = verifyAtomicPublication();
     const bool sealed = verifyInputDuringTick();
+    const bool fastForward = verifyFastForwardAdmission();
     SurfaceExplorer slow, regular, fast;
     const bool replay = verifyLiveSource(30, slow) && verifyLiveSource(60, regular) && verifyLiveSource(144, fast) &&
                         slow.chartMeters == regular.chartMeters && regular.chartMeters == fast.chartMeters;
-    std::printf("[planet-ticks] rollback and retry=%d paced replay=%d sealed inputs=%d\n", atomic, replay, sealed);
-    return atomic && sealed && replay;
+    std::printf("[planet-ticks] rollback and retry=%d paced replay=%d sealed inputs=%d fast forward=%d\n", atomic,
+                replay, sealed, fastForward);
+    return atomic && sealed && replay && fastForward;
 }
 } // namespace derivean::application::test

@@ -116,7 +116,7 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
         session.advancing && isPlanetGenerationComplete(session.timeline.confirmedClock)
             ? computeSimulationClockDifferenceSeconds(session.timeline.targetClock, session.timeline.confirmedClock)
             : 0.0,
-        sessionStage, session.launchMode);
+        sessionStage, session.launchMode, session.controls.movementBlocksAdvance);
 
     GenerationBenchmarkMetrics liveBenchmark = session.benchmark;
     if (session.activeGenerationStepStart && session.computing &&

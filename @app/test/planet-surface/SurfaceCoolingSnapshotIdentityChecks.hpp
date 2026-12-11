@@ -105,6 +105,17 @@ evaluateSurfaceCoolingFromFreshSession(SurfaceCoolingRequest request) {
         return false;
     }
 
+    worker.confirmPending();
+    const auto tentative = waitForCoolingWorkerSnapshot(worker, {{1200.0 * yearSeconds}, baseSeed, coarseLevel, 1U});
+    worker.discardPending();
+    const auto retry = waitForCoolingWorkerSnapshot(worker, {{1200.0 * yearSeconds}, baseSeed, coarseLevel, 1U});
+    if (!tentative || !tentative->secularThermal || !retry || !retry->secularThermal ||
+        tentative->secularThermal->ledger.cumulativeRadiatedEnergyJoules !=
+            retry->secularThermal->ledger.cumulativeRadiatedEnergyJoules ||
+        tentative->secularThermal->completedSubstepCount != retry->secularThermal->completedSubstepCount) {
+        return false;
+    }
+
     // Queue a long run-1 step, discard it as on reset/seed switch, and immediately submit run 2 with another seed.
     worker.request({{4.568e9 * yearSeconds}, baseSeed, coarseLevel, 1U});
     std::this_thread::sleep_for(2ms);

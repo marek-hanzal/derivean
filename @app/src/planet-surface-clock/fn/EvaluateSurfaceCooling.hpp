@@ -8,7 +8,14 @@
 
 namespace derivean::application {
 
-[[nodiscard]] std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfaceCooling(
-    SurfaceCoolingSession& session, SurfaceCoolingRequest request, std::stop_token stop = {});
+// Source and destination may alias. Failed requests never update the destination.
+[[nodiscard]] std::optional<simulation::secularThermal::SecularThermalPlanetState> prepareSurfaceCooling(
+    const SurfaceCoolingSession& source, SurfaceCoolingSession& destination, SurfaceCoolingRequest request,
+    std::stop_token stop);
+
+[[nodiscard]] inline std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfaceCooling(
+    SurfaceCoolingSession& session, SurfaceCoolingRequest request, std::stop_token stop = {}) {
+    return prepareSurfaceCooling(session, session, request, stop);
+}
 
 } // namespace derivean::application

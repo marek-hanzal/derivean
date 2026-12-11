@@ -19,6 +19,15 @@ inline void commitSurfaceMotion(SurfaceMotionTimeline& motion, const SurfaceMoti
     }
 }
 
+// Only continuous player commands impose a minimum collision workload.
+// Jumps and falls can settle naturally and then skip the resting interval.
+[[nodiscard]] inline bool drivesSurfaceMotion(const SurfaceMotion& held, bool flying) noexcept {
+    return held.forward != 0.0 || held.lateral != 0.0 || (flying && held.vertical != 0.0);
+}
+
+[[nodiscard]] double drivenSurfaceMotionSeconds(const SurfaceMotionTimeline& timeline, bool flying,
+                                                simulation::time::SimulationClock target) noexcept;
+
 enum class MotionBoundary { Observation, TickEndpoint };
 
 [[nodiscard]] bool queueSurfaceMotion(SurfaceMotionTimeline& timeline, const TimedSurfaceMotion& input);

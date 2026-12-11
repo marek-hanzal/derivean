@@ -32,6 +32,9 @@ inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, const S
         session.controls.heldKeys.reset();
     }
     const auto motion = readPlanetSurfaceMotion(session.controls);
+    if (!drivesSurfaceMotion(motion, pose.flying)) {
+        session.controls.movementBlocksAdvance = false;
+    }
     if (!session.hasLanded) {
         return;
     }

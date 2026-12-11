@@ -10,8 +10,9 @@
 
 namespace derivean::application {
 
-std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfaceCooling(
-    SurfaceCoolingSession& committed, SurfaceCoolingRequest request, std::stop_token stop) {
+std::optional<simulation::secularThermal::SecularThermalPlanetState> prepareSurfaceCooling(
+    const SurfaceCoolingSession& source, SurfaceCoolingSession& destination, SurfaceCoolingRequest request,
+    std::stop_token stop) {
     using namespace simulation::secularThermal;
     using namespace simulation::time;
     if (!isFiniteSimulationClock(request.clock) || compareSimulationClocks(request.clock, {}) < 0 ||
@@ -26,7 +27,7 @@ std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfa
     }
     // A failed solve, cancellation or backward rebuild must leave both the
     // canonical state and its last observation intact.
-    auto session = committed;
+    auto session = source;
     const bool movedBackward =
         session.latestRequestedClock && compareSimulationClocks(request.clock, *session.latestRequestedClock) < 0;
     const bool worldRunChanged =
@@ -54,7 +55,7 @@ std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfa
         session.latestRequestedClock = request.clock;
         session.worldRunIdentifier = request.worldRunIdentifier;
         auto result = session.sampledState;
-        committed = std::move(session);
+        destination = std::move(session);
         return result;
     }
 
@@ -75,7 +76,7 @@ std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfa
     session.worldRunIdentifier = request.worldRunIdentifier;
     session.latestSampledGeologicalAgeSeconds = geologicalAgeSeconds;
     session.sampledState = sampledState;
-    committed = std::move(session);
+    destination = std::move(session);
     return sampledState;
 }
 

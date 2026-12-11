@@ -84,7 +84,8 @@ class DiagnosticHud {
     void publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed,
                                      bool livePlay = false, double fastForwardRemainingSeconds = 0.0,
                                      PlanetSessionStage sessionStage = PlanetSessionStage::LivePlay,
-                                     PlanetLaunchMode launchMode = PlanetLaunchMode::Player);
+                                     PlanetLaunchMode launchMode = PlanetLaunchMode::Player,
+                                     bool movementBlocksAdvance = false);
     bool initializePlanetLandingControls();
     [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
     bool initializePlanetGridControls();

@@ -10,9 +10,9 @@
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include <exception>
 
 #include <cstdio>
+#include <exception>
 #include <utility>
 
 namespace derivean::application {
@@ -73,9 +73,22 @@ const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double dura
         return "Live fast-forward is limited to one Julian year per request.";
     }
     const auto next = planPlanetAdvance(session.timeline.confirmedClock, durationSeconds);
-    if (!next || !beginPlanetTick(session, *next)) {
-        return "This duration is too small to advance the current clock.";
+    if (!next) {
+        return "The requested duration cannot advance this clock.";
     }
+    // A held direction cannot be released inside a sealed tick. Budget at
+    // most 128 batches of 16 driven intervals at 128 Hz for a manual jump.
+    // Stationary time and already scheduled key releases are inexpensive.
+    constexpr double maximumDrivenSeconds = 16.0;
+    if (session.hasLanded && engine::surfaceExplorer::drivenSurfaceMotionSeconds(
+                                 session.motion, session.explorer.flying, *next) > maximumDrivenSeconds) {
+        session.controls.movementBlocksAdvance = true;
+        return "Release movement before fast-forwarding or request at most 16 seconds of driven movement.";
+    }
+    if (!beginPlanetTick(session, *next)) {
+        return "Could not admit the requested simulation tick.";
+    }
+    session.controls.movementBlocksAdvance = false;
     session.runningClock = false;
     session.progressClock = session.timeline.confirmedClock;
     session.advancing = true;
@@ -107,6 +120,7 @@ void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet)
     session.pendingPublication.reset();
     session.progressClock = {};
     session.controls.heldKeys.reset();
+    session.controls.movementBlocksAdvance = false;
     session.controls.jump = false;
     publishPlanetCoolingSnapshot(session, session.initialSecularThermalState, refreshPlanet);
     synchronizePlanetAstronomy(session);
