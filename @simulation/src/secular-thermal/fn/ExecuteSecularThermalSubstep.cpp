@@ -194,9 +194,10 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         nextMeanMeltFraction, scratch.candidateCrust.meanCrustThicknessMeters, nextMeanCrustTemperature);
     scratch.candidateIsostasy = state.isostasy;
     if (!planetaryIsostasy::advancePlanetaryIsostasyPlanetState(
-            grid, scratch.candidateCells, scratch.candidateCrust, nextMeanMantleTemperature,
-            state.configuration.surfaceGravityMetersPerSecondSquared, state.configuration.enableMantleConvection,
-            state.configuration.enablePlanetaryIsostasy, stepDeltaSeconds, scratch.candidateIsostasy)) {
+            grid, scratch.candidateCells, scratch.candidateTectonicPlates.cells, scratch.candidateCrust,
+            nextMeanMantleTemperature, state.configuration.surfaceGravityMetersPerSecondSquared,
+            state.configuration.enableMantleConvection, state.configuration.enablePlanetaryIsostasy, stepDeltaSeconds,
+            scratch.candidateIsostasy)) {
         return false;
     }
 
