@@ -112,16 +112,15 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
                        element("simulation-time")->GetInnerRML() == "100.00 ky";
 
     if (element("jump-one-day")->IsVisible(true) || element("finish-planet-generation")->IsVisible(true) ||
-        !element("live-time")->IsVisible(true) || !element("pause-time")->IsVisible(true)) {
+        element("reset-time")->IsVisible(true) || !element("live-time")->IsVisible(true) ||
+        !element("pause-time")->IsVisible(true)) {
         return false;
     }
     inspector.publishPlanetSurfaceOverlay(true, false, false, false, false);
     context->Update();
-    if (!click("finish-planet-generation")) {
-        return false;
-    }
-    const auto finishControl = inspector.consumePendingTimeControl();
-    if (!finishControl || finishControl->action != orbit::DesktopTimeControl::Action::Jump ||
+    using Action = orbit::DesktopTimeControl::Action;
+    const auto finishControl = click("finish-planet-generation") ? inspector.consumePendingTimeControl() : std::nullopt;
+    if (!finishControl || finishControl->action != Action::Jump ||
         finishControl->durationSeconds != simulation::chronology::planetGenerationEnd.epochSeconds) {
         return false;
     }
@@ -133,7 +132,8 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     inspector.publishSurfaceSolarClock(simulation::chronology::planetGenerationEnd, 0.0, sun);
     inspector.publishPlanetSurfaceOverlay(false, true, false, false, false, true);
     context->Update();
-    if (element("jump-one-year")->IsVisible(true) || element("jump-one-hour")->IsVisible(true)) {
+    if (element("reset-time")->IsVisible(true) || element("jump-one-year")->IsVisible(true) ||
+        element("jump-one-hour")->IsVisible(true)) {
         return false;
     }
     inspector.publishPlanetSurfaceOverlay(true, false, false, false, false, true);
@@ -142,21 +142,29 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
                                     element("surface-solar-calendar")->GetInnerRML() == "00:00:00" &&
                                     element("jump-one-year")->IsVisible(true) &&
                                     !element("finish-planet-generation")->IsVisible(true);
-    if (!calendarHidden || !calendarAtSolstice) {
+    engine::surfaceExplorer::SurfaceExplorer explorer;
+    PlanetSurfaceInput controls{};
+    SDL_Event key{};
+    key.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_R};
+    const auto reset = handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls, true);
+    const auto clicked = click("reset-time") ? inspector.consumePendingTimeControl() : std::nullopt;
+    if (!calendarHidden || !calendarAtSolstice || !reset || reset->action != Action::Reset || !clicked ||
+        clicked->action != Action::Reset) {
+        return false;
+    }
+    // A click queued just before closing the globe cannot reset surface play.
+    if (!click("reset-time") || handlePlanetSurfaceInput({}, nullptr, inspector, explorer, controls, false) ||
+        handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls, false)) {
         return false;
     }
     inspector.publishSurfaceSolarClock({}, 0.0, sun);
     inspector.publishPlanetSurfaceOverlay(false, true, false, false, false);
 
-    engine::surfaceExplorer::SurfaceExplorer explorer;
-    PlanetSurfaceInput controls{.lookCaptured = true};
-    SDL_Event key{};
+    controls.lookCaptured = true;
     key.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_4};
-    if (handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls, false)) {
-        return false;
-    }
+    const auto fromSurface = handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls, false);
     const auto fromGlobe = handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls, true);
-    if (!fromGlobe || fromGlobe->action != orbit::DesktopTimeControl::Action::Jump ||
+    if (fromSurface || !fromGlobe || fromGlobe->action != Action::Jump ||
         fromGlobe->durationSeconds != orbit::secondsPerJulianYear) {
         return false;
     }

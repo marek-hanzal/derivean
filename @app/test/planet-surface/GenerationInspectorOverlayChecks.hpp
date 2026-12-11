@@ -196,9 +196,10 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     return gridPanelVisible && gridPanelSwallowedClick && gridHeadingSeparated && authoritativeTemperatureInvariant &&
            secularLayerLegendValid && highDetailRequested && overlayHotkeysToggled && pickedInInspector &&
            tabClearedStalePick && !element("planet-generation-banner")->IsVisible(true) &&
-           !element("surface-cell-probe")->IsVisible(true) && element("surface-explorer-readings")->IsVisible(true) &&
-           element("probe-enter-surface") == nullptr && !element("jump-hundred-years")->IsVisible(true) &&
-           !element("jump-ten-thousand-years")->IsVisible(true) && !element("jump-million-years")->IsVisible(true) &&
+           !element("reset-time")->IsVisible(true) && !element("surface-cell-probe")->IsVisible(true) &&
+           element("surface-explorer-readings")->IsVisible(true) && element("probe-enter-surface") == nullptr &&
+           !element("jump-hundred-years")->IsVisible(true) && !element("jump-ten-thousand-years")->IsVisible(true) &&
+           !element("jump-million-years")->IsVisible(true) &&
            !element("jump-five-hundred-million-years")->IsVisible(true) && !element("jump-one-hour")->IsVisible(true) &&
            element("probe-cell-grid-index")->GetInnerRML() == "1234 / 2562 (6-gon)" &&
            element("benchmark-step-count")->GetInnerRML() == "6" && inspectorClickJump && inspectorTimeControl &&

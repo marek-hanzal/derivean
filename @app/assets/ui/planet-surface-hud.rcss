@@ -41,9 +41,9 @@
     gap: 4dp;
 }
 
-.surface-time-playback {
-    padding-left: 5dp;
-    border-left: 1dp #34435c;
+.surface-time-jumps {
+    padding-right: 5dp;
+    border-right: 1dp #34435c;
 }
 
 .surface-time-controls button {

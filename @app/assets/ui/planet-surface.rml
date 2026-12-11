@@ -20,7 +20,7 @@
     <div id="surface-hud" class="surface-hud">
         <div class="surface-hud-controls">
             <div id="surface-time-controls" class="diagnostic-card surface-time-controls">
-                <div class="surface-time-jumps">
+                <div id="surface-time-jumps" class="surface-time-jumps">
                     <button id="reset-time" class="time-jump-button">Reset</button>
                     <button id="jump-one-hour" class="time-jump-button">+1 h</button>
                     <button id="jump-one-day" class="time-jump-button">+24 h</button>

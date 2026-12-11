@@ -103,9 +103,10 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
             inspector.togglePlanetSurfaceInspector();
         } else if (event.key.key == SDLK_G) {
             input.showVoxelGrid = !input.showVoxelGrid;
-        } else if (event.key.key == SDLK_R) {
-            return orbit::DesktopTimeControl{Action::Reset};
         } else if (navigationOpen) {
+            if (event.key.key == SDLK_R) {
+                return orbit::DesktopTimeControl{Action::Reset};
+            }
             for (const auto& preset : orbit::desktopTimeJumpPresets) {
                 if (preset.shortcut != SDLK_UNKNOWN && event.key.key == preset.shortcut) {
                     return orbit::DesktopTimeControl{Action::Jump, preset.durationSeconds};
@@ -117,7 +118,7 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
         break;
     }
     const auto control = inspector.consumePendingTimeControl();
-    if (control && control->action == Action::Jump && !navigationOpen) {
+    if (!navigationOpen && control && (control->action == Action::Jump || control->action == Action::Reset)) {
         return std::nullopt;
     }
     return control;

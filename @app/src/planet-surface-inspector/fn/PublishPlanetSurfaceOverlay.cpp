@@ -27,11 +27,12 @@ void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCa
     setDisplay("surface-time-controls", (playerGenerating || choosingLanding) ? "none" : "flex");
     setDisplay("surface-clock", playerGenerating ? "none" : "flex");
 
-    const bool showJumps = navigationOpen && !playerGenerating && !choosingLanding;
-    const bool showInspectorGeologicalJumps = showJumps && generationInspectorMode && !livePlay;
-    const bool showDefaultGenerationJumps = showJumps && !generationInspectorMode && !livePlay;
+    const bool showMapTimeControls = navigationOpen && !playerGenerating && !choosingLanding;
+    setDisplay("surface-time-jumps", showMapTimeControls ? "flex" : "none");
+    const bool showInspectorGeologicalJumps = generationInspectorMode && !livePlay;
+    const bool showDefaultGenerationJumps = !generationInspectorMode && !livePlay;
     for (const char* identifier : {"jump-one-hour", "jump-one-day", "jump-ten-days", "jump-hundred-days"}) {
-        setDisplay(identifier, showJumps && !showInspectorGeologicalJumps ? "inline-block" : "none");
+        setDisplay(identifier, !showInspectorGeologicalJumps ? "inline-block" : "none");
     }
     for (const char* identifier : {"jump-ten-years", "jump-thousand-years", "jump-hundred-thousand-years"}) {
         setDisplay(identifier, showDefaultGenerationJumps ? "inline-block" : "none");
@@ -46,8 +47,8 @@ void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCa
          }) {
         setDisplay(identifier, showInspectorGeologicalJumps ? "inline-block" : "none");
     }
-    setDisplay("finish-planet-generation", showJumps && !livePlay ? "inline-block" : "none");
-    setDisplay("jump-one-year", showJumps && livePlay ? "inline-block" : "none");
+    setDisplay("finish-planet-generation", showMapTimeControls && !livePlay ? "inline-block" : "none");
+    setDisplay("jump-one-year", livePlay ? "inline-block" : "none");
 
     if (auto* status = document_->GetElementById("surface-clock-state")) {
         status->SetClass("is-warning", failed || computing || movementBlocksAdvance);
