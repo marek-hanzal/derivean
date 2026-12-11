@@ -256,8 +256,8 @@ bool verifyVoronoiGlobeStorage(const render::device::GraphicsDevice& graphicsDev
     engine::camera::CameraState flatZoomCamera = sphereZoomCamera;
     flatZoomCamera.orbitalFlatMapEnabled = true;
     flatZoomCamera.orbitalFlatZoom = 3.0f;
-    flatZoomCamera.orbitalFlatCenterLonRadians = -sphereZoomCamera.orbitalAzimuthRadians;
-    flatZoomCamera.orbitalFlatCenterLatRadians = sphereZoomCamera.orbitalElevationRadians;
+    flatZoomCamera.orbitalFlatCenterLongitudeRadians = -sphereZoomCamera.orbitalAzimuthRadians;
+    flatZoomCamera.orbitalFlatCenterLatitudeRadians = sphereZoomCamera.orbitalElevationRadians;
 
     int sphereArrowPixels = 0, sphereEdgePixels = 0, flatArrowPixels = 0, flatEdgePixels = 0;
     if (!countOverlayPixels(sphereZoomCamera, sphereArrowPixels, sphereEdgePixels) ||

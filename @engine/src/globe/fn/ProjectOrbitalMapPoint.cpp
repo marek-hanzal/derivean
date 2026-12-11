@@ -16,9 +16,11 @@ glm::vec2 projectFlatMapPoint(const camera::CameraState& camera, glm::vec2 mapSc
     const auto geographic =
         simulation::sphere::computeGeographicCoordinatesDegrees({unitDirection.x, unitDirection.y, unitDirection.z});
     constexpr double radiansPerDegree = std::numbers::pi / 180.0;
-    const double longitudeOffset = std::remainder(
-        geographic.longitudeDegrees * radiansPerDegree - camera.orbitalFlatCenterLonRadians, 2.0 * std::numbers::pi);
-    const double latitudeOffset = geographic.latitudeDegrees * radiansPerDegree - camera.orbitalFlatCenterLatRadians;
+    const double longitudeOffset =
+        std::remainder(geographic.longitudeDegrees * radiansPerDegree - camera.orbitalFlatCenterLongitudeRadians,
+                       2.0 * std::numbers::pi);
+    const double latitudeOffset =
+        geographic.latitudeDegrees * radiansPerDegree - camera.orbitalFlatCenterLatitudeRadians;
     return {static_cast<float>(longitudeOffset / std::numbers::pi) * mapScale.x,
             static_cast<float>(latitudeOffset / (0.5 * std::numbers::pi)) * mapScale.y};
 }
@@ -34,8 +36,8 @@ std::optional<glm::vec2> projectOrbitalMapPoint(const camera::CameraState& camer
         if (glm::dot(observer, unitDirection) <= orbitalGlobeRenderRadius) {
             return std::nullopt;
         }
-        const auto projection =
-            camera::computeReversedZProjectionMatrix(camera.verticalFieldOfViewRadians, aspectRatio, 0.08f, 100.0f);
+        const auto projection = camera::computeReversedZProjectionMatrix(camera.verticalFieldOfViewRadians, aspectRatio,
+                                                                         orbitalGlobeNearPlaneDistanceUnits, 100.0f);
         const auto point = projection * camera::computeCameraViewMatrix(camera) *
                            glm::vec4(glm::vec3(unitDirection) * orbitalGlobeRenderRadius, 1.0f);
         if (point.w <= 0.0f) {

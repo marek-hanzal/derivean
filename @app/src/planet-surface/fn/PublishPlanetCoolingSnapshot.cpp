@@ -25,6 +25,20 @@ using namespace engine::surfaceExplorer;
 using namespace simulation::time;
 constexpr double planetSurfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
 
+bool planetaryReliefChanged(const std::optional<PlanetarySurfaceRelief>& previous,
+                            const PlanetarySurfaceRelief& next) noexcept {
+    if (!previous || previous->grid.get() != next.grid.get() ||
+        previous->cellColumns.size() != next.cellColumns.size()) {
+        return true;
+    }
+    for (std::size_t index = 0U; index < next.cellColumns.size(); ++index) {
+        if (previous->cellColumns[index].topLayer != next.cellColumns[index].topLayer) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 simulation::secularThermal::SecularThermalPlanetState makeInitialPlanetSecularThermalState(std::uint64_t impactSeed) {
@@ -65,7 +79,12 @@ void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
     const double previousGround =
         readSurfaceExplorerGroundElevationMeters(session.explorer, planetSurfaceRadiusMeters, &session.terrain);
     session.secularThermalState = std::move(secularState);
-    session.terrain.planetaryCells = buildPlanetarySurfaceRelief(session.secularThermalState.grid);
+    auto nextRelief = buildPlanetarySurfaceRelief(session.secularThermalState.grid);
+    const bool reliefChanged = planetaryReliefChanged(session.terrain.planetaryCells, nextRelief);
+    session.terrain.planetaryCells = std::move(nextRelief);
+    if (reliefChanged) {
+        ++session.terrain.revision;
+    }
     if (refreshPlanet) {
         session.surfaceMap = buildActivePlanetSurfaceMap(session);
         session.inspector->publishPlanetSize(planetSurfaceRadiusMeters);
@@ -75,7 +94,10 @@ void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
     }
     session.planetEvents =
         engine::planetEvent::readTectonicPlanetEvents(session.secularThermalState, &*session.terrain.planetaryCells);
-    session.collision->invalidateTerrain();
+    if (reliefChanged) {
+        session.collision->invalidateTerrain();
+        session.teleport->cancel();
+    }
     if (session.explorer.flying || session.explorer.altitudeMeters > 0.0) {
         const double ground =
             readSurfaceExplorerGroundElevationMeters(session.explorer, planetSurfaceRadiusMeters, &session.terrain);
@@ -94,10 +116,10 @@ void synchronizePlanetAstronomy(PlanetSurfaceSessionState& session) {
         simulation::astronomy::evaluatePlanetSkyAstronomy(session.orbitConfiguration, session.confirmedClock);
     if (session.navigation.opened && !session.navigation.camera.orbitalFlatMapEnabled) {
         constexpr double revolutionRadians = 2.0 * std::numbers::pi;
-        session.navigation.camera.orbitalAzimuthRadians = static_cast<float>(std::remainder(
+        session.navigation.camera.orbitalAzimuthRadians = std::remainder(
             session.navigation.camera.orbitalAzimuthRadians + nextAstronomy.planet.wrappedSpinPhaseRadians -
                 session.astronomy.planet.wrappedSpinPhaseRadians,
-            revolutionRadians));
+            revolutionRadians);
     }
     session.astronomy = nextAstronomy;
     session.astronomyClock = session.confirmedClock;

@@ -34,15 +34,16 @@ namespace {
 }
 
 [[nodiscard]] double solveRadiativeEquilibriumSurfaceTemperatureKelvin(
-    double mantlePotentialTemperatureKelvin, double mantleMeltFraction,
-    double absorbedSolarFluxWattsPerSquareMeter) noexcept {
+    double mantlePotentialTemperatureKelvin, double mantleMeltFraction, double absorbedSolarFluxWattsPerSquareMeter,
+    double surfaceGravityMetersPerSecondSquared) noexcept {
     double lowTemperature = minimumPhysicalTemperatureKelvin;
     double highTemperature = std::max(mantlePotentialTemperatureKelvin, 4500.0);
     for (int iteration = 0; iteration < 48; ++iteration) {
         const double midpoint = 0.5 * (lowTemperature + highTemperature);
-        const double incomingFlux = absorbedSolarFluxWattsPerSquareMeter +
-                                    computeMantleGeothermalHeatFluxWattsPerSquareMeter(mantlePotentialTemperatureKelvin,
-                                                                                       midpoint, mantleMeltFraction);
+        const double incomingFlux =
+            absorbedSolarFluxWattsPerSquareMeter +
+            computeMantleGeothermalHeatFluxWattsPerSquareMeter(
+                mantlePotentialTemperatureKelvin, midpoint, mantleMeltFraction, surfaceGravityMetersPerSecondSquared);
         const double outgoingFlux = computeSurfaceOutgoingLongwaveFluxWattsPerSquareMeter(midpoint, mantleMeltFraction);
         if (outgoingFlux < incomingFlux) {
             lowTemperature = midpoint;
@@ -169,17 +170,18 @@ SecularThermalPlanetState initializeSecularThermalPlanet(const SecularThermalCon
         const double meltFraction = computeMantleMeltFraction(mantleTemperature);
         const double absorbedSolarFlux =
             (1.0 - bareSilicateBondAlbedo) * initialSolarConstant * state.cellInsolationWeightFactors[cellIndex];
-        const double surfaceTemperature =
-            solveRadiativeEquilibriumSurfaceTemperatureKelvin(mantleTemperature, meltFraction, absorbedSolarFlux);
-        const double geothermalFlux =
-            computeMantleGeothermalHeatFluxWattsPerSquareMeter(mantleTemperature, surfaceTemperature, meltFraction);
+        const double surfaceTemperature = solveRadiativeEquilibriumSurfaceTemperatureKelvin(
+            mantleTemperature, meltFraction, absorbedSolarFlux, configuration.surfaceGravityMetersPerSecondSquared);
+        const double geothermalFlux = computeMantleGeothermalHeatFluxWattsPerSquareMeter(
+            mantleTemperature, surfaceTemperature, meltFraction, configuration.surfaceGravityMetersPerSecondSquared);
         const double outgoingFlux =
             computeSurfaceOutgoingLongwaveFluxWattsPerSquareMeter(surfaceTemperature, meltFraction);
-        const double coreHeatFlux = configuration.enableCoreHeatFlux
-                                        ? computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(
-                                              state.core.coreMantleBoundaryTemperatureKelvin, mantleTemperature,
-                                              meltFraction, actualCoreToSurfaceAreaRatio)
-                                        : 0.0;
+        const double coreHeatFlux =
+            configuration.enableCoreHeatFlux
+                ? computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(
+                      state.core.coreMantleBoundaryTemperatureKelvin, mantleTemperature, meltFraction,
+                      actualCoreToSurfaceAreaRatio, nullptr, configuration.surfaceGravityMetersPerSecondSquared)
+                : 0.0;
         const double upperEnthalpy =
             computeMantleColumnEnthalpyJoulesPerSquareMeter(mantleTemperature, upperMantleColumnMass);
         const double lowerEnthalpy =

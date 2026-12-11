@@ -19,8 +19,9 @@ inline double computeSphericalTriangleSolidAngle(const math::Vector3Double& vert
 inline double computeGreatCircleArcLengthMeters(const math::Vector3Double& firstDirection,
                                                 const math::Vector3Double& secondDirection,
                                                 double planetRadiusMeters) noexcept {
-    const double cosineAngle = std::clamp(math::computeDotProduct(firstDirection, secondDirection), -1.0, 1.0);
-    return std::acos(cosineAngle) * planetRadiusMeters;
+    // Chord-length formula avoids catastrophic precision loss in acos(dot) for small separation angles.
+    const double halfChord = 0.5 * math::computeVectorLength(math::subtractVectors(firstDirection, secondDirection));
+    return (2.0 * std::asin(std::clamp(halfChord, 0.0, 1.0))) * planetRadiusMeters;
 }
 
 inline math::Vector3Double computeSphericalCircumcenter(const math::Vector3Double& vertex0,

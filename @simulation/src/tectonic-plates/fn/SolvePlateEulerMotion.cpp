@@ -24,7 +24,8 @@ bool solvePlateEulerMotionAndBoundaries(const sphere::VoronoiSphereGrid& grid,
                                         std::span<const secularThermal::SecularThermalCellState> thermalCells,
                                         double surfaceGravityMetersPerSecondSquared,
                                         TectonicPlatePlanetState& plateState,
-                                        std::span<const PlateEdgeCrustForcing> edgeCrustForcings) {
+                                        std::span<const PlateEdgeCrustForcing> edgeCrustForcings,
+                                        std::span<const double> cellGravitationalPotentialsNewtonsPerMeter) {
     const std::size_t cellCount = grid.totalCellCount;
     const std::size_t edgeCount = grid.edges.size();
     const double radiusMeters = grid.planetRadiusMeters;
@@ -39,6 +40,8 @@ bool solvePlateEulerMotionAndBoundaries(const sphere::VoronoiSphereGrid& grid,
     plateState.transformBoundaryLengthMeters = 0.0;
     if (cellCount == 0U || thermalCells.size() != cellCount || plateState.cells.size() != cellCount ||
         plateState.edges.size() != edgeCount || (!edgeCrustForcings.empty() && edgeCrustForcings.size() != edgeCount) ||
+        (!cellGravitationalPotentialsNewtonsPerMeter.empty() &&
+         cellGravitationalPotentialsNewtonsPerMeter.size() != cellCount) ||
         !std::isfinite(radiusMeters) || radiusMeters <= 0.0 || !std::isfinite(grid.totalSurfaceAreaSquareMeters) ||
         grid.totalSurfaceAreaSquareMeters <= 0.0 || !std::isfinite(surfaceGravityMetersPerSecondSquared) ||
         surfaceGravityMetersPerSecondSquared < 0.0) {
@@ -95,23 +98,33 @@ bool solvePlateEulerMotionAndBoundaries(const sphere::VoronoiSphereGrid& grid,
         return true;
     }
 
-    // 1. Isostatic cooling-lithosphere ridge-push gravitational potential (Turcotte & Schubert 2014 Ch. 6 §6.22;
-    // Forsyth & Uyeda 1975): Pi = -(1/6) * rho_m * g * alpha * max(0, T_m - T_s) * h^2.
-    // Its negative surface gradient -grad(Pi) always pushes downhill from thin hot ridges toward thick cold basins.
+    // 1. Isostatic gravitational potential energy Pi [N/m] (Artyushkov 1973; Forsyth & Uyeda 1975; Turcotte & Schubert
+    // 2014 Ch. 6 §6.22): uses full Airy-compensated crust + thermal GPE when crust evolution supplies per-cell
+    // potentials, falling back to pure cooling-lithosphere thermal potential -(1/6)*rho_lith*g*alpha*dT*h^2 otherwise.
     std::vector<double> cellRidgePushPotentialNewtonsPerMeter(cellCount, 0.0);
-    const double ridgePushPrefactor = -(1.0 / 6.0) * secularThermal::upperMantleReferenceDensityKilogramsPerCubicMeter *
-                                      surfaceGravityMetersPerSecondSquared *
-                                      secularThermal::mantleThermalExpansivityPerKelvin;
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto& thermal = thermalCells[cellIndex];
-        const double temperatureDropKelvin =
-            std::max(0.0, thermal.mantlePotentialTemperatureKelvin - thermal.surfaceTemperatureKelvin);
-        const double thickness = thermal.thermalLithosphereThicknessMeters;
-        const double potential = ridgePushPrefactor * temperatureDropKelvin * thickness * thickness;
-        if (!std::isfinite(potential)) {
-            return false;
+    if (!cellGravitationalPotentialsNewtonsPerMeter.empty()) {
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double potential = cellGravitationalPotentialsNewtonsPerMeter[cellIndex];
+            if (!std::isfinite(potential)) {
+                return false;
+            }
+            cellRidgePushPotentialNewtonsPerMeter[cellIndex] = potential;
         }
-        cellRidgePushPotentialNewtonsPerMeter[cellIndex] = potential;
+    } else {
+        const double ridgePushPrefactor = -(1.0 / 6.0) * lithosphereReferenceDensityKilogramsPerCubicMeter *
+                                          surfaceGravityMetersPerSecondSquared *
+                                          secularThermal::mantleThermalExpansivityPerKelvin;
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& thermal = thermalCells[cellIndex];
+            const double temperatureDropKelvin =
+                std::max(0.0, thermal.mantlePotentialTemperatureKelvin - thermal.surfaceTemperatureKelvin);
+            const double thickness = thermal.thermalLithosphereThicknessMeters;
+            const double potential = ridgePushPrefactor * temperatureDropKelvin * thickness * thickness;
+            if (!std::isfinite(potential)) {
+                return false;
+            }
+            cellRidgePushPotentialNewtonsPerMeter[cellIndex] = potential;
+        }
     }
 
     std::vector<math::Vector3Double> cellRidgePushForceNewtons(cellCount, math::Vector3Double{0.0, 0.0, 0.0});

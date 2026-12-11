@@ -1,4 +1,3 @@
-// 246 lines. Tidal rate, distance and phase share the calibrated orbit and two spin branches.
 #include "astronomy/fn/TidalSpin.hpp"
 
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
@@ -117,7 +116,7 @@ DoubleDoubleValue integrateVaryingSpin(const TidalSpinRates& rates, const Double
 
 TidalSpinRates makeTidalSpinRates(const PlanetaryOrbitConfiguration& configuration,
                                   const DoubleDoubleValue& presentDistance) noexcept {
-    const auto totalMass = maxDoubleDouble(
+    const auto totalMass = maximumDoubleDouble(
         makeDoubleDoubleFromSum(configuration.earthMassKilograms, configuration.moonMassKilograms), kOne);
     const auto reducedMass = divideDoubleDouble(
         makeDoubleDoubleFromProduct(configuration.earthMassKilograms, configuration.moonMassKilograms), totalMass);
@@ -141,8 +140,8 @@ void evaluateTidalSpinAndPhase(const PlanetaryOrbitConfiguration& configuration,
                                double& earthMoonDistanceMeters, double& spinAngularVelocityRadiansPerSecond,
                                DoubleDoubleValue& integratedSpinAngleRadians,
                                LunarTidalTrajectory* lunarTrajectory) noexcept {
-    const auto startAge = maxDoubleDouble(startAgeSeconds, kZero);
-    const auto duration = maxDoubleDouble(signedDurationSeconds, negateDoubleDouble(startAge));
+    const auto startAge = maximumDoubleDouble(startAgeSeconds, kZero);
+    const auto duration = maximumDoubleDouble(signedDurationSeconds, negateDoubleDouble(startAge));
     const double presentDistanceMeters = std::max(configuration.presentEarthMoonDistanceMeters, 1.0e6);
     const auto presentDistance = makeDoubleDouble(presentDistanceMeters);
     if (!configuration.enableTidalSpinEvolution) {
@@ -167,10 +166,11 @@ void evaluateTidalSpinAndPhase(const PlanetaryOrbitConfiguration& configuration,
     const auto startPower = addDoubleDouble(initialPower, multiplyDoubleDouble(startAge, powerIncreasePerSecond));
     const auto endAge = addDoubleDouble(startAge, duration);
     const auto endPower = addDoubleDouble(initialPower, multiplyDoubleDouble(endAge, powerIncreasePerSecond));
-    const auto endRoot = computeThirteenthRootDoubleDouble(maxDoubleDouble(endPower, kMinimumNormalizedDistancePower));
+    const auto endRoot =
+        computeThirteenthRootDoubleDouble(maximumDoubleDouble(endPower, kMinimumNormalizedDistancePower));
     const auto rates = makeTidalSpinRates(configuration, presentDistance);
     const auto finalRate =
-        maxDoubleDouble(computeFreeSpinRate(rates, endRoot), computeSynchronousSpinRate(rates, endRoot));
+        maximumDoubleDouble(computeFreeSpinRate(rates, endRoot), computeSynchronousSpinRate(rates, endRoot));
     earthMoonDistanceMeters =
         toDoubleValue(multiplyDoubleDouble(presentDistance, multiplyDoubleDouble(endRoot, endRoot)));
     spinAngularVelocityRadiansPerSecond = toDoubleValue(finalRate);
@@ -181,7 +181,7 @@ void evaluateTidalSpinAndPhase(const PlanetaryOrbitConfiguration& configuration,
     const auto forwardDuration = backwards ? negateDoubleDouble(duration) : duration;
     const auto lowerRoot =
         backwards ? endRoot
-                  : computeThirteenthRootDoubleDouble(maxDoubleDouble(startPower, kMinimumNormalizedDistancePower));
+                  : computeThirteenthRootDoubleDouble(maximumDoubleDouble(startPower, kMinimumNormalizedDistancePower));
     if (compareDoubleDouble(upperPower, kMinimumNormalizedDistancePower) <= 0 ||
         compareDoubleDouble(powerIncreasePerSecond, kZero) == 0 || compareDoubleDouble(forwardDuration, kZero) == 0) {
         integratedSpinAngleRadians = multiplyDoubleDouble(finalRate, duration);
@@ -196,11 +196,11 @@ void evaluateTidalSpinAndPhase(const PlanetaryOrbitConfiguration& configuration,
     auto floorDuration = kZero;
     auto floorAngle = kZero;
     if (compareDoubleDouble(lowerPower, kMinimumNormalizedDistancePower) < 0) {
-        floorDuration = minDoubleDouble(
+        floorDuration = minimumDoubleDouble(
             forwardDuration, divideDoubleDouble(subtractDoubleDouble(kMinimumNormalizedDistancePower, lowerPower),
                                                 powerIncreasePerSecond));
         floorAngle = multiplyDoubleDouble(
-            maxDoubleDouble(computeFreeSpinRate(rates, lowerRoot), computeSynchronousSpinRate(rates, lowerRoot)),
+            maximumDoubleDouble(computeFreeSpinRate(rates, lowerRoot), computeSynchronousSpinRate(rates, lowerRoot)),
             floorDuration);
     }
     const auto upperRoot = backwards ? computeThirteenthRootDoubleDouble(upperPower) : endRoot;

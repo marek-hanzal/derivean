@@ -35,6 +35,20 @@ constexpr double maximumAdvectionOutflowAreaFraction = 0.45;
     return 1.0 / (1.0 + excessMeters / collisionalStackingSofteningScaleMeters);
 }
 
+void planOpeningBasaltTransfer(double firstArea, double secondArea, double openingArea,
+                               CrustEdgeTransportPlan& plan) noexcept {
+    if (firstArea <= 0.0 && secondArea <= 0.0) {
+        plan.newBasaltFirstArea = -firstArea;
+        plan.newBasaltSecondArea = -secondArea;
+    } else if (firstArea > 0.0) {
+        plan.firstToSecondArea = firstArea;
+        plan.newBasaltSecondArea = openingArea;
+    } else {
+        plan.secondToFirstArea = secondArea;
+        plan.newBasaltFirstArea = openingArea;
+    }
+}
+
 } // namespace
 
 void precomputeCrustEdgeStokesFluxRates(const sphere::VoronoiSphereGrid& grid,
@@ -63,6 +77,49 @@ void precomputeCrustEdgeStokesFluxRates(const sphere::VoronoiSphereGrid& grid,
         edgeSecondStokesFluxRatesOut[edgeIndex] =
             -computeOrientedStokesFluxRate(edge, cellAngularVelocities[secondCell], radiusSquared);
     }
+}
+
+double computeMaximumCellOutwardStokesRatePerSecond(const sphere::VoronoiSphereGrid& grid,
+                                                    const tectonicPlates::TectonicPlatePlanetState& plateState,
+                                                    std::span<const double> edgeFirstStokesFluxRates,
+                                                    std::span<const double> edgeSecondStokesFluxRates,
+                                                    std::vector<double>& scratchCellOutflowRates) {
+    const std::size_t cellCount = grid.totalCellCount;
+    const std::size_t edgeCount = grid.edges.size();
+    scratchCellOutflowRates.assign(cellCount, 0.0);
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        const std::uint32_t firstCell = edge.firstCellIndex;
+        const std::uint32_t secondCell = edge.secondCellIndex;
+        const std::uint32_t firstPlate = plateState.cells[firstCell].plateIdentifier;
+        const std::uint32_t secondPlate = plateState.cells[secondCell].plateIdentifier;
+        if (firstPlate == 0U || secondPlate == 0U) {
+            continue;
+        }
+        const double firstRate = edgeFirstStokesFluxRates[edgeIndex];
+        const double secondRate = edgeSecondStokesFluxRates[edgeIndex];
+        if (firstPlate == secondPlate) {
+            if (firstRate > 0.0) {
+                scratchCellOutflowRates[firstCell] += firstRate;
+            } else {
+                scratchCellOutflowRates[secondCell] -= firstRate;
+            }
+        } else {
+            const double meanRate = 0.5 * (firstRate - secondRate);
+            const double convergenceRate = firstRate + secondRate;
+            const double firstMaximumOutflow = std::max({0.0, firstRate, meanRate, convergenceRate});
+            const double secondMaximumOutflow = std::max({0.0, secondRate, -meanRate, convergenceRate});
+            scratchCellOutflowRates[firstCell] += firstMaximumOutflow;
+            scratchCellOutflowRates[secondCell] += secondMaximumOutflow;
+        }
+    }
+    double maximumOutwardFractionPerSecond = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        maximumOutwardFractionPerSecond =
+            std::max(maximumOutwardFractionPerSecond,
+                     scratchCellOutflowRates[cellIndex] * grid.cellInverseAreasPerSquareMeter[cellIndex]);
+    }
+    return maximumOutwardFractionPerSecond;
 }
 
 void planCrustEdgeTransport(const sphere::VoronoiSphereGrid& grid,
@@ -100,8 +157,20 @@ void planCrustEdgeTransport(const sphere::VoronoiSphereGrid& grid,
             } else {
                 plan.secondToFirstArea = -areaFlux;
             }
-        } else if (crustEdge.boundaryRole == CrustBoundaryRole::TransformFault ||
-                   crustEdge.boundaryRole == CrustBoundaryRole::StationarySuture) {
+        } else if (crustEdge.boundaryRole == CrustBoundaryRole::TransformFault) {
+            const double openingArea = std::max(0.0, -(firstFluxRate + secondFluxRate) * subcycleDeltaSeconds);
+            if (openingArea > 0.0) {
+                planOpeningBasaltTransfer(firstFluxRate * subcycleDeltaSeconds, secondFluxRate * subcycleDeltaSeconds,
+                                          openingArea, plan);
+            } else {
+                const double meanAreaFlux = 0.5 * (firstFluxRate - secondFluxRate) * subcycleDeltaSeconds;
+                if (meanAreaFlux > 0.0) {
+                    plan.firstToSecondArea = meanAreaFlux;
+                } else {
+                    plan.secondToFirstArea = -meanAreaFlux;
+                }
+            }
+        } else if (crustEdge.boundaryRole == CrustBoundaryRole::StationarySuture) {
             const double meanAreaFlux = 0.5 * (firstFluxRate - secondFluxRate) * subcycleDeltaSeconds;
             if (meanAreaFlux > 0.0) {
                 plan.firstToSecondArea = meanAreaFlux;
@@ -111,18 +180,8 @@ void planCrustEdgeTransport(const sphere::VoronoiSphereGrid& grid,
         } else if (crustEdge.boundaryRole == CrustBoundaryRole::DivergentRidge ||
                    crustEdge.boundaryRole == CrustBoundaryRole::ContinentalRift) {
             const double openingArea = std::max(0.0, -(firstFluxRate + secondFluxRate) * subcycleDeltaSeconds);
-            const double firstArea = firstFluxRate * subcycleDeltaSeconds;
-            const double secondArea = secondFluxRate * subcycleDeltaSeconds;
-            if (firstArea <= 0.0 && secondArea <= 0.0) {
-                plan.newBasaltFirstArea = -firstArea;
-                plan.newBasaltSecondArea = -secondArea;
-            } else if (firstArea > 0.0) {
-                plan.firstToSecondArea = firstArea;
-                plan.newBasaltSecondArea = openingArea;
-            } else {
-                plan.secondToFirstArea = secondArea;
-                plan.newBasaltFirstArea = openingArea;
-            }
+            planOpeningBasaltTransfer(firstFluxRate * subcycleDeltaSeconds, secondFluxRate * subcycleDeltaSeconds,
+                                      openingArea, plan);
         } else if (crustEdge.boundaryRole == CrustBoundaryRole::OceanicSubduction) {
             const double convergenceArea = std::max(0.0, (firstFluxRate + secondFluxRate) * subcycleDeltaSeconds);
             const double firstArea = firstFluxRate * subcycleDeltaSeconds;

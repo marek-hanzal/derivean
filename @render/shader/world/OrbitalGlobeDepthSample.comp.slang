@@ -1,6 +1,6 @@
 #ifdef DERIVEAN_DXIL
 Sampler2D globeDepth : register(t0, space0) : register(s0, space0);
-RWStructuredBuffer<float> sampledDepth : register(u0, space1);
+RWByteAddressBuffer sampledDepth : register(u0, space1);
 ConstantBuffer<float4> pixelCenter : register(b0, space2);
 #else
 // SDL's Metal compute ABI binds uniforms before writable storage buffers.
@@ -13,5 +13,10 @@ Sampler2D globeDepth;
 [numthreads(1, 1, 1)]
 [shader("compute")]
 void csMain() {
-    sampledDepth[0] = globeDepth.SampleLevel(pixelCenter.xy, 0.0).r;
+    const float depthValue = globeDepth.SampleLevel(pixelCenter.xy, 0.0).r;
+#ifdef DERIVEAN_DXIL
+    sampledDepth.Store(0u, asuint(depthValue));
+#else
+    sampledDepth[0] = depthValue;
+#endif
 }

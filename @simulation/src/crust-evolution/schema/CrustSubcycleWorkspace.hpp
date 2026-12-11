@@ -39,6 +39,14 @@ struct CrustSubcycleWorkspace {
     std::vector<double> continentalSpecificRadiogenic;
     std::vector<double> sedimentSpecificRadiogenic;
     std::vector<double> remainingUpperRadiogenicBudgetKilograms;
+    std::vector<double> stepHotspotAddedKilograms;
+    std::vector<double> stepArcAddedKilograms;
+    std::vector<double> stepOrogenicContinentalDeltaKilograms;
+    std::vector<double> stepSlabCoolingJoules;
+    std::vector<double> stepEdgeSubductedBasaltKilograms;
+    std::vector<double> stepEdgeArcFelsicKilograms;
+    std::vector<std::int8_t> stepEdgeFluxSubductingSide;
+    std::vector<std::uint8_t> stepEdgeFluxPolarityMixed;
 };
 
 } // namespace derivean::simulation::crustEvolution

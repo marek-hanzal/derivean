@@ -2,18 +2,12 @@
 
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
+#include "secular-thermal/schema/MantleCrustPairTrialSolution.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::simulation::secularThermal {
-
-struct MantleCrustPairTrialSolution {
-    double crustTemperatureKelvin = 0.0;
-    double mantleTemperatureKelvin = 0.0;
-    double crustMinusSurfaceKelvin = 0.0;
-    double derivativeWithRespectToSurface = 0.0;
-};
 
 // Solve H(T_m, m_u) + a_mc * (T_m - T_c) = targetMantleEnthalpy on the exact nonlinear enthalpy curve.
 [[nodiscard]] inline double solveExactMantleTemperatureForCrustTrial(
@@ -25,9 +19,13 @@ struct MantleCrustPairTrialSolution {
         (targetMantleEnthalpyJoulesPerSquareMeter + scaledMantleToCrustConductance * crustTemperatureKelvin) /
         (upperMantleSensibleCapacity + scaledMantleToCrustConductance);
     if (linearCandidate <= mantleEffectiveSolidusTemperatureKelvin) {
+        if (linearCandidate < minimumPhysicalTemperatureKelvin) {
+            derivativeWithRespectToCrustOut = 0.0;
+            return minimumPhysicalTemperatureKelvin;
+        }
         derivativeWithRespectToCrustOut =
             scaledMantleToCrustConductance / (upperMantleSensibleCapacity + scaledMantleToCrustConductance);
-        return std::max(minimumPhysicalTemperatureKelvin, linearCandidate);
+        return linearCandidate;
     }
 
     const auto evaluateResidual = [&](double candidateTemperature) noexcept {

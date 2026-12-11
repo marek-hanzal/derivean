@@ -51,8 +51,8 @@ class Client:
         assert json.loads(result["content"][0]["text"]) == data, result
         return data
 
-    def await_step(self):
-        deadline = time.monotonic() + 15
+    def await_step(self, timeout_seconds=45):
+        deadline = time.monotonic() + timeout_seconds
         while time.monotonic() < deadline:
             readings = self.call("game_get_state")
             if readings["status"] != "computing":

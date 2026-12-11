@@ -11,14 +11,12 @@
 
 namespace derivean::simulation::secularThermal {
 
-double solveCoupledCoreMantleTransferJoules(double initialCoreTemperatureKelvin, double initialCoreEnthalpyJoules,
-                                            std::span<const double> preCoreMantleEnthalpiesJoulesPerSquareMeter,
-                                            std::span<const double> cellMeltFractions,
-                                            std::span<const double> cellAreasSquareMeters,
-                                            double mantleColumnMassKilogramsPerSquareMeter,
-                                            double coreToSurfaceAreaRatio, double stepDeltaSeconds,
-                                            std::span<double> scratchPreCoreTemperaturesKelvin,
-                                            std::span<double> coreFluxesOut) noexcept {
+double solveCoupledCoreMantleTransferJoules(
+    double initialCoreTemperatureKelvin, double initialCoreEnthalpyJoules,
+    std::span<const double> preCoreMantleEnthalpiesJoulesPerSquareMeter, std::span<const double> cellMeltFractions,
+    std::span<const double> cellAreasSquareMeters, double mantleColumnMassKilogramsPerSquareMeter,
+    double coreToSurfaceAreaRatio, double stepDeltaSeconds, std::span<double> scratchPreCoreTemperaturesKelvin,
+    std::span<double> coreFluxesOut, double surfaceGravityMetersPerSecondSquared) noexcept {
     const std::size_t cellCount = coreFluxesOut.size();
     std::fill(coreFluxesOut.begin(), coreFluxesOut.end(), 0.0);
     if (cellCount == 0U || preCoreMantleEnthalpiesJoulesPerSquareMeter.size() != cellCount ||
@@ -26,16 +24,24 @@ double solveCoupledCoreMantleTransferJoules(double initialCoreTemperatureKelvin,
         scratchPreCoreTemperaturesKelvin.size() != cellCount || !std::isfinite(initialCoreTemperatureKelvin) ||
         !std::isfinite(initialCoreEnthalpyJoules) || !std::isfinite(mantleColumnMassKilogramsPerSquareMeter) ||
         mantleColumnMassKilogramsPerSquareMeter <= 0.0 || !std::isfinite(coreToSurfaceAreaRatio) ||
-        coreToSurfaceAreaRatio <= 0.0 || !std::isfinite(stepDeltaSeconds) || stepDeltaSeconds <= 0.0) {
+        coreToSurfaceAreaRatio <= 0.0 || !std::isfinite(stepDeltaSeconds) || stepDeltaSeconds <= 0.0 ||
+        !std::isfinite(surfaceGravityMetersPerSecondSquared) || surfaceGravityMetersPerSecondSquared < 0.0) {
         return 0.0;
     }
 
     const auto lowerLayer = buildMantleLayerThermalParameters(mantleColumnMassKilogramsPerSquareMeter);
+    const double adiabaticBaseRatio = computeMantleAdiabaticBaseTemperatureRatio(surfaceGravityMetersPerSecondSquared);
+    if (!std::isfinite(adiabaticBaseRatio)) {
+        return 0.0;
+    }
+    const double gravityRatio = surfaceGravityMetersPerSecondSquared / gravity::standardGravityMetersPerSecondSquared;
+    const double convectiveGravityScale =
+        gravityRatio > 0.0 ? (gravityRatio == 1.0 ? 1.0 : std::cbrt(gravityRatio)) : 0.0;
     const double conductiveSurfaceConductance =
         coreMantleBoundaryConductiveTransferCoefficientWattsPerSquareMeterKelvin * coreToSurfaceAreaRatio;
     const double baseConvectiveSurfacePrefactor =
-        coreMantleBoundaryConvectiveTransferCoefficientWattsPerSquareMeterKelvin * coreToSurfaceAreaRatio /
-        std::cbrt(coreMantleBoundaryReferenceTemperatureDifferenceKelvin);
+        coreMantleBoundaryConvectiveTransferCoefficientWattsPerSquareMeterKelvin * coreToSurfaceAreaRatio *
+        convectiveGravityScale / std::cbrt(coreMantleBoundaryReferenceTemperatureDifferenceKelvin);
 
     double minimumBaseTemperature = initialCoreTemperatureKelvin;
     double maximumBaseTemperature = initialCoreTemperatureKelvin;
@@ -49,7 +55,7 @@ double solveCoupledCoreMantleTransferJoules(double initialCoreTemperatureKelvin,
             invertMantleLayerTemperatureFastKelvin(preCoreMantleEnthalpiesJoulesPerSquareMeter[cellIndex], lowerLayer,
                                                    scratchPreCoreTemperaturesKelvin[cellIndex]);
         scratchPreCoreTemperaturesKelvin[cellIndex] = mantleTemperature;
-        const double baseTemperature = mantleTemperature * mantleAdiabaticBaseTemperatureRatio;
+        const double baseTemperature = mantleTemperature * adiabaticBaseRatio;
         minimumBaseTemperature = std::min(minimumBaseTemperature, baseTemperature);
         maximumBaseTemperature = std::max(maximumBaseTemperature, baseTemperature);
 
@@ -67,8 +73,7 @@ double solveCoupledCoreMantleTransferJoules(double initialCoreTemperatureKelvin,
         const double effectiveCapacity = std::max(computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
                                                       mantleTemperature, mantleColumnMassKilogramsPerSquareMeter),
                                                   1.0);
-        const double damping =
-            1.0 / (1.0 + jumpDerivative * mantleAdiabaticBaseTemperatureRatio * stepDeltaSeconds / effectiveCapacity);
+        const double damping = 1.0 / (1.0 + jumpDerivative * adiabaticBaseRatio * stepDeltaSeconds / effectiveCapacity);
         const double areaTimesStep = cellAreasSquareMeters[cellIndex] * stepDeltaSeconds;
         initialExplicitJoules += (flux * damping) * areaTimesStep;
         initialExplicitSlope += (jumpDerivative * damping) * areaTimesStep;
@@ -79,7 +84,7 @@ double solveCoupledCoreMantleTransferJoules(double initialCoreTemperatureKelvin,
 
     const auto evaluateTotalCoreExtraction = [&](double candidateCoreTemperature, double& derivativeOut) noexcept {
         const double equilibriumMantleEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
-            candidateCoreTemperature / mantleAdiabaticBaseTemperatureRatio, mantleColumnMassKilogramsPerSquareMeter);
+            candidateCoreTemperature / adiabaticBaseRatio, mantleColumnMassKilogramsPerSquareMeter);
         double extractedJoules = 0.0;
         double extractedSlope = 0.0;
         double runningCubeRootSeed = sharedCubeRootSeed;
@@ -90,8 +95,8 @@ double solveCoupledCoreMantleTransferJoules(double initialCoreTemperatureKelvin,
             const double flux = solveSingleCellImplicitCoreFluxWattsPerSquareMeter(
                 candidateCoreTemperature, equilibriumMantleEnthalpy,
                 preCoreMantleEnthalpiesJoulesPerSquareMeter[cellIndex], scratchPreCoreTemperaturesKelvin[cellIndex],
-                conductiveSurfaceConductance, convectivePrefactor, lowerLayer, stepDeltaSeconds, runningCubeRootSeed,
-                cellSensitivity);
+                conductiveSurfaceConductance, convectivePrefactor, adiabaticBaseRatio, lowerLayer, stepDeltaSeconds,
+                runningCubeRootSeed, cellSensitivity);
             coreFluxesOut[cellIndex] = flux;
             const double areaTimesStep = cellAreasSquareMeters[cellIndex] * stepDeltaSeconds;
             extractedJoules += flux * areaTimesStep;

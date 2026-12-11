@@ -92,7 +92,6 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.secularThermalState = std::move(initialPlanet);
     session.explorer = buildSurfaceSpawn(session.secularThermalState.grid.get());
     session.terrain.planetaryCells = buildPlanetarySurfaceRelief(session.secularThermalState.grid);
-    session.surfaceMap = buildActivePlanetSurfaceMap(session);
     session.planetEvents =
         engine::planetEvent::readTectonicPlanetEvents(session.secularThermalState, &*session.terrain.planetaryCells);
     session.hasLanded = session.automatedPlayerMcp;
@@ -127,8 +126,11 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         if (!inspector.planetSurfaceInspectorVisible()) {
             inspector.togglePlanetSurfaceInspector();
         }
-    } else if (!session.automatedPlayerMcp) {
-        startPlayerGenerationSession(session);
+    } else {
+        session.surfaceMap = buildActivePlanetSurfaceMap(session);
+        if (!session.automatedPlayerMcp) {
+            startPlayerGenerationSession(session);
+        }
     }
 
     const double chartHorizonMeters =
@@ -153,7 +155,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         advanceLivePlanetClock(session, realSeconds);
 
         session.navigation.sessionStage = resolveCurrentPlanetSessionStage(session);
-        teleport.applyCompleted(session.explorer, planetSurfaceRadiusMeters);
+        teleport.applyCompleted(session.explorer, planetSurfaceRadiusMeters, session.worldRunIdentifier,
+                                session.terrain.revision);
         if (!session.navigation.opened) {
             advanceSurfaceExplorer(collision, session.explorer, readPlanetSurfaceMotion(session.controls),
                                    planetSurfaceRadiusMeters,

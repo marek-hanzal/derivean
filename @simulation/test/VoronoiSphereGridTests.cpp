@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <set>
 #include <utility>
@@ -276,6 +277,29 @@ void verifyPlanetarySubdivisionLevels(int& failureCount) {
             ++failureCount;
         }
     }
+
+    // Verify invalid radius/NaN rejection and corrupted-hint fallback to exact brute-force Voronoi cell.
+    const auto invalidZeroRadius = sphere::buildVoronoiSphereGridForSubdivisionLevel(2U, 0.0);
+    const auto invalidNegativeRadius = sphere::buildVoronoiSphereGridForSubdivisionLevel(2U, -1000.0);
+    const auto invalidNanRadius =
+        sphere::buildVoronoiSphereGridForSubdivisionLevel(2U, std::numeric_limits<double>::quiet_NaN());
+    auto corruptedGrid =
+        sphere::buildVoronoiSphereGridForSubdivisionLevel(sphere::coarsePostImpactSubdivisionLevel, planetRadiusMeters);
+    for (auto& triangle : corruptedGrid.triangles) {
+        triangle.neighborTriangleIndices = {0U, 0U, 0U};
+    }
+    const math::Vector3Double antipodeQuery = math::normalizeVector({-0.4, -0.7, 0.59});
+    const std::uint32_t expectedAntipodeCell = findBruteForceNearestVoronoiCell(corruptedGrid, antipodeQuery);
+    std::uint32_t trappedHint = 0U;
+    const auto fallbackLocation = sphere::locateDelaunayBarycentricWithHint(corruptedGrid, antipodeQuery, trappedHint);
+    const double fallbackWeightSum = fallbackLocation.barycentricWeights[0] + fallbackLocation.barycentricWeights[1] +
+                                     fallbackLocation.barycentricWeights[2];
+    requireSimulationCondition(
+        failureCount,
+        invalidZeroRadius.totalCellCount == 0U && invalidNegativeRadius.totalCellCount == 0U &&
+            invalidNanRadius.totalCellCount == 0U && fallbackLocation.nearestCellIndex == expectedAntipodeCell &&
+            std::abs(fallbackWeightSum - 1.0) < 1.0e-12,
+        "Voronoi grid rejects non-positive/NaN radii and Delaunay locator falls back exactly when walk stalls");
 }
 
 } // namespace

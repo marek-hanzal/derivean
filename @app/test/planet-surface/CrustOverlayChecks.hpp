@@ -7,6 +7,7 @@
 #include "planet-generation-inspector/fn/BuildSecularThermalDiagnosticsReading.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
+#include "planet-surface-map/fn/ColorCrustSurfaceMapLayers.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
@@ -266,6 +267,32 @@ template <typename ElementLookup, typename ClickElement>
         zeroCellMap.crustRadiogenicHeat.values.empty() && zeroCellMap.cellIsContinentalCrust.empty() &&
         zeroCellMap.crustEdgeBoundaryRoles.empty() && zeroCellMap.continentalAreaFraction == 0.0;
 
+    // 3b. Mixed 0.99 m / 1.00 m / 1.01 m visibility boundary: sub-1 m molten cells receive placeholder color and
+    // stay excluded from solid age/temperature/radiogenic range while >= 1 m cells are colored and included.
+    auto thresholdSample = crustSample;
+    for (auto& cell : thresholdSample.crust.cells) {
+        cell = {};
+    }
+    thresholdSample.crust.cells[0U].crustThicknessMeters = 0.99;
+    thresholdSample.crust.cells[0U].lithosphereAgeSeconds = 5.0e6 * simulation::chronology::secondsPerJulianYear;
+    thresholdSample.crust.cells[0U].crustMeanTemperatureKelvin = 1200.0;
+    thresholdSample.crust.cells[1U].crustThicknessMeters = 1.00;
+    thresholdSample.crust.cells[1U].lithosphereAgeSeconds = 20.0e6 * simulation::chronology::secondsPerJulianYear;
+    thresholdSample.crust.cells[1U].crustMeanTemperatureKelvin = 600.0;
+    thresholdSample.crust.cells[2U].crustThicknessMeters = 1.01;
+    thresholdSample.crust.cells[2U].lithosphereAgeSeconds = 40.0e6 * simulation::chronology::secondsPerJulianYear;
+    thresholdSample.crust.cells[2U].crustMeanTemperatureKelvin = 500.0;
+    auto thresholdMap = baseSecularMap;
+    render::world::attachSecularThermalLayers(thresholdSample, CrustTemperature, thresholdMap);
+    const glm::vec4 placeholder{render::world::moltenCrustPlaceholderColor, 1.0f};
+    const bool visibilityBoundaryValid = thresholdMap.crustTemperature.colors[0U] == placeholder &&
+                                         thresholdMap.crustTemperature.colors[1U] != placeholder &&
+                                         thresholdMap.crustTemperature.colors[2U] != placeholder &&
+                                         std::abs(thresholdMap.crustAge.minimum - 20.0) < 1.0e-6 &&
+                                         std::abs(thresholdMap.crustAge.maximum - 40.0) < 1.0e-6 &&
+                                         std::abs(thresholdMap.crustTemperature.minimum - 500.0) < 1.0e-6 &&
+                                         std::abs(thresholdMap.crustTemperature.maximum - 600.0) < 1.0e-6;
+
     // 4. Simulation tab crust thermal/radiogenic summary, Cell Probe thermal/slab rows, and warning class.
     auto warningReading = baseReading;
     warningReading.secularThermal->continentalAreaFraction = 0.263;
@@ -303,7 +330,7 @@ template <typename ElementLookup, typename ClickElement>
     context->Update();
     return crustTypeValid && crustThicknessValid && crustAgeValid && crustTemperatureValid && crustRadiogenicValid &&
            moltenCrustLegendValid && quenchedAgeSwatchValid && mixedArcLegendValid && mixedArcProbeValid &&
-           highDetailCrustValid && zeroCellCrustSafe && hudSummaryAndWarningValid;
+           highDetailCrustValid && zeroCellCrustSafe && visibilityBoundaryValid && hudSummaryAndWarningValid;
 }
 
 } // namespace derivean::application::test

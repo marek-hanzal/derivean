@@ -62,7 +62,7 @@ inline void publishSecularCellProbe(Rml::ElementDocument& document, const Secula
                              secular.probedMantleDynamicViscosityPascalSeconds);
     const std::string probedPlateText =
         secular.probedPlateIdentifier == 0U
-            ? std::string("Molten (0 plates)")
+            ? (secular.activePlateCount == 0U ? std::string("Molten (0 plates)") : std::string("Molten"))
             : (secular.activePlateCount == 1U
                    ? std::string("Stagnant lid · 0.00 cm/yr")
                    : std::format("Plate #{} · {:.2f} cm/yr", secular.probedPlateIdentifier,

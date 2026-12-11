@@ -91,25 +91,12 @@ bool applyCrustEvolutionSubcycle(
         }
     }
 
-    CrustThermalExchangeBuffers thermalBuffers{
-        .enabled = coupled,
-        .upperSpecificEnthalpy = workspace.upperSpecificEnthalpy,
-        .upperSpecificRadiogenic = workspace.upperSpecificRadiogenic,
-        .crustSpecificEnthalpy = workspace.crustSpecificEnthalpy,
-        .basaltSpecificRadiogenic = workspace.basaltSpecificRadiogenic,
-        .continentalSpecificRadiogenic = workspace.continentalSpecificRadiogenic,
-        .sedimentSpecificRadiogenic = workspace.sedimentSpecificRadiogenic,
-        .remainingUpperRadiogenicBudgetKilograms = workspace.remainingUpperRadiogenicBudgetKilograms,
-        .crustEnthalpyDeltaJoules = workspace.crustEnthalpyDeltaJoules,
-        .basaltRadiogenicDeltaKilograms = workspace.basaltRadiogenicDeltaKilograms,
-        .continentalRadiogenicDeltaKilograms = workspace.continentalRadiogenicDeltaKilograms,
-        .sedimentRadiogenicDeltaKilograms = workspace.sedimentRadiogenicDeltaKilograms,
-        .upperMantleMassDeltaKilograms = workspace.upperMantleMassDeltaKilograms,
-        .upperMantleEnthalpyDeltaJoules = workspace.upperMantleEnthalpyDeltaJoules,
-        .upperMantleRadiogenicDeltaKilograms = workspace.upperMantleRadiogenicDeltaKilograms,
-        .slabCoolingDeltaJoules = workspace.slabCoolingDeltaJoules,
-    };
+    CrustThermalExchangeBuffers thermalBuffers = makeCrustThermalExchangeBuffers(workspace, coupled);
 
+    // Track per-cell net horizontal area convergence (inflow - outflow) so orogenicThickeningRateMetersPerSecond
+    // measures true Lagrangian tectonic thickening DH/Dt = -H * div(v_effective) rather than passive rigid advection
+    // (vanishes identically to <1e-16 on arbitrary non-uniform rigidly rotating cratons by exact Stokes theorem).
+    std::vector<double> cellNetAdvectionAreaDelta(cellCount, 0.0);
     const auto applyTransfer = [&](std::uint32_t donor, std::uint32_t receiver, double area) {
         if (area <= 0.0) {
             return;
@@ -124,8 +111,8 @@ bool applyCrustEvolutionSubcycle(
         workspace.basaltDeltaKilograms[receiver] += basaltMass;
         workspace.continentalDeltaKilograms[donor] -= continentalMass;
         workspace.continentalDeltaKilograms[receiver] += continentalMass;
-        workspace.orogenicContinentalDeltaKilograms[donor] -= continentalMass;
-        workspace.orogenicContinentalDeltaKilograms[receiver] += continentalMass;
+        cellNetAdvectionAreaDelta[donor] -= area;
+        cellNetAdvectionAreaDelta[receiver] += area;
         workspace.sedimentDeltaKilograms[donor] -= sedimentMass;
         workspace.sedimentDeltaKilograms[receiver] += sedimentMass;
         workspace.ageMassDeltaKilogramsSeconds[donor] -= ageMass;
@@ -190,12 +177,12 @@ bool applyCrustEvolutionSubcycle(
         }
         constexpr double minimumSpreadingColumnMass =
             maficPlateauLateralSpreadingThresholdMeters * continentalFelsicDensityKilogramsPerCubicMeter;
-        const double firstSpreadableMass = crustState.cells[firstCell].oceanicBasaltMassPerSquareMeter +
-                                           crustState.cells[firstCell].continentalFelsicMassPerSquareMeter;
-        const double secondSpreadableMass = crustState.cells[secondCell].oceanicBasaltMassPerSquareMeter +
-                                            crustState.cells[secondCell].continentalFelsicMassPerSquareMeter;
-        if (gravityScale > 0.0 &&
-            (firstSpreadableMass > minimumSpreadingColumnMass || secondSpreadableMass > minimumSpreadingColumnMass)) {
+        const auto spreadableMass = [&](std::size_t index) noexcept {
+            return crustState.cells[index].oceanicBasaltMassPerSquareMeter +
+                   crustState.cells[index].continentalFelsicMassPerSquareMeter;
+        };
+        if (gravityScale > 0.0 && (spreadableMass(firstCell) > minimumSpreadingColumnMass ||
+                                   spreadableMass(secondCell) > minimumSpreadingColumnMass)) {
             applyGravitationalEdgeSpreading(
                 grid, edge, crustState, computeContinentalThicknessMeters(crustState.cells[firstCell]),
                 computeContinentalThicknessMeters(crustState.cells[secondCell]),
@@ -212,31 +199,16 @@ bool applyCrustEvolutionSubcycle(
         }
     }
 
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        workspace.orogenicContinentalDeltaKilograms[cellIndex] +=
+            crustState.cells[cellIndex].continentalFelsicMassPerSquareMeter * cellNetAdvectionAreaDelta[cellIndex];
+    }
+
+    const CrustTransportDeltas transportDeltas = makeCrustTransportDeltas(workspace);
     return applyCrustLocalProcessesAndFinalize(
-        grid, thermalCells, plateState,
-        CrustTransportDeltas{
-            .basaltDeltaKilograms = workspace.basaltDeltaKilograms,
-            .continentalDeltaKilograms = workspace.continentalDeltaKilograms,
-            .sedimentDeltaKilograms = workspace.sedimentDeltaKilograms,
-            .ageMassDeltaKilogramsSeconds = workspace.ageMassDeltaKilogramsSeconds,
-            .plateThermalAgeAreaDeltaSquareMetersSeconds = workspace.plateThermalAgeAreaDeltaSquareMetersSeconds,
-            .plateThermalAreaDeltaSquareMeters = workspace.plateThermalAreaDeltaSquareMeters,
-            .arcAddedKilograms = workspace.arcAddedKilograms,
-            .orogenicContinentalDeltaKilograms = workspace.orogenicContinentalDeltaKilograms,
-            .crustEnthalpyDeltaJoules = workspace.crustEnthalpyDeltaJoules,
-            .basaltRadiogenicDeltaKilograms = workspace.basaltRadiogenicDeltaKilograms,
-            .continentalRadiogenicDeltaKilograms = workspace.continentalRadiogenicDeltaKilograms,
-            .sedimentRadiogenicDeltaKilograms = workspace.sedimentRadiogenicDeltaKilograms,
-            .upperMantleMassDeltaKilograms = workspace.upperMantleMassDeltaKilograms,
-            .upperMantleEnthalpyDeltaJoules = workspace.upperMantleEnthalpyDeltaJoules,
-            .upperMantleRadiogenicDeltaKilograms = workspace.upperMantleRadiogenicDeltaKilograms,
-            .upperSpecificEnthalpyJoulesPerKilogram = workspace.upperSpecificEnthalpy,
-            .upperSpecificRadiogenicRatio = workspace.upperSpecificRadiogenic,
-            .remainingUpperRadiogenicBudgetKilograms = workspace.remainingUpperRadiogenicBudgetKilograms,
-            .slabCoolingDeltaJoules = workspace.slabCoolingDeltaJoules,
-        },
-        meanMantlePotentialTemperatureKelvin, surfaceGravityMetersPerSecondSquared, subcycleDeltaSeconds,
-        elapsedEndSeconds, availableMantleMassKilograms, crustState, thermalCoupling, subcycleRates, stepAccumulators);
+        grid, thermalCells, plateState, transportDeltas, meanMantlePotentialTemperatureKelvin,
+        surfaceGravityMetersPerSecondSquared, subcycleDeltaSeconds, elapsedEndSeconds, availableMantleMassKilograms,
+        crustState, thermalCoupling, subcycleRates, stepAccumulators);
 }
 
 } // namespace derivean::simulation::crustEvolution

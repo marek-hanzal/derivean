@@ -6,6 +6,7 @@
 #include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
 #include "crust-evolution/fn/ExtractPrimordialQuenchCrust.hpp"
 #include "crust-evolution/fn/PlanCrustEdgeTransport.hpp"
+#include "crust-evolution/fn/PrepareCrustSubcycleWorkspace.hpp"
 #include "crust-evolution/fn/UpdateCrustMassLedger.hpp"
 
 #include <algorithm>
@@ -71,14 +72,12 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
         candidateUpperRadiogenic.assign(thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter.begin(),
                                         thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter.end());
         workingCoupling = {
-            .lowerMantleColumnMassKilogramsPerSquareMeter =
-                thermalCoupling->lowerMantleColumnMassKilogramsPerSquareMeter,
-            .instantaneousRadiogenicPowerWattsPerKilogram =
-                thermalCoupling->instantaneousRadiogenicPowerWattsPerKilogram,
-            .upperMantleColumnMassesKilogramsPerSquareMeter = candidateUpperMasses,
-            .upperMantleEnthalpiesJoulesPerSquareMeter = candidateUpperEnthalpies,
-            .upperMantleRadiogenicMassesPerSquareMeter = candidateUpperRadiogenic,
-            .lowerMantleRadiogenicMassesPerSquareMeter = thermalCoupling->lowerMantleRadiogenicMassesPerSquareMeter,
+            thermalCoupling->lowerMantleColumnMassKilogramsPerSquareMeter,
+            thermalCoupling->instantaneousRadiogenicPowerWattsPerKilogram,
+            candidateUpperMasses,
+            candidateUpperEnthalpies,
+            candidateUpperRadiogenic,
+            thermalCoupling->lowerMantleRadiogenicMassesPerSquareMeter,
         };
         workingCouplingPointer = &workingCoupling;
     }
@@ -111,7 +110,6 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
     double stepSedimentRecycled = 0.0;
     double availableMantleMass = std::max(0.0, workingState.massLedger.currentMantleMassKilograms);
 
-    // 1. At initial magma-ocean lockup, extract a primordial primitive mafic quench crust conservatively from mantle.
     const double currentTotalCrustMass = workingState.massLedger.totalOceanicBasaltMassKilograms +
                                          workingState.massLedger.totalContinentalFelsicMassKilograms +
                                          workingState.massLedger.totalSedimentMassKilograms;
@@ -122,16 +120,6 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
     }
 
     if (stepDeltaSeconds > 0.0) {
-        const double maximumCourant = (plateState.maximumPlateSpeedMetersPerSecond * stepDeltaSeconds) /
-                                      std::max(1.0, grid.minimumCellWidthMeters);
-        const double requiredSubcyclesDouble = std::ceil(maximumCourant / crustAdvectionMaximumCourantNumber);
-        if (!std::isfinite(requiredSubcyclesDouble) ||
-            requiredSubcyclesDouble > static_cast<double>(crustMaximumAdvectionSubcycles)) {
-            return false;
-        }
-        const std::size_t subcycleCount = static_cast<std::size_t>(std::max(1.0, requiredSubcyclesDouble));
-        const double subcycleDeltaSeconds = stepDeltaSeconds / static_cast<double>(subcycleCount);
-
         std::vector<math::Vector3Double> cellAngularVelocities(cellCount, math::Vector3Double{});
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const std::uint32_t plateIdentifier = plateState.cells[cellIndex].plateIdentifier;
@@ -143,31 +131,34 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
             }
         }
 
-        std::vector<double> stepHotspotAddedKilograms(cellCount, 0.0);
-        std::vector<double> stepArcAddedKilograms(cellCount, 0.0);
-        std::vector<double> stepOrogenicContinentalDeltaKilograms(cellCount, 0.0);
-        std::vector<double> stepSlabCoolingJoules(cellCount, 0.0);
-        std::vector<double> stepEdgeSubductedBasaltKilograms(grid.edges.size(), 0.0);
-        std::vector<double> stepEdgeArcFelsicKilograms(grid.edges.size(), 0.0);
-        std::vector<std::int8_t> stepEdgeFluxSubductingSide(grid.edges.size(), 0);
-        std::vector<std::uint8_t> stepEdgeFluxPolarityMixed(grid.edges.size(), 0U);
-        CrustStepRateAccumulators stepAccumulators{
-            .cellHotspotAddedKilograms = stepHotspotAddedKilograms,
-            .cellArcAddedKilograms = stepArcAddedKilograms,
-            .cellOrogenicContinentalDeltaKilograms = stepOrogenicContinentalDeltaKilograms,
-            .cellSlabCoolingJoules = stepSlabCoolingJoules,
-            .edgeSubductedBasaltKilograms = stepEdgeSubductedBasaltKilograms,
-            .edgeArcFelsicKilograms = stepEdgeArcFelsicKilograms,
-            .edgeFluxSubductingSide = stepEdgeFluxSubductingSide,
-            .edgeFluxPolarityMixed = stepEdgeFluxPolarityMixed,
-        };
-
         CrustSubcycleWorkspace localSubcycleWorkspace{};
         CrustSubcycleWorkspace& activeWorkspace =
             subcycleWorkspace != nullptr ? *subcycleWorkspace : localSubcycleWorkspace;
         precomputeCrustEdgeStokesFluxRates(
             grid, plateState, cellAngularVelocities, activeWorkspace.edgeFirstStokesFluxRate,
             activeWorkspace.edgeSecondStokesFluxRate, activeWorkspace.activeBoundaryEdgeIndices);
+
+        const double maximumCourant = (plateState.maximumPlateSpeedMetersPerSecond * stepDeltaSeconds) /
+                                      std::max(1.0, grid.minimumCellWidthMeters);
+        const double maximumOutwardAreaFraction =
+            computeMaximumCellOutwardStokesRatePerSecond(grid, plateState, activeWorkspace.edgeFirstStokesFluxRate,
+                                                         activeWorkspace.edgeSecondStokesFluxRate,
+                                                         activeWorkspace.cellTotalOutflowArea) *
+            stepDeltaSeconds;
+        constexpr double safeOutwardSubcycleLimit = 0.44;
+        const double requiredSubcyclesDouble =
+            std::max(std::ceil(maximumCourant / crustAdvectionMaximumCourantNumber),
+                     std::ceil(maximumOutwardAreaFraction / safeOutwardSubcycleLimit));
+        if (!std::isfinite(requiredSubcyclesDouble) ||
+            requiredSubcyclesDouble > static_cast<double>(crustMaximumAdvectionSubcycles)) {
+            return false;
+        }
+        const std::size_t subcycleCount = static_cast<std::size_t>(std::max(1.0, requiredSubcyclesDouble));
+        const double subcycleDeltaSeconds = stepDeltaSeconds / static_cast<double>(subcycleCount);
+
+        CrustStepRateAccumulators stepAccumulators =
+            prepareCrustStepRateAccumulators(activeWorkspace, cellCount, grid.edges.size());
+
         evaluateCrustBoundaryRolesAndSlabPull(grid, thermalCells, plateState, surfaceGravityMetersPerSecondSquared,
                                               true, workingState);
         for (std::size_t subcycle = 0U; subcycle < subcycleCount; ++subcycle) {
@@ -201,22 +192,23 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
             }
             const double inverseArea = grid.cellInverseAreasPerSquareMeter[cellIndex];
             cell.hotspotVolcanicFluxKilogramsPerSquareMeterSecond =
-                stepHotspotAddedKilograms[cellIndex] * inverseArea * inverseStepDelta;
+                stepAccumulators.cellHotspotAddedKilograms[cellIndex] * inverseArea * inverseStepDelta;
             cell.arcMagmatismFluxKilogramsPerSquareMeterSecond =
-                stepArcAddedKilograms[cellIndex] * inverseArea * inverseStepDelta;
+                stepAccumulators.cellArcAddedKilograms[cellIndex] * inverseArea * inverseStepDelta;
             cell.orogenicThickeningRateMetersPerSecond =
-                (stepOrogenicContinentalDeltaKilograms[cellIndex] * inverseArea /
+                (stepAccumulators.cellOrogenicContinentalDeltaKilograms[cellIndex] * inverseArea /
                  continentalFelsicDensityKilogramsPerCubicMeter) *
                 inverseStepDelta;
             cell.slabCoolingHeatFluxWattsPerSquareMeter =
-                stepSlabCoolingJoules[cellIndex] * inverseArea * inverseStepDelta;
+                stepAccumulators.cellSlabCoolingJoules[cellIndex] * inverseArea * inverseStepDelta;
         }
         for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
             auto& edgeState = workingState.edges[edgeIndex];
-            edgeState.fluxSubductingSide = stepEdgeFluxSubductingSide[edgeIndex];
+            edgeState.fluxSubductingSide = stepAccumulators.edgeFluxSubductingSide[edgeIndex];
             edgeState.subductedBasaltFluxKilogramsPerSecond =
-                stepEdgeSubductedBasaltKilograms[edgeIndex] * inverseStepDelta;
-            edgeState.arcFelsicProductionKilogramsPerSecond = stepEdgeArcFelsicKilograms[edgeIndex] * inverseStepDelta;
+                stepAccumulators.edgeSubductedBasaltKilograms[edgeIndex] * inverseStepDelta;
+            edgeState.arcFelsicProductionKilogramsPerSecond =
+                stepAccumulators.edgeArcFelsicKilograms[edgeIndex] * inverseStepDelta;
         }
     }
 

@@ -10,12 +10,11 @@
 #include "secular-thermal/fn/ApplyMantleConvectiveTransport.hpp"
 #include "secular-thermal/fn/ApplySecularVerticalColumnStep.hpp"
 #include "secular-thermal/fn/AssembleCandidateThermalCells.hpp"
+#include "secular-thermal/fn/CouplePlateAndCrustForcings.hpp"
 #include "secular-thermal/fn/EvaluateCoreEnthalpy.hpp"
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
 #include "secular-thermal/fn/SolveCoupledCoreMantleTransfer.hpp"
 #include "secular-thermal/fn/UpdateSecularEnergyLedger.hpp"
-#include "tectonic-plates/fn/AdvanceTectonicPlates.hpp"
-#include "tectonic-plates/fn/SolvePlateEulerMotion.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -61,11 +60,15 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
     // 2. Solve implicit per-contact bidirectional 2nd-law coupled core-to-lower-mantle heat transfer.
     double stepCoreTransferredEnergyJoules = 0.0;
     if (state.configuration.enableCoreHeatFlux) {
+        if (!std::isfinite(
+                computeMantleAdiabaticBaseTemperatureRatio(state.configuration.surfaceGravityMetersPerSecondSquared))) {
+            return false;
+        }
         stepCoreTransferredEnergyJoules = solveCoupledCoreMantleTransferJoules(
             state.core.coreMantleBoundaryTemperatureKelvin, state.core.coreEnthalpyJoules,
             scratch.lowerMantleEnthalpies, scratch.lowerMeltFractions, grid.cellAreasSquareMeters,
             lowerMantleColumnMass, actualCoreToSurfaceAreaRatio, stepDeltaSeconds, scratch.preCoreLowerTemperatures,
-            scratch.coreFluxes);
+            scratch.coreFluxes, state.configuration.surfaceGravityMetersPerSecondSquared);
     } else {
         std::fill(scratch.coreFluxes.begin(), scratch.coreFluxes.end(), 0.0);
     }
@@ -116,29 +119,17 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
 
     // 5. Advance tectonic plates, couple same-segmentation crust forcings, and advance unified 3-layer crustal
     //    evolution exchanging conserved mass, enthalpy, and radiogenic HPE with candidate upper mantle.
-    const bool preCrustLockedUp = preCrustMeanMeltFraction <= magmaOceanRheologicalLockupMeltFraction;
+    const bool preCrustLockedUp =
+        isPlanetarySurfaceLockedUp(preCrustMeanMeltFraction, state.magmaOceanLockupAgeYears.has_value(),
+                                   state.crust.meanCrustThicknessMeters, state.meanCrustTemperatureKelvin);
     const double nextElapsedYears = exactEndElapsedSeconds / chronology::secondsPerJulianYear;
     const bool enableCrust = state.configuration.enableTectonicPlates && state.configuration.enableCrustEvolution;
     scratch.candidateTectonicPlates = state.tectonicPlates;
     if (!std::isfinite(nextRootMeanSquareMantleSpeed) || !std::isfinite(nextMaximumMantleSpeed) ||
-        !tectonicPlates::advanceTectonicPlatePlanetState(grid, scratch.candidateCells, preCrustMeanTemperature,
-                                                         state.configuration.surfaceGravityMetersPerSecondSquared,
-                                                         preCrustLockedUp, state.configuration.enableTectonicPlates,
-                                                         stepDeltaSeconds, nextElapsedYears,
-                                                         scratch.candidateTectonicPlates)) {
+        !advanceCoupledPlatesAndCrustForcings(
+            grid, preCrustMeanTemperature, state.configuration.surfaceGravityMetersPerSecondSquared, preCrustLockedUp,
+            state.configuration.enableTectonicPlates, enableCrust, stepDeltaSeconds, nextElapsedYears, scratch)) {
         return false;
-    }
-    if (enableCrust && preCrustLockedUp && scratch.candidateTectonicPlates.activePlateCount >= 2U) {
-        crustEvolution::evaluateCrustBoundaryRolesAndSlabPull(
-            grid, scratch.candidateCells, scratch.candidateTectonicPlates,
-            state.configuration.surfaceGravityMetersPerSecondSquared, true, scratch.candidateCrust);
-        crustEvolution::fillPlateEdgeCrustForcings(grid, scratch.candidateTectonicPlates, scratch.candidateCrust, true,
-                                                   scratch.edgeCrustForcings);
-        if (!tectonicPlates::solvePlateEulerMotionAndBoundaries(
-                grid, scratch.candidateCells, state.configuration.surfaceGravityMetersPerSecondSquared,
-                scratch.candidateTectonicPlates, scratch.edgeCrustForcings)) {
-            return false;
-        }
     }
     crustEvolution::MantleCrustThermalCoupling thermalCoupling{
         .lowerMantleColumnMassKilogramsPerSquareMeter = lowerMantleColumnMass,
@@ -178,6 +169,10 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         if (!std::isfinite(nextRootMeanSquareMantleSpeed) || !std::isfinite(nextMaximumMantleSpeed)) {
             return false;
         }
+        // Refresh committed crust boundary diagnostics against post-exchange upper-mantle temperatures.
+        crustEvolution::evaluateCrustBoundaryRolesAndSlabPull(
+            grid, scratch.candidateCells, scratch.candidateTectonicPlates,
+            state.configuration.surfaceGravityMetersPerSecondSquared, true, scratch.candidateCrust);
     }
     const double stepStoredEnergyChangeJoules =
         aggregation.stepMantleAndSkinEnergyChangeJoules + (nextCoreEnthalpyJoules - state.core.coreEnthalpyJoules);
@@ -187,7 +182,8 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
     if (!tryAdvanceSecularSubstepLedger(state.ledger, candidateTotalStoredEnergyJoules, stepStoredEnergyChangeJoules,
                                         aggregation.stepRadiogenicEnergyJoules,
                                         aggregation.stepSolarAbsorbedEnergyJoules, aggregation.stepRadiatedEnergyJoules,
-                                        stepCoreTransferredEnergyJoules, nextLedger)) {
+                                        stepCoreTransferredEnergyJoules, nextLedger) ||
+        !nextLedger.allSubstepsWithinEnergyTolerance || !nextLedger.energyBalanceWithinTolerance) {
         return false;
     }
 
@@ -213,7 +209,13 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
     }
     state.meanMantleMeltFraction = aggregation.stepMeltFractionAreaSum * inverseTotalArea;
     state.meanMantlePotentialTemperatureKelvin = aggregation.stepUpperMantleTemperatureAreaSum * inverseTotalArea;
-    state.isMagmaOceanLockedUp = state.meanMantleMeltFraction <= magmaOceanRheologicalLockupMeltFraction;
+    state.meanCrustTemperatureKelvin =
+        aggregation.stepSolidCrustAreaSum > 0.0
+            ? (aggregation.stepSolidCrustTemperatureAreaSum / aggregation.stepSolidCrustAreaSum)
+            : 0.0;
+    state.isMagmaOceanLockedUp =
+        isPlanetarySurfaceLockedUp(state.meanMantleMeltFraction, state.magmaOceanLockupAgeYears.has_value(),
+                                   state.crust.meanCrustThicknessMeters, state.meanCrustTemperatureKelvin);
     if (state.isMagmaOceanLockedUp && !state.magmaOceanLockupAgeYears) {
         state.magmaOceanLockupAgeYears = nextElapsedYears;
     }

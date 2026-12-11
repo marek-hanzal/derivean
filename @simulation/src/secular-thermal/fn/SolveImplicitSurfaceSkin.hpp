@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gravity/constant/StandardGravity.hpp"
 #include "secular-thermal/schema/ImplicitSurfaceSkinSolution.hpp"
 
 namespace derivean::simulation::secularThermal {
@@ -11,6 +12,7 @@ namespace derivean::simulation::secularThermal {
 [[nodiscard]] ImplicitSurfaceSkinSolution solveImplicitSurfaceSkinTemperatureKelvin(
     double previousSurfaceTemperatureKelvin, double mantlePotentialTemperatureKelvin, double mantleMeltFraction,
     double absorbedSolarFluxWattsPerSquareMeter, double maximumAllowableGeothermalFluxWattsPerSquareMeter,
-    double stepDeltaSeconds) noexcept;
+    double stepDeltaSeconds,
+    double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared) noexcept;
 
 } // namespace derivean::simulation::secularThermal

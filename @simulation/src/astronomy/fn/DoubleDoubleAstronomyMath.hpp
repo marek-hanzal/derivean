@@ -43,20 +43,20 @@ inline constexpr int compareDoubleDouble(const DoubleDoubleValue& leftValue,
     return 0;
 }
 
-inline constexpr DoubleDoubleValue maxDoubleDouble(const DoubleDoubleValue& leftValue,
-                                                   const DoubleDoubleValue& rightValue) noexcept {
+inline constexpr DoubleDoubleValue maximumDoubleDouble(const DoubleDoubleValue& leftValue,
+                                                       const DoubleDoubleValue& rightValue) noexcept {
     return (compareDoubleDouble(leftValue, rightValue) >= 0) ? leftValue : rightValue;
 }
 
-inline constexpr DoubleDoubleValue minDoubleDouble(const DoubleDoubleValue& leftValue,
-                                                   const DoubleDoubleValue& rightValue) noexcept {
+inline constexpr DoubleDoubleValue minimumDoubleDouble(const DoubleDoubleValue& leftValue,
+                                                       const DoubleDoubleValue& rightValue) noexcept {
     return (compareDoubleDouble(leftValue, rightValue) <= 0) ? leftValue : rightValue;
 }
 
 inline constexpr DoubleDoubleValue clampDoubleDouble(const DoubleDoubleValue& value,
                                                      const DoubleDoubleValue& minimumValue,
                                                      const DoubleDoubleValue& maximumValue) noexcept {
-    return minDoubleDouble(maxDoubleDouble(value, minimumValue), maximumValue);
+    return minimumDoubleDouble(maximumDoubleDouble(value, minimumValue), maximumValue);
 }
 
 // Error-free sum (Knuth 1997, TAOCP Vol. 2, §4.2.2, Theorem B: TwoSum) returning a normalized
@@ -91,7 +91,8 @@ inline DoubleDoubleValue subtractDoubleDouble(const DoubleDoubleValue& leftValue
     return addDoubleDouble(leftValue, negateDoubleDouble(rightValue));
 }
 
-// Accurate FMA double-word multiplication (Joldes, Muller & Popescu 2017, Algorithm 12: DWTimesDW).
+// FMA double-word multiplication DWTimesDW2 (Joldes, Muller & Popescu 2017, Algorithm 11 / Theorem 5.3: <= 6*2^-106;
+// tightened to <= 5*2^-106 by Muller & Rideau 2022, Theorem 2.7): omits O(u^2) low*low and folds cross-terms via FMA.
 inline DoubleDoubleValue multiplyDoubleDouble(const DoubleDoubleValue& leftValue,
                                               const DoubleDoubleValue& rightValue) noexcept {
     const DoubleDoubleValue highProduct = makeDoubleDoubleFromProduct(leftValue.highPart, rightValue.highPart);

@@ -11,8 +11,8 @@ namespace derivean::application::input {
 
 void constrainFlatMapLatitude(engine::camera::CameraState& camera, float viewportAspectRatio) noexcept {
     const auto projectionScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
-    camera.orbitalFlatCenterLatRadians =
-        engine::globe::clampOrbitalFlatMapCenterLatitude(camera.orbitalFlatCenterLatRadians, projectionScale.y);
+    camera.orbitalFlatCenterLatitudeRadians =
+        engine::globe::clampOrbitalFlatMapCenterLatitude(camera.orbitalFlatCenterLatitudeRadians, projectionScale.y);
 }
 
 void applyOrbitalPointerDrag(engine::camera::CameraState& camera, const SDL_MouseMotionEvent& motion, float windowWidth,
@@ -27,10 +27,10 @@ void applyOrbitalPointerDrag(engine::camera::CameraState& camera, const SDL_Mous
             (horizontalMotion / std::max(projectionScale.x, 1.0e-5f)) * halfTurnRadians;
         const float latitudeMotionRadians =
             (verticalMotion / std::max(projectionScale.y, 1.0e-5f)) * (halfTurnRadians * 0.5f);
-        camera.orbitalFlatCenterLonRadians =
-            std::remainder(camera.orbitalFlatCenterLonRadians - longitudeMotionRadians, 2.0f * halfTurnRadians);
-        camera.orbitalFlatCenterLatRadians = engine::globe::clampOrbitalFlatMapCenterLatitude(
-            camera.orbitalFlatCenterLatRadians - latitudeMotionRadians, projectionScale.y);
+        camera.orbitalFlatCenterLongitudeRadians =
+            std::remainder(camera.orbitalFlatCenterLongitudeRadians - longitudeMotionRadians, 2.0f * halfTurnRadians);
+        camera.orbitalFlatCenterLatitudeRadians = engine::globe::clampOrbitalFlatMapCenterLatitude(
+            camera.orbitalFlatCenterLatitudeRadians - latitudeMotionRadians, projectionScale.y);
     } else {
         const float altitudeRatio =
             std::max(0.08f, (camera.orbitalDistanceUnits - engine::globe::orbitalGlobeRenderRadius) /

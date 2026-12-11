@@ -19,6 +19,14 @@ void fillPlateEdgeCrustForcings(const sphere::VoronoiSphereGrid& grid,
                                 const CrustPlanetState& crustState, bool enableCrustEvolution,
                                 std::vector<tectonicPlates::PlateEdgeCrustForcing>& edgeForcings);
 
+// Populate per-cell Airy-compensated crustal + oceanic/mantle thermal gravitational potential energy [N/m]
+// for SolvePlateEulerMotion so elevated continents push outward and hot ridges push downhill toward old basins.
+void fillPlateCrustGravitationalPotentials(const sphere::VoronoiSphereGrid& grid,
+                                           std::span<const secularThermal::SecularThermalCellState> thermalCells,
+                                           const CrustPlanetState& crustState,
+                                           double surfaceGravityMetersPerSecondSquared, bool enableCrustEvolution,
+                                           std::vector<double>& cellGravitationalPotentialsOut);
+
 // Classify every plate boundary edge into its crustal regime (ridge, continental rift, oceanic subduction,
 // continental collision, transform fault) and evaluate transmitted slab-pull force per trench metre.
 // When `activeBoundaryEdgeIndices` is non-null (subcycles sharing identical plate segmentation after an initial full

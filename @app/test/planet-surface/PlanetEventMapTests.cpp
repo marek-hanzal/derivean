@@ -55,7 +55,7 @@ namespace {
 
     camera.orbitalFlatMapEnabled = true;
     camera.orbitalFlatZoom = 4.0f;
-    camera.orbitalFlatCenterLonRadians = 3.13f;
+    camera.orbitalFlatCenterLongitudeRadians = 3.13f;
     const auto flatPoint = globe::projectOrbitalMapPoint(camera, aspectRatio, farSide.surfaceDirection);
     const auto flatPicked =
         flatPoint ? surfaceExplorer::pickSurfaceDestination(camera, *flatPoint, aspectRatio) : std::nullopt;
@@ -98,14 +98,23 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         .normalConvergenceMetersPerSecond = 0.05 / simulation::chronology::secondsPerJulianYear,
         .tangentialSlipMetersPerSecond = 0.0,
     };
+    secularState.crust.edges[0U].boundaryRole = simulation::crustEvolution::CrustBoundaryRole::OceanicSubduction;
     auto relief = buildPlanetarySurfaceRelief(grid);
     relief.cellColumns[primaryEdge.secondCellIndex] = makeSurfaceVoxelColumn(2.5);
     refreshPlanetarySurfaceReliefBounds(relief);
 
     const auto tectonicEvents = readTectonicPlanetEvents(secularState, &relief);
+    auto collisionState = secularState;
+    collisionState.crust.edges[0U].boundaryRole = simulation::crustEvolution::CrustBoundaryRole::ContinentalCollision;
+    const auto collisionEvents = readTectonicPlanetEvents(collisionState, &relief);
+    auto sutureState = secularState;
+    sutureState.crust.edges[0U].boundaryRole = simulation::crustEvolution::CrustBoundaryRole::StationarySuture;
+    const auto sutureEvents = readTectonicPlanetEvents(sutureState, &relief);
     const bool source = emptyOriginEvents.empty() && tectonicEvents.size() >= 2U &&
                         tectonicEvents[0U].kind == PlanetEventKind::CrustFracture &&
-                        tectonicEvents[0U].title == "Convergent subduction zone" &&
+                        tectonicEvents[0U].title == "Convergent subduction zone" && !collisionEvents.empty() &&
+                        collisionEvents[0U].title == "Continental collision orogen" && !sutureEvents.empty() &&
+                        sutureEvents[0U].title == "Convergent plate boundary" &&
                         !tectonicEvents[0U].occurredAtSeconds.has_value() &&
                         tectonicEvents[0U].depthMeters == 50'000.0 &&
                         std::abs(tectonicEvents[0U].displacementMeters - 0.05) < 1.0e-12 &&

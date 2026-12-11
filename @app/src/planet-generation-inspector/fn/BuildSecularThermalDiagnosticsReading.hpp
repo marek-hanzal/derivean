@@ -14,7 +14,8 @@
 namespace derivean::application {
 
 [[nodiscard]] inline SecularThermalDiagnosticsReading buildSecularThermalDiagnosticsReading(
-    const simulation::secularThermal::SecularThermalPlanetState& state, const glm::dvec3& probeUnitDirection) noexcept {
+    const simulation::secularThermal::SecularThermalPlanetState& state, const glm::dvec3& probeUnitDirection,
+    std::optional<std::size_t> prelocatedSecularCellIndex = std::nullopt) noexcept {
     double minimumSurfaceTemperatureKelvin = 0.0;
     double maximumSurfaceTemperatureKelvin = 0.0;
     if (!state.cells.empty()) {
@@ -113,51 +114,58 @@ namespace derivean::application {
     };
     if (state.grid != nullptr && !state.cells.empty() && state.cells.size() == state.grid->totalCellCount) {
         reading.secularTotalCellCount = static_cast<std::uint32_t>(state.cells.size());
-        const double lengthSquared = glm::dot(probeUnitDirection, probeUnitDirection);
-        if (std::isfinite(probeUnitDirection.x) && std::isfinite(probeUnitDirection.y) &&
-            std::isfinite(probeUnitDirection.z) && std::isfinite(lengthSquared) && lengthSquared > 0.0) {
-            const glm::dvec3 normalized = glm::normalize(probeUnitDirection);
-            const std::uint32_t cellIndex =
-                simulation::sphere::locateVoronoiCell(*state.grid, {normalized.x, normalized.y, normalized.z});
-            if (cellIndex < state.cells.size()) {
-                const auto& cell = state.cells[cellIndex];
-                reading.probedSecularCellIndex = cellIndex;
-                reading.probedMantlePotentialTemperatureKelvin = cell.mantlePotentialTemperatureKelvin;
-                reading.probedLowerMantlePotentialTemperatureKelvin = cell.lowerMantlePotentialTemperatureKelvin;
-                reading.probedGeothermalHeatFluxWattsPerSquareMeter = cell.geothermalHeatFluxWattsPerSquareMeter;
-                reading.probedMantleToCrustHeatFluxWattsPerSquareMeter = cell.mantleToCrustHeatFluxWattsPerSquareMeter;
-                reading.probedMantleMeltFraction = cell.mantleMeltFraction;
-                reading.probedThermalLithosphereThicknessMeters = cell.thermalLithosphereThicknessMeters;
-                reading.probedMantleDynamicViscosityPascalSeconds = cell.mantleDynamicViscosityPascalSeconds;
-                reading.probedMantleHorizontalSpeedMetersPerSecond = cell.mantleHorizontalSpeedMetersPerSecond;
-                reading.probedMantleUpwellingVelocityMetersPerSecond = cell.mantleUpwellingVelocityMetersPerSecond;
-                if (cellIndex < state.tectonicPlates.cells.size()) {
-                    const auto& cellPlate = state.tectonicPlates.cells[cellIndex];
-                    reading.probedPlateIdentifier = cellPlate.plateIdentifier;
-                    reading.probedPlateSpeedMetersPerSecond = cellPlate.plateSpeedMetersPerSecond;
-                    reading.probedLithosphereStressPascals = cellPlate.lithosphereStressPascals;
-                    reading.probedLithosphereYieldStrengthPascals = cellPlate.lithosphereYieldStrengthPascals;
-                    reading.probedLithosphereDamage = cellPlate.lithosphereDamage;
+        std::optional<std::uint32_t> resolvedCellIndex;
+        if (prelocatedSecularCellIndex && *prelocatedSecularCellIndex < state.cells.size()) {
+            resolvedCellIndex = static_cast<std::uint32_t>(*prelocatedSecularCellIndex);
+        } else {
+            const double lengthSquared = glm::dot(probeUnitDirection, probeUnitDirection);
+            if (std::isfinite(probeUnitDirection.x) && std::isfinite(probeUnitDirection.y) &&
+                std::isfinite(probeUnitDirection.z) && std::isfinite(lengthSquared) && lengthSquared > 0.0) {
+                const glm::dvec3 normalized = glm::normalize(probeUnitDirection);
+                const std::uint32_t located =
+                    simulation::sphere::locateVoronoiCell(*state.grid, {normalized.x, normalized.y, normalized.z});
+                if (located < state.cells.size()) {
+                    resolvedCellIndex = located;
                 }
-                if (cellIndex < state.crust.cells.size()) {
-                    const auto& cellCrust = state.crust.cells[cellIndex];
-                    reading.probedCrustThicknessMeters = cellCrust.crustThicknessMeters;
-                    reading.probedContinentalCrustFraction = cellCrust.continentalCrustFraction;
-                    reading.probedIsContinentalCrust = simulation::crustEvolution::isContinentalCrustCell(cellCrust);
-                    reading.probedMeanCrustDensityKilogramsPerCubicMeter =
-                        cellCrust.meanCrustDensityKilogramsPerCubicMeter;
-                    reading.probedLithosphereAgeYears =
-                        cellCrust.lithosphereAgeSeconds / simulation::chronology::secondsPerJulianYear;
-                    reading.probedHotspotVolcanicFluxKilogramsPerSquareMeterSecond =
-                        cellCrust.hotspotVolcanicFluxKilogramsPerSquareMeterSecond;
-                    reading.probedArcMagmatismFluxKilogramsPerSquareMeterSecond =
-                        cellCrust.arcMagmatismFluxKilogramsPerSquareMeterSecond;
-                    reading.probedCrustMeanTemperatureKelvin = cellCrust.crustMeanTemperatureKelvin;
-                    reading.probedCrustRadiogenicHeatFluxWattsPerSquareMeter =
-                        cellCrust.crustRadiogenicHeatFluxWattsPerSquareMeter;
-                    reading.probedSlabCoolingHeatFluxWattsPerSquareMeter =
-                        cellCrust.slabCoolingHeatFluxWattsPerSquareMeter;
-                }
+            }
+        }
+        if (resolvedCellIndex) {
+            const std::uint32_t cellIndex = *resolvedCellIndex;
+            const auto& cell = state.cells[cellIndex];
+            reading.probedSecularCellIndex = cellIndex;
+            reading.probedMantlePotentialTemperatureKelvin = cell.mantlePotentialTemperatureKelvin;
+            reading.probedLowerMantlePotentialTemperatureKelvin = cell.lowerMantlePotentialTemperatureKelvin;
+            reading.probedGeothermalHeatFluxWattsPerSquareMeter = cell.geothermalHeatFluxWattsPerSquareMeter;
+            reading.probedMantleToCrustHeatFluxWattsPerSquareMeter = cell.mantleToCrustHeatFluxWattsPerSquareMeter;
+            reading.probedMantleMeltFraction = cell.mantleMeltFraction;
+            reading.probedThermalLithosphereThicknessMeters = cell.thermalLithosphereThicknessMeters;
+            reading.probedMantleDynamicViscosityPascalSeconds = cell.mantleDynamicViscosityPascalSeconds;
+            reading.probedMantleHorizontalSpeedMetersPerSecond = cell.mantleHorizontalSpeedMetersPerSecond;
+            reading.probedMantleUpwellingVelocityMetersPerSecond = cell.mantleUpwellingVelocityMetersPerSecond;
+            if (cellIndex < state.tectonicPlates.cells.size()) {
+                const auto& cellPlate = state.tectonicPlates.cells[cellIndex];
+                reading.probedPlateIdentifier = cellPlate.plateIdentifier;
+                reading.probedPlateSpeedMetersPerSecond = cellPlate.plateSpeedMetersPerSecond;
+                reading.probedLithosphereStressPascals = cellPlate.lithosphereStressPascals;
+                reading.probedLithosphereYieldStrengthPascals = cellPlate.lithosphereYieldStrengthPascals;
+                reading.probedLithosphereDamage = cellPlate.lithosphereDamage;
+            }
+            if (cellIndex < state.crust.cells.size()) {
+                const auto& cellCrust = state.crust.cells[cellIndex];
+                reading.probedCrustThicknessMeters = cellCrust.crustThicknessMeters;
+                reading.probedContinentalCrustFraction = cellCrust.continentalCrustFraction;
+                reading.probedIsContinentalCrust = simulation::crustEvolution::isContinentalCrustCell(cellCrust);
+                reading.probedMeanCrustDensityKilogramsPerCubicMeter = cellCrust.meanCrustDensityKilogramsPerCubicMeter;
+                reading.probedLithosphereAgeYears =
+                    cellCrust.lithosphereAgeSeconds / simulation::chronology::secondsPerJulianYear;
+                reading.probedHotspotVolcanicFluxKilogramsPerSquareMeterSecond =
+                    cellCrust.hotspotVolcanicFluxKilogramsPerSquareMeterSecond;
+                reading.probedArcMagmatismFluxKilogramsPerSquareMeterSecond =
+                    cellCrust.arcMagmatismFluxKilogramsPerSquareMeterSecond;
+                reading.probedCrustMeanTemperatureKelvin = cellCrust.crustMeanTemperatureKelvin;
+                reading.probedCrustRadiogenicHeatFluxWattsPerSquareMeter =
+                    cellCrust.crustRadiogenicHeatFluxWattsPerSquareMeter;
+                reading.probedSlabCoolingHeatFluxWattsPerSquareMeter = cellCrust.slabCoolingHeatFluxWattsPerSquareMeter;
             }
         }
     }

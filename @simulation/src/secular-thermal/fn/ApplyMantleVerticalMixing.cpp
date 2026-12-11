@@ -1,5 +1,6 @@
 #include "secular-thermal/fn/ApplyMantleVerticalMixing.hpp"
 
+#include "gravity/constant/StandardGravity.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
 #include "secular-thermal/fn/ValidateDualLayerMantleFields.hpp"
@@ -134,26 +135,30 @@ bool applyConservativeMantleVerticalMixing(
         double rayleighBenardConductance = 0.0;
         double magmaTurbulentConductance = 0.0;
         if (convectionActive) {
-            const double meanMeltFraction =
-                0.5 * (computeMantleMeltFraction(upperTemperature) + computeMantleMeltFraction(lowerTemperature));
-            magmaTurbulentConductance = computeMagmaOceanCouplingWeight(meanMeltFraction) *
-                                        magmaOceanVerticalMixingCoefficientWattsPerSquareMeterKelvin;
-
             const double verticalTemperatureJump = lowerTemperature - upperTemperature;
-            const double localViscosity = startDynamicViscositiesPascalSeconds[cellIndex];
-            if (verticalTemperatureJump > 0.0 && std::isfinite(localViscosity) && localViscosity > 0.0) {
-                const double rawRayleighNumber =
-                    (rayleighGeometryOverDiffusivity * (surfaceGravity / localViscosity)) * verticalTemperatureJump;
-                const double localRayleighNumber = std::isfinite(rawRayleighNumber)
-                                                       ? std::min(rawRayleighNumber, maximumRayleighNumber)
-                                                       : maximumRayleighNumber;
-                if (localRayleighNumber > criticalRayleighBenardNumber) {
-                    const double supercriticalExcess =
-                        (localRayleighNumber - criticalRayleighBenardNumber) / criticalRayleighBenardNumber;
-                    const double excessCubeRoot = std::cbrt(supercriticalExcess);
-                    const double nusseltExcess = subgridVerticalNusseltPrefactor *
-                                                 (supercriticalExcess / (1.0 + excessCubeRoot * excessCubeRoot));
-                    rayleighBenardConductance = upperInterfaceConductance * nusseltExcess;
+            if (verticalTemperatureJump > 0.0) {
+                const double gravityRatio = surfaceGravity / gravity::standardGravityMetersPerSecondSquared;
+                const double magmaGravityScale = gravityRatio == 1.0 ? 1.0 : std::cbrt(gravityRatio);
+                const double meanMeltFraction =
+                    0.5 * (computeMantleMeltFraction(upperTemperature) + computeMantleMeltFraction(lowerTemperature));
+                magmaTurbulentConductance = magmaGravityScale * computeMagmaOceanCouplingWeight(meanMeltFraction) *
+                                            magmaOceanVerticalMixingCoefficientWattsPerSquareMeterKelvin;
+
+                const double localViscosity = startDynamicViscositiesPascalSeconds[cellIndex];
+                if (std::isfinite(localViscosity) && localViscosity > 0.0) {
+                    const double rawRayleighNumber =
+                        (rayleighGeometryOverDiffusivity * (surfaceGravity / localViscosity)) * verticalTemperatureJump;
+                    const double localRayleighNumber = std::isfinite(rawRayleighNumber)
+                                                           ? std::min(rawRayleighNumber, maximumRayleighNumber)
+                                                           : maximumRayleighNumber;
+                    if (localRayleighNumber > criticalRayleighBenardNumber) {
+                        const double supercriticalExcess =
+                            (localRayleighNumber - criticalRayleighBenardNumber) / criticalRayleighBenardNumber;
+                        const double excessCubeRoot = std::cbrt(supercriticalExcess);
+                        const double nusseltExcess = subgridVerticalNusseltPrefactor *
+                                                     (supercriticalExcess / (1.0 + excessCubeRoot * excessCubeRoot));
+                        rayleighBenardConductance = upperInterfaceConductance * nusseltExcess;
+                    }
                 }
             }
         }

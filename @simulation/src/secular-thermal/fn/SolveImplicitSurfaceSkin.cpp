@@ -10,15 +10,16 @@ namespace derivean::simulation::secularThermal {
 ImplicitSurfaceSkinSolution solveImplicitSurfaceSkinTemperatureKelvin(
     double previousSurfaceTemperatureKelvin, double mantlePotentialTemperatureKelvin, double mantleMeltFraction,
     double absorbedSolarFluxWattsPerSquareMeter, double maximumAllowableGeothermalFluxWattsPerSquareMeter,
-    double stepDeltaSeconds) noexcept {
+    double stepDeltaSeconds, double surfaceGravityMetersPerSecondSquared) noexcept {
     if (!std::isfinite(mantlePotentialTemperatureKelvin) || !std::isfinite(mantleMeltFraction) ||
         !std::isfinite(maximumAllowableGeothermalFluxWattsPerSquareMeter) ||
-        maximumAllowableGeothermalFluxWattsPerSquareMeter < 0.0) {
+        maximumAllowableGeothermalFluxWattsPerSquareMeter < 0.0 ||
+        !std::isfinite(surfaceGravityMetersPerSecondSquared) || surfaceGravityMetersPerSecondSquared < 0.0) {
         return ImplicitSurfaceSkinSolution{};
     }
 
-    const auto exchangeParameters =
-        buildMantleSurfaceExchangeParameters(mantlePotentialTemperatureKelvin, mantleMeltFraction);
+    const auto exchangeParameters = buildMantleSurfaceExchangeParameters(
+        mantlePotentialTemperatureKelvin, mantleMeltFraction, surfaceGravityMetersPerSecondSquared);
     return solveMonotoneSurfaceSkinNewton(
         previousSurfaceTemperatureKelvin, exchangeParameters, absorbedSolarFluxWattsPerSquareMeter,
         mantlePotentialTemperatureKelvin, stepDeltaSeconds,

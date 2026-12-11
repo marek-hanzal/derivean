@@ -2,6 +2,7 @@
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "crust-evolution/fn/ApplyCrustRootDelamination.hpp"
+#include "crust-evolution/fn/ApplyHotspotPlumeVolcanism.hpp"
 #include "crust-evolution/fn/EvaluateCrustBuoyancyAndMelting.hpp"
 #include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
 
@@ -25,6 +26,9 @@ bool applyCrustLocalProcessesAndFinalize(
     const std::size_t cellCount = grid.totalCellCount;
     const bool coupled = thermalCoupling != nullptr;
     const double clampedElapsedEndSeconds = std::max(0.0, elapsedEndSeconds);
+    const auto isNonNegativeBudget = [](double value) noexcept {
+        return std::isfinite(value) && value >= -1.0e-6;
+    };
 
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         auto& cell = crustState.cells[cellIndex];
@@ -41,24 +45,22 @@ bool applyCrustLocalProcessesAndFinalize(
         double newBasaltKilograms = oldBasaltKilograms + transportDeltas.basaltDeltaKilograms[cellIndex];
         double newContinentalKilograms = oldContinentalKilograms + transportDeltas.continentalDeltaKilograms[cellIndex];
         const double newSedimentKilograms = oldSedimentKilograms + transportDeltas.sedimentDeltaKilograms[cellIndex];
-        if (!std::isfinite(newBasaltKilograms) || !std::isfinite(newContinentalKilograms) ||
-            !std::isfinite(newSedimentKilograms) || newBasaltKilograms < -1.0e-6 || newContinentalKilograms < -1.0e-6 ||
-            newSedimentKilograms < -1.0e-6) {
+        if (!isNonNegativeBudget(newBasaltKilograms) || !isNonNegativeBudget(newContinentalKilograms) ||
+            !isNonNegativeBudget(newSedimentKilograms)) {
             return false;
         }
         newBasaltKilograms = std::max(0.0, newBasaltKilograms);
         newContinentalKilograms = std::max(0.0, newContinentalKilograms);
         const double clampedSedimentKilograms = std::max(0.0, newSedimentKilograms);
 
-        double newCrustEnthalpyJoules = 0.0;
-        double newBasaltRadiogenicKilograms = 0.0;
-        double newContinentalRadiogenicKilograms = 0.0;
-        double newSedimentRadiogenicKilograms = 0.0;
-        double newUpperMantleMassKilograms = 0.0;
-        double newUpperMantleEnthalpyJoules = 0.0;
-        double newUpperMantleRadiogenicKilograms = 0.0;
-        double upperSpecificEnthalpyJoulesPerKilogram = 0.0;
-        double upperSpecificRadiogenicRatio = 0.0;
+        double newCrustEnthalpyJoules = 0.0, newBasaltRadiogenicKilograms = 0.0,
+               newContinentalRadiogenicKilograms = 0.0;
+        double newSedimentRadiogenicKilograms = 0.0, newUpperMantleMassKilograms = 0.0;
+        double newUpperMantleEnthalpyJoules = 0.0, newUpperMantleRadiogenicKilograms = 0.0;
+        const double upperSpecificEnthalpyJoulesPerKilogram =
+            coupled ? transportDeltas.upperSpecificEnthalpyJoulesPerKilogram[cellIndex] : 0.0;
+        const double upperSpecificRadiogenicRatio =
+            coupled ? transportDeltas.upperSpecificRadiogenicRatio[cellIndex] : 0.0;
         if (coupled) {
             newCrustEnthalpyJoules = cell.crustColumnEnthalpyJoulesPerSquareMeter * cellArea +
                                      transportDeltas.crustEnthalpyDeltaJoules[cellIndex];
@@ -77,54 +79,15 @@ bool applyCrustLocalProcessesAndFinalize(
             newUpperMantleRadiogenicKilograms =
                 thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter[cellIndex] * cellArea +
                 transportDeltas.upperMantleRadiogenicDeltaKilograms[cellIndex];
-            upperSpecificEnthalpyJoulesPerKilogram = transportDeltas.upperSpecificEnthalpyJoulesPerKilogram[cellIndex];
-            upperSpecificRadiogenicRatio = transportDeltas.upperSpecificRadiogenicRatio[cellIndex];
         }
 
-        // Mantle plume / hotspot decompression volcanism (Sleep 1990; Richards et al. 1989; Crisp 1984):
-        // fresh basalt enters bulk rock age at 0, while underlying plateThermalAgeSeconds stays un-rejuvenated.
-        const auto& thermal = thermalCells[cellIndex];
-        double plumeBasaltKilograms = 0.0;
-        const double currentBasaltThicknessMeters =
-            (newBasaltKilograms * inverseArea) / oceanicBasaltDensityKilogramsPerCubicMeter;
-        if (plateState.cells[cellIndex].plateIdentifier != 0U && thermal.mantleUpwellingVelocityMetersPerSecond > 0.0 &&
-            thermal.mantlePotentialTemperatureKelvin >
-                meanMantlePotentialTemperatureKelvin + hotspotPlumeExcessTemperatureOnsetKelvin &&
-            thermal.mantlePotentialTemperatureKelvin > decompressionMeltOnsetPotentialTemperatureKelvin &&
-            currentBasaltThicknessMeters < hotspotBasalticPlateauCeilingMeters) {
-            const double lidSuppression =
-                std::clamp(1.0 - currentBasaltThicknessMeters / hotspotBasalticPlateauCeilingMeters, 0.0, 1.0);
-            const double thermalDrive =
-                (thermal.mantlePotentialTemperatureKelvin - decompressionMeltOnsetPotentialTemperatureKelvin) /
-                (modernMidOceanRidgePotentialTemperatureKelvin - decompressionMeltOnsetPotentialTemperatureKelvin);
-            const double requestedMass = oceanicBasaltDensityKilogramsPerCubicMeter *
-                                         hotspotVolcanicMeltExtractionEfficiency *
-                                         thermal.mantleUpwellingVelocityMetersPerSecond * thermalDrive *
-                                         lidSuppression * cellArea * subcycleDeltaSeconds;
-            const double ceilingRoomMass = (hotspotBasalticPlateauCeilingMeters - currentBasaltThicknessMeters) *
-                                           oceanicBasaltDensityKilogramsPerCubicMeter * cellArea;
-            const double localUpperLimit =
-                coupled ? std::max(0.0, 0.5 * newUpperMantleMassKilograms) : availableMantleMassKilograms;
-            plumeBasaltKilograms = std::min({std::max(0.0, availableMantleMassKilograms), localUpperLimit,
-                                             ceilingRoomMass, std::max(0.0, requestedMass)});
-            newBasaltKilograms += plumeBasaltKilograms;
-            subcycleRates.mantleToBasaltDeltaKilograms += plumeBasaltKilograms;
-            availableMantleMassKilograms -= plumeBasaltKilograms;
-            if (coupled && plumeBasaltKilograms > 0.0) {
-                const double plumeEnthalpyJoules = plumeBasaltKilograms * upperSpecificEnthalpyJoulesPerKilogram;
-                const double requestedRadiogenicKilograms =
-                    basaltMeltingRadiogenicEnrichmentFactor * plumeBasaltKilograms * upperSpecificRadiogenicRatio;
-                const double plumeRadiogenicKilograms =
-                    std::min(std::max(0.0, transportDeltas.remainingUpperRadiogenicBudgetKilograms[cellIndex]),
-                             std::max(0.0, requestedRadiogenicKilograms));
-                transportDeltas.remainingUpperRadiogenicBudgetKilograms[cellIndex] -= plumeRadiogenicKilograms;
-                newUpperMantleMassKilograms -= plumeBasaltKilograms;
-                newUpperMantleEnthalpyJoules -= plumeEnthalpyJoules;
-                newUpperMantleRadiogenicKilograms -= plumeRadiogenicKilograms;
-                newCrustEnthalpyJoules += plumeEnthalpyJoules;
-                newBasaltRadiogenicKilograms += plumeRadiogenicKilograms;
-            }
-        }
+        const double plumeBasaltKilograms = applyHotspotPlumeVolcanism(
+            plateState.cells[cellIndex].plateIdentifier, thermalCells[cellIndex], meanMantlePotentialTemperatureKelvin,
+            cellArea, inverseArea, subcycleDeltaSeconds, coupled, upperSpecificEnthalpyJoulesPerKilogram,
+            upperSpecificRadiogenicRatio, transportDeltas.remainingUpperRadiogenicBudgetKilograms[cellIndex],
+            availableMantleMassKilograms, newBasaltKilograms, newCrustEnthalpyJoules, newBasaltRadiogenicKilograms,
+            newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms);
+        subcycleRates.mantleToBasaltDeltaKilograms += plumeBasaltKilograms;
 
         // Pressure-gated arclogite & deep lower-crustal root delamination (Green & Ringwood 1967; Kay & Kay 1993;
         // Lee & Anderson 2015; Rudnick & Gao 2003 Table 12). Vanishes identically at g = 0.
@@ -135,27 +98,33 @@ bool applyCrustLocalProcessesAndFinalize(
                 preDelaminationTotalKilograms > 0.0
                     ? std::clamp(newAgeMass / preDelaminationTotalKilograms, 0.0, clampedElapsedEndSeconds)
                     : 0.0;
-            const double delaminatedMaficKilograms = applyPressureGatedDelamination(
+            double anatecticFelsicAddedKilograms = 0.0;
+            const double delaminatedMaficKilograms = applyMaficRootAnatecticFelsicExtraction(
                 newBasaltKilograms, preDelaminationTotalKilograms, cellArea, inverseArea,
-                surfaceGravityMetersPerSecondSquared, arclogiteTransitionPressurePascals, 0.35e9,
-                maficArclogiteDelaminationTimescaleSeconds, subcycleDeltaSeconds, 1.0, coupled,
-                upperSpecificEnthalpyJoulesPerKilogram, newCrustEnthalpyJoules, newBasaltRadiogenicKilograms,
+                surfaceGravityMetersPerSecondSquared, cell.crustMeanTemperatureKelvin, subcycleDeltaSeconds, coupled,
+                upperSpecificEnthalpyJoulesPerKilogram, availableMantleMassKilograms, newContinentalKilograms,
+                newCrustEnthalpyJoules, newBasaltRadiogenicKilograms, newContinentalRadiogenicKilograms,
                 newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
-                transportDeltas.slabCoolingDeltaJoules[cellIndex]);
+                transportDeltas.slabCoolingDeltaJoules[cellIndex], anatecticFelsicAddedKilograms);
+            const double restiteToMantleKilograms = delaminatedMaficKilograms - anatecticFelsicAddedKilograms;
             newBasaltKilograms -= delaminatedMaficKilograms;
-            newAgeMass -= delaminatedMaficKilograms * currentAgeForDelamination;
-            subcycleRates.basaltToMantleRecycledDeltaKilograms += delaminatedMaficKilograms;
-            availableMantleMassKilograms += delaminatedMaficKilograms;
+            newAgeMass -= restiteToMantleKilograms * currentAgeForDelamination;
+            // Only the dense mafic restite returns to the mantle; the juvenile anatectic felsic melt differentiates
+            // strictly inside the crust and must not inflate directional crust<->mantle exchange totals.
+            subcycleRates.basaltToMantleRecycledDeltaKilograms += restiteToMantleKilograms;
 
+            // Felsic crust floats above dense mafic lower crust, so its base lithostatic pressure is set strictly by
+            // sediment + felsic overburden rather than underlying basalt roots (Kay & Kay 1993; Lee & Anderson 2015).
             const double postMaficTotalKilograms =
                 newBasaltKilograms + newContinentalKilograms + clampedSedimentKilograms;
+            const double felsicBaseOverburdenKilograms = newContinentalKilograms + clampedSedimentKilograms;
             const double delaminatedDeepKilograms = applyPressureGatedDelamination(
-                newContinentalKilograms, postMaficTotalKilograms, cellArea, inverseArea,
-                surfaceGravityMetersPerSecondSquared, deepLowerCrustDelaminationPressurePascals, 0.25e9,
-                deepLowerCrustDelaminationTimescaleSeconds, subcycleDeltaSeconds,
-                deepLowerCrustDelaminationRadiogenicRetentionFraction, coupled, upperSpecificEnthalpyJoulesPerKilogram,
-                newCrustEnthalpyJoules, newContinentalRadiogenicKilograms, newUpperMantleMassKilograms,
-                newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
+                newContinentalKilograms, felsicBaseOverburdenKilograms, postMaficTotalKilograms, cellArea, inverseArea,
+                surfaceGravityMetersPerSecondSquared, deepLowerCrustDelaminationPressurePascals,
+                deepLowerCrustExcessPressureScalePascals, deepLowerCrustDelaminationTimescaleSeconds,
+                subcycleDeltaSeconds, deepLowerCrustDelaminationRadiogenicRetentionFraction, coupled,
+                upperSpecificEnthalpyJoulesPerKilogram, newCrustEnthalpyJoules, newContinentalRadiogenicKilograms,
+                newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
                 transportDeltas.slabCoolingDeltaJoules[cellIndex]);
             newContinentalKilograms -= delaminatedDeepKilograms;
             newAgeMass -= delaminatedDeepKilograms * currentAgeForDelamination;
@@ -181,26 +150,22 @@ bool applyCrustLocalProcessesAndFinalize(
                 newContinentalRadiogenicKilograms = 0.0;
                 newSedimentRadiogenicKilograms = 0.0;
             } else {
-                if (newBasaltKilograms <= 0.0) {
-                    newUpperMantleRadiogenicKilograms += newBasaltRadiogenicKilograms;
-                    newBasaltRadiogenicKilograms = 0.0;
-                }
-                if (newContinentalKilograms <= 0.0) {
-                    newUpperMantleRadiogenicKilograms += newContinentalRadiogenicKilograms;
-                    newContinentalRadiogenicKilograms = 0.0;
-                }
-                if (clampedSedimentKilograms <= 0.0) {
-                    newUpperMantleRadiogenicKilograms += newSedimentRadiogenicKilograms;
-                    newSedimentRadiogenicKilograms = 0.0;
-                }
+                const auto reclaimEmptyRadiogenic = [&](double componentMass, double& componentRadiogenic) noexcept {
+                    if (componentMass <= 0.0) {
+                        newUpperMantleRadiogenicKilograms += componentRadiogenic;
+                        componentRadiogenic = 0.0;
+                    }
+                };
+                reclaimEmptyRadiogenic(newBasaltKilograms, newBasaltRadiogenicKilograms);
+                reclaimEmptyRadiogenic(newContinentalKilograms, newContinentalRadiogenicKilograms);
+                reclaimEmptyRadiogenic(clampedSedimentKilograms, newSedimentRadiogenicKilograms);
             }
             if (!std::isfinite(newUpperMantleMassKilograms) || newUpperMantleMassKilograms <= 0.0 ||
                 !std::isfinite(newUpperMantleEnthalpyJoules) || newUpperMantleEnthalpyJoules < 0.0 ||
-                !std::isfinite(newUpperMantleRadiogenicKilograms) || newUpperMantleRadiogenicKilograms < -1.0e-6 ||
-                !std::isfinite(newCrustEnthalpyJoules) || newCrustEnthalpyJoules < -1.0e-6 ||
-                !std::isfinite(newBasaltRadiogenicKilograms) || newBasaltRadiogenicKilograms < -1.0e-6 ||
-                !std::isfinite(newContinentalRadiogenicKilograms) || newContinentalRadiogenicKilograms < -1.0e-6 ||
-                !std::isfinite(newSedimentRadiogenicKilograms) || newSedimentRadiogenicKilograms < -1.0e-6) {
+                !isNonNegativeBudget(newUpperMantleRadiogenicKilograms) ||
+                !isNonNegativeBudget(newCrustEnthalpyJoules) || !isNonNegativeBudget(newBasaltRadiogenicKilograms) ||
+                !isNonNegativeBudget(newContinentalRadiogenicKilograms) ||
+                !isNonNegativeBudget(newSedimentRadiogenicKilograms)) {
                 return false;
             }
             thermalCoupling->upperMantleColumnMassesKilogramsPerSquareMeter[cellIndex] =

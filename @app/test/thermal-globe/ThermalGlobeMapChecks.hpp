@@ -52,8 +52,8 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     };
     auto flatCamera = camera;
     flatCamera.orbitalFlatMapEnabled = true;
-    flatCamera.orbitalFlatCenterLonRadians = std::atan2(-direction.z, direction.x);
-    flatCamera.orbitalFlatCenterLatRadians = std::asin(direction.y);
+    flatCamera.orbitalFlatCenterLongitudeRadians = std::atan2(-direction.z, direction.x);
+    flatCamera.orbitalFlatCenterLatitudeRadians = std::asin(direction.y);
     const bool temperatureMatches = readsLandingCell(camera, ThermalState, map.temperature) &&
                                     readsLandingCell(flatCamera, ThermalState, map.temperature);
     const bool fluxMatches = readsLandingCell(camera, GeothermalHeatFlux, map.geothermalHeatFlux) &&
@@ -104,8 +104,8 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     const int sphereWidth = strokeWidth(edgeCamera);
     edgeCamera.orbitalDistanceUnits = 12.0f;
     const int sphereZoomedWidth = strokeWidth(edgeCamera);
-    flatCamera.orbitalFlatCenterLonRadians = -edgeCamera.orbitalAzimuthRadians;
-    flatCamera.orbitalFlatCenterLatRadians = edgeCamera.orbitalElevationRadians;
+    flatCamera.orbitalFlatCenterLongitudeRadians = -edgeCamera.orbitalAzimuthRadians;
+    flatCamera.orbitalFlatCenterLatitudeRadians = edgeCamera.orbitalElevationRadians;
     const int flatWidth = strokeWidth(flatCamera);
     flatCamera.orbitalFlatZoom = 3.0f;
     const int flatZoomedWidth = strokeWidth(flatCamera);

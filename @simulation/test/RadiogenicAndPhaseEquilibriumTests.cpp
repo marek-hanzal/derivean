@@ -3,9 +3,11 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 
 namespace derivean::simulation::test {
@@ -27,10 +29,7 @@ void verifyRadiogenicHeating(int& failureCount) {
     const double powerYear0 = interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfiguration, 0.0);
     const double powerPresent = interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(
         interiorConfiguration, interiorConfiguration.radiogenicReferenceAgeSeconds);
-    const double earthSurfaceArea = 4.0 * std::numbers::pi * 6371000.0 * 6371000.0;
-    const double bulkSilicateEarthMass = earthSurfaceArea *
-                                         interiorConfiguration.mantleReferenceDensityKilogramsPerCubicMeter *
-                                         interiorConfiguration.mantleEffectiveThermalThicknessMeters;
+    const double bulkSilicateEarthMass = secularThermal::mantleTotalMassKilograms;
     const double powerYear0Terawatts = (powerYear0 * bulkSilicateEarthMass) * 1.0e-12;
     const double powerPresentTerawatts = (powerPresent * bulkSilicateEarthMass) * 1.0e-12;
     const double energyFirstHundredMillionYears = interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
@@ -71,23 +70,23 @@ void verifyRadiogenicHeating(int& failureCount) {
 
     interior::PlanetInteriorConfiguration disabledRadiogenicConfiguration = interiorConfiguration;
     disabledRadiogenicConfiguration.enableRadiogenicDecay = false;
-    const double deltaTemperature = interior::computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
-        interiorConfiguration, 0.0, 100.0e6 * secondsPerJulianYear);
-    const double expectedDeltaTemperature =
-        energyFirstHundredMillionYears / interiorConfiguration.mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
+    const double quietNan = std::numeric_limits<double>::quiet_NaN();
     const bool lowLevelRadiogenicValid =
         std::abs(doubledPower - 2.0e-12) < 1.0e-26 &&
         std::abs(integralBelow - analyticBelow) < 1.0e-12 * analyticBelow &&
         std::abs(integralAbove - analyticAbove) < 1.0e-12 * analyticAbove &&
         interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(disabledRadiogenicConfiguration, 0.0) == 0.0 &&
+        interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfiguration, quietNan) == 0.0 &&
         interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(interiorConfiguration, 0.0, 0.0) == 0.0 &&
         interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(interiorConfiguration, 0.0, -10.0) == 0.0 &&
-        std::abs(deltaTemperature - expectedDeltaTemperature) < 1.0e-12 * expectedDeltaTemperature;
+        interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(interiorConfiguration, quietNan, 10.0) ==
+            0.0 &&
+        interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(interiorConfiguration, 0.0, quietNan) == 0.0;
     requireCondition(failureCount,
                      powerYear0Terawatts > 90.0 && powerYear0Terawatts < 130.0 && powerPresentTerawatts > 18.0 &&
                          powerPresentTerawatts < 24.0 && radiogenicSemigroupError < 1.0e-14 && lowLevelRadiogenicValid,
                      "4-isotope BSE radiogenic power (~105 TW -> ~20.9 TW), half-life law, Taylor/expm1 continuity, "
-                     "and dE/c_p hold");
+                     "and non-finite guards hold");
 }
 
 void verifyPhaseEquilibriumInvariants(int& failureCount) {

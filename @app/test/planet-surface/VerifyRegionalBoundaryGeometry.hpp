@@ -140,11 +140,11 @@ namespace derivean::application::test {
     const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
         simulation::sphere::standardPlanetarySubdivisionLevel, surfaceRadiusMeters);
     const auto& edge = grid->edges.front();
-    const auto toVec3 = [](simulation::math::Vector3Double value) {
+    const auto toVector3Double = [](simulation::math::Vector3Double value) {
         return glm::dvec3{value.coordinateX, value.coordinateY, value.coordinateZ};
     };
-    const glm::dvec3 firstDirection = toVec3(grid->cellDirections[edge.firstCellIndex]);
-    const glm::dvec3 secondDirection = toVec3(grid->cellDirections[edge.secondCellIndex]);
+    const glm::dvec3 firstDirection = toVector3Double(grid->cellDirections[edge.firstCellIndex]);
+    const glm::dvec3 secondDirection = toVector3Double(grid->cellDirections[edge.secondCellIndex]);
     const glm::dvec3 edgeMidpoint = glm::normalize(firstDirection + secondDirection);
     const glm::dvec3 edgeNormal = glm::normalize(secondDirection - firstDirection);
     const glm::dvec3 edgeTangent = glm::normalize(glm::cross(edgeMidpoint, edgeNormal));

@@ -2,8 +2,8 @@
 
 #include "thermal-globe/ThermalGlobeBuffers.slang"
 
-float3 directionFromThermalMapCoordinates(float2 latitudeLongitudeDegrees) {
-    const float2 angle = radians(latitudeLongitudeDegrees);
+float3 directionFromThermalMapCoordinates(float2 longitudeLatitudeDegrees) {
+    const float2 angle = radians(longitudeLatitudeDegrees);
     return float3(cos(angle.y) * cos(angle.x), sin(angle.y), -cos(angle.y) * sin(angle.x));
 }
 

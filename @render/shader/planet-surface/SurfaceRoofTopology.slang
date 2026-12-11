@@ -20,9 +20,9 @@ SurfaceRoofVertex readSurfaceRoofVertex(uint vertexIdentifier, int cellsPerSide,
     const uint roofCell = triangle / 2u;
     int2 cell = int2(roofCell % uint(cellsPerSide), roofCell / uint(cellsPerSide));
     if (extraTriangle) {
-        const int maxCell = cellsPerSide - 1;
-        const int2 perimeterCells[4] = {int2(0, outerCell), int2(maxCell, outerCell),
-            int2(outerCell, 0), int2(outerCell, maxCell)};
+        const int maximumCellIndex = cellsPerSide - 1;
+        const int2 perimeterCells[4] = {int2(0, outerCell), int2(maximumCellIndex, outerCell),
+            int2(outerCell, 0), int2(outerCell, maximumCellIndex)};
         cell = perimeterCells[outerSide];
     }
 

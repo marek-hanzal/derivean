@@ -19,8 +19,17 @@ math::Vector3Double highestDiscDirection(const math::Vector3Double& center, doub
     if (computeDotProduct(center, up) >= cosineRadius) {
         return up;
     }
-    return addVectors(scaleVector(center, cosineRadius),
-                      scaleVector(normalizeVector(projectOntoTangentPlane(up, center)), sineRadius));
+    const Vector3Double projected = projectOntoTangentPlane(up, center);
+    Vector3Double tangentDirection{};
+    if (computeVectorLengthSquared(projected) > 0.0) {
+        tangentDirection = normalizeVector(projected);
+    } else {
+        // When the disc center lies directly at nadir (-up), every rim point shares the same altitude.
+        const Vector3Double referenceAxis =
+            std::abs(center.coordinateX) < 0.9 ? Vector3Double{1.0, 0.0, 0.0} : Vector3Double{0.0, 1.0, 0.0};
+        tangentDirection = normalizeVector(computeCrossProduct(center, referenceAxis));
+    }
+    return addVectors(scaleVector(center, cosineRadius), scaleVector(tangentDirection, sineRadius));
 }
 
 bool isOccultedRegionAboveHorizon(const SolarDiscOccultation& observation, const math::Vector3Double& observerToMoon,

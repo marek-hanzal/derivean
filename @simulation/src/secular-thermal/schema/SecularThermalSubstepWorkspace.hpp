@@ -34,6 +34,7 @@ struct SecularThermalSubstepWorkspace {
     std::vector<ImplicitSurfaceSkinSolution> skinSolutions;
     std::vector<SecularThermalCellState> candidateCells;
     std::vector<tectonicPlates::PlateEdgeCrustForcing> edgeCrustForcings;
+    std::vector<double> cellCrustGravitationalPotentials;
     tectonicPlates::TectonicPlatePlanetState candidateTectonicPlates{};
     crustEvolution::CrustPlanetState candidateCrust{};
     crustEvolution::CrustSubcycleWorkspace crustSubcycleWorkspace{};

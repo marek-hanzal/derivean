@@ -38,7 +38,7 @@ inline constexpr double minimumMechanicalLithosphereThicknessMeters = 5'000.0;
 // Strain-weakening & thermal damage-healing memory (qualitatively motivated by Bercovici & Ricard 2012;
 // Foley, Bercovici & Landuyt 2012; DeRivean continuum closure timescales and thresholds):
 // - Intact-to-damaged strength reduction factor 0.80 (fully damaged fault retains 20% residual friction).
-// - Damage growth timescale 6 Myr at twice yield stress; thermal healing timescale 45 Myr at 1,620 K reference mantle
+// - Damage growth timescale 6 Myr at twice yield stress; thermal healing timescale 45 Myr at 1,600 K reference mantle
 //   with Arrhenius activation temperature 18,000 K.
 // - Edge rupture threshold D >= 0.50 separates broken plate-boundary zones from intact plate interiors.
 inline constexpr double lithosphereDamageWeakeningFraction = 0.80;

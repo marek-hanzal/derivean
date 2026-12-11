@@ -34,8 +34,8 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(const PlanetaryOrbi
     // so solar arc endpoints align seamlessly with evaluatePlanetaryAstronomy across 1-day rollovers at 4.5 Gyr (#80,
     // #132).
     const DoubleDoubleValue zero = makeDoubleDouble(0.0);
-    const DoubleDoubleValue startElapsedDoubleDouble =
-        maxDoubleDouble(makeDoubleDoubleFromSum(clampedStartClock.epochSeconds, clampedStartClock.localSeconds), zero);
+    const DoubleDoubleValue startElapsedDoubleDouble = maximumDoubleDouble(
+        makeDoubleDoubleFromSum(clampedStartClock.epochSeconds, clampedStartClock.localSeconds), zero);
     const DoubleDoubleValue startAgeDoubleDouble = addDoubleDouble(
         makeDoubleDouble(std::max(0.0, configuration.initialEpochAgeSeconds)), startElapsedDoubleDouble);
     double ignoredDistanceMeters = 0.0;

@@ -92,7 +92,7 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
     state.totalGeothermalPowerWatts = geothermalPowerSum;
     state.meanGeothermalHeatFluxWattsPerSquareMeter = geothermalPowerSum * inverseTotalArea;
     state.meanMantleToCrustHeatFluxWattsPerSquareMeter = mantleToCrustPowerSum * inverseTotalArea;
-    state.meanMantleMeltFraction = meltFractionSum / grid.totalSurfaceAreaSquareMeters;
+    state.meanMantleMeltFraction = meltFractionSum * inverseTotalArea;
     state.core.coreMantleBoundaryTotalPowerWatts = corePowerSum;
     // RMS and peak horizontal mantle speeds are owned solely by commitMantleConvectionVelocityField /
     // solveMantleConvectionVelocityField so diagnostic summaries never mutate canonical substep-selection inputs.
@@ -179,7 +179,9 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
         astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, solarAgeSeconds).solarConstantWattsPerSquareMeter;
 
     const double elapsedYears = state.elapsedSeconds / chronology::secondsPerJulianYear;
-    state.isMagmaOceanLockedUp = state.meanMantleMeltFraction <= magmaOceanRheologicalLockupMeltFraction;
+    state.isMagmaOceanLockedUp =
+        isPlanetarySurfaceLockedUp(state.meanMantleMeltFraction, state.magmaOceanLockupAgeYears.has_value(),
+                                   state.crust.meanCrustThicknessMeters, state.meanCrustTemperatureKelvin);
     if (state.isMagmaOceanLockedUp && !state.magmaOceanLockupAgeYears.has_value()) {
         state.magmaOceanLockupAgeYears = elapsedYears;
     }

@@ -113,25 +113,35 @@ double computeCoreToSurfaceAreaRatio(double planetSurfaceAreaSquareMeters) noexc
     return coreMantleBoundarySurfaceAreaSquareMeters / planetSurfaceAreaSquareMeters;
 }
 
-double computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(double coreMantleBoundaryTemperatureKelvin,
-                                                                     double mantlePotentialTemperatureKelvin,
-                                                                     double mantleMeltFraction,
-                                                                     double coreToSurfaceAreaRatio,
-                                                                     double* temperatureJumpDerivativeOut) noexcept {
+double computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(
+    double coreMantleBoundaryTemperatureKelvin, double mantlePotentialTemperatureKelvin, double mantleMeltFraction,
+    double coreToSurfaceAreaRatio, double* temperatureJumpDerivativeOut,
+    double surfaceGravityMetersPerSecondSquared) noexcept {
     if (!std::isfinite(coreMantleBoundaryTemperatureKelvin) || !std::isfinite(mantlePotentialTemperatureKelvin) ||
-        !std::isfinite(coreToSurfaceAreaRatio) || coreToSurfaceAreaRatio <= 0.0) {
+        !std::isfinite(coreToSurfaceAreaRatio) || coreToSurfaceAreaRatio <= 0.0 ||
+        !std::isfinite(surfaceGravityMetersPerSecondSquared) || surfaceGravityMetersPerSecondSquared < 0.0) {
         if (temperatureJumpDerivativeOut != nullptr) {
             *temperatureJumpDerivativeOut = 0.0;
         }
         return 0.0;
     }
 
-    const double mantleBaseTemperatureKelvin = mantlePotentialTemperatureKelvin * mantleAdiabaticBaseTemperatureRatio;
+    const double adiabaticBaseRatio = computeMantleAdiabaticBaseTemperatureRatio(surfaceGravityMetersPerSecondSquared);
+    if (!std::isfinite(adiabaticBaseRatio)) {
+        if (temperatureJumpDerivativeOut != nullptr) {
+            *temperatureJumpDerivativeOut = 0.0;
+        }
+        return 0.0;
+    }
+    const double mantleBaseTemperatureKelvin = mantlePotentialTemperatureKelvin * adiabaticBaseRatio;
     const double temperatureJumpKelvin = coreMantleBoundaryTemperatureKelvin - mantleBaseTemperatureKelvin;
+    const double gravityRatio = surfaceGravityMetersPerSecondSquared / gravity::standardGravityMetersPerSecondSquared;
+    const double convectiveGravityScale =
+        gravityRatio > 0.0 ? (gravityRatio == 1.0 ? 1.0 : std::cbrt(gravityRatio)) : 0.0;
     const double conductiveSurfaceConductance =
         coreMantleBoundaryConductiveTransferCoefficientWattsPerSquareMeterKelvin * coreToSurfaceAreaRatio;
     const double convectiveSurfacePrefactor = coreMantleBoundaryConvectiveTransferCoefficientWattsPerSquareMeterKelvin *
-                                              coreToSurfaceAreaRatio *
+                                              coreToSurfaceAreaRatio * convectiveGravityScale *
                                               computeCoreMantleBoundaryMagmaBoost(mantleMeltFraction) /
                                               std::cbrt(coreMantleBoundaryReferenceTemperatureDifferenceKelvin);
 

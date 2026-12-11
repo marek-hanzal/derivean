@@ -67,7 +67,9 @@ void buildIcosahedralSubdivision(VoronoiSphereGrid& grid, std::uint32_t refineme
     buildBaseIcosahedron(vertices, currentLevelTriangles);
 
     // Build hierarchical subdivision tree simultaneously so point location runs in O(log(cellCount)).
-    grid.hierarchyNodes.reserve(120000U);
+    // Exact geometric sum of tree nodes across levels 0..refinementPasses: 20 * (4^(L+1) - 1) / 3.
+    const std::size_t exactHierarchyNodeCount = (20ULL * ((1ULL << (2U * (refinementPasses + 1U))) - 1ULL)) / 3ULL;
+    grid.hierarchyNodes.reserve(exactHierarchyNodeCount);
     std::vector<std::uint32_t> currentLevelNodeIndices;
     currentLevelNodeIndices.reserve(20U);
     for (std::uint32_t rootIndex = 0; rootIndex < 20U; ++rootIndex) {

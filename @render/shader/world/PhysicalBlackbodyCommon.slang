@@ -1,8 +1,7 @@
 #pragma once
 // Shared Planck (1901) + Wyman, Sloan & Shirley (2013) CIE 1931 380-780 nm 16-bin quadrature
-// blackbody emission helper for ContinuumSurface.frag.slang and SkyDome.frag.slang (76 lines).
+// blackbody emission helper for ThermalGlobe.vert.slang (matching ComputeSurfaceEmissionRadiance.cpp).
 
-static const float kBlackbodyReferenceTemperatureKelvin = 1800.0;
 static const float kBlackbodyReferenceLinearLuminanceAt1800K = 5.8013436e-5;
 // Visual exposure choice [linear radiance units]: CIE Rec. 709 luminance at 1800 K calibrated for
 // AgX 16.5 EV magma headroom (yields linear sRGB {1.462, 0.320, 0.000} at 1800 K).

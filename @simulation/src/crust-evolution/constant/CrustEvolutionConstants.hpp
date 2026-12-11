@@ -37,7 +37,8 @@ inline constexpr double sedimentThermalConductivityWattsPerMeterKelvin = 1.8;
 
 // Incompatible Heat-Producing Element (U, Th, K) partitioning between Bulk Silicate Earth (BSE) mantle and crust
 // (McDonough & Sun 1995; Rudnick & Gao 2003; Workman & Hart 2005; Arevalo & McDonough 2010; Dye 2012):
-// - Partial melting into MORB/OIB basalt enriches U/Th/K ~3x over depleted upper mantle (~0.1-0.2 TW globally).
+// - Partial melting into MORB/OIB basalt enriches U/Th/K ~3x over moderately depleted upper mantle (~0.1-0.2 TW
+//   globally; Arevalo & McDonough 2010; Workman & Hart 2005).
 // - Intracrustal differentiation concentrates U/Th/K in upper/middle granitic crust while leaving dense lower-crustal
 //   granulite roots strongly depleted (Rudnick & Gao 2003 Table 12: lower continental crust heat production ~0.19
 //   uW/m^3 vs bulk ~0.79 uW/m^3 -> 0.24x bulk continental layer).
@@ -60,10 +61,14 @@ inline constexpr double halfSpaceCoolingThicknessFactor = 2.32;
 // Anderson 1981; Turcotte & Schubert 2014 Ch. 6 §6.22).
 inline constexpr double upperMantleSlabPullDepthMeters = 670'000.0;
 
-// Garnet-pyroxenite arclogite transition pressure (Green & Ringwood 1967; Cloos 1993; Kay & Kay 1993;
-// Lee & Anderson 2015): hydrous arc mafic roots crystallize dense garnet-pyroxenite arclogite (> 3,400 kg/m^3)
-// starting around ~1.0 GPa (~34-36 km burial at 1g). Depends on lithostatic pressure P = columnMass * g and vanishes
-// identically at g = 0.
+// Garnet-in / arclogite transition pressures (Green & Ringwood 1967 Fig. 6; Cloos 1993; Kay & Kay 1993;
+// Lee & Anderson 2015):
+// - Cool thickened mafic crust (~700 C base) crosses the garnet-in gabbro-to-garnet-granulite/eclogite densification
+//   boundary around ~0.70 GPa (~24.2 km basalt at 1g), keeping <= 22 km oceanic plateaus untransformed and buoyant
+//   (Cloos 1993) while enabling >= 29 km Archean basaltic roots to densify and initiate subduction.
+// - Hot arc/lower-crustal mafic cumulates (~1,000-1,100 C) founder as dense garnet-pyroxenite arclogite above
+//   ~1.0 GPa (~34.5 km burial at 1g; Lee & Anderson 2015). Both depend on P = columnMass * g and vanish at g = 0.
+inline constexpr double garnetGranuliteTransitionPressurePascals = 0.70e9;
 inline constexpr double arclogiteTransitionPressurePascals = 1.0e9;
 
 // --- 2. DeRivean Continuum Closures, Calibration & Numerical Budgets ---
@@ -96,6 +101,7 @@ inline constexpr double maximumSlabPullForcePerMeterNewtons = 8.0e12;
 // 50 km so Himalayan-scale sutures stall convergence and redistribute shortening laterally rather than forming spikes).
 inline constexpr double continentalCollisionResistanceMultiplier = 2.5;
 inline constexpr double overthickenedCollisionResistanceThicknessMeters = 50'000.0;
+inline constexpr double overthickenedCollisionResistanceScaleMeters = 20'000.0;
 inline constexpr double maximumContinentalCollisionResistanceMultiplier = 6.0;
 
 // Subduction arc felsic differentiation & continental margin recycling balance
@@ -123,20 +129,25 @@ inline constexpr double orogenicLateralSpreadingNonlinearThicknessScaleMeters = 
 inline constexpr double collisionalStackingSofteningThicknessMeters = 50'000.0;
 inline constexpr double collisionalStackingSofteningScaleMeters = 12'000.0;
 
-// Pressure-gated arclogite / lower-crust delamination back into the mantle (Kay & Kay 1993; Lee & Anderson 2015):
+// Pressure-gated arclogite / lower-crust delamination back into the mantle (Kay & Kay 1993; Foley et al. 2002;
+// Rapp et al. 2003; Johnson et al. 2014; Lee & Anderson 2015):
 // - Dense mafic/basaltic lower-crustal cumulates buried past the 1.0 GPa arclogite boundary founder on a 12 Myr scale
-//   (accelerated linearly with excess pressure above 1.0 GPa), purifying arcs into felsic continents while leaving
-//   buoyant felsic rock intact.
+//   (accelerated linearly with excess pressure above 1.0 GPa); hot buried Archean mafic roots (>= 1,050 K) undergo
+//   1% hydrous partial melting into juvenile TTG felsic protocrust while dense eclogite restite founders.
 // - Ultra-deep collisional lower-crust roots exceeding 1.6 GPa (~59 km at 1g) founder on an 8 Myr scale.
 // Both vanish identically at g = 0 because lithostatic pressure P = columnMass * g = 0.
 inline constexpr double deepLowerCrustDelaminationPressurePascals = 1.6e9;
+inline constexpr double maficArclogiteExcessPressureScalePascals = 0.35e9;
+inline constexpr double deepLowerCrustExcessPressureScalePascals = 0.25e9;
 inline constexpr double maficArclogiteDelaminationTimescaleSeconds = 12.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double deepLowerCrustDelaminationTimescaleSeconds = 8.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double maficRootAnatexisTemperatureThresholdKelvin = 1'050.0;
+inline constexpr double maficRootAnatexisFelsicConversionFraction = 0.01;
 
 // Mantle plume / hotspot basaltic volcanism (Richards, Duncan & Courtillot 1989; Sleep 1990; Crisp 1984):
-// hot upwelling plumes (>= +50 K above mean upper mantle) extract decompression basalt up to a shallow
+// hot upwelling plumes (>= +100 K above mean upper mantle, Sleep 1990) extract decompression basalt up to a shallow
 // lithospheric-lid ceiling (~22 km, comparable to Iceland / Ontong Java) at 0.2% of broad-cell upwelling flux.
-inline constexpr double hotspotPlumeExcessTemperatureOnsetKelvin = 50.0;
+inline constexpr double hotspotPlumeExcessTemperatureOnsetKelvin = 100.0;
 inline constexpr double hotspotVolcanicMeltExtractionEfficiency = 0.002;
 inline constexpr double hotspotBasalticPlateauCeilingMeters = 22'000.0;
 

@@ -82,14 +82,16 @@ int runSecularThermalAtomicityTests() {
                                       interiorConfiguration, substepScratch);
     const bool extremeSkinBitUnchanged = areSecularStatesBitIdentical(extremeSkinFailState, extremeSkinReference);
 
-    // Late tectonic overflow (locked nonuniform lid + g=1e308, convection off, representable 1.0 s step > 0.0625 s ULP)
-    // must pass with tectonics off, and reject inside tectonics while leaving state bit-identical when tectonics is on.
-    auto tectonicOverflowReference = initializeSecularThermalPlanet(
-        {.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel, .enableMantleConvection = false});
+    // Late tectonic failure (locked lid + NaN edge damage) must pass with tectonics off, and reject inside tectonics
+    // while leaving state bit-identical when tectonics is on.
+    auto tectonicOverflowReference = initializeSecularThermalPlanet({
+        .subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel,
+        .enableMantleConvection = false,
+    });
     const bool reachedLockedLid =
         advanceSecularThermalPlanet(tectonicOverflowReference, 10.0e6 * chronology::secondsPerJulianYear) &&
         tectonicOverflowReference.isMagmaOceanLockedUp;
-    tectonicOverflowReference.configuration.surfaceGravityMetersPerSecondSquared = 1.0e308;
+    tectonicOverflowReference.tectonicPlates.edges[0U].damage = std::numeric_limits<double>::quiet_NaN();
     constexpr double lateStepSeconds = 1.0;
     const double lateEndSeconds = tectonicOverflowReference.elapsedSeconds + lateStepSeconds;
     SecularThermalSubstepWorkspace overflowScratch(tectonicOverflowReference.cells.size());
@@ -269,17 +271,18 @@ int runSecularThermalAtomicityTests() {
     // Representable short-step leak (2^54 J = 8 ULPs dropped completely) must report -1.0 relative residual and fail,
     // while a sub-ULP step (2^50 J = 0.5 ULP of 2^103) stays within the 2-ULP stored-energy rounding floor.
     const double representableShortSolar = std::ldexp(1.0, 54);
-    const double subUlpShortSolar = std::ldexp(1.0, 50);
+    const double subUnitInLastPlaceShortSolar = std::ldexp(1.0, 50);
     SecularThermalEnergyLedger shortLeakLedger{};
-    SecularThermalEnergyLedger subUlpLedger{};
+    SecularThermalEnergyLedger subUnitInLastPlaceLedger{};
     const bool shortStepDistinctionValid =
         tryAdvanceSecularSubstepLedger(syntheticLedger, initialEnergy, 0.0, 0.0, representableShortSolar, 0.0, 0.0,
                                        shortLeakLedger) &&
         shortLeakLedger.lastSubstepRelativeEnergyResidual == -1.0 &&
         !shortLeakLedger.allSubstepsWithinEnergyTolerance && !shortLeakLedger.energyBalanceWithinTolerance &&
-        tryAdvanceSecularSubstepLedger(syntheticLedger, initialEnergy, 0.0, 0.0, subUlpShortSolar, 0.0, 0.0,
-                                       subUlpLedger) &&
-        subUlpLedger.allSubstepsWithinEnergyTolerance && subUlpLedger.energyBalanceWithinTolerance;
+        tryAdvanceSecularSubstepLedger(syntheticLedger, initialEnergy, 0.0, 0.0, subUnitInLastPlaceShortSolar, 0.0, 0.0,
+                                       subUnitInLastPlaceLedger) &&
+        subUnitInLastPlaceLedger.allSubstepsWithinEnergyTolerance &&
+        subUnitInLastPlaceLedger.energyBalanceWithinTolerance;
 
     SecularThermalEnergyLedger untouchedOutput = afterL1First;
     const bool nanRejected = !tryAdvanceSecularSubstepLedger(syntheticLedger, std::numeric_limits<double>::quiet_NaN(),
@@ -295,6 +298,21 @@ int runSecularThermalAtomicityTests() {
             !corruptedLedger.energyBalanceWithinTolerance,
         "Ledger gates independently catch sign-cancelling L1 drift, isolated step spikes, representable short-step "
         "leaks vs sub-ULP rounding, and non-finite inputs atomically");
+
+    // 6. Finite over-tolerance ledger rejection in executeSecularThermalSubstep rolls back state bit-identically.
+    auto overToleranceReference = initializeSecularThermalPlanet({
+        .subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel,
+    });
+    overToleranceReference.ledger.initialTotalEnergyJoules += 1.0e26;
+    auto overToleranceCandidate = overToleranceReference;
+    SecularThermalSubstepWorkspace overToleranceScratch(overToleranceCandidate.cells.size());
+    auto overToleranceInterior = overToleranceCandidate.configuration.interiorConfiguration;
+    overToleranceInterior.enableRadiogenicDecay = overToleranceCandidate.configuration.enableRadiogenicHeating;
+    const bool overToleranceRejected = !executeSecularThermalSubstep(
+        overToleranceCandidate, 1.0e10, 1.0e10, orbitConfiguration, overToleranceInterior, overToleranceScratch);
+    const bool overToleranceBitIdentical = areSecularStatesBitIdentical(overToleranceCandidate, overToleranceReference);
+    requireSimulationCondition(failureCount, overToleranceRejected && overToleranceBitIdentical,
+                               "Finite over-tolerance thermal ledger step rejects atomically without mutating state");
     return failureCount;
 }
 

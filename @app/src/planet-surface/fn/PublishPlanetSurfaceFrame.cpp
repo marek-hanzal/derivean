@@ -135,7 +135,8 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
         .failed = session.failed,
         .benchmark = liveBenchmark,
         .probedCell = probedCell,
-        .secularThermal = buildSecularThermalDiagnosticsReading(session.secularThermalState, probedCell.unitDirection),
+        .secularThermal = buildSecularThermalDiagnosticsReading(session.secularThermalState, probedCell.unitDirection,
+                                                                probedCell.secularCellIndex),
     });
     if (session.inspector->planetSurfaceInspectorVisible()) {
         session.inspector->publishPlanetSurfaceReadings({

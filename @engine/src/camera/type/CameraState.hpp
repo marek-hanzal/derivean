@@ -6,14 +6,14 @@ namespace derivean::engine::camera {
 
 struct CameraState {
     // Orbital planet preview state (3D sphere + 2:1 equirectangular flat map, unlit toggle & live GPU diagnostic
-    // overlays).
-    float orbitalAzimuthRadians = 0.55f;
+    // overlays). Double-precision azimuth prevents cumulative spin-tracking drift across sub-second publications.
+    double orbitalAzimuthRadians = 0.55;
     float orbitalElevationRadians = 0.30f;
     float orbitalDistanceUnits = 26.0f;
     bool orbitalUnlitEnabled = false;
     bool orbitalFlatMapEnabled = false;
-    float orbitalFlatCenterLonRadians = 0.0f;
-    float orbitalFlatCenterLatRadians = 0.0f;
+    float orbitalFlatCenterLongitudeRadians = 0.0f;
+    float orbitalFlatCenterLatitudeRadians = 0.0f;
     float orbitalFlatZoom = 1.0f;
     OrbitalDiagnosticOverlayMode orbitalDiagnosticOverlayMode = OrbitalDiagnosticOverlayMode::NaturalSurface;
 

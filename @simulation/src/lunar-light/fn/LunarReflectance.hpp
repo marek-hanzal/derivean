@@ -11,7 +11,7 @@ namespace derivean::simulation::astronomy {
 inline constexpr double lunarGeometricAlbedo = 0.12;
 
 [[nodiscard]] inline double computeLunarScatteringPhaseFactor(double phaseAngleRadians) noexcept {
-    if (phaseAngleRadians == 0.0) {
+    if (!std::isfinite(phaseAngleRadians) || phaseAngleRadians <= 0.0) {
         return 1.0;
     }
 

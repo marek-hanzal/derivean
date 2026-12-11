@@ -28,7 +28,8 @@ std::array<RadiogenicIsotope, 4> getRadiogenicIsotopes(const PlanetInteriorConfi
 
 double computeInstantaneousRadiogenicPowerWattsPerKilogram(const PlanetInteriorConfiguration& configuration,
                                                            double planetaryAgeSeconds) noexcept {
-    if (!configuration.enableRadiogenicDecay) {
+    if (!configuration.enableRadiogenicDecay || !std::isfinite(planetaryAgeSeconds) ||
+        !std::isfinite(configuration.radiogenicReferenceAgeSeconds)) {
         return 0.0;
     }
     const double clampedAgeSeconds = std::max(0.0, planetaryAgeSeconds);
@@ -36,7 +37,8 @@ double computeInstantaneousRadiogenicPowerWattsPerKilogram(const PlanetInteriorC
     double totalPowerWattsPerKilogram = 0.0;
 
     for (const RadiogenicIsotope& isotope : getRadiogenicIsotopes(configuration)) {
-        if (isotope.presentPowerWattsPerKilogram <= 0.0 || isotope.halfLifeSeconds <= 0.0) {
+        if (!std::isfinite(isotope.presentPowerWattsPerKilogram) || isotope.presentPowerWattsPerKilogram <= 0.0 ||
+            !std::isfinite(isotope.halfLifeSeconds) || isotope.halfLifeSeconds <= 0.0) {
             continue;
         }
         const double decayConstant = std::numbers::ln2 / isotope.halfLifeSeconds;
@@ -49,7 +51,9 @@ double computeInstantaneousRadiogenicPowerWattsPerKilogram(const PlanetInteriorC
 double computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(const PlanetInteriorConfiguration& configuration,
                                                                 double startPlanetaryAgeSeconds,
                                                                 double deltaSeconds) noexcept {
-    if (!configuration.enableRadiogenicDecay || deltaSeconds <= 0.0) {
+    if (!configuration.enableRadiogenicDecay || !std::isfinite(startPlanetaryAgeSeconds) ||
+        !std::isfinite(deltaSeconds) || deltaSeconds <= 0.0 ||
+        !std::isfinite(configuration.radiogenicReferenceAgeSeconds)) {
         return 0.0;
     }
     const double clampedStartAgeSeconds = std::max(0.0, startPlanetaryAgeSeconds);
@@ -58,7 +62,8 @@ double computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(const PlanetInte
 
     // Exact closed-form analytical integral over [t0, t0 + dt] (Turcotte & Schubert 2014).
     for (const RadiogenicIsotope& isotope : getRadiogenicIsotopes(configuration)) {
-        if (isotope.presentPowerWattsPerKilogram <= 0.0 || isotope.halfLifeSeconds <= 0.0) {
+        if (!std::isfinite(isotope.presentPowerWattsPerKilogram) || isotope.presentPowerWattsPerKilogram <= 0.0 ||
+            !std::isfinite(isotope.halfLifeSeconds) || isotope.halfLifeSeconds <= 0.0) {
             continue;
         }
         const double decayConstant = std::numbers::ln2 / isotope.halfLifeSeconds;
@@ -72,17 +77,6 @@ double computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(const PlanetInte
         totalSpecificEnergyJoulesPerKilogram += powerAtStart * integratedDuration;
     }
     return totalSpecificEnergyJoulesPerKilogram;
-}
-
-double computeIntervalRadiogenicMantleDeltaTemperatureKelvin(const PlanetInteriorConfiguration& configuration,
-                                                             double startPlanetaryAgeSeconds,
-                                                             double deltaSeconds) noexcept {
-    if (configuration.mantleSpecificHeatCapacityJoulesPerKilogramKelvin <= 0.0) {
-        return 0.0;
-    }
-    return computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(configuration, startPlanetaryAgeSeconds,
-                                                                    deltaSeconds) /
-           configuration.mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
 }
 
 } // namespace derivean::simulation::interior

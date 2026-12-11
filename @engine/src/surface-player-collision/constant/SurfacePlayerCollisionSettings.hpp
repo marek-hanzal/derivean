@@ -6,7 +6,7 @@ namespace derivean::engine::surfaceExplorer {
 inline constexpr float surfacePlayerRadiusMeters = 0.31f;
 inline constexpr float surfacePlayerHeightMeters = 1.72f;
 inline constexpr float surfacePlayerSkinMeters = 0.015f;
-// Match Jolt's default contact tolerance when clearing the top face of a four-layer stair.
+// Match Jolt's default contact tolerance when clearing the top face of a walking stair step.
 inline constexpr float surfacePlayerContactToleranceMeters = 0.001f;
 
 // Queries include space around the swept character for Jolt's step and floor probes.

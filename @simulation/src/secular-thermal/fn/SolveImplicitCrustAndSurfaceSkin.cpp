@@ -1,9 +1,10 @@
 #include "secular-thermal/fn/SolveImplicitCrustAndSurfaceSkin.hpp"
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
+#include "gravity/constant/StandardGravity.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
-#include "secular-thermal/fn/SolveImplicitSurfaceSkin.hpp"
+#include "secular-thermal/fn/SolveCoupledBareMantleSkin.hpp"
 #include "secular-thermal/fn/SolveNonlinearMantleCrustPair.hpp"
 #include "secular-thermal/fn/SolveSurfaceSkinNewtonKernel.hpp"
 
@@ -26,19 +27,19 @@ ImplicitSurfaceSkinSolution solveImplicitCrustAndSurfaceSkinTemperatureKelvin(
         input.crustColumnMassKilogramsPerSquareMeter < 0.0 ||
         !std::isfinite(input.crustColumnEnthalpyJoulesPerSquareMeter) ||
         !std::isfinite(input.crustMeanTemperatureKelvin) || !std::isfinite(input.crustBasaltThicknessMeters) ||
-        input.crustBasaltThicknessMeters < 0.0 ||
+        input.crustBasaltThicknessMeters < 0.0 || !std::isfinite(input.crustTotalThicknessMeters) ||
+        input.crustTotalThicknessMeters < 0.0 ||
         !std::isfinite(input.crustFelsicAndSedimentThermalResistanceSquareMeterKelvinPerWatt) ||
         input.crustFelsicAndSedimentThermalResistanceSquareMeterKelvinPerWatt < 0.0 ||
         !std::isfinite(input.crustRadiogenicFluxWattsPerSquareMeter) ||
         input.crustRadiogenicFluxWattsPerSquareMeter < 0.0 ||
         !std::isfinite(input.absorbedSolarFluxWattsPerSquareMeter) ||
         input.absorbedSolarFluxWattsPerSquareMeter < 0.0 || !std::isfinite(input.stepDeltaSeconds) ||
-        input.stepDeltaSeconds <= 0.0) {
+        input.stepDeltaSeconds <= 0.0 || !std::isfinite(input.surfaceGravityMetersPerSecondSquared) ||
+        input.surfaceGravityMetersPerSecondSquared < 0.0) {
         return ImplicitSurfaceSkinSolution{};
     }
 
-    const double minimumUpperEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
-        minimumPhysicalTemperatureKelvin, input.upperMantleColumnMassKilogramsPerSquareMeter);
     const double targetMantleEnthalpy = input.upperMantleColumnEnthalpyJoulesPerSquareMeter +
                                         input.upperMantleRadiogenicFluxWattsPerSquareMeter * input.stepDeltaSeconds;
     const double targetCrustEnthalpy = input.crustColumnEnthalpyJoulesPerSquareMeter +
@@ -50,26 +51,21 @@ ImplicitSurfaceSkinSolution solveImplicitCrustAndSurfaceSkinTemperatureKelvin(
                                     (input.crustBasaltThicknessMeters > 0.0 ||
                                      input.crustFelsicAndSedimentThermalResistanceSquareMeterKelvinPerWatt > 0.0);
     if (!hasConductiveCrust) {
-        const double maximumAllowableGeothermalFlux =
-            std::max(0.0, (targetMantleEnthalpy - minimumUpperEnthalpy) / input.stepDeltaSeconds);
-        return solveImplicitSurfaceSkinTemperatureKelvin(
-            input.previousSurfaceTemperatureKelvin, input.upperMantlePotentialTemperatureKelvin,
-            input.upperMantleMeltFraction, input.absorbedSolarFluxWattsPerSquareMeter, maximumAllowableGeothermalFlux,
-            input.stepDeltaSeconds);
+        return solveCoupledBareMantleAndSurfaceSkin(input, targetMantleEnthalpy);
     }
 
     const double upperTemperature =
         std::max(minimumPhysicalTemperatureKelvin, input.upperMantlePotentialTemperatureKelvin);
     const double crustTemperature = std::max(minimumPhysicalTemperatureKelvin, input.crustMeanTemperatureKelvin);
 
-    const auto exchangeParameters =
-        buildMantleSurfaceExchangeParameters(upperTemperature, input.upperMantleMeltFraction);
+    const auto exchangeParameters = buildMantleSurfaceExchangeParameters(
+        upperTemperature, input.upperMantleMeltFraction, input.surfaceGravityMetersPerSecondSquared);
     constexpr double minimumConductiveConductance =
         lithosphereThermalConductivityWattsPerMeterKelvin / maximumThermalLithosphereThicknessMeters;
     const double referenceSurfaceTemperature =
         std::max(minimumPhysicalTemperatureKelvin, input.previousSurfaceTemperatureKelvin);
-    double subCrustMantleConductance = minimumConductiveConductance;
     const double mantleSurfaceDelta = upperTemperature - referenceSurfaceTemperature;
+    double subCrustMantleConductance = minimumConductiveConductance;
     if (mantleSurfaceDelta > 1.0) {
         const double bareFlux = evaluateMantleGeothermalHeatFlux(exchangeParameters, referenceSurfaceTemperature,
                                                                  std::numeric_limits<double>::infinity());
@@ -80,9 +76,9 @@ ImplicitSurfaceSkinSolution solveImplicitCrustAndSurfaceSkinTemperatureKelvin(
         subCrustMantleConductance = std::max(minimumConductiveConductance, bareFlux);
     }
 
-    // Mobile-lid oceanic basalt forms the upper conductive fraction of the convective boundary layer delta_conv
-    // (avoiding double-counting the thermal boundary layer and allowing ductile/heat-pipe lower basalt to convect
-    // during hot Hadean/Archean regimes), whereas buoyant felsic continental crust blankets on top of the mantle lid.
+    // Mobile-lid oceanic basalt forms the upper conductive fraction of the mantle thermal boundary layer delta_TBL
+    // (avoiding double-counting the thermal boundary layer while allowing turbulent sub-crustal magma above phi=0.30
+    // to thermally erode juvenile basalt lids until the upper mantle finishes locking up; Solomatov 2000).
     const double convectiveBoundaryThicknessMeters =
         lithosphereThermalConductivityWattsPerMeterKelvin / subCrustMantleConductance;
     const double conductiveBasaltThicknessMeters =
@@ -90,9 +86,28 @@ ImplicitSurfaceSkinSolution solveImplicitCrustAndSurfaceSkinTemperatureKelvin(
     const double solidCrustResistance =
         (conductiveBasaltThicknessMeters / crustEvolution::oceanicBasaltThermalConductivityWattsPerMeterKelvin) +
         input.crustFelsicAndSedimentThermalResistanceSquareMeterKelvinPerWatt;
+
+    // Smooth volatile-sealing blend across crustVolatileSealingThicknessMeters (100 m) prevents a 3,000x radiative
+    // opacity jump as crust thickness approaches 0+, while coherent solid crusts (>= 100 m) seal deep mantle mush.
+    const double effectiveCrustThicknessMeters =
+        input.crustTotalThicknessMeters > 0.0
+            ? input.crustTotalThicknessMeters
+            : std::max(input.crustBasaltThicknessMeters,
+                       input.crustColumnMassKilogramsPerSquareMeter /
+                           crustEvolution::oceanicBasaltDensityKilogramsPerCubicMeter);
+    const double sealNormalized =
+        std::clamp(effectiveCrustThicknessMeters / crustVolatileSealingThicknessMeters, 0.0, 1.0);
+    const double sealingWeight = sealNormalized * sealNormalized * (3.0 - 2.0 * sealNormalized);
     const double crustMeltFraction = computeMantleMeltFraction(crustTemperature);
-    const auto radiativeParameters = buildMantleSurfaceExchangeParameters(crustTemperature, crustMeltFraction);
-    const double crustMagmaConductance = computeMagmaOceanCouplingWeight(crustMeltFraction) *
+    const double effectiveRadiativeMeltFraction =
+        std::lerp(std::clamp(input.upperMantleMeltFraction, 0.0, 1.0), crustMeltFraction, sealingWeight);
+    const auto radiativeParameters = buildMantleSurfaceExchangeParameters(
+        crustTemperature, effectiveRadiativeMeltFraction, input.surfaceGravityMetersPerSecondSquared);
+
+    const double gravityRatio =
+        input.surfaceGravityMetersPerSecondSquared / gravity::standardGravityMetersPerSecondSquared;
+    const double magmaGravityScale = gravityRatio > 0.0 ? (gravityRatio == 1.0 ? 1.0 : std::cbrt(gravityRatio)) : 0.0;
+    const double crustMagmaConductance = magmaGravityScale * computeMagmaOceanCouplingWeight(crustMeltFraction) *
                                          magmaOceanConvectiveTransferCoefficientWattsPerSquareMeterKelvin;
     const double halfCrustConductance =
         (solidCrustResistance > 0.0 ? (2.0 / solidCrustResistance) : 0.0) + 2.0 * crustMagmaConductance;
@@ -120,7 +135,6 @@ ImplicitSurfaceSkinSolution solveImplicitCrustAndSurfaceSkinTemperatureKelvin(
         return ImplicitSurfaceSkinSolution{};
     }
 
-    // Surface radiative transmission uses the surface crust's melt fraction (solid crust seals deep mantle mush).
     double warmMantleHint = upperTemperature;
     double warmCrustHint = crustTemperature;
     double lastEvaluatedSurface = std::numeric_limits<double>::quiet_NaN();
@@ -155,27 +169,32 @@ ImplicitSurfaceSkinSolution solveImplicitCrustAndSurfaceSkinTemperatureKelvin(
         mantleToCrustConductance * (finalTrial.mantleTemperatureKelvin - finalTrial.crustTemperatureKelvin);
     const double expectedUpperEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
         finalTrial.mantleTemperatureKelvin, input.upperMantleColumnMassKilogramsPerSquareMeter);
-    const double updatedUpperEnthalpy = targetMantleEnthalpy - mantleToCrustFlux * input.stepDeltaSeconds;
     const double expectedCrustEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
         finalTrial.crustTemperatureKelvin, input.crustColumnMassKilogramsPerSquareMeter);
-    const double updatedCrustEnthalpy =
-        targetCrustEnthalpy + (mantleToCrustFlux - surfaceGeothermalFlux) * input.stepDeltaSeconds;
+    const double crustStorageDelta = expectedCrustEnthalpy - targetCrustEnthalpy;
+    const double updatedUpperEnthalpy =
+        targetMantleEnthalpy - (surfaceGeothermalFlux * input.stepDeltaSeconds + crustStorageDelta);
     const double minimumCrustEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
         minimumPhysicalTemperatureKelvin, input.crustColumnMassKilogramsPerSquareMeter);
+    const double fluxEnergyScale =
+        std::max({1.0, expectedCrustEnthalpy, std::abs(mantleToCrustFlux * input.stepDeltaSeconds),
+                  std::abs(surfaceGeothermalFlux * input.stepDeltaSeconds)});
     const double upperBalanceTolerance =
         1.0e-9 * std::max({1.0, expectedUpperEnthalpy, std::abs(mantleToCrustFlux * input.stepDeltaSeconds)});
-    const double crustBalanceTolerance = 1.0e-4 * std::max(1.0, expectedCrustEnthalpy);
+    const double crustBalanceResidual =
+        crustStorageDelta - (mantleToCrustFlux - surfaceGeothermalFlux) * input.stepDeltaSeconds;
     if (!std::isfinite(finalTrial.crustTemperatureKelvin) || !std::isfinite(surfaceGeothermalFlux) ||
         !std::isfinite(mantleToCrustFlux) || !std::isfinite(updatedUpperEnthalpy) ||
-        !std::isfinite(updatedCrustEnthalpy) || updatedUpperEnthalpy < 0.0 ||
-        updatedCrustEnthalpy < 0.5 * minimumCrustEnthalpy ||
+        !std::isfinite(expectedCrustEnthalpy) || !std::isfinite(crustStorageDelta) || updatedUpperEnthalpy < 0.0 ||
+        expectedCrustEnthalpy < 0.5 * minimumCrustEnthalpy ||
         std::abs(updatedUpperEnthalpy - expectedUpperEnthalpy) > upperBalanceTolerance ||
-        std::abs(updatedCrustEnthalpy - expectedCrustEnthalpy) > crustBalanceTolerance) {
+        std::abs(crustBalanceResidual) > 1.0e-8 * fluxEnergyScale) {
         return ImplicitSurfaceSkinSolution{};
     }
 
     solution.geothermalHeatFluxWattsPerSquareMeter = surfaceGeothermalFlux;
     solution.mantleToCrustHeatFluxWattsPerSquareMeter = mantleToCrustFlux;
+    solution.crustNetConductiveEnergyJoulesPerSquareMeter = crustStorageDelta;
     solution.crustMeanTemperatureKelvin = finalTrial.crustTemperatureKelvin;
     return solution;
 }

@@ -77,7 +77,7 @@ inline constexpr double innerCoreCrystallizationEnergyJoulesPerKilogram = 1.20e6
 inline constexpr double mantleAdiabaticBaseTemperatureRatio = 1.62;
 
 // Bare basaltic silicate regolith optical properties prior to Phase 3 atmosphere/ocean layers
-// (representative Bond albedo 0.12 and broadband thermal emissivity 0.92; Turcotte & Schubert 2014).
+// (representative Bond albedo 0.12 and broadband thermal emissivity 0.92; Salisbury & D'Aria 1992).
 inline constexpr double bareSilicateBondAlbedo = 0.12;
 inline constexpr double bareSilicateEmissivity = 0.92;
 inline constexpr double minimumPhysicalTemperatureKelvin = material::cosmicMicrowaveBackgroundTemperatureKelvin;
@@ -98,7 +98,10 @@ inline constexpr double magmaOceanConvectiveTransferCoefficientWattsPerSquareMet
 // Effective Phase-1 gray volatile optical depth closure tau = 4000 * phi^2 (two-stream factor 1 / (1 + 0.75 * tau),
 // inspired by Abe 1997 / Hamano et al. 2013): calibrated so global lockup occurs near ~0.9 Myr without an explicit
 // conserved atmosphere reservoir (full outgassed steam-CO2 atmospheric inventory arrives in Phase 3).
+// Thin chilled crusts below crustVolatileSealingThicknessMeters blend smoothly from mantle to crust melt fraction
+// so radiative opacity is continuous as crust thickness approaches 0+.
 inline constexpr double magmaOceanVolatileOpticalDepth = 4'000.0;
+inline constexpr double crustVolatileSealingThicknessMeters = 100.0;
 
 // Effective solid-state Nusselt-Rayleigh viscosity exponent calibrated for the two-layer crust-free BSE mantle
 // (retains ~1,550 K upper / ~1,630 K lower mantle and ~36-40 TW mantle+core geothermal output at 4.5 Gyr;

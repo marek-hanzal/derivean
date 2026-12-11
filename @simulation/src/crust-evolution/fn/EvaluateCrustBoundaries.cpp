@@ -2,6 +2,8 @@
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "crust-evolution/fn/EvaluateCrustBuoyancyAndMelting.hpp"
+#include "crust-evolution/fn/EvaluateCrustGravitationalPotential.hpp"
+#include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 
 #include <algorithm>
@@ -25,17 +27,14 @@ void fillPlateEdgeCrustForcings(const sphere::VoronoiSphereGrid& grid,
         const auto& gridEdge = grid.edges[edgeIndex];
         const auto& edgeState = crustState.edges[edgeIndex];
         double resistanceMultiplier = 1.0;
-        const bool isBuoyantConvergentJam =
-            edgeState.boundaryRole == CrustBoundaryRole::ContinentalCollision ||
-            (edgeState.boundaryRole == CrustBoundaryRole::StationarySuture && edgeIndex < plateState.edges.size() &&
-             plateState.edges[edgeIndex].boundaryKind == tectonicPlates::PlateBoundaryKind::Convergent);
-        if (isBuoyantConvergentJam) {
+        if (edgeState.boundaryRole == CrustBoundaryRole::ContinentalCollision) {
             const double maximumThickness = std::max(crustState.cells[gridEdge.firstCellIndex].crustThicknessMeters,
                                                      crustState.cells[gridEdge.secondCellIndex].crustThicknessMeters);
             const double excessAboveBraking =
                 std::max(0.0, maximumThickness - overthickenedCollisionResistanceThicknessMeters);
             resistanceMultiplier =
-                std::clamp(continentalCollisionResistanceMultiplier * (1.0 + excessAboveBraking / 20'000.0),
+                std::clamp(continentalCollisionResistanceMultiplier *
+                               (1.0 + excessAboveBraking / overthickenedCollisionResistanceScaleMeters),
                            continentalCollisionResistanceMultiplier, maximumContinentalCollisionResistanceMultiplier);
         }
         edgeForcings[edgeIndex] = tectonicPlates::PlateEdgeCrustForcing{
@@ -45,6 +44,27 @@ void fillPlateEdgeCrustForcings(const sphere::VoronoiSphereGrid& grid,
             .slabPullForcePerMeterNewtons = edgeState.slabPullForcePerMeterNewtons,
             .marginResistanceMultiplier = resistanceMultiplier,
         };
+    }
+}
+
+void fillPlateCrustGravitationalPotentials(const sphere::VoronoiSphereGrid& grid,
+                                           std::span<const secularThermal::SecularThermalCellState> thermalCells,
+                                           const CrustPlanetState& crustState,
+                                           double surfaceGravityMetersPerSecondSquared, bool enableCrustEvolution,
+                                           std::vector<double>& cellGravitationalPotentialsOut) {
+    const std::size_t cellCount = grid.totalCellCount;
+    if (!enableCrustEvolution || cellCount == 0U || thermalCells.size() != cellCount ||
+        crustState.cells.size() != cellCount || !std::isfinite(surfaceGravityMetersPerSecondSquared) ||
+        surfaceGravityMetersPerSecondSquared < 0.0) {
+        cellGravitationalPotentialsOut.clear();
+        return;
+    }
+    cellGravitationalPotentialsOut.resize(cellCount);
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& thermal = thermalCells[cellIndex];
+        cellGravitationalPotentialsOut[cellIndex] = computeAiryCompensatedGravitationalPotentialNewtonsPerMeter(
+            crustState.cells[cellIndex], thermal.mantlePotentialTemperatureKelvin, thermal.surfaceTemperatureKelvin,
+            thermal.thermalLithosphereThicknessMeters, surfaceGravityMetersPerSecondSquared);
     }
 }
 
@@ -90,16 +110,16 @@ void evaluateCrustBoundaryRolesAndSlabPull(const sphere::VoronoiSphereGrid& grid
 
         const std::uint32_t firstCell = gridEdge.firstCellIndex;
         const std::uint32_t secondCell = gridEdge.secondCellIndex;
-        const double firstBuoyancy = computeColumnSubductionBuoyancyKilogramsPerSquareMeter(
+        const double firstIncomingBuoyancy = computeIncomingColumnSubductionBuoyancyKilogramsPerSquareMeter(
             crustState.cells[firstCell], thermalCells[firstCell].mantlePotentialTemperatureKelvin,
-            thermalCells[firstCell].surfaceTemperatureKelvin);
-        const double secondBuoyancy = computeColumnSubductionBuoyancyKilogramsPerSquareMeter(
+            thermalCells[firstCell].surfaceTemperatureKelvin, surfaceGravityMetersPerSecondSquared);
+        const double secondIncomingBuoyancy = computeIncomingColumnSubductionBuoyancyKilogramsPerSquareMeter(
             crustState.cells[secondCell], thermalCells[secondCell].mantlePotentialTemperatureKelvin,
-            thermalCells[secondCell].surfaceTemperatureKelvin);
+            thermalCells[secondCell].surfaceTemperatureKelvin, surfaceGravityMetersPerSecondSquared);
 
-        const auto classified = classifyCrustBoundary(plateEdge.boundaryKind, crustState.cells[firstCell],
-                                                      crustState.cells[secondCell], firstBuoyancy, secondBuoyancy,
-                                                      surfaceGravityMetersPerSecondSquared, firstCell, secondCell);
+        const auto classified = classifyCrustBoundary(
+            plateEdge.boundaryKind, crustState.cells[firstCell], crustState.cells[secondCell], firstIncomingBuoyancy,
+            secondIncomingBuoyancy, surfaceGravityMetersPerSecondSquared, firstCell, secondCell);
         crustEdge.boundaryRole = classified.role;
         crustEdge.subductingSide = classified.subductingSide;
         crustEdge.ridgeCrustProductionMeters = 0.0;
@@ -117,11 +137,20 @@ void evaluateCrustBoundaryRolesAndSlabPull(const sphere::VoronoiSphereGrid& grid
                                                            thermalCells[secondCell].mantlePotentialTemperatureKelvin);
             crustEdge.ridgeCrustProductionMeters =
                 computeRidgeDecompressionCrustThicknessMeters(edgePotentialTemperature);
+        } else if (classified.role == CrustBoundaryRole::TransformFault) {
+            // Transtensional leaky transform segments can open pull-apart basaltic basins from ambient mantle.
+            const double edgePotentialTemperature = 0.5 * (thermalCells[firstCell].mantlePotentialTemperatureKelvin +
+                                                           thermalCells[secondCell].mantlePotentialTemperatureKelvin);
+            crustEdge.ridgeCrustProductionMeters =
+                computeRidgeDecompressionCrustThicknessMeters(edgePotentialTemperature);
         } else if (classified.role == CrustBoundaryRole::OceanicSubduction) {
             crustState.totalSubductionLengthMeters += gridEdge.edgeLengthMeters;
-            const double subductingBuoyancy = classified.subductingSide < 0 ? firstBuoyancy : secondBuoyancy;
+            const std::uint32_t subductingCell = classified.subductingSide < 0 ? firstCell : secondCell;
+            const double subductedSlabBuoyancy = computeSubductedSlabBuoyancyKilogramsPerSquareMeter(
+                crustState.cells[subductingCell], thermalCells[subductingCell].mantlePotentialTemperatureKelvin,
+                thermalCells[subductingCell].surfaceTemperatureKelvin);
             crustEdge.slabPullForcePerMeterNewtons =
-                computeSlabPullForcePerMeterNewtons(subductingBuoyancy, surfaceGravityMetersPerSecondSquared);
+                computeSlabPullForcePerMeterNewtons(subductedSlabBuoyancy, surfaceGravityMetersPerSecondSquared);
             slabPullWeightedSum += crustEdge.slabPullForcePerMeterNewtons * gridEdge.edgeLengthMeters;
         } else if (classified.role == CrustBoundaryRole::ContinentalCollision) {
             crustState.totalCollisionLengthMeters += gridEdge.edgeLengthMeters;
@@ -179,7 +208,7 @@ void summarizeCrustPlanetState(const sphere::VoronoiSphereGrid& grid, double ela
             continentalArea += area;
             continentalThicknessAreaSum += cell.crustThicknessMeters * area;
             continentalAgeAreaSum += cell.lithosphereAgeSeconds * area;
-        } else if (cell.crustThicknessMeters > 0.0) {
+        } else if (std::isfinite(cell.crustThicknessMeters) && cell.crustThicknessMeters >= 1.0) {
             oceanicArea += area;
             oceanicThicknessAreaSum += cell.crustThicknessMeters * area;
             oceanicAgeAreaSum += cell.lithosphereAgeSeconds * area;

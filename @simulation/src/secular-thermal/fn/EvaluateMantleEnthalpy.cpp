@@ -26,6 +26,32 @@ double computeMantleMeltFraction(double mantlePotentialTemperatureKelvin) noexce
                               mantlePotentialTemperatureKelvin);
 }
 
+double computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
+    double mantlePotentialTemperatureKelvin, double mantleColumnMassKilogramsPerSquareMeter) noexcept {
+    if (mantleColumnMassKilogramsPerSquareMeter <= 0.0 ||
+        mantlePotentialTemperatureKelvin < minimumPhysicalTemperatureKelvin) {
+        return 0.0;
+    }
+    const double sensibleCapacity =
+        mantleColumnMassKilogramsPerSquareMeter * mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
+    if (mantlePotentialTemperatureKelvin <= mantleEffectiveSolidusTemperatureKelvin ||
+        mantlePotentialTemperatureKelvin >= mantleEffectiveLiquidusTemperatureKelvin) {
+        return sensibleCapacity;
+    }
+    constexpr double span = mantleEffectiveLiquidusTemperatureKelvin - mantleEffectiveSolidusTemperatureKelvin;
+    const double normalized = (mantlePotentialTemperatureKelvin - mantleEffectiveSolidusTemperatureKelvin) / span;
+    const double meltDerivative = (6.0 * normalized * (1.0 - normalized)) / span;
+    return sensibleCapacity +
+           mantleColumnMassKilogramsPerSquareMeter * mantleSilicateLatentHeatJoulesPerKilogram * meltDerivative;
+}
+
+bool isPlanetarySurfaceLockedUp(double meanUpperMantleMeltFraction, bool hadPreviousLockup,
+                                double meanCrustThicknessMeters, double meanCrustTemperatureKelvin) noexcept {
+    return meanUpperMantleMeltFraction <= magmaOceanRheologicalLockupMeltFraction ||
+           (hadPreviousLockup && meanCrustThicknessMeters >= 1'000.0 && meanCrustTemperatureKelvin > 0.0 &&
+            computeMantleMeltFraction(meanCrustTemperatureKelvin) <= magmaOceanRheologicalLockupMeltFraction);
+}
+
 double computeMantleColumnEnthalpyJoulesPerSquareMeter(double mantlePotentialTemperatureKelvin,
                                                        double mantleColumnMassKilogramsPerSquareMeter) noexcept {
     const double clampedTemperature = std::max(minimumPhysicalTemperatureKelvin, mantlePotentialTemperatureKelvin);
@@ -97,9 +123,10 @@ double invertMantleTemperatureFromEnthalpyKelvin(double mantleColumnEnthalpyJoul
 }
 
 double computeMantleGeothermalHeatFluxWattsPerSquareMeter(double mantlePotentialTemperatureKelvin,
-                                                          double surfaceTemperatureKelvin,
-                                                          double mantleMeltFraction) noexcept {
-    const auto parameters = buildMantleSurfaceExchangeParameters(mantlePotentialTemperatureKelvin, mantleMeltFraction);
+                                                          double surfaceTemperatureKelvin, double mantleMeltFraction,
+                                                          double surfaceGravityMetersPerSecondSquared) noexcept {
+    const auto parameters = buildMantleSurfaceExchangeParameters(mantlePotentialTemperatureKelvin, mantleMeltFraction,
+                                                                 surfaceGravityMetersPerSecondSquared);
     return evaluateMantleGeothermalHeatFlux(parameters, surfaceTemperatureKelvin,
                                             std::numeric_limits<double>::infinity());
 }

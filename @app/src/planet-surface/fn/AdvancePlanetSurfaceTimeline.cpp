@@ -91,13 +91,17 @@ void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::Des
         static_cast<void>(requestPlanetAdvance(session, timeControl.durationSeconds));
         break;
     case TimeAction::Live:
-    case TimeAction::Pause:
-    case TimeAction::Stop:
         if (session.advancing) {
             session.targetClock = session.computing ? session.requestedClock : session.confirmedClock;
         }
         session.advancing = false;
-        session.runningClock = timeControl.action == TimeAction::Live;
+        session.runningClock = true;
+        break;
+    case TimeAction::Pause:
+    case TimeAction::Stop:
+        session.targetClock = session.computing ? session.requestedClock : session.confirmedClock;
+        session.advancing = false;
+        session.runningClock = false;
         break;
     }
 }
@@ -159,17 +163,31 @@ void advanceLivePlanetClock(PlanetSurfaceSessionState& session, double realSecon
     if (session.advancing && !session.computing) {
         requestPlanetCooling(session, nextPlanetAdvancePublication(session.confirmedClock, session.targetClock));
     } else if (session.runningClock) {
+        constexpr double maximumLiveCatchUpLagSeconds = 5.0;
+        const SimulationClock& liveBaselineClock = session.computing ? session.requestedClock : session.confirmedClock;
+        if (compareSimulationClocks(session.targetClock, liveBaselineClock) < 0) {
+            session.targetClock = liveBaselineClock;
+        }
         session.targetClock = advanceSimulationClock(session.targetClock, realSeconds);
-        if (!isPlanetGenerationComplete(session.confirmedClock) &&
+        const double lagSeconds = computeSimulationClockDifferenceSeconds(session.targetClock, liveBaselineClock);
+        if (lagSeconds > maximumLiveCatchUpLagSeconds) {
+            // Intentional spiral-of-death cap during OS sleeps or long stalls so live 1x play cannot accumulate
+            // unbounded catch-up debt behind the active baseline clock.
+            session.targetClock = advanceSimulationClock(liveBaselineClock, maximumLiveCatchUpLagSeconds);
+        }
+        if (!isPlanetGenerationComplete(liveBaselineClock) &&
             compareSimulationClocks(session.targetClock, planetGenerationEnd) >= 0) {
             session.targetClock = planetGenerationEnd;
         }
-        const bool reachedRefreshDelta = computeSimulationClockDifferenceSeconds(
-                                             session.targetClock, session.confirmedClock) >= liveClockRefreshSeconds;
-        const bool reachedGenerationBoundary = !isPlanetGenerationComplete(session.confirmedClock) &&
-                                               areSimulationClocksEqual(session.targetClock, planetGenerationEnd);
-        if (!session.computing && (reachedRefreshDelta || reachedGenerationBoundary)) {
-            requestPlanetCooling(session, session.targetClock);
+        if (!session.computing) {
+            const bool reachedRefreshDelta =
+                computeSimulationClockDifferenceSeconds(session.targetClock, session.confirmedClock) >=
+                liveClockRefreshSeconds;
+            const bool reachedGenerationBoundary = !isPlanetGenerationComplete(session.confirmedClock) &&
+                                                   areSimulationClocksEqual(session.targetClock, planetGenerationEnd);
+            if (reachedRefreshDelta || reachedGenerationBoundary) {
+                requestPlanetCooling(session, session.targetClock);
+            }
         }
     }
 }

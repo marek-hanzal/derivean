@@ -119,7 +119,7 @@ FieldDistributionSummary computeFieldSummaryAndCollectSamples(std::span<const do
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double value = cellValues[cellIndex];
         const double area = cellAreasSquareMeters[cellIndex];
-        if (!std::isfinite(value) || area <= 0.0) {
+        if (!std::isfinite(value) || !std::isfinite(area) || area <= 0.0) {
             continue;
         }
         minimumValue = std::min(minimumValue, value);

@@ -10,6 +10,8 @@ struct CandidateThermalAggregation {
     double candidateMantleAndSkinEnergyJoules = 0.0;
     double stepMeltFractionAreaSum = 0.0;
     double stepUpperMantleTemperatureAreaSum = 0.0;
+    double stepSolidCrustTemperatureAreaSum = 0.0;
+    double stepSolidCrustAreaSum = 0.0;
 };
 
 } // namespace derivean::simulation::secularThermal

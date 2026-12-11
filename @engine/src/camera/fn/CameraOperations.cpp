@@ -7,11 +7,12 @@
 namespace derivean::engine::camera {
 
 glm::vec3 computeActiveCameraPosition(const CameraState& cameraState) noexcept {
-    const float cosineElevation = std::cos(cameraState.orbitalElevationRadians);
+    const double cosineElevation = std::cos(static_cast<double>(cameraState.orbitalElevationRadians));
+    const double distance = static_cast<double>(cameraState.orbitalDistanceUnits);
     return glm::vec3{
-        cameraState.orbitalDistanceUnits * cosineElevation * std::cos(cameraState.orbitalAzimuthRadians),
+        static_cast<float>(distance * cosineElevation * std::cos(cameraState.orbitalAzimuthRadians)),
         cameraState.orbitalDistanceUnits * std::sin(cameraState.orbitalElevationRadians),
-        cameraState.orbitalDistanceUnits * cosineElevation * std::sin(cameraState.orbitalAzimuthRadians),
+        static_cast<float>(distance * cosineElevation * std::sin(cameraState.orbitalAzimuthRadians)),
     };
 }
 

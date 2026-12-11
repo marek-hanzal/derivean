@@ -16,11 +16,17 @@ namespace {
 
 [[nodiscard]] glm::vec3 samplePlanetMapLegendSwatchColor(engine::camera::OrbitalDiagnosticOverlayMode mode,
                                                          const render::world::PlanetSurfaceMapLayer& layer,
-                                                         bool hasSolidCrust, int swatchIndex,
-                                                         double uniformFraction) noexcept {
+                                                         bool hasSolidCrust, std::uint32_t activeTectonicPlateCount,
+                                                         int swatchIndex, double uniformFraction) noexcept {
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
     const double fraction = layer.maximum > layer.minimum ? uniformFraction : 0.5;
     if (mode == TectonicPlates) {
+        if (activeTectonicPlateCount == 0U) {
+            return render::world::tectonicPlateColor(0U);
+        }
+        if (activeTectonicPlateCount == 1U) {
+            return render::world::tectonicPlateColor(1U);
+        }
         return render::world::tectonicPlateColor(static_cast<std::uint32_t>(swatchIndex + 1));
     }
     if (mode == MantleConvection) {
@@ -35,7 +41,10 @@ namespace {
                              : render::world::moltenCrustPlaceholderColor;
     }
     if (mode == CrustTemperature) {
-        return hasSolidCrust ? render::world::surfaceMapColor(fraction) : render::world::moltenCrustPlaceholderColor;
+        const bool hasValidTemperature = hasSolidCrust && layer.maximum > 0.0;
+        const double temperatureFraction = layer.maximum - layer.minimum > 1.0e-12 ? uniformFraction : 0.5;
+        return hasValidTemperature ? render::world::surfaceMapColor(temperatureFraction)
+                                   : render::world::moltenCrustPlaceholderColor;
     }
     if (mode == CrustRadiogenicHeat) {
         return hasSolidCrust ? render::world::surfaceMapColor(layer.maximum > 1.0e-12 ? uniformFraction : 0.0)
@@ -161,12 +170,16 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
                                std::format("{} {:.3f} K", locationPrefix, localValue).c_str());
     }
     auto* ramp = document_->GetElementById("surface-map-ramp");
+    if (ramp == nullptr) {
+        return;
+    }
     const int swatchCount = ramp->GetNumChildren();
     const bool hasSolidCrust = map.crustThickness.maximum >= render::world::minimumVisibleCrustThicknessKilometers;
     for (int swatchIndex = 0; swatchIndex < swatchCount; ++swatchIndex) {
         const double uniformFraction = swatchCount > 1 ? static_cast<double>(swatchIndex) / (swatchCount - 1) : 0.5;
-        const auto color =
-            samplePlanetMapLegendSwatchColor(mode, *layer, hasSolidCrust, swatchIndex, uniformFraction) * 255.0f;
+        const auto color = samplePlanetMapLegendSwatchColor(mode, *layer, hasSolidCrust, map.activeTectonicPlateCount,
+                                                            swatchIndex, uniformFraction) *
+                           255.0f;
         char background[8];
         std::snprintf(background, sizeof(background), "#%02x%02x%02x", static_cast<unsigned>(std::lround(color.r)),
                       static_cast<unsigned>(std::lround(color.g)), static_cast<unsigned>(std::lround(color.b)));

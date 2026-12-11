@@ -1,3 +1,4 @@
+#include "CrustEvolutionPhysicsUnitTests.hpp"
 #include "CrustEvolutionUnitTests.hpp"
 #include "SimulationTestSupport.hpp"
 
@@ -268,6 +269,7 @@ int runCrustEvolutionTests() {
     int failureCount = 0;
     verifyCrustPhysicsUnitLaws(failureCount);
     verifyCrustUnitAndTransportEdgeCases(failureCount);
+    verifyCrustPhysicsRefinements(failureCount);
     verifyFullPlanetaryCrustEvolution(failureCount);
     return failureCount;
 }

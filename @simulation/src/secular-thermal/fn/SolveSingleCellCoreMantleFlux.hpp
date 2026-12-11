@@ -10,7 +10,7 @@ namespace derivean::simulation::secularThermal {
 [[nodiscard]] double solveSingleCellImplicitCoreFluxWattsPerSquareMeter(
     double candidateCoreTemperatureKelvin, double equilibriumMantleEnthalpyJoulesPerSquareMeter,
     double preCoreMantleEnthalpyJoulesPerSquareMeter, double preCoreMantleTemperatureKelvin,
-    double conductiveSurfaceConductance, double convectiveSurfacePrefactor,
+    double conductiveSurfaceConductance, double convectiveSurfacePrefactor, double adiabaticBaseTemperatureRatio,
     const MantleLayerThermalParameters& lowerLayer, double stepDeltaSeconds, double& cubeRootSeedInOut,
     double& sensitivityToCoreTemperatureOut) noexcept;
 

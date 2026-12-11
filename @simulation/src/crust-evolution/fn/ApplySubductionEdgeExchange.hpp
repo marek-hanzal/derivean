@@ -34,6 +34,7 @@ inline void applySubductionEdgeExchange(const sphere::VoronoiSphereGrid& grid, c
 
     workspace.basaltDeltaKilograms[subductingCell] -= basaltMass;
     workspace.continentalDeltaKilograms[subductingCell] -= continentalMass;
+    workspace.orogenicContinentalDeltaKilograms[subductingCell] -= continentalMass;
     workspace.sedimentDeltaKilograms[subductingCell] -= sedimentMass;
     workspace.ageMassDeltaKilogramsSeconds[subductingCell] -=
         totalSubductedMass * subductingCellState.lithosphereAgeSeconds;
@@ -42,6 +43,7 @@ inline void applySubductionEdgeExchange(const sphere::VoronoiSphereGrid& grid, c
     workspace.plateThermalAreaDeltaSquareMeters[subductingCell] -= subductAreaSquareMeters;
 
     workspace.continentalDeltaKilograms[overridingCell] += continentalMass;
+    workspace.orogenicContinentalDeltaKilograms[overridingCell] += continentalMass;
     workspace.ageMassDeltaKilogramsSeconds[overridingCell] +=
         continentalMass * subductingCellState.lithosphereAgeSeconds;
 

@@ -224,6 +224,73 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
     requireSimulationCondition(failureCount, verticalMixingValid,
                                "Vertical mixing matches independent mush root (1976.76/2358.64 K), reversed/50:50 2nd "
                                "law, molten g=0 Fourier, and inf/g=1e308 guards");
+
+    // 3. Stably stratified molten mantle (T_u > T_l) and isothermal molten mantle must have zero turbulent convective
+    // mixing (pure Fourier conduction only, zero convective HPE transfer); Rayleigh-Benard onset separates subcritical
+    // (Ra < 27*pi^4/4) from supercritical (Ra > 27*pi^4/4).
+    std::array<double, 1> stableMoltenUpper{computeMantleColumnEnthalpyJoulesPerSquareMeter(2600.0, upperMass)};
+    std::array<double, 1> stableMoltenLower{computeMantleColumnEnthalpyJoulesPerSquareMeter(2200.0, lowerMass)};
+    std::array<double, 1> stableUpperTemperature{2600.0};
+    std::array<double, 1> stableLowerTemperature{2200.0};
+    std::array<double, 1> stableUpperRadiogenic{0.5 * upperMass};
+    std::array<double, 1> stableLowerRadiogenic{1.5 * lowerMass};
+    const std::array<double, 1> moltenViscosity{computeMantleDynamicViscosityPascalSeconds(2600.0)};
+    const double stableInitialUpperEnthalpy = stableMoltenUpper[0U];
+    const bool stableSucceeded = applyConservativeMantleVerticalMixing(
+        1U, mushConfiguration, 1.0e12, singleUpperMass, lowerMass, moltenViscosity, stableMoltenUpper,
+        stableMoltenLower, stableUpperTemperature, stableLowerTemperature, stableUpperRadiogenic,
+        stableLowerRadiogenic);
+    const double stableActualTransfer = stableMoltenUpper[0U] - stableInitialUpperEnthalpy;
+    const double stableExpectedFourier =
+        conductiveConductance * 1.0e12 * (stableLowerTemperature[0U] - stableUpperTemperature[0U]);
+
+    std::array<double, 1> isothermalUpper{computeMantleColumnEnthalpyJoulesPerSquareMeter(2500.0, upperMass)};
+    std::array<double, 1> isothermalLower{computeMantleColumnEnthalpyJoulesPerSquareMeter(2500.0, lowerMass)};
+    std::array<double, 1> isothermalUpperTemperature{2500.0};
+    std::array<double, 1> isothermalLowerTemperature{2500.0};
+    std::array<double, 1> isothermalUpperRadiogenic{0.4 * upperMass};
+    std::array<double, 1> isothermalLowerRadiogenic{1.6 * lowerMass};
+    const bool isothermalSucceeded = applyConservativeMantleVerticalMixing(
+        1U, mushConfiguration, 1.0e12, singleUpperMass, lowerMass, moltenViscosity, isothermalUpper, isothermalLower,
+        isothermalUpperTemperature, isothermalLowerTemperature, isothermalUpperRadiogenic, isothermalLowerRadiogenic);
+
+    // Subcritical Ra (~300 < 657.5) stays purely conductive; supercritical Ra (~5000 > 657.5) transfers extra heat.
+    constexpr double highViscosity = 1.0e25;
+    const std::array<double, 1> stiffViscosity{highViscosity};
+    std::array<double, 1> subcriticalUpper{computeMantleColumnEnthalpyJoulesPerSquareMeter(1500.0, upperMass)};
+    std::array<double, 1> subcriticalLower{computeMantleColumnEnthalpyJoulesPerSquareMeter(1510.0, lowerMass)};
+    std::array<double, 1> subcriticalUpperTemperature{1500.0};
+    std::array<double, 1> subcriticalLowerTemperature{1510.0};
+    const double subcriticalInitialUpper = subcriticalUpper[0U];
+    const bool subcriticalSucceeded = applyConservativeMantleVerticalMixing(
+        1U, mushConfiguration, 1.0e13, singleUpperMass, lowerMass, stiffViscosity, subcriticalUpper, subcriticalLower,
+        subcriticalUpperTemperature, subcriticalLowerTemperature);
+    const double subcriticalTransfer = subcriticalUpper[0U] - subcriticalInitialUpper;
+    const double subcriticalFourier =
+        conductiveConductance * 1.0e13 * (subcriticalLowerTemperature[0U] - subcriticalUpperTemperature[0U]);
+
+    const std::array<double, 1> activeViscosity{5.0e20};
+    std::array<double, 1> supercriticalUpper{computeMantleColumnEnthalpyJoulesPerSquareMeter(1500.0, upperMass)};
+    std::array<double, 1> supercriticalLower{computeMantleColumnEnthalpyJoulesPerSquareMeter(1510.0, lowerMass)};
+    std::array<double, 1> supercriticalUpperTemperature{1500.0};
+    std::array<double, 1> supercriticalLowerTemperature{1510.0};
+    const double supercriticalInitialUpper = supercriticalUpper[0U];
+    const bool supercriticalSucceeded = applyConservativeMantleVerticalMixing(
+        1U, mushConfiguration, 1.0e13, singleUpperMass, lowerMass, activeViscosity, supercriticalUpper,
+        supercriticalLower, supercriticalUpperTemperature, supercriticalLowerTemperature);
+    const double supercriticalTransfer = supercriticalUpper[0U] - supercriticalInitialUpper;
+    const double supercriticalFourier =
+        conductiveConductance * 1.0e13 * (supercriticalLowerTemperature[0U] - supercriticalUpperTemperature[0U]);
+    requireSimulationCondition(
+        failureCount,
+        stableSucceeded &&
+            std::abs(stableActualTransfer - stableExpectedFourier) <= 1.0e-9 * std::abs(stableExpectedFourier) &&
+            stableUpperRadiogenic[0U] == 0.5 * upperMass && isothermalSucceeded &&
+            isothermalUpperRadiogenic[0U] == 0.4 * upperMass && subcriticalSucceeded &&
+            std::abs(subcriticalTransfer - subcriticalFourier) <= 1.0e-9 * subcriticalFourier &&
+            supercriticalSucceeded && supercriticalTransfer > 1.2 * supercriticalFourier,
+        "Stably stratified & isothermal molten layers undergo zero convective/HPE mixing, and Rayleigh-Benard onset "
+        "cleanly separates subcritical from supercritical flow");
 }
 
 } // namespace

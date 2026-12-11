@@ -15,10 +15,4 @@ double computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(const PlanetInte
                                                                 double startPlanetaryAgeSeconds,
                                                                 double deltaSeconds) noexcept;
 
-// Returns exact mantle temperature increment [K] from 4-isotope radiogenic decay over [t0, t0 + dt]
-// for GPU uniform packing.
-double computeIntervalRadiogenicMantleDeltaTemperatureKelvin(const PlanetInteriorConfiguration& configuration,
-                                                             double startPlanetaryAgeSeconds,
-                                                             double deltaSeconds) noexcept;
-
 } // namespace derivean::simulation::interior

@@ -16,7 +16,7 @@ namespace derivean::application {
 
 namespace {
 
-constexpr float clusterDiameterDp = 34.0f;
+constexpr float clusterDiameterDensityIndependentPixels = 34.0f;
 constexpr double autoFocusDebounceSeconds = 0.25;
 
 void replaceMarkup(Rml::Element& element, std::string& cached, std::string markup) {
@@ -101,8 +101,9 @@ void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraSt
     }
     hadMatchingEvents_ = hasMatchingNow;
 
-    const auto clusters = clusterPlanetEvents(matching, camera, viewportSizePixels.x / viewportSizePixels.y,
-                                              viewportSizePixels, clusterDiameterDp * displayDensity);
+    const float aspectRatio = viewportSizePixels.y > 0.0f ? (viewportSizePixels.x / viewportSizePixels.y) : 1.0f;
+    const auto clusters = clusterPlanetEvents(matching, camera, aspectRatio, viewportSizePixels,
+                                              clusterDiameterDensityIndependentPixels * displayDensity);
     std::vector<const engine::planetEvent::PlanetEvent*> visible;
     auto previousPins = std::exchange(eventPins_, {});
     eventPins_.reserve(clusters.size());
@@ -180,13 +181,16 @@ void PlanetEventMapControls::publish(bool opened, const engine::camera::CameraSt
 }
 
 void PlanetEventMapControls::publishDetail(std::span<const engine::planetEvent::PlanetEvent* const> visible) {
+    const auto findVisible = [&](std::string_view identifier) -> const engine::planetEvent::PlanetEvent* {
+        const auto iterator = std::ranges::find_if(visible, [&](const auto* item) {
+            return item->identifier == identifier;
+        });
+        return iterator != visible.end() ? *iterator : nullptr;
+    };
     std::string details;
     std::vector<std::string> remaining;
     for (const auto& identifier : selectedGroup_) {
-        const auto found = std::ranges::find_if(visible, [&](const auto* event) {
-            return event->identifier == identifier;
-        });
-        if (found != visible.end()) {
+        if (findVisible(identifier) != nullptr) {
             remaining.push_back(identifier);
         }
     }
@@ -194,20 +198,14 @@ void PlanetEventMapControls::publishDetail(std::span<const engine::planetEvent::
     if (std::ranges::find(selectedGroup_, selectedIdentifier_) == selectedGroup_.end()) {
         selectedIdentifier_ = selectedGroup_.size() == 1 ? selectedGroup_.front() : std::string{};
     }
-    if (!selectedIdentifier_.empty()) {
-        const auto event = std::ranges::find_if(visible, [&](const auto* item) {
-            return item->identifier == selectedIdentifier_;
-        });
-        details = formatPlanetEventDetail(**event);
+    if (const auto* selected = selectedIdentifier_.empty() ? nullptr : findVisible(selectedIdentifier_)) {
+        details = formatPlanetEventDetail(*selected);
     } else if (!selectedGroup_.empty()) {
         details = "<div class='panel-heading'>Events in this group</div>";
         for (std::size_t index = 0; index < selectedGroup_.size(); ++index) {
-            const auto event = std::ranges::find_if(visible, [&](const auto* item) {
-                return item->identifier == selectedGroup_[index];
-            });
             details +=
                 std::format("<button id='planet-event-detail-{}' class='time-jump-button map-layer-button'>{}</button>",
-                            index, (*event)->title);
+                            index, findVisible(selectedGroup_[index])->title);
         }
         details += "<button id='planet-event-close' class='time-jump-button map-layer-button'>Close</button>";
     }
@@ -217,14 +215,20 @@ void PlanetEventMapControls::publishDetail(std::span<const engine::planetEvent::
 
 void PlanetEventMapControls::ProcessEvent(Rml::Event& event) {
     const std::string_view identifier = event.GetTargetElement()->GetId();
+    const auto toggleFilter = [&](bool& filterFlag, bool otherActive) noexcept {
+        filterFlag = !filterFlag;
+        if (filterFlag) {
+            autoFocusPending_ = true;
+            autoFocusCountdownSeconds_ = autoFocusDebounceSeconds;
+        } else if (!otherActive) {
+            autoFocusPending_ = false;
+            autoFocusCountdownSeconds_ = 0.0;
+        }
+    };
     if (identifier == "planet-event-fractures") {
-        showFractures_ = !showFractures_;
-        autoFocusPending_ = showFractures_ || showMovement_;
-        autoFocusCountdownSeconds_ = autoFocusPending_ ? autoFocusDebounceSeconds : 0.0;
+        toggleFilter(showFractures_, showMovement_);
     } else if (identifier == "planet-event-movement") {
-        showMovement_ = !showMovement_;
-        autoFocusPending_ = showFractures_ || showMovement_;
-        autoFocusCountdownSeconds_ = autoFocusPending_ ? autoFocusDebounceSeconds : 0.0;
+        toggleFilter(showMovement_, showFractures_);
     } else if (identifier == "planet-event-close") {
         clearSelection();
     } else if (identifier == "planet-event-visit" && !selectedIdentifier_.empty()) {

@@ -5,6 +5,7 @@
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
@@ -14,6 +15,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace derivean::simulation::test {
 
@@ -148,6 +150,75 @@ int runAstronomyCalendarAndBoundaryTests() {
         requireSimulationCondition(
             failureCount, passed,
             "#185: both solar-day directions preserve the endpoint, elapsed duration, full days and remainder");
+    }
+
+    // 4. Exact 1-second Gregorian midnight rollover past 2^53 s (4.5 Gyr + 300 Myr), negative lowPart solar-calendar
+    // midnight guard, and prime-meridian geographic tangent basis at both poles.
+    {
+        const time::SimulationClock deepEpoch =
+            time::advanceSimulationClock(chronology::planetGenerationEnd, 300.0e6 * chronology::secondsPerJulianYear);
+        const auto deepDate = chronology::readPlanetCalendarDate(deepEpoch);
+        const double secondsToNextMidnight =
+            chronology::secondsPerJulianDay - (deepDate ? static_cast<double>(deepDate->secondOfDay) : 0.0);
+        const auto oneSecondBeforeMidnight =
+            chronology::readPlanetCalendarDate(time::advanceSimulationClock(deepEpoch, secondsToNextMidnight - 1.0));
+        const auto exactMidnight =
+            chronology::readPlanetCalendarDate(time::advanceSimulationClock(deepEpoch, secondsToNextMidnight));
+        // Split clock at planetGenerationEnd + 86400 s - 2^-38 s and + 43200 s - 2^-38 s must stay at 23:59:59 and
+        // 11:59:59 on Dec 21 without rounding up to the next second or rolling midnight early.
+        const auto tinyBeforeMidnight = chronology::readPlanetCalendarDate(time::advanceSimulationClock(
+            time::advanceSimulationClock(chronology::planetGenerationEnd, chronology::secondsPerJulianDay),
+            -std::ldexp(1.0, -38)));
+        const auto tinyBeforeNoon = chronology::readPlanetCalendarDate(
+            time::makeSimulationClock(chronology::planetGenerationEnd.epochSeconds + 43200.0, -std::ldexp(1.0, -38)));
+        const auto ultraDeepBeforeMidnight = chronology::readPlanetCalendarDate(
+            time::makeSimulationClock(0x1.2bd261b3d7f6cp+69, -0x1.3a00000000001p+14));
+        const bool deepCalendarExact =
+            deepDate.has_value() && oneSecondBeforeMidnight.has_value() && exactMidnight.has_value() &&
+            oneSecondBeforeMidnight->secondOfDay == 86399U && exactMidnight->secondOfDay == 0U &&
+            exactMidnight->dayOfMonth != oneSecondBeforeMidnight->dayOfMonth && tinyBeforeMidnight.has_value() &&
+            tinyBeforeMidnight->year == 0 && tinyBeforeMidnight->month == 12U &&
+            tinyBeforeMidnight->dayOfMonth == 21U && tinyBeforeMidnight->secondOfDay == 86399U &&
+            tinyBeforeNoon.has_value() && tinyBeforeNoon->year == 0 && tinyBeforeNoon->month == 12U &&
+            tinyBeforeNoon->dayOfMonth == 21U && tinyBeforeNoon->secondOfDay == 43199U &&
+            ultraDeepBeforeMidnight.has_value() && ultraDeepBeforeMidnight->secondOfDay == 86399U;
+
+        // Negative sub-picosecond lowPart at exact local noon+0.5, sub-step nextafter(0.5,0) + 2^-56 near midnight,
+        // exact non-dyadic longitude (3 deg -> 720 s), negative multi-day lowPart, and extreme overflow magnitudes.
+        const auto negativeLowBeforeMidnight = astronomy::computeMeanSolarCalendar({0.5, -1.0e-16}, 0.0);
+        const auto subHalfStepBeforeMidnight =
+            astronomy::computeMeanSolarCalendar({std::nextafter(0.5, 0.0), std::ldexp(1.0, -56)}, 0.0);
+        const auto exactThreeDegreesEast = astronomy::computeMeanSolarCalendar({0.5, 0.0}, 3.0);
+        const auto negativeMultiDaySolar = astronomy::computeMeanSolarCalendar({0.5, -2.25}, 0.0);
+        const auto overflowSolar = astronomy::computeMeanSolarCalendar({1.0e30, 0.0}, 0.0);
+        const auto cancellingExtremeLongitudeSolar =
+            astronomy::computeMeanSolarCalendar({-std::floor(1.0e25 / 360.0), 0.0}, 1.0e25);
+        const auto nonFiniteSolar =
+            astronomy::computeMeanSolarCalendar({std::numeric_limits<double>::quiet_NaN(), 0.0}, 0.0);
+        const bool solarMidnightGuarded =
+            negativeLowBeforeMidnight.dayNumber == 1 && negativeLowBeforeMidnight.secondOfDay == 86399 &&
+            subHalfStepBeforeMidnight.dayNumber == 1 && subHalfStepBeforeMidnight.secondOfDay == 86399 &&
+            exactThreeDegreesEast.dayNumber == 2 && exactThreeDegreesEast.secondOfDay == 720 &&
+            negativeMultiDaySolar.dayNumber == -1 && negativeMultiDaySolar.secondOfDay == 64800 &&
+            overflowSolar.dayNumber == 0 && overflowSolar.secondOfDay == 0 &&
+            cancellingExtremeLongitudeSolar.dayNumber == 0 && cancellingExtremeLongitudeSolar.secondOfDay == 0 &&
+            nonFiniteSolar.dayNumber == 0 && nonFiniteSolar.secondOfDay == 0;
+
+        math::Vector3Double northEast{};
+        math::Vector3Double northNorth{};
+        math::Vector3Double southEast{};
+        math::Vector3Double southNorth{};
+        sphere::computeGeographicEastNorthTangents({0.0, 1.0, 0.0}, northEast, northNorth);
+        sphere::computeGeographicEastNorthTangents({0.0, -1.0, 0.0}, southEast, southNorth);
+        const bool polesConsistent =
+            northEast.coordinateX == 0.0 && northEast.coordinateY == 0.0 && northEast.coordinateZ == -1.0 &&
+            northNorth.coordinateX == -1.0 && northNorth.coordinateY == 0.0 && northNorth.coordinateZ == 0.0 &&
+            southEast.coordinateX == 0.0 && southEast.coordinateY == 0.0 && southEast.coordinateZ == -1.0 &&
+            southNorth.coordinateX == 1.0 && southNorth.coordinateY == 0.0 && southNorth.coordinateZ == 0.0;
+        requireSimulationCondition(failureCount, deepCalendarExact && solarMidnightGuarded && polesConsistent,
+                                   "Deep-epoch 1-second calendar rollover (>2^53 s), negative-lowPart solar midnight "
+                                   "guard, and prime-meridian "
+                                   "pole tangents hold exactly");
     }
 
     return failureCount;

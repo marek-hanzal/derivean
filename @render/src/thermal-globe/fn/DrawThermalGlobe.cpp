@@ -80,8 +80,8 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             {
                 temperatureKelvin,
                 emissivity,
-                camera.orbitalFlatCenterLonRadians,
-                camera.orbitalFlatCenterLatRadians,
+                camera.orbitalFlatCenterLongitudeRadians,
+                camera.orbitalFlatCenterLatitudeRadians,
             },
         .mapScaleAndVisibility =
             {

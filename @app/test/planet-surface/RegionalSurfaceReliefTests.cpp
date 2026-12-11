@@ -151,7 +151,7 @@ constexpr double surfaceGravityMetersPerSecondSquared = simulation::gravity::sta
     const auto blockedStep = testStep(shortStep, maximumWalkingStepLayers + 1);
     const bool stepLimit =
         allowedStep == lowerGround + maximumWalkingStepLayers * surfaceVoxelHeightMeters && blockedStep == lowerGround;
-    std::printf("[planetary-relief] Jolt four-layer ground %.4f fifth-layer ground %.4f\n", allowedStep, blockedStep);
+    std::printf("[planetary-relief] Jolt two-layer ground %.4f three-layer ground %.4f\n", allowedStep, blockedStep);
     relief.planetaryCells->cellColumns = savedColumns;
     refreshPlanetarySurfaceReliefBounds(*relief.planetaryCells);
     collision.invalidateTerrain();

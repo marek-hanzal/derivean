@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-generation-inspector/fn/PublishSecularCellProbe.hpp"
 #include "planet-generation-inspector/schema/SecularThermalDiagnosticsReading.hpp"
@@ -111,7 +112,8 @@ inline void publishSecularThermalDiagnostics(Rml::ElementDocument& document,
     setDocumentElementText(document, "secular-crust-mass-drift", crustMassAndRadiogenicDriftText.c_str());
     if (auto* crustDrift = document.GetElementById("secular-crust-mass-drift")) {
         const bool radiogenicDriftWarning = !std::isfinite(secular.radiogenicBalanceRelativeResidual) ||
-                                            std::abs(secular.radiogenicBalanceRelativeResidual) > 1.0e-10;
+                                            std::abs(secular.radiogenicBalanceRelativeResidual) >
+                                                simulation::crustEvolution::crustMassBalanceRelativeTolerance;
         crustDrift->SetClass("is-warning", !secular.crustMassBalanceWithinTolerance || radiogenicDriftWarning);
     }
     const std::string meanFluxText =

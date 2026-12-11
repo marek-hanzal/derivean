@@ -28,7 +28,7 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
     const time::SimulationClock clampedClock = time::clampNonNegativeSimulationClock(elapsedSimulationClock);
     const DoubleDoubleValue zero = makeDoubleDouble(0.0);
     const DoubleDoubleValue elapsedSecondsDoubleDouble =
-        maxDoubleDouble(makeDoubleDoubleFromSum(clampedClock.epochSeconds, clampedClock.localSeconds), zero);
+        maximumDoubleDouble(makeDoubleDoubleFromSum(clampedClock.epochSeconds, clampedClock.localSeconds), zero);
     const DoubleDoubleValue initialEpochAgeDoubleDouble =
         makeDoubleDouble(std::max(0.0, configuration.initialEpochAgeSeconds));
     const DoubleDoubleValue geologicalAgeDoubleDouble =

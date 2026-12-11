@@ -3,6 +3,7 @@
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "crust-evolution/schema/ClassifiedCrustBoundary.hpp"
 #include "crust-evolution/schema/CrustCellState.hpp"
+#include "gravity/constant/StandardGravity.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "tectonic-plates/constant/TectonicPlateConstants.hpp"
 #include "tectonic-plates/schema/PlateBoundaryKind.hpp"
@@ -88,38 +89,82 @@ inline void refreshDerivedCrustCellProperties(CrustCellState& cell) noexcept {
            std::tanh(halfSpaceThickness / oceanicPlateAsymptoticThermalThicknessMeters);
 }
 
-// Net lithospheric subduction negative buoyancy column anomaly (kg/m^2, positive = denser than asthenosphere ->
-// negatively buoyant and capable of sinking; negative = buoyant crust resisting subduction; Cloos 1993;
-// Green & Ringwood 1967; Turcotte & Schubert 2014 Ch. 4 & 6). Uses thermal plate cooling age rather than bulk rock
-// age so fresh intraplate hotspot volcanic caps cannot thermally rejuvenate a mature oceanic slab.
-[[nodiscard]] inline double computeColumnSubductionBuoyancyKilogramsPerSquareMeter(
+// Shared thermal-lithosphere negative buoyancy + non-basalt crustal buoyancy (continental felsic + sediment).
+[[nodiscard]] inline double computeThermalAndNonBasaltBuoyancyKilogramsPerSquareMeter(
+    const CrustCellState& cell, double mantlePotentialTemperatureKelvin, double surfaceTemperatureKelvin) noexcept {
+    const double mantleReferenceDensity = tectonicPlates::lithosphereReferenceDensityKilogramsPerCubicMeter;
+    const double temperatureDropKelvin = std::max(0.0, mantlePotentialTemperatureKelvin - surfaceTemperatureKelvin);
+    const double thermalLithosphereThickness =
+        computeOceanicThermalLithosphereThicknessMeters(sanitizeNonNegativeFinite(cell.plateThermalAgeSeconds));
+    const double thermalNegativeBuoyancy = 0.5 * mantleReferenceDensity *
+                                           secularThermal::mantleThermalExpansivityPerKelvin * temperatureDropKelvin *
+                                           thermalLithosphereThickness;
+    const double continentalMass = sanitizeNonNegativeFinite(cell.continentalFelsicMassPerSquareMeter);
+    const double sedimentMass = sanitizeNonNegativeFinite(cell.sedimentMassPerSquareMeter);
+    return thermalNegativeBuoyancy +
+           continentalMass * (1.0 - mantleReferenceDensity / continentalFelsicDensityKilogramsPerCubicMeter) +
+           sedimentMass * (1.0 - mantleReferenceDensity / sedimentDensityKilogramsPerCubicMeter);
+}
+
+// Pre-subduction incoming lithospheric column negative buoyancy anomaly (kg/m^2, positive = denser than asthenosphere
+// -> capable of initiating subduction; negative = positively buoyant crust resisting subduction; Cloos 1993;
+// Green & Ringwood 1967; Turcotte & Schubert 2014 Ch. 4 & 6). Shallow basalt (lithostatic P <= 0.70 GPa, ~24.2 km at
+// 1g) stays untransformed gabbro/basalt (2,950 kg/m^3), so both young ridges and buoyant 22 km oceanic plateaus resist
+// subduction; basalt already buried past 0.70 GPa converts to dense garnet-granulite/eclogite (3,500 kg/m^3) in situ
+// with mass-conserved compaction.
+[[nodiscard]] inline double computeIncomingColumnSubductionBuoyancyKilogramsPerSquareMeter(
+    const CrustCellState& cell, double mantlePotentialTemperatureKelvin, double surfaceTemperatureKelvin,
+    double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared) noexcept {
+    if (!std::isfinite(mantlePotentialTemperatureKelvin) || !std::isfinite(surfaceTemperatureKelvin)) {
+        return 0.0;
+    }
+    const double mantleReferenceDensity = tectonicPlates::lithosphereReferenceDensityKilogramsPerCubicMeter;
+    const double basaltMass = sanitizeNonNegativeFinite(cell.oceanicBasaltMassPerSquareMeter);
+    const double overburdenAboveBasalt = sanitizeNonNegativeFinite(cell.sedimentMassPerSquareMeter) +
+                                         sanitizeNonNegativeFinite(cell.continentalFelsicMassPerSquareMeter);
+    double shallowBasaltMass = basaltMass;
+    double inSituEclogiteMass = 0.0;
+    if (std::isfinite(surfaceGravityMetersPerSecondSquared) && surfaceGravityMetersPerSecondSquared > 0.0) {
+        const double transitionColumnMass =
+            garnetGranuliteTransitionPressurePascals / surfaceGravityMetersPerSecondSquared;
+        shallowBasaltMass = std::min(basaltMass, std::max(0.0, transitionColumnMass - overburdenAboveBasalt));
+        inSituEclogiteMass = basaltMass - shallowBasaltMass;
+    }
+    const double basaltNegativeBuoyancy =
+        shallowBasaltMass * (1.0 - mantleReferenceDensity / oceanicBasaltDensityKilogramsPerCubicMeter) +
+        inSituEclogiteMass * (1.0 - mantleReferenceDensity / subductedEclogiteDensityKilogramsPerCubicMeter);
+    return computeThermalAndNonBasaltBuoyancyKilogramsPerSquareMeter(cell, mantlePotentialTemperatureKelvin,
+                                                                     surfaceTemperatureKelvin) +
+           basaltNegativeBuoyancy;
+}
+
+// Deep subducted-slab negative buoyancy anomaly (kg/m^2, positive = downward pull) once an oceanic plate is actively
+// subducting past the ~1.5 GPa gabbro -> eclogite phase boundary (Green & Ringwood 1967; Cloos 1993).
+// Mass-conserved phase compaction shrinks basalt volume to h_eff = m_basalt / rho_eff, giving exact anomaly
+// m_basalt * (1 - rho_mantle / rho_eff).
+[[nodiscard]] inline double computeSubductedSlabBuoyancyKilogramsPerSquareMeter(
     const CrustCellState& cell, double mantlePotentialTemperatureKelvin, double surfaceTemperatureKelvin) noexcept {
     if (!std::isfinite(mantlePotentialTemperatureKelvin) || !std::isfinite(surfaceTemperatureKelvin)) {
         return 0.0;
     }
     const double mantleReferenceDensity = tectonicPlates::lithosphereReferenceDensityKilogramsPerCubicMeter;
-    const double temperatureDropKelvin = std::max(0.0, mantlePotentialTemperatureKelvin - surfaceTemperatureKelvin);
-    const double thermalPlateAgeSeconds = sanitizeNonNegativeFinite(cell.plateThermalAgeSeconds);
-    const double thermalLithosphereThickness = computeOceanicThermalLithosphereThicknessMeters(thermalPlateAgeSeconds);
-    const double thermalNegativeBuoyancy = 0.5 * mantleReferenceDensity *
-                                           secularThermal::mantleThermalExpansivityPerKelvin * temperatureDropKelvin *
-                                           thermalLithosphereThickness;
-
-    const double basaltThickness = computeBasaltThicknessMeters(cell);
-    const double continentalThickness = computeContinentalThicknessMeters(cell);
-    const double sedimentThickness =
-        sanitizeNonNegativeFinite(cell.sedimentMassPerSquareMeter) / sedimentDensityKilogramsPerCubicMeter;
-    const double normalizedAge = std::clamp(thermalPlateAgeSeconds / slabEclogitizationTransitionAgeSeconds, 0.0, 1.0);
+    const double basaltMass = sanitizeNonNegativeFinite(cell.oceanicBasaltMassPerSquareMeter);
+    const double normalizedAge = std::clamp(
+        sanitizeNonNegativeFinite(cell.plateThermalAgeSeconds) / slabEclogitizationTransitionAgeSeconds, 0.0, 1.0);
     const double eclogitizationFraction = normalizedAge * normalizedAge * (3.0 - 2.0 * normalizedAge);
     const double effectiveBasaltSlabDensity = oceanicBasaltDensityKilogramsPerCubicMeter +
                                               eclogitizationFraction * (subductedEclogiteDensityKilogramsPerCubicMeter -
                                                                         oceanicBasaltDensityKilogramsPerCubicMeter);
-    const double crustalPositiveBuoyancy =
-        (mantleReferenceDensity - effectiveBasaltSlabDensity) * basaltThickness +
-        (mantleReferenceDensity - continentalFelsicDensityKilogramsPerCubicMeter) * continentalThickness +
-        (mantleReferenceDensity - sedimentDensityKilogramsPerCubicMeter) * sedimentThickness;
+    return computeThermalAndNonBasaltBuoyancyKilogramsPerSquareMeter(cell, mantlePotentialTemperatureKelvin,
+                                                                     surfaceTemperatureKelvin) +
+           basaltMass * (1.0 - mantleReferenceDensity / effectiveBasaltSlabDensity);
+}
 
-    return thermalNegativeBuoyancy - crustalPositiveBuoyancy;
+// Backwards-compatible alias for incoming-column subduction buoyancy.
+[[nodiscard]] inline double computeColumnSubductionBuoyancyKilogramsPerSquareMeter(
+    const CrustCellState& cell, double mantlePotentialTemperatureKelvin, double surfaceTemperatureKelvin) noexcept {
+    return computeIncomingColumnSubductionBuoyancyKilogramsPerSquareMeter(cell, mantlePotentialTemperatureKelvin,
+                                                                          surfaceTemperatureKelvin);
 }
 
 // Transmitted slab-pull force per unit trench length (N/m) for a negatively buoyant subducting oceanic plate

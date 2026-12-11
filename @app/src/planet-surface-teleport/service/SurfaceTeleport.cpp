@@ -17,9 +17,12 @@ bool SurfaceTeleport::initialize(const render::device::GraphicsDevice& graphicsD
 
 void SurfaceTeleport::rememberPresentedDepth(SDL_GPUTexture* depth, glm::uvec2 sizePixels,
                                              const render::world::SurfaceDepthProjection& projection,
-                                             const SurfaceExplorer& explorer, double radiusMeters) noexcept {
+                                             const SurfaceExplorer& explorer, double radiusMeters,
+                                             std::uint64_t worldRunIdentifier, std::uint64_t reliefRevision) noexcept {
     presentedDepth_ = depth;
     sizePixels_ = sizePixels;
+    presentedWorldRunIdentifier_ = worldRunIdentifier;
+    presentedReliefRevision_ = reliefRevision;
     const auto eyeFromCenter = projection.eyeMeters + glm::dvec3(0.0, radiusMeters, 0.0);
     cameraRelativeToPlanet_ = glm::dmat4{
         glm::dvec4(explorer.east, 0.0),
@@ -35,6 +38,8 @@ void SurfaceTeleport::request() {
         return;
     }
     const auto planetFromClip = cameraRelativeToPlanet_ * glm::inverse(glm::dmat4(cameraRelativeViewProjection_));
+    requestedWorldRunIdentifier_ = presentedWorldRunIdentifier_;
+    requestedReliefRevision_ = presentedReliefRevision_;
     awaitingDestination_ = picker_.submit({presentedDepth_, sizePixels_, planetFromClip}, {0.5f, 0.5f});
 }
 
@@ -43,9 +48,14 @@ void SurfaceTeleport::cancel() noexcept {
     awaitingDestination_ = false;
 }
 
-void SurfaceTeleport::applyCompleted(SurfaceExplorer& explorer, double radiusMeters) {
+void SurfaceTeleport::applyCompleted(SurfaceExplorer& explorer, double radiusMeters,
+                                     std::uint64_t currentWorldRunIdentifier, std::uint64_t currentReliefRevision) {
     const auto result = picker_.poll();
     if (!result || !std::exchange(awaitingDestination_, false) || !result->position) {
+        return;
+    }
+    if (currentWorldRunIdentifier != requestedWorldRunIdentifier_ ||
+        currentReliefRevision != requestedReliefRevision_) {
         return;
     }
     auto destination = relocateSurfaceExplorer(explorer, glm::normalize(*result->position), radiusMeters);

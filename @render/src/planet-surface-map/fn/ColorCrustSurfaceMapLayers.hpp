@@ -36,10 +36,9 @@ inline void colorCrustSurfaceMapLayers(PlanetSurfaceMap& surfaceMap) {
 
     surfaceMap.crustType.minimum = 0.0;
     surfaceMap.crustType.maximum = 100.0;
-    const auto [minimumAge, maximumAge] = std::ranges::minmax(surfaceMap.crustAge.values);
-    surfaceMap.crustAge.minimum = minimumAge;
-    surfaceMap.crustAge.maximum = maximumAge;
 
+    double minimumSolidAge = std::numeric_limits<double>::infinity();
+    double maximumSolidAge = -std::numeric_limits<double>::infinity();
     double minimumSolidTemperature = std::numeric_limits<double>::infinity();
     double maximumSolidTemperature = -std::numeric_limits<double>::infinity();
     double minimumSolidRadiogenic = std::numeric_limits<double>::infinity();
@@ -51,6 +50,9 @@ inline void colorCrustSurfaceMapLayers(PlanetSurfaceMap& surfaceMap) {
             continue;
         }
         hasSolidCrust = true;
+        const double ageYears = surfaceMap.crustAge.values[cellIndex];
+        minimumSolidAge = std::min(minimumSolidAge, ageYears);
+        maximumSolidAge = std::max(maximumSolidAge, ageYears);
         const double temperature = surfaceMap.crustTemperature.values[cellIndex];
         if (temperature > 0.0) {
             hasValidCrustTemperature = true;
@@ -62,6 +64,8 @@ inline void colorCrustSurfaceMapLayers(PlanetSurfaceMap& surfaceMap) {
         maximumSolidRadiogenic = std::max(maximumSolidRadiogenic, radiogenicFlux);
     }
 
+    surfaceMap.crustAge.minimum = hasSolidCrust ? minimumSolidAge : 0.0;
+    surfaceMap.crustAge.maximum = hasSolidCrust ? maximumSolidAge : 0.0;
     surfaceMap.crustTemperature.minimum = hasValidCrustTemperature ? minimumSolidTemperature : 0.0;
     surfaceMap.crustTemperature.maximum = hasValidCrustTemperature ? maximumSolidTemperature : 0.0;
     surfaceMap.crustRadiogenicHeat.minimum = hasSolidCrust ? minimumSolidRadiogenic : 0.0;

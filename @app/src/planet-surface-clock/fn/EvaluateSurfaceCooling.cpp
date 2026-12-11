@@ -72,10 +72,4 @@ std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfa
     return session.sampledState;
 }
 
-std::optional<simulation::secularThermal::SecularThermalPlanetState> evaluateSurfaceCooling(
-    SurfaceCoolingRequest request) {
-    SurfaceCoolingSession session;
-    return sampleSurfaceCooling(session, request);
-}
-
 } // namespace derivean::application

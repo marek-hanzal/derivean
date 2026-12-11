@@ -5,6 +5,7 @@
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/ApplyMantleConvectiveTransport.hpp"
+#include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
 #include "secular-thermal/fn/ExecuteSecularThermalSubstep.hpp"
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "secular-thermal/fn/SummarizeSecularThermalPlanet.hpp"
@@ -51,12 +52,19 @@ namespace {
         limitSeconds = std::min(limitSeconds, 1.0e6 * secondsPerYear);
     }
 
-    // Physical cooling-rate bound: keep upper-mantle cooling <= 35 K per canonical substep.
+    // Physical cooling-rate bound: keep upper-mantle cooling <= 35 K per canonical substep, including cells still
+    // inside the turbulent magma-ocean mush transition (phi > 0.30) so explicit start-of-step conductance cannot jump.
     double maximumGeothermalFlux = 0.0;
     for (const auto& cell : state.cells) {
         maximumGeothermalFlux = std::max(maximumGeothermalFlux, cell.geothermalHeatFluxWattsPerSquareMeter);
+        if (cell.mantleMeltFraction > magmaOceanCouplingLowerMeltFraction) {
+            const double activeMagmaFlux = computeMantleGeothermalHeatFluxWattsPerSquareMeter(
+                cell.mantlePotentialTemperatureKelvin, cell.surfaceTemperatureKelvin, cell.mantleMeltFraction,
+                state.configuration.surfaceGravityMetersPerSecondSquared);
+            maximumGeothermalFlux = std::max(maximumGeothermalFlux, activeMagmaFlux);
+        }
     }
-    if (maximumGeothermalFlux > 1.0) {
+    if (maximumGeothermalFlux > 0.0) {
         const double upperMantleColumnHeatCapacity =
             upperMantleMassFraction * (mantleTotalMassKilograms / state.grid->totalSurfaceAreaSquareMeters) *
             mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
@@ -124,7 +132,9 @@ bool advanceSecularThermalCanonicalSteps(SecularThermalPlanetState& canonicalSta
                 canonicalState.lastAdvanceSucceeded = false;
                 return false;
             }
-            if (executeSecularThermalSubstep(canonicalState, candidateStepSeconds, nextElapsed, orbitConfiguration,
+            const double effectiveStepSeconds = nextElapsed - canonicalState.elapsedSeconds;
+            if (effectiveStepSeconds > 0.0 &&
+                executeSecularThermalSubstep(canonicalState, effectiveStepSeconds, nextElapsed, orbitConfiguration,
                                              interiorConfiguration, scratch)) {
                 stepSucceeded = true;
                 break;
@@ -175,7 +185,9 @@ bool advanceSecularThermalPlanet(SecularThermalPlanetState& state, double target
             const double nextElapsed = (candidateStep == (targetElapsedSeconds - state.elapsedSeconds))
                                            ? targetElapsedSeconds
                                            : (state.elapsedSeconds + candidateStep);
-            if (executeSecularThermalSubstep(state, candidateStep, nextElapsed, orbitConfiguration,
+            const double effectiveStepSeconds = nextElapsed - state.elapsedSeconds;
+            if (effectiveStepSeconds > 0.0 &&
+                executeSecularThermalSubstep(state, effectiveStepSeconds, nextElapsed, orbitConfiguration,
                                              interiorConfiguration, scratch)) {
                 remainingToTarget = targetElapsedSeconds - state.elapsedSeconds;
                 continue;

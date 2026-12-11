@@ -159,6 +159,11 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
                         explorer = relocateSurfaceExplorer(explorer, *destination, radiusMeters);
                         navigation.opened = false;
                         navigation.pickedSurfaceDirection.reset();
+                        if (inspector.planetSurfaceInspectorVisible()) {
+                            inspector.togglePlanetSurfaceInspector();
+                            static_cast<void>(inspector.takePlanetSurfaceInspectorVisibilityChange());
+                        }
+                        controls.recaptureAfterInspection = false;
                         controls.lookCaptured = SDL_SetWindowRelativeMouseMode(window, true);
                     }
                 }

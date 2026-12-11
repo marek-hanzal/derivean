@@ -106,6 +106,9 @@ template <typename EvaluateSurfaceHeatFlux>
                 return ImplicitSurfaceSkinSolution{};
             }
             if (lowSample.residual >= 0.0) {
+                if (lowSample.residual > computePhysicalFluxTolerance(lowSample)) {
+                    return ImplicitSurfaceSkinSolution{};
+                }
                 return ImplicitSurfaceSkinSolution{
                     .converged = true,
                     .surfaceTemperatureKelvin = minimumPhysicalTemperatureKelvin,

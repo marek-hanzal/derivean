@@ -9,6 +9,8 @@ struct ImplicitSurfaceSkinSolution {
     double surfaceTemperatureDeltaKelvin = 0.0;
     double geothermalHeatFluxWattsPerSquareMeter = 0.0;
     double mantleToCrustHeatFluxWattsPerSquareMeter = 0.0;
+    // Exact cancellation-free crust storage delta H_c(T_c') - (H_c0 + P_c * dt) [J/m^2]; zero on bare mantle.
+    double crustNetConductiveEnergyJoulesPerSquareMeter = 0.0;
     double crustMeanTemperatureKelvin = 0.0;
     double outgoingLongwaveFluxWattsPerSquareMeter = 0.0;
 };

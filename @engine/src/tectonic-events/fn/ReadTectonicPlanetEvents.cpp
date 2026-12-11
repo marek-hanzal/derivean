@@ -36,13 +36,33 @@ struct CandidateEdgeEvent {
     return kind == Divergent || kind == Convergent || kind == Transform;
 }
 
-[[nodiscard]] std::string_view tectonicEventTitle(simulation::tectonicPlates::PlateBoundaryKind kind) noexcept {
+[[nodiscard]] std::string_view tectonicEventTitle(
+    simulation::tectonicPlates::PlateBoundaryKind kind,
+    std::optional<simulation::crustEvolution::CrustBoundaryRole> crustRole) noexcept {
+    if (crustRole) {
+        using enum simulation::crustEvolution::CrustBoundaryRole;
+        switch (*crustRole) {
+        case DivergentRidge:
+            return "Mid-ocean ridge";
+        case ContinentalRift:
+            return "Continental rift";
+        case OceanicSubduction:
+            return "Convergent subduction zone";
+        case ContinentalCollision:
+            return "Continental collision orogen";
+        case TransformFault:
+            return "Transform fault";
+        case Interior:
+        case StationarySuture:
+            break;
+        }
+    }
     using enum simulation::tectonicPlates::PlateBoundaryKind;
     switch (kind) {
     case Divergent:
         return "Divergent rift";
     case Convergent:
-        return "Convergent subduction zone";
+        return "Convergent plate boundary";
     case Transform:
         return "Transform fault";
     case Interior:
@@ -130,6 +150,10 @@ std::vector<PlanetEvent> readTectonicPlanetEvents(
                 const double meanLithosphereDepthMeters =
                     0.5 * (secularState.cells[gridEdge.firstCellIndex].thermalLithosphereThicknessMeters +
                            secularState.cells[gridEdge.secondCellIndex].thermalLithosphereThicknessMeters);
+                const std::optional<simulation::crustEvolution::CrustBoundaryRole> crustRole =
+                    edgeIndex < secularState.crust.edges.size()
+                        ? std::optional{secularState.crust.edges[edgeIndex].boundaryRole}
+                        : std::nullopt;
                 fractureCandidates.push_back(CandidateEdgeEvent{
                     .edgeIndex = edgeIndex,
                     .primaryRank = annualSlipMeters,
@@ -138,7 +162,7 @@ std::vector<PlanetEvent> readTectonicPlanetEvents(
                     .depthMeters = meanLithosphereDepthMeters,
                     .displacementMeters = annualSlipMeters,
                     .surfaceVoxelStepMeters = voxelStepMeters,
-                    .title = tectonicEventTitle(edgeState.boundaryKind),
+                    .title = tectonicEventTitle(edgeState.boundaryKind, crustRole),
                 });
             }
         }

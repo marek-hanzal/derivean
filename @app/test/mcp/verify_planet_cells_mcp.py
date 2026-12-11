@@ -75,8 +75,8 @@ def verify_planet_cells_and_snapshot_identity(binary):
         ):
             client.call("game_query_planet_cells", bad_query, expect_error=True)
 
-        # Advance 10 Myr so mantle convection, plumes, upwelling, and downwelling are all active.
-        client.call("game_step", {"seconds": 10_000_000.0 * year_seconds})
+        # Advance 50 Myr so post-lockup solid-state mantle convection, plumes, upwelling, and downwelling are active.
+        client.call("game_step", {"seconds": 50_000_000.0 * year_seconds})
         state = client.await_step()
         assert state["status"] == "ready"
         secular = state["secularThermal"]
@@ -152,6 +152,28 @@ def verify_planet_cells_and_snapshot_identity(binary):
         ) / total_subset_area
         assert math.isclose(subset["statistics"]["areaWeightedMean"], expected_mean, rel_tol=1e-13)
         assert math.isclose(subset["statistics"]["areaWeightedStandardDeviation"], math.sqrt(expected_variance), rel_tol=1e-12)
+
+        # Independent non-singleton weighted-percentile oracle (sorted cumulative area scan).
+        sorted_subset = sorted(subset["cells"], key=lambda item: (item["value"], item["cellIndex"]))
+        subset_percentiles = subset["statistics"]["areaWeightedPercentiles"]
+        for key, quantile in (
+            ("percentile05", 0.05),
+            ("percentile25", 0.25),
+            ("percentile50", 0.50),
+            ("percentile75", 0.75),
+            ("percentile95", 0.95),
+        ):
+            target_area = quantile * total_subset_area
+            cumulative_area = 0.0
+            expected_quantile = sorted_subset[-1]["value"]
+            for sample in sorted_subset:
+                cumulative_area += sample["areaSquareMeters"]
+                if cumulative_area >= target_area:
+                    expected_quantile = sample["value"]
+                    break
+            assert math.isclose(subset_percentiles[key], expected_quantile, rel_tol=1e-13), (
+                key, subset_percentiles[key], expected_quantile
+            )
 
         # Verify verticalFlow filtering and limit=0 statistics-only queries against secularThermal summary.
         upwelling_statistics = client.call("game_query_planet_cells", {

@@ -60,14 +60,10 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
 
     simulation::math::Vector3Double eastTangent{};
     simulation::math::Vector3Double northTangent{};
-    if (std::hypot(cellDirection.coordinateX, cellDirection.coordinateZ) > 0.0) {
-        simulation::sphere::computeGeographicEastNorthTangents(cellDirection, eastTangent, northTangent);
-    } else {
-        // Canonicalize exact poles (including signed -0.0 horizontal components) to prime meridian 0 deg (East = -Z).
+    simulation::sphere::computeGeographicEastNorthTangents(cellDirection, eastTangent, northTangent);
+    if (std::hypot(cellDirection.coordinateX, cellDirection.coordinateZ) == 0.0) {
+        // Canonicalize exact poles (including signed -0.0 horizontal components) to prime meridian 0 deg.
         cellCoordinates.longitudeDegrees = 0.0;
-        eastTangent = {0.0, 0.0, -1.0};
-        northTangent =
-            simulation::math::normalizeVector(simulation::math::computeCrossProduct(cellDirection, eastTangent));
     }
     const double mantleEastVelocityMetersPerSecond =
         simulation::math::computeDotProduct(cell.mantleHorizontalVelocityMetersPerSecond, eastTangent);

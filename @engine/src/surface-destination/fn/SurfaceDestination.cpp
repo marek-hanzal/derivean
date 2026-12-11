@@ -50,8 +50,8 @@ std::optional<glm::dvec3> pickSurfaceDestination(const camera::CameraState& came
                                                  float aspectRatio) noexcept {
     if (camera.orbitalFlatMapEnabled) {
         const auto hit = globe::raycastOrbitalFlatMap(normalizedPointer.x, normalizedPointer.y, aspectRatio,
-                                                      camera.orbitalFlatCenterLonRadians,
-                                                      camera.orbitalFlatCenterLatRadians, camera.orbitalFlatZoom);
+                                                      camera.orbitalFlatCenterLongitudeRadians,
+                                                      camera.orbitalFlatCenterLatitudeRadians, camera.orbitalFlatZoom);
         if (!hit.hasValidHit) {
             return std::nullopt;
         }

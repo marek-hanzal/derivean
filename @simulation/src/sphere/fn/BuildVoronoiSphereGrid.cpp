@@ -35,12 +35,19 @@ constexpr double baseIcosahedronEdgeArcRadians = 1.1071487177940905;
 std::uint32_t resolveGeodesicRefinementPasses(double targetCellSpacingKilometers, double planetRadiusMeters) noexcept {
     // Base icosahedron edge arc length on a sphere of radius R is ~1.10715 * R (~7,054 km for Earth).
     // Each geodesic bisection halves the cell spacing cleanly.
+    if (!std::isfinite(planetRadiusMeters) || planetRadiusMeters <= 0.0 ||
+        !std::isfinite(targetCellSpacingKilometers) || targetCellSpacingKilometers <= 0.0) {
+        return minimumPlanetarySubdivisionLevel;
+    }
     const double baseEdgeKilometers = computeBaseEdgeKilometers(planetRadiusMeters);
-    const double safeTargetKilometers = std::clamp(targetCellSpacingKilometers, 40.0, baseEdgeKilometers);
-    const double exactPasses = std::log2(baseEdgeKilometers / safeTargetKilometers);
-    return static_cast<std::uint32_t>(std::clamp(std::round(exactPasses),
-                                                 static_cast<double>(minimumPlanetarySubdivisionLevel),
-                                                 static_cast<double>(maximumPlanetarySubdivisionLevel)));
+    const double safeTargetKilometers =
+        std::clamp(targetCellSpacingKilometers, 40.0, std::max(40.0, baseEdgeKilometers));
+    const double ratio = baseEdgeKilometers / safeTargetKilometers;
+    const double exactPasses = (std::isfinite(ratio) && ratio > 0.0) ? std::log2(ratio) : 0.0;
+    const double clampedPasses =
+        std::clamp(std::round(exactPasses), static_cast<double>(minimumPlanetarySubdivisionLevel),
+                   static_cast<double>(maximumPlanetarySubdivisionLevel));
+    return static_cast<std::uint32_t>(clampedPasses);
 }
 
 struct VoronoiGridCacheKey {
@@ -74,6 +81,9 @@ VoronoiGridCacheStorage& getVoronoiGridCacheStorage() {
 
 [[nodiscard]] std::shared_ptr<const VoronoiSphereGrid> acquireCachedGridByRefinementPasses(
     std::uint32_t refinementPasses, double planetRadiusMeters, std::uint32_t lloydRelaxationIterations) {
+    if (!std::isfinite(planetRadiusMeters) || planetRadiusMeters <= 0.0) {
+        return nullptr;
+    }
     const std::uint32_t clampedPasses =
         std::clamp(refinementPasses, minimumPlanetarySubdivisionLevel, maximumPlanetarySubdivisionLevel);
     const VoronoiGridCacheKey cacheKey{
@@ -117,18 +127,27 @@ VoronoiGridCacheStorage& getVoronoiGridCacheStorage() {
 
 VoronoiSphereGrid buildVoronoiSphereGrid(double targetCellSpacingKilometers, double planetRadiusMeters,
                                          std::uint32_t lloydRelaxationIterations) {
+    if (!std::isfinite(planetRadiusMeters) || planetRadiusMeters <= 0.0 ||
+        !std::isfinite(targetCellSpacingKilometers) || targetCellSpacingKilometers <= 0.0) {
+        return VoronoiSphereGrid{};
+    }
     const std::uint32_t refinementPasses =
         resolveGeodesicRefinementPasses(targetCellSpacingKilometers, planetRadiusMeters);
-    VoronoiSphereGrid grid =
-        *acquireCachedGridByRefinementPasses(refinementPasses, planetRadiusMeters, lloydRelaxationIterations);
+    const auto cachedGrid =
+        acquireCachedGridByRefinementPasses(refinementPasses, planetRadiusMeters, lloydRelaxationIterations);
+    if (cachedGrid == nullptr) {
+        return VoronoiSphereGrid{};
+    }
+    VoronoiSphereGrid grid = *cachedGrid;
     grid.targetCellSpacingKilometers = targetCellSpacingKilometers;
     return grid;
 }
 
 VoronoiSphereGrid buildVoronoiSphereGridForSubdivisionLevel(std::uint32_t subdivisionLevel, double planetRadiusMeters,
                                                             std::uint32_t lloydRelaxationIterations) {
-    return *acquireSharedVoronoiSphereGridForSubdivisionLevel(subdivisionLevel, planetRadiusMeters,
-                                                              lloydRelaxationIterations);
+    const auto cachedGrid = acquireSharedVoronoiSphereGridForSubdivisionLevel(subdivisionLevel, planetRadiusMeters,
+                                                                              lloydRelaxationIterations);
+    return cachedGrid != nullptr ? *cachedGrid : VoronoiSphereGrid{};
 }
 
 std::shared_ptr<const VoronoiSphereGrid> acquireSharedVoronoiSphereGridForSubdivisionLevel(

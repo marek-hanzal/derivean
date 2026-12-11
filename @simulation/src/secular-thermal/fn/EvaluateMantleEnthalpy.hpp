@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gravity/constant/StandardGravity.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/schema/MantleLayerThermalParameters.hpp"
@@ -25,24 +26,8 @@ namespace derivean::simulation::secularThermal {
 
 // Exact derivative dH_col / dT_m [J/(m^2*K)] including silicate latent heat across [solidus, liquidus].
 // Returns 0 below minimumPhysicalTemperatureKelvin where computeMantleColumnEnthalpyJoulesPerSquareMeter is clamped.
-[[nodiscard]] inline double computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
-    double mantlePotentialTemperatureKelvin, double mantleColumnMassKilogramsPerSquareMeter) noexcept {
-    if (mantleColumnMassKilogramsPerSquareMeter <= 0.0 ||
-        mantlePotentialTemperatureKelvin < minimumPhysicalTemperatureKelvin) {
-        return 0.0;
-    }
-    const double sensibleCapacity =
-        mantleColumnMassKilogramsPerSquareMeter * mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
-    if (mantlePotentialTemperatureKelvin <= mantleEffectiveSolidusTemperatureKelvin ||
-        mantlePotentialTemperatureKelvin >= mantleEffectiveLiquidusTemperatureKelvin) {
-        return sensibleCapacity;
-    }
-    constexpr double span = mantleEffectiveLiquidusTemperatureKelvin - mantleEffectiveSolidusTemperatureKelvin;
-    const double normalized = (mantlePotentialTemperatureKelvin - mantleEffectiveSolidusTemperatureKelvin) / span;
-    const double meltDerivative = (6.0 * normalized * (1.0 - normalized)) / span;
-    return sensibleCapacity +
-           mantleColumnMassKilogramsPerSquareMeter * mantleSilicateLatentHeatJoulesPerKilogram * meltDerivative;
-}
+[[nodiscard]] double computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
+    double mantlePotentialTemperatureKelvin, double mantleColumnMassKilogramsPerSquareMeter) noexcept;
 
 // Smoothstep magma-ocean coupling weight in [0, 1] across rheological lockup [0.30, 0.55] (Solomatov 2000).
 [[nodiscard]] inline double computeMagmaOceanCouplingWeight(double meltFraction) noexcept {
@@ -52,6 +37,10 @@ namespace derivean::simulation::secularThermal {
                    0.0, 1.0);
     return normalized * normalized * (3.0 - 2.0 * normalized);
 }
+
+[[nodiscard]] bool isPlanetarySurfaceLockedUp(double meanUpperMantleMeltFraction, bool hadPreviousLockup,
+                                              double meanCrustThicknessMeters,
+                                              double meanCrustTemperatureKelvin) noexcept;
 
 // Precomputes hoisted enthalpy-temperature conversion parameters for one silicate mantle layer.
 [[nodiscard]] inline MantleLayerThermalParameters buildMantleLayerThermalParameters(
@@ -75,6 +64,10 @@ namespace derivean::simulation::secularThermal {
 [[nodiscard]] inline double invertMantleLayerTemperatureFastKelvin(double enthalpyJoulesPerSquareMeter,
                                                                    const MantleLayerThermalParameters& layer,
                                                                    double warmGuessKelvin) noexcept {
+    if (layer.columnMassKilogramsPerSquareMeter <= 0.0 ||
+        layer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule <= 0.0) {
+        return minimumPhysicalTemperatureKelvin;
+    }
     if (enthalpyJoulesPerSquareMeter <= layer.solidusEnthalpyJoulesPerSquareMeter) {
         return std::max(minimumPhysicalTemperatureKelvin,
                         enthalpyJoulesPerSquareMeter * layer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule);
@@ -87,22 +80,40 @@ namespace derivean::simulation::secularThermal {
                                                      layer.columnMassKilogramsPerSquareMeter, warmGuessKelvin);
 }
 
-// Precomputes hoisted single-owner constitutive coefficients for fixed (mantlePotentialTemperature, meltFraction).
+// Precomputes hoisted single-owner constitutive coefficients for fixed (mantlePotentialTemperature, meltFraction, g).
+// Buoyancy-driven solid-state convection scales as (g / g_n)^beta (Ra proportional to g) and turbulent magma-ocean
+// convection scales as (g / g_n)^(1/3) (Ra^(1/3)); at g = 0 both vanish smoothly, leaving pure Fourier conduction
+// k_lith / h_max across the maximum lithosphere thickness.
 [[nodiscard]] inline MantleSurfaceExchangeParameters buildMantleSurfaceExchangeParameters(
-    double mantlePotentialTemperatureKelvin, double mantleMeltFraction) noexcept {
+    double mantlePotentialTemperatureKelvin, double mantleMeltFraction,
+    double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared) noexcept {
     const double clampedMelt = std::clamp(mantleMeltFraction, 0.0, 1.0);
     const double opticalDepth = magmaOceanVolatileOpticalDepth * clampedMelt * clampedMelt;
     const double radiativeTransmission = 1.0 / (1.0 + 0.75 * opticalDepth);
 
-    // Arrhenius solid-state mantle convection (Korenaga 2008; Schubert, Turcotte & Olson 2001).
+    const double gravityRatio =
+        (std::isfinite(surfaceGravityMetersPerSecondSquared) && surfaceGravityMetersPerSecondSquared > 0.0)
+            ? (surfaceGravityMetersPerSecondSquared / gravity::standardGravityMetersPerSecondSquared)
+            : 0.0;
+    const double solidGravityScale =
+        gravityRatio > 0.0 ? (gravityRatio == 1.0 ? 1.0 : std::pow(gravityRatio, solidMantleViscosityNusseltExponent))
+                           : 0.0;
+    const double magmaGravityScale = gravityRatio > 0.0 ? (gravityRatio == 1.0 ? 1.0 : std::cbrt(gravityRatio)) : 0.0;
+
+    // Arrhenius solid-state mantle convection in parallel with molecular conductive floor (Korenaga 2008;
+    // Schubert, Turcotte & Olson 2001): calibrated so total flux at (1,600 K, 288 K, g_n) equals 0.085 W/m^2 exactly.
+    constexpr double conductiveFloorConductance =
+        lithosphereThermalConductivityWattsPerMeterKelvin / maximumThermalLithosphereThicknessMeters;
     const double safeMantleTemperature = std::max(mantlePotentialTemperatureKelvin, 300.0);
     constexpr double referenceDifference =
         solidMantleReferencePotentialTemperatureKelvin - solidMantleReferenceSurfaceTemperatureKelvin;
+    constexpr double convectiveReferenceExcessFlux = std::max(
+        0.0, solidMantleReferenceHeatFluxWattsPerSquareMeter - conductiveFloorConductance * referenceDifference);
     const double arrheniusExponent =
         std::clamp(mantleActivationTemperatureKelvin *
                        (1.0 / solidMantleReferencePotentialTemperatureKelvin - 1.0 / safeMantleTemperature),
                    -30.0, 20.0);
-    const double solidFluxPrefactor = solidMantleReferenceHeatFluxWattsPerSquareMeter *
+    const double solidFluxPrefactor = convectiveReferenceExcessFlux * solidGravityScale *
                                       std::exp(solidMantleViscosityNusseltExponent * arrheniusExponent);
 
     // Turbulent magma-ocean convective coupling above the rheological lockup threshold (Solomatov 2000).
@@ -113,12 +124,45 @@ namespace derivean::simulation::secularThermal {
         .radiativeCoefficientWattsPerSquareMeterKelvinFourth =
             bareSilicateEmissivity * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
             radiativeTransmission,
+        .conductiveFloorConductanceWattsPerSquareMeterKelvin = conductiveFloorConductance,
         .solidFluxPrefactorWattsPerSquareMeter = solidFluxPrefactor,
         .solidFluxExponent = 1.0 + solidMantleViscosityNusseltExponent,
         .inverseReferenceTemperatureDifferenceKelvin = 1.0 / referenceDifference,
         .magmaConvectiveSlopeWattsPerSquareMeterKelvin =
-            magmaOceanConvectiveTransferCoefficientWattsPerSquareMeterKelvin * magmaCouplingWeight,
+            magmaOceanConvectiveTransferCoefficientWattsPerSquareMeterKelvin * magmaCouplingWeight * magmaGravityScale,
     };
+}
+
+// Evaluates signed bare-mantle upward heat flux q(dT) [W/m^2] and optional dq/d(dT) >= 0 for dT = T_m - T_s:
+// bidirectional Fourier conduction across the conductive floor for both signs of dT, plus strictly upward
+// solid-state Arrhenius and magma-ocean convective transfer for unstable dT > 0.
+[[nodiscard]] inline double evaluateBareMantleHeatFluxForTemperatureDifference(
+    const MantleSurfaceExchangeParameters& parameters, double temperatureDifferenceKelvin,
+    double* temperatureDifferenceDerivativeOut = nullptr) noexcept {
+    if (temperatureDifferenceKelvin <= 0.0) {
+        if (temperatureDifferenceDerivativeOut != nullptr) {
+            *temperatureDifferenceDerivativeOut = parameters.conductiveFloorConductanceWattsPerSquareMeterKelvin;
+        }
+        return parameters.conductiveFloorConductanceWattsPerSquareMeterKelvin * temperatureDifferenceKelvin;
+    }
+    const double normalizedDifference =
+        temperatureDifferenceKelvin * parameters.inverseReferenceTemperatureDifferenceKelvin;
+    const double linearSlope = parameters.conductiveFloorConductanceWattsPerSquareMeterKelvin +
+                               parameters.magmaConvectiveSlopeWattsPerSquareMeterKelvin;
+    const double solidFlux = parameters.solidFluxPrefactorWattsPerSquareMeter > 0.0
+                                 ? (parameters.solidFluxPrefactorWattsPerSquareMeter *
+                                    std::pow(normalizedDifference, parameters.solidFluxExponent))
+                                 : 0.0;
+    if (temperatureDifferenceDerivativeOut != nullptr) {
+        const double solidDerivative =
+            parameters.solidFluxPrefactorWattsPerSquareMeter > 0.0
+                ? (parameters.solidFluxExponent * parameters.solidFluxPrefactorWattsPerSquareMeter *
+                   std::pow(normalizedDifference, parameters.solidFluxExponent - 1.0) *
+                   parameters.inverseReferenceTemperatureDifferenceKelvin)
+                : 0.0;
+        *temperatureDifferenceDerivativeOut = linearSlope + solidDerivative;
+    }
+    return linearSlope * temperatureDifferenceKelvin + solidFlux;
 }
 
 // Single-owner mantle-to-surface geothermal flux [W/m^2] and optional -dq/dT_surface >= 0 from hoisted parameters.
@@ -135,25 +179,17 @@ namespace derivean::simulation::secularThermal {
         return 0.0;
     }
 
-    const double normalizedDifference = temperatureDifference * parameters.inverseReferenceTemperatureDifferenceKelvin;
-    const double solidFlux =
-        parameters.solidFluxPrefactorWattsPerSquareMeter * std::pow(normalizedDifference, parameters.solidFluxExponent);
-    const double magmaFlux = parameters.magmaConvectiveSlopeWattsPerSquareMeterKelvin * temperatureDifference;
-    const double rawFlux = solidFlux + magmaFlux;
+    double slope = 0.0;
+    const double rawFlux = evaluateBareMantleHeatFluxForTemperatureDifference(
+        parameters, temperatureDifference, negativeSurfaceTemperatureDerivativeOut != nullptr ? &slope : nullptr);
     if (rawFlux >= maximumAllowableFluxWattsPerSquareMeter) {
         if (negativeSurfaceTemperatureDerivativeOut != nullptr) {
             *negativeSurfaceTemperatureDerivativeOut = 0.0;
         }
         return maximumAllowableFluxWattsPerSquareMeter;
     }
-
     if (negativeSurfaceTemperatureDerivativeOut != nullptr) {
-        // Exact analytical derivative for all dT > 0 (since solidFluxExponent = 1.24 > 1, d/dT is finite as dT -> 0+).
-        const double solidDerivative = parameters.solidFluxExponent * parameters.solidFluxPrefactorWattsPerSquareMeter *
-                                       std::pow(normalizedDifference, parameters.solidFluxExponent - 1.0) *
-                                       parameters.inverseReferenceTemperatureDifferenceKelvin;
-        *negativeSurfaceTemperatureDerivativeOut =
-            solidDerivative + parameters.magmaConvectiveSlopeWattsPerSquareMeterKelvin;
+        *negativeSurfaceTemperatureDerivativeOut = slope;
     }
     return rawFlux;
 }
@@ -178,9 +214,9 @@ namespace derivean::simulation::secularThermal {
 }
 
 // Convenience single-point wrappers backed directly by the hoisted single-owner constitutive evaluators.
-[[nodiscard]] double computeMantleGeothermalHeatFluxWattsPerSquareMeter(double mantlePotentialTemperatureKelvin,
-                                                                        double surfaceTemperatureKelvin,
-                                                                        double mantleMeltFraction) noexcept;
+[[nodiscard]] double computeMantleGeothermalHeatFluxWattsPerSquareMeter(
+    double mantlePotentialTemperatureKelvin, double surfaceTemperatureKelvin, double mantleMeltFraction,
+    double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared) noexcept;
 
 [[nodiscard]] double computeSurfaceOutgoingLongwaveFluxWattsPerSquareMeter(double surfaceTemperatureKelvin,
                                                                            double mantleMeltFraction) noexcept;

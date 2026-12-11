@@ -10,7 +10,7 @@
 
 namespace derivean::simulation::chronology {
 
-[[nodiscard]] constexpr GeologicalEon classifyGeologicalEon(const time::SimulationClock& elapsedClock) noexcept {
+[[nodiscard]] inline GeologicalEon classifyGeologicalEon(const time::SimulationClock& elapsedClock) noexcept {
     if (time::compareSimulationClocks(elapsedClock, archeanStartClock) < 0) {
         return GeologicalEon::Hadean;
     }

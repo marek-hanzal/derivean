@@ -1,5 +1,7 @@
 #pragma once
 
+#include "gravity/constant/StandardGravity.hpp"
+
 namespace derivean::simulation::secularThermal {
 
 // Inputs for the 3-node implicit backward-Euler vertical thermal coupling (Upper Mantle <-> Crust <-> Surface Skin).
@@ -14,10 +16,12 @@ struct ImplicitCrustSurfaceSkinInput {
     double crustColumnEnthalpyJoulesPerSquareMeter = 0.0;
     double crustMeanTemperatureKelvin = 0.0;
     double crustBasaltThicknessMeters = 0.0;
+    double crustTotalThicknessMeters = 0.0;
     double crustFelsicAndSedimentThermalResistanceSquareMeterKelvinPerWatt = 0.0;
     double crustRadiogenicFluxWattsPerSquareMeter = 0.0;
     double absorbedSolarFluxWattsPerSquareMeter = 0.0;
     double stepDeltaSeconds = 0.0;
+    double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared;
 };
 
 } // namespace derivean::simulation::secularThermal

@@ -15,6 +15,7 @@ namespace derivean::simulation::tectonicPlates {
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
     double meanMantlePotentialTemperatureKelvin, double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
     bool enableTectonicPlates, double stepDeltaSeconds, double elapsedAgeYears, TectonicPlatePlanetState& plateState,
-    std::span<const PlateEdgeCrustForcing> edgeCrustForcings = {});
+    std::span<const PlateEdgeCrustForcing> edgeCrustForcings = {},
+    std::span<const double> cellGravitationalPotentialsNewtonsPerMeter = {});
 
 } // namespace derivean::simulation::tectonicPlates

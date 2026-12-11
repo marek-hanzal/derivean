@@ -43,12 +43,11 @@ namespace derivean::simulation::secularThermal {
         temperatureAreaSum += nextUpperTemperature * cellArea;
         meltAreaSum += nextUpperMeltFraction * cellArea;
 
-        // Effective conductive heat flux governing thermal lithosphere thickness: excludes shallow crustal radiogenic
-        // production on cratons while keeping thin, hot mid-ocean ridge cooling flux intact.
-        const double effectiveConductiveFlux =
-            std::max(skinSolution.geothermalHeatFluxWattsPerSquareMeter -
-                         scratch.cellCrustRadiogenicFluxesWattsPerSquareMeter[cellIndex],
-                     skinSolution.mantleToCrustHeatFluxWattsPerSquareMeter);
+        // Sub-crustal convective thermal boundary-layer thickness h_lith(T_u, T_s, g) measured directly from bare
+        // mantle heat transfer, isolated from felsic blanketing and transient crustal storage cooling spikes.
+        const double mantleBoundaryLayerFlux = computeMantleGeothermalHeatFluxWattsPerSquareMeter(
+            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, nextUpperMeltFraction,
+            state.configuration.surfaceGravityMetersPerSecondSquared);
 
         auto& candidateCell = scratch.candidateCells[cellIndex];
         candidateCell.upperMantleColumnMassKilogramsPerSquareMeter = scratch.upperMantleColumnMasses[cellIndex];
@@ -67,7 +66,7 @@ namespace derivean::simulation::secularThermal {
         candidateCell.absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux;
         candidateCell.outgoingLongwaveFluxWattsPerSquareMeter = skinSolution.outgoingLongwaveFluxWattsPerSquareMeter;
         candidateCell.thermalLithosphereThicknessMeters = computeThermalLithosphereThicknessMeters(
-            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, effectiveConductiveFlux);
+            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, mantleBoundaryLayerFlux);
     }
     const double inverseTotalArea = 1.0 / grid.totalSurfaceAreaSquareMeters;
     meanUpperMantleTemperatureOut = temperatureAreaSum * inverseTotalArea;
@@ -115,8 +114,7 @@ namespace derivean::simulation::secularThermal {
             (nextUpperEnthalpy - previousCell.upperMantleColumnEnthalpyJoulesPerSquareMeter) +
             (nextLowerEnthalpy - previousCell.lowerMantleColumnEnthalpyJoulesPerSquareMeter) +
             (nextCrustEnthalpy - previousCrust.crustColumnEnthalpyJoulesPerSquareMeter) +
-            surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin *
-                (skinSolution.surfaceTemperatureKelvin - previousCell.surfaceTemperatureKelvin);
+            surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin * skinSolution.surfaceTemperatureDeltaKelvin;
         aggregation.stepMantleAndSkinEnergyChangeJoules += cellStoredDeltaPerSquareMeter * cellArea;
         const double columnMantleEnthalpy = nextUpperEnthalpy + nextLowerEnthalpy;
         aggregation.candidateMantleAndSkinEnergyJoules +=
@@ -130,11 +128,14 @@ namespace derivean::simulation::secularThermal {
             skinSolution.outgoingLongwaveFluxWattsPerSquareMeter * cellArea * stepDeltaSeconds;
         aggregation.stepMeltFractionAreaSum += nextUpperMeltFraction * cellArea;
         aggregation.stepUpperMantleTemperatureAreaSum += nextUpperTemperature * cellArea;
+        if (nextCrust.crustThicknessMeters >= 1.0 && nextCrust.crustMeanTemperatureKelvin > 0.0) {
+            aggregation.stepSolidCrustTemperatureAreaSum += nextCrust.crustMeanTemperatureKelvin * cellArea;
+            aggregation.stepSolidCrustAreaSum += cellArea;
+        }
 
-        const double effectiveConductiveFlux =
-            std::max(skinSolution.geothermalHeatFluxWattsPerSquareMeter -
-                         scratch.cellCrustRadiogenicFluxesWattsPerSquareMeter[cellIndex],
-                     skinSolution.mantleToCrustHeatFluxWattsPerSquareMeter);
+        const double mantleBoundaryLayerFlux = computeMantleGeothermalHeatFluxWattsPerSquareMeter(
+            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, nextUpperMeltFraction,
+            state.configuration.surfaceGravityMetersPerSecondSquared);
         scratch.upperMantleTemperatures[cellIndex] = nextUpperTemperature;
         auto& candidateCell = scratch.candidateCells[cellIndex];
         candidateCell.upperMantleColumnMassKilogramsPerSquareMeter = nextUpperMass;
@@ -146,7 +147,7 @@ namespace derivean::simulation::secularThermal {
         candidateCell.mantlePotentialTemperatureKelvin = nextUpperTemperature;
         candidateCell.mantleMeltFraction = nextUpperMeltFraction;
         candidateCell.thermalLithosphereThicknessMeters = computeThermalLithosphereThicknessMeters(
-            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, effectiveConductiveFlux);
+            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, mantleBoundaryLayerFlux);
         candidateCell.mantleDynamicViscosityPascalSeconds =
             computeMantleDynamicViscosityPascalSeconds(nextUpperTemperature);
     }

@@ -7,6 +7,7 @@ namespace derivean::simulation::secularThermal {
 struct MantleSurfaceExchangeParameters {
     double mantlePotentialTemperatureKelvin = 0.0;
     double radiativeCoefficientWattsPerSquareMeterKelvinFourth = 0.0;
+    double conductiveFloorConductanceWattsPerSquareMeterKelvin = 0.0;
     double solidFluxPrefactorWattsPerSquareMeter = 0.0;
     double solidFluxExponent = 1.0;
     double inverseReferenceTemperatureDifferenceKelvin = 1.0;

@@ -2,7 +2,7 @@
 #include "geography/type/GeographicCoordinatesDegrees.hpp"
 #include "math/type/Vector3Double.hpp"
 
-#include "geometry/fn/SphericalGeometry.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +14,9 @@ void computeGeographicEastNorthTangents(const math::Vector3Double& unitNormal, m
                                         math::Vector3Double& northTangent) noexcept {
     const double horizontalLength = std::hypot(unitNormal.coordinateX, unitNormal.coordinateZ);
     if (horizontalLength == 0.0) {
-        computeLocalEastNorthTangents(unitNormal, eastTangent, northTangent);
+        // Canonical prime-meridian (0 deg, +X) pole basis: east points along -Z (+90E) at both poles.
+        eastTangent = {0.0, 0.0, -1.0};
+        northTangent = math::normalizeVector(math::computeCrossProduct(unitNormal, eastTangent));
         return;
     }
     eastTangent = {unitNormal.coordinateZ / horizontalLength, 0.0, -unitNormal.coordinateX / horizontalLength};

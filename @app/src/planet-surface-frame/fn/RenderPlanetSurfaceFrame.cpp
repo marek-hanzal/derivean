@@ -93,7 +93,8 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
     renderer.finishFrameSubmission(submitted);
     inspector.finishFrameSubmission(submitted);
     if (drawn && submitted && pickableDepth) {
-        teleport.rememberPresentedDepth(pickableDepth, {width, height}, depthProjection, explorer, radiusMeters);
+        teleport.rememberPresentedDepth(pickableDepth, {width, height}, depthProjection, explorer, radiusMeters,
+                                        surfaceMap.worldRunIdentifier, relief.revision);
     }
     return drawn && submitted;
 }

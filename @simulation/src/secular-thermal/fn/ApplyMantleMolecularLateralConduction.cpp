@@ -99,6 +99,13 @@ bool applyConservativeMantleMolecularLateralConduction(
         }
         applyDualLayerMantleEnergyDeltas(grid, workspace, upperMantleEnthalpiesInOut, lowerMantleEnthalpiesInOut);
     }
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto upperLayer = buildMantleLayerThermalParameters(upperMantleColumnMasses[cellIndex]);
+        upperMantleTemperaturesInOut[cellIndex] = invertMantleLayerTemperatureFastKelvin(
+            upperMantleEnthalpiesInOut[cellIndex], upperLayer, upperMantleTemperaturesInOut[cellIndex]);
+        lowerMantleTemperaturesInOut[cellIndex] = invertMantleLayerTemperatureFastKelvin(
+            lowerMantleEnthalpiesInOut[cellIndex], lowerLayer, lowerMantleTemperaturesInOut[cellIndex]);
+    }
     return true;
 }
 

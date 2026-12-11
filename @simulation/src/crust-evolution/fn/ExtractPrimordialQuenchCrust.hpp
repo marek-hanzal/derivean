@@ -14,15 +14,17 @@
 
 namespace derivean::simulation::crustEvolution {
 
-// At initial magma-ocean lockup, extract a primordial mafic quench crust conservatively from the upper mantle.
+// At initial magma-ocean lockup, extract a chilled primordial basaltic quench lid conservatively from upper mantle
+// (nominal 7 km chilled basalt skin, scaled down if ambient mantle is cooler than modern ridge melting).
 [[nodiscard]] inline bool extractPrimordialQuenchCrust(
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
     CrustPlanetState& workingState, MantleCrustThermalCoupling* workingCoupling, double& availableMantleMassKilograms,
     double& stepBasaltAddedKilograms) noexcept {
     const std::size_t cellCount = grid.totalCellCount;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double primordialThicknessMeters =
-            computeRidgeDecompressionCrustThicknessMeters(thermalCells[cellIndex].mantlePotentialTemperatureKelvin);
+        const double primordialThicknessMeters = std::min(
+            modernMidOceanRidgeCrustThicknessMeters,
+            computeRidgeDecompressionCrustThicknessMeters(thermalCells[cellIndex].mantlePotentialTemperatureKelvin));
         const double areaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
         const double inverseAreaPerSquareMeter = grid.cellInverseAreasPerSquareMeter[cellIndex];
         const double requestedMassKilograms =

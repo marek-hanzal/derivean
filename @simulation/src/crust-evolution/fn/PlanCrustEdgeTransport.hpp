@@ -21,6 +21,13 @@ void precomputeCrustEdgeStokesFluxRates(const sphere::VoronoiSphereGrid& grid,
                                         std::vector<double>& edgeSecondStokesFluxRatesOut,
                                         std::vector<std::uint32_t>& activeBoundaryEdgeIndicesOut);
 
+// Upper bound on per-cell outward Stokes area-export fraction per second across all incident edges so subcycle
+// selection guarantees exact donorScales == 1.0 (unclipped Stokes rigid-body invariance on irregular polygons).
+[[nodiscard]] double computeMaximumCellOutwardStokesRatePerSecond(
+    const sphere::VoronoiSphereGrid& grid, const tectonicPlates::TectonicPlatePlanetState& plateState,
+    std::span<const double> edgeFirstStokesFluxRates, std::span<const double> edgeSecondStokesFluxRates,
+    std::vector<double>& scratchCellOutflowRates);
+
 // Plan exact spherical Stokes plate-velocity fluxes, boundary opening/subduction areas, and
 // positivity-preserving per-cell donor outflow scale factors for one crustal advection subcycle.
 void planCrustEdgeTransport(const sphere::VoronoiSphereGrid& grid,

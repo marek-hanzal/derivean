@@ -12,22 +12,24 @@ namespace derivean::simulation::secularThermal {
 double solveSingleCellImplicitCoreFluxWattsPerSquareMeter(
     double candidateCoreTemperatureKelvin, double equilibriumMantleEnthalpyJoulesPerSquareMeter,
     double preCoreMantleEnthalpyJoulesPerSquareMeter, double preCoreMantleTemperatureKelvin,
-    double conductiveSurfaceConductance, double convectiveSurfacePrefactor,
+    double conductiveSurfaceConductance, double convectiveSurfacePrefactor, double adiabaticBaseTemperatureRatio,
     const MantleLayerThermalParameters& lowerLayer, double stepDeltaSeconds, double& cubeRootSeedInOut,
     double& sensitivityToCoreTemperatureOut) noexcept {
     if (conductiveSurfaceConductance < 0.0 || convectiveSurfacePrefactor < 0.0 ||
-        (conductiveSurfaceConductance == 0.0 && convectiveSurfacePrefactor == 0.0) || stepDeltaSeconds <= 0.0) {
+        (conductiveSurfaceConductance == 0.0 && convectiveSurfacePrefactor == 0.0) ||
+        !std::isfinite(adiabaticBaseTemperatureRatio) || adiabaticBaseTemperatureRatio <= 0.0 ||
+        stepDeltaSeconds <= 0.0) {
         sensitivityToCoreTemperatureOut = 0.0;
         return 0.0;
     }
 
     const double initialJump =
-        candidateCoreTemperatureKelvin - preCoreMantleTemperatureKelvin * mantleAdiabaticBaseTemperatureRatio;
+        candidateCoreTemperatureKelvin - preCoreMantleTemperatureKelvin * adiabaticBaseTemperatureRatio;
     const double initialCapacity =
         std::max(computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
                      preCoreMantleTemperatureKelvin, lowerLayer.columnMassKilogramsPerSquareMeter),
                  1.0);
-    const double initialCouplingRate = mantleAdiabaticBaseTemperatureRatio * stepDeltaSeconds / initialCapacity;
+    const double initialCouplingRate = adiabaticBaseTemperatureRatio * stepDeltaSeconds / initialCapacity;
     const double zeroJumpSensitivity =
         conductiveSurfaceConductance / (1.0 + conductiveSurfaceConductance * initialCouplingRate);
     const double equilibriumFlux =
@@ -55,15 +57,14 @@ double solveSingleCellImplicitCoreFluxWattsPerSquareMeter(
     for (int iteration = 0; iteration < 32; ++iteration) {
         warmTemperature = invertMantleLayerTemperatureFastKelvin(
             preCoreMantleEnthalpyJoulesPerSquareMeter + estimate * stepDeltaSeconds, lowerLayer, warmTemperature);
-        const double temperatureJump =
-            candidateCoreTemperatureKelvin - warmTemperature * mantleAdiabaticBaseTemperatureRatio;
+        const double temperatureJump = candidateCoreTemperatureKelvin - warmTemperature * adiabaticBaseTemperatureRatio;
         const double evaluatedFlux = evaluateCoreMantleBoundarySurfaceFluxAndDerivative(
             temperatureJump, conductiveSurfaceConductance, convectiveSurfacePrefactor, localCubeRoot,
             lastJumpDerivative);
         const double effectiveCapacity = std::max(computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
                                                       warmTemperature, lowerLayer.columnMassKilogramsPerSquareMeter),
                                                   1.0);
-        lastCouplingRate = mantleAdiabaticBaseTemperatureRatio * stepDeltaSeconds / effectiveCapacity;
+        lastCouplingRate = adiabaticBaseTemperatureRatio * stepDeltaSeconds / effectiveCapacity;
         const double residual = estimate - evaluatedFlux;
         if (std::abs(residual) <= tolerance) {
             break;

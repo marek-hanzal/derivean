@@ -59,8 +59,8 @@ inline double toApproximateTotalSeconds(const SimulationClock& clock) noexcept {
     return clock.epochSeconds + clock.localSeconds;
 }
 
-// Advances a SimulationClock by deltaSeconds while preserving full FP64 local precision for live
-// micro-steps and exact 106-bit total precision across arbitrary macro and geological warps.
+// Advances a SimulationClock by deltaSeconds while keeping |localSeconds| < 86,400 s (local ULP <= 1.46e-11 s,
+// ~106-bit combined span across geological warps; increments below the local ULP round inside localSeconds).
 inline SimulationClock advanceSimulationClock(const SimulationClock& clock, double deltaSeconds) noexcept {
     if (!isFiniteSimulationClock(clock) || !std::isfinite(deltaSeconds) || deltaSeconds == 0.0) {
         return clock;
@@ -77,6 +77,9 @@ inline SimulationClock advanceSimulationClock(const SimulationClock& clock, doub
             updatedClock.localSeconds += deltaSeconds;
         }
     } else {
+        if (std::abs(updatedClock.localSeconds) >= kLocalClockRolloverThresholdSeconds) {
+            updatedClock = computeErrorFreeSum(updatedClock.epochSeconds, updatedClock.localSeconds);
+        }
         updatedClock.localSeconds += deltaSeconds;
     }
     if (std::abs(updatedClock.localSeconds) >= kLocalClockRolloverThresholdSeconds) {

@@ -73,29 +73,17 @@ namespace {
     constexpr auto baseSeed = simulation::secularThermal::defaultPlanetImpactSeed;
     constexpr auto coarseLevel = simulation::sphere::coarsePostImpactSubdivisionLevel;
     SurfaceCoolingWorker worker;
-    const auto waitForSnapshot = [&](const SurfaceCoolingRequest& request) -> std::optional<SurfaceCoolingSnapshot> {
-        worker.request(request);
-        const auto deadline = std::chrono::steady_clock::now() + 10s;
-        while (std::chrono::steady_clock::now() < deadline) {
-            if (auto snapshot = worker.takeReady()) {
-                return snapshot;
-            }
-            std::this_thread::sleep_for(1ms);
-        }
-        return std::nullopt;
-    };
-
     const SurfaceCoolingRequest oneThousandYears{{1000.0 * yearSeconds}, baseSeed, coarseLevel, 1U};
     const SurfaceCoolingRequest fiveHundredYears{{500.0 * yearSeconds}, baseSeed, coarseLevel, 1U};
 
-    const auto direct = waitForSnapshot(oneThousandYears);
-    const auto midpoint = waitForSnapshot(fiveHundredYears);
-    const auto viaMidpoint = waitForSnapshot(oneThousandYears);
+    const auto direct = waitForCoolingWorkerSnapshot(worker, oneThousandYears);
+    const auto midpoint = waitForCoolingWorkerSnapshot(worker, fiveHundredYears);
+    const auto viaMidpoint = waitForCoolingWorkerSnapshot(worker, oneThousandYears);
 
     // Supersede a long 4.5 Gyr secular request mid-flight and confirm the replacement target matches identically.
     worker.request({{4.5e9 * yearSeconds}, baseSeed, coarseLevel, 1U});
     std::this_thread::sleep_for(2ms);
-    const auto afterCancel = waitForSnapshot(oneThousandYears);
+    const auto afterCancel = waitForCoolingWorkerSnapshot(worker, oneThousandYears);
 
     return direct && direct->secularThermal && midpoint && midpoint->secularThermal && viaMidpoint &&
            viaMidpoint->secularThermal && afterCancel && afterCancel->secularThermal &&
@@ -113,7 +101,7 @@ namespace {
     const auto initial = sampleSurfaceCooling(session, initialRequest);
     const auto evolved = sampleSurfaceCooling(session, {{oneDaySeconds}, alternateSeed, coarseLevel, 1U});
     const auto switched = sampleSurfaceCooling(session, {{oneDaySeconds}, baseSeed, coarseLevel, 1U});
-    const auto direct = evaluateSurfaceCooling({{oneDaySeconds}, baseSeed, coarseLevel, 1U});
+    const auto direct = evaluateSurfaceCoolingFromFreshSession({{oneDaySeconds}, baseSeed, coarseLevel, 1U});
     const auto restored = sampleSurfaceCooling(session, initialRequest);
     return initial && evolved && switched && direct && restored &&
            initial->configuration.impactSeed == evolved->configuration.impactSeed &&
@@ -133,7 +121,7 @@ bool verifySurfaceCoolingSession() {
     bool checkpoints = true;
     for (const double ageSeconds : {10.0 * yearSeconds, 50.0 * yearSeconds, 100.0 * yearSeconds, 250.0 * yearSeconds}) {
         const auto current = sampleSurfaceCooling(session, {{ageSeconds}, baseSeed, coarseLevel, 1U});
-        const auto replay = evaluateSurfaceCooling({{ageSeconds}, baseSeed, coarseLevel, 1U});
+        const auto replay = evaluateSurfaceCoolingFromFreshSession({{ageSeconds}, baseSeed, coarseLevel, 1U});
         checkpoints &= current && replay && sameSecularState(*current, *replay);
     }
     if (!session.canonicalState || !session.sampledState) {
@@ -147,7 +135,7 @@ bool verifySurfaceCoolingSession() {
 
     const double seekAge = 125.0 * yearSeconds;
     const auto sought = sampleSurfaceCooling(session, {{seekAge}, baseSeed, coarseLevel, 1U});
-    const auto direct = evaluateSurfaceCooling({{seekAge}, baseSeed, coarseLevel, 1U});
+    const auto direct = evaluateSurfaceCoolingFromFreshSession({{seekAge}, baseSeed, coarseLevel, 1U});
     const bool backwardReplay = sought && direct && sameSecularState(*sought, *direct);
 
     NativeThreadPool workers{ThreadQualityOfService::PerformanceCore, 3};
@@ -180,12 +168,13 @@ bool verifySurfaceCoolingSession() {
     const bool secularPathIndependent = verifySecularWorkerPathIndependence();
     const bool deepEpochClockAuthority = verifyDeepEpochClockBoundaryAuthority();
     const bool snapshotIdentity = verifySurfaceCoolingSnapshotIdentity();
+    const bool liveClockAndRelief = verifyLiveClockJumpToLiveAndReliefRevision();
     const bool passed = seedReplay && checkpoints && usesCachedState && backwardReplay && validSlots && cancelled &&
-                        secularPathIndependent && deepEpochClockAuthority && snapshotIdentity;
+                        secularPathIndependent && deepEpochClockAuthority && snapshotIdentity && liveClockAndRelief;
     std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d "
-                "seed replay=%d secular path=%d deep clock=%d snapshot id=%d\n",
+                "seed replay=%d secular path=%d deep clock=%d snapshot id=%d live jump/relief=%d\n",
                 passed ? "PASS" : "FAIL", checkpoints, usesCachedState, backwardReplay, validSlots.load(), cancelled,
-                seedReplay, secularPathIndependent, deepEpochClockAuthority, snapshotIdentity);
+                seedReplay, secularPathIndependent, deepEpochClockAuthority, snapshotIdentity, liveClockAndRelief);
     return passed;
 }
 

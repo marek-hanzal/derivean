@@ -5,16 +5,15 @@
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
+#include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 
-#include <Jolt/Core/Factory.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/RegisterTypes.h>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
@@ -26,48 +25,6 @@
 namespace derivean::engine::surfaceExplorer {
 
 namespace {
-
-class JoltLibrary {
-  public:
-    JoltLibrary() {
-        JPH::RegisterDefaultAllocator();
-        JPH::Factory::sInstance = &factory_;
-        JPH::RegisterTypes();
-    }
-
-    ~JoltLibrary() {
-        JPH::UnregisterTypes();
-        JPH::Factory::sInstance = nullptr;
-    }
-
-  private:
-    JPH::Factory factory_;
-};
-
-struct TerrainLayers final : JPH::BroadPhaseLayerInterface,
-                             JPH::ObjectVsBroadPhaseLayerFilter,
-                             JPH::ObjectLayerPairFilter {
-    JPH::uint GetNumBroadPhaseLayers() const override {
-        return 1;
-    }
-
-    JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer) const override {
-        return JPH::BroadPhaseLayer{0};
-    }
-
-    bool ShouldCollide(JPH::ObjectLayer, JPH::BroadPhaseLayer) const override {
-        return true;
-    }
-
-    bool ShouldCollide(JPH::ObjectLayer, JPH::ObjectLayer) const override {
-        return false;
-    }
-#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
-    const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer) const override {
-        return "Surface";
-    }
-#endif
-};
 
 using TileCoordinates = std::pair<int, int>;
 constexpr double tileWidthMeters = smallestSurfaceChunkMeters;

@@ -83,7 +83,10 @@ LunarOrbitState evaluateLunarOrbit(const LunarTidalTrajectory& trajectory, doubl
         .primeMeridianDirectionUnit =
             toPlanetFixed(inOrbitPlane(-std::cos(argumentOfMeanLatitude), -std::sin(argumentOfMeanLatitude))),
         .eclipticLongitudeRadians = std::atan2(eclipticPosition.coordinateY, eclipticPosition.coordinateX),
-        .siderealPeriodSeconds = orbitalRevolutionRadians / trajectory.meanMotionRadiansPerSecond,
+        .siderealPeriodSeconds =
+            (std::isfinite(trajectory.meanMotionRadiansPerSecond) && trajectory.meanMotionRadiansPerSecond > 0.0)
+                ? (orbitalRevolutionRadians / trajectory.meanMotionRadiansPerSecond)
+                : 0.0,
     };
 }
 

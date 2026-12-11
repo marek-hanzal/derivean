@@ -38,8 +38,9 @@ void orderVoronoiCellsSpatially(VoronoiSphereGrid& grid,
     }
     std::sort(sortedOldCellOrder.begin(), sortedOldCellOrder.end(),
               [&](std::uint32_t firstOldIndex, std::uint32_t secondOldIndex) {
-                  return computeUnitDirectionMortonCode(grid.cellDirections[firstOldIndex]) <
-                         computeUnitDirectionMortonCode(grid.cellDirections[secondOldIndex]);
+                  const std::uint32_t firstCode = computeUnitDirectionMortonCode(grid.cellDirections[firstOldIndex]);
+                  const std::uint32_t secondCode = computeUnitDirectionMortonCode(grid.cellDirections[secondOldIndex]);
+                  return firstCode != secondCode ? (firstCode < secondCode) : (firstOldIndex < secondOldIndex);
               });
 
     std::vector<std::uint32_t> oldToNewCellIndex(grid.totalCellCount);

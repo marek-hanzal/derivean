@@ -82,7 +82,8 @@ bool evaluateLithosphereStressAndDamage(const sphere::VoronoiSphereGrid& grid,
         if (edgeLithosphereThicknessMeters < minimumMechanicalLithosphereThicknessMeters) {
             edgeState.stressPascals = 0.0;
             edgeState.yieldStrengthPascals = 0.0;
-            edgeState.damage = 0.0;
+            edgeState.damage = 1.0;
+            rupturedEdgeLengthMeters += edge.edgeLengthMeters;
             continue;
         }
 
@@ -102,7 +103,7 @@ bool evaluateLithosphereStressAndDamage(const sphere::VoronoiSphereGrid& grid,
         const double effectiveStrainRatePerSecond =
             std::hypot(horizontalSymmetricStrainRate, verticalStrainRatePerSecond);
 
-        // Harmonic-mean viscosity (Patankar 1980) ensures soft asthenosphere controls shear stress transmission.
+        // Harmonic-mean viscosity (series-resistance averaging) ensures the softer asthenosphere controls shear stress.
         const double firstViscosity = firstThermal.mantleDynamicViscosityPascalSeconds;
         const double secondViscosity = secondThermal.mantleDynamicViscosityPascalSeconds;
         const double viscositySum = firstViscosity + secondViscosity;
@@ -116,7 +117,7 @@ bool evaluateLithosphereStressAndDamage(const sphere::VoronoiSphereGrid& grid,
 
         const double thermalBuoyancyContrastKelvin =
             std::abs(edgeMantleTemperatureKelvin - meanMantlePotentialTemperatureKelvin);
-        const double buoyancyStressPascals = 0.5 * secularThermal::upperMantleReferenceDensityKilogramsPerCubicMeter *
+        const double buoyancyStressPascals = 0.5 * lithosphereReferenceDensityKilogramsPerCubicMeter *
                                              surfaceGravityMetersPerSecondSquared *
                                              secularThermal::mantleThermalExpansivityPerKelvin *
                                              thermalBuoyancyContrastKelvin * edgeLithosphereThicknessMeters;

@@ -1,6 +1,9 @@
-# Cubed-sphere surface geometry
+# Cubed-sphere surface geometry (Archived GPU Design Reference)
 
-The fixed fine lattice uses the equiangular gnomonic chart in East-positive ECEF. For face axes `N, U, V`, its unit direction is `normalize(N + tan(α) U + tan(β) V)`. Each chart spans −π/4 through π/4 on both axes. The [shared face declaration](../@simulation/src/surface/geometry/constant/SphereSurfaceFaceAxes.inc) fixes the order as PositiveX, NegativeZ, NegativeX, PositiveZ, PositiveY and NegativeY. Both the CPU and shader use these right-handed axes. See [planetary geometry credits](credits.md#planetary-geometry--numerical-methods).
+> [!WARNING]
+> **Archived design reference — not the active runtime contract.** The cubed-sphere fine surface files (`SphereSurfaceFaceAxes.inc`, `SphereSurfaceTileAddress.hpp`, `SphereSurfaceTopologyTests.cpp`) were retired with the legacy GPU surface pipeline in commit `e4340fe2` (last archived in commit `c7d68a68`). Authoritative runtime geometry now uses `L=4` Voronoi cells and tangent surface charts documented in [docs/architecture.md](architecture.md#post-impact-surface-exploration).
+
+The fixed fine lattice uses the equiangular gnomonic chart in East-positive ECEF. For face axes `N, U, V`, its unit direction is `normalize(N + tan(α) U + tan(β) V)`. Each chart spans −π/4 through π/4 on both axes. The archived face declaration (`SphereSurfaceFaceAxes.inc` at `c7d68a68`) fixes the order as PositiveX, NegativeZ, NegativeX, PositiveZ, PositiveY and NegativeY. Both the CPU and shader use these right-handed axes. See [planetary geometry credits](credits.md#planetary-geometry--numerical-methods).
 
 ## Persistent addresses
 
@@ -12,7 +15,7 @@ Let `m` be the largest positive projection on the six face normals. A candidate 
 
 Cell indices are half-open on the selected face. Snap angles within the band of a lattice line to the line before applying the half-open rule and clamping to the face's interior cells. Vertices are inclusive, so the final vertex coordinate reaches 2³² at maximum resolution. A vertex belongs to the lowest face containing it, including three-way ties at all eight corners. An edge belongs to the lowest face containing both endpoints. Within that face, the endpoint order follows the increasing lattice coordinate, even when an endpoint has a different vertex owner. Incident cells are ordered with the owner-face cell first at a seam, and with the lower perpendicular coordinate first within a face.
 
-The 24 oriented face transitions record the destination face, incident side and whether to reverse the coordinate along the seam. A cell at inward distance `d` crosses to distance `d` on the other face. Crossing back gives the original address. The two sides of each face corner connect the three actual incident cells, so corner operations use the three-cell incidence directly. [Tile addressing](../@simulation/src/surface/geometry/fn/SphereSurfaceTileAddress.hpp) maps canonical vertices and ordered edges to GPU samples. A shared vertex chooses the lower tile on either tile boundary. Both ends of an edge use the tile containing its first incident cell.
+The 24 oriented face transitions record the destination face, incident side and whether to reverse the coordinate along the seam. A cell at inward distance `d` crosses to distance `d` on the other face. Crossing back gives the original address. The two sides of each face corner connect the three actual incident cells, so corner operations use the three-cell incidence directly. Archived tile addressing (`SphereSurfaceTileAddress.hpp` at `c7d68a68`) maps canonical vertices and ordered edges to GPU samples. A shared vertex chooses the lower tile on either tile boundary. Both ends of an edge use the tile containing its first incident cell.
 
 ## GPU metric and tangent transport
 
@@ -24,4 +27,4 @@ The first tangent on each face is along increasing U, projected onto the tangent
 
 ## SCVT interface
 
-The existing SCVT vertex directions and Delaunay connectivity supply the inverse vertex matrix. The homogeneous weights are its dual rows dotted with a direction, then divided by their sum for barycentric interpolation. Signed weights support containment tests. The three dual rows each occupy two padded `float4` lanes. An additional `uint4` holds the three cell indices. The archived GPU geometry probe (at `c7d68a68`) bound this buffer and exercised the shader functions; CPU topology contracts remain active under `@simulation/test/SphereSurfaceTopologyTests.cpp`.
+The existing SCVT vertex directions and Delaunay connectivity supply the inverse vertex matrix. The homogeneous weights are its dual rows dotted with a direction, then divided by their sum for barycentric interpolation. Signed weights support containment tests. The three dual rows each occupy two padded `float4` lanes. An additional `uint4` holds the three cell indices. Both the GPU geometry probe and `SphereSurfaceTopologyTests.cpp` are archived at commit `c7d68a68`.

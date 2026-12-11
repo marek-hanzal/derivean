@@ -1,11 +1,27 @@
 #pragma once
 
+#include "gravity/constant/StandardGravity.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace derivean::simulation::secularThermal {
+
+// Gravity-scaled mantle adiabatic base temperature ratio T_base / T_pot = exp(alpha * g * D / c_p):
+// exact 1.62 at Earth gravity g_n, smoothly reducing to isothermal 1.0 as g -> 0+.
+[[nodiscard]] inline double computeMantleAdiabaticBaseTemperatureRatio(
+    double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared) noexcept {
+    if (!std::isfinite(surfaceGravityMetersPerSecondSquared) || surfaceGravityMetersPerSecondSquared <= 0.0) {
+        return 1.0;
+    }
+    const double gravityRatio = surfaceGravityMetersPerSecondSquared / gravity::standardGravityMetersPerSecondSquared;
+    if (gravityRatio == 1.0) {
+        return mantleAdiabaticBaseTemperatureRatio;
+    }
+    return std::exp(std::log(mantleAdiabaticBaseTemperatureRatio) * gravityRatio);
+}
 
 // Labrosse (2015) parabolic solid inner-core radius R_ic(T_CMB) [m].
 [[nodiscard]] double computeInnerCoreRadiusMeters(double coreMantleBoundaryTemperatureKelvin) noexcept;
@@ -74,8 +90,9 @@ namespace derivean::simulation::secularThermal {
 [[nodiscard]] double computeCoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter(
     double coreMantleBoundaryTemperatureKelvin, double mantlePotentialTemperatureKelvin, double mantleMeltFraction,
     double coreToSurfaceAreaRatio = coreMantleBoundarySurfaceAreaSquareMeters /
-                                    (4.0 * 3.14159265358979323846 * planetReferenceRadiusMeters *
+                                    (4.0 * std::numbers::pi * planetReferenceRadiusMeters *
                                      planetReferenceRadiusMeters),
-    double* temperatureJumpDerivativeOut = nullptr) noexcept;
+    double* temperatureJumpDerivativeOut = nullptr,
+    double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared) noexcept;
 
 } // namespace derivean::simulation::secularThermal

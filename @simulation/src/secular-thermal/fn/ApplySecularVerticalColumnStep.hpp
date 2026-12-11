@@ -47,6 +47,7 @@ namespace derivean::simulation::secularThermal {
         const double crustMass = crustEvolution::computeCrustColumnMassKilogramsPerSquareMeter(crustCell);
         const bool hasSolidCrust = crustMass > crustEvolution::minimumCrustMassColumnKilogramsPerSquareMeter;
         const double basaltThickness = hasSolidCrust ? crustEvolution::computeBasaltThicknessMeters(crustCell) : 0.0;
+        const double crustTotalThickness = hasSolidCrust ? crustCell.crustThicknessMeters : 0.0;
         const double felsicAndSedimentResistance =
             hasSolidCrust ? crustEvolution::computeContinentalAndSedimentThermalResistance(crustCell) : 0.0;
 
@@ -62,10 +63,12 @@ namespace derivean::simulation::secularThermal {
                 hasSolidCrust ? crustCell.crustColumnEnthalpyJoulesPerSquareMeter : 0.0,
             .crustMeanTemperatureKelvin = hasSolidCrust ? crustCell.crustMeanTemperatureKelvin : 0.0,
             .crustBasaltThicknessMeters = basaltThickness,
+            .crustTotalThicknessMeters = crustTotalThickness,
             .crustFelsicAndSedimentThermalResistanceSquareMeterKelvinPerWatt = felsicAndSedimentResistance,
             .crustRadiogenicFluxWattsPerSquareMeter = hasSolidCrust ? crustRadiogenicFlux : 0.0,
             .absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux,
             .stepDeltaSeconds = stepDeltaSeconds,
+            .surfaceGravityMetersPerSecondSquared = state.configuration.surfaceGravityMetersPerSecondSquared,
         });
         if (!skinSolution.converged) {
             return false;
@@ -78,21 +81,23 @@ namespace derivean::simulation::secularThermal {
             lowerRadiogenicEnergy + upperRadiogenicEnergy + crustRadiogenicEnergy;
         scratch.cellCrustRadiogenicFluxesWattsPerSquareMeter[cellIndex] = crustRadiogenicFlux;
         scratch.skinSolutions[cellIndex] = skinSolution;
-        scratch.upperMantleEnthalpies[cellIndex] =
-            cell.upperMantleColumnEnthalpyJoulesPerSquareMeter + upperRadiogenicEnergy -
-            skinSolution.mantleToCrustHeatFluxWattsPerSquareMeter * stepDeltaSeconds;
         scratch.lowerMantleEnthalpies[cellIndex] =
             cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter + lowerRadiogenicEnergy;
         if (hasSolidCrust) {
+            // Cancellation-free 3-node energy conservation: delta_H_u + delta_H_c = (P_u + P_c - q_surface) * dt.
+            scratch.upperMantleEnthalpies[cellIndex] =
+                cell.upperMantleColumnEnthalpyJoulesPerSquareMeter + upperRadiogenicEnergy -
+                (skinSolution.geothermalHeatFluxWattsPerSquareMeter * stepDeltaSeconds +
+                 skinSolution.crustNetConductiveEnergyJoulesPerSquareMeter);
             crustCell.crustColumnEnthalpyJoulesPerSquareMeter +=
-                crustRadiogenicEnergy + (skinSolution.mantleToCrustHeatFluxWattsPerSquareMeter -
-                                         skinSolution.geothermalHeatFluxWattsPerSquareMeter) *
-                                            stepDeltaSeconds;
+                crustRadiogenicEnergy + skinSolution.crustNetConductiveEnergyJoulesPerSquareMeter;
             crustEvolution::refreshCrustTemperatureAndRadiogenicFlux(crustCell, endInstantaneousRadiogenicPower);
         } else {
             // Bare/molten planet: any residual radiogenic energy stays in upper mantle (zero when crustRadiogenic ==
             // 0).
-            scratch.upperMantleEnthalpies[cellIndex] += crustRadiogenicEnergy;
+            scratch.upperMantleEnthalpies[cellIndex] =
+                cell.upperMantleColumnEnthalpyJoulesPerSquareMeter + upperRadiogenicEnergy + crustRadiogenicEnergy -
+                skinSolution.geothermalHeatFluxWattsPerSquareMeter * stepDeltaSeconds;
         }
         scratch.upperMantleTemperatures[cellIndex] = cell.mantlePotentialTemperatureKelvin;
         scratch.lowerMantleTemperatures[cellIndex] = cell.lowerMantlePotentialTemperatureKelvin;

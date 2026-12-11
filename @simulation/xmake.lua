@@ -11,6 +11,7 @@ target("derivean-simulation")
 
 target("simulation-tests")
     set_kind("binary")
+    set_default(false)
     set_warnings("all", "extra")
     add_files("test/**.cpp")
     add_includedirs("test")
