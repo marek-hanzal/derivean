@@ -14,6 +14,14 @@ class DiagnosticHud;
 
 namespace derivean::application {
 
+inline bool isGlobeExitLocked(PlanetSessionStage stage) {
+    return stage == PlanetSessionStage::Generating || stage == PlanetSessionStage::ChooseLanding;
+}
+
+void setSurfaceNavigationOpen(bool opened, SDL_Window* window, SurfaceNavigation& navigation,
+                              PlanetSurfaceInput& controls, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                              double radiusMeters, float aspectRatio);
+
 [[nodiscard]] bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window,
                                            const input::DesktopViewport& viewport, ui::DiagnosticHud& inspector,
                                            SurfaceNavigation& navigation, PlanetSurfaceInput& controls,

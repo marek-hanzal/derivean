@@ -24,7 +24,7 @@ namespace derivean::application {
     return pose;
 }
 
-inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, const SDL_Event& event,
+inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, std::uint64_t timestampNanoseconds,
                                      const engine::surfaceExplorer::SurfaceExplorer& pose) {
     using namespace simulation::time;
     using namespace engine::surfaceExplorer;
@@ -48,8 +48,8 @@ inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, const S
         return;
     }
     auto clock = session.timeline.targetClock;
-    if (session.runningClock && event.common.timestamp > session.liveOriginNanoseconds) {
-        const double elapsedSeconds = static_cast<double>(event.common.timestamp - session.liveOriginNanoseconds) /
+    if (session.runningClock && timestampNanoseconds > session.liveOriginNanoseconds) {
+        const double elapsedSeconds = static_cast<double>(timestampNanoseconds - session.liveOriginNanoseconds) /
                                       static_cast<double>(SDL_NS_PER_SECOND);
         const auto mapped = advanceSimulationClock(session.liveOriginClock, elapsedSeconds);
         if (compareSimulationClocks(mapped, clock) > 0) {
@@ -65,6 +65,11 @@ inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, const S
     if (!queueSurfaceMotion(session.motion, input)) {
         std::fprintf(stderr, "[surface] Rejected invalid timed movement input.\n");
     }
+}
+
+inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, const SDL_Event& event,
+                                     const engine::surfaceExplorer::SurfaceExplorer& pose) {
+    queuePlanetSurfaceMotion(session, event.common.timestamp, pose);
 }
 
 } // namespace derivean::application

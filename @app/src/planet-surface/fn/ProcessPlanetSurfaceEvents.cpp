@@ -7,7 +7,7 @@
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
-#include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
+#include "planet-view/fn/PlanetView.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
@@ -131,11 +131,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             session.teleport->request();
         }
         if (const auto mode = session.inspector->consumePendingOrbitalDiagnosticOverlayMode()) {
-            if (*mode != session.navigation.mapMode) {
-                session.navigation.mapMode = *mode;
-                render::world::refreshPlanetSurfaceMapGradientOverlays(session.navigation.mapMode, session.surfaceMap);
-                session.surfaceMap.visualRevision = session.nextSurfaceMapRevision++;
-            }
+            setPlanetLayer(session, *mode);
         }
         if (const auto gridAction = session.inspector->takePlanetGridControlAction();
             gridAction && session.launchMode == PlanetLaunchMode::GenerationInspector) {

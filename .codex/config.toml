@@ -1,0 +1,3 @@
+[mcp_servers.derivean]
+command = "mise"
+args = ["run", "mcp"]

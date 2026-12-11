@@ -1,5 +1,6 @@
 #include "frame-capture/service/FrameArchive.hpp"
 
+#include "planet-view-mcp/fn/PlanetViewMcp.hpp"
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -66,7 +67,7 @@ nlohmann::json FrameArchive::save(const PresentedFrame& frame, const std::filesy
     const nlohmann::json metadata{
         {"worldRunIdentifier", identity.worldRunIdentifier}, {"snapshotRevision", identity.snapshotRevision},
         {"elapsedClock", {{"epochSeconds", identity.elapsedClock.epochSeconds}, {"localSeconds", identity.elapsedClock.localSeconds}}},
-        {"width", surface->w}, {"height", surface->h}, {"hudVisible", identity.hudVisible}, {"path", encodePath(path)}};
+        {"width", surface->w}, {"height", surface->h}, {"view", describePlanetView(identity.view)}, {"path", encodePath(path)}};
     files.push_back(path);
     writing = std::async(std::launch::async, storeImage, path, std::move(surface));
     return metadata;

@@ -11,6 +11,8 @@
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
+#include "planet-view-mcp/fn/PlanetViewMcp.hpp"
+#include "planet-view/fn/PlanetView.hpp"
 #include <limits>
 
 namespace derivean::application {
@@ -60,7 +62,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                 const double playerLithosphere =
                     hasCell ? session.secularThermalState.cells[explorerCellIndex].thermalLithosphereThicknessMeters
                             : 0.0;
-                return buildPlanetMcpState({
+                auto state = buildPlanetMcpState({
                     .astronomy = session.astronomy,
                     .skyObservation = readPlanetSurfaceSky(session),
                     .confirmedClock = session.timeline.confirmedClock,
@@ -85,7 +87,10 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .computing = session.computing || session.advancing,
                     .failed = session.failed,
                 });
+                state["view"] = describePlanetView(readPlanetView(session.navigation, session.inspector->visible()));
+                return state;
             },
+        .setView = [&session](const nlohmann::json& arguments) {return setPlanetViewMcp(session, arguments);},
         .step =
             [&session](double durationSeconds) {
                 return requestPlanetAdvance(session, durationSeconds);

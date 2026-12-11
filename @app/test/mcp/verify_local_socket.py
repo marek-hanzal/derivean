@@ -1,0 +1,184 @@
+"""Exercise the local endpoint with and without a desktop, renderer, or attached host."""
+
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+from mcp_client import connected, discover, game_process
+from mcp_bridge import connect, select_instance
+from window_count import window_count
+
+TOOLS = Path(__file__).resolve().parents[2] / "tools"
+
+
+def call_bridge(script, messages, *options):
+    initialization = {"method": "initialize", "params": {"protocolVersion": "2025-11-25"}}
+    payload = "".join(json.dumps({"jsonrpc": "2.0", "id": index, **request}) + "\n"
+                      for index, request in enumerate([initialization, *messages]))
+    response = subprocess.run([sys.executable, TOOLS / script, *options], input=payload, text=True,
+                              capture_output=True, timeout=30, check=True)
+    replies = [json.loads(line) for line in response.stdout.splitlines()]
+    assert len(replies) == len(messages) + 1, response
+    return [reply["result"] for reply in replies[1:]]
+
+
+def verify_discovery(binary):
+    invalid = subprocess.run([binary, "--headless"], capture_output=True, timeout=5,
+                             env=dict(os.environ, SDL_VIDEO_DRIVER="invalid"))
+    assert invalid.returncode != 0 and b"--mcp --headless" in invalid.stderr
+    with game_process(binary) as (first, endpoint), game_process(binary) as (other, second):
+        assert select_instance(first.pid) == endpoint != select_instance(other.pid) == second
+        if os.name != "nt":
+            assert endpoint.parent.stat().st_mode & 0o077 == 0
+        try:
+            select_instance()
+            raise AssertionError("Multiple games require an explicit selection")
+        except OSError as error:
+            assert "Multiple" in str(error)
+        step = {"method": "tools/call", "params": {"name": "game_step", "arguments": {"seconds": 2}}}
+        assert call_bridge("mcp_bridge.py", [step], "--pid", str(first.pid))[0]["structuredContent"]["acceptedTicks"] == 1
+        with connected(second) as client:
+            discover(client)
+            assert client.call("game_get_state")["acceptedTicks"] == 0
+        listing = {"method": "tools/call", "params": {"name": "game_instances"}}
+        call = {"method": "tools/call", "params": {"name": "game_call",
+                "arguments": {"instance": endpoint.parent.name, "name": "game_get_state"}}}
+        live, state = call_bridge("derivean_mcp.py", [listing, call])
+        assert first.pid in {entry["pid"] for entry in live["structuredContent"]["instances"]}
+        assert state["structuredContent"]["acceptedTicks"] == 1
+        with connected(endpoint) as client:
+            assert client.request("tools/list")["error"]["code"] == -32000
+            discover(client)
+            client.send_raw("x" * 32769 + "\n")
+            assert client.receive()["error"]["code"] == -32700
+            assert client.await_step()["elapsedSeconds"] == 2
+            client.send_raw('{"jsonrpc":"2.0","id":9')
+        with connected(endpoint) as client:
+            discover(client)
+            assert client.call("game_get_state")["elapsedSeconds"] == 2
+    try:
+        connect(endpoint)
+        raise AssertionError("Closed game still accepted a connection")
+    except OSError:
+        pass
+    assert call_bridge("derivean_mcp.py", [call])[0]["isError"]
+    print("Private endpoints, explicit selection, raw and project bridges, framing, reconnect and cleanup passed")
+
+
+def verify_backpressure(binary):
+    with game_process(binary) as (process, endpoint):
+        with connected(endpoint) as client:
+            discover(client)
+            client.connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            # Do not drain replies. The slow reader must lose only its own connection.
+            for number in range(500):
+                client.send({"id": 100 + number, "method": "tools/list"})
+            time.sleep(12)
+            assert process.poll() is None
+            client.connection.settimeout(4)
+            try:
+                while client.connection.recv(65536):
+                    pass
+            except ConnectionResetError:
+                pass
+        with connected(endpoint) as client:
+            discover(client)
+            assert client.call("game_get_state")["completedTicks"] == 0
+    print("Stalled client released without stopping the game")
+
+
+def verify_no_renderer(binary):
+    environment = dict(os.environ, SDL_GPU_DRIVER="unavailable", SDL_VIDEO_DRIVER="unavailable")
+    with game_process(binary, environment=environment) as (process, endpoint), connected(endpoint) as client:
+        discover(client)
+        client.call("game_step", {"seconds": 3600})
+        state = client.await_step()
+        client.call("game_screenshot", expect_error=True)
+        assert client.call("game_get_state")["elapsedClock"] == state["elapsedClock"]
+        assert client.call("game_get_planet_cell", {"cellIndex": 42})["snapshotRevision"] == state["snapshotRevision"]
+        client.call("game_step", {"seconds": 3600})
+        assert client.await_step()["elapsedSeconds"] == 7200 and window_count(process) == 0
+    print("Headless steps and cell reads survived disabled video and GPU drivers")
+
+
+def read_frame(client, directory, view):
+    start = time.monotonic()
+    image = client.call("game_screenshot")
+    path = Path(image["path"])
+    assert image["view"] == view and path.parent == directory and path.is_file(), image
+    data = path.read_bytes()
+    assert data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB`\x82")
+    assert struct.unpack(">II", data[16:24]) == (image["width"], image["height"])
+    print(path.name, view["projection"], view["layer"], len(data), "bytes", round(time.monotonic()-start, 3), "s")
+    return image, data
+
+
+def verify_frames(binary, headless):
+    with game_process(binary, "--generation-inspector", headless=headless) as (process, endpoint):
+        with connected(endpoint) as client:
+            tools = discover(client)
+            assert "game_screenshot" in tools
+            layers = tools["game_set_view"]["properties"]["layer"]["enum"]
+            first = client.call("game_screenshot")
+            assert first["view"]["hudVisible"] is (not headless)
+            assert window_count(process) == int(not headless)
+            initial = client.call("game_set_running", {"running": False})
+            client.call("game_step", {"seconds": 5400})
+            state = client.await_step()
+            assert state["snapshotRevision"] == initial["snapshotRevision"] + 1 and state["completedTicks"] == 1
+            assert state["elapsedSeconds"] == 5400 and state["running"] is False
+            for invalid in ({"projection": "invalid"}, {"layer": "invalid", "voronoi": False},
+                            {"vectors": 0}, {"edges": None}, {"unexpected": True}, {}):
+                client.call("game_set_view", invalid, expect_error=True)
+            assert client.call("game_get_state")["view"] == state["view"]
+            for layer in layers:
+                assert client.call("game_set_view", {"layer": layer})["layer"] == layer
+            if headless:
+                client.call("game_set_view", {"hudVisible": True}, expect_error=True)
+            variations = [{"projection": "globe", "layer": "thermal-state", "voronoi": False,
+                           "edges": False, "vectors": False, "hudVisible": False},
+                          {"voronoi": True}, {"vectors": True}, {"edges": True},
+                          {"projection": "flat"}, {"layer": "natural-surface"}]
+            if not headless:
+                variations.append({"hudVisible": True})
+            previous = None
+            for settings in variations:
+                view = client.call("game_set_view", settings)
+                image, data = read_frame(client, endpoint.parent, view)
+                assert data != previous, settings
+                previous = data
+                for field in ("snapshotRevision", "worldRunIdentifier", "elapsedClock"):
+                    assert image[field] == state[field]
+                last = Path(image["path"])
+            assert client.call("game_get_state")["secularThermal"] == state["secularThermal"]
+        with connected(endpoint) as client:
+            discover(client)
+            again = client.call("game_get_state")
+            for field in ("snapshotRevision", "worldRunIdentifier", "elapsedClock", "acceptedTicks", "completedTicks"):
+                assert again[field] == state[field]
+            assert window_count(process) == int(not headless)
+            assert last.read_bytes() == previous
+            reset = client.call("game_reset")
+            image = client.call("game_screenshot")
+            assert image["worldRunIdentifier"] == reset["worldRunIdentifier"] != state["worldRunIdentifier"]
+            assert image["elapsedClock"] == reset["elapsedClock"]
+            assert len(list(endpoint.parent.glob("*.png"))) <= 8
+    assert not last.exists()
+    print("Headless" if headless else "Window", "confirmed frames, 14 layers, overlays and reset passed")
+
+
+def verify_local(binary):
+    verify_discovery(binary)
+    verify_no_renderer(binary)
+    verify_frames(binary, True)
+    verify_frames(binary, False)
+    verify_backpressure(binary)
+
+
+if __name__ == "__main__":
+    verify_local(Path(sys.argv[1] if len(sys.argv) > 1 else ".out/app/derivean").resolve())

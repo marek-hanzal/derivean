@@ -1,0 +1,95 @@
+#include "planet-view-mcp/fn/PlanetViewMcp.hpp"
+
+#include "planet-surface/schema/PlanetSurfaceSessionState.hpp"
+#include "planet-view/fn/PlanetView.hpp"
+#include "ui/overlay/constant/OrbitalOverlaySelectors.hpp"
+#include <algorithm>
+#include <string_view>
+
+namespace derivean::application {
+namespace {
+using nlohmann::json;
+
+std::string_view layerName(const ui::OrbitalOverlaySelector& selector) {
+    return std::string_view(selector.elementIdentifier).substr(std::string_view("overlay-").size());
+}
+
+} // namespace
+
+json planetViewProperties() {
+    auto layers = json::array();
+    for (const auto& selector : ui::orbitalOverlaySelectors) {
+        layers.push_back(layerName(selector));
+    }
+    return {
+        {"projection", {{"type","string"}, {"enum", {"globe","flat","surface"}}}},
+        {"layer", {{"type","string"}, {"enum",std::move(layers)}}},
+        {"voronoi", {{"type","boolean"}}},
+        {"vectors", {{"type","boolean"}}},
+        {"edges", {{"type","boolean"}}},
+        {"hudVisible", {{"type","boolean"}}}
+    };
+}
+
+json describePlanetView(const PlanetView& view) {
+    const auto& selectors = ui::orbitalOverlaySelectors;
+    const auto layer = std::ranges::find(selectors, view.layer, &ui::OrbitalOverlaySelector::overlayMode);
+    return {{"projection", view.mapOpen ? (view.flat ? "flat" : "globe") : "surface"},
+            {"layer", layer == selectors.end() ? std::string_view{} : layerName(*layer)},
+            {"voronoi",view.voronoi}, {"vectors",view.vectors}, {"edges",view.edges}, {"hudVisible",view.hudVisible}};
+}
+
+McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const json& arguments) {
+    if (arguments.empty()) {
+        return {.errorMessage = "Supply at least one view setting."};
+    }
+    auto view = readPlanetView(session.navigation, session.inspector->visible());
+    bool mapSetting = false;
+    for (const auto& [key, value] : arguments.items()) {
+        if (key == "projection") {
+            if (value != "surface" && value != "flat" && value != "globe") {
+                return {.errorMessage = "Expected globe, flat or surface."};
+            }
+            view.mapOpen = value != "surface";
+            if (view.mapOpen) {
+                view.flat = value == "flat";
+            }
+        } else if (key == "layer") {
+            const auto& selectors = ui::orbitalOverlaySelectors;
+            const auto found = std::ranges::find_if(selectors, [&](const auto& selector) {
+                return value == layerName(selector);
+            });
+            if (found == selectors.end()) {
+                return {.errorMessage = "Unknown map layer. See tools/list."};
+            }
+            view.layer = found->overlayMode;
+            mapSetting = true;
+        } else if (!value.is_boolean()) {
+            return {.errorMessage = "Expected a boolean view setting."};
+        } else if (key == "hudVisible") {
+            view.hudVisible = value.get<bool>();
+        } else {
+            mapSetting = true;
+            if (key == "voronoi") {
+                view.voronoi = value.get<bool>();
+            } else if (key == "vectors") {
+                view.vectors = value.get<bool>();
+            } else if (key == "edges") {
+                view.edges = value.get<bool>();
+            } else {
+                return {.errorMessage = "Unknown view setting."};
+            }
+        }
+    }
+    if (mapSetting && !view.mapOpen) {
+        if (arguments.contains("projection")) {
+            return {.errorMessage = "Map layers require globe or flat projection."};
+        }
+        view.mapOpen = true;
+    }
+    if (const char* error = applyPlanetView(session, view)) {
+        return {.errorMessage = error};
+    }
+    return {.structuredContent = describePlanetView(readPlanetView(session.navigation, session.inspector->visible()))};
+}
+} // namespace derivean::application

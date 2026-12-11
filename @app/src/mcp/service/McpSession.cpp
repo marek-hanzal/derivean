@@ -23,7 +23,9 @@ void McpSession::poll(const McpTools& tools) {
         discardingLine = false;
         initialized = false;
     }
-    socket.acceptConnection();
+    if (!socket.connected()) {
+        socket.acceptConnection();
+    }
 }
 
 bool McpSession::serve(const McpTools& tools) {
@@ -67,8 +69,13 @@ bool McpSession::serve(const McpTools& tools) {
     if (newline == std::string::npos) {
         std::array<char, 4096> chunk;
         const auto received = socket.receive(chunk);
-        if (received <= 0) {
-            return received == 0;
+        if (received == 0) {
+            // Reject contenders only after draining any bytes and EOF of a previous connection.
+            socket.acceptConnection();
+            return true;
+        }
+        if (received < 0) {
+            return false;
         }
         input.append(chunk.data(), static_cast<std::size_t>(received));
         newline = input.find('\n');

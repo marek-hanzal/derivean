@@ -29,6 +29,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "tectonic-events/fn/ReadTectonicPlanetEvents.hpp"
 
+#include "planet-view/fn/PlanetView.hpp"
 #include <atomic>
 #include <csignal>
 #include <optional>
@@ -166,7 +167,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         }
         float localSurfaceTemperatureKelvin = 0.0f;
         const auto skyLayout = preparePlanetSurfaceFrame(session, realSeconds, localSurfaceTemperatureKelvin);
-        const FrameIdentity identity{session.worldRunIdentifier, session.snapshotRevision, session.timeline.confirmedClock, inspector.visible()};
+        const FrameIdentity identity{session.worldRunIdentifier, session.snapshotRevision, session.timeline.confirmedClock, readPlanetView(session.navigation, inspector.visible())};
         return renderSurfaceFrame(window, mcp ? &frame : nullptr, identity, session.viewport.pixelWidth,
              session.viewport.pixelHeight, *graphicsDevice, *renderer, inspector, session.explorer, session.stream,
              session.navigation, localSurfaceTemperatureKelvin, session.terrain, session.surfaceMap, session.controls,

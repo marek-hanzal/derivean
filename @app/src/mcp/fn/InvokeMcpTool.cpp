@@ -188,6 +188,9 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
     const auto& name = parameters.at("name");
     const auto arguments = parameters.value("arguments", json::object());
 
+    if (name == "game_set_view" && tools.setView) {
+        return buildToolOutcomeReply(tools.setView(arguments));
+    }
     if (name == "game_screenshot" && tools.screenshot) {
         if (!arguments.empty()) {
             return buildToolError("This tool takes no arguments.");

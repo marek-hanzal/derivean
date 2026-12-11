@@ -37,21 +37,11 @@ constexpr float doubleClickDistancePixels = 8.0f;
 
 } // namespace
 
-bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const input::DesktopViewport& viewport,
-                             ui::DiagnosticHud& inspector, SurfaceNavigation& navigation, PlanetSurfaceInput& controls,
-                             engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                             bool allowRelocation) {
+void setSurfaceNavigationOpen(bool opened, SDL_Window* window, SurfaceNavigation& navigation,
+                              PlanetSurfaceInput& controls, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                              double radiusMeters, float aspectRatio) {
     using namespace engine::surfaceExplorer;
-    const float aspectRatio = input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight);
-    const bool globeExitLocked = navigation.opened && (navigation.sessionStage == PlanetSessionStage::Generating ||
-                                                       navigation.sessionStage == PlanetSessionStage::ChooseLanding);
-
-    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
-        if (event.key.key == SDLK_TAB) {
-            if (globeExitLocked) {
-                return true;
-            }
-            navigation.opened = !navigation.opened;
+            navigation.opened = opened;
             navigation.pressedAt.reset();
             navigation.lastClickPositionPixels.reset();
             if (!navigation.opened) {
@@ -61,11 +51,27 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             controls.lastSpaceAtNanoseconds = std::numeric_limits<std::uint64_t>::max();
             controls.lookCaptured = false;
             controls.recaptureAfterInspection = false;
-            SDL_SetWindowRelativeMouseMode(window, false);
+            if (window) { SDL_SetWindowRelativeMouseMode(window, false); }
             if (navigation.opened) {
                 centerSurfaceNavigationOn(navigation.camera, surfaceExplorerDirection(explorer, radiusMeters),
                                           aspectRatio);
             }
+}
+
+bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const input::DesktopViewport& viewport,
+                             ui::DiagnosticHud& inspector, SurfaceNavigation& navigation, PlanetSurfaceInput& controls,
+                             engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                             bool allowRelocation) {
+    using namespace engine::surfaceExplorer;
+    const float aspectRatio = input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight);
+    const bool globeExitLocked = navigation.opened && isGlobeExitLocked(navigation.sessionStage);
+
+    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+        if (event.key.key == SDLK_TAB) {
+            if (globeExitLocked) {
+                return true;
+            }
+            setSurfaceNavigationOpen(!navigation.opened, window, navigation, controls, explorer, radiusMeters, aspectRatio);
             return true;
         }
         if (navigation.opened && event.key.key == SDLK_ESCAPE) {
