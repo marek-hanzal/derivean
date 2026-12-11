@@ -22,6 +22,10 @@ json planetViewProperties() {
         layers.push_back(layerName(selector));
     }
     return {{"projection", {{"type", "string"}, {"enum", {"globe", "flat", "surface"}}}},
+            {"mapProjection",
+             {{"type", "string"},
+              {"enum", {"globe", "flat"}},
+              {"description", "Projection remembered on the surface. Requires projection=surface."}}},
             {"layer", {{"type", "string"}, {"enum", std::move(layers)}}},
             {"voronoi", {{"type", "boolean"}}},
             {"vectors", {{"type", "boolean"}}},
@@ -32,12 +36,17 @@ json planetViewProperties() {
 json describePlanetView(const PlanetView& view) {
     const auto& selectors = ui::orbitalOverlaySelectors;
     const auto layer = std::ranges::find(selectors, view.layer, &ui::OrbitalOverlaySelector::overlayMode);
-    return {{"projection", view.mapOpen ? (view.flat ? "flat" : "globe") : "surface"},
-            {"layer", layer == selectors.end() ? std::string_view{} : layerName(*layer)},
-            {"voronoi", view.voronoi},
-            {"vectors", view.vectors},
-            {"edges", view.edges},
-            {"hudVisible", view.hudVisible}};
+    const auto* mapProjection = view.flat ? "flat" : "globe";
+    json settings{{"projection", view.mapOpen ? mapProjection : "surface"},
+                  {"layer", layer == selectors.end() ? std::string_view{} : layerName(*layer)},
+                  {"voronoi", view.voronoi},
+                  {"vectors", view.vectors},
+                  {"edges", view.edges},
+                  {"hudVisible", view.hudVisible}};
+    if (!view.mapOpen) {
+        settings["mapProjection"] = mapProjection;
+    }
+    return settings;
 }
 
 McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const json& arguments) {
@@ -55,6 +64,12 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
             if (view.mapOpen) {
                 view.flat = value == "flat";
             }
+        } else if (key == "mapProjection") {
+            if (!arguments.contains("projection") || arguments.at("projection") != "surface" ||
+                (value != "flat" && value != "globe")) {
+                return {.errorMessage = "A remembered globe or flat map requires projection=surface."};
+            }
+            view.flat = value == "flat";
         } else if (key == "layer") {
             const auto& selectors = ui::orbitalOverlaySelectors;
             const auto found = std::ranges::find_if(selectors, [&](const auto& selector) {

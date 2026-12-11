@@ -23,7 +23,8 @@ bool removeImage(const std::filesystem::path& path) {
     return !error;
 }
 
-bool storeImage(const std::filesystem::path& path, PresentedFrame::Surface surface) {
+bool storeImage(const std::filesystem::path& path, const std::filesystem::path& temporary,
+                PresentedFrame::Surface surface) try {
     // SDL_SavePNG can report success on a short file write. Encode in memory
     // and require both a full write and a successful close before publishing.
     std::unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> encoded(SDL_IOFromDynamicMem(), SDL_CloseIO);
@@ -37,19 +38,17 @@ bool storeImage(const std::filesystem::path& path, PresentedFrame::Surface surfa
     if (size <= 0 || !bytes) {
         return false;
     }
-    auto temporary = path;
-    temporary += ".part";
     std::error_code error;
     std::ofstream output(temporary, std::ios::binary);
     output.write(bytes, size);
     output.close();
-    if (output && std::filesystem::file_size(temporary, error) == static_cast<std::uintmax_t>(size) && !error) {
-        std::filesystem::rename(temporary, path, error);
-        if (!error) {
-            return true;
-        }
+    if (!output || std::filesystem::file_size(temporary, error) != static_cast<std::uintmax_t>(size) || error) {
+        return false;
     }
-    removeImage(temporary);
+    std::filesystem::rename(temporary, path, error);
+    return !error;
+} catch (const std::exception& failure) {
+    std::fprintf(stderr, "[capture] %s\n", failure.what());
     return false;
 }
 
@@ -86,14 +85,17 @@ nlohmann::json FrameArchive::save(const PresentedFrame& frame, const std::filesy
     writing = std::async(std::launch::async, [this, path = std::move(path), surface = std::move(surface)]() mutable {
         // Only this writer touches the archive until joined by finish() or destruction.
         constexpr std::size_t retainedFrames = 8;
-        files.push_back(path);
-        if (!storeImage(path, std::move(surface))) {
+        auto temporary = path;
+        temporary += ".part";
+        files.push_back(std::move(path));
+        if (!storeImage(files.back(), temporary, std::move(surface))) {
+            removeImage(temporary);
             files.pop_back();
             return false;
         }
         if (files.size() > retainedFrames) {
             if (!removeImage(files.front())) {
-                removeImage(path);
+                removeImage(files.back());
                 files.pop_back();
                 return false;
             }

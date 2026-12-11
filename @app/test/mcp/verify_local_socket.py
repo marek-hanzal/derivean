@@ -193,10 +193,16 @@ def verify_player_reset(binary):
 def verify_archive(binary):
     with game_process(binary) as (_, endpoint), connected(endpoint) as client:
         discover(client)
+        client.call("game_set_view", {"projection": "globe"})
+        client.call("game_set_view", {"projection": "surface"})
         original = client.call("game_screenshot")
         assert original["view"]["projection"] == "surface"
         client.call("game_set_view", {"projection": "flat", "layer": "tectonic-plates"})
         assert client.call("game_set_view", original["view"]) == original["view"]
+        reopened = client.call("game_set_view", {"layer": original["view"]["layer"]})
+        assert reopened["projection"] == original["view"]["mapProjection"] == "globe"
+        client.call("game_set_view", {"projection": "flat", "mapProjection": "globe"}, expect_error=True)
+        client.call("game_set_view", original["view"])
         files = [Path(original["path"])] + [Path(client.call("game_screenshot")["path"]) for _ in range(7)]
         blocked = endpoint.parent / "frame-9.png"
         blocked.mkdir()
