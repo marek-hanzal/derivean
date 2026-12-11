@@ -1,3 +1,5 @@
+// Cohesive secular-thermal advection & molecular-conduction unit suite (304 lines): validates multi-ratio Boussinesq
+// upwind transport, variable-mass conservation, and spherical Fourier molecular lateral conduction.
 #include "SimulationTestSupport.hpp"
 
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
@@ -48,10 +50,9 @@ void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
         std::vector<double> constantLowerTemperature(coarseGrid->totalCellCount, 1600.0);
         SecularThermalConfiguration transportConfiguration{.subdivisionLevel =
                                                                sphere::coarsePostImpactSubdivisionLevel};
-        const bool freeStreamSucceeded =
-            applyConservativeMantleTransport(*coarseGrid, transportConfiguration, 5.0e13, 0.0, upperMasses, upperMass,
-                                             lowerMass, potentials, viscosities, constantUpper, constantLower,
-                                             constantUpperTemperature, constantLowerTemperature, coarseWorkspace);
+        const bool freeStreamSucceeded = applyConservativeMantleTransport(
+            *coarseGrid, transportConfiguration, 5.0e13, upperMasses, upperMass, lowerMass, potentials, viscosities,
+            constantUpper, constantLower, constantUpperTemperature, constantLowerTemperature, coarseWorkspace);
         for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
             if (std::abs(constantUpper[cellIndex] - constantSpecific * upperMass) >
                     1.0e-12 * constantSpecific * upperMass ||
@@ -73,8 +74,8 @@ void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
                 (spikeUpper[cellIndex] + spikeLower[cellIndex]) * coarseGrid->cellAreasSquareMeters[cellIndex];
         }
         const bool spikeSucceeded = applyConservativeMantleTransport(
-            *coarseGrid, transportConfiguration, 5.0e13, 0.0, upperMasses, upperMass, lowerMass, potentials,
-            viscosities, spikeUpper, spikeLower, spikeUpperTemperature, spikeLowerTemperature, coarseWorkspace);
+            *coarseGrid, transportConfiguration, 5.0e13, upperMasses, upperMass, lowerMass, potentials, viscosities,
+            spikeUpper, spikeLower, spikeUpperTemperature, spikeLowerTemperature, coarseWorkspace);
         double finalTotalEnergy = 0.0;
         for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
             finalTotalEnergy +=
@@ -202,7 +203,7 @@ void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
     }
     SecularThermalConfiguration variableMassConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel};
     const bool isothermalTransportSucceeded = applyConservativeMantleTransport(
-        *coarseGrid, variableMassConfiguration, 5.0e13, 2.0e-9, variableUpperMasses, coarseBaseUpper, coarseBaseLower,
+        *coarseGrid, variableMassConfiguration, 5.0e13, variableUpperMasses, coarseBaseUpper, coarseBaseLower,
         variablePotentials, variableViscosities, isothermalUpperEnthalpy, isothermalLowerEnthalpy,
         isothermalUpperTemperature, isothermalLowerTemperature, coarseWorkspace, isothermalUpperRadiogenic,
         isothermalLowerRadiogenic);
@@ -237,7 +238,7 @@ void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
         startMixedRadiogenic += (mixedUpperRadiogenic[cellIndex] + mixedLowerRadiogenic[cellIndex]) * area;
     }
     const bool mixedTransportSucceeded = applyConservativeMantleTransport(
-        *coarseGrid, variableMassConfiguration, 5.0e13, 2.0e-9, variableUpperMasses, coarseBaseUpper, coarseBaseLower,
+        *coarseGrid, variableMassConfiguration, 5.0e13, variableUpperMasses, coarseBaseUpper, coarseBaseLower,
         variablePotentials, variableViscosities, mixedUpperEnthalpy, mixedLowerEnthalpy, isothermalUpperTemperature,
         isothermalLowerTemperature, coarseWorkspace, mixedUpperRadiogenic, mixedLowerRadiogenic);
     double endMixedEnergy = 0.0;

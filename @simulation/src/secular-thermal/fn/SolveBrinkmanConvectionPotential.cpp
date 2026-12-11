@@ -1,6 +1,7 @@
 #include "secular-thermal/fn/SolveBrinkmanConvectionPotential.hpp"
 
-#include <algorithm>
+#include "secular-thermal/fn/SolveScreenedHelmholtzCore.hpp"
+
 #include <cmath>
 #include <cstddef>
 
@@ -43,94 +44,64 @@ namespace {
     return innerProduct;
 }
 
-[[nodiscard]] double recomputeTrueResidualAndPrecondition(
-    std::size_t cellCount, const double* diagonalPointer, const double* inverseDiagonalPointer,
-    const std::uint32_t* neighborPointer, const double* edgeRatioPointer, double operatorLengthSquaredMetersSquared,
-    const double* rightHandSidePointer, const double* solutionPointer, double* operatorPointer, double* residualPointer,
-    double* preconditionedPointer, double* searchPointer, double& preconditionedDotOut) noexcept {
-    static_cast<void>(applyHelmholtzGatherOperatorAndDot(cellCount, diagonalPointer, neighborPointer, edgeRatioPointer,
-                                                         operatorLengthSquaredMetersSquared, solutionPointer,
-                                                         operatorPointer));
-
-    double residualNormSquared = 0.0;
-    double preconditionedDot = 0.0;
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double residual = rightHandSidePointer[cellIndex] - operatorPointer[cellIndex];
-        const double preconditioned = inverseDiagonalPointer[cellIndex] * residual;
-        residualPointer[cellIndex] = residual;
-        preconditionedPointer[cellIndex] = preconditioned;
-        searchPointer[cellIndex] = preconditioned;
-        residualNormSquared += residual * residual;
-        preconditionedDot += residual * preconditioned;
-    }
-    preconditionedDotOut = preconditionedDot;
-    return residualNormSquared;
-}
-
 } // namespace
 
 bool solveScreenedSphericalHelmholtz(const sphere::VoronoiSphereGrid& grid, MantleConvectionWorkspace& workspace,
                                      double operatorLengthSquaredMetersSquared, double relativeResidualTolerance,
                                      std::uint32_t maximumIterations, std::span<const double> rightHandSide,
                                      double rightHandSideNormSquared, std::span<double> solutionInOut,
-                                     std::span<const double> cellMassRatios, bool reuseWeightedOperator) noexcept {
+                                     std::span<const double> cellMassRatios, bool reuseWeightedOperator,
+                                     std::span<const double> edgeOperatorLengthSquaredMetersSquared) noexcept {
     const std::size_t cellCount = grid.totalCellCount;
-    const bool useWeightedMasses = !cellMassRatios.empty();
+    const std::size_t edgeCount = grid.edges.size();
+    const bool useWeightedOperator = !cellMassRatios.empty() || !edgeOperatorLengthSquaredMetersSquared.empty();
     if (cellCount == 0U || workspace.preparedGridPointer != &grid || workspace.preparedCellCount != cellCount ||
-        workspace.helmholtzDiagonal.size() != cellCount || workspace.helmholtzInverseDiagonal.size() != cellCount ||
+        workspace.preparedEdgeCount != edgeCount || workspace.helmholtzDiagonal.size() != cellCount ||
+        workspace.helmholtzInverseDiagonal.size() != cellCount ||
         workspace.cellStencilNeighbors.size() != cellCount * 6U ||
-        workspace.cellStencilEdgeRatios.size() != cellCount * 6U ||
-        (useWeightedMasses &&
-         (cellMassRatios.size() != cellCount || workspace.weightedStencilEdgeRatios.size() != cellCount * 6U ||
-          workspace.weightedHelmholtzDiagonal.size() != cellCount ||
-          workspace.weightedHelmholtzInverseDiagonal.size() != cellCount)) ||
-        rightHandSide.size() != cellCount || solutionInOut.size() != cellCount ||
-        !std::isfinite(operatorLengthSquaredMetersSquared) || operatorLengthSquaredMetersSquared < 0.0 ||
-        !std::isfinite(relativeResidualTolerance) || relativeResidualTolerance < 0.0 ||
-        !std::isfinite(rightHandSideNormSquared) || rightHandSideNormSquared <= 0.0) {
+        workspace.cellStencilEdgeRatios.size() != cellCount * 6U || rightHandSide.size() != cellCount ||
+        solutionInOut.size() != cellCount || !std::isfinite(relativeResidualTolerance) ||
+        relativeResidualTolerance < 0.0 || !std::isfinite(rightHandSideNormSquared) ||
+        rightHandSideNormSquared <= 0.0) {
         return false;
     }
 
     const double* diagonalPointer = workspace.helmholtzDiagonal.data();
     const double* inverseDiagonalPointer = workspace.helmholtzInverseDiagonal.data();
     const double* edgeRatioPointer = workspace.cellStencilEdgeRatios.data();
-    if (useWeightedMasses) {
-        if (!reuseWeightedOperator ||
-            workspace.cachedWeightedDiagonalLengthSquared != operatorLengthSquaredMetersSquared) {
-            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                if (!std::isfinite(cellMassRatios[cellIndex]) || cellMassRatios[cellIndex] <= 0.0) {
-                    return false;
-                }
-            }
-            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                const std::size_t base = cellIndex * 6U;
-                const double cellRatio = cellMassRatios[cellIndex];
-                double weightedRatioSum = 0.0;
-                for (std::size_t slot = 0U; slot < 6U; ++slot) {
-                    const double baseEdgeRatio = workspace.cellStencilEdgeRatios[base + slot];
-                    const double neighborRatio = cellMassRatios[workspace.cellStencilNeighbors[base + slot]];
-                    const double weightedEdgeRatio = 0.5 * (cellRatio + neighborRatio) * baseEdgeRatio;
-                    workspace.weightedStencilEdgeRatios[base + slot] = weightedEdgeRatio;
-                    weightedRatioSum += weightedEdgeRatio;
-                }
-                const double diagonal = grid.cellAreasSquareMeters[cellIndex] * cellRatio +
-                                        operatorLengthSquaredMetersSquared * weightedRatioSum;
-                workspace.weightedHelmholtzDiagonal[cellIndex] = diagonal;
-                workspace.weightedHelmholtzInverseDiagonal[cellIndex] = diagonal > 0.0 ? (1.0 / diagonal) : 0.0;
-            }
-            workspace.cachedWeightedDiagonalLengthSquared = operatorLengthSquaredMetersSquared;
+    double effectiveOperatorLengthSquared = operatorLengthSquaredMetersSquared;
+    if (useWeightedOperator) {
+        if (!prepareWeightedSphericalHelmholtzOperator(grid, workspace, operatorLengthSquaredMetersSquared,
+                                                       cellMassRatios, edgeOperatorLengthSquaredMetersSquared,
+                                                       reuseWeightedOperator)) {
+            return false;
         }
         diagonalPointer = workspace.weightedHelmholtzDiagonal.data();
         inverseDiagonalPointer = workspace.weightedHelmholtzInverseDiagonal.data();
         edgeRatioPointer = workspace.weightedStencilEdgeRatios.data();
-    } else if (workspace.cachedDiagonalLengthSquared != operatorLengthSquaredMetersSquared) {
-        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const double diagonal = grid.cellAreasSquareMeters[cellIndex] +
-                                    operatorLengthSquaredMetersSquared * workspace.cellEdgeRatioSums[cellIndex];
-            workspace.helmholtzDiagonal[cellIndex] = diagonal;
-            workspace.helmholtzInverseDiagonal[cellIndex] = diagonal > 0.0 ? (1.0 / diagonal) : 0.0;
+        effectiveOperatorLengthSquared = 1.0;
+    } else {
+        if (!std::isfinite(operatorLengthSquaredMetersSquared) || operatorLengthSquaredMetersSquared < 0.0) {
+            return false;
         }
-        workspace.cachedDiagonalLengthSquared = operatorLengthSquaredMetersSquared;
+        const double canonicalScalarLength =
+            operatorLengthSquaredMetersSquared == 0.0 ? 0.0 : operatorLengthSquaredMetersSquared;
+        if (workspace.cachedDiagonalLengthSquared != canonicalScalarLength) {
+            // Invalidate cache before mutating diagonal buffers so any mid-loop overflow leaves no stale cache hit.
+            workspace.cachedDiagonalLengthSquared = -1.0;
+            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double diagonal = grid.cellAreasSquareMeters[cellIndex] +
+                                        canonicalScalarLength * workspace.cellEdgeRatioSums[cellIndex];
+                const double inverseDiagonal = (std::isfinite(diagonal) && diagonal > 0.0) ? (1.0 / diagonal) : 0.0;
+                if (!std::isfinite(diagonal) || diagonal <= 0.0 || !std::isfinite(inverseDiagonal) ||
+                    inverseDiagonal <= 0.0) {
+                    return false;
+                }
+                workspace.helmholtzDiagonal[cellIndex] = diagonal;
+                workspace.helmholtzInverseDiagonal[cellIndex] = inverseDiagonal;
+            }
+            workspace.cachedDiagonalLengthSquared = canonicalScalarLength;
+        }
     }
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         if (!std::isfinite(solutionInOut[cellIndex])) {
@@ -139,72 +110,19 @@ bool solveScreenedSphericalHelmholtz(const sphere::VoronoiSphereGrid& grid, Mant
     }
 
     const std::uint32_t* neighborPointer = workspace.cellStencilNeighbors.data();
-    double* residualPointer = workspace.helmholtzResidual.data();
-    double* preconditionedPointer = workspace.helmholtzPreconditionedResidual.data();
-    double* searchPointer = workspace.helmholtzSearchDirection.data();
-    double* operatorPointer = workspace.helmholtzOperatorDirection.data();
-    double* solutionPointer = solutionInOut.data();
-
-    double preconditionedDot = 0.0;
-    double residualNormSquared = recomputeTrueResidualAndPrecondition(
-        cellCount, diagonalPointer, inverseDiagonalPointer, neighborPointer, edgeRatioPointer,
-        operatorLengthSquaredMetersSquared, rightHandSide.data(), solutionPointer, operatorPointer, residualPointer,
-        preconditionedPointer, searchPointer, preconditionedDot);
-
     const double targetResidualSquared =
         relativeResidualTolerance * relativeResidualTolerance * rightHandSideNormSquared;
-    if (std::isfinite(residualNormSquared) && residualNormSquared <= targetResidualSquared) {
-        return true;
-    }
-
-    for (std::uint32_t iteration = 0U; iteration < maximumIterations && std::isfinite(residualNormSquared) &&
-                                       residualNormSquared > targetResidualSquared && preconditionedDot > 0.0;
-         ++iteration) {
-        const double searchCurvature =
-            applyHelmholtzGatherOperatorAndDot(cellCount, diagonalPointer, neighborPointer, edgeRatioPointer,
-                                               operatorLengthSquaredMetersSquared, searchPointer, operatorPointer);
-        if (!std::isfinite(searchCurvature) || searchCurvature <= 0.0) {
-            break;
-        }
-
-        const double stepAlpha = preconditionedDot / searchCurvature;
-        double nextResidualNormSquared = 0.0;
-        double nextPreconditionedDot = 0.0;
-        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            solutionPointer[cellIndex] += stepAlpha * searchPointer[cellIndex];
-            const double nextResidual = residualPointer[cellIndex] - stepAlpha * operatorPointer[cellIndex];
-            const double nextPreconditioned = inverseDiagonalPointer[cellIndex] * nextResidual;
-            residualPointer[cellIndex] = nextResidual;
-            preconditionedPointer[cellIndex] = nextPreconditioned;
-            nextResidualNormSquared += nextResidual * nextResidual;
-            nextPreconditionedDot += nextResidual * nextPreconditioned;
-        }
-
-        residualNormSquared = nextResidualNormSquared;
-        if (residualNormSquared <= targetResidualSquared) {
-            // Recompute exact true residual b - A * x to eliminate CG recurrence drift before declaring convergence.
-            residualNormSquared = recomputeTrueResidualAndPrecondition(
-                cellCount, diagonalPointer, inverseDiagonalPointer, neighborPointer, edgeRatioPointer,
-                operatorLengthSquaredMetersSquared, rightHandSide.data(), solutionPointer, operatorPointer,
-                residualPointer, preconditionedPointer, searchPointer, preconditionedDot);
-            if (std::isfinite(residualNormSquared) && residualNormSquared <= targetResidualSquared) {
-                return true;
-            }
-            continue;
-        }
-        const double stepBeta = nextPreconditionedDot / preconditionedDot;
-        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            searchPointer[cellIndex] = preconditionedPointer[cellIndex] + stepBeta * searchPointer[cellIndex];
-        }
-        preconditionedDot = nextPreconditionedDot;
-    }
-
-    // Final exact true-residual check when loop exits without early return.
-    const double finalTrueResidualSquared = recomputeTrueResidualAndPrecondition(
-        cellCount, diagonalPointer, inverseDiagonalPointer, neighborPointer, edgeRatioPointer,
-        operatorLengthSquaredMetersSquared, rightHandSide.data(), solutionPointer, operatorPointer, residualPointer,
-        preconditionedPointer, searchPointer, preconditionedDot);
-    return std::isfinite(finalTrueResidualSquared) && finalTrueResidualSquared <= targetResidualSquared;
+    return runJacobiPreconditionedConjugateGradient(
+        cellCount, {}, inverseDiagonalPointer, rightHandSide.data(), solutionInOut.data(),
+        workspace.helmholtzResidual.data(), workspace.helmholtzPreconditionedResidual.data(),
+        workspace.helmholtzSearchDirection.data(), workspace.helmholtzOperatorDirection.data(), maximumIterations,
+        [&](const double* inputField, double* outputVector) noexcept {
+            return applyHelmholtzGatherOperatorAndDot(cellCount, diagonalPointer, neighborPointer, edgeRatioPointer,
+                                                      effectiveOperatorLengthSquared, inputField, outputVector);
+        },
+        [&](double residualNormSquared) noexcept {
+            return residualNormSquared <= targetResidualSquared;
+        });
 }
 
 } // namespace derivean::simulation::secularThermal

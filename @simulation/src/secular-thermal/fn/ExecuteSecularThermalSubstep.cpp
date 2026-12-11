@@ -77,14 +77,14 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         scratch.lowerMantleEnthalpies[cellIndex] += scratch.coreFluxes[cellIndex] * stepDeltaSeconds;
     }
 
-    // 3. Apply conservative variable-mass 2-layer Boussinesq convection advection, diffusion, and vertical mixing
-    //    for both silicate enthalpy and radiogenic HPE inventory.
+    // 3. Apply conservative variable-mass 2-layer Boussinesq convection advection, local eddy diffusion, and vertical
+    //    mixing for both silicate enthalpy and radiogenic HPE inventory.
     if (!applyConservativeMantleTransport(
-            grid, state.configuration, stepDeltaSeconds, state.rootMeanSquareMantleSpeedMetersPerSecond,
-            scratch.upperMantleColumnMasses, baseUpperMantleColumnMass, lowerMantleColumnMass,
-            scratch.startConvectionPotentials, scratch.startDynamicViscosities, scratch.upperMantleEnthalpies,
-            scratch.lowerMantleEnthalpies, scratch.upperMantleTemperatures, scratch.lowerMantleTemperatures,
-            scratch.convectionWorkspace, scratch.upperMantleRadiogenicMasses, scratch.lowerMantleRadiogenicMasses)) {
+            grid, state.configuration, stepDeltaSeconds, scratch.upperMantleColumnMasses, baseUpperMantleColumnMass,
+            lowerMantleColumnMass, scratch.startConvectionPotentials, scratch.startDynamicViscosities,
+            scratch.upperMantleEnthalpies, scratch.lowerMantleEnthalpies, scratch.upperMantleTemperatures,
+            scratch.lowerMantleTemperatures, scratch.convectionWorkspace, scratch.upperMantleRadiogenicMasses,
+            scratch.lowerMantleRadiogenicMasses)) {
         return false;
     }
 

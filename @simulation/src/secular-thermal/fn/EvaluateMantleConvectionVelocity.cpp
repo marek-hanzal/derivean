@@ -109,7 +109,7 @@ bool evaluateCandidateMantleConvectionPotential(const sphere::VoronoiSphereGrid&
     return true;
 }
 
-void commitMantleConvectionVelocityField(SecularThermalPlanetState& state, const MantleConvectionWorkspace& workspace,
+void commitMantleConvectionVelocityField(SecularThermalPlanetState& state, MantleConvectionWorkspace& workspace,
                                          bool hasActiveFlow) noexcept {
     if (state.grid == nullptr) {
         return;

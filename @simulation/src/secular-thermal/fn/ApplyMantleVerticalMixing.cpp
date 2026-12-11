@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace derivean::simulation::secularThermal {
 
@@ -127,6 +128,9 @@ bool applyConservativeMantleVerticalMixing(
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double upperMass = upperMantleColumnMasses[cellIndex];
         const auto upperLayer = buildMantleLayerThermalParameters(upperMass);
+        const double upperSpecificEnthalpy = upperMantleEnthalpiesInOut[cellIndex] / upperMass;
+        const double lowerSpecificEnthalpy =
+            lowerMantleEnthalpiesInOut[cellIndex] / lowerMantleColumnMassKilogramsPerSquareMeter;
         const double upperTemperature = invertMantleLayerTemperatureFastKelvin(
             upperMantleEnthalpiesInOut[cellIndex], upperLayer, upperMantleTemperaturesInOut[cellIndex]);
         const double lowerTemperature = invertMantleLayerTemperatureFastKelvin(
@@ -135,13 +139,38 @@ bool applyConservativeMantleVerticalMixing(
         double rayleighBenardConductance = 0.0;
         double magmaTurbulentConductance = 0.0;
         if (convectionActive) {
-            const double verticalTemperatureJump = lowerTemperature - upperTemperature;
+            // Derive buoyancy from authoritative specific enthalpies (subtracting <= 1 ULP fl(m*h)/m storage noise
+            // continuously via max(0, dh - eps * h_scale)) so isothermal columns never leak HPE while >= 1e-12 K rises
+            // smoothly.
+            const double enthalpyScale = std::max(std::abs(upperSpecificEnthalpy), std::abs(lowerSpecificEnthalpy));
+            const double effectiveSpecificEnthalpyJump =
+                std::max(0.0, (lowerSpecificEnthalpy - upperSpecificEnthalpy) -
+                                  std::numeric_limits<double>::epsilon() * enthalpyScale);
+            double verticalTemperatureJump = 0.0;
+            if (effectiveSpecificEnthalpyJump > 0.0) {
+                verticalTemperatureJump = effectiveSpecificEnthalpyJump < 1.0e-3
+                                              ? effectiveSpecificEnthalpyJump /
+                                                    (computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
+                                                         0.5 * (upperTemperature + lowerTemperature), upperMass) /
+                                                     upperMass)
+                                              : std::max(0.0, lowerTemperature - upperTemperature);
+            }
             if (verticalTemperatureJump > 0.0) {
                 const double gravityRatio = surfaceGravity / gravity::standardGravityMetersPerSecondSquared;
                 const double magmaGravityScale = gravityRatio == 1.0 ? 1.0 : std::cbrt(gravityRatio);
-                const double meanMeltFraction =
-                    0.5 * (computeMantleMeltFraction(upperTemperature) + computeMantleMeltFraction(lowerTemperature));
-                magmaTurbulentConductance = magmaGravityScale * computeMagmaOceanCouplingWeight(meanMeltFraction) *
+                // Effective 670 km interfacial closure: Ra^(1/3) scaling (Solomatov 2000; Lebrun et al. 2013 Sec. 2.2
+                // Eq. 5) gated by Patankar (1980) harmonic-mean interface melt 2*phi_u*phi_l/(phi_u+phi_l) (zero for
+                // solid/sub-percolation phi_u <= 3/17, T_u <= 1,980.5 K above phi_l = 1; Labrosse et al. 2007).
+                const double magmaBuoyancyScale =
+                    std::cbrt(verticalTemperatureJump / magmaOceanVerticalMixingReferenceTemperatureDifferenceKelvin);
+                const double upperMeltFraction = computeMantleMeltFraction(upperTemperature);
+                const double lowerMeltFraction = computeMantleMeltFraction(lowerTemperature);
+                const double interfaceMeltFraction =
+                    (upperMeltFraction > 0.0 && lowerMeltFraction > 0.0)
+                        ? (2.0 * upperMeltFraction * lowerMeltFraction) / (upperMeltFraction + lowerMeltFraction)
+                        : 0.0;
+                magmaTurbulentConductance = magmaGravityScale * magmaBuoyancyScale *
+                                            computeMagmaOceanCouplingWeight(interfaceMeltFraction) *
                                             magmaOceanVerticalMixingCoefficientWattsPerSquareMeterKelvin;
 
                 const double localViscosity = startDynamicViscositiesPascalSeconds[cellIndex];
@@ -155,9 +184,8 @@ bool applyConservativeMantleVerticalMixing(
                         const double supercriticalExcess =
                             (localRayleighNumber - criticalRayleighBenardNumber) / criticalRayleighBenardNumber;
                         const double excessCubeRoot = std::cbrt(supercriticalExcess);
-                        const double nusseltExcess = subgridVerticalNusseltPrefactor *
-                                                     (supercriticalExcess / (1.0 + excessCubeRoot * excessCubeRoot));
-                        rayleighBenardConductance = upperInterfaceConductance * nusseltExcess;
+                        rayleighBenardConductance = upperInterfaceConductance * subgridVerticalNusseltPrefactor *
+                                                    (supercriticalExcess / (1.0 + excessCubeRoot * excessCubeRoot));
                     }
                 }
             }
@@ -171,26 +199,42 @@ bool applyConservativeMantleVerticalMixing(
 
         upperMantleEnthalpiesInOut[cellIndex] += transferFromLowerToUpper;
         lowerMantleEnthalpiesInOut[cellIndex] -= transferFromLowerToUpper;
-        upperMantleTemperaturesInOut[cellIndex] =
+        const double endUpperTemperature =
             invertMantleLayerTemperatureFastKelvin(upperMantleEnthalpiesInOut[cellIndex], upperLayer, upperTemperature);
-        lowerMantleTemperaturesInOut[cellIndex] =
+        const double endLowerTemperature =
             invertMantleLayerTemperatureFastKelvin(lowerMantleEnthalpiesInOut[cellIndex], lowerLayer, lowerTemperature);
+        upperMantleTemperaturesInOut[cellIndex] = endUpperTemperature;
+        lowerMantleTemperaturesInOut[cellIndex] = endLowerTemperature;
 
-        // Convective vertical mass overturning implied by G_conv = m_dot * c_p remixes upper & lower mantle HPE.
+        // Implicit backward-Euler parcel overturning on the same time level as heat transfer:
+        //   q_conv = G_conv * dt * (T_l^{n+1} - T_u^{n+1}) = M_exch * (h(T_l^{n+1}) - h(T_u^{n+1}))
+        // -> M_exch = G_conv * dt / c_p_eff(T_u^{n+1}, T_l^{n+1}), matching convective enthalpy across finite steps.
         if (mixRadiogenic && convectiveConductance > 0.0) {
+            const double endTemperatureJump = endLowerTemperature - endUpperTemperature;
+            const double effectiveSpecificHeatCapacity =
+                endTemperatureJump > 1.0e-9
+                    ? std::max(mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
+                               mantleSpecificHeatCapacityJoulesPerKilogramKelvin +
+                                   mantleSilicateLatentHeatJoulesPerKilogram *
+                                       (computeMantleMeltFraction(endLowerTemperature) -
+                                        computeMantleMeltFraction(endUpperTemperature)) /
+                                       endTemperatureJump)
+                    : std::max(mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
+                               computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
+                                   0.5 * (endUpperTemperature + endLowerTemperature), upperMass) /
+                                   upperMass);
             const double massExchangePerSquareMeter =
-                (convectiveConductance / mantleSpecificHeatCapacityJoulesPerKilogramKelvin) * stepDeltaSeconds;
+                (convectiveConductance / effectiveSpecificHeatCapacity) * stepDeltaSeconds;
             const double upperConcentration = upperMantleRadiogenicMassesInOut[cellIndex] / upperMass;
             const double lowerConcentration =
                 lowerMantleRadiogenicMassesInOut[cellIndex] / lowerMantleColumnMassKilogramsPerSquareMeter;
             const double inverseReducedMass = (1.0 / upperMass) + (1.0 / lowerMantleColumnMassKilogramsPerSquareMeter);
             const double exchangeRate = massExchangePerSquareMeter * inverseReducedMass;
             const double mixingFraction = std::isfinite(exchangeRate) ? (exchangeRate / (1.0 + exchangeRate)) : 1.0;
+            const double totalColumnMass = upperMass + lowerMantleColumnMassKilogramsPerSquareMeter;
             const double equilibriumTransfer =
-                (upperMass / (upperMass + lowerMantleColumnMassKilogramsPerSquareMeter)) *
-                    lowerMantleRadiogenicMassesInOut[cellIndex] -
-                (lowerMantleColumnMassKilogramsPerSquareMeter /
-                 (upperMass + lowerMantleColumnMassKilogramsPerSquareMeter)) *
+                (upperMass / totalColumnMass) * lowerMantleRadiogenicMassesInOut[cellIndex] -
+                (lowerMantleColumnMassKilogramsPerSquareMeter / totalColumnMass) *
                     upperMantleRadiogenicMassesInOut[cellIndex];
             const double radiogenicTransfer =
                 lowerConcentration == upperConcentration ? 0.0 : (mixingFraction * equilibriumTransfer);

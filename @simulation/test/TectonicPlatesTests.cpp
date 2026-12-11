@@ -94,7 +94,7 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
         SecularThermalConfiguration alternateSeedConfiguration = configuration;
         alternateSeedConfiguration.impactSeed = 43ULL;
         const auto alternateSeedState =
-            evaluateSecularThermalPlanetAtAge(alternateSeedConfiguration, 100.0e6 * secondsPerYear);
+            evaluateSecularThermalPlanetAtAge(alternateSeedConfiguration, 2'000.0e6 * secondsPerYear);
         const auto& alternatePlates = alternateSeedState.tectonicPlates;
         const double alternateAngularScale =
             alternatePlates.rootMeanSquarePlateSpeedMetersPerSecond / alternateSeedState.grid->planetRadiusMeters;

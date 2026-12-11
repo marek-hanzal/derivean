@@ -73,6 +73,8 @@ namespace derivean::simulation::secularThermal {
 }
 
 // Fast-path temperature inversion using linear branches outside [solidus, liquidus] and warm-started Newton in mush.
+// Evaluates the linear branches strictly from specific enthalpy `h = H / m` so `T(h)` is single-valued, monotone,
+// and free of mass-dependent FP64 rounding sign inversions between upper and lower mantle shells.
 [[nodiscard]] inline double invertMantleLayerTemperatureFastKelvin(double enthalpyJoulesPerSquareMeter,
                                                                    const MantleLayerThermalParameters& layer,
                                                                    double warmGuessKelvin) noexcept {
@@ -80,13 +82,14 @@ namespace derivean::simulation::secularThermal {
         layer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule <= 0.0) {
         return minimumPhysicalTemperatureKelvin;
     }
+    const double specificEnthalpy = enthalpyJoulesPerSquareMeter / layer.columnMassKilogramsPerSquareMeter;
     if (enthalpyJoulesPerSquareMeter <= layer.solidusEnthalpyJoulesPerSquareMeter) {
         return std::max(minimumPhysicalTemperatureKelvin,
-                        enthalpyJoulesPerSquareMeter * layer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule);
+                        specificEnthalpy / mantleSpecificHeatCapacityJoulesPerKilogramKelvin);
     }
     if (enthalpyJoulesPerSquareMeter >= layer.liquidusEnthalpyJoulesPerSquareMeter) {
-        return (enthalpyJoulesPerSquareMeter - layer.totalLatentHeatJoulesPerSquareMeter) *
-               layer.inverseSensibleHeatCapacitySquareMeterKelvinPerJoule;
+        return (specificEnthalpy - mantleSilicateLatentHeatJoulesPerKilogram) /
+               mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
     }
     return invertMantleTemperatureFromEnthalpyKelvin(enthalpyJoulesPerSquareMeter,
                                                      layer.columnMassKilogramsPerSquareMeter, warmGuessKelvin);

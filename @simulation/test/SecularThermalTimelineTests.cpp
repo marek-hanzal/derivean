@@ -1,3 +1,5 @@
+// Cohesive full-timeline secular-thermal integration suite (310 lines): verifies 0->4.568 Gyr L=4 evolution,
+// multi-checkpoint Arrhenius viscosity saturation, ablations, 5x step refinement, and L=3/L=5 mesh convergence.
 #include "SimulationTestSupport.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -63,12 +65,27 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
         sampleSecularThermalPlanetAtTarget(state, 10.0e6 * secondsPerYear, checkpointSample);
     const double tenMillionYearTemperature = checkpointSample.meanMantlePotentialTemperatureKelvin;
     const double tenMillionYearMeltFraction = checkpointSample.meanMantleMeltFraction;
+    const auto countClampedViscosityCells = [](const SecularThermalPlanetState& planet) noexcept {
+        std::size_t clampedCount = 0U;
+        for (const auto& cell : planet.cells) {
+            if (cell.mantleDynamicViscosityPascalSeconds <=
+                    mantleMinimumConvectiveViscosityPascalSeconds * (1.0 + 1.0e-12) ||
+                cell.mantleDynamicViscosityPascalSeconds >=
+                    mantleMaximumConvectiveViscosityPascalSeconds * (1.0 - 1.0e-12)) {
+                ++clampedCount;
+            }
+        }
+        return clampedCount;
+    };
+    const std::size_t tenMillionYearClampedViscosityCount = countClampedViscosityCells(checkpointSample);
     const bool reachedOneBillionYears =
         reachedTenMillionYears && advanceSecularThermalCanonicalSteps(state, 1.0e9 * secondsPerYear) &&
         sampleSecularThermalPlanetAtTarget(state, 1.0e9 * secondsPerYear, checkpointSample);
     const double oneBillionYearPotential0 =
         checkpointSample.cells.empty() ? 0.0 : checkpointSample.cells[0U].mantleConvectionPotentialPascals;
+    const std::size_t oneBillionYearClampedViscosityCount = countClampedViscosityCells(checkpointSample);
     const bool reachedFullAge = reachedOneBillionYears && advanceSecularThermalPlanet(state, fullAgeSeconds);
+    const std::size_t finalClampedViscosityCount = countClampedViscosityCells(state);
     const double totalWallMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startWall).count();
 
@@ -140,7 +157,8 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
         rootMeanSquareCentimetersPerYear <= 15.0 && peakUpwellingCentimetersPerYear > 0.2 &&
         peakDownwellingCentimetersPerYear > 0.2 && state.mantlePotentialTemperatureContrastKelvin >= 50.0 &&
         state.activePlumeCount >= 4U && state.activePlumeCount <= 40U && state.upwellingAreaFraction >= 0.10 &&
-        state.upwellingAreaFraction <= 0.70 &&
+        state.upwellingAreaFraction <= 0.70 && tenMillionYearClampedViscosityCount == 0U &&
+        oneBillionYearClampedViscosityCount == 0U && finalClampedViscosityCount == 0U &&
         std::abs(state.cells[0U].mantleConvectionPotentialPascals - oneBillionYearPotential0) > 1.0e4;
     requireSimulationCondition(failureCount, lockupPhysical && modernEarthPhysical && convectionPhysical,
                                "4.568 Gyr L=4 evolution hits Earth lockup, mantle/core/inner-core benchmarks, <1e-11 "
@@ -196,9 +214,8 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
         return upperMantleMassFraction * planet.meanMantlePotentialTemperatureKelvin +
                lowerMantleMassFraction * planet.meanLowerMantlePotentialTemperatureKelvin;
     };
-    // Pure mantle-convection 5x step refinement (without chaotic 42-cell discrete plate/crust flips) must converge
-    // tightly on both mantle and CMB (< 5 K), while the full coupled 42-cell plate+crust system remains bounded
-    // (< 12 K bulk mantle, < 10 K CMB = 0.25%).
+    // Pure mantle-convection 5x step refinement stays tightly converged (< 5 K bulk mantle, < 5 K CMB), while the
+    // full coupled 42-cell plate+crust system remains bounded (< 12 K bulk mantle, < 10 K CMB = 0.25%).
     SecularThermalConfiguration bareConvectiveConfiguration = baselineCoarseConfiguration;
     bareConvectiveConfiguration.enableTectonicPlates = false;
     bareConvectiveConfiguration.enableCrustEvolution = false;

@@ -1,3 +1,5 @@
+# Cohesive MCP cell-inspection verifier (274 lines): checks snapshot identity consistency, polar tangent frames,
+# neighbor edge antisymmetry, statistics, and filtered queries in a single live-session integration flow.
 """MCP verification for snapshot identity consistency and composable secular planet cell queries."""
 
 import math
@@ -75,8 +77,8 @@ def verify_planet_cells_and_snapshot_identity(binary):
         ):
             client.call("game_query_planet_cells", bad_query, expect_error=True)
 
-        # Advance 50 Myr so post-lockup solid-state mantle convection, plumes, upwelling, and downwelling are active.
-        client.call("game_step", {"seconds": 50_000_000.0 * year_seconds})
+        # Advance 1.5 Gyr into the active late-Archean mobile-lid era so mantle plumes, upwelling, and downwelling are active.
+        client.call("game_step", {"seconds": 1_500_000_000.0 * year_seconds})
         state = client.await_step()
         assert state["status"] == "ready"
         secular = state["secularThermal"]

@@ -136,19 +136,40 @@ inline constexpr double surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin = 2.9e
 //   boundaries (Rayleigh 1916; Chandrasekhar 1961 Ch. II Sec. 15), combined with DeRivean's smooth crossover
 //   interpolation S(eps) = eps / (1 + eps^(2/3)) and closure prefactor 12.0 bridging Malkus-Veronis linear
 //   onset to Ra^(1/3) boundary-layer scaling across the internal 670 km discontinuity.
-// - Effective solid/mush viscosity bounds preventing runaway Hadean speeds or stalled cold roots.
+// - Solid-state Arrhenius viscosity bounds spanning [1.0e19, 1.0e25] Pa*s (exact unclamped temperature window
+//   1,161.4-2,091.4 K): the lower floor sits immediately below solid-state Arrhenius viscosity at Solomatov (2000)
+//   rheological lockup phi = 0.40 (T_lockup = 2,079.8 K, eta_Arrh = 1.10e19 Pa*s), keeping solid and sub-lockup
+//   mantle temperatures inside [1,161.4, 2,091.4] K unclamped while regularizing Brinkman creeping flow above lockup
+//   where liquid magma-ocean turbulence dominates; the upper ceiling caps cold roots below 1,161.4 K.
 // - Scalar spherical Brinkman screening length L_visc = 1,150 km (~0.40 * D_m) selecting planetary-scale
 //   horizontal velocity modes (degree l ~ 4-6) independently of SCVT cell spacing (Brinkman 1949; Chandrasekhar 1961).
-// - Prandtl mixing-length eddy diffusivity coefficient c_eddy = 0.25 (Prandtl 1925) vanishing at zero flow.
-// - Gravity-gated magma-ocean turbulent vertical mixing coefficient (20 W/(m^2*K)) above rheological lockup.
+// - Prandtl mixing-length local eddy diffusivity coefficient c_eddy = 0.25 (Prandtl 1925) vanishing at zero local flow.
+// - Gravity- and buoyancy-scaled magma-ocean turbulent vertical mixing across the internal 670 km interface (DeRivean
+//   two-layer bulk-shell interfacial closure borrowing only the soft-turbulence Ra^(1/3) buoyancy scaling exponent
+//   G_turb ~ (g * dT)^(1/3) from Solomatov 2000 / Lebrun et al. 2013 Sec. 2.2 Eq. 5, NOT their surface-flux prefactor):
+//   G_turb = G_magma * w_magma(phi_interface) * (g / g_n)^(1/3) * (dT / dT_ref)^(1/3) for dT > 0, where
+//   phi_interface = 2 * phi_u * phi_l / (phi_u + phi_l) is the Patankar (1980) series-resistance harmonic-mean
+//   interface melt fraction. For a solidified upper mantle (phi_u = 0, T_u <= 1,820 K) above a liquid basal magma
+//   ocean (phi_l = 1; Labrosse et al. 2007), phi_interface = 0 shuts off liquid turbulence identically and leaves only
+//   solid-state Rayleigh-Benard + Fourier exchange; for sub-percolation states phi_u <= 3/17 (~0.1765, T_u <= 1,980.5 K
+//   -> phi_interface <= 0.30) liquid turbulence also vanishes identically. For partially molten bulk upper-mantle
+//   states phi_u in (3/17, 11/29) (T_u in (1,980.5, 2,071.3) K) sitting directly over a 100% liquid lower mantle, the
+//   hot 670 km basal boundary layer exceeds the bulk-averaged T_u and transitions C1-smoothly into full liquid
+//   overturning without an artificial decoupling cliff at a fixed bulk-average threshold. The effective mush closure
+//   G_magma = 20 W/(m^2*K) at dT_ref = 50 K corresponds to crystal-mush viscosity eta_mush ~ 300 Pa*s (where even dT =
+//   1e-12 K across 670 km gives Ra ~ 1e9 >> Ra_c, justifying continuous extrapolation to dT -> 0+ with zero flux and
+//   zero slope at dT = 0). Convective HPE overturning follows exact parcel enthalpy balance q_conv = m_dot * (h(T_l) -
+//   h(T_u)) -> m_dot = G_conv / c_p_eff using the exact secant effective specific heat c_p_eff = c_p + L_f * (phi(T_l)
+//   - phi(T_u)) / (T_l - T_u).
 inline constexpr double criticalRayleighBenardNumber =
     27.0 * std::numbers::pi * std::numbers::pi * std::numbers::pi * std::numbers::pi / 4.0;
 inline constexpr double subgridVerticalNusseltPrefactor = 12.0;
-inline constexpr double mantleMinimumConvectiveViscosityPascalSeconds = 2.5e20;
-inline constexpr double mantleMaximumConvectiveViscosityPascalSeconds = 1.0e24;
+inline constexpr double mantleMinimumConvectiveViscosityPascalSeconds = 1.0e19;
+inline constexpr double mantleMaximumConvectiveViscosityPascalSeconds = 1.0e25;
 inline constexpr double mantleViscousShearLengthScaleMeters = 1'150'000.0;
 inline constexpr double mantleEddyDiffusivityMixingCoefficient = 0.25;
 inline constexpr double magmaOceanVerticalMixingCoefficientWattsPerSquareMeterKelvin = 20.0;
+inline constexpr double magmaOceanVerticalMixingReferenceTemperatureDifferenceKelvin = 50.0;
 
 // --- 3. Deterministic Year-0 Initial Condition, Diagnostic Thresholds & Numerical Solver Budgets ---
 

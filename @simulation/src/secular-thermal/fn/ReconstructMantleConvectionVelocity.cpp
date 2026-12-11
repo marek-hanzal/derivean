@@ -1,11 +1,12 @@
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
 
-#include "math/fn/Vector3DoubleOperations.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/fn/ReconstructCellTangentVelocities.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace derivean::simulation::secularThermal {
 namespace {
@@ -22,7 +23,7 @@ void clearCellConvectionVelocities(std::span<SecularThermalCellState> cells) noe
 } // namespace
 
 void reconstructMantleConvectionVelocityField(const sphere::VoronoiSphereGrid& grid,
-                                              const MantleConvectionWorkspace& workspace, bool hasActiveFlow,
+                                              MantleConvectionWorkspace& workspace, bool hasActiveFlow,
                                               std::span<SecularThermalCellState> candidateCells,
                                               double& rootMeanSquareSpeedMetersPerSecondOut,
                                               double& maximumSpeedMetersPerSecondOut) noexcept {
@@ -31,7 +32,10 @@ void reconstructMantleConvectionVelocityField(const sphere::VoronoiSphereGrid& g
     if (candidateCells.size() != cellCount || !std::isfinite(grid.totalSurfaceAreaSquareMeters) ||
         grid.totalSurfaceAreaSquareMeters <= 0.0 ||
         (hasActiveFlow && (workspace.preparedGridPointer != &grid || workspace.helmholtzSolution.size() != cellCount ||
-                           workspace.compactEdges.size() != edgeCount))) {
+                           workspace.compactEdges.size() != edgeCount ||
+                           workspace.edgeHorizontalVelocitiesMetersPerSecond.size() != edgeCount ||
+                           workspace.cellTangentVelocitiesScratch.size() != cellCount ||
+                           workspace.cellHorizontalSpeedsMetersPerSecond.size() != cellCount))) {
         return;
     }
 
@@ -48,12 +52,11 @@ void reconstructMantleConvectionVelocityField(const sphere::VoronoiSphereGrid& g
         return;
     }
 
-    // Reconstruct SCVT edge velocities, exact mass-weighted discrete upwelling divergence, and Perot (2000) /
-    // Ringler (2010) cell-center tangent velocity vectors using the single-owner edge-velocity helper.
+    // Reconstruct SCVT edge velocities, exact mass-weighted discrete upwelling divergence, and shared Perot (2000) /
+    // Ringler (2010) cell-center tangent velocity vectors using the single-owner helpers.
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         auto& cell = candidateCells[cellIndex];
         cell.mantleConvectionPotentialPascals = workspace.helmholtzSolution[cellIndex];
-        cell.mantleHorizontalVelocityMetersPerSecond = math::Vector3Double{0.0, 0.0, 0.0};
         cell.mantleUpwellingVelocityMetersPerSecond = 0.0;
     }
 
@@ -63,7 +66,6 @@ void reconstructMantleConvectionVelocityField(const sphere::VoronoiSphereGrid& g
         baseUpperMantleColumnMass > 0.0 ? (1.0 / baseUpperMantleColumnMass) : 0.0;
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        const auto& edge = grid.edges[edgeIndex];
         const auto& compactEdge = workspace.compactEdges[edgeIndex];
         auto& firstCell = candidateCells[compactEdge.firstCellIndex];
         auto& secondCell = candidateCells[compactEdge.secondCellIndex];
@@ -72,6 +74,7 @@ void reconstructMantleConvectionVelocityField(const sphere::VoronoiSphereGrid& g
             firstCell.mantleConvectionPotentialPascals, secondCell.mantleConvectionPotentialPascals,
             firstCell.mantleDynamicViscosityPascalSeconds, secondCell.mantleDynamicViscosityPascalSeconds,
             compactEdge.inverseCenterDistancePerMeter);
+        workspace.edgeHorizontalVelocitiesMetersPerSecond[edgeIndex] = edgeVelocity;
         // Use the exact same edge-mean upper-mantle column mass weighting as ApplyMantleUpwindAdvection so
         // mantleUpwellingVelocityMetersPerSecond always agrees in sign and divergence with advective mass transport.
         const double firstUpperMass = firstCell.upperMantleColumnMassKilogramsPerSquareMeter > 0.0
@@ -84,26 +87,25 @@ void reconstructMantleConvectionVelocityField(const sphere::VoronoiSphereGrid& g
         const double massWeightedFluxPerDepth = edgeUpperMassRatio * compactEdge.edgeLengthMeters * edgeVelocity;
         firstCell.mantleUpwellingVelocityMetersPerSecond += massWeightedFluxPerDepth;
         secondCell.mantleUpwellingVelocityMetersPerSecond -= massWeightedFluxPerDepth;
+    }
 
-        const double vectorWeight = 0.5 * edge.centerDistanceMeters * compactEdge.edgeLengthMeters * edgeVelocity;
-        firstCell.mantleHorizontalVelocityMetersPerSecond =
-            math::addVectors(firstCell.mantleHorizontalVelocityMetersPerSecond,
-                             math::scaleVector(edge.outwardTangentFromFirst, vectorWeight));
-        secondCell.mantleHorizontalVelocityMetersPerSecond =
-            math::addVectors(secondCell.mantleHorizontalVelocityMetersPerSecond,
-                             math::scaleVector(edge.outwardTangentFromSecond, -vectorWeight));
+    if (!reconstructCellTangentVelocitiesFromEdgeVelocities(
+            grid, workspace.compactEdges, workspace.edgeHorizontalVelocitiesMetersPerSecond,
+            workspace.cellTangentVelocitiesScratch, workspace.cellHorizontalSpeedsMetersPerSecond)) {
+        clearCellConvectionVelocities(candidateCells);
+        rootMeanSquareSpeedMetersPerSecondOut = std::numeric_limits<double>::quiet_NaN();
+        maximumSpeedMetersPerSecondOut = std::numeric_limits<double>::quiet_NaN();
+        return;
     }
 
     double speedSquaredAreaSum = 0.0;
     double maximumSpeed = 0.0;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         auto& cell = candidateCells[cellIndex];
-        const double inverseArea = grid.cellInverseAreasPerSquareMeter[cellIndex];
-        cell.mantleUpwellingVelocityMetersPerSecond *= upperMantleThicknessMeters * inverseArea;
-        const auto rawVelocity = math::scaleVector(cell.mantleHorizontalVelocityMetersPerSecond, inverseArea);
-        const auto tangentVelocity = math::projectOntoTangentPlane(rawVelocity, grid.cellDirections[cellIndex]);
-        const double speed = math::computeVectorLength(tangentVelocity);
-        cell.mantleHorizontalVelocityMetersPerSecond = tangentVelocity;
+        cell.mantleUpwellingVelocityMetersPerSecond *=
+            upperMantleThicknessMeters * grid.cellInverseAreasPerSquareMeter[cellIndex];
+        cell.mantleHorizontalVelocityMetersPerSecond = workspace.cellTangentVelocitiesScratch[cellIndex];
+        const double speed = workspace.cellHorizontalSpeedsMetersPerSecond[cellIndex];
         cell.mantleHorizontalSpeedMetersPerSecond = speed;
         speedSquaredAreaSum += speed * speed * grid.cellAreasSquareMeters[cellIndex];
         maximumSpeed = std::max(maximumSpeed, speed);

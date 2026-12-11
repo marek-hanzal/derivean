@@ -1,3 +1,13 @@
+// Cohesive secular-thermal lateral diffusion & vertical mixing unit suite (363 lines): verifies implicit Helmholtz
+// diffusion PDE/bounds/cache invariants, backward-Euler mush vertical mixing, Rayleigh-Benard onset, and #399 mantle
+// continuity & locality laws.
+#include "MantleBlockSolverRegressions.hpp"
+#include "MantleContinuityUnitTests.hpp"
+#include "MantleDiffusionVerificationTests.hpp"
+#include "MantleHelmholtzCacheAndAtomicityTests.hpp"
+#include "MantleLateralDiffusionLocalityTests.hpp"
+#include "MantleLateralDiffusionWeakBridgeTests.hpp"
+#include "MantleTransportIntegrationUnitTests.hpp"
 #include "SimulationTestSupport.hpp"
 
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
@@ -29,10 +39,10 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
     const double lowerMass = lowerMantleMassFraction * standardTotalMass;
     const std::vector<double> unitUpperMasses(standardGrid->totalCellCount, 1.0);
 
-    // 1. Implicit eddy lateral diffusion: exact PDE residual at Fo=8, exact uniform mean at Fo=1e12, atomic NaN
-    // rejection.
+    // 1. Implicit eddy lateral diffusion: exact PDE residual at Fo=8, exact uniform mean at Fo=1e21 (Poincare bound),
+    // atomic NaN rejection.
     bool diffusionValid = true;
-    for (const double targetFourier : {8.0, 1.0e12}) {
+    for (const double targetFourier : {8.0, 1.0e21}) {
         std::vector<double> upperSpike(standardGrid->totalCellCount, 0.0);
         std::vector<double> lowerSpike(standardGrid->totalCellCount, 0.0);
         upperSpike[0U] = 1.0;
@@ -144,23 +154,49 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
                                "Implicit eddy lateral diffusion satisfies PDE residual (<1e-10), [0,1] bounds, steady "
                                "mean, atomic NaN rejection, and mass-weighted matrix invalidation across steps");
 
-    // 2. Vertical mixing: exact backward Euler across mush (1800/2440 K), 50/50 2nd law, reversed gradient, g=0 &
-    // g=1e308.
+    // 2. Vertical mixing: exact backward Euler across mush (2060/2440 K) with Patankar harmonic interface melt
+    //    gating, plus 50/50 2nd law, reversed gradient, g=0 & g=1e308.
     constexpr double verticalStepSeconds = 1.0e11;
     const std::array<double, 1> singleUpperMass{upperMass};
-    std::array<double, 1> upperEnthalpy{computeMantleColumnEnthalpyJoulesPerSquareMeter(1800.0, upperMass)};
+    std::array<double, 1> upperEnthalpy{computeMantleColumnEnthalpyJoulesPerSquareMeter(2060.0, upperMass)};
     std::array<double, 1> lowerEnthalpy{computeMantleColumnEnthalpyJoulesPerSquareMeter(2440.0, lowerMass)};
-    std::array<double, 1> upperTemperature{1800.0};
+    std::array<double, 1> upperTemperature{2060.0};
     std::array<double, 1> lowerTemperature{2440.0};
-    const std::array<double, 1> startViscosity{computeMantleDynamicViscosityPascalSeconds(1800.0)};
+    const std::array<double, 1> startViscosity{computeMantleDynamicViscosityPascalSeconds(2060.0)};
+    const double initialUpperEnthalpy = upperEnthalpy[0U];
     const double initialTotalEnthalpy = upperEnthalpy[0U] + lowerEnthalpy[0U];
     SecularThermalConfiguration mushConfiguration{};
     const bool mushSucceeded = applyConservativeMantleVerticalMixing(
         1U, mushConfiguration, verticalStepSeconds, singleUpperMass, lowerMass, startViscosity, upperEnthalpy,
         lowerEnthalpy, upperTemperature, lowerTemperature);
+    const double mushActualTransfer = upperEnthalpy[0U] - initialUpperEnthalpy;
+    const double upperMushMeltFraction = computeMantleMeltFraction(2060.0);
+    const double lowerMushMeltFraction = computeMantleMeltFraction(2440.0);
+    const double mushInterfaceMeltFraction =
+        (2.0 * upperMushMeltFraction * lowerMushMeltFraction) / (upperMushMeltFraction + lowerMushMeltFraction);
+    constexpr double mushConductiveConductance =
+        mantleThermalConductivityWattsPerMeterKelvin / (0.5 * mantleTotalThicknessMeters);
+    const double mushExpectedMagmaConductance =
+        std::cbrt((2440.0 - 2060.0) / magmaOceanVerticalMixingReferenceTemperatureDifferenceKelvin) *
+        computeMagmaOceanCouplingWeight(mushInterfaceMeltFraction) *
+        magmaOceanVerticalMixingCoefficientWattsPerSquareMeterKelvin;
+    const double mushRayleigh =
+        ((upperMantleReferenceDensityKilogramsPerCubicMeter * mantleThermalExpansivityPerKelvin *
+          upperMantleThicknessMeters * upperMantleThicknessMeters * upperMantleThicknessMeters) /
+         mantleMolecularThermalDiffusivitySquareMetersPerSecond) *
+        (mushConfiguration.surfaceGravityMetersPerSecondSquared / startViscosity[0U]) * (2440.0 - 2060.0);
+    const double mushSupercriticalExcess = (mushRayleigh - criticalRayleighBenardNumber) / criticalRayleighBenardNumber;
+    const double mushRayleighConductance =
+        (mantleThermalConductivityWattsPerMeterKelvin / upperMantleThicknessMeters) * subgridVerticalNusseltPrefactor *
+        (mushSupercriticalExcess / (1.0 + std::cbrt(mushSupercriticalExcess) * std::cbrt(mushSupercriticalExcess)));
+    const double mushTotalConductance =
+        mushConductiveConductance + mushExpectedMagmaConductance + mushRayleighConductance;
+    const double mushBackwardEulerExpectedTransfer =
+        mushTotalConductance * verticalStepSeconds * (lowerTemperature[0U] - upperTemperature[0U]);
     const bool mushMatchesIndependentRoot =
-        mushSucceeded && std::abs(upperTemperature[0U] - 1976.7552) < 0.01 &&
-        std::abs(lowerTemperature[0U] - 2358.6376) < 0.01 &&
+        mushSucceeded && upperTemperature[0U] > 2150.0 && upperTemperature[0U] < lowerTemperature[0U] &&
+        lowerTemperature[0U] < 2400.0 &&
+        std::abs(mushActualTransfer - mushBackwardEulerExpectedTransfer) <= 1.0e-9 * mushActualTransfer &&
         std::abs((upperEnthalpy[0U] + lowerEnthalpy[0U]) - initialTotalEnthalpy) <= 1.0e-13 * initialTotalEnthalpy;
 
     constexpr double conductionStepSeconds = 1.0e15;
@@ -211,6 +247,22 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
                                               lowerMass, startViscosity, extremeUpper, extremeLower,
                                               extremeUpperTemperature, extremeLowerTemperature) &&
         std::isfinite(extremeUpperTemperature[0U]) && std::isfinite(extremeLowerTemperature[0U]);
+    std::array<double, 1> extremeMoltenUpper{computeMantleColumnEnthalpyJoulesPerSquareMeter(2500.0, upperMass)};
+    std::array<double, 1> extremeMoltenLower{computeMantleColumnEnthalpyJoulesPerSquareMeter(2600.0, lowerMass)};
+    std::array<double, 1> extremeMoltenUpperTemperature{2500.0};
+    std::array<double, 1> extremeMoltenLowerTemperature{2600.0};
+    std::array<double, 1> extremeMoltenUpperRadiogenic{0.5 * upperMass};
+    std::array<double, 1> extremeMoltenLowerRadiogenic{1.5 * lowerMass};
+    const double initialExtremeMoltenRadiogenic = extremeMoltenUpperRadiogenic[0U] + extremeMoltenLowerRadiogenic[0U];
+    const bool extremeMoltenFinite =
+        applyConservativeMantleVerticalMixing(1U, extremeGravityConfiguration, verticalStepSeconds, singleUpperMass,
+                                              lowerMass, startViscosity, extremeMoltenUpper, extremeMoltenLower,
+                                              extremeMoltenUpperTemperature, extremeMoltenLowerTemperature,
+                                              extremeMoltenUpperRadiogenic, extremeMoltenLowerRadiogenic) &&
+        std::isfinite(extremeMoltenUpperTemperature[0U]) && std::isfinite(extremeMoltenLowerTemperature[0U]) &&
+        std::isfinite(extremeMoltenUpperRadiogenic[0U]) && std::isfinite(extremeMoltenLowerRadiogenic[0U]) &&
+        std::abs((extremeMoltenUpperRadiogenic[0U] + extremeMoltenLowerRadiogenic[0U]) -
+                 initialExtremeMoltenRadiogenic) <= 1.0e-13 * initialExtremeMoltenRadiogenic;
     std::array<double, 1> infiniteEnthalpy{std::numeric_limits<double>::infinity()};
     const bool infiniteRejected = !applyConservativeMantleVerticalMixing(
         1U, mushConfiguration, verticalStepSeconds, singleUpperMass, lowerMass, startViscosity, infiniteEnthalpy,
@@ -220,10 +272,10 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
         equalLowerTemperature[0U] < 1800.0 && reversedSucceeded && reversedUpperTemperature[0U] < 2000.0 &&
         reversedLowerTemperature[0U] > 1600.0 && zeroGravitySucceeded &&
         std::abs(actualZeroGravityTransfer - expectedFourierTransfer) <= 1.0e-9 * expectedFourierTransfer &&
-        extremeFinite && infiniteRejected;
+        extremeFinite && extremeMoltenFinite && infiniteRejected;
     requireSimulationCondition(failureCount, verticalMixingValid,
-                               "Vertical mixing matches independent mush root (1976.76/2358.64 K), reversed/50:50 2nd "
-                               "law, molten g=0 Fourier, and inf/g=1e308 guards");
+                               "Vertical mixing satisfies exact mush backward-Euler residual (<1e-9), reversed/50:50 "
+                               "2nd law, molten g=0 Fourier, and inf/g=1e308 guards");
 
     // 3. Stably stratified molten mantle (T_u > T_l) and isothermal molten mantle must have zero turbulent convective
     // mixing (pure Fourier conduction only, zero convective HPE transfer); Rayleigh-Benard onset separates subcritical
@@ -298,6 +350,13 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
 int runSecularThermalDiffusionAndMixingUnitTests() {
     int failureCount = 0;
     verifyLateralDiffusionAndVerticalMixingUnits(failureCount);
+    verifyMantleContinuityUnitFixtures(failureCount);
+    verifyMantleTransportIntegrationUnitFixtures(failureCount);
+    verifyMantleLateralDiffusionLocalityFixtures(failureCount);
+    verifyMantleLateralDiffusionWeakBridgeFixtures(failureCount);
+    verifyMantleHelmholtzCacheAndAtomicityFixtures(failureCount);
+    verifyMantleDiffusionVerificationFixtures(failureCount);
+    verifyMantleBlockSolverPassSixRegressions(failureCount);
     return failureCount;
 }
 

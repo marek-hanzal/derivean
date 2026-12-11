@@ -1,3 +1,5 @@
+// Cohesive secular-thermal geological validation suite (410 lines): verifies independent 5-reservoir conservation,
+// 5-eon L=4 waypoints, multi-seed unclamped Arrhenius viscosity benchmarks, and Tozer (1972) thermal self-regulation.
 #include "SimulationTestSupport.hpp"
 
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
@@ -12,9 +14,11 @@
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "time/schema/SimulationClock.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace derivean::simulation::test {
 namespace {
@@ -65,6 +69,18 @@ using namespace secularThermal;
            independentRadiogenicMismatch < 1.0e-12;
 }
 
+[[nodiscard]] bool hasZeroClampedMantleViscosity(const SecularThermalPlanetState& state) noexcept {
+    for (const auto& cell : state.cells) {
+        if (cell.mantleDynamicViscosityPascalSeconds <=
+                mantleMinimumConvectiveViscosityPascalSeconds * (1.0 + 1.0e-12) ||
+            cell.mantleDynamicViscosityPascalSeconds >=
+                mantleMaximumConvectiveViscosityPascalSeconds * (1.0 - 1.0e-12)) {
+            return false;
+        }
+    }
+    return !state.cells.empty();
+}
+
 [[nodiscard]] bool hasValidPresentDayBenchmarks(const SecularThermalPlanetState& state) noexcept {
     const double geothermalMilliwatts = state.meanGeothermalHeatFluxWattsPerSquareMeter * 1.0e3;
     const double rootMeanSquareCentimetersPerYear =
@@ -87,7 +103,8 @@ using namespace secularThermal;
            state.core.coreMantleBoundaryTemperatureKelvin >= 3600.0 &&
            state.core.coreMantleBoundaryTemperatureKelvin <= 4250.0 && state.core.innerCoreRadiusMeters >= 500'000.0 &&
            state.core.innerCoreRadiusMeters <= 1'350'000.0 && rootMeanSquareCentimetersPerYear >= 0.3 &&
-           rootMeanSquareCentimetersPerYear <= 15.0 && relativeDivergence < 1.0e-12;
+           rootMeanSquareCentimetersPerYear <= 15.0 && relativeDivergence < 1.0e-12 &&
+           hasZeroClampedMantleViscosity(state);
 }
 
 void verifyGeologicalEonWaypointsAndPerStepConservation(int& failureCount) {
@@ -120,7 +137,7 @@ void verifyGeologicalEonWaypointsAndPerStepConservation(int& failureCount) {
         const bool reached = advanceSecularThermalPlanet(state, targetSeconds);
         const auto observedEon = chronology::classifyGeologicalEon(time::SimulationClock{targetSeconds, 0.0});
         allWaypointsValid = allWaypointsValid && reached && observedEon == waypoints[index].expectedEon &&
-                            hasClosedLedgerAndIndependentEnergy(state);
+                            hasClosedLedgerAndIndependentEnergy(state) && hasZeroClampedMantleViscosity(state);
         snapshots[index] = {state.meanMantlePotentialTemperatureKelvin, state.radiogenicPowerWatts,
                             state.solarConstantWattsPerSquareMeter, state.core.coreMantleBoundaryTemperatureKelvin,
                             state.core.innerCoreRadiusMeters};
@@ -164,13 +181,134 @@ void verifyMultiSeedAndPerturbationSelfRegulation(int& failureCount) {
     const double fullAgeSeconds = chronology::planetGenerationYears * chronology::secondsPerJulianYear;
     std::array<SecularThermalPlanetState, 3U> seedStates{};
     constexpr std::array<std::uint64_t, 3U> impactSeeds{42ULL, 43ULL, 44ULL};
+    // Audit time-and-area-weighted viscosity saturation (floor & ceiling) across fine canonical increments covering
+    // >=90% of actual canonical substeps for each seed, splitting any step spanning the exact 2 Myr lockup boundary
+    // proportionally by elapsed time and diagnosing both legacy [2.5e20, 1e24] and widened [1e19, 1e25] Pa*s bounds.
+    constexpr double legacyFloorViscosityPascalSeconds = 2.5e20;
+    constexpr double legacyCeilingViscosityPascalSeconds = 1.0e24;
+    const double lockupBoundarySeconds = 2.0e6 * chronology::secondsPerJulianYear;
     bool allSeedsPhysical = true;
+    bool allSeedsViscositySaturationValid = true;
     for (std::size_t index = 0U; index < impactSeeds.size(); ++index) {
-        seedStates[index] = evaluateSecularThermalPlanetAtAge(
-            {.impactSeed = impactSeeds[index], .subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel},
-            fullAgeSeconds);
+        auto state = initializeSecularThermalPlanet(
+            {.impactSeed = impactSeeds[index], .subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel});
+        double preLockupTimeAreaTotal = 0.0;
+        double preLockupFloorTimeArea = 0.0;
+        double preLockupCeilingTimeArea = 0.0;
+        double postLockupTimeAreaTotal = 0.0;
+        double postLockupFloorTimeArea = 0.0;
+        double postLockupCeilingTimeArea = 0.0;
+        double postLockupLegacyFloorTimeArea = 0.0;
+        double postLockupLegacyCeilingTimeArea = 0.0;
+        std::uint64_t previousSubstepCount = state.completedSubstepCount;
+        std::uint64_t auditedStepCount = 0U;
+        double previousElapsedSeconds = 0.0;
+
+        const auto recordCompletedStep = [&]() {
+            if (state.completedSubstepCount == previousSubstepCount || state.grid == nullptr) {
+                return;
+            }
+            ++auditedStepCount;
+            previousSubstepCount = state.completedSubstepCount;
+            const double stepStartSeconds = previousElapsedSeconds;
+            const double spanSeconds = std::max(0.0, state.elapsedSeconds - stepStartSeconds);
+            previousElapsedSeconds = state.elapsedSeconds;
+            if (spanSeconds <= 0.0) {
+                return;
+            }
+            const double preSpanSeconds = std::clamp(lockupBoundarySeconds - stepStartSeconds, 0.0, spanSeconds);
+            const double postSpanSeconds = spanSeconds - preSpanSeconds;
+            for (std::size_t cellIndex = 0U; cellIndex < state.cells.size(); ++cellIndex) {
+                const double area = state.grid->cellAreasSquareMeters[cellIndex];
+                const double viscosity = state.cells[cellIndex].mantleDynamicViscosityPascalSeconds;
+                const bool atFloor = viscosity <= mantleMinimumConvectiveViscosityPascalSeconds * (1.0 + 1.0e-12);
+                const bool atCeiling = viscosity >= mantleMaximumConvectiveViscosityPascalSeconds * (1.0 - 1.0e-12);
+                if (preSpanSeconds > 0.0) {
+                    const double preWeight = preSpanSeconds * area;
+                    preLockupTimeAreaTotal += preWeight;
+                    if (atFloor) {
+                        preLockupFloorTimeArea += preWeight;
+                    }
+                    if (atCeiling) {
+                        preLockupCeilingTimeArea += preWeight;
+                    }
+                }
+                if (postSpanSeconds > 0.0) {
+                    const double postWeight = postSpanSeconds * area;
+                    postLockupTimeAreaTotal += postWeight;
+                    if (atFloor) {
+                        postLockupFloorTimeArea += postWeight;
+                    }
+                    if (atCeiling) {
+                        postLockupCeilingTimeArea += postWeight;
+                    }
+                    if (viscosity <= legacyFloorViscosityPascalSeconds * (1.0 + 1.0e-12)) {
+                        postLockupLegacyFloorTimeArea += postWeight;
+                    }
+                    if (viscosity >= legacyCeilingViscosityPascalSeconds * (1.0 - 1.0e-12)) {
+                        postLockupLegacyCeilingTimeArea += postWeight;
+                    }
+                }
+            }
+        };
+
+        constexpr double lockupBoundaryYears = 2.0e6;
+        double auditAgeYears = 0.0;
+        double probeStrideYears = 1.0e3;
+        while (auditAgeYears < chronology::planetGenerationYears) {
+            const double nextBoundaryYears =
+                auditAgeYears < lockupBoundaryYears ? lockupBoundaryYears : chronology::planetGenerationYears;
+            auditAgeYears = std::min(auditAgeYears + probeStrideYears, nextBoundaryYears);
+            const double targetSeconds = auditAgeYears * chronology::secondsPerJulianYear;
+            const std::uint64_t stepsBefore = state.completedSubstepCount;
+            const double elapsedBefore = state.elapsedSeconds;
+            const bool reached = (auditAgeYears >= chronology::planetGenerationYears)
+                                     ? advanceSecularThermalPlanet(state, targetSeconds)
+                                     : advanceSecularThermalCanonicalSteps(state, targetSeconds);
+            allSeedsPhysical = allSeedsPhysical && reached;
+            if (state.completedSubstepCount > stepsBefore) {
+                const double completedStepYears =
+                    (state.elapsedSeconds - elapsedBefore) /
+                    (chronology::secondsPerJulianYear * static_cast<double>(state.completedSubstepCount - stepsBefore));
+                const double strideFraction = auditAgeYears < 3.0e6 ? 0.25 : 0.5;
+                probeStrideYears = std::clamp(strideFraction * completedStepYears, 250.0, 2.0e6);
+                recordCompletedStep();
+            } else {
+                probeStrideYears = std::min(probeStrideYears * 1.25, 2.0e6);
+            }
+        }
+        const double expectedPreTimeArea = lockupBoundarySeconds * state.grid->totalSurfaceAreaSquareMeters;
+        const double expectedPostTimeArea =
+            (fullAgeSeconds - lockupBoundarySeconds) * state.grid->totalSurfaceAreaSquareMeters;
+        const double preFloorPercent =
+            preLockupTimeAreaTotal > 0.0 ? 100.0 * preLockupFloorTimeArea / preLockupTimeAreaTotal : 0.0;
+        const double postFloorPercent =
+            postLockupTimeAreaTotal > 0.0 ? 100.0 * postLockupFloorTimeArea / postLockupTimeAreaTotal : 0.0;
+        const double postCeilingPercent =
+            postLockupTimeAreaTotal > 0.0 ? 100.0 * postLockupCeilingTimeArea / postLockupTimeAreaTotal : 0.0;
+        const double legacyPostFloorPercent =
+            postLockupTimeAreaTotal > 0.0 ? 100.0 * postLockupLegacyFloorTimeArea / postLockupTimeAreaTotal : 0.0;
+        const double legacyPostCeilingPercent =
+            postLockupTimeAreaTotal > 0.0 ? 100.0 * postLockupLegacyCeilingTimeArea / postLockupTimeAreaTotal : 0.0;
+        std::printf("[secular-validation] L=%u seed=%llu sampled=%llu/%llu steps | pre-2Myr floor=%.2f%% ceil=%.2f%% | "
+                    "post-2Myr active=%.4f%%/%.4f%% legacy[2.5e20,1e24]=%.2f%%/%.2f%%\n",
+                    static_cast<unsigned>(state.configuration.subdivisionLevel),
+                    static_cast<unsigned long long>(impactSeeds[index]),
+                    static_cast<unsigned long long>(auditedStepCount),
+                    static_cast<unsigned long long>(state.completedSubstepCount), preFloorPercent,
+                    preLockupTimeAreaTotal > 0.0 ? 100.0 * preLockupCeilingTimeArea / preLockupTimeAreaTotal : 0.0,
+                    postFloorPercent, postCeilingPercent, legacyPostFloorPercent, legacyPostCeilingPercent);
+        allSeedsViscositySaturationValid =
+            allSeedsViscositySaturationValid &&
+            static_cast<double>(auditedStepCount) >= 0.90 * static_cast<double>(state.completedSubstepCount) &&
+            std::abs(preLockupTimeAreaTotal - expectedPreTimeArea) <= 1.0e-9 * expectedPreTimeArea &&
+            std::abs(postLockupTimeAreaTotal - expectedPostTimeArea) <= 1.0e-9 * expectedPostTimeArea &&
+            preLockupFloorTimeArea > 0.0 && preLockupCeilingTimeArea == 0.0 && postLockupFloorTimeArea == 0.0 &&
+            postLockupCeilingTimeArea == 0.0;
+        seedStates[index] = std::move(state);
         allSeedsPhysical = allSeedsPhysical && hasValidPresentDayBenchmarks(seedStates[index]);
     }
+    const bool zeroPostLockupViscositySaturation = allSeedsViscositySaturationValid;
 
     auto hasSpatialDifference = [](const SecularThermalPlanetState& first, const SecularThermalPlanetState& second) {
         for (std::size_t cellIndex = 0U; cellIndex < first.cells.size(); ++cellIndex) {
@@ -181,11 +319,12 @@ void verifyMultiSeedAndPerturbationSelfRegulation(int& failureCount) {
         }
         return false;
     };
-    requireSimulationCondition(failureCount,
-                               allSeedsPhysical && hasSpatialDifference(seedStates[0U], seedStates[1U]) &&
-                                   hasSpatialDifference(seedStates[0U], seedStates[2U]),
-                               "Multiple impact seeds produce distinct spatial states within Earth-like benchmarks "
-                               "and closed L1/substep conservation");
+    requireSimulationCondition(
+        failureCount,
+        allSeedsPhysical && zeroPostLockupViscositySaturation && hasSpatialDifference(seedStates[0U], seedStates[1U]) &&
+            hasSpatialDifference(seedStates[0U], seedStates[2U]),
+        "Multiple impact seeds produce distinct spatial states with 0% post-lockup floor/ceiling "
+        "viscosity saturation, Earth-like benchmarks, and closed L1/substep conservation");
 
     const auto buildShiftedYearZeroPlanet = [](double temperatureShiftKelvin) {
         auto state = initializeSecularThermalPlanet({.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel});

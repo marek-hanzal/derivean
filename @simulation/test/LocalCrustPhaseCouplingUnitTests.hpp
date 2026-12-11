@@ -279,7 +279,7 @@ inline void verifyLocalCrustRemeltingAndCouplingEdgeCases(int& failureCount) {
         const double upperMass = baseUpperMass - moltenBasaltMass;
         const double cellMantleTemperature = 2'037.90;
         const double cellLowerTemperature =
-            1'980.0 + 40.0 * grid->cellDirections[cellIndex].coordinateX * grid->cellDirections[cellIndex].coordinateY;
+            1'980.0 + 10.0 * grid->cellDirections[cellIndex].coordinateX * grid->cellDirections[cellIndex].coordinateY;
         thermalCell.mantlePotentialTemperatureKelvin = cellMantleTemperature;
         thermalCell.lowerMantlePotentialTemperatureKelvin = cellLowerTemperature;
         thermalCell.mantleMeltFraction = computeMantleMeltFraction(cellMantleTemperature);

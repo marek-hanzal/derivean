@@ -1,3 +1,5 @@
+// Cohesive secular-thermal atomicity & step-halving suite (322 lines): validates atomic substep rejection,
+// deterministic step-halving recovery, and cancellation/rollback invariants.
 #include "SecularThermalTestSupport.hpp"
 #include "SimulationTestSupport.hpp"
 
@@ -171,8 +173,9 @@ int runSecularThermalAtomicityTests() {
     const SecularThermalConfiguration coarseConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel};
     auto halvingBaseState = initializeSecularThermalPlanet(coarseConfiguration);
     const bool reachedConvectiveEra =
-        advanceSecularThermalPlanet(halvingBaseState, 200.0e6 * chronology::secondsPerJulianYear);
-    const double halvingStepSeconds = 4.0e6 * chronology::secondsPerJulianYear;
+        advanceSecularThermalPlanet(halvingBaseState, 3'000.0e6 * chronology::secondsPerJulianYear);
+    const double halvingStepYears = 4.0e6;
+    const double halvingStepSeconds = halvingStepYears * chronology::secondsPerJulianYear;
     const double targetAfterHalving = halvingBaseState.elapsedSeconds + halvingStepSeconds;
     const double midpointAfterHalving = halvingBaseState.elapsedSeconds + 0.5 * halvingStepSeconds;
     auto coarseInteriorConfiguration = coarseConfiguration.interiorConfiguration;
@@ -213,7 +216,7 @@ int runSecularThermalAtomicityTests() {
     const bool remainderHalvingSucceeded = advanceSecularThermalPlanet(remainderHalvedState, targetAfterHalving);
 
     auto canonicalHalvedState = halvingBaseState;
-    canonicalHalvedState.configuration.maximumSecularStepYears = 4.0e6;
+    canonicalHalvedState.configuration.maximumSecularStepYears = halvingStepYears;
     const bool canonicalHalvingSucceeded =
         advanceSecularThermalCanonicalSteps(canonicalHalvedState, targetAfterHalving);
 
