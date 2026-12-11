@@ -109,7 +109,9 @@ int verifyCrustStepSensitivity(std::uint32_t subdivisionLevel) {
     const double controlGrowthMeters = control.crust.meanCrustThicknessMeters - initial.crust.meanCrustThicknessMeters;
     const double durationYears = (control.elapsedSeconds - initial.elapsedSeconds) / secondsPerYear;
     auto previousSteps = control.completedSubstepCount - initial.completedSubstepCount;
-    for (const int divisions : {1, 8, 16, 128, 256, 512}) {
+    // Coarser limits now all give the same production partition. Exercise
+    // two genuinely finer histories to keep the convergence check informative.
+    for (const int divisions : {1, 1024, 2048}) {
         auto canonical = initial;
         if (divisions > 1) {
             canonical.configuration.maximumSecularStepYears = durationYears / divisions;
@@ -138,16 +140,16 @@ int verifyCrustStepSensitivity(std::uint32_t subdivisionLevel) {
         char details[512];
         std::snprintf(details, sizeof(details), "%s | %llu steps, crust growth %+.6f m, expected finite growth and %s",
                       inputs, static_cast<unsigned long long>(steps), growthMeters,
-                      divisions == 1 ? "bit-identical replay" : "at least as many steps as the previous run");
+                      divisions == 1 ? "bit-identical replay" : "more steps than the previous run");
         requireSimulationCondition(
             failureCount,
             std::isfinite(growthMeters) &&
-                (divisions == 1 ? areSecularStatesBitIdentical(sample, control) : steps >= previousSteps),
+                (divisions == 1 ? areSecularStatesBitIdentical(sample, control) : steps > previousSteps),
             details);
         if (divisions > 1) {
             requireSimulationNear(failureCount, inputs, growthMeters, controlGrowthMeters, toleranceMeters, "m growth");
         }
-        if (divisions == 512) {
+        if (divisions == 2048) {
             requireSimulationNear(failureCount, inputs, growthMeters, previousGrowthMeters, toleranceMeters / 2.0,
                                   "m growth under refinement");
         }

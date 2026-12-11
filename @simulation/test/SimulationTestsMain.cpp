@@ -36,6 +36,7 @@ int runSimulationClockTickAndToleranceTests();
 int runHotspotPlumeRootTests();
 int runSimulationWakeReplayTests();
 int runConcurrentPhaseExchangeTests();
+int runCrustExchangeAccuracyTests();
 int runSimulationClockRolloverContinuityTests();
 int runSignedClockOffsetContinuityTests();
 int runLunarAstronomyTests();
@@ -75,7 +76,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
      .extended = runProductionCrustStepSensitivityTests},
     {.name = "crustFromOrigin", .extended = runEarlyCrustConvergenceTests},
     {.name = "mechanicalOnset", .extended = runMechanicalOnsetConvergenceTests},
-    {.name = "crustExchangeAccuracy", .core = runConcurrentPhaseExchangeTests},
+    {.name = "crustExchangeAccuracy",
+     .core = runConcurrentPhaseExchangeTests,
+     .integration = runCrustExchangeAccuracyTests},
     {.name = "simulationWake", .integration = runSimulationWakeReplayTests},
     {.name = "voronoiSphereGrid", .core = runVoronoiSphereGridTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},

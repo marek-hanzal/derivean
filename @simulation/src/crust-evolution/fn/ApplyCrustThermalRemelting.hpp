@@ -90,6 +90,7 @@ namespace derivean::simulation::crustEvolution {
     double& newSedimentRadiogenicKilograms, double& newUpperMantleMassKilograms, double& newUpperMantleEnthalpyJoules,
     double& newUpperMantleRadiogenicKilograms, double& slabCoolingDeltaJoules, double& preQuenchCoverWeightOutput,
     CrustSubcycleRates& subcycleRates) noexcept {
+    bool melted = false;
     const auto remeltBase = [&](double durationSeconds, int substepCount) noexcept {
         return applyBasalSuperLiquidusCrustRemelting(
             thermal, postTransportCrustTemperatureKelvin, surfaceGravityMetersPerSecondSquared, cellAreaSquareMeters,
@@ -97,7 +98,7 @@ namespace derivean::simulation::crustEvolution {
             newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, crustAgeMassKilogramSeconds,
             newCrustEnthalpyJoules, newBasaltRadiogenicKilograms, newUpperMantleMassKilograms,
             newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms, slabCoolingDeltaJoules, subcycleRates,
-            substepCount);
+            substepCount, &melted);
     };
     const auto coverWeight = [&]() noexcept {
         return computeCrustCoverWeight(newBasaltKilograms * inverseAreaPerSquareMeter,
@@ -160,6 +161,11 @@ namespace derivean::simulation::crustEvolution {
             0.5 * subcycleDeltaSeconds, coupled, availableKilograms, newBasaltKilograms, newContinentalKilograms,
             clampedSedimentKilograms, newCrustEnthalpyJoules, newBasaltRadiogenicKilograms, newUpperMantleMassKilograms,
             newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms);
+        // Both deterministic rates saw the same reservoirs and transferred
+        // nothing. All remaining stages have identical inputs.
+        if (!melted && quenchedBasaltKilograms == 0.0) {
+            return true;
+        }
         availableMantleMassKilograms -= quenchedBasaltKilograms;
         subcycleRates.mantleToBasaltDeltaKilograms += quenchedBasaltKilograms;
         if (coupled && quenchedBasaltKilograms > 0.0) {

@@ -33,7 +33,7 @@ namespace derivean::simulation::crustEvolution {
     double& newBasaltKilograms, double newContinentalKilograms, double clampedSedimentKilograms, double& newAgeMass,
     double& newCrustEnthalpyJoules, double& newBasaltRadiogenicKilograms, double& newUpperMantleMassKilograms,
     double& newUpperMantleEnthalpyJoules, double& newUpperMantleRadiogenicKilograms, double& slabCoolingDeltaJoules,
-    CrustSubcycleRates& subcycleRates, int integrationSubstepCount = 4) noexcept {
+    CrustSubcycleRates& subcycleRates, int integrationSubstepCount = 4, bool* melted = nullptr) noexcept {
     if (integrationSubstepCount <= 0 ||
         !areLocalRootThermalAndMantleInputsValid(thermal, surfaceGravityMetersPerSecondSquared, subcycleDeltaSeconds,
                                                  coupled, newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules,
@@ -191,6 +191,9 @@ namespace derivean::simulation::crustEvolution {
             newUpperMantleEnthalpyJoules += remeltedEnthalpyJoules;
             newUpperMantleRadiogenicKilograms += remeltedRadiogenicKilograms;
             slabCoolingDeltaJoules += remeltedEnthalpyJoules - remeltedBasaltKilograms * liveUpperSpecificEnthalpy;
+        }
+        if (melted != nullptr) {
+            *melted = true;
         }
         newBasaltKilograms -= remeltedBasaltKilograms;
         newAgeMass -= remeltedBasaltKilograms * currentAgeSeconds;

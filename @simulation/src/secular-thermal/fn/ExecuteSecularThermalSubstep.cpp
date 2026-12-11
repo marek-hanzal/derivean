@@ -101,6 +101,8 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         !std::isfinite(nextInnerCoreRadiusMeters) || !std::isfinite(nextInnerCoreMassKilograms)) {
         return false;
     }
+    const bool enableCrust = state.configuration.enableTectonicPlates && state.configuration.enableCrustEvolution;
+    const bool hasDeferredHeat = enableCrust && centerMantleHeatForCrustExchange(state, scratch);
     double preCrustMeanTemperature = 0.0;
     if (!populatePreCrustCandidateThermalCells(state, scratch, preCrustMeanTemperature)) {
         return false;
@@ -118,10 +120,8 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
                                              scratch.candidateCells, nextRootMeanSquareMantleSpeed,
                                              nextMaximumMantleSpeed);
 
-    // 5. Advance tectonic plates, couple same-segmentation crust forcings, and advance unified 3-layer crustal
-    //    evolution exchanging conserved mass, enthalpy, and radiogenic HPE with candidate upper mantle.
+    // 5. Couple plates and crust to the same candidate mantle.
     const double nextElapsedYears = exactEndElapsedSeconds / chronology::secondsPerJulianYear;
-    const bool enableCrust = state.configuration.enableTectonicPlates && state.configuration.enableCrustEvolution;
     scratch.candidateTectonicPlates = state.tectonicPlates;
     if (!std::isfinite(nextRootMeanSquareMantleSpeed) || !std::isfinite(nextMaximumMantleSpeed) ||
         !advanceCoupledPlatesAndCrustForcings(
@@ -141,12 +141,11 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
             grid, scratch.candidateCells, scratch.candidateTectonicPlates, preCrustMeanTemperature,
             state.configuration.surfaceGravityMetersPerSecondSquared, enableCrust, stepDeltaSeconds,
             exactEndElapsedSeconds, scratch.candidateCrust, &thermalCoupling, &scratch.crustSubcycleWorkspace) ||
-        (enableCrust && !resolvedCrustExchange(state, scratch.candidateCrust))) {
+        (enableCrust && !completeResolvedCrustExchange(state, scratch))) {
         return false;
     }
 
-    // 6. Re-invert post-crust-exchange upper-mantle temperatures, refresh convection velocities & viscosities so
-    //    committed velocities are consistent, and validate the five-reservoir ledger.
+    // 6. Refresh post-exchange temperatures, velocities and the five-reservoir ledger.
     CandidateThermalAggregation aggregation{};
     if (!finalizeCandidateThermalCellsAndEnergy(state, stepDeltaSeconds, scratch, aggregation)) {
         return false;
@@ -160,7 +159,7 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
             : 0.0;
     const bool hadActiveCrustExchange =
         scratch.candidateCrust.meanCrustThicknessMeters > 0.0 || state.crust.meanCrustThicknessMeters > 0.0;
-    if (enableCrust && hadActiveCrustExchange) {
+    if (hasDeferredHeat || (enableCrust && hadActiveCrustExchange)) {
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             scratch.startConvectionPotentials[cellIndex] =
                 scratch.candidateCells[cellIndex].mantleConvectionPotentialPascals;
@@ -214,7 +213,6 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         return false;
     }
 
-    // 7. Non-failing atomic commit of validated thermal, core, ledger, convection, tectonic, crust, and isostasy state.
     state.cells.swap(scratch.candidateCells);
     std::swap(state.tectonicPlates, scratch.candidateTectonicPlates);
     std::swap(state.crust, scratch.candidateCrust);

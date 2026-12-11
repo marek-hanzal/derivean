@@ -116,7 +116,8 @@ void checkBalancedExchange(int& failureCount) {
     constexpr double thicknessMeters = 465.0;
     constexpr double surfaceKelvin = 260.0;
     const double crustKelvin = productKelvin(surfaceKelvin);
-    const auto rates = interfaceRates(thicknessMeters, crustKelvin, mantleTemperatureKelvin, surfaceKelvin, modelLiquidusKelvin);
+    const auto rates =
+        interfaceRates(thicknessMeters, crustKelvin, mantleTemperatureKelvin, surfaceKelvin, modelLiquidusKelvin);
     if (!rates) {
         requireSimulationCondition(failureCount, false, "465 m basalt leaves the analytical equilibrium domain");
         return;

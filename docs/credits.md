@@ -6,6 +6,8 @@ Historical references to retired GPU surface, shadow-cascade, and laboratory-fix
 
 ## Planetary Geometry & Numerical Methods
 
+- **Higham, N. J. (1993).** *The Accuracy of Floating Point Summation.* SIAM Journal on Scientific Computing 14(4), 783–799. [Section 3, compensated summation](https://nhigham.com/wp-content/uploads/2023/10/high93s.pdf).
+  - **Informs** Kahan summation of the mantle mass in `UpdateCrustMassLedger.hpp` before taking differences over many accepted formation steps.
 - **Strang, G. (1968).** *On the Construction and Comparison of Difference Schemes.* SIAM Journal on Numerical Analysis 5(3), 506–517. https://doi.org/10.1137/0705041
   - **Informs** the symmetric ordering of basal melting and surface freezing in `ApplyCrustThermalRemelting.hpp`. The other coupled operators have their own time discretizations.
 - **Driscoll, T. A., & Braun, R. J. (2022).** *Fundamentals of Numerical Computation, Julia Edition.* SIAM. https://doi.org/10.1137/1.9781611977011, [§6.4, equation 6.4.15](https://fncbook.com/rk/).

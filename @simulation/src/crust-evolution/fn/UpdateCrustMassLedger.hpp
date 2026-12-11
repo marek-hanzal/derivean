@@ -67,13 +67,21 @@ namespace derivean::simulation::crustEvolution {
 
     double radiogenicRelativeResidual = 0.0;
     if (thermalCoupling != nullptr) {
+        // A fresh sum of thousands of positive columns is differenced against
+        // the previous step. Carry rounding into the next addend (Higham 1993,
+        // docs/credits.md) before the ledger accumulates absolute differences.
         double integratedMantleMass = 0.0;
+        double roundingKilograms = 0.0;
         double integratedMantleRadiogenic = 0.0;
         for (std::size_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
             const double area = grid.cellAreasSquareMeters[cellIndex];
-            integratedMantleMass += (thermalCoupling->upperMantleColumnMassesKilogramsPerSquareMeter[cellIndex] +
-                                     thermalCoupling->lowerMantleColumnMassKilogramsPerSquareMeter) *
-                                    area;
+            const double columnKilograms = (thermalCoupling->upperMantleColumnMassesKilogramsPerSquareMeter[cellIndex] +
+                                            thermalCoupling->lowerMantleColumnMassKilogramsPerSquareMeter) *
+                                           area;
+            const double correctedKilograms = columnKilograms - roundingKilograms;
+            const double nextKilograms = integratedMantleMass + correctedKilograms;
+            roundingKilograms = (nextKilograms - integratedMantleMass) - correctedKilograms;
+            integratedMantleMass = nextKilograms;
             integratedMantleRadiogenic += (thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter[cellIndex] +
                                            thermalCoupling->lowerMantleRadiogenicMassesPerSquareMeter[cellIndex]) *
                                           area;

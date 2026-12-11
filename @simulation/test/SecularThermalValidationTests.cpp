@@ -139,30 +139,18 @@ void verifyMultiSeedConservation(int& failureCount) {
             }
         };
 
-        constexpr double lockupBoundaryYears = 2.0e6;
-        double auditAgeYears = 0.0;
-        double probeStrideYears = 1.0e3;
-        while (auditAgeYears < chronology::planetGenerationYears) {
-            const double nextBoundaryYears =
-                auditAgeYears < lockupBoundaryYears ? lockupBoundaryYears : chronology::planetGenerationYears;
-            auditAgeYears = std::min(auditAgeYears + probeStrideYears, nextBoundaryYears);
-            const double targetSeconds = auditAgeYears * chronology::secondsPerJulianYear;
-            const std::uint64_t stepsBefore = state.completedSubstepCount;
-            const double elapsedBefore = state.elapsedSeconds;
-            const bool reached = (auditAgeYears >= chronology::planetGenerationYears)
-                                     ? advanceSecularThermalPlanet(state, targetSeconds)
-                                     : advanceSecularThermalCanonicalSteps(state, targetSeconds);
-            allProbesReached = allProbesReached && reached;
-            if (state.completedSubstepCount > stepsBefore) {
-                const double completedStepYears =
-                    (state.elapsedSeconds - elapsedBefore) /
-                    (chronology::secondsPerJulianYear * static_cast<double>(state.completedSubstepCount - stepsBefore));
-                const double strideFraction = auditAgeYears < 3.0e6 ? 0.25 : 0.5;
-                probeStrideYears = std::clamp(strideFraction * completedStepYears, 250.0, 2.0e6);
+        // A fixed age stride misses the shortest accepted formation steps.
+        // Observe each canonical increment, then close the disposable remainder.
+        const time::SimulationAdvance audit{{fullAgeSeconds}, 1};
+        while (allProbesReached) {
+            const auto progress = wakeSecularThermalPlanet(state, audit);
+            recordCompletedStep();
+            if (progress == time::SimulationProgress::CaughtUp) {
+                allProbesReached = advanceSecularThermalPlanet(state, fullAgeSeconds);
                 recordCompletedStep();
-            } else {
-                probeStrideYears = std::min(probeStrideYears * 1.25, 2.0e6);
+                break;
             }
+            allProbesReached = progress == time::SimulationProgress::Pending;
         }
         const double expectedPreTimeArea = lockupBoundarySeconds * state.grid->totalSurfaceAreaSquareMeters;
         const double expectedPostTimeArea =

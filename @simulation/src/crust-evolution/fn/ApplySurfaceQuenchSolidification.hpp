@@ -48,6 +48,16 @@ namespace derivean::simulation::crustEvolution {
         return 0.0;
     }
 
+    const double currentTotalThicknessMeters =
+        ((newBasaltKilograms / oceanicBasaltDensityKilogramsPerCubicMeter) +
+         (newContinentalKilograms / continentalFelsicDensityKilogramsPerCubicMeter) +
+         (clampedSedimentKilograms / sedimentDensityKilogramsPerCubicMeter)) *
+        inverseAreaPerSquareMeter;
+    // The target cannot exceed this ceiling for any mantle temperature.
+    if (currentTotalThicknessMeters >= modernMidOceanRidgeCrustThicknessMeters) {
+        return 0.0;
+    }
+
     double donorSpecificEnthalpyJoulesPerKilogram = 0.0;
     double donorSpecificRadiogenicRatio = 0.0;
     if (coupled) {
@@ -109,11 +119,6 @@ namespace derivean::simulation::crustEvolution {
         return 0.0;
     }
 
-    const double currentTotalThicknessMeters =
-        ((newBasaltKilograms / oceanicBasaltDensityKilogramsPerCubicMeter) +
-         (newContinentalKilograms / continentalFelsicDensityKilogramsPerCubicMeter) +
-         (clampedSedimentKilograms / sedimentDensityKilogramsPerCubicMeter)) *
-        inverseAreaPerSquareMeter;
     if (targetQuenchThicknessMeters <= currentTotalThicknessMeters) {
         return 0.0;
     }

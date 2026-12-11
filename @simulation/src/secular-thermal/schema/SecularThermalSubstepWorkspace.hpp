@@ -21,6 +21,7 @@ struct SecularThermalSubstepWorkspace {
     std::vector<double> upperMantleRadiogenicMasses;
     std::vector<double> lowerMantleRadiogenicMasses;
     std::vector<double> upperMantleEnthalpies;
+    std::vector<double> deferredUpperHeatJoulesPerSquareMeter;
     std::vector<double> lowerMantleEnthalpies;
     std::vector<double> upperMantleTemperatures;
     std::vector<double> lowerMantleTemperatures;
@@ -45,10 +46,10 @@ struct SecularThermalSubstepWorkspace {
     explicit SecularThermalSubstepWorkspace(std::size_t cellCount)
         : upperMantleColumnMasses(cellCount, 0.0), upperMantleRadiogenicMasses(cellCount, 0.0),
           lowerMantleRadiogenicMasses(cellCount, 0.0), upperMantleEnthalpies(cellCount, 0.0),
-          lowerMantleEnthalpies(cellCount, 0.0), upperMantleTemperatures(cellCount, 0.0),
-          lowerMantleTemperatures(cellCount, 0.0), lowerMeltFractions(cellCount, 0.0),
-          preCoreLowerTemperatures(cellCount, 0.0), coreFluxes(cellCount, 0.0), absorbedSolarFluxes(cellCount, 0.0),
-          cellRadiogenicEnergiesPerSquareMeter(cellCount, 0.0),
+          deferredUpperHeatJoulesPerSquareMeter(cellCount, 0.0), lowerMantleEnthalpies(cellCount, 0.0),
+          upperMantleTemperatures(cellCount, 0.0), lowerMantleTemperatures(cellCount, 0.0),
+          lowerMeltFractions(cellCount, 0.0), preCoreLowerTemperatures(cellCount, 0.0), coreFluxes(cellCount, 0.0),
+          absorbedSolarFluxes(cellCount, 0.0), cellRadiogenicEnergiesPerSquareMeter(cellCount, 0.0),
           cellCrustRadiogenicFluxesWattsPerSquareMeter(cellCount, 0.0), startConvectionPotentials(cellCount, 0.0),
           startDynamicViscosities(cellCount, 0.0), skinSolutions(cellCount), candidateCells(cellCount) {
     }
