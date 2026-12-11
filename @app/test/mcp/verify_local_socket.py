@@ -172,11 +172,60 @@ def verify_frames(binary, headless):
     print("Headless" if headless else "Window", "confirmed frames, 14 layers, overlays and reset passed")
 
 
+def verify_player_reset(binary):
+    settings = {"projection": "flat", "layer": "natural-surface", "voronoi": False,
+                "vectors": True, "edges": True, "hudVisible": False}
+    with game_process(binary, headless=False) as (_, endpoint), connected(endpoint) as client:
+        discover(client)
+        client.call("game_reset")
+        client.call("game_set_view", {"layer": "tectonic-plates"})
+        reset = client.call("game_reset")
+        view = client.call("game_set_view", settings)
+        image, direct = read_frame(client, endpoint.parent, view)
+        client.call("game_set_view", {"layer": "thermal-state"})
+        assert client.call("game_set_view", settings) == view
+        control, restored = read_frame(client, endpoint.parent, view)
+        assert image["snapshotRevision"] == control["snapshotRevision"] == reset["snapshotRevision"]
+        assert direct == restored, "Player reset left stale map overlays"
+    print("Player reset restores the matching map, vectors and edges")
+
+
+def verify_archive(binary):
+    with game_process(binary) as (_, endpoint), connected(endpoint) as client:
+        discover(client)
+        original = client.call("game_screenshot")
+        assert original["view"]["projection"] == "surface"
+        client.call("game_set_view", {"projection": "flat", "layer": "tectonic-plates"})
+        assert client.call("game_set_view", original["view"]) == original["view"]
+        files = [Path(original["path"])] + [Path(client.call("game_screenshot")["path"]) for _ in range(7)]
+        blocked = endpoint.parent / "frame-9.png"
+        blocked.mkdir()
+        try:
+            client.call("game_screenshot", expect_error=True)
+        finally:
+            blocked.rmdir()
+        assert all(path.is_file() for path in files) and not list(endpoint.parent.glob("*.part"))
+        assert Path(client.call("game_screenshot")["path"]).is_file()
+        assert not files[0].exists() and all(path.is_file() for path in files[1:])
+    if os.name != "nt":
+        limit = ("import os, resource, signal, sys; signal.signal(signal.SIGXFSZ,signal.SIG_IGN); "
+                 "resource.setrlimit(resource.RLIMIT_FSIZE,(4096,4096)); os.execv(sys.argv[1],sys.argv[1:])")
+        with game_process(binary, launcher=(sys.executable, "-c", limit)) as (_, endpoint), connected(endpoint) as client:
+            discover(client)
+            client.call("game_screenshot", expect_error=True)
+            assert not list(endpoint.parent.glob("frame-*"))
+            client.call("game_step", {"seconds": 2})
+            assert client.await_step()["elapsedSeconds"] == 2
+    print("Failed image writes preserve the archive and the simulation")
+
+
 def verify_local(binary):
     verify_discovery(binary)
     verify_no_renderer(binary)
     verify_frames(binary, True)
     verify_frames(binary, False)
+    verify_player_reset(binary)
+    verify_archive(binary)
     verify_backpressure(binary)
 
 

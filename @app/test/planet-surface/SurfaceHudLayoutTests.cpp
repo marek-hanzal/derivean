@@ -1,3 +1,4 @@
+// 260 lines keep the ordered visibility, input and layout checks on a single live RmlUi document.
 #include "GpuContractTests.hpp"
 
 #include "astronomy/schema/PlanetaryAstronomyState.hpp"

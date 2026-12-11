@@ -1,4 +1,4 @@
-"""Count native application windows owned by the launched process, including hidden ones."""
+"""Count DeRivean game windows by title or normal-sized macOS layer, excluding system helpers."""
 
 import ctypes
 import os

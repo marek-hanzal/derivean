@@ -198,6 +198,14 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
 
         if (window) {
             processPlanetSurfaceEvents(session, events);
+        } else if (SDL_WasInit(SDL_INIT_VIDEO)) {
+            // After the first offscreen request, service native video events without player input.
+            SDL_Event event{};
+            while (SDL_PollEvent(&event)) {
+                if (event.type == SDL_EVENT_QUIT) {
+                    session.controls.running = false;
+                }
+            }
         }
         if (!session.controls.running) {
             break;

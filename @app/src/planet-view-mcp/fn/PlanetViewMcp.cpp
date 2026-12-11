@@ -82,10 +82,7 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
             }
         }
     }
-    if (mapSetting && !view.mapOpen) {
-        if (arguments.contains("projection")) {
-            return {.errorMessage = "Map layers require globe or flat projection."};
-        }
+    if (mapSetting && !arguments.contains("projection")) {
         view.mapOpen = true;
     }
     if (const char* error = applyPlanetView(session, view)) {

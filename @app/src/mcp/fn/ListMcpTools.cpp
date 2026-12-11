@@ -63,7 +63,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
     if (tools.setView) {
         definitions.push_back(buildToolDefinition(
             "game_set_view",
-            "Set globe, flat map or surface. Layer and Voronoi, vector and edge options open the map. "
+            "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
     }

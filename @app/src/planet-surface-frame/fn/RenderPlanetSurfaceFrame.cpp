@@ -52,7 +52,13 @@ bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdenti
     }
     auto* screen = swapchain;
     if (capture && (!window || swapchain)) {
-        screen = capture->prepare(graphicsDevice.deviceHandle(), graphicsDevice.swapchainFormat(), width, height);
+        if (auto* target =
+                capture->prepare(graphicsDevice.deviceHandle(), graphicsDevice.swapchainFormat(), width, height)) {
+            screen = target;
+        } else {
+            // A missing diagnostics target must not interrupt direct presentation.
+            capture = nullptr;
+        }
     }
     bool drawn = screen || (window && !swapchain);
     SDL_GPUTexture* pickableDepth = nullptr;

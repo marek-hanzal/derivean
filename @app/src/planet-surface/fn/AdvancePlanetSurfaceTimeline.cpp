@@ -5,6 +5,7 @@
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 #include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
+#include "planet-view/fn/PlanetView.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
@@ -101,6 +102,7 @@ const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double dura
 }
 
 void startPlayerGenerationSession(PlanetSurfaceSessionState& session, bool advance) {
+    setPlanetLayer(session, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface);
     preparePlayerGenerationGlobe(session.window, session.viewport, *session.inspector, session.navigation,
                                  session.controls, *session.teleport, session.explorer, session.astronomy.moon,
                                  planetSurfaceRadiusMeters, session.hasLanded);

@@ -33,7 +33,6 @@ inline void preparePlayerGenerationGlobe(SDL_Window* window, const input::Deskto
     const float aspectRatio = input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight);
     hasLanded = false;
     navigation.opened = true;
-    navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     navigation.pressedAt.reset();
     navigation.lastClickPositionPixels.reset();
     navigation.pickedSurfaceDirection.reset();

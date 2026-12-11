@@ -35,6 +35,9 @@ static int runApplication(int argumentCount, char** argumentValues) {
         return 1;
     }
     if (headless) {
+#ifdef __APPLE__
+        SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
+#endif
         return derivean::application::runPlanetSurface(nullptr, launchMode, &mcp);
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) {

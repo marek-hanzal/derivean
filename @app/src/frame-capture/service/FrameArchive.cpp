@@ -3,6 +3,7 @@
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
 #include <chrono>
 #include <cstdio>
+#include <fstream>
 #include <string>
 
 namespace derivean::application {
@@ -23,10 +24,26 @@ bool removeImage(const std::filesystem::path& path) {
 }
 
 bool storeImage(const std::filesystem::path& path, PresentedFrame::Surface surface) {
+    // SDL_SavePNG can report success on a short file write. Encode in memory
+    // and require both a full write and a successful close before publishing.
+    std::unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> encoded(SDL_IOFromDynamicMem(), SDL_CloseIO);
+    if (!encoded || !SDL_SavePNG_IO(surface.get(), encoded.get(), false)) {
+        return false;
+    }
+    const auto size = SDL_GetIOSize(encoded.get());
+    const auto properties = SDL_GetIOProperties(encoded.get());
+    const auto* bytes =
+        static_cast<const char*>(SDL_GetPointerProperty(properties, SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, nullptr));
+    if (size <= 0 || !bytes) {
+        return false;
+    }
     auto temporary = path;
     temporary += ".part";
     std::error_code error;
-    if (SDL_SavePNG(surface.get(), encodePath(temporary).c_str())) {
+    std::ofstream output(temporary, std::ios::binary);
+    output.write(bytes, size);
+    output.close();
+    if (output && std::filesystem::file_size(temporary, error) == static_cast<std::uintmax_t>(size) && !error) {
         std::filesystem::rename(temporary, path, error);
         if (!error) {
             return true;
@@ -48,19 +65,12 @@ FrameArchive::~FrameArchive() {
 }
 
 nlohmann::json FrameArchive::save(const PresentedFrame& frame, const std::filesystem::path& directory) try {
-    constexpr std::size_t retainedFrames = 8;
     if (writing.valid() || !frame.identity()) {
         return nullptr;
     }
     auto surface = frame.download();
     if (!surface) {
         return nullptr;
-    }
-    if (files.size() >= retainedFrames) {
-        if (!removeImage(files.front())) {
-            return nullptr;
-        }
-        files.pop_front();
     }
     const auto& identity = *frame.identity();
     const auto path = directory / ("frame-" + std::to_string(++sequence) + ".png");
@@ -73,8 +83,24 @@ nlohmann::json FrameArchive::save(const PresentedFrame& frame, const std::filesy
         {"height", surface->h},
         {"view", describePlanetView(identity.view)},
         {"path", encodePath(path)}};
-    files.push_back(path);
-    writing = std::async(std::launch::async, storeImage, path, std::move(surface));
+    writing = std::async(std::launch::async, [this, path, surface = std::move(surface)]() mutable {
+        // Only this writer touches the archive until joined by finish() or destruction.
+        constexpr std::size_t retainedFrames = 8;
+        files.push_back(path);
+        if (!storeImage(path, std::move(surface))) {
+            files.pop_back();
+            return false;
+        }
+        if (files.size() > retainedFrames) {
+            if (!removeImage(files.front())) {
+                removeImage(path);
+                files.pop_back();
+                return false;
+            }
+            files.pop_front();
+        }
+        return true;
+    });
     return metadata;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[capture] %s\n", failure.what());

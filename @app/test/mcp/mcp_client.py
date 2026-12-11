@@ -66,9 +66,9 @@ class Client:
 
 
 @contextmanager
-def game_process(binary, *arguments, headless=True, environment=None):
+def game_process(binary, *arguments, headless=True, environment=None, launcher=()):
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-    command = [binary, "--mcp", *(["--headless"] if headless else []), *arguments]
+    command = [*launcher, binary, "--mcp", *(["--headless"] if headless else []), *arguments]
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, env=environment, creationflags=flags)
     endpoint = None
     try:
