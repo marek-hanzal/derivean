@@ -129,7 +129,7 @@ void DiagnosticHud::updateTelemetry(const HudClockTelemetry& telemetry) {
 }
 
 void DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture) {
-    if (context_ == nullptr) {
+    if (!visible_ || !context_) {
         return;
     }
     context_->Update();

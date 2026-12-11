@@ -70,8 +70,22 @@ ProbedPlanetCell resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState&
                                  displayTemperatures);
 }
 
-render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState& session, double realSeconds,
+render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionState& session, double realSeconds,
                                                       float& localSurfaceTemperatureKelvinOut) {
+    const auto sky = readPlanetSurfaceSky(session);
+    const auto skyLayout = render::world::buildPlanetSpaceSkyLayout(session.astronomy, sky.moon, sky.solarEclipse,
+                                                                    sky.lunarEclipse, planetSurfaceRadiusMeters);
+    const std::size_t explorerCellIndex = resolveExplorerCellIndex(session);
+    const bool hasCell = explorerCellIndex < session.secularThermalState.cells.size();
+    const double localTemperature =
+        hasCell ? session.secularThermalState.cells[explorerCellIndex].surfaceTemperatureKelvin : 0.0;
+    const double localLithosphereThickness =
+        hasCell ? session.secularThermalState.cells[explorerCellIndex].thermalLithosphereThicknessMeters : 0.0;
+    localSurfaceTemperatureKelvinOut = static_cast<float>(localTemperature);
+
+    if (!session.inspector->visible()) {
+        return skyLayout;
+    }
     const PlanetSessionStage sessionStage = resolveCurrentPlanetSessionStage(session);
     session.inspector->updateTelemetry({
         .isSimulationPaused = !session.runningClock,
@@ -80,22 +94,11 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
     const auto playerDirection = surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters);
     const auto playerCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(
         {playerDirection.x, playerDirection.y, playerDirection.z});
-    const auto sky = readPlanetSurfaceSky(session);
-    const auto skyLayout = render::world::buildPlanetSpaceSkyLayout(session.astronomy, sky.moon, sky.solarEclipse,
-                                                                    sky.lunarEclipse, planetSurfaceRadiusMeters);
     const auto probedCell = resolveCurrentProbedPlanetCell(session, sessionStage);
     session.inspector->publishSurfaceSolarClock(session.timeline.confirmedClock, playerCoordinates.longitudeDegrees,
                                                 session.astronomy.planet);
     session.inspector->publishSurfaceMoon(sky.moon);
     session.inspector->publishSurfaceEclipse(sky, !session.navigation.opened);
-
-    const std::size_t explorerCellIndex = resolveExplorerCellIndex(session);
-    const bool hasCell = explorerCellIndex < session.secularThermalState.cells.size();
-    const double localTemperature =
-        hasCell ? session.secularThermalState.cells[explorerCellIndex].surfaceTemperatureKelvin : 0.0;
-    const double localLithosphereThickness =
-        hasCell ? session.secularThermalState.cells[explorerCellIndex].thermalLithosphereThicknessMeters : 0.0;
-    localSurfaceTemperatureKelvinOut = static_cast<float>(localTemperature);
 
     const bool showMapInterface = session.navigation.opened && sessionStage != PlanetSessionStage::Generating;
     session.inspector->publishPlanetMap(showMapInterface, session.navigation.mapMode, session.surfaceMap,

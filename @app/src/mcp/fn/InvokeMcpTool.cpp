@@ -188,6 +188,16 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
     const auto& name = parameters.at("name");
     const auto arguments = parameters.value("arguments", json::object());
 
+    if (name == "game_screenshot" && tools.screenshot) {
+        if (!arguments.empty()) {
+            return buildToolError("This tool takes no arguments.");
+        }
+        auto result = tools.screenshot();
+        if (result.is_null()) {
+            return buildToolError("No complete image available. Check the renderer or wait for the first frame.");
+        }
+        return buildToolReply(std::move(result));
+    }
     if (name == "game_find_planet_events" && tools.findPlanetEvents) {
         return invokeFindPlanetEvents(arguments, tools);
     }

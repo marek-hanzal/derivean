@@ -10,6 +10,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "frame-capture/service/PresentedFrame.hpp"
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <glm/geometric.hpp>
@@ -32,7 +33,8 @@ namespace {
 
 } // namespace
 
-bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& graphicsDevice,
+bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdentity identity,
+                       std::uint32_t width, std::uint32_t height, render::device::GraphicsDevice& graphicsDevice,
                         render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector,
                         const SurfaceExplorer& explorer, const SurfaceChunkStream& stream,
                         const SurfaceNavigation& navigation, float temperatureKelvin, const SurfaceRelief& relief,
@@ -43,14 +45,16 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
     if (commands == nullptr) {
         return false;
     }
-    SDL_GPUTexture* screen = nullptr;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &screen, &width, &height)) {
+    SDL_GPUTexture* swapchain = nullptr;
+    if (window && !SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &swapchain, &width, &height)) {
         SDL_CancelGPUCommandBuffer(commands);
         return false;
     }
-    bool drawn = true;
+    auto* screen = swapchain;
+    if (capture && (!window || swapchain)) {
+        screen = capture->prepare(graphicsDevice.deviceHandle(), graphicsDevice.swapchainFormat(), width, height);
+    }
+    bool drawn = screen || (window && !swapchain);
     SDL_GPUTexture* pickableDepth = nullptr;
     render::world::SurfaceDepthProjection depthProjection;
     if (screen != nullptr) {
@@ -83,7 +87,12 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
             }
         }
         if (drawn) {
-            inspector.renderOverlay(commands, screen);
+            if (inspector.visible()) {
+                inspector.renderOverlay(commands, screen);
+            }
+            if (capture && swapchain) {
+                capture->present(commands, swapchain);
+            }
         }
     } else {
         SDL_Delay(16U);
@@ -91,7 +100,12 @@ bool renderSurfaceFrame(SDL_Window* window, render::device::GraphicsDevice& grap
     // A command buffer with a swapchain attachment must be submitted even on draw failure.
     const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
     renderer.finishFrameSubmission(submitted);
-    inspector.finishFrameSubmission(submitted);
+    if (inspector.visible()) {
+        inspector.finishFrameSubmission(submitted);
+    }
+    if (drawn && submitted && screen && capture) {
+        capture->publish(identity);
+    }
     if (drawn && submitted && pickableDepth) {
         teleport.rememberPresentedDepth(pickableDepth, {width, height}, depthProjection, explorer, radiusMeters,
                                         surfaceMap.worldRunIdentifier, relief.revision);

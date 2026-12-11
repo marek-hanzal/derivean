@@ -96,7 +96,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         },
         .reset =
             [&session] {
-                applyPlanetTimeControl(session, {TimeAction::Reset});
+                resetPlanetToOrigin(session, true, false);
             },
         .findPlanetEvents =
             [&session](double minimumMeters, auto kind) {

@@ -59,6 +59,11 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Cancel pending work, start a new worldRunIdentifier, and reset the simulation clock to zero, paused, "
             "preserving the selected initial seed. Returns the resulting scene state."),
     });
+    if (tools.screenshot) {
+        definitions.push_back(buildToolDefinition("game_screenshot",
+            "Save the last presented game frame with its current HUD or render the confirmed headless state on demand. "
+            "Returns a local PNG path, worldRunIdentifier, snapshotRevision and elapsedClock. The last eight PNGs are kept until exit. Never advances time."));
+    }
     if (tools.findPlanetEvents) {
         definitions.push_back(buildToolDefinition(
             "game_find_planet_events",

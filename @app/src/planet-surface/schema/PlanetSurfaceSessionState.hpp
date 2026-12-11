@@ -36,7 +36,6 @@ namespace derivean::application {
 struct PlanetSurfaceSessionState {
     SDL_Window* window = nullptr;
     PlanetLaunchMode launchMode = PlanetLaunchMode::Player;
-    bool automatedPlayerMcp = false;
     input::DesktopViewport viewport{};
 
     render::world::PlanetSurfaceRenderer* renderer = nullptr;

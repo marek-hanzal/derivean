@@ -2,7 +2,7 @@
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "gravity/constant/StandardGravity.hpp"
+#include "frame-capture/service/PresentedFrame.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mcp/service/McpSession.hpp"
@@ -29,7 +29,9 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "tectonic-events/fn/ReadTectonicPlanetEvents.hpp"
 
-#include <algorithm>
+#include <atomic>
+#include <csignal>
+#include <optional>
 #include <cmath>
 #include <cstdio>
 #include <exception>
@@ -43,27 +45,51 @@ namespace {
 using namespace engine::surfaceExplorer;
 constexpr double planetSurfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
 
+std::atomic_bool stopRequested = false;
+static_assert(std::atomic_bool::is_always_lock_free);
+
+void stopSurface(int) {
+    stopRequested.store(true, std::memory_order_relaxed);
+}
+
 } // namespace
 
 int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession* mcp) try {
-    const auto viewport = input::readDesktopViewport(window);
+    const auto viewport = window ? input::readDesktopViewport(window) :
+        std::optional{input::DesktopViewport{1440, 900, 1440, 900}};
     input::DesktopEventQueue events;
-    if (!viewport || !events.initialize(window)) {
+    if (!viewport || (window && !events.initialize(window))) {
         std::fprintf(stderr, "[surface] Desktop initialization failed: %s\n", SDL_GetError());
         return 1;
     }
+    if (mcp) {
+        std::signal(SIGINT, stopSurface);
+        std::signal(SIGTERM, stopSurface);
+#ifdef _WIN32
+        std::signal(SIGBREAK, stopSurface);
+#endif
+    }
 
-    render::device::GraphicsDevice graphicsDevice;
-    render::world::PlanetSurfaceRenderer renderer;
+    std::optional<render::device::GraphicsDevice> graphicsDevice;
+    std::optional<render::world::PlanetSurfaceRenderer> renderer;
+    PresentedFrame frame;
     ui::DiagnosticHud inspector;
+    inspector.setVisible(window != nullptr);
     SurfaceTeleport teleport;
-    if (!graphicsDevice.initialize(window) || !renderer.initialize(graphicsDevice) ||
-        !teleport.initialize(graphicsDevice) ||
-        !inspector.initialize(graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
+    const auto initializeGraphics = [&] {
+        if (!graphicsDevice.emplace().initialize(window) || !renderer.emplace().initialize(*graphicsDevice)) {
+            renderer.reset();
+            graphicsDevice.reset();
+            return false;
+        }
+        return true;
+    };
+    if (window && (!initializeGraphics() || !teleport.initialize(*graphicsDevice) ||
+        !inspector.initialize(*graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
                               input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
         !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls() ||
         !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetLandingControls() ||
-        !inspector.initializePlanetGridControls()) {
+        !inspector.initializePlanetGridControls())) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
@@ -80,9 +106,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     PlanetSurfaceSessionState session{};
     session.window = window;
     session.launchMode = launchMode;
-    session.automatedPlayerMcp = launchMode == PlanetLaunchMode::Player && mcp != nullptr;
     session.viewport = *viewport;
-    session.renderer = &renderer;
+    session.renderer = renderer ? &*renderer : nullptr;
     session.inspector = &inspector;
     session.teleport = &teleport;
     session.collision = &collision;
@@ -94,16 +119,17 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.terrain.planetaryCells = buildSecularPlanetarySurfaceRelief(session.secularThermalState);
     session.planetEvents =
         engine::planetEvent::readTectonicPlanetEvents(session.secularThermalState, &*session.terrain.planetaryCells);
-    session.hasLanded = session.automatedPlayerMcp;
+    session.hasLanded = !window && launchMode == PlanetLaunchMode::Player;
     session.orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
     session.orbitConfiguration.modernSolarCoronaDensityModel =
         simulation::astronomy::SolarCoronaDensityModel::PredictiveScienceEclipse2020;
     session.astronomy =
         simulation::astronomy::evaluatePlanetSkyAstronomy(session.orbitConfiguration, session.astronomyClock);
 
-    inspector.publishPlanetSize(planetSurfaceRadiusMeters);
-    publishPlanetOriginSummary(inspector, session.initialSecularThermalState);
-    const McpTools mcpTools = buildPlanetSurfaceMcpTools(session);
+    if (inspector.visible()) {
+        inspector.publishPlanetSize(planetSurfaceRadiusMeters);
+        publishPlanetOriginSummary(inspector, session.initialSecularThermalState);
+    }
 
     std::jthread highDetailGridPrewarmThread;
     if (launchMode == PlanetLaunchMode::GenerationInspector) {
@@ -123,47 +149,71 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         centerSurfaceNavigationOn(session.navigation.camera,
                                   surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters), aspectRatio);
         keepGlobeCameraOutsideMoon(session.navigation.camera, session.astronomy.moon, planetSurfaceRadiusMeters);
-        if (!inspector.planetSurfaceInspectorVisible()) {
+        if (inspector.visible() && !inspector.planetSurfaceInspectorVisible()) {
             inspector.togglePlanetSurfaceInspector();
         }
     } else {
         session.surfaceMap = buildActivePlanetSurfaceMap(session);
-        if (!session.automatedPlayerMcp) {
+        if (window) {
             startPlayerGenerationSession(session);
         }
     }
 
+    const auto draw = [&](double realSeconds) {
+        session.navigation.sessionStage = resolveCurrentPlanetSessionStage(session);
+        if (!session.navigation.opened) {
+            updateSurfaceChunkStream(session.stream, session.explorer.chartMeters);
+        }
+        float localSurfaceTemperatureKelvin = 0.0f;
+        const auto skyLayout = preparePlanetSurfaceFrame(session, realSeconds, localSurfaceTemperatureKelvin);
+        const FrameIdentity identity{session.worldRunIdentifier, session.snapshotRevision, session.timeline.confirmedClock, inspector.visible()};
+        return renderSurfaceFrame(window, mcp ? &frame : nullptr, identity, session.viewport.pixelWidth,
+             session.viewport.pixelHeight, *graphicsDevice, *renderer, inspector, session.explorer, session.stream,
+             session.navigation, localSurfaceTemperatureKelvin, session.terrain, session.surfaceMap, session.controls,
+             teleport, skyLayout);
+    };
+    auto mcpTools = buildPlanetSurfaceMcpTools(session);
+    mcpTools.screenshot = [&]() -> nlohmann::json {
+        if (!window) {
+            if (!renderer) {
+                if ((!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_InitSubSystem(SDL_INIT_VIDEO)) || !initializeGraphics()) {
+                    return nullptr;
+                }
+                session.renderer = &*renderer;
+            }
+            if (!draw(0.0)) {
+                return nullptr;
+            }
+        }
+        return mcp->capture(frame);
+    };
     auto previousFrame = SDL_GetTicksNS();
-    while (session.controls.running) {
+    while (session.controls.running && !stopRequested.load(std::memory_order_relaxed)) {
         const auto now = SDL_GetTicksNS();
         const double realSeconds = static_cast<double>(now - previousFrame) / static_cast<double>(SDL_NS_PER_SECOND);
         previousFrame = now;
 
-        processPlanetSurfaceEvents(session, events);
+        if (window) {
+            processPlanetSurfaceEvents(session, events);
+        }
         if (!session.controls.running) {
             break;
         }
 
         pollPlanetCoolingWorker(session);
-        if (mcp && !mcp->poll(mcpTools)) {
-            break;
+        if (mcp) {
+            mcp->poll(mcpTools);
         }
         advanceLivePlanetClock(session, now);
-
-        session.navigation.sessionStage = resolveCurrentPlanetSessionStage(session);
+        if (!window) {
+            SDL_Delay(session.computing || session.runningClock ? 1U : 5U);
+            continue;
+        }
         if (!session.computing) {
             teleport.applyCompleted(session.explorer, planetSurfaceRadiusMeters, session.worldRunIdentifier,
                                     session.terrain.revision);
         }
-        if (!session.navigation.opened) {
-            updateSurfaceChunkStream(session.stream, session.explorer.chartMeters);
-        }
-
-        float localSurfaceTemperatureKelvin = 0.0f;
-        const auto skyLayout = publishPlanetSurfaceHud(session, realSeconds, localSurfaceTemperatureKelvin);
-        if (!renderSurfaceFrame(window, graphicsDevice, renderer, inspector, session.explorer, session.stream,
-                                session.navigation, localSurfaceTemperatureKelvin, session.terrain, session.surfaceMap,
-                                session.controls, teleport, skyLayout)) {
+        if (!draw(realSeconds)) {
             std::fprintf(stderr, "[surface] Could not draw the frame: %s\n", SDL_GetError());
             return 1;
         }

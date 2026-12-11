@@ -104,6 +104,9 @@ target("derivean")
     add_includedirs("src")
     add_deps("derivean-engine", "derivean-render")
     add_packages("libsdl3", "rmlui", "nlohmann_json")
+    if is_plat("windows") then
+        add_syslinks("ws2_32", "advapi32")
+    end
     set_targetdir("../.out/app")
 
     if is_plat("macosx") then

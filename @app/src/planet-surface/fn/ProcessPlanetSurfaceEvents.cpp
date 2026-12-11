@@ -40,6 +40,12 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                                                   input::computeWindowPixelDensity(*resized));
             }
         }
+        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F1) {
+            if (!event.key.repeat) {
+                session.inspector->setVisible(!session.inspector->visible());
+            }
+            continue;
+        }
         const bool wasLanded = session.hasLanded;
         auto requestedPose = requestedSurfacePose(session);
         if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_E && !event.key.repeat &&

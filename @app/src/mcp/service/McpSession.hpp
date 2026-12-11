@@ -1,6 +1,7 @@
 #pragma once
 
-#include "mcp/service/McpStandardStreams.hpp"
+#include "frame-capture/service/FrameArchive.hpp"
+#include "mcp-socket/service/McpSocket.hpp"
 
 #include <chrono>
 #include <optional>
@@ -13,11 +14,17 @@ struct McpTools;
 class McpSession {
   public:
     [[nodiscard]] bool open();
-    // Run at a scene frame boundary. False means the client disconnected.
-    [[nodiscard]] bool poll(const McpTools& tools);
+    [[nodiscard]] nlohmann::json capture(const PresentedFrame& frame) {
+        return archive.save(frame, socket.privateDirectory());
+    }
+    void poll(const McpTools& tools);
 
   private:
-    McpStandardStreams streams;
+    [[nodiscard]] bool serve(const McpTools& tools);
+    McpSocket socket;
+    FrameArchive archive;
+    nlohmann::json reply;
+    std::size_t sent = 0;
     std::string input;
     std::string pendingReply;
     std::optional<std::chrono::steady_clock::time_point> stalledSince;

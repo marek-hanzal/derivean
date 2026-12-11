@@ -50,8 +50,18 @@ std::optional<engine::camera::OrbitalDiagnosticOverlayMode> DiagnosticHud::
     return overlayMode;
 }
 
+void DiagnosticHud::setVisible(bool visible) {
+    if (visible_ && !visible && context_) {
+        // Release a pressed button outside the document, so showing it again cannot complete a stale click.
+        context_->ProcessMouseMove(-1, -1, 0);
+        context_->ProcessMouseButtonUp(0, 0);
+        context_->ProcessMouseLeave();
+    }
+    visible_ = visible;
+}
+
 bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
-    if (context_ == nullptr) {
+    if (!visible_ || !context_) {
         return false;
     }
     Rml::Element* hoveredElement = context_->GetHoverElement();
@@ -69,7 +79,7 @@ bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
 }
 
 void DiagnosticHud::processMouseMotion(float logicalPositionX, float logicalPositionY) {
-    if (context_ == nullptr) {
+    if (!visible_ || !context_) {
         return;
     }
     const int pixelX = static_cast<int>(std::lround(logicalPositionX * displayDensityScale_));
@@ -78,7 +88,7 @@ void DiagnosticHud::processMouseMotion(float logicalPositionX, float logicalPosi
 }
 
 bool DiagnosticHud::processPlanetSurfaceHudWheel(float logicalPositionX, float logicalPositionY, float wheelDelta) {
-    if (!context_) {
+    if (!visible_ || !context_) {
         return false;
     }
     processMouseMotion(logicalPositionX, logicalPositionY);
@@ -94,7 +104,7 @@ bool DiagnosticHud::processPlanetSurfaceHudWheel(float logicalPositionX, float l
 }
 
 bool DiagnosticHud::processMouseButtonDown(float logicalPositionX, float logicalPositionY, int buttonIndex) {
-    if (context_ == nullptr) {
+    if (!visible_ || !context_) {
         return false;
     }
     processMouseMotion(logicalPositionX, logicalPositionY);
@@ -104,7 +114,7 @@ bool DiagnosticHud::processMouseButtonDown(float logicalPositionX, float logical
 }
 
 bool DiagnosticHud::processMouseButtonUp(float logicalPositionX, float logicalPositionY, int buttonIndex) {
-    if (context_ == nullptr) {
+    if (!visible_ || !context_) {
         return false;
     }
     processMouseMotion(logicalPositionX, logicalPositionY);

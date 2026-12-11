@@ -7,25 +7,36 @@
 #include <cstdio>
 #include <string_view>
 
-int main(int argumentCount, char** argumentValues) {
+static int runApplication(int argumentCount, char** argumentValues) {
     bool enableMcp = false;
+    bool headless = false;
     auto launchMode = derivean::application::PlanetLaunchMode::Player;
     for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
         const std::string_view option = argumentValues[argumentIndex];
         if (option == "--mcp" && !enableMcp) {
             enableMcp = true;
+        } else if (option == "--headless" && !headless) {
+            headless = true;
         } else if (option == "--generation-inspector" &&
                    launchMode == derivean::application::PlanetLaunchMode::Player) {
             launchMode = derivean::application::PlanetLaunchMode::GenerationInspector;
         } else {
-            std::fprintf(stderr, "Usage: derivean [--generation-inspector] [--mcp]\n");
+            std::fprintf(stderr, "Usage: derivean [--generation-inspector] [--mcp [--headless]]\n");
             return 1;
         }
     }
+    if (headless && !enableMcp) {
+        std::fprintf(stderr, "[application] --headless requires --mcp. Use --mcp --headless.\n");
+        return 1;
+    }
     derivean::application::McpSession mcp;
     if (enableMcp && !mcp.open()) {
-        std::fprintf(stderr, "[mcp] Could not reserve stdin and stdout. Launch through an MCP stdio client.\n");
+        std::fprintf(stderr, "[mcp] Could not open a private local socket.\n");
         return 1;
+    }
+    if (headless) {
+        const int result = derivean::application::runPlanetSurface(nullptr, launchMode, &mcp);
+        return result;
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
@@ -35,11 +46,15 @@ int main(int argumentCount, char** argumentValues) {
         SDL_CreateWindow("DeRivean", 1440, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (mainWindow == nullptr) {
         std::fprintf(stderr, "[application] SDL_CreateWindow failed: %s\n", SDL_GetError());
-        SDL_Quit();
         return 1;
     }
     const int exitCode = derivean::application::runPlanetSurface(mainWindow, launchMode, enableMcp ? &mcp : nullptr);
     SDL_DestroyWindow(mainWindow);
-    SDL_Quit();
     return exitCode;
+}
+
+int main(int argumentCount, char** argumentValues) {
+    const int result = runApplication(argumentCount, argumentValues);
+    SDL_Quit();
+    return result;
 }

@@ -100,14 +100,16 @@ const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double dura
     return nullptr;
 }
 
-void startPlayerGenerationSession(PlanetSurfaceSessionState& session) {
+void startPlayerGenerationSession(PlanetSurfaceSessionState& session, bool advance) {
     preparePlayerGenerationGlobe(session.window, session.viewport, *session.inspector, session.navigation,
                                  session.controls, *session.teleport, session.explorer, session.astronomy.moon,
                                  planetSurfaceRadiusMeters, session.hasLanded);
-    static_cast<void>(requestPlanetAdvance(session, planetGenerationEnd.epochSeconds));
+    if (advance) {
+        static_cast<void>(requestPlanetAdvance(session, planetGenerationEnd.epochSeconds));
+    }
 }
 
-void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet) {
+void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet, bool resumeGeneration) {
     session.coolingWorker->discardPending();
     session.teleport->cancel();
     session.benchmark = {};
@@ -128,8 +130,8 @@ void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet)
     publishPlanetCoolingSnapshot(session, session.initialSecularThermalState, refreshPlanet);
     synchronizePlanetAstronomy(session);
     session.runningClock = session.computing = session.failed = session.advancing = false;
-    if (session.launchMode == PlanetLaunchMode::Player && !session.automatedPlayerMcp) {
-        startPlayerGenerationSession(session);
+    if (session.launchMode == PlanetLaunchMode::Player && session.window) {
+        startPlayerGenerationSession(session, resumeGeneration);
     }
 }
 

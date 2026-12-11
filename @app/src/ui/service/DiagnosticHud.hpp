@@ -56,6 +56,8 @@ class DiagnosticHud {
                     std::uint32_t viewportHeightPixels, float displayDensityScale,
                     const char* documentPath = "ui/planet-surface.rml");
     void shutdown() noexcept;
+    [[nodiscard]] bool visible() const noexcept { return visible_; }
+    void setVisible(bool visible);
 
     void resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
                         float displayDensityScale);
@@ -143,6 +145,7 @@ class DiagnosticHud {
     InterfaceSystemBackend systemBackend_;
     InterfaceFileBackend fileBackend_;
     InterfaceRenderBackend renderBackend_;
+    bool visible_ = true;
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
     std::unique_ptr<PlanetSurfaceInspectorControls> planetSurfaceInspector_;

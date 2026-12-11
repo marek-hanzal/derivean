@@ -9,46 +9,64 @@
 namespace derivean::application {
 
 bool McpSession::open() {
-    return streams.open();
+    return socket.open();
 }
 
-bool McpSession::poll(const McpTools& tools) {
-    // Limit memory for a partial message and process at most one call per frame.
+void McpSession::poll(const McpTools& tools) {
+    if (socket.connected() && !serve(tools)) {
+        socket.disconnect();
+        sent = 0;
+        input.clear();
+        pendingReply.clear();
+        reply = nullptr;
+        stalledSince.reset();
+        discardingLine = false;
+        initialized = false;
+    }
+    socket.acceptConnection();
+}
+
+bool McpSession::serve(const McpTools& tools) {
     constexpr std::size_t maximumLineBytes = 32 * 1024;
+    if (!reply.is_null()) {
+        const auto finished = archive.finish();
+        if (!finished) {
+            return true;
+        }
+        if (!*finished) {
+            reply["result"] = {{"isError", true}, {"content", nlohmann::json::array({
+                {{"type","text"}, {"text", "Could not save local screenshot."}}
+            })}};
+        }
+        pendingReply = reply.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        pendingReply.push_back('\n');
+        reply = nullptr;
+    }
     if (!pendingReply.empty()) {
-        const auto written = streams.write(pendingReply);
+        const auto written = socket.send(std::string_view(pendingReply).substr(sent));
         if (written < 0) {
             return false;
         }
-        pendingReply.erase(0, static_cast<std::size_t>(written));
-        if (written > 0) {
-            stalledSince.reset();
-        }
         if (written == 0) {
-            if (streams.inputDisconnected()) {
-                return false;
-            }
-            // Windows can still report queued input after its writer has closed.
-            // Bound shutdown even when the pipe cannot yet report the disconnection.
-            constexpr auto maximumOutputStall = std::chrono::seconds(10);
             const auto now = std::chrono::steady_clock::now();
             if (!stalledSince) {
                 stalledSince = now;
             }
-            if (now - *stalledSince >= maximumOutputStall) {
-                std::fprintf(stderr, "[mcp] The client stalled on reading stdout. Closing the session.\n");
-                return false;
-            }
+            return now - *stalledSince < std::chrono::seconds(10);
         }
-        if (!pendingReply.empty()) {
+        stalledSince.reset();
+        sent += static_cast<std::size_t>(written);
+        if (sent < pendingReply.size()) {
             return true;
         }
+        sent = 0;
+        pendingReply.clear();
     }
 
     auto newline = input.find('\n');
     if (newline == std::string::npos) {
         std::array<char, 4096> chunk;
-        const auto received = streams.read(chunk);
+        const auto received = socket.receive(chunk);
         if (received <= 0) {
             return received == 0;
         }
@@ -65,13 +83,9 @@ bool McpSession::poll(const McpTools& tools) {
 
     const bool oversized = discardingLine || newline > maximumLineBytes;
     const auto line = oversized ? std::string_view{} : std::string_view(input).substr(0, newline);
-    const auto reply = handleMcpRequest(line, tools, initialized);
+    reply = handleMcpRequest(line, tools, initialized);
     input.erase(0, newline + 1);
     discardingLine = false;
-    if (!reply.is_null()) {
-        pendingReply = reply.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-        pendingReply.push_back('\n');
-    }
     return true;
 }
 

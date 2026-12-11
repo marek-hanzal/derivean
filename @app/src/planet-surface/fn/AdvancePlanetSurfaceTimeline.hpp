@@ -7,8 +7,8 @@
 namespace derivean::application {
 
 [[nodiscard]] const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds);
-void startPlayerGenerationSession(PlanetSurfaceSessionState& session);
-void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet);
+void startPlayerGenerationSession(PlanetSurfaceSessionState& session, bool advance = true);
+void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet, bool resumeGeneration = true);
 void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::DesktopTimeControl& timeControl);
 void switchPlanetImpactSeed(PlanetSurfaceSessionState& session, ImpactSeedStep step);
 void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session);

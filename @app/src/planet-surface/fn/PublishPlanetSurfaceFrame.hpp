@@ -16,7 +16,7 @@ namespace derivean::application {
 [[nodiscard]] ProbedPlanetCell resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState& session,
                                                               PlanetSessionStage sessionStage);
 
-[[nodiscard]] render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState& session,
+[[nodiscard]] render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionState& session,
                                                                     double realSeconds,
                                                                     float& localSurfaceTemperatureKelvinOut);
 

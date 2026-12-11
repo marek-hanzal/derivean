@@ -1,4 +1,4 @@
-"""Exercise the released game through its MCP stdio entry point."""
+"""Exercise the released game through its MCP socket entry point."""
 
 from pathlib import Path
 import sys
@@ -9,7 +9,6 @@ from verify_atomic_tick_mcp import verify_atomic_ticks
 from verify_crust_evolution_mcp import verify_crust_evolution_mcp
 from verify_planet_cells_mcp import verify_planet_cells_and_snapshot_identity
 from verify_planet_timeline_mcp import (
-    verify_backpressure_shutdown,
     verify_generation_inspector_mcp,
     verify_planet,
     verify_planet_events,
@@ -28,5 +27,3 @@ if __name__ == "__main__":
     verify_tectonic_plates_mcp(executable)
     verify_crust_evolution_mcp(executable)
     verify_planet_events(executable)
-    verify_backpressure_shutdown(executable, close_input=True)
-    verify_backpressure_shutdown(executable, close_input=False)

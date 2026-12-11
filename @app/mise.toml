@@ -12,12 +12,12 @@ run = "xmake f -m debug -y && xmake build derivean"
 [tasks.run]
 description = "Build and launch native DeRivean desktop application"
 depends = ["build"]
-run = "../.out/app/derivean"
+run = "../.out/app/derivean --mcp"
 
 [tasks.inspect]
 description = "Build and launch native DeRivean desktop application in planet generation inspector mode"
 depends = ["build"]
-run = "../.out/app/derivean --generation-inspector"
+run = "../.out/app/derivean --generation-inspector --mcp"
 
 [tasks.test]
 description = "Build and run unified production GPU, surface, globe, eclipse, and HUD verification suite"

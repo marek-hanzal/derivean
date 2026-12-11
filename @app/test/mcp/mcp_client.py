@@ -1,35 +1,38 @@
-"""Stdio JSON-RPC client and game process context manager for DeRivean MCP verification."""
+"""Socket JSON-RPC client and independent game process for MCP verification."""
 
 from contextlib import contextmanager
 import json
-import queue
+import os
+from pathlib import Path
+import signal
 import subprocess
-import threading
+import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from mcp_bridge import connect, select_instance
 
 
 class Client:
-    def __init__(self, process):
-        self.process = process
-        self.responses = queue.Queue()
+    def __init__(self, connection):
+        self.connection = connection
+        connection.settimeout(30)
+        self.responses = connection.makefile("rb")
         self.identifier = 0
-        threading.Thread(target=self.read_responses, daemon=True).start()
 
-    def read_responses(self):
-        for line in self.process.stdout:
-            self.responses.put(line)
-        self.responses.put(None)
+    def close(self):
+        self.responses.close()
+        self.connection.close()
 
     def send(self, message):
         self.send_raw(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
 
     def send_raw(self, message):
-        self.process.stdin.write(message)
-        self.process.stdin.flush()
+        self.connection.sendall(message.encode("utf-8"))
 
     def receive(self):
-        line = self.responses.get(timeout=15)
-        assert line is not None, "The game closed its stdout"
+        line = self.responses.readline()
+        assert line, "The game closed its socket"
         response = json.loads(line)
         assert response["jsonrpc"] == "2.0", response
         return response
@@ -63,24 +66,55 @@ class Client:
 
 
 @contextmanager
-def open_game(binary, *arguments):
-    with subprocess.Popen([binary, "--mcp", *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True, encoding="utf-8") as process:
-        client = Client(process)
+def game_process(binary, *arguments, headless=True, environment=None):
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    command = [binary, "--mcp", *(["--headless"] if headless else []), *arguments]
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, env=environment, creationflags=flags)
+    endpoint = None
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            assert process.poll() is None, process.returncode
+            try:
+                endpoint = select_instance(process.pid)
+                break
+            except OSError:
+                time.sleep(0.03)
+        assert endpoint, "No local socket"
+        yield process, endpoint
+    finally:
+        if process.poll() is None:
+            process.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
         try:
-            yield client
-            process.stdin.close()
-            assert process.wait(timeout=10) == 0
-        finally:
-            if process.poll() is None:
-                process.kill()
+            assert process.wait(timeout=15) == 0
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise
+        if endpoint:
+            assert not endpoint.parent.exists(), endpoint
+
+
+@contextmanager
+def connected(endpoint):
+    client = Client(connect(endpoint))
+    try:
+        yield client
+    finally:
+        client.close()
+
+
+@contextmanager
+def open_game(binary, *arguments):
+    with game_process(binary, *arguments) as (_, endpoint), connected(endpoint) as client:
+        yield client
 
 
 def discover(client):
     response = client.request("initialize", {
         "protocolVersion": "2025-11-25",
         "capabilities": {},
-        "clientInfo": {"name": "derivean-stdio-test", "version": "1.0.0"},
+        "clientInfo": {"name": "derivean-socket-test", "version": "1.0.0"},
     })
     assert response["result"]["protocolVersion"] == "2025-11-25", response
     client.send({"method": "notifications/initialized"})

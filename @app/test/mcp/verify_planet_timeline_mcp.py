@@ -1,10 +1,6 @@
-"""MCP verification for planet lifecycle, generation boundary, inspector, events, and backpressure."""
+"""MCP verification for planet lifecycle, generation boundary, inspector, events."""
 
-import json
 import math
-import queue
-import subprocess
-import threading
 
 from mcp_client import discover, open_game
 
@@ -215,25 +211,3 @@ def verify_planet_events(binary):
         for key in ("impactSeed", "observedAtSeconds", "observedClock", "minimumDisplacementMeters", "events"):
             assert after_reset[key] == origin[key], (key, after_reset[key], origin[key])
         print("Planet events discovery, filters, coordinates, lithosphere depth and reset passed")
-
-
-def verify_backpressure_shutdown(binary, *, close_input):
-    with subprocess.Popen([binary, "--mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True, encoding="utf-8") as process:
-        try:
-            process.stdin.write('{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}\n')
-            process.stdin.flush()
-            responses = queue.Queue()
-            threading.Thread(target=lambda: responses.put(process.stdout.readline()), daemon=True).start()
-            assert "result" in json.loads(responses.get(timeout=15))
-            for identifier in range(1, 71):
-                process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": identifier, "method": "tools/list"},
-                                               separators=(",", ":")) + "\n")
-            process.stdin.flush()
-            if close_input:
-                process.stdin.close()
-            assert process.wait(timeout=15) == 0
-            print(f"MCP backpressure {'disconnect' if close_input else 'timeout'} passed")
-        finally:
-            if process.poll() is None:
-                process.kill()
