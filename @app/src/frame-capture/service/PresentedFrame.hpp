@@ -3,8 +3,8 @@
 #include "frame-capture/schema/FrameIdentity.hpp"
 
 #include <SDL3/SDL.h>
-#include <optional>
 #include <memory>
+#include <optional>
 
 namespace derivean::application {
 
@@ -17,11 +17,18 @@ class PresentedFrame {
     PresentedFrame(const PresentedFrame&) = delete;
     PresentedFrame& operator=(const PresentedFrame&) = delete;
 
-    [[nodiscard]] SDL_GPUTexture* prepare(SDL_GPUDevice* device, SDL_GPUTextureFormat format,
-                                           std::uint32_t width, std::uint32_t height);
+    [[nodiscard]] SDL_GPUTexture* prepare(SDL_GPUDevice* device, SDL_GPUTextureFormat format, std::uint32_t width,
+                                          std::uint32_t height);
     void present(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destination) const;
-    void publish(FrameIdentity identity) { identity_ = identity; }
-    [[nodiscard]] const std::optional<FrameIdentity>& identity() const { return identity_; }
+
+    void publish(FrameIdentity identity) {
+        identity_ = identity;
+    }
+
+    [[nodiscard]] const std::optional<FrameIdentity>& identity() const {
+        return identity_;
+    }
+
     using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
     [[nodiscard]] Surface download() const;
 

@@ -71,7 +71,7 @@ ProbedPlanetCell resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState&
 }
 
 render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionState& session, double realSeconds,
-                                                      float& localSurfaceTemperatureKelvinOut) {
+                                                        float& localSurfaceTemperatureKelvinOut) {
     const auto sky = readPlanetSurfaceSky(session);
     const auto skyLayout = render::world::buildPlanetSpaceSkyLayout(session.astronomy, sky.moon, sky.solarEclipse,
                                                                     sky.lunarEclipse, planetSurfaceRadiusMeters);

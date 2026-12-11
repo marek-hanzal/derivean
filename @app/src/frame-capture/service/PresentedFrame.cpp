@@ -10,8 +10,8 @@ PresentedFrame::~PresentedFrame() {
     }
 }
 
-SDL_GPUTexture* PresentedFrame::prepare(SDL_GPUDevice* device, SDL_GPUTextureFormat format,
-                                        std::uint32_t width, std::uint32_t height) {
+SDL_GPUTexture* PresentedFrame::prepare(SDL_GPUDevice* device, SDL_GPUTextureFormat format, std::uint32_t width,
+                                        std::uint32_t height) {
     identity_.reset();
     if (texture_ && width_ == width && height_ == height) {
         return texture_;
@@ -28,10 +28,15 @@ SDL_GPUTexture* PresentedFrame::prepare(SDL_GPUDevice* device, SDL_GPUTextureFor
     height_ = height;
     pixelFormat_ = format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ? SDL_PIXELFORMAT_BGRA32 : SDL_PIXELFORMAT_RGBA32;
     const SDL_GPUTextureCreateInfo information{
-        .type = SDL_GPU_TEXTURETYPE_2D, .format = format,
+        .type = SDL_GPU_TEXTURETYPE_2D,
+        .format = format,
         .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
-        .width = width, .height = height, .layer_count_or_depth = 1, .num_levels = 1,
+        .width = width,
+        .height = height,
+        .layer_count_or_depth = 1,
+        .num_levels = 1,
         .sample_count = SDL_GPU_SAMPLECOUNT_1,
+        .props = 0,
     };
     texture_ = SDL_CreateGPUTexture(device_, &information);
     return texture_;
@@ -39,11 +44,14 @@ SDL_GPUTexture* PresentedFrame::prepare(SDL_GPUDevice* device, SDL_GPUTextureFor
 
 void PresentedFrame::present(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destination) const {
     // Swapchain textures are write-only. Present the exact composited target with a 1:1 blit.
-    const SDL_GPUBlitInfo information{
-        .source = {.texture = texture_, .w = width_, .h = height_},
-        .destination = {.texture = destination, .w = width_, .h = height_},
-        .load_op = SDL_GPU_LOADOP_DONT_CARE, .filter = SDL_GPU_FILTER_NEAREST,
-    };
+    SDL_GPUBlitInfo information{};
+    information.source.texture = texture_;
+    information.source.w = width_;
+    information.source.h = height_;
+    information.destination = information.source;
+    information.destination.texture = destination;
+    information.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    information.filter = SDL_GPU_FILTER_NEAREST;
     SDL_BlitGPUTexture(commands, &information);
 }
 
@@ -54,9 +62,12 @@ PresentedFrame::Surface PresentedFrame::download() const {
     if (!identity_ || rowPixels == 0 || height_ > std::numeric_limits<std::uint32_t>::max() / (rowPixels * 4)) {
         return surface;
     }
-    const SDL_GPUTransferBufferCreateInfo information{
-        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = static_cast<std::uint32_t>(rowPixels * height_ * 4)};
-    const auto release = [this](SDL_GPUTransferBuffer* buffer){ SDL_ReleaseGPUTransferBuffer(device_, buffer); };
+    const SDL_GPUTransferBufferCreateInfo information{.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+                                                      .size = static_cast<std::uint32_t>(rowPixels * height_ * 4),
+                                                      .props = 0};
+    const auto release = [this](SDL_GPUTransferBuffer* buffer) {
+        SDL_ReleaseGPUTransferBuffer(device_, buffer);
+    };
     const std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> transfer(
         SDL_CreateGPUTransferBuffer(device_, &information), release);
     if (!transfer) {
@@ -71,9 +82,15 @@ PresentedFrame::Surface PresentedFrame::download() const {
         SDL_CancelGPUCommandBuffer(commands);
         return surface;
     }
-    const SDL_GPUTextureRegion source{.texture = texture_, .w = width_, .h = height_, .d = 1};
+    SDL_GPUTextureRegion source{};
+    source.texture = texture_;
+    source.w = width_;
+    source.h = height_;
+    source.d = 1;
     const SDL_GPUTextureTransferInfo destination{.transfer_buffer = transfer.get(),
-        .pixels_per_row = static_cast<std::uint32_t>(rowPixels), .rows_per_layer = height_};
+                                                 .offset = 0,
+                                                 .pixels_per_row = static_cast<std::uint32_t>(rowPixels),
+                                                 .rows_per_layer = height_};
     SDL_DownloadFromGPUTexture(pass, &source, &destination);
     SDL_EndGPUCopyPass(pass);
     auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
@@ -84,8 +101,9 @@ PresentedFrame::Surface PresentedFrame::download() const {
     SDL_ReleaseGPUFence(device_, fence);
     if (ready) {
         if (auto* pixels = SDL_MapGPUTransferBuffer(device_, transfer.get(), false)) {
-            const Surface mapped(SDL_CreateSurfaceFrom(static_cast<int>(width_), static_cast<int>(height_), pixelFormat_,
-                                                      pixels, static_cast<int>(rowPixels * 4)), SDL_DestroySurface);
+            const Surface mapped(SDL_CreateSurfaceFrom(static_cast<int>(width_), static_cast<int>(height_),
+                                                       pixelFormat_, pixels, static_cast<int>(rowPixels * 4)),
+                                 SDL_DestroySurface);
             if (mapped) {
                 surface.reset(SDL_ConvertSurface(mapped.get(), SDL_PIXELFORMAT_RGB24));
             }

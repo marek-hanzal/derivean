@@ -118,8 +118,19 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     }
     inspector.publishPlanetSurfaceOverlay(true, false, false, false, false);
     context->Update();
+    SDL_Event toggle{};
+    toggle.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_F1};
+    const bool hidden = handleHudVisibility(toggle, inspector) && !inspector.visible();
+    toggle.key.repeat = true;
+    const bool ignored = handleHudVisibility(toggle, inspector) && !inspector.visible();
+    const bool inactive = !click("finish-planet-generation") && !inspector.consumePendingTimeControl();
+    toggle.key.repeat = false;
+    if (!hidden || !ignored || !inactive || !handleHudVisibility(toggle, inspector) || !inspector.visible() ||
+        !click("finish-planet-generation")) {
+        return false;
+    }
     using Action = orbit::DesktopTimeControl::Action;
-    const auto finishControl = click("finish-planet-generation") ? inspector.consumePendingTimeControl() : std::nullopt;
+    const auto finishControl = inspector.consumePendingTimeControl();
     if (!finishControl || finishControl->action != Action::Jump ||
         finishControl->durationSeconds != simulation::chronology::planetGenerationEnd.epochSeconds) {
         return false;

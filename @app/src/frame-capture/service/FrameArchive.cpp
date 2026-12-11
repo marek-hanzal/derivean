@@ -65,9 +65,14 @@ nlohmann::json FrameArchive::save(const PresentedFrame& frame, const std::filesy
     const auto& identity = *frame.identity();
     const auto path = directory / ("frame-" + std::to_string(++sequence) + ".png");
     const nlohmann::json metadata{
-        {"worldRunIdentifier", identity.worldRunIdentifier}, {"snapshotRevision", identity.snapshotRevision},
-        {"elapsedClock", {{"epochSeconds", identity.elapsedClock.epochSeconds}, {"localSeconds", identity.elapsedClock.localSeconds}}},
-        {"width", surface->w}, {"height", surface->h}, {"view", describePlanetView(identity.view)}, {"path", encodePath(path)}};
+        {"worldRunIdentifier", identity.worldRunIdentifier},
+        {"snapshotRevision", identity.snapshotRevision},
+        {"elapsedClock",
+         {{"epochSeconds", identity.elapsedClock.epochSeconds}, {"localSeconds", identity.elapsedClock.localSeconds}}},
+        {"width", surface->w},
+        {"height", surface->h},
+        {"view", describePlanetView(identity.view)},
+        {"path", encodePath(path)}};
     files.push_back(path);
     writing = std::async(std::launch::async, storeImage, path, std::move(surface));
     return metadata;

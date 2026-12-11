@@ -41,21 +41,22 @@ void setSurfaceNavigationOpen(bool opened, SDL_Window* window, SurfaceNavigation
                               PlanetSurfaceInput& controls, const engine::surfaceExplorer::SurfaceExplorer& explorer,
                               double radiusMeters, float aspectRatio) {
     using namespace engine::surfaceExplorer;
-            navigation.opened = opened;
-            navigation.pressedAt.reset();
-            navigation.lastClickPositionPixels.reset();
-            if (!navigation.opened) {
-                navigation.pickedSurfaceDirection.reset();
-            }
-            controls.jump = false;
-            controls.lastSpaceAtNanoseconds = std::numeric_limits<std::uint64_t>::max();
-            controls.lookCaptured = false;
-            controls.recaptureAfterInspection = false;
-            if (window) { SDL_SetWindowRelativeMouseMode(window, false); }
-            if (navigation.opened) {
-                centerSurfaceNavigationOn(navigation.camera, surfaceExplorerDirection(explorer, radiusMeters),
-                                          aspectRatio);
-            }
+    navigation.opened = opened;
+    navigation.pressedAt.reset();
+    navigation.lastClickPositionPixels.reset();
+    if (!navigation.opened) {
+        navigation.pickedSurfaceDirection.reset();
+    }
+    controls.jump = false;
+    controls.lastSpaceAtNanoseconds = std::numeric_limits<std::uint64_t>::max();
+    controls.lookCaptured = false;
+    controls.recaptureAfterInspection = false;
+    if (window) {
+        SDL_SetWindowRelativeMouseMode(window, false);
+    }
+    if (navigation.opened) {
+        centerSurfaceNavigationOn(navigation.camera, surfaceExplorerDirection(explorer, radiusMeters), aspectRatio);
+    }
 }
 
 bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const input::DesktopViewport& viewport,
@@ -71,7 +72,8 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             if (globeExitLocked) {
                 return true;
             }
-            setSurfaceNavigationOpen(!navigation.opened, window, navigation, controls, explorer, radiusMeters, aspectRatio);
+            setSurfaceNavigationOpen(!navigation.opened, window, navigation, controls, explorer, radiusMeters,
+                                     aspectRatio);
             return true;
         }
         if (navigation.opened && event.key.key == SDLK_ESCAPE) {

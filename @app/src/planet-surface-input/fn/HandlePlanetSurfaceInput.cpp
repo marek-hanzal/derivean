@@ -11,6 +11,16 @@
 
 namespace derivean::application {
 
+bool handleHudVisibility(const SDL_Event& event, ui::DiagnosticHud& inspector) {
+    if (event.type != SDL_EVENT_KEY_DOWN || event.key.key != SDLK_F1) {
+        return false;
+    }
+    if (!event.key.repeat) {
+        inspector.setVisible(!inspector.visible());
+    }
+    return true;
+}
+
 std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Event& event, SDL_Window* window,
                                                                   ui::DiagnosticHud& inspector,
                                                                   engine::surfaceExplorer::SurfaceExplorer& explorer,

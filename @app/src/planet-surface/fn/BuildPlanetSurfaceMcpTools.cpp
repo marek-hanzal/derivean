@@ -90,7 +90,10 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                 state["view"] = describePlanetView(readPlanetView(session.navigation, session.inspector->visible()));
                 return state;
             },
-        .setView = [&session](const nlohmann::json& arguments) {return setPlanetViewMcp(session, arguments);},
+        .setView =
+            [&session](const nlohmann::json& arguments) {
+                return setPlanetViewMcp(session, arguments);
+            },
         .step =
             [&session](double durationSeconds) {
                 return requestPlanetAdvance(session, durationSeconds);

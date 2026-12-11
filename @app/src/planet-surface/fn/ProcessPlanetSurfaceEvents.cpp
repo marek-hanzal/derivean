@@ -7,11 +7,11 @@
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
-#include "planet-view/fn/PlanetView.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
+#include "planet-view/fn/PlanetView.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "surface-eclipse-look/fn/LookTowardEclipse.hpp"
 
@@ -40,10 +40,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                                                   input::computeWindowPixelDensity(*resized));
             }
         }
-        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F1) {
-            if (!event.key.repeat) {
-                session.inspector->setVisible(!session.inspector->visible());
-            }
+        if (handleHudVisibility(event, *session.inspector)) {
             continue;
         }
         const bool wasLanded = session.hasLanded;

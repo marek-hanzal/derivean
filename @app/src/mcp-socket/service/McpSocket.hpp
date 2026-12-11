@@ -15,8 +15,15 @@ class McpSocket {
     McpSocket(const McpSocket&) = delete;
     McpSocket& operator=(const McpSocket&) = delete;
     [[nodiscard]] bool open();
-    [[nodiscard]] bool connected() const noexcept { return client != invalid; }
-    [[nodiscard]] const std::filesystem::path& privateDirectory() const noexcept { return directory; }
+
+    [[nodiscard]] bool connected() const noexcept {
+        return client != invalid;
+    }
+
+    [[nodiscard]] const std::filesystem::path& privateDirectory() const noexcept {
+        return directory;
+    }
+
     void acceptConnection() noexcept;
     void disconnect() noexcept;
     // Negative means disconnected, zero means would block.

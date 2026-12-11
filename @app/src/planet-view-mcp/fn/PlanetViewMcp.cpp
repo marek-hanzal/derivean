@@ -21,14 +21,12 @@ json planetViewProperties() {
     for (const auto& selector : ui::orbitalOverlaySelectors) {
         layers.push_back(layerName(selector));
     }
-    return {
-        {"projection", {{"type","string"}, {"enum", {"globe","flat","surface"}}}},
-        {"layer", {{"type","string"}, {"enum",std::move(layers)}}},
-        {"voronoi", {{"type","boolean"}}},
-        {"vectors", {{"type","boolean"}}},
-        {"edges", {{"type","boolean"}}},
-        {"hudVisible", {{"type","boolean"}}}
-    };
+    return {{"projection", {{"type", "string"}, {"enum", {"globe", "flat", "surface"}}}},
+            {"layer", {{"type", "string"}, {"enum", std::move(layers)}}},
+            {"voronoi", {{"type", "boolean"}}},
+            {"vectors", {{"type", "boolean"}}},
+            {"edges", {{"type", "boolean"}}},
+            {"hudVisible", {{"type", "boolean"}}}};
 }
 
 json describePlanetView(const PlanetView& view) {
@@ -36,7 +34,10 @@ json describePlanetView(const PlanetView& view) {
     const auto layer = std::ranges::find(selectors, view.layer, &ui::OrbitalOverlaySelector::overlayMode);
     return {{"projection", view.mapOpen ? (view.flat ? "flat" : "globe") : "surface"},
             {"layer", layer == selectors.end() ? std::string_view{} : layerName(*layer)},
-            {"voronoi",view.voronoi}, {"vectors",view.vectors}, {"edges",view.edges}, {"hudVisible",view.hudVisible}};
+            {"voronoi", view.voronoi},
+            {"vectors", view.vectors},
+            {"edges", view.edges},
+            {"hudVisible", view.hudVisible}};
 }
 
 McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const json& arguments) {
@@ -57,7 +58,7 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
         } else if (key == "layer") {
             const auto& selectors = ui::orbitalOverlaySelectors;
             const auto found = std::ranges::find_if(selectors, [&](const auto& selector) {
-                return value == layerName(selector);
+                return value.is_string() && value.get_ref<const std::string&>() == layerName(selector);
             });
             if (found == selectors.end()) {
                 return {.errorMessage = "Unknown map layer. See tools/list."};

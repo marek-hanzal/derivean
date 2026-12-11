@@ -7,8 +7,13 @@ namespace derivean::application {
 struct PlanetSurfaceSessionState;
 
 [[nodiscard]] inline PlanetView readPlanetView(const SurfaceNavigation& navigation, bool hudVisible) {
-    return {navigation.opened, navigation.camera.orbitalFlatMapEnabled, navigation.mapMode,
-            navigation.showRegionGrid, navigation.showVectorOverlay, navigation.showEdgeOverlay, hudVisible};
+    return {navigation.opened,
+            navigation.camera.orbitalFlatMapEnabled,
+            navigation.mapMode,
+            navigation.showRegionGrid,
+            navigation.showVectorOverlay,
+            navigation.showEdgeOverlay,
+            hudVisible};
 }
 
 void setPlanetLayer(PlanetSurfaceSessionState& session, engine::camera::OrbitalDiagnosticOverlayMode mode);

@@ -243,11 +243,13 @@ Historical references to retired GPU surface, shadow-cascade, and laboratory-fix
 ## Third-Party Libraries & Fonts
 
 - **Model Context Protocol contributors (2025).** *Model Context Protocol specification, revision 2025-11-25.* [Stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [Lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) · [Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
-  - **Informs:** MCP stdio transport, initialization, tool discovery, and tool results in `@app/src/mcp/`.
+  - **Informs:** MCP lifecycle, native tool definitions, JSON-RPC framing, and the local stdio bridges.
 - **Lohmann, N., and contributors (2025).** *JSON for Modern C++, version 3.12.0.* [Release](https://github.com/nlohmann/json/releases/tag/v3.12.0).
-  - **Informs:** Header-only JSON serialization for MCP stdio.
-- **Microsoft (2022).** *Named Pipe Type, Read, and Wait Modes* and *SetNamedPipeHandleState.* [Pipe modes](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-type-read-and-wait-modes) · [Function reference](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-setnamedpipehandlestate).
-  - **Informs:** Nonblocking Windows pipe writes for the MCP server inside the desktop frame loop.
+  - **Informs:** Header-only JSON serialization for local MCP.
+- **Microsoft (2017).** [AF_UNIX comes to Windows](https://devblogs.microsoft.com/commandline/af_unix-comes-to-windows/) and [Security descriptor definition language](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-definition-language). Winsock pathname encoding and access control for the local MCP directory.
+- **Apple and BSD contributors.** [getpeereid(3)](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/getpeereid.3.html). Peer identity checks on macOS local sockets.
+- **OpenAI (2026).** [Model Context Protocol in Codex](https://developers.openai.com/codex/mcp/). Trusted project configuration and local stdio startup.
+- **SDL Project (SDL 3.4).** [Swapchain acquisition](https://wiki.libsdl.org/SDL3/SDL_WaitAndAcquireGPUSwapchainTexture), [texture download](https://wiki.libsdl.org/SDL3/SDL_DownloadFromGPUTexture), [PNG encoding](https://wiki.libsdl.org/SDL3/SDL_SavePNG). The write-only swapchain contract, retained presentation texture, readback and asynchronous local PNG export.
 - **Rouwe, J., and contributors.** [Jolt Physics 5.7.0](https://github.com/jrouwe/JoltPhysics/tree/v5.7.0) (MIT License).
   - **Informs:** Virtual character controller, swept contacts, and stair-step solver in `@engine/src/surface-player-collision/service/SurfacePlayerCollision.cpp` ([CharacterVirtual docs](https://jrouwe.github.io/JoltPhysicsDocs/5.7.0/class_character_virtual.html)).
 - **Google and WebM Project contributors (2025).** [libwebp 1.6.0](https://chromium.googlesource.com/webm/libwebp/+/refs/tags/v1.6.0) ([BSD 3-Clause notice](../@render/packages/libwebp-COPYING.txt)).

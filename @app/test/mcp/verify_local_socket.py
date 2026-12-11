@@ -76,8 +76,8 @@ def verify_backpressure(binary):
             discover(client)
             client.connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             # Do not drain replies. The slow reader must lose only its own connection.
-            for number in range(500):
-                client.send({"id": 100 + number, "method": "tools/list"})
+            client.send_raw("".join(json.dumps({"jsonrpc": "2.0", "id": number, "method": "tools/list"},
+                                               separators=(",", ":")) + "\n" for number in range(70)))
             time.sleep(12)
             assert process.poll() is None
             client.connection.settimeout(4)

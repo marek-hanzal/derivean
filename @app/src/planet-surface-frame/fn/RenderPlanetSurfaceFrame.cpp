@@ -33,8 +33,8 @@ namespace {
 
 } // namespace
 
-bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdentity identity,
-                       std::uint32_t width, std::uint32_t height, render::device::GraphicsDevice& graphicsDevice,
+bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdentity identity, std::uint32_t width,
+                        std::uint32_t height, render::device::GraphicsDevice& graphicsDevice,
                         render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector,
                         const SurfaceExplorer& explorer, const SurfaceChunkStream& stream,
                         const SurfaceNavigation& navigation, float temperatureKelvin, const SurfaceRelief& relief,

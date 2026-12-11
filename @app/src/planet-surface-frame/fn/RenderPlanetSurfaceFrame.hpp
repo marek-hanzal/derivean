@@ -29,15 +29,13 @@ struct PlanetSurfaceInput;
 struct SurfaceNavigation;
 class SurfaceTeleport;
 
-[[nodiscard]] bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdentity identity,
-                       std::uint32_t width, std::uint32_t height, render::device::GraphicsDevice& graphicsDevice,
-                                      render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector,
-                                      const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                      const engine::surfaceExplorer::SurfaceChunkStream& stream,
-                                      const SurfaceNavigation& navigation, float temperatureKelvin,
-                                      const engine::surfaceExplorer::SurfaceRelief& relief,
-                                      const render::world::PlanetSurfaceMap& surfaceMap,
-                                      const PlanetSurfaceInput& controls, SurfaceTeleport& teleport,
-                                      const render::world::SpaceSkyLayout& skyLayout);
+[[nodiscard]] bool renderSurfaceFrame(
+    SDL_Window* window, PresentedFrame* capture, FrameIdentity identity, std::uint32_t width, std::uint32_t height,
+    render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
+    ui::DiagnosticHud& inspector, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    const engine::surfaceExplorer::SurfaceChunkStream& stream, const SurfaceNavigation& navigation,
+    float temperatureKelvin, const engine::surfaceExplorer::SurfaceRelief& relief,
+    const render::world::PlanetSurfaceMap& surfaceMap, const PlanetSurfaceInput& controls, SurfaceTeleport& teleport,
+    const render::world::SpaceSkyLayout& skyLayout);
 
 } // namespace derivean::application

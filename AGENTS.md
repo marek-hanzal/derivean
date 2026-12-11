@@ -32,6 +32,10 @@ DeRivean is a desktop voxel physics sandbox. The public name is DeRivean and the
 - Credit every source the implementation builds on: papers, datasets, books, standards, documentation and libraries whose method or numbers we use. [Credits](docs/credits.md) lists each one with authors, year, title, where it was published (DOI or URL) and what it informs in the code. Add the entry in the same change that first uses the source; a change that uses an uncredited source is not finished. Cite the entry in the code comment or document that applies it.
 - Preserve unrelated workspace changes and report unverified platforms and workloads.
 
+## Inspect a running game
+
+Use the [local DeRivean MCP](docs/architecture.md#mcp-control) in this trusted project. Start with `game_instances` and use the same instance name for every `game_call`. For visual investigation, call `game_screenshot` first and open its local PNG path before reading measurements. Inspect the relevant projection, layer and overlays via `game_set_view`, then compare state and cells at the matching run, revision and split clock. Preserve the player's settings after inspection. If project tools are unavailable in the current thread, use `mise run mcp` over stdio from the checkout. Both `mise run play` and `mise run inspect` already enable MCP.
+
 ## Physics verification workflow
 
 - For a defect, write the smallest reproduction first. Run it on the broken revision and record the failing inputs and observed result. Repeat it after the fix, then widen coverage. For a new law, derive the expected result independently of the implementation. Check units, both sides of physical boundaries and conservation. Use controlled perturbations to test causality. Keep planetary appearance and calibration measurements separate from pass criteria.

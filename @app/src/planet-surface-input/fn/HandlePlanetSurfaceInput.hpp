@@ -14,6 +14,8 @@ class DiagnosticHud;
 
 namespace derivean::application {
 
+[[nodiscard]] bool handleHudVisibility(const SDL_Event& event, ui::DiagnosticHud& inspector);
+
 [[nodiscard]] std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(
     const SDL_Event& event, SDL_Window* window, ui::DiagnosticHud& inspector,
     engine::surfaceExplorer::SurfaceExplorer& explorer, PlanetSurfaceInput& input, bool navigationOpen = false);

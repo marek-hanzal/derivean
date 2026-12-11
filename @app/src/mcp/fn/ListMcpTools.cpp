@@ -61,15 +61,18 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "preserving the selected initial seed. Returns the resulting scene state."),
     });
     if (tools.setView) {
-        definitions.push_back(buildToolDefinition("game_set_view",
+        definitions.push_back(buildToolDefinition(
+            "game_set_view",
             "Set globe, flat map or surface. Layer and Voronoi, vector and edge options open the map. "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
     }
     if (tools.screenshot) {
-        definitions.push_back(buildToolDefinition("game_screenshot",
+        definitions.push_back(buildToolDefinition(
+            "game_screenshot",
             "Save the last presented game frame with its current HUD or render the confirmed headless state on demand. "
-            "Returns a local PNG path, worldRunIdentifier, snapshotRevision and elapsedClock. The last eight PNGs are kept until exit. Never advances time."));
+            "Returns a local PNG path, worldRunIdentifier, snapshotRevision and elapsedClock. The last eight PNGs are "
+            "kept until exit. Never advances time."));
     }
     if (tools.findPlanetEvents) {
         definitions.push_back(buildToolDefinition(

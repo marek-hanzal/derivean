@@ -36,9 +36,9 @@ bool McpSession::serve(const McpTools& tools) {
             return true;
         }
         if (!*finished) {
-            reply["result"] = {{"isError", true}, {"content", nlohmann::json::array({
-                {{"type","text"}, {"text", "Could not save local screenshot."}}
-            })}};
+            reply["result"] = {
+                {"isError", true},
+                {"content", nlohmann::json::array({{{"type", "text"}, {"text", "Could not save local screenshot."}}})}};
         }
         pendingReply = reply.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
         pendingReply.push_back('\n');

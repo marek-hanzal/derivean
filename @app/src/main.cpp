@@ -35,8 +35,7 @@ static int runApplication(int argumentCount, char** argumentValues) {
         return 1;
     }
     if (headless) {
-        const int result = derivean::application::runPlanetSurface(nullptr, launchMode, &mcp);
-        return result;
+        return derivean::application::runPlanetSurface(nullptr, launchMode, &mcp);
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());

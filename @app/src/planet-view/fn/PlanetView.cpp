@@ -28,9 +28,10 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
     }
     constexpr double radiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
     if (navigation.opened != view.mapOpen) {
-        const auto aspectRatio = input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight);
+        const auto aspectRatio =
+            input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight);
         setSurfaceNavigationOpen(view.mapOpen, session.window, navigation, session.controls, session.explorer,
-                                  radiusMeters, aspectRatio);
+                                 radiusMeters, aspectRatio);
         session.teleport->cancel();
         queuePlanetSurfaceMotion(session, SDL_GetTicksNS(), requestedSurfacePose(session));
     }

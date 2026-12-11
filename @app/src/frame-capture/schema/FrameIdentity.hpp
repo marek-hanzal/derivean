@@ -1,7 +1,7 @@
 #pragma once
 
-#include "time/schema/SimulationClock.hpp"
 #include "planet-view/schema/PlanetView.hpp"
+#include "time/schema/SimulationClock.hpp"
 #include <cstdint>
 
 namespace derivean::application {

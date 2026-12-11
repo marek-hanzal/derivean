@@ -14,9 +14,11 @@ struct McpTools;
 class McpSession {
   public:
     [[nodiscard]] bool open();
+
     [[nodiscard]] nlohmann::json capture(const PresentedFrame& frame) {
         return archive.save(frame, socket.privateDirectory());
     }
+
     void poll(const McpTools& tools);
 
   private:

@@ -31,11 +31,11 @@
 
 #include "planet-view/fn/PlanetView.hpp"
 #include <atomic>
-#include <csignal>
-#include <optional>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <exception>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -56,8 +56,8 @@ void stopSurface(int) {
 } // namespace
 
 int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession* mcp) try {
-    const auto viewport = window ? input::readDesktopViewport(window) :
-        std::optional{input::DesktopViewport{1440, 900, 1440, 900}};
+    const auto viewport =
+        window ? input::readDesktopViewport(window) : std::optional{input::DesktopViewport{1440, 900, 1440, 900}};
     input::DesktopEventQueue events;
     if (!viewport || (window && !events.initialize(window))) {
         std::fprintf(stderr, "[surface] Desktop initialization failed: %s\n", SDL_GetError());
@@ -86,11 +86,11 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         return true;
     };
     if (window && (!initializeGraphics() || !teleport.initialize(*graphicsDevice) ||
-        !inspector.initialize(*graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
-                              input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
-        !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls() ||
-        !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetLandingControls() ||
-        !inspector.initializePlanetGridControls())) {
+                   !inspector.initialize(*graphicsDevice, viewport->pixelWidth, viewport->pixelHeight,
+                                         input::computeWindowPixelDensity(*viewport), "ui/planet-surface.rml") ||
+                   !inspector.initializeImpactSeedControls() || !inspector.initializePlanetEventControls() ||
+                   !inspector.initializePlanetSurfaceInspector() || !inspector.initializePlanetLandingControls() ||
+                   !inspector.initializePlanetGridControls())) {
         std::fprintf(stderr, "[surface] Renderer initialization failed: %s\n", SDL_GetError());
         return 1;
     }
@@ -167,11 +167,13 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         }
         float localSurfaceTemperatureKelvin = 0.0f;
         const auto skyLayout = preparePlanetSurfaceFrame(session, realSeconds, localSurfaceTemperatureKelvin);
-        const FrameIdentity identity{session.worldRunIdentifier, session.snapshotRevision, session.timeline.confirmedClock, readPlanetView(session.navigation, inspector.visible())};
+        const FrameIdentity identity{session.worldRunIdentifier, session.snapshotRevision,
+                                     session.timeline.confirmedClock,
+                                     readPlanetView(session.navigation, inspector.visible())};
         return renderSurfaceFrame(window, mcp ? &frame : nullptr, identity, session.viewport.pixelWidth,
-             session.viewport.pixelHeight, *graphicsDevice, *renderer, inspector, session.explorer, session.stream,
-             session.navigation, localSurfaceTemperatureKelvin, session.terrain, session.surfaceMap, session.controls,
-             teleport, skyLayout);
+                                  session.viewport.pixelHeight, *graphicsDevice, *renderer, inspector, session.explorer,
+                                  session.stream, session.navigation, localSurfaceTemperatureKelvin, session.terrain,
+                                  session.surfaceMap, session.controls, teleport, skyLayout);
     };
     auto mcpTools = buildPlanetSurfaceMcpTools(session);
     mcpTools.screenshot = [&]() -> nlohmann::json {
