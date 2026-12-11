@@ -269,18 +269,18 @@ inline void verifyLocalCrustRemeltingAndCouplingEdgeCases(int& failureCount) {
         growCrossState.tectonicPlates.cells[0U].plateIdentifier != 0U;
 
     // Reverse crossing strictly inside advanceCrustEvolution (non-vacuous via control clone with
-    // enableCrustEvolution = false): Step 5 sees a convecting solid >= 5 km lithosphere (120 km mafic root near
-    // lockup with solid thickness ~5,003 m over 2,046 K mantle and a cooler Y21 laterally varying lower mantle driving
-    // horizontal flow) split by a ruptured equatorial fault into 4 moving plates (latching plateTectonicsOnsetAgeYears
-    // and incrementing nextPlateIdentifier to 5 on the control); then mafic root delamination inside
-    // advanceCrustEvolution reduces solid thickness below 5,000 m (~4,996 m), triggering Step 6 downward
-    // re-synchronization that clears plates, damage, and superseded Step 5 milestone/identifier state.
+    // enableCrustEvolution = false): Step 5 sees a convecting solid >= 5 km lithosphere (5,005 m basalt lid over
+    // 2,038 K mantle and a cooler Y21 laterally varying lower mantle driving horizontal flow) split by a ruptured
+    // equatorial fault into 4 moving plates (latching plateTectonicsOnsetAgeYears and incrementing nextPlateIdentifier
+    // to 5 on the control); then Moho-interface Stefan basal remelting inside advanceCrustEvolution reduces solid
+    // thickness below 5,000 m (~4,994 m), triggering Step 6 downward re-synchronization that clears plates, damage,
+    // and superseded Step 5 milestone state.
     SecularThermalConfiguration downwardConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel,
                                                       .enableMantleConvection = true};
     auto shrinkCrossState = initializeSecularThermalPlanet(downwardConfiguration);
     shrinkCrossState.cellInsolationWeightFactors.assign(cellCount, 0.25);
     const double lowerMass = lowerMantleMassFraction * (mantleTotalMassKilograms / grid->totalSurfaceAreaSquareMeters);
-    const double moltenBasaltMass = 120'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter;
+    const double moltenBasaltMass = 5'005.0 * oceanicBasaltDensityKilogramsPerCubicMeter;
     for (std::size_t cellIndex = 0U; cellIndex < shrinkCrossState.cells.size(); ++cellIndex) {
         auto& thermalCell = shrinkCrossState.cells[cellIndex];
         auto& crustCell = shrinkCrossState.crust.cells[cellIndex];
@@ -308,7 +308,7 @@ inline void verifyLocalCrustRemeltingAndCouplingEdgeCases(int& failureCount) {
         crustCell.oceanicBasaltMassPerSquareMeter = moltenBasaltMass;
         crustCell.oceanicBasaltRadiogenicMassPerSquareMeter = moltenBasaltMass;
         crustCell.crustColumnEnthalpyJoulesPerSquareMeter =
-            computeMantleColumnEnthalpyJoulesPerSquareMeter(2'169.165, moltenBasaltMass);
+            computeMantleColumnEnthalpyJoulesPerSquareMeter(1'800.0, moltenBasaltMass);
         refreshDerivedCrustCellProperties(crustCell);
         refreshCrustTemperatureAndRadiogenicFlux(crustCell, 0.0);
     }
@@ -324,7 +324,7 @@ inline void verifyLocalCrustRemeltingAndCouplingEdgeCases(int& failureCount) {
         mantleTotalMassKilograms - shrinkCrossState.crust.massLedger.totalOceanicBasaltMassKilograms;
     summarizeSecularThermalPlanet(shrinkCrossState, true);
     const std::uint32_t initialNextPlateIdentifier = shrinkCrossState.tectonicPlates.nextPlateIdentifier;
-    const double downwardCrossingStepSeconds = 3'000.0 * secondsPerYear;
+    const double downwardCrossingStepSeconds = 10'000.0 * secondsPerYear;
     auto stepFiveControlState = shrinkCrossState;
     stepFiveControlState.configuration.enableCrustEvolution = false;
     const bool stepFiveLatchedMilestone =

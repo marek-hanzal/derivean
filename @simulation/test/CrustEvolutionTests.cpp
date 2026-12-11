@@ -1,5 +1,8 @@
-// Cohesive crust-evolution integration & planetary benchmark test owner (317 lines): combines ridge/buoyancy/Stokes
+// Cohesive crust-evolution integration & planetary benchmark test owner (323 lines): combines ridge/buoyancy/Stokes
 // unit laws with the full 4.568 Gyr L=4 planetary differentiation, HPE, and isostatic hypsometry verification.
+#include "CrustAnatexisCouplingUnitTests.hpp"
+#include "CrustAnatexisUnitTests.hpp"
+#include "CrustBasalRemeltingUnitTests.hpp"
 #include "CrustEvolutionPhysicsUnitTests.hpp"
 #include "CrustEvolutionUnitTests.hpp"
 #include "HotspotVolcanismEdgeUnitTests.hpp"
@@ -310,6 +313,9 @@ int runCrustEvolutionTests() {
     verifyLocalCrustRemeltingAndCouplingEdgeCases(failureCount);
     verifyHotspotDecompressionVolcanismUnitLaws(failureCount);
     verifyHotspotVolcanismEdgeAndSaturationLaws(failureCount);
+    verifyCrustAnatexisUnitLaws(failureCount);
+    verifyCrustBasalRemeltingAndCoupledDelaminationLaws(failureCount);
+    verifyCrustAnatexisCouplingAndTransportUnitLaws(failureCount);
     verifyFullPlanetaryCrustEvolution(failureCount);
     return failureCount;
 }

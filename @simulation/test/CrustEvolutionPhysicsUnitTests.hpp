@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive crustal micro-physics test suite (388 lines): shares one coarse SCVT grid and plate/thermal fixture across
+// Cohesive crustal micro-physics test suite (389 lines): shares one coarse SCVT grid and plate/thermal fixture across
 // 10 focused independent checks (buoyancy/GPE, braking, rigid cratons, transform basalt, melt-through, mafic-donor
 // anatexis + ledger, spreading, quench receipts, and uncoupled oceanic summary).
 
@@ -246,11 +246,11 @@ inline void verifyCrustPhysicsRefinements(int& failureCount) {
     const double initialDelaminationEnthalpy = delaminationCrustEnthalpy + delaminationUpperEnthalpy;
     const double initialDelaminationRadiogenic = delaminationBasaltRadiogenic;
     const double removedMafic = applyMaficRootAnatecticFelsicExtraction(
-        4.0e19, 4.0e19, cellArea, 1.0 / cellArea, 9.80665, 1'200.0, 1.0e14, true,
+        4.0e19, 4.0e19, cellArea, 1.0 / cellArea, 9.80665, 1'700.0, 1.0e14, true,
         delaminationUpperEnthalpy / delaminationUpperMass, delaminationAvailableMantle, delaminationContinentalMass,
         delaminationCrustEnthalpy, delaminationBasaltRadiogenic, delaminationContinentalRadiogenic,
         delaminationUpperMass, delaminationUpperEnthalpy, delaminationUpperRadiogenic, delaminationSlabCooling,
-        anatecticFelsicAdded);
+        anatecticFelsicAdded, 1.0);
     const bool delaminationAndAnatexisConserved =
         removedMafic > 0.0 && anatecticFelsicAdded > 0.0 && delaminationContinentalRadiogenic > 0.0 &&
         std::abs((delaminationCrustEnthalpy + delaminationUpperEnthalpy) - initialDelaminationEnthalpy) <=
@@ -270,9 +270,10 @@ inline void verifyCrustPhysicsRefinements(int& failureCount) {
     summarizeCrustPlanetState(*unitGrid, 0.0, anatexisLedgerCrust);
     const double initialPlanetBasaltKilograms = anatexisLedgerCrust.massLedger.totalOceanicBasaltMassKilograms;
     anatexisLedgerCrust.massLedger.currentMantleMassKilograms -= initialPlanetBasaltKilograms;
+    const auto hotAnatexisThermal = makeColdThermal(1'600.0);
     const auto stationaryPlates = makeTwoHemispherePlates(0.0, tectonicPlates::PlateBoundaryKind::Interior);
     const bool anatexisStepSucceeded =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, stationaryPlates, 1'500.0, 9.80665, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, hotAnatexisThermal, stationaryPlates, 1'600.0, 9.80665, true,
                                          1.0e6 * secondsPerYear, 1.0e6 * secondsPerYear, anatexisLedgerCrust);
     const double basaltRemovedKilograms =
         initialPlanetBasaltKilograms - anatexisLedgerCrust.massLedger.totalOceanicBasaltMassKilograms;

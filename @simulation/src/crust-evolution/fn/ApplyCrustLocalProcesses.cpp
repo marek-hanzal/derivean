@@ -1,6 +1,7 @@
 #include "crust-evolution/fn/ApplyCrustLocalProcesses.hpp"
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
+#include "crust-evolution/fn/ApplyBasalCrustThermalRemelting.hpp"
 #include "crust-evolution/fn/ApplyCrustRootDelamination.hpp"
 #include "crust-evolution/fn/ApplyCrustThermalRemelting.hpp"
 #include "crust-evolution/fn/ApplyHotspotPlumeVolcanism.hpp"
@@ -79,12 +80,19 @@ bool applyCrustLocalProcessesAndFinalize(const sphere::VoronoiSphereGrid& grid,
             newUpperMantleRadiogenicKilograms =
                 thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter[cellIndex] * cellArea +
                 transportDeltas.upperMantleRadiogenicDeltaKilograms[cellIndex];
+            if (!std::isfinite(newUpperMantleMassKilograms) || newUpperMantleMassKilograms <= 0.0 ||
+                !std::isfinite(newUpperMantleEnthalpyJoules) || newUpperMantleEnthalpyJoules <= 0.0 ||
+                !isNonNegativeBudget(newUpperMantleRadiogenicKilograms)) {
+                return false;
+            }
         }
 
         const double postTransportTotalKilograms =
             newBasaltKilograms + newContinentalKilograms + clampedSedimentKilograms;
         const bool hasPostTransportCrust =
             postTransportTotalKilograms > minimumCrustMassColumnKilogramsPerSquareMeter * cellArea;
+        // Coupled mode derives live post-transport temperature strictly from conserved enthalpy; the uncoupled
+        // mass-only test mode (rejected whenever enthalpy/HPE is stored) evaluates each cell's prescribed temperature.
         const double postTransportCrustTemperatureKelvin =
             !hasPostTransportCrust
                 ? 0.0
@@ -101,6 +109,15 @@ bool applyCrustLocalProcessesAndFinalize(const sphere::VoronoiSphereGrid& grid,
             newBasaltRadiogenicKilograms, newContinentalRadiogenicKilograms, newSedimentRadiogenicKilograms,
             newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
             preQuenchCoverWeight, subcycleRates);
+        if (!applyBasalSuperLiquidusCrustRemelting(
+                thermalCells[cellIndex], postTransportCrustTemperatureKelvin, surfaceGravityMetersPerSecondSquared,
+                cellArea, inverseArea, subcycleDeltaSeconds, clampedElapsedEndSeconds, coupled,
+                availableMantleMassKilograms, newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms,
+                newAgeMass, newCrustEnthalpyJoules, newBasaltRadiogenicKilograms, newUpperMantleMassKilograms,
+                newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
+                transportDeltas.slabCoolingDeltaJoules[cellIndex], subcycleRates)) {
+            return false;
+        }
 
         const double effectivePlateArea = cellArea + transportDeltas.plateThermalAreaDeltaSquareMeters[cellIndex];
         const double advectedPlateAge =
@@ -126,47 +143,17 @@ bool applyCrustLocalProcessesAndFinalize(const sphere::VoronoiSphereGrid& grid,
             postPhasePlateAge, newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, cellArea,
             inverseArea, postPhaseCoverWeight, postHotspotCoverWeight);
 
-        // Pressure-gated arclogite & deep lower-crustal root delamination (Green & Ringwood 1967; Kay & Kay 1993;
-        // Lee & Anderson 2015; Rudnick & Gao 2003 Table 12). Vanishes identically at g = 0.
-        if (surfaceGravityMetersPerSecondSquared > 0.0) {
-            const double preDelaminationTotalKilograms =
-                newBasaltKilograms + newContinentalKilograms + clampedSedimentKilograms;
-            const double currentAgeForDelamination =
-                preDelaminationTotalKilograms > 0.0
-                    ? std::clamp(newAgeMass / preDelaminationTotalKilograms, 0.0, clampedElapsedEndSeconds)
-                    : 0.0;
-            double anatecticFelsicAddedKilograms = 0.0;
-            const double delaminatedMaficKilograms = applyMaficRootAnatecticFelsicExtraction(
-                newBasaltKilograms, preDelaminationTotalKilograms, cellArea, inverseArea,
-                surfaceGravityMetersPerSecondSquared, postTransportCrustTemperatureKelvin, subcycleDeltaSeconds,
-                coupled, upperSpecificEnthalpyJoulesPerKilogram, availableMantleMassKilograms, newContinentalKilograms,
-                newCrustEnthalpyJoules, newBasaltRadiogenicKilograms, newContinentalRadiogenicKilograms,
-                newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
-                transportDeltas.slabCoolingDeltaJoules[cellIndex], anatecticFelsicAddedKilograms);
-            const double restiteToMantleKilograms = delaminatedMaficKilograms - anatecticFelsicAddedKilograms;
-            newBasaltKilograms -= delaminatedMaficKilograms;
-            newAgeMass -= restiteToMantleKilograms * currentAgeForDelamination;
-            // Only the dense mafic restite returns to the mantle; the juvenile anatectic felsic melt differentiates
-            // strictly inside the crust and must not inflate directional crust<->mantle exchange totals.
-            subcycleRates.basaltToMantleRecycledDeltaKilograms += restiteToMantleKilograms;
-
-            // Felsic crust floats above dense mafic lower crust, so its base lithostatic pressure is set strictly by
-            // sediment + felsic overburden rather than underlying basalt roots (Kay & Kay 1993; Lee & Anderson 2015).
-            const double postMaficTotalKilograms =
-                newBasaltKilograms + newContinentalKilograms + clampedSedimentKilograms;
-            const double felsicBaseOverburdenKilograms = newContinentalKilograms + clampedSedimentKilograms;
-            const double delaminatedDeepKilograms = applyPressureGatedDelamination(
-                newContinentalKilograms, felsicBaseOverburdenKilograms, postMaficTotalKilograms, cellArea, inverseArea,
-                surfaceGravityMetersPerSecondSquared, deepLowerCrustDelaminationPressurePascals,
-                deepLowerCrustExcessPressureScalePascals, deepLowerCrustDelaminationTimescaleSeconds,
-                subcycleDeltaSeconds, deepLowerCrustDelaminationRadiogenicRetentionFraction, coupled,
-                upperSpecificEnthalpyJoulesPerKilogram, newCrustEnthalpyJoules, newContinentalRadiogenicKilograms,
-                newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
-                transportDeltas.slabCoolingDeltaJoules[cellIndex]);
-            newContinentalKilograms -= delaminatedDeepKilograms;
-            newAgeMass -= delaminatedDeepKilograms * currentAgeForDelamination;
-            subcycleRates.continentalToMantleRecycledDeltaKilograms += delaminatedDeepKilograms;
-            availableMantleMassKilograms += delaminatedDeepKilograms;
+        double preDelaminationCrustTemperatureKelvin = postTransportCrustTemperatureKelvin;
+        if (!applyLocalCrustRootDelaminationAndAnatexis(
+                thermalCells[cellIndex], postTransportCrustTemperatureKelvin, surfaceGravityMetersPerSecondSquared,
+                cellArea, inverseArea, subcycleDeltaSeconds, clampedElapsedEndSeconds, coupled,
+                upperSpecificEnthalpyJoulesPerKilogram, availableMantleMassKilograms, newBasaltKilograms,
+                newContinentalKilograms, clampedSedimentKilograms, newAgeMass, newCrustEnthalpyJoules,
+                newBasaltRadiogenicKilograms, newContinentalRadiogenicKilograms, newUpperMantleMassKilograms,
+                newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
+                transportDeltas.slabCoolingDeltaJoules[cellIndex], preDelaminationCrustTemperatureKelvin,
+                subcycleRates)) {
+            return false;
         }
 
         const double finalTotalKilograms = newBasaltKilograms + newContinentalKilograms + clampedSedimentKilograms;
@@ -220,7 +207,7 @@ bool applyCrustLocalProcessesAndFinalize(const sphere::VoronoiSphereGrid& grid,
                 hasSolidCrust
                     ? computeCrustMeanTemperatureFromMassAndEnthalpyKelvin(finalTotalKilograms * inverseArea,
                                                                            cell.crustColumnEnthalpyJoulesPerSquareMeter,
-                                                                           postTransportCrustTemperatureKelvin)
+                                                                           preDelaminationCrustTemperatureKelvin)
                     : 0.0;
         } else if (!hasSolidCrust) {
             cell.crustMeanTemperatureKelvin = 0.0;

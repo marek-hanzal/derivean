@@ -3,6 +3,7 @@
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "crust-evolution/fn/ApplyCrustSubcycleTransport.hpp"
 #include "crust-evolution/fn/EvaluateCrustBoundaries.hpp"
+#include "crust-evolution/fn/EvaluateCrustRootAnatexis.hpp"
 #include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
 #include "crust-evolution/fn/PlanCrustEdgeTransport.hpp"
 #include "crust-evolution/fn/PrepareCrustSubcycleWorkspace.hpp"
@@ -43,7 +44,8 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
         !std::isfinite(meanMantlePotentialTemperatureKelvin) || !std::isfinite(surfaceGravityMetersPerSecondSquared) ||
         surfaceGravityMetersPerSecondSquared < 0.0 || !std::isfinite(stepDeltaSeconds) || stepDeltaSeconds < 0.0 ||
         !std::isfinite(elapsedEndSeconds) || !std::isfinite(plateState.maximumPlateSpeedMetersPerSecond) ||
-        plateState.maximumPlateSpeedMetersPerSecond < 0.0 || !areCrustInputColumnsValid(crustState)) {
+        plateState.maximumPlateSpeedMetersPerSecond < 0.0 || !areCrustInputColumnsValid(crustState) ||
+        !areCrustThermalCellsValid(thermalCells)) {
         return false;
     }
 
@@ -54,14 +56,7 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
     MantleCrustThermalCoupling workingCoupling{};
     MantleCrustThermalCoupling* workingCouplingPointer = nullptr;
     if (thermalCoupling != nullptr) {
-        if (!std::isfinite(thermalCoupling->lowerMantleColumnMassKilogramsPerSquareMeter) ||
-            thermalCoupling->lowerMantleColumnMassKilogramsPerSquareMeter <= 0.0 ||
-            !std::isfinite(thermalCoupling->instantaneousRadiogenicPowerWattsPerKilogram) ||
-            thermalCoupling->instantaneousRadiogenicPowerWattsPerKilogram < 0.0 ||
-            thermalCoupling->upperMantleColumnMassesKilogramsPerSquareMeter.size() != cellCount ||
-            thermalCoupling->upperMantleEnthalpiesJoulesPerSquareMeter.size() != cellCount ||
-            thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter.size() != cellCount ||
-            thermalCoupling->lowerMantleRadiogenicMassesPerSquareMeter.size() != cellCount) {
+        if (!areCoupledMantleReservoirsValid(cellCount, *thermalCoupling)) {
             return false;
         }
         candidateUpperMasses.assign(thermalCoupling->upperMantleColumnMassesKilogramsPerSquareMeter.begin(),
