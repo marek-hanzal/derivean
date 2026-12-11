@@ -21,6 +21,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
 
     const auto calendar = readPlanetCalendarDate(input.confirmedClock);
     const auto& moon = input.skyObservation.moon;
+    const auto& lunarPosition = input.astronomy.moon.earthCenteredPositionMeters;
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);
     const double progressFraction = computePlanetGenerationProgressFraction(input.confirmedClock);
 
@@ -87,6 +88,11 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             }},
         }},
         {"moon", {
+            {"earthCenteredPositionMeters", {
+                lunarPosition.coordinateX,
+                lunarPosition.coordinateY,
+                lunarPosition.coordinateZ,
+            }},
             {"phase", ui::nameOfLunarPhase(moon.phase)},
             {"illuminatedFraction", moon.illuminatedFraction},
             {"distanceMeters", moon.distanceMeters},

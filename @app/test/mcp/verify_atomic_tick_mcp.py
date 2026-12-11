@@ -40,6 +40,12 @@ def verify_atomic_ticks(binary):
         assert direct["status"] == "ready" and direct["completedTicks"] == 1
         for field in ("elapsedClock", "sun", "moon", "eclipse"):
             assert direct[field] == previous[field]
+        client.call("game_set_view", {"projection": "globe"})
+        globe = client.call("game_get_state")
+        assert globe["snapshotRevision"] == direct["snapshotRevision"]
+        assert globe["moon"]["earthCenteredPositionMeters"] == previous["moon"]["earthCenteredPositionMeters"]
+        assert globe["moon"]["phase"] == previous["moon"]["phase"]
+        assert globe["moon"]["distanceMeters"] != direct["moon"]["distanceMeters"]
         print("Paused snapshots and astronomy agree for one 200 Myr tick and two 100 Myr ticks")
 
 

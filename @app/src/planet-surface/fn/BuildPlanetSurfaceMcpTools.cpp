@@ -39,6 +39,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "Read the last committed planet snapshot. Seed and cellCount identify the selected inputs. "
             "The inspector, map and cell queries use that same Voronoi grid. Astronomy and cell geometry "
             "are available. Material, temperature, relief evolution and tectonics have no model yet. "
+            "For comparisons across views, use moon.earthCenteredPositionMeters in planet-fixed axes. "
+            "The phase name is geocentric. The other moon readings use the current observer. "
             "acceptedTicks includes one pending tick, if any. completedTicks counts atomic publications. "
             "Generation stops at generationEndSeconds. Live jumps are limited to one Julian year.",
         .readState =
