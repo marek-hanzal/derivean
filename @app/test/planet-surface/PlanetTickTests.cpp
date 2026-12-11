@@ -1,0 +1,193 @@
+#include "GpuContractTests.hpp"
+
+#include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
+#include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
+#include "planet-surface/fn/CompletePlanetTick.hpp"
+#include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
+#include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
+#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
+#include "secular-thermal/fn/StepSecularThermalPlanet.hpp"
+#include "simulation-tick/fn/SimulationTick.hpp"
+#include "sphere/constant/PlanetaryGridResolution.hpp"
+
+#include <cstdio>
+#include <limits>
+
+namespace derivean::application::test {
+
+namespace {
+using namespace engine::surfaceExplorer;
+using namespace simulation::time;
+using namespace simulation::secularThermal;
+
+bool verifyAtomicPublication() {
+    SurfacePlayerCollision collision;
+    SurfaceCoolingWorker worker;
+    SurfaceTeleport teleport;
+    PlanetSurfaceSessionState session;
+    session.coolingWorker = &worker;
+    session.collision = &collision;
+    session.teleport = &teleport;
+    session.hasLanded = true;
+    session.navigation.globeSubdivisionLevel = simulation::sphere::coarsePostImpactSubdivisionLevel;
+    session.orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
+    session.secularThermalState =
+        initializeSecularThermalPlanet({.subdivisionLevel = session.navigation.globeSubdivisionLevel});
+    const auto initialRadiation = session.secularThermalState.ledger.cumulativeRadiatedEnergyJoules;
+
+    constexpr SimulationClock endpoint{0.375};
+    auto thermal = session.secularThermalState;
+    if (!advanceSecularThermalPlanet(thermal, endpoint.epochSeconds) ||
+        !queueSurfaceMotion(session.motion, {{}, {.forward = 1.0, .jump = true}})) {
+        return false;
+    }
+    const auto begin = [&]() {
+        session.pendingMotion = beginSurfaceMotion(session.motion);
+        session.pendingExplorer = session.explorer;
+        session.pendingPublication = SurfaceCoolingSnapshot{endpoint, thermal, 0.0, session.worldRunIdentifier};
+        session.failed = false;
+        return engine::acceptSimulationTick(session.timeline, endpoint);
+    };
+    if (!begin()) {
+        return false;
+    }
+    completePlanetTick(session);
+    if (!session.computing || session.pendingExplorer.altitudeMeters <= 0.0 ||
+        !session.pendingMotion->timeline.inputs.empty() ||
+        session.pendingMotion->timeline.confirmed.epochSeconds >= endpoint.epochSeconds) {
+        return false;
+    }
+    // A bad worker result discovered after a whole batch of successful
+    // collision steps invalidates both candidates and the attempted tick.
+    session.pendingPublication->secularThermal->lastAdvanceSucceeded = false;
+    completePlanetTick(session);
+    if (!session.failed || session.computing || session.pendingPublication ||
+        !areSimulationClocksEqual(session.timeline.confirmedClock, {}) ||
+        !areSimulationClocksEqual(session.timeline.targetClock, {}) || session.snapshotRevision != 1 ||
+        session.timeline.acceptedTicks != 0 || session.timeline.completedTicks != 0 ||
+        session.secularThermalState.elapsedSeconds != 0.0 ||
+        session.secularThermalState.ledger.cumulativeRadiatedEnergyJoules != initialRadiation ||
+        session.explorer.altitudeMeters != 0.0 || session.explorer.chartMeters != glm::dvec2{} ||
+        session.motion.inputs.size() != 1 || !session.motion.inputs.front().motion.jump) {
+        return false;
+    }
+
+    auto control = session.explorer;
+    auto controlInputs = session.motion;
+    SurfacePlayerCollision controlCollision;
+    if (wakeSurfaceMotion(controlInputs, control, controlCollision, {endpoint}, planetReferenceRadiusMeters,
+                          simulation::gravity::standardGravityMetersPerSecondSquared, 100000.0,
+                          &session.terrain) != SimulationProgress::CaughtUp ||
+        !begin()) {
+        return false;
+    }
+    for (int attempt = 0; attempt < 5 && session.pendingPublication; ++attempt) {
+        completePlanetTick(session);
+    }
+    return !session.failed && !session.computing && session.snapshotRevision == 2 &&
+           session.timeline.completedTicks == 1 && session.motion.inputs.empty() &&
+           areSimulationClocksEqual(session.timeline.confirmedClock, endpoint) &&
+           session.explorer.chartMeters == control.chartMeters &&
+           session.explorer.radialVelocityMetersPerSecond == control.radialVelocityMetersPerSecond &&
+           session.secularThermalState.ledger.cumulativeRadiatedEnergyJoules ==
+               thermal.ledger.cumulativeRadiatedEnergyJoules;
+}
+
+void prepareLiveWorld(PlanetSurfaceSessionState& session, SurfacePlayerCollision& collision) {
+    session.collision = &collision;
+    session.hasLanded = true;
+    session.orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
+    const auto origin = simulation::chronology::planetGenerationEnd;
+    session.timeline.confirmedClock = session.timeline.targetClock = session.motion.confirmed = origin;
+    session.secularThermalState.elapsedSeconds = toApproximateTotalSeconds(origin);
+}
+
+bool verifyInputDuringTick() {
+    PlanetSurfaceSessionState session;
+    SurfacePlayerCollision collision;
+    prepareLiveWorld(session, collision);
+    const auto origin = session.timeline.confirmedClock;
+    for (int index = 1; index <= 24; ++index) {
+        if (!queueSurfaceMotion(session.motion, {advanceSimulationClock(origin, index / 4096.0), {}, index / 32.0})) {
+            return false;
+        }
+    }
+    applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Live});
+    const auto period = SDL_NS_PER_SECOND / 128;
+    advanceLivePlanetClock(session, session.liveOriginNanoseconds + period);
+    if (!session.computing || session.timeline.completedTicks != 0 ||
+        session.explorer.yawRadians != SurfaceExplorer{}.yawRadians || session.motion.inputs.size() != 24 ||
+        session.pendingPublication) {
+        return false;
+    }
+    SDL_Event event{};
+    auto pose = requestedSurfacePose(session);
+    pose.yawRadians = 1.0;
+    queuePlanetSurfaceMotion(session, event, pose);
+    pollPlanetCoolingWorker(session);
+    if (session.computing || session.timeline.completedTicks != 1 || session.explorer.yawRadians != 0.75 ||
+        session.motion.inputs.size() != 1) {
+        return false;
+    }
+    advanceLivePlanetClock(session, session.liveOriginNanoseconds + period * 2);
+    return session.timeline.completedTicks == 2 && session.explorer.yawRadians == 1.0 && session.motion.inputs.empty();
+}
+
+bool verifyLiveSource(int frequency, SurfaceExplorer& explorer) {
+    PlanetSurfaceSessionState session;
+    SurfacePlayerCollision collision;
+    prepareLiveWorld(session, collision);
+    session.controls.lookCaptured = true;
+    applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Live});
+    const auto start = session.liveOriginNanoseconds;
+    ui::DiagnosticHud inspector;
+    const auto key = [&](SDL_EventType type, std::uint64_t elapsedNanoseconds) {
+        SDL_Event event{};
+        event.key.type = type;
+        event.key.timestamp = start + elapsedNanoseconds;
+        event.key.scancode = SDL_SCANCODE_W;
+        event.key.key = SDLK_W;
+        auto pose = requestedSurfacePose(session);
+        static_cast<void>(handlePlanetSurfaceInput(event, nullptr, inspector, pose, session.controls));
+        queuePlanetSurfaceMotion(session, event, pose);
+    };
+    bool pressed = false;
+    bool released = false;
+    for (int frame = 1; frame <= frequency; ++frame) {
+        const auto elapsed = static_cast<std::uint64_t>(frame) * SDL_NS_PER_SECOND / frequency;
+        if (elapsed > 200'000'000 && elapsed < 700'000'000) {
+            continue;
+        }
+        if (!pressed && elapsed >= 213'000'000) {
+            key(SDL_EVENT_KEY_DOWN, 213'000'000);
+            pressed = true;
+        }
+        if (!released && elapsed >= 617'000'000) {
+            key(SDL_EVENT_KEY_UP, 617'000'000);
+            released = true;
+        }
+        advanceLivePlanetClock(session, start + elapsed);
+    }
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        advanceLivePlanetClock(session, start + SDL_NS_PER_SECOND);
+    }
+    applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Pause});
+    advanceLivePlanetClock(session, start + 600 * SDL_NS_PER_SECOND);
+    explorer = session.explorer;
+    return session.timeline.completedTicks == 128 && session.timeline.acceptedTicks == 128 &&
+           session.snapshotRevision == 129 && glm::length(explorer.chartMeters) > 1.0 &&
+           areSimulationClocksEqual(session.timeline.confirmedClock,
+                                    advanceSimulationClock(simulation::chronology::planetGenerationEnd, 1.0));
+}
+} // namespace
+
+bool verifyPlanetTicks() {
+    const bool atomic = verifyAtomicPublication();
+    const bool sealed = verifyInputDuringTick();
+    SurfaceExplorer slow, regular, fast;
+    const bool replay = verifyLiveSource(30, slow) && verifyLiveSource(60, regular) && verifyLiveSource(144, fast) &&
+                        slow.chartMeters == regular.chartMeters && regular.chartMeters == fast.chartMeters;
+    std::printf("[planet-ticks] rollback and retry=%d paced replay=%d sealed inputs=%d\n", atomic, replay, sealed);
+    return atomic && sealed && replay;
+}
+} // namespace derivean::application::test

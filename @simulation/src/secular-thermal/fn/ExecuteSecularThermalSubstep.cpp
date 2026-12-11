@@ -14,6 +14,7 @@
 #include "secular-thermal/fn/CouplePlateAndCrustForcings.hpp"
 #include "secular-thermal/fn/EvaluateCoreEnthalpy.hpp"
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
+#include "secular-thermal/fn/ResolveCrustFormation.hpp"
 #include "secular-thermal/fn/SolveCoupledCoreMantleTransfer.hpp"
 #include "secular-thermal/fn/UpdateSecularEnergyLedger.hpp"
 
@@ -119,7 +120,6 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
 
     // 5. Advance tectonic plates, couple same-segmentation crust forcings, and advance unified 3-layer crustal
     //    evolution exchanging conserved mass, enthalpy, and radiogenic HPE with candidate upper mantle.
-    //    Every cell/edge is governed strictly by its own local thermal & mechanical state (no global lockup switch).
     const double nextElapsedYears = exactEndElapsedSeconds / chronology::secondsPerJulianYear;
     const bool enableCrust = state.configuration.enableTectonicPlates && state.configuration.enableCrustEvolution;
     scratch.candidateTectonicPlates = state.tectonicPlates;
@@ -140,13 +140,13 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
     if (!crustEvolution::advanceCrustEvolutionPlanetState(
             grid, scratch.candidateCells, scratch.candidateTectonicPlates, preCrustMeanTemperature,
             state.configuration.surfaceGravityMetersPerSecondSquared, enableCrust, stepDeltaSeconds,
-            exactEndElapsedSeconds, scratch.candidateCrust, &thermalCoupling, &scratch.crustSubcycleWorkspace)) {
+            exactEndElapsedSeconds, scratch.candidateCrust, &thermalCoupling, &scratch.crustSubcycleWorkspace) ||
+        (enableCrust && !resolvedCrustExchange(state, scratch.candidateCrust))) {
         return false;
     }
 
     // 6. Re-invert post-crust-exchange upper-mantle temperatures, refresh convection velocities & viscosities so
-    //    committed velocities/potentials/viscosities/masses are mutually consistent, and validate the 5-reservoir
-    //    ledger.
+    //    committed velocities are consistent, and validate the five-reservoir ledger.
     CandidateThermalAggregation aggregation{};
     if (!finalizeCandidateThermalCellsAndEnergy(state, stepDeltaSeconds, scratch, aggregation)) {
         return false;

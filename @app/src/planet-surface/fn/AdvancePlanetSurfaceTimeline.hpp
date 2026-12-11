@@ -6,13 +6,12 @@
 
 namespace derivean::application {
 
-void requestPlanetCooling(PlanetSurfaceSessionState& session, const simulation::time::SimulationClock& clock);
 [[nodiscard]] const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds);
 void startPlayerGenerationSession(PlanetSurfaceSessionState& session);
 void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet);
 void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::DesktopTimeControl& timeControl);
 void switchPlanetImpactSeed(PlanetSurfaceSessionState& session, ImpactSeedStep step);
 void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session);
-void advanceLivePlanetClock(PlanetSurfaceSessionState& session, double realSeconds);
+void advanceLivePlanetClock(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds);
 
 } // namespace derivean::application

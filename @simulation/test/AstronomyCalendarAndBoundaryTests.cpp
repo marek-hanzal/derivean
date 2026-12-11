@@ -89,47 +89,17 @@ int runAstronomyCalendarAndBoundaryTests() {
         const auto generationGoal =
             chronology::planPlanetAdvance(lateGeneration, 10.0e9 * chronology::secondsPerJulianYear);
         const auto liveGoal = chronology::planPlanetAdvance(boundary, 64.125);
-        const auto intermediate = chronology::nextPlanetAdvancePublication(boundary, *liveGoal);
-        const auto final = chronology::nextPlanetAdvancePublication(intermediate, *liveGoal);
-        const double oneYearStep =
-            chronology::computeLiveTimelapsePublicationStepSeconds(chronology::secondsPerJulianYear);
         const auto oneYearGoal = chronology::planPlanetAdvance(boundary, chronology::secondsPerJulianYear);
-        int oneYearFrames = 0;
-        time::SimulationClock timelapseCursor = boundary;
-        while (oneYearGoal && time::compareSimulationClocks(timelapseCursor, *oneYearGoal) < 0 && oneYearFrames < 200) {
-            timelapseCursor = chronology::nextPlanetAdvancePublication(timelapseCursor, *oneYearGoal, oneYearStep);
-            ++oneYearFrames;
-        }
-        constexpr double justOverThreeHoursSeconds = 10'801.0;
-        const double justOverThreeHoursStep =
-            chronology::computeLiveTimelapsePublicationStepSeconds(justOverThreeHoursSeconds);
-        const auto justOverThreeHoursGoal = chronology::planPlanetAdvance(boundary, justOverThreeHoursSeconds);
-        int justOverThreeHoursFrames = 0;
-        double lastJustOverThreeHoursDelta = 0.0;
-        time::SimulationClock justOverThreeHoursCursor = boundary;
-        while (justOverThreeHoursGoal &&
-               time::compareSimulationClocks(justOverThreeHoursCursor, *justOverThreeHoursGoal) < 0 &&
-               justOverThreeHoursFrames < 200) {
-            const auto next = chronology::nextPlanetAdvancePublication(justOverThreeHoursCursor,
-                                                                       *justOverThreeHoursGoal, justOverThreeHoursStep);
-            lastJustOverThreeHoursDelta = time::computeSimulationClockDifferenceSeconds(next, justOverThreeHoursCursor);
-            justOverThreeHoursCursor = next;
-            ++justOverThreeHoursFrames;
-        }
         requireSimulationCondition(
             failureCount,
-            generationGoal &&
-                time::areSimulationClocksEqual(
-                    chronology::nextPlanetAdvancePublication(lateGeneration, *generationGoal), boundary) &&
-                time::computeSimulationClockDifferenceSeconds(intermediate, boundary) == 60.0 &&
-                time::computeSimulationClockDifferenceSeconds(final, intermediate) == 4.125 && oneYearGoal &&
-                oneYearFrames == chronology::maximumLiveTimelapsePublicationFrames &&
-                time::areSimulationClocksEqual(timelapseCursor, *oneYearGoal) && justOverThreeHoursGoal &&
-                justOverThreeHoursFrames == chronology::maximumLiveTimelapsePublicationFrames &&
-                std::abs(lastJustOverThreeHoursDelta - justOverThreeHoursStep) < 1.0e-6 &&
-                time::areSimulationClocksEqual(justOverThreeHoursCursor, *justOverThreeHoursGoal),
-            "Fast-forward publishes a steady uniform timelapse (60 s minimum, exact 180 frames above 3 h through +1 "
-            "yr) and stops at the exact endpoint");
+            generationGoal && liveGoal && oneYearGoal &&
+                time::areSimulationClocksEqual(chronology::nextPlanetProgressTarget(lateGeneration, *generationGoal),
+                                               boundary) &&
+                time::computeSimulationClockDifferenceSeconds(chronology::nextPlanetProgressTarget(boundary, *liveGoal),
+                                                              boundary) == 64.125 &&
+                time::areSimulationClocksEqual(chronology::nextPlanetProgressTarget(boundary, *oneYearGoal),
+                                               *oneYearGoal),
+            "Generation stops at the boundary and live advances request only their exact endpoint");
 
         const auto boundarySky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, boundary);
         const auto priorSky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, before);

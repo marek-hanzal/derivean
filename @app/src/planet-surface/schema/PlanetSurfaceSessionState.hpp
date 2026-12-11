@@ -15,8 +15,10 @@
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
+#include "simulation-tick/schema/SimulationTimeline.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-motion/schema/SurfaceMotionDraft.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "time/schema/SimulationClock.hpp"
@@ -58,11 +60,17 @@ struct PlanetSurfaceSessionState {
     render::world::PlanetSurfaceMap surfaceMap{};
     std::vector<engine::planetEvent::PlanetEvent> planetEvents{};
 
-    simulation::time::SimulationClock confirmedClock{};
-    simulation::time::SimulationClock targetClock{};
+    engine::SimulationTimeline timeline{};
+    engine::surfaceExplorer::SurfaceMotionTimeline motion{};
+    std::optional<SurfaceCoolingSnapshot> pendingPublication;
+    engine::surfaceExplorer::SurfaceExplorer pendingExplorer{};
+    std::optional<engine::surfaceExplorer::SurfaceMotionDraft> pendingMotion;
+    simulation::time::SimulationClock progressClock{};
+    std::uint64_t liveOriginNanoseconds = 0;
+    std::uint64_t liveTicksIssued = 0;
+    simulation::time::SimulationClock liveOriginClock{};
     simulation::time::SimulationClock requestedClock{};
     simulation::time::SimulationClock astronomyClock{};
-    double liveAdvancePublicationStepSeconds = simulation::chronology::minimumLiveTimelapsePublicationSeconds;
     simulation::astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
     simulation::astronomy::PlanetSkyAstronomyState astronomy{};
 

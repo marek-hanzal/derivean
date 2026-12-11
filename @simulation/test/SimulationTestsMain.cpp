@@ -33,12 +33,15 @@ int runTidalRotationIntegralTests();
 int runTidalDeepEpochPrecisionTests();
 int runTidalClampedFloorContinuityTests();
 int runSimulationClockTickAndToleranceTests();
+int runHotspotPlumeRootTests();
+int runSimulationWakeReplayTests();
 int runSimulationClockRolloverContinuityTests();
 int runSignedClockOffsetContinuityTests();
 int runLunarAstronomyTests();
 int runSolarCoronaTests();
 int runSynchronousTidalSpinTests();
 int runCrustStepSensitivityTests();
+int runMechanicalOnsetConvergenceTests();
 int runTectonicPlatesTimelineTests();
 int runCrustEvolutionTimelineTests();
 int runPlanetaryIsostasyTimelineTests();
@@ -63,7 +66,11 @@ constexpr SimulationTestSuite simulationTestSuites[]{
      .integration = runSecularThermalCanonicalTests,
      .extended = runSecularThermalCanonicalTimelineTests},
     {.name = "secularThermalAtomicity", .integration = runSecularThermalAtomicityTests},
-    {.name = "crustStepSensitivity", .integration = runCrustStepSensitivityTests},
+    {.name = "crustStepSensitivity",
+     .core = runHotspotPlumeRootTests,
+     .integration = runCrustStepSensitivityTests,
+     .extended = runMechanicalOnsetConvergenceTests},
+    {.name = "simulationWake", .integration = runSimulationWakeReplayTests},
     {.name = "voronoiSphereGrid", .core = runVoronoiSphereGridTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},

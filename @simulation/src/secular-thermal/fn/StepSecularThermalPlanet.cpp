@@ -8,8 +8,11 @@
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
 #include "secular-thermal/fn/ExecuteSecularThermalSubstep.hpp"
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
+#include "secular-thermal/fn/ResolveCrustFormation.hpp"
 #include "secular-thermal/fn/SummarizeSecularThermalPlanet.hpp"
 #include "secular-thermal/schema/SecularThermalSubstepWorkspace.hpp"
+
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -81,135 +84,95 @@ namespace {
         limitSeconds = std::min(limitSeconds, std::max(convectiveStepSeconds, 1.0));
     }
 
-    return limitSeconds;
+    return std::min(limitSeconds, crustFormationStepSeconds(state));
+}
+
+// A single path for canonical steps and the final observer-only remainder.
+// Re-evaluate the physical limits after every accepted subdivision.
+time::SimulationProgress integratePlanet(SecularThermalPlanetState& state, double targetElapsedSeconds,
+                                         std::size_t stepBudget, bool includeRemainder,
+                                         std::stop_token cancellationToken) {
+    using time::SimulationProgress;
+    if (!validateStateAndTarget(state, targetElapsedSeconds)) {
+        return SimulationProgress::Rejected;
+    }
+    if (cancellationToken.stop_requested()) {
+        return SimulationProgress::Cancelled;
+    }
+    if (state.elapsedSeconds == targetElapsedSeconds) {
+        return SimulationProgress::CaughtUp;
+    }
+
+    const auto orbitConfiguration = astronomy::makePostImpactOrbitConfiguration();
+    auto interiorConfiguration = state.configuration.interiorConfiguration;
+    interiorConfiguration.enableRadiogenicDecay = state.configuration.enableRadiogenicHeating;
+    SecularThermalSubstepWorkspace scratch(state.cells.size());
+    const auto finish = [&](SimulationProgress progress) {
+        summarizeSecularThermalPlanet(state, false);
+        return progress;
+    };
+    while (state.elapsedSeconds < targetElapsedSeconds) {
+        double nextElapsed = state.elapsedSeconds + selectCanonicalSubstepDurationSeconds(state);
+        if (nextElapsed > targetElapsedSeconds) {
+            if (!includeRemainder) {
+                break;
+            }
+            nextElapsed = targetElapsedSeconds;
+        }
+        if (stepBudget == 0) {
+            return finish(SimulationProgress::Pending);
+        }
+        // A failed attempt leaves all ledgers and the simulation clock at the last accepted instant.
+        for (int attempt = 0;; ++attempt) {
+            if (cancellationToken.stop_requested()) {
+                return finish(SimulationProgress::Cancelled);
+            }
+            const double durationSeconds = nextElapsed - state.elapsedSeconds;
+            if (durationSeconds <= 0.0 || attempt > 8) {
+                return finish(SimulationProgress::Rejected);
+            }
+            if (executeSecularThermalSubstep(state, durationSeconds, nextElapsed, orbitConfiguration,
+                                             interiorConfiguration, scratch)) {
+                break;
+            }
+            nextElapsed = state.elapsedSeconds + 0.5 * durationSeconds;
+        }
+        --stepBudget;
+    }
+    return finish(SimulationProgress::CaughtUp);
 }
 
 } // namespace
 
+time::SimulationProgress wakeSecularThermalPlanet(SecularThermalPlanetState& canonicalState,
+                                                  time::SimulationAdvance request, std::stop_token cancellationToken) {
+    using namespace time;
+    if (!isFiniteSimulationClock(request.target) || compareSimulationClocks(request.target, {}) < 0) {
+        return SimulationProgress::Rejected;
+    }
+    return integratePlanet(canonicalState, toApproximateTotalSeconds(request.target), request.stepBudget, false,
+                           cancellationToken);
+}
+
 bool advanceSecularThermalCanonicalSteps(SecularThermalPlanetState& canonicalState, double targetElapsedSeconds,
                                          std::stop_token cancellationToken) {
-    if (!validateStateAndTarget(canonicalState, targetElapsedSeconds)) {
-        canonicalState.lastAdvanceSucceeded = false;
-        return false;
-    }
-    if (cancellationToken.stop_requested()) {
-        summarizeSecularThermalPlanet(canonicalState, false);
-        canonicalState.lastAdvanceSucceeded = false;
-        return false;
-    }
-    if (targetElapsedSeconds == canonicalState.elapsedSeconds) {
-        summarizeSecularThermalPlanet(canonicalState, false);
-        canonicalState.lastAdvanceSucceeded = true;
-        return true;
-    }
-
-    const auto orbitConfiguration = astronomy::makePostImpactOrbitConfiguration();
-    auto interiorConfiguration = canonicalState.configuration.interiorConfiguration;
-    interiorConfiguration.enableRadiogenicDecay = canonicalState.configuration.enableRadiogenicHeating;
-    SecularThermalSubstepWorkspace scratch(canonicalState.cells.size());
-
-    while (canonicalState.elapsedSeconds < targetElapsedSeconds) {
-        if (cancellationToken.stop_requested()) {
-            summarizeSecularThermalPlanet(canonicalState, false);
-            canonicalState.lastAdvanceSucceeded = false;
-            return false;
-        }
-        double candidateStepSeconds = selectCanonicalSubstepDurationSeconds(canonicalState);
-        double nextElapsed = canonicalState.elapsedSeconds + candidateStepSeconds;
-        if (nextElapsed <= canonicalState.elapsedSeconds) {
-            summarizeSecularThermalPlanet(canonicalState, false);
-            canonicalState.lastAdvanceSucceeded = false;
-            return false;
-        }
-        if (nextElapsed > targetElapsedSeconds) {
-            break;
-        }
-
-        // Deterministic substep halving fallback when advection subcycle budget or solver tolerance rejects a step.
-        bool stepSucceeded = false;
-        for (int halvingAttempt = 0; halvingAttempt <= 8; ++halvingAttempt) {
-            if (cancellationToken.stop_requested()) {
-                summarizeSecularThermalPlanet(canonicalState, false);
-                canonicalState.lastAdvanceSucceeded = false;
-                return false;
-            }
-            const double effectiveStepSeconds = nextElapsed - canonicalState.elapsedSeconds;
-            if (effectiveStepSeconds > 0.0 &&
-                executeSecularThermalSubstep(canonicalState, effectiveStepSeconds, nextElapsed, orbitConfiguration,
-                                             interiorConfiguration, scratch)) {
-                stepSucceeded = true;
-                break;
-            }
-            candidateStepSeconds *= 0.5;
-            nextElapsed = canonicalState.elapsedSeconds + candidateStepSeconds;
-            if (candidateStepSeconds <= 0.0 || nextElapsed <= canonicalState.elapsedSeconds) {
-                break;
-            }
-        }
-        if (!stepSucceeded) {
-            summarizeSecularThermalPlanet(canonicalState, false);
-            canonicalState.lastAdvanceSucceeded = false;
-            return false;
-        }
-    }
-    summarizeSecularThermalPlanet(canonicalState, false);
-    canonicalState.lastAdvanceSucceeded = true;
-    return true;
+    canonicalState.lastAdvanceSucceeded =
+        wakeSecularThermalPlanet(canonicalState, {{targetElapsedSeconds}}, cancellationToken) ==
+        time::SimulationProgress::CaughtUp;
+    return canonicalState.lastAdvanceSucceeded;
 }
 
 bool advanceSecularThermalPlanet(SecularThermalPlanetState& state, double targetElapsedSeconds,
                                  std::stop_token cancellationToken) {
-    if (!advanceSecularThermalCanonicalSteps(state, targetElapsedSeconds, cancellationToken)) {
+    auto candidate = state;
+    if (integratePlanet(candidate, targetElapsedSeconds, time::SimulationAdvance{}.stepBudget, true,
+                        cancellationToken) != time::SimulationProgress::CaughtUp) {
+        state.lastAdvanceSucceeded = false;
         return false;
     }
-    const double remainingSeconds = targetElapsedSeconds - state.elapsedSeconds;
-    if (remainingSeconds > 0.0) {
-        if (cancellationToken.stop_requested()) {
-            state.lastAdvanceSucceeded = false;
-            return false;
-        }
-        const auto orbitConfiguration = astronomy::makePostImpactOrbitConfiguration();
-        auto interiorConfiguration = state.configuration.interiorConfiguration;
-        interiorConfiguration.enableRadiogenicDecay = state.configuration.enableRadiogenicHeating;
-        SecularThermalSubstepWorkspace scratch(state.cells.size());
-
-        // Advance final remainder with deterministic halving fallback if a direct remainder hits subcycle budgets.
-        double remainingToTarget = remainingSeconds;
-        int halvingSplitsRemaining = 8;
-        while (remainingToTarget > 0.0) {
-            if (cancellationToken.stop_requested()) {
-                summarizeSecularThermalPlanet(state, false);
-                state.lastAdvanceSucceeded = false;
-                return false;
-            }
-            const double candidateStep = remainingToTarget;
-            const double nextElapsed = (candidateStep == (targetElapsedSeconds - state.elapsedSeconds))
-                                           ? targetElapsedSeconds
-                                           : (state.elapsedSeconds + candidateStep);
-            const double effectiveStepSeconds = nextElapsed - state.elapsedSeconds;
-            if (effectiveStepSeconds > 0.0 &&
-                executeSecularThermalSubstep(state, effectiveStepSeconds, nextElapsed, orbitConfiguration,
-                                             interiorConfiguration, scratch)) {
-                remainingToTarget = targetElapsedSeconds - state.elapsedSeconds;
-                continue;
-            }
-            if (halvingSplitsRemaining <= 0) {
-                summarizeSecularThermalPlanet(state, false);
-                state.lastAdvanceSucceeded = false;
-                return false;
-            }
-            remainingToTarget *= 0.5;
-            --halvingSplitsRemaining;
-            if (remainingToTarget <= 0.0 || (state.elapsedSeconds + remainingToTarget) <= state.elapsedSeconds) {
-                summarizeSecularThermalPlanet(state, false);
-                state.lastAdvanceSucceeded = false;
-                return false;
-            }
-        }
-        summarizeSecularThermalPlanet(state, false);
-    }
-    state.lastAdvanceSucceeded = (state.elapsedSeconds == targetElapsedSeconds);
-    return state.lastAdvanceSucceeded;
+    candidate.lastAdvanceSucceeded = true;
+    state = std::move(candidate);
+    return true;
 }
 
 bool sampleSecularThermalPlanetAtTarget(const SecularThermalPlanetState& canonicalState, double targetElapsedSeconds,
@@ -217,8 +180,14 @@ bool sampleSecularThermalPlanetAtTarget(const SecularThermalPlanetState& canonic
     if (!validateStateAndTarget(canonicalState, targetElapsedSeconds)) {
         return false;
     }
-    sampledStateOut = canonicalState;
-    return advanceSecularThermalPlanet(sampledStateOut, targetElapsedSeconds, cancellationToken);
+    auto candidate = canonicalState;
+    if (integratePlanet(candidate, targetElapsedSeconds, time::SimulationAdvance{}.stepBudget, true,
+                        cancellationToken) != time::SimulationProgress::CaughtUp) {
+        return false;
+    }
+    candidate.lastAdvanceSucceeded = true;
+    sampledStateOut = std::move(candidate);
+    return true;
 }
 
 SecularThermalPlanetState evaluateSecularThermalPlanetAtAge(const SecularThermalConfiguration& configuration,

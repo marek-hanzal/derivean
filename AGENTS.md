@@ -41,7 +41,8 @@ DeRivean is a desktop voxel physics sandbox. The public name is DeRivean and the
 | --- | --- | --- |
 | After each change to a calculation or its test | `mise run test-core` | Target ≤5 s. Report check count and elapsed time for local laws, small fixtures and balances. |
 | After a related set of physics changes | `mise run test-integration` | Target ≤30 s. Record the control, step sensitivity, deterministic replay, rejection and recovery in coupled CPU scenarios. |
-| Before handoff or closure | `mise run test` | Report the complete CPU and GPU results including long planetary histories, alternative seeds and conservation. Neither short run closes an issue. |
+| After changing tick admission or player motion | `mise run test-engine` | Run standalone engine and Jolt replay checks without a window or graphics device. |
+| Before handoff or closure | `mise run test` | Report the complete CPU, engine and GPU results including long planetary histories, alternative seeds and conservation. Neither short run closes an issue. |
 
 - Register each CPU check once in `@simulation/test/SimulationTestsMain.cpp` under its suite's core, integration or extended entry. Report failing inputs and, for numerical comparisons, actual and expected values, units and justified tolerance. Narrow the fast tasks with `--only <suite>`. After building, `.out/simulation/simulation-tests --only <suite> --verbose` runs every part of that suite and prints measurements. Repeat `--only` to combine suites. Use `.out/app/derivean-gpu-tests --only <suite>` for focused GPU verification.
 - Record failures and timings, including any budget overrun. Preserve the performance and both independent review passes above. Use `mise run format` and `mise run lint` for formatting, zero-clone duplication and static analysis, `mise run sanitize` for ASan+UBSan and TSan, production MCP checks for affected game paths, and `mise run release` for single-binary verification.

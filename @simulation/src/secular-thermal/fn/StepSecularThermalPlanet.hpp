@@ -4,10 +4,18 @@
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 #include "sphere/schema/VoronoiSphereGrid.hpp"
 
+#include "time/schema/SimulationAdvance.hpp"
+
 #include <memory>
 #include <stop_token>
 
 namespace derivean::simulation::secularThermal {
+
+// CaughtUp means the next complete interval lies beyond the target. An observer
+// may request a disposable sample of the remainder. Pending retains all work.
+[[nodiscard]] time::SimulationProgress wakeSecularThermalPlanet(SecularThermalPlanetState& canonicalState,
+                                                                time::SimulationAdvance request,
+                                                                std::stop_token cancellationToken = {});
 
 // Advances canonicalState strictly by full canonical physical substeps (determined purely by state
 // and configuration, independent of targetElapsedSeconds) while the next canonical substep stays

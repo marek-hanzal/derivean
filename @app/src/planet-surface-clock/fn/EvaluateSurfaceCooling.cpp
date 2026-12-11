@@ -11,7 +11,7 @@
 namespace derivean::application {
 
 std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfaceCooling(
-    SurfaceCoolingSession& session, SurfaceCoolingRequest request, std::stop_token stop) {
+    SurfaceCoolingSession& committed, SurfaceCoolingRequest request, std::stop_token stop) {
     using namespace simulation::secularThermal;
     using namespace simulation::time;
     if (!isFiniteSimulationClock(request.clock) || compareSimulationClocks(request.clock, {}) < 0 ||
@@ -24,6 +24,9 @@ std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfa
     if (!std::isfinite(geologicalAgeSeconds)) {
         return std::nullopt;
     }
+    // A failed solve, cancellation or backward rebuild must leave both the
+    // canonical state and its last observation intact.
+    auto session = committed;
     const bool movedBackward =
         session.latestRequestedClock && compareSimulationClocks(request.clock, *session.latestRequestedClock) < 0;
     const bool worldRunChanged =
@@ -50,26 +53,30 @@ std::optional<simulation::secularThermal::SecularThermalPlanetState> sampleSurfa
     if (reusableSample) {
         session.latestRequestedClock = request.clock;
         session.worldRunIdentifier = request.worldRunIdentifier;
-        return session.sampledState;
+        auto result = session.sampledState;
+        committed = std::move(session);
+        return result;
     }
 
     SecularThermalPlanetState sampledState{};
-    const bool canonicalAdvanced =
-        advanceSecularThermalCanonicalSteps(*session.canonicalState, geologicalAgeSeconds, stop);
-    const bool sampled = canonicalAdvanced && sampleSecularThermalPlanetAtTarget(
-                                                  *session.canonicalState, geologicalAgeSeconds, sampledState, stop);
-    if (!sampled) {
-        if (!stop.stop_requested() && !canonicalAdvanced) {
-            session = {};
-        }
+    // Batches continue on a private copy. Cancellation drops the entire
+    // request. Neither continuation nor sampling submits a tick.
+    constexpr std::size_t stepsPerBatch = 32;
+    SimulationProgress progress;
+    do {
+        progress = wakeSecularThermalPlanet(*session.canonicalState, {request.clock, stepsPerBatch}, stop);
+    } while (progress == SimulationProgress::Pending);
+    if (progress != SimulationProgress::CaughtUp ||
+        !sampleSecularThermalPlanetAtTarget(*session.canonicalState, geologicalAgeSeconds, sampledState, stop)) {
         return std::nullopt;
     }
 
     session.latestRequestedClock = request.clock;
     session.worldRunIdentifier = request.worldRunIdentifier;
     session.latestSampledGeologicalAgeSeconds = geologicalAgeSeconds;
-    session.sampledState = std::move(sampledState);
-    return session.sampledState;
+    session.sampledState = sampledState;
+    committed = std::move(session);
+    return sampledState;
 }
 
 } // namespace derivean::application

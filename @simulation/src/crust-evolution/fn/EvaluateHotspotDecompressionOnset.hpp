@@ -108,7 +108,9 @@ template <typename EvaluateFluxFunction>
             highResidual = residual(highDelta);
             highEndFlux = cachedEndFlux;
         }
-        if (highResidual <= 0.0) {
+        // Only a negative residual at the donor bound exhausts it. Zero is an exact
+        // root even for a tiny constant-flux step well below the available mass.
+        if (highResidual < 0.0) {
             addedMassKilograms = std::min(maximumExtractableKilograms, addedMassKilograms + remainingExtractable);
             break;
         }

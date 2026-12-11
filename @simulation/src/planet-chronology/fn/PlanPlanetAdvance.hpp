@@ -4,7 +4,6 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
-#include <algorithm>
 #include <array>
 #include <optional>
 
@@ -38,39 +37,13 @@ namespace derivean::simulation::chronology {
     return time::compareSimulationClocks(target, confirmed) > 0 ? std::optional{target} : std::nullopt;
 }
 
-inline constexpr double minimumLiveTimelapsePublicationSeconds = 60.0;
-inline constexpr int maximumLiveTimelapsePublicationFrames = 180;
-
-// Steady-rate timelapse cadence for live-play fast-forward jumps: keeps 60 s steps for short jumps (<= 3 h)
-// and scales smoothly to at most 180 uniform frames (~3 s at 60 FPS) for multi-day through +1 yr jumps.
-[[nodiscard]] inline double computeLiveTimelapsePublicationStepSeconds(double requestedAdvanceSeconds) noexcept {
-    if (!std::isfinite(requestedAdvanceSeconds) || requestedAdvanceSeconds <= 0.0) {
-        return minimumLiveTimelapsePublicationSeconds;
-    }
-    const double scaledStepSeconds =
-        requestedAdvanceSeconds / static_cast<double>(maximumLiveTimelapsePublicationFrames);
-    return std::max(minimumLiveTimelapsePublicationSeconds, scaledStepSeconds);
-}
-
-// Requested publication endpoints for an in-progress advance. The solver owns its physical step size.
-// During 0 -> 4.568 Gyr generation, publish progressive early-Hadean cooling frames and geological eon
-// milestones so the globe and progress bar visibly evolve rather than blocking on a single 1 Myr jump.
-[[nodiscard]] inline time::SimulationClock nextPlanetAdvancePublication(
-    const time::SimulationClock& confirmed, const time::SimulationClock& target,
-    double livePublicationStepSeconds = minimumLiveTimelapsePublicationSeconds) noexcept {
+// Private generation progress only. The solver selects all physical steps.
+// One accepted live advance always has a single observation at its endpoint.
+[[nodiscard]] inline time::SimulationClock nextPlanetProgressTarget(const time::SimulationClock& confirmed,
+                                                                    const time::SimulationClock& target) noexcept {
     if (isPlanetGenerationComplete(confirmed)) {
-        const double publicationStepSeconds = (std::isfinite(livePublicationStepSeconds) &&
-                                               livePublicationStepSeconds > minimumLiveTimelapsePublicationSeconds)
-                                                  ? livePublicationStepSeconds
-                                                  : minimumLiveTimelapsePublicationSeconds;
-        const auto sample = time::advanceSimulationClock(confirmed, publicationStepSeconds);
-        if (time::compareSimulationClocks(sample, target) >= 0) {
-            return target;
-        }
-        const double remainingSeconds = time::computeSimulationClockDifferenceSeconds(target, sample);
-        return remainingSeconds <= 1.0e-6 * publicationStepSeconds ? target : sample;
+        return target;
     }
-
     constexpr std::array<double, 16> generationMilestoneYears{
         100.0,
         1'000.0,

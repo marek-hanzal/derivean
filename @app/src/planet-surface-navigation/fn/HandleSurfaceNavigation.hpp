@@ -17,6 +17,7 @@ namespace derivean::application {
 [[nodiscard]] bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window,
                                            const input::DesktopViewport& viewport, ui::DiagnosticHud& inspector,
                                            SurfaceNavigation& navigation, PlanetSurfaceInput& controls,
-                                           engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters);
+                                           engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                           bool allowRelocation = true);
 
 } // namespace derivean::application

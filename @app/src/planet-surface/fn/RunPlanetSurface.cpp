@@ -133,10 +133,6 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         }
     }
 
-    const double chartHorizonMeters =
-        outerSurfaceChartExtentMeters - reanchorDistanceMeters - surfaceStreamAnchorStepMeters;
-    const double maximumAltitudeMeters =
-        std::hypot(planetSurfaceRadiusMeters, chartHorizonMeters) - planetSurfaceRadiusMeters - eyeHeightMeters;
     auto previousFrame = SDL_GetTicksNS();
     while (session.controls.running) {
         const auto now = SDL_GetTicksNS();
@@ -152,16 +148,14 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         if (mcp && !mcp->poll(mcpTools)) {
             break;
         }
-        advanceLivePlanetClock(session, realSeconds);
+        advanceLivePlanetClock(session, now);
 
         session.navigation.sessionStage = resolveCurrentPlanetSessionStage(session);
-        teleport.applyCompleted(session.explorer, planetSurfaceRadiusMeters, session.worldRunIdentifier,
-                                session.terrain.revision);
+        if (!session.computing) {
+            teleport.applyCompleted(session.explorer, planetSurfaceRadiusMeters, session.worldRunIdentifier,
+                                    session.terrain.revision);
+        }
         if (!session.navigation.opened) {
-            advanceSurfaceExplorer(collision, session.explorer, readPlanetSurfaceMotion(session.controls),
-                                   planetSurfaceRadiusMeters,
-                                   simulation::gravity::standardGravityMetersPerSecondSquared, maximumAltitudeMeters,
-                                   std::min(realSeconds, 0.1), &session.terrain);
             updateSurfaceChunkStream(session.stream, session.explorer.chartMeters);
         }
 

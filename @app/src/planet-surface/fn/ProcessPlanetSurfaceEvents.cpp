@@ -6,7 +6,7 @@
 #include "planet-session/fn/PlanetSessionInputGuard.hpp"
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
-#include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
+#include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-map/fn/AttachSecularThermalLayers.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
@@ -40,9 +40,12 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                                                   input::computeWindowPixelDensity(*resized));
             }
         }
+        const bool wasLanded = session.hasLanded;
+        auto requestedPose = requestedSurfacePose(session);
         if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_E && !event.key.repeat &&
             !session.navigation.opened) {
-            if (lookTowardEclipse(session.explorer, readPlanetSurfaceSky(session), planetSurfaceRadiusMeters)) {
+            if (lookTowardEclipse(requestedPose, readPlanetSurfaceSky(session), planetSurfaceRadiusMeters)) {
+                queuePlanetSurfaceMotion(session, event, requestedPose);
                 session.teleport->cancel();
             }
             continue;
@@ -55,7 +58,8 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             continue;
         }
         if (handleSurfaceNavigation(event, session.window, session.viewport, *session.inspector, session.navigation,
-                                    session.controls, session.explorer, planetSurfaceRadiusMeters)) {
+                                    session.controls, session.explorer, planetSurfaceRadiusMeters,
+                                    !session.computing)) {
             if (session.navigation.opened) {
                 keepGlobeCameraOutsideMoon(session.navigation.camera, session.astronomy.moon,
                                            planetSurfaceRadiusMeters);
@@ -70,6 +74,10 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                                            *session.teleport, session.explorer, planetSurfaceRadiusMeters,
                                            session.hasLanded);
             }
+            if (!wasLanded && session.hasLanded) {
+                applyPlanetTimeControl(session, {TimeAction::Live});
+            }
+            queuePlanetSurfaceMotion(session, event, requestedPose);
             continue;
         }
         if (isKeyBlockedByGlobeLock(event, session.navigation.sessionStage, session.navigation.opened,
@@ -77,7 +85,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             continue;
         }
         const auto timeControl =
-            handlePlanetSurfaceInput(event, session.window, *session.inspector, session.explorer, session.controls);
+            handlePlanetSurfaceInput(event, session.window, *session.inspector, requestedPose, session.controls);
         if (session.inspector->takeRetryGenerationRequested() &&
             session.navigation.sessionStage == PlanetSessionStage::Generating) {
             resetPlanetToOrigin(session, true);
@@ -95,10 +103,11 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             }
         }
         if (const auto action = session.inspector->takePlanetEventMapAction();
-            action && applyPlanetEventMapAction(*action, session.planetEvents, session.window, session.navigation,
-                                                session.controls, session.explorer, planetSurfaceRadiusMeters,
-                                                input::computeDrawableAspectRatio(session.viewport.pixelWidth,
-                                                                                  session.viewport.pixelHeight))) {
+            action && (!session.computing || action->kind == PlanetEventMapAction::Kind::Focus) &&
+            applyPlanetEventMapAction(
+                *action, session.planetEvents, session.window, session.navigation, session.controls, session.explorer,
+                planetSurfaceRadiusMeters,
+                input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight))) {
             if (!session.navigation.opened && session.navigation.sessionStage == PlanetSessionStage::ChooseLanding) {
                 session.hasLanded = true;
                 closeInspectorQuietly(*session.inspector);
@@ -143,6 +152,10 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             switchPlanetImpactSeed(session, *step);
             continue;
         }
+        if (!wasLanded && session.hasLanded) {
+            applyPlanetTimeControl(session, {TimeAction::Live});
+        }
+        queuePlanetSurfaceMotion(session, event, requestedPose);
         const bool allowTimeControl = (session.navigation.sessionStage != PlanetSessionStage::Generating &&
                                        session.navigation.sessionStage != PlanetSessionStage::ChooseLanding) ||
                                       (session.navigation.sessionStage == PlanetSessionStage::Generating &&

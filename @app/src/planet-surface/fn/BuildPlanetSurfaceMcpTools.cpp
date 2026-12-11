@@ -25,7 +25,7 @@ constexpr double planetSurfaceRadiusMeters = simulation::secularThermal::planetR
         .impactSeed = session.activeImpactSeed,
         .worldRunIdentifier = session.worldRunIdentifier,
         .snapshotRevision = session.snapshotRevision,
-        .observedClock = session.confirmedClock,
+        .observedClock = session.timeline.confirmedClock,
     };
 }
 
@@ -44,13 +44,11 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "session stage, worldRunIdentifier, snapshotRevision, and wall-time benchmark metrics are exposed on every "
             "state poll. Use game_get_planet_cell and game_query_planet_cells to inspect individual authoritative "
             "2,562-cell states, neighbors, and area-weighted distributions on the same confirmed snapshot. Generation "
-            "stops at generationEndSeconds. Live fast-forward publishes intermediate samples and has a lower "
-            "maximumAdvanceSeconds.",
+            "stops at generationEndSeconds. Live fast-forward has a lower maximumAdvanceSeconds. "
+            "acceptedTicks includes one pending tick, if any. completedTicks counts atomic publications. "
+            "A failed tick restores the confirmed counters, clock and physical state.",
         .readState =
             [&session] {
-                const auto& reportedTarget = session.advancing   ? session.targetClock
-                                             : session.computing ? session.requestedClock
-                                                                 : session.confirmedClock;
                 const PlanetSessionStage sessionStage = resolveCurrentPlanetSessionStage(session);
                 const auto probed = resolveCurrentProbedPlanetCell(session, sessionStage);
                 const auto secularReading =
@@ -65,8 +63,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                 return buildPlanetMcpState({
                     .astronomy = session.astronomy,
                     .skyObservation = readPlanetSurfaceSky(session),
-                    .confirmedClock = session.confirmedClock,
-                    .reportedTargetClock = reportedTarget,
+                    .confirmedClock = session.timeline.confirmedClock,
+                    .reportedTargetClock = session.timeline.targetClock,
                     .benchmark = session.benchmark,
                     .probedCell = probed,
                     .secularThermal = &secularReading,
@@ -74,6 +72,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .sessionStage = sessionStage,
                     .worldRunIdentifier = session.worldRunIdentifier,
                     .snapshotRevision = session.snapshotRevision,
+                    .acceptedTicks = session.timeline.acceptedTicks,
+                    .completedTicks = session.timeline.completedTicks,
                     .activeImpactSeed = session.activeImpactSeed,
                     .playerCellIndex = explorerCellIndex,
                     .playerSurfaceTemperatureKelvin = playerTemperature,
@@ -101,7 +101,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .findPlanetEvents =
             [&session](double minimumMeters, auto kind) {
                 return readPlanetEventsMcp(session.planetEvents, session.activeImpactSeed, session.worldRunIdentifier,
-                                           session.snapshotRevision, session.confirmedClock, minimumMeters, kind);
+                                           session.snapshotRevision, session.timeline.confirmedClock, minimumMeters,
+                                           kind);
             },
         .readPlanetCell =
             [&session](const PlanetCellLookupRequest& lookup) {

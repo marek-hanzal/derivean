@@ -127,7 +127,16 @@ def verify_planet_generation_boundary(binary):
         assert isostasy["maximumMohoDepthMeters"] > isostasy["meanMohoDepthMeters"], isostasy
         assert len(isostasy["hypsometricAreaFractions"]) == 16, isostasy
         assert math.isclose(math.fsum(isostasy["hypsometricAreaFractions"]), 1.0, rel_tol=1e-12), isostasy
-        print(f"Planet generation reached 4.568 billion years with secular energy residual {secular['relativeEnergyBalanceResidual']:+.3e}")
+        crust = secular["crust"]
+        assert crust["massBalanceWithinTolerance"] and abs(crust["relativeMassBalanceResidual"]) <= 1.0e-12
+        assert abs(secular["radiogenicBalanceRelativeResidual"]) <= 1.0e-12
+        assert abs(crust["relativeRadiogenicBalanceResidual"]) <= 1.0e-12
+        print(f"4.568 Gyr, revision {finished['snapshotRevision']}, residuals "
+              f"energy {secular['relativeEnergyBalanceResidual']:+.3e}, "
+              f"mass {crust['relativeMassBalanceResidual']:+.3e}, "
+              f"radiogenic {secular['radiogenicBalanceRelativeResidual']:+.3e}, "
+              f"crust radiogenic {crust['relativeRadiogenicBalanceResidual']:+.3e}, "
+              f"worker {finished['benchmark']['cumulativeGenerationWallMilliseconds']:.1f} ms")
 
 
 def verify_generation_inspector_mcp(binary):

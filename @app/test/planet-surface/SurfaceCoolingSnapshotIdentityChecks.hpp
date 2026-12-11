@@ -73,8 +73,7 @@ evaluateSurfaceCoolingFromFreshSession(SurfaceCoolingRequest request) {
         return false;
     }
 
-    // Cancelling the very first request after canonical state advances must still bind worldRunIdentifier
-    // so a subsequent same-seed request for a new run reinitializes rather than reusing old canonical state.
+    // A cancelled first tick must leave no canonical state, sample or run identity.
     constexpr auto standardLevel = simulation::sphere::standardPlanetarySubdivisionLevel;
     (void)simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
         standardLevel, simulation::secularThermal::planetReferenceRadiusMeters);
@@ -87,12 +86,11 @@ evaluateSurfaceCoolingFromFreshSession(SurfaceCoolingRequest request) {
     const auto cancelledFirstSample = sampleSurfaceCooling(
         cancelledFirstSession, {{4.568e9 * yearSeconds}, baseSeed, standardLevel, 1U}, stopSource.get_token());
     canceller.join();
-    if (cancelledFirstSample.has_value() || !cancelledFirstSession.canonicalState ||
-        !cancelledFirstSession.worldRunIdentifier || *cancelledFirstSession.worldRunIdentifier != 1U) {
+    if (cancelledFirstSample || cancelledFirstSession.canonicalState || cancelledFirstSession.sampledState ||
+        cancelledFirstSession.worldRunIdentifier || cancelledFirstSession.latestRequestedClock) {
         return false;
     }
-    cancelledFirstSession.canonicalState->ledger.cumulativeRadiatedEnergyJoules = -1.0e42;
-    const double nextAgeSeconds = cancelledFirstSession.canonicalState->elapsedSeconds + 100.0 * yearSeconds;
+    const double nextAgeSeconds = 100.0 * yearSeconds;
     const auto runTwoAfterCancel =
         sampleSurfaceCooling(cancelledFirstSession, {{nextAgeSeconds}, baseSeed, standardLevel, 2U});
     if (!runTwoAfterCancel || !cancelledFirstSession.worldRunIdentifier ||
@@ -171,18 +169,19 @@ evaluateSurfaceCoolingFromFreshSession(SurfaceCoolingRequest request) {
     publishPlanetCoolingSnapshot(session, coarseState, true);
     const bool changedReliefBumpsRevision = (session.terrain.revision == initialRevision + 1U);
 
-    // Start at t = 0 and request a +1 day jump (86,400 s > 5 s catch-up cap), then switch to Live while the worker
-    // is still computing (before pollPlanetCoolingWorker drains the result).
-    session.confirmedClock = {};
-    session.targetClock = {};
+    // Start at t = 0 and request a +1 day jump (86,400 s > a single live interval), then switch to Live while the
+    // worker is still computing (before pollPlanetCoolingWorker drains the result).
+    session.timeline.confirmedClock = {};
+    session.timeline.targetClock = {};
     session.astronomyClock = {};
     const auto jumpNotice = requestPlanetAdvance(session, 86'400.0);
     if (jumpNotice != nullptr || !session.computing) {
         return false;
     }
     applyPlanetTimeControl(session, {.action = orbit::DesktopTimeControl::Action::Live});
-    advanceLivePlanetClock(session, 0.1);
-    const bool stayedAheadOfInFlightJump = compareSimulationClocks(session.targetClock, session.requestedClock) > 0;
+    advanceLivePlanetClock(session, session.liveOriginNanoseconds + 100'000'000);
+    const bool preservedInFlightJump = areSimulationClocksEqual(session.timeline.targetClock, session.requestedClock) &&
+                                       session.timeline.acceptedTicks == 1 && session.timeline.completedTicks == 0;
 
     // Wait for the in-flight jump publication to complete and confirm live play advances immediately instead of
     // freezing.
@@ -191,16 +190,15 @@ evaluateSurfaceCoolingFromFreshSession(SurfaceCoolingRequest request) {
         pollPlanetCoolingWorker(session);
         std::this_thread::sleep_for(1ms);
     }
-    if (session.computing || session.failed || compareSimulationClocks(session.confirmedClock, {}) <= 0) {
+    if (session.computing || session.failed || compareSimulationClocks(session.timeline.confirmedClock, {}) <= 0) {
         return false;
     }
-    const SimulationClock postJumpConfirmed = session.confirmedClock;
-    advanceLivePlanetClock(session, 0.25);
+    const SimulationClock postJumpConfirmed = session.timeline.confirmedClock;
+    advanceLivePlanetClock(session, session.liveOriginNanoseconds + 250'000'000);
     const bool liveResumedAfterJump =
         session.computing && computeSimulationClockDifferenceSeconds(session.requestedClock, postJumpConfirmed) >= 0.25;
     coolingWorker.discardPending();
-    return unchangedReliefKeepsRevision && changedReliefBumpsRevision && stayedAheadOfInFlightJump &&
-           liveResumedAfterJump;
+    return unchangedReliefKeepsRevision && changedReliefBumpsRevision && preservedInFlightJump && liveResumedAfterJump;
 }
 
 } // namespace derivean::application::test

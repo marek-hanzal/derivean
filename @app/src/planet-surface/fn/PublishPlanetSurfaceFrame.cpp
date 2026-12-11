@@ -49,7 +49,7 @@ SurfaceSkyObservation readPlanetSurfaceSky(const PlanetSurfaceSessionState& sess
 }
 
 PlanetSessionStage resolveCurrentPlanetSessionStage(const PlanetSurfaceSessionState& session) {
-    return resolvePlanetSessionStage(session.launchMode, isPlanetGenerationComplete(session.confirmedClock),
+    return resolvePlanetSessionStage(session.launchMode, isPlanetGenerationComplete(session.timeline.confirmedClock),
                                      session.hasLanded, session.navigation.opened);
 }
 
@@ -65,8 +65,9 @@ ProbedPlanetCell resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState&
     const std::span<const double> displayTemperatures =
         session.navigation.opened ? std::span<const double>(session.surfaceMap.temperature.values)
                                   : std::span<const double>{};
-    return buildProbedPlanetCell(probeDirection, session.secularThermalState, &session.terrain, session.confirmedClock,
-                                 session.astronomy.planet, activeGrid, displayTemperatures);
+    return buildProbedPlanetCell(probeDirection, session.secularThermalState, &session.terrain,
+                                 session.timeline.confirmedClock, session.astronomy.planet, activeGrid,
+                                 displayTemperatures);
 }
 
 render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState& session, double realSeconds,
@@ -74,7 +75,7 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
     const PlanetSessionStage sessionStage = resolveCurrentPlanetSessionStage(session);
     session.inspector->updateTelemetry({
         .isSimulationPaused = !session.runningClock,
-        .worldElapsedSimulationClock = session.confirmedClock,
+        .worldElapsedSimulationClock = session.timeline.confirmedClock,
     });
     const auto playerDirection = surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters);
     const auto playerCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(
@@ -83,7 +84,7 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
     const auto skyLayout = render::world::buildPlanetSpaceSkyLayout(session.astronomy, sky.moon, sky.solarEclipse,
                                                                     sky.lunarEclipse, planetSurfaceRadiusMeters);
     const auto probedCell = resolveCurrentProbedPlanetCell(session, sessionStage);
-    session.inspector->publishSurfaceSolarClock(session.confirmedClock, playerCoordinates.longitudeDegrees,
+    session.inspector->publishSurfaceSolarClock(session.timeline.confirmedClock, playerCoordinates.longitudeDegrees,
                                                 session.astronomy.planet);
     session.inspector->publishSurfaceMoon(sky.moon);
     session.inspector->publishSurfaceEclipse(sky, !session.navigation.opened);
@@ -110,14 +111,16 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
                                            realSeconds);
     session.inspector->publishPlanetSurfaceOverlay(
         session.navigation.opened, session.controls.lookCaptured, session.runningClock,
-        session.computing || session.advancing, session.failed, isPlanetGenerationComplete(session.confirmedClock),
-        session.advancing && isPlanetGenerationComplete(session.confirmedClock)
-            ? computeSimulationClockDifferenceSeconds(session.targetClock, session.confirmedClock)
+        session.computing || session.advancing, session.failed,
+        isPlanetGenerationComplete(session.timeline.confirmedClock),
+        session.advancing && isPlanetGenerationComplete(session.timeline.confirmedClock)
+            ? computeSimulationClockDifferenceSeconds(session.timeline.targetClock, session.timeline.confirmedClock)
             : 0.0,
         sessionStage, session.launchMode);
 
     GenerationBenchmarkMetrics liveBenchmark = session.benchmark;
-    if (session.activeGenerationStepStart && session.computing && !isPlanetGenerationComplete(session.confirmedClock)) {
+    if (session.activeGenerationStepStart && session.computing &&
+        !isPlanetGenerationComplete(session.timeline.confirmedClock)) {
         liveBenchmark.cumulativeGenerationWallMilliseconds +=
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                       *session.activeGenerationStepStart)
@@ -126,9 +129,10 @@ render::world::SpaceSkyLayout publishPlanetSurfaceHud(PlanetSurfaceSessionState&
     session.inspector->publishPlanetGenerationDiagnostics({
         .launchMode = session.launchMode,
         .sessionStage = sessionStage,
-        .geologicalEon = classifyGeologicalEon(session.confirmedClock),
-        .elapsedYears = toApproximateTotalSeconds(session.confirmedClock) / secondsPerJulianYear,
-        .generationProgressFraction = computePlanetGenerationProgressFraction(session.confirmedClock),
+        .geologicalEon = classifyGeologicalEon(session.timeline.confirmedClock),
+        .elapsedYears = toApproximateTotalSeconds(session.timeline.confirmedClock) / secondsPerJulianYear,
+        .generationProgressFraction = computePlanetGenerationProgressFraction(
+            session.computing ? session.progressClock : session.timeline.confirmedClock),
         .impactSeed = session.activeImpactSeed,
         .navigationOpen = session.navigation.opened,
         .computing = session.computing || session.advancing,

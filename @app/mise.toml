@@ -35,3 +35,7 @@ if otool -L ../.out/app/derivean | tail -n +2 | grep -v -E '^[[:space:]]+(/Syste
 fi
 echo "OK: 100% single-binary static link (system frameworks only)."
 """
+
+[tasks.test-engine]
+description = "Verify engine ticks and collisions without creating a graphics device"
+run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-engine-tests && ../.out/engine/derivean-engine-tests"

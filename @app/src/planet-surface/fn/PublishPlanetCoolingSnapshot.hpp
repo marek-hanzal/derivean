@@ -17,6 +17,10 @@ namespace derivean::application {
 void publishPlanetOriginSummary(ui::DiagnosticHud& inspector,
                                 const simulation::secularThermal::SecularThermalPlanetState& initialState);
 
+void preparePlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
+                                  simulation::secularThermal::SecularThermalPlanetState secularState,
+                                  bool refreshPlanet);
+
 void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
                                   simulation::secularThermal::SecularThermalPlanetState secularState,
                                   bool refreshPlanet);

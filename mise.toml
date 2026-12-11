@@ -20,11 +20,16 @@ quiet = true
 description = "Check coupled CPU physics, replay and step sensitivity"
 run = "mise -C @simulation run test-integration"
 
+[tasks.test-engine]
+description = "Run headless tick and Jolt movement checks"
+run = "mise -C @app run test-engine"
+
 [tasks.test]
 description = "Run all CPU checks, long planetary histories and GPU verification"
 run = """
 result=0
 mise -C @simulation run test || result=$?
+mise -C @app run test-engine || result=$?
 mise -C @app run test || result=$?
 exit "$result"
 """
@@ -41,7 +46,7 @@ run = [
 description = "Format all C++ sources and tests according to .clang-format"
 dir = "{{ config_root }}"
 run = """
-find @simulation/src @simulation/test @engine/src @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
+find @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
 """
 
 [tasks.format.tools."github:llvm/llvm-project"]
@@ -61,7 +66,7 @@ strip_components = 1
 description = "Verify all C++ sources and tests match .clang-format without modifying files"
 dir = "{{ config_root }}"
 run = """
-find @simulation/src @simulation/test @engine/src @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
+find @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
 """
 
 [tasks.format-check.tools."github:llvm/llvm-project"]

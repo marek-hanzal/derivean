@@ -50,9 +50,9 @@ int runPlanetChronologyTests() {
         computePlanetGenerationProgressFraction(clockAtYears(5'000'000'000.0)) == 1.0 &&
         !planPlanetAdvance({}, 0.0).has_value() &&
         !planPlanetAdvance({}, std::numeric_limits<double>::quiet_NaN()).has_value() &&
-        time::compareSimulationClocks(nextPlanetAdvancePublication(clockAtYears(100'000'000.0), planetGenerationEnd),
+        time::compareSimulationClocks(nextPlanetProgressTarget(clockAtYears(100'000'000.0), planetGenerationEnd),
                                       independentArcheanBoundary) == 0 &&
-        time::compareSimulationClocks(nextPlanetAdvancePublication(clockAtYears(3'500'000'000.0), planetGenerationEnd),
+        time::compareSimulationClocks(nextPlanetProgressTarget(clockAtYears(3'500'000'000.0), planetGenerationEnd),
                                       independentPhanerozoicBoundary) == 0;
     requireSimulationCondition(
         failureCount, progressValid,

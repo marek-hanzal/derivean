@@ -4,12 +4,14 @@
 
 #include <SDL3/SDL_keycode.h>
 
+#include <bitset>
 #include <cstdint>
 #include <limits>
 
 namespace derivean::application {
 
 struct PlanetSurfaceInput {
+    std::bitset<SDL_SCANCODE_COUNT> heldKeys{};
     bool running = true;
     bool lookCaptured = false;
     bool recaptureAfterInspection = false;

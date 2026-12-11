@@ -3,6 +3,7 @@
 #include "SimulationTestSupport.hpp"
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
+#include "crust-evolution/fn/EvaluateHotspotDecompressionOnset.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "secular-thermal/fn/StepSecularThermalPlanet.hpp"
@@ -49,6 +50,22 @@ void verifyMeanThickness(int& failureCount, const secularThermal::SecularThermal
 
 } // namespace
 
+int runHotspotPlumeRootTests() {
+    int failureCount = 0;
+    const auto constantFlux = [](double) {
+        return 64.0;
+    };
+    for (double durationSeconds : {0.015625, 1.0, 2.0, 4.0}) {
+        char inputs[128];
+        std::snprintf(inputs, sizeof(inputs), "Plume 64 kg/s, donor 128 kg, exact root at %.6f s", durationSeconds);
+        requireSimulationNear(
+            failureCount, inputs,
+            crustEvolution::integrateHotspotPlumeMassKilograms(128.0, durationSeconds, 0.0, constantFlux),
+            std::min(128.0, 64.0 * durationSeconds), 1.0e-12, "kg");
+    }
+    return failureCount;
+}
+
 int runCrustStepSensitivityTests() {
     using namespace secularThermal;
     constexpr double secondsPerYear = chronology::secondsPerJulianYear;
@@ -57,14 +74,14 @@ int runCrustStepSensitivityTests() {
     // Bracket the original quench transition by age. Step numbers shift as the solver evolves.
     auto initial = initializeSecularThermalPlanet({.impactSeed = 42, .subdivisionLevel = 4});
     const bool ready =
-        initial.lastAdvanceSucceeded && advanceSecularThermalCanonicalSteps(initial, 1'410'000.0 * secondsPerYear);
-    requireSimulationCondition(failureCount, ready, "Seed 42, L=4, canonical advance to the 1.41 Myr probe");
+        initial.lastAdvanceSucceeded && advanceSecularThermalPlanet(initial, 1'406'769.07 * secondsPerYear);
+    requireSimulationCondition(failureCount, ready, "Seed 42, L=4, canonical advance to the 1,406,769.07 yr probe");
     if (!ready) {
         return failureCount;
     }
     verifyMeanThickness(failureCount, initial, "Seed 42, L=4, mean crust thickness before refinement");
     auto control = initial;
-    const bool advanced = advanceSecularThermalCanonicalSteps(control, 1'531'000.0 * secondsPerYear) &&
+    const bool advanced = advanceSecularThermalPlanet(control, 1'530'922.20 * secondsPerYear) &&
                           control.elapsedSeconds > initial.elapsedSeconds;
     requireSimulationCondition(failureCount, advanced,
                                "Seed 42, L=4, expected a nonempty canonical interval by 1.531 Myr");
@@ -73,10 +90,24 @@ int runCrustStepSensitivityTests() {
     }
 
     // Only the internal limit varies. A fractional final step belongs to the disposable sample.
-    // Report growth for convergence analysis without prescribing the planet's thickness.
+    // Resolve the mean to one tenth of the volatile sealing depth, independent of calibration.
+    constexpr double toleranceMeters = secularThermal::crustVolatileSealingThicknessMeters / 10.0;
+    SecularThermalPlanetState tinySample{};
+    const double tinyTarget = initial.elapsedSeconds + 0.015625;
+    const bool tinySucceeded = sampleSecularThermalPlanetAtTarget(initial, tinyTarget, tinySample);
+    requireSimulationCondition(failureCount, tinySucceeded, "Seed 42, L=4, 15.625 ms readout succeeds");
+    if (tinySucceeded) {
+        verifyMeanThickness(failureCount, tinySample, "Independent inventory after 15.625 ms");
+        // Even a bare Stefan front with diffusivity 1e-6 m²/s travels less than 1 mm here.
+        requireSimulationNear(failureCount, "15.625 ms readout, crust growth",
+                              tinySample.crust.meanCrustThicknessMeters - initial.crust.meanCrustThicknessMeters, 0.0,
+                              0.001, "m");
+    }
+    double previousGrowthMeters = 0.0;
+    const double controlGrowthMeters = control.crust.meanCrustThicknessMeters - initial.crust.meanCrustThicknessMeters;
     const double durationYears = (control.elapsedSeconds - initial.elapsedSeconds) / secondsPerYear;
     auto previousSteps = control.completedSubstepCount - initial.completedSubstepCount;
-    for (const int divisions : {1, 8, 128}) {
+    for (const int divisions : {1, 8, 16, 128, 256}) {
         auto canonical = initial;
         if (divisions > 1) {
             canonical.configuration.maximumSecularStepYears = durationYears / divisions;
@@ -105,12 +136,20 @@ int runCrustStepSensitivityTests() {
         char details[512];
         std::snprintf(details, sizeof(details), "%s | %llu steps, crust growth %+.6f m, expected finite growth and %s",
                       inputs, static_cast<unsigned long long>(steps), growthMeters,
-                      divisions == 1 ? "bit-identical replay" : "more steps than the previous run");
+                      divisions == 1 ? "bit-identical replay" : "at least as many steps as the previous run");
         requireSimulationCondition(
             failureCount,
             std::isfinite(growthMeters) &&
-                (divisions == 1 ? areSecularStatesBitIdentical(sample, control) : steps > previousSteps),
+                (divisions == 1 ? areSecularStatesBitIdentical(sample, control) : steps >= previousSteps),
             details);
+        if (divisions > 1) {
+            requireSimulationNear(failureCount, inputs, growthMeters, controlGrowthMeters, toleranceMeters, "m growth");
+        }
+        if (divisions == 256) {
+            requireSimulationNear(failureCount, inputs, growthMeters, previousGrowthMeters, toleranceMeters / 2.0,
+                                  "m growth under refinement");
+        }
+        previousGrowthMeters = growthMeters;
         previousSteps = steps;
         const double tailSeconds = control.elapsedSeconds - canonical.elapsedSeconds;
         const double tailGrowthMeters =

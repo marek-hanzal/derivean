@@ -96,7 +96,7 @@ void publishPlanetOriginSummary(ui::DiagnosticHud& inspector,
                                             maximumTemperatureKelvin);
 }
 
-void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
+void preparePlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
                                   simulation::secularThermal::SecularThermalPlanetState secularState,
                                   bool refreshPlanet) {
     const double previousGround =
@@ -110,17 +110,12 @@ void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
     }
     if (refreshPlanet) {
         session.surfaceMap = buildActivePlanetSurfaceMap(session);
-        session.inspector->publishPlanetSize(planetSurfaceRadiusMeters);
     } else {
         session.surfaceMap.worldRunIdentifier = session.worldRunIdentifier;
         session.surfaceMap.snapshotRevision = session.snapshotRevision;
     }
     session.planetEvents =
         engine::planetEvent::readTectonicPlanetEvents(session.secularThermalState, &*session.terrain.planetaryCells);
-    if (reliefChanged) {
-        session.collision->invalidateTerrain();
-        session.teleport->cancel();
-    }
     if (session.explorer.flying || session.explorer.altitudeMeters > 0.0) {
         const double ground =
             readSurfaceExplorerGroundElevationMeters(session.explorer, planetSurfaceRadiusMeters, &session.terrain);
@@ -131,12 +126,26 @@ void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
     }
 }
 
+void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
+                                  simulation::secularThermal::SecularThermalPlanetState secularState,
+                                  bool refreshPlanet) {
+    const auto revision = session.terrain.revision;
+    preparePlanetCoolingSnapshot(session, std::move(secularState), refreshPlanet);
+    if (refreshPlanet) {
+        session.inspector->publishPlanetSize(planetSurfaceRadiusMeters);
+    }
+    if (session.terrain.revision != revision) {
+        session.collision->invalidateTerrain();
+        session.teleport->cancel();
+    }
+}
+
 void synchronizePlanetAstronomy(PlanetSurfaceSessionState& session) {
-    if (areSimulationClocksEqual(session.confirmedClock, session.astronomyClock)) {
+    if (areSimulationClocksEqual(session.timeline.confirmedClock, session.astronomyClock)) {
         return;
     }
     const auto nextAstronomy =
-        simulation::astronomy::evaluatePlanetSkyAstronomy(session.orbitConfiguration, session.confirmedClock);
+        simulation::astronomy::evaluatePlanetSkyAstronomy(session.orbitConfiguration, session.timeline.confirmedClock);
     if (session.navigation.opened && !session.navigation.camera.orbitalFlatMapEnabled) {
         constexpr double revolutionRadians = 2.0 * std::numbers::pi;
         session.navigation.camera.orbitalAzimuthRadians = std::remainder(
@@ -145,7 +154,7 @@ void synchronizePlanetAstronomy(PlanetSurfaceSessionState& session) {
             revolutionRadians);
     }
     session.astronomy = nextAstronomy;
-    session.astronomyClock = session.confirmedClock;
+    session.astronomyClock = session.timeline.confirmedClock;
     if (session.navigation.opened) {
         keepGlobeCameraOutsideMoon(session.navigation.camera, session.astronomy.moon, planetSurfaceRadiusMeters);
     }

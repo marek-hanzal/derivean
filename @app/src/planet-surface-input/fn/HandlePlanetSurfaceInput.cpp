@@ -17,6 +17,11 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
                                                                   PlanetSurfaceInput& input) {
     using Action = orbit::DesktopTimeControl::Action;
     using namespace engine::surfaceExplorer;
+    if (event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_KEY_DOWN) {
+        if (event.key.scancode > SDL_SCANCODE_UNKNOWN && event.key.scancode < SDL_SCANCODE_COUNT) {
+            input.heldKeys.set(event.key.scancode, event.type == SDL_EVENT_KEY_DOWN);
+        }
+    }
     switch (event.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -26,6 +31,7 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
         input.heldModifiers = SDL_GetModState();
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
+        input.heldKeys.reset();
         input.heldModifiers = SDL_KMOD_NONE;
         input.lastSpaceAtNanoseconds = std::numeric_limits<std::uint64_t>::max();
         input.jump = false;
@@ -118,7 +124,7 @@ engine::surfaceExplorer::SurfaceMotion readPlanetSurfaceMotion(PlanetSurfaceInpu
     if (!input.lookCaptured) {
         return {};
     }
-    const auto* keyboard = SDL_GetKeyboardState(nullptr);
+    const auto& keyboard = input.heldKeys;
     return {
         .forward = double(keyboard[SDL_SCANCODE_W]) - double(keyboard[SDL_SCANCODE_S]),
         .lateral = double(keyboard[SDL_SCANCODE_D]) - double(keyboard[SDL_SCANCODE_A]),

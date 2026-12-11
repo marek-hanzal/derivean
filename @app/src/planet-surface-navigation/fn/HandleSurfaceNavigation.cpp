@@ -39,7 +39,8 @@ constexpr float doubleClickDistancePixels = 8.0f;
 
 bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const input::DesktopViewport& viewport,
                              ui::DiagnosticHud& inspector, SurfaceNavigation& navigation, PlanetSurfaceInput& controls,
-                             engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters) {
+                             engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                             bool allowRelocation) {
     using namespace engine::surfaceExplorer;
     const float aspectRatio = input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight);
     const bool globeExitLocked = navigation.opened && (navigation.sessionStage == PlanetSessionStage::Generating ||
@@ -77,7 +78,7 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             navigation.pickedSurfaceDirection.reset();
             return true;
         }
-        if (navigation.opened && navigation.sessionStage == PlanetSessionStage::ChooseLanding &&
+        if (allowRelocation && navigation.opened && navigation.sessionStage == PlanetSessionStage::ChooseLanding &&
             (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) {
             navigation.landingConfirmedByAction = true;
             return true;
@@ -145,7 +146,7 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
                     event.button.timestamp == 0U ? SDL_GetTicksNS() : event.button.timestamp;
                 const bool doubleClicked = matchesPendingDoubleClick(navigation, clickPositionPixels,
                                                                      clickTimestampNanoseconds, event.button.clicks);
-                if (!doubleClicked) {
+                if (!doubleClicked || !allowRelocation) {
                     navigation.pickedSurfaceDirection = *destination;
                     navigation.lastClickPositionPixels = clickPositionPixels;
                     navigation.lastClickTimestampNanoseconds = clickTimestampNanoseconds;

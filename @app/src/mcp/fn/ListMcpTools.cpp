@@ -43,7 +43,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 tools.readingsDescription),
         buildToolDefinition(
             "game_step",
-            "Pause live time and queue an advance from the accepted time. Returns the current state and queued target. "
+            "Pause live time and request one atomic tick. Returns the confirmed state and pending target. "
             "Poll game_get_state until complete before sending another step.",
             {{"seconds",
               {{"type", "number"},

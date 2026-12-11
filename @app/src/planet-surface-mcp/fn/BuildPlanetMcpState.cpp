@@ -32,6 +32,8 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"status", input.failed ? "failed" : input.computing ? "computing" : "ready"},
         {"worldRunIdentifier", input.worldRunIdentifier},
         {"snapshotRevision", input.snapshotRevision},
+        {"acceptedTicks", input.acceptedTicks},
+        {"completedTicks", input.completedTicks},
         {"impactSeed", std::to_string(input.activeImpactSeed)},
         {"phase", calendar ? "live" : "generation"},
         {"sessionStage", std::string(planetSessionStageName(input.sessionStage))},

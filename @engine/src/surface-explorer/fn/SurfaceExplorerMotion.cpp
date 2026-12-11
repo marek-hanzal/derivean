@@ -96,8 +96,7 @@ void toggleSurfaceFlight(SurfaceExplorer& explorer) noexcept {
 void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& explorer, SurfaceMotion motion,
                             double radiusMeters, double surfaceGravityMetersPerSecondSquared,
                             double maximumAltitudeMeters, double seconds, const SurfaceRelief* relief) {
-    // Drop floating-point remainders smaller than a nanosecond after subdividing a long input.
-    for (double remaining = seconds; remaining > 1e-9;) {
+    for (double remaining = seconds; remaining > 0.0;) {
         const double groundElevation = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
         const auto view = readSurfaceExplorerView(explorer, radiusMeters);
         const auto forward = explorer.flying ? view.look : glm::normalize(glm::cross(view.radialUp, view.right));
