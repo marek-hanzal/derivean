@@ -9,10 +9,8 @@
 #include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
 
 #include <cstdio>
-#include <limits>
 
 namespace derivean::application::test {
 
@@ -98,6 +96,21 @@ void prepareLiveWorld(PlanetSurfaceSessionState& session, SurfacePlayerCollision
     session.planetState = advancePlanet(initializePlanet().value(), origin).value();
 }
 
+bool verifyResetLocation() {
+    PlanetSurfaceSessionState session;
+    SurfacePlayerCollision collision;
+    SurfaceTeleport teleport;
+    PlanetStepWorker worker;
+    prepareLiveWorld(session, collision);
+    session.teleport = &teleport;
+    session.planetWorker = &worker;
+    session.explorer.chartMeters = {9.0, -4.0};
+    const auto location = session.explorer;
+    return resetPlanetToOrigin(session, session.planetState.configuration, false) &&
+           areSimulationClocksEqual(session.timeline.confirmedClock, {}) &&
+           session.explorer.chartMeters == location.chartMeters && session.explorer.up == location.up;
+}
+
 bool verifyFastForwardAdmission() {
     PlanetSurfaceSessionState session;
     SurfacePlayerCollision collision;
@@ -140,13 +153,14 @@ bool verifyFastForwardAdmission() {
            session.motion.inputs.size() == 1 && !session.runningClock;
 }
 
-bool verifyInputDuringTick() {
+bool verifyInputDuringTick(unsigned inputCount, double samplesPerSecond) {
     PlanetSurfaceSessionState session;
     SurfacePlayerCollision collision;
     prepareLiveWorld(session, collision);
     const auto origin = session.timeline.confirmedClock;
-    for (int index = 1; index <= 24; ++index) {
-        if (!queueSurfaceMotion(session.motion, {advanceSimulationClock(origin, index / 4096.0), {}, index / 32.0})) {
+    for (unsigned index = 1; index <= inputCount; ++index) {
+        if (!queueSurfaceMotion(session.motion,
+                                {advanceSimulationClock(origin, index / samplesPerSecond), {}, index / 32.0})) {
             return false;
         }
     }
@@ -154,7 +168,7 @@ bool verifyInputDuringTick() {
     const auto period = SDL_NS_PER_SECOND / 128;
     advanceLivePlanetClock(session, session.liveOriginNanoseconds + period);
     if (!session.computing || session.timeline.completedTicks != 0 ||
-        session.explorer.yawRadians != SurfaceExplorer{}.yawRadians || session.motion.inputs.size() != 24 ||
+        session.explorer.yawRadians != SurfaceExplorer{}.yawRadians || session.motion.inputs.size() != inputCount ||
         !session.pendingPublication) {
         return false;
     }
@@ -163,7 +177,7 @@ bool verifyInputDuringTick() {
     pose.yawRadians = 1.0;
     queuePlanetSurfaceMotion(session, event, pose);
     pollPlanetStep(session);
-    if (session.computing || session.timeline.completedTicks != 1 || session.explorer.yawRadians != 0.75 ||
+    if (session.computing || session.timeline.completedTicks != 1 || session.explorer.yawRadians != inputCount / 32.0 ||
         session.motion.inputs.size() != 1) {
         return false;
     }
@@ -221,13 +235,15 @@ bool verifyLiveSource(int frequency, SurfaceExplorer& explorer) {
 
 bool verifyPlanetTicks() {
     const bool atomic = verifyAtomicPublication();
-    const bool sealed = verifyInputDuringTick();
+    // The sixteenth motion interval may reach the endpoint with its final input still pending.
+    const bool sealed = verifyInputDuringTick(24, 4096.0) && verifyInputDuringTick(16, 2048.0);
     const bool fastForward = verifyFastForwardAdmission();
     SurfaceExplorer slow, regular, fast;
     const bool replay = verifyLiveSource(30, slow) && verifyLiveSource(60, regular) && verifyLiveSource(144, fast) &&
                         slow.chartMeters == regular.chartMeters && regular.chartMeters == fast.chartMeters;
     std::printf("[planet-ticks] rollback and retry=%d paced replay=%d sealed inputs=%d fast forward=%d\n", atomic,
                 replay, sealed, fastForward);
-    return atomic && sealed && replay && fastForward && verifyBoundedPlanetTick(false) && verifyBoundedPlanetTick(true);
+    return atomic && sealed && replay && fastForward && verifyResetLocation() && verifyBoundedPlanetTick(false) &&
+           verifyBoundedPlanetTick(true);
 }
 } // namespace derivean::application::test

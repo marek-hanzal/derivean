@@ -88,8 +88,8 @@ void completePlanetTick(PlanetSurfaceSessionState& session) try {
         session.pendingPublication = session.planetWorker->takeReady();
     }
     auto& motion = session.pendingMotion->timeline;
-    const auto progress = areSimulationClocksEqual(motion.confirmed, target) ? SimulationProgress::CaughtUp
-                                                                             : advancePlayerCandidate(session);
+    // Reaching the endpoint can still leave an input at that instant to consume.
+    const auto progress = advancePlayerCandidate(session);
     if (progress == SimulationProgress::Rejected ||
         (session.pendingPublication && !session.pendingPublication->candidate)) {
         rejectPlanetTick(session);

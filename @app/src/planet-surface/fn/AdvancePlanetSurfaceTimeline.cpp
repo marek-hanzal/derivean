@@ -4,7 +4,6 @@
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
-#include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/constant/PlanetConstants.hpp"
@@ -117,12 +116,10 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     auto map = render::world::buildPlanetSurfaceMap(initial->grid, session.nextSurfaceMapRevision,
                                                     session.worldRunIdentifier + 1U, session.snapshotRevision + 1U);
     auto relief = engine::surfaceExplorer::buildPlanetarySurfaceRelief(initial->grid);
-    auto explorer = buildSurfaceSpawn(initial->grid.get());
     session.planetWorker->discardPending();
     session.collision->invalidateTerrain();
     session.terrain.planetaryCells = std::move(relief);
     ++session.terrain.revision;
-    session.explorer = explorer;
     session.stream = {};
     session.surfaceMap = std::move(map);
     ++session.nextSurfaceMapRevision;
