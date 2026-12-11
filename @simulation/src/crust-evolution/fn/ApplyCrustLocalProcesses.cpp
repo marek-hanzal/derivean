@@ -13,12 +13,14 @@
 
 namespace derivean::simulation::crustEvolution {
 
-bool applyCrustLocalProcessesAndFinalize(
-    const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
-    const CrustTransportDeltas& transportDeltas, double meanMantlePotentialTemperatureKelvin,
-    double surfaceGravityMetersPerSecondSquared, double subcycleDeltaSeconds, double elapsedEndSeconds,
-    double& availableMantleMassKilograms, CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling,
-    CrustSubcycleRates& subcycleRates, CrustStepRateAccumulators& stepAccumulators) {
+bool applyCrustLocalProcessesAndFinalize(const sphere::VoronoiSphereGrid& grid,
+                                         std::span<const secularThermal::SecularThermalCellState> thermalCells,
+                                         const CrustTransportDeltas& transportDeltas,
+                                         double surfaceGravityMetersPerSecondSquared, double subcycleDeltaSeconds,
+                                         double elapsedEndSeconds, double& availableMantleMassKilograms,
+                                         CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling,
+                                         CrustSubcycleRates& subcycleRates,
+                                         CrustStepRateAccumulators& stepAccumulators) {
     if (!std::isfinite(subcycleDeltaSeconds) || subcycleDeltaSeconds <= 0.0 ||
         !std::isfinite(surfaceGravityMetersPerSecondSquared) || surfaceGravityMetersPerSecondSquared < 0.0) {
         return false;
@@ -90,6 +92,7 @@ bool applyCrustLocalProcessesAndFinalize(
                                  postTransportTotalKilograms * inverseArea,
                                  std::max(0.0, newCrustEnthalpyJoules) * inverseArea, cell.crustMeanTemperatureKelvin)
                            : cell.crustMeanTemperatureKelvin);
+        double preQuenchCoverWeight = 0.0;
         applyLocalSurfacePhaseExchange(
             thermalCells[cellIndex], hasPostTransportCrust, postTransportCrustTemperatureKelvin,
             surfaceGravityMetersPerSecondSquared, cellArea, inverseArea, subcycleDeltaSeconds, coupled,
@@ -97,16 +100,31 @@ bool applyCrustLocalProcessesAndFinalize(
             newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, newAgeMass, newCrustEnthalpyJoules,
             newBasaltRadiogenicKilograms, newContinentalRadiogenicKilograms, newSedimentRadiogenicKilograms,
             newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
-            subcycleRates);
+            preQuenchCoverWeight, subcycleRates);
+
+        const double effectivePlateArea = cellArea + transportDeltas.plateThermalAreaDeltaSquareMeters[cellIndex];
+        const double advectedPlateAge =
+            effectivePlateArea > 1.0e-6 * cellArea
+                ? std::max(0.0, (cellArea * cell.plateThermalAgeSeconds +
+                                 transportDeltas.plateThermalAgeAreaDeltaSquareMetersSeconds[cellIndex]) /
+                                    effectivePlateArea)
+                : 0.0;
+        double postPhaseCoverWeight = 0.0, postHotspotCoverWeight = 0.0;
+        const double postPhasePlateAge = computeUpdatedPlateThermalAgeSeconds(
+            advectedPlateAge, newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, cellArea,
+            inverseArea, preQuenchCoverWeight, postPhaseCoverWeight);
 
         const double plumeBasaltKilograms = applyHotspotPlumeVolcanism(
-            thermalCells[cellIndex], postTransportCrustTemperatureKelvin, meanMantlePotentialTemperatureKelvin,
+            thermalCells[cellIndex], postTransportCrustTemperatureKelvin, postPhasePlateAge,
             surfaceGravityMetersPerSecondSquared, cellArea, inverseArea, subcycleDeltaSeconds, coupled,
             transportDeltas.remainingUpperRadiogenicBudgetKilograms[cellIndex], availableMantleMassKilograms,
             newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, newCrustEnthalpyJoules,
             newBasaltRadiogenicKilograms, newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules,
             newUpperMantleRadiogenicKilograms);
         subcycleRates.mantleToBasaltDeltaKilograms += plumeBasaltKilograms;
+        const double finalPreAgingPlateAge = computeUpdatedPlateThermalAgeSeconds(
+            postPhasePlateAge, newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, cellArea,
+            inverseArea, postPhaseCoverWeight, postHotspotCoverWeight);
 
         // Pressure-gated arclogite & deep lower-crustal root delamination (Green & Ringwood 1967; Kay & Kay 1993;
         // Lee & Anderson 2015; Rudnick & Gao 2003 Table 12). Vanishes identically at g = 0.
@@ -212,15 +230,8 @@ bool applyCrustLocalProcessesAndFinalize(
             const double meanAdvectedAge = std::max(0.0, newAgeMass / finalTotalKilograms);
             cell.lithosphereAgeSeconds =
                 std::clamp(meanAdvectedAge + subcycleDeltaSeconds, 0.0, clampedElapsedEndSeconds);
-            const double effectivePlateArea = cellArea + transportDeltas.plateThermalAreaDeltaSquareMeters[cellIndex];
-            const double advectedPlateAge =
-                effectivePlateArea > 1.0e-6 * cellArea
-                    ? std::max(0.0, (cellArea * cell.plateThermalAgeSeconds +
-                                     transportDeltas.plateThermalAgeAreaDeltaSquareMetersSeconds[cellIndex]) /
-                                        effectivePlateArea)
-                    : 0.0;
             cell.plateThermalAgeSeconds =
-                std::clamp(advectedPlateAge + subcycleDeltaSeconds, 0.0, clampedElapsedEndSeconds);
+                std::clamp(finalPreAgingPlateAge + subcycleDeltaSeconds, 0.0, clampedElapsedEndSeconds);
         } else {
             cell.lithosphereAgeSeconds = 0.0;
             cell.plateThermalAgeSeconds = 0.0;

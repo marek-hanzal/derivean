@@ -75,8 +75,9 @@ namespace derivean::simulation::crustEvolution {
     return summary;
 }
 
-// Dispatches mutually exclusive local surface quench solidification (phi_crust <= 0.40) vs thermal remelting
-// (phi_crust > 0.40) using the post-transport crustal temperature and updates subcycle mass-exchange rates.
+// Dispatches local thermal remelting (phi_crust > 0.40) and Stefan surface quench solidification smoothly across the
+// shared 100 m crust-cover scale (eliminating any 1e-6 kg/m^2 trace-film quench cliff while keeping thick molten lids
+// >= 100 m strictly in remelting for that subcycle), and updates preQuenchCoverWeightOutput for plate-age telescoping.
 inline void applyLocalSurfacePhaseExchange(
     const secularThermal::SecularThermalCellState& thermal, bool hasPostTransportCrust,
     double postTransportCrustTemperatureKelvin, double surfaceGravityMetersPerSecondSquared,
@@ -85,7 +86,11 @@ inline void applyLocalSurfacePhaseExchange(
     double& newContinentalKilograms, double& clampedSedimentKilograms, double& crustAgeMassKilogramSeconds,
     double& newCrustEnthalpyJoules, double& newBasaltRadiogenicKilograms, double& newContinentalRadiogenicKilograms,
     double& newSedimentRadiogenicKilograms, double& newUpperMantleMassKilograms, double& newUpperMantleEnthalpyJoules,
-    double& newUpperMantleRadiogenicKilograms, CrustSubcycleRates& subcycleRates) noexcept {
+    double& newUpperMantleRadiogenicKilograms, double& preQuenchCoverWeightOutput,
+    CrustSubcycleRates& subcycleRates) noexcept {
+    const double preRemeltCoverWeight = computeCrustCoverWeight(newBasaltKilograms * inverseAreaPerSquareMeter,
+                                                                newContinentalKilograms * inverseAreaPerSquareMeter,
+                                                                clampedSedimentKilograms * inverseAreaPerSquareMeter);
     if (hasPostTransportCrust && postTransportCrustTemperatureKelvin > 0.0 &&
         secularThermal::computeMantleMeltFraction(postTransportCrustTemperatureKelvin) >
             secularThermal::magmaOceanRheologicalLockupMeltFraction) {
@@ -98,20 +103,53 @@ inline void applyLocalSurfacePhaseExchange(
         subcycleRates.basaltToMantleRecycledDeltaKilograms += remelting.recycledBasaltKilograms;
         subcycleRates.continentalToMantleRecycledDeltaKilograms += remelting.recycledContinentalKilograms;
         subcycleRates.sedimentToMantleRecycledDeltaKilograms += remelting.recycledSedimentKilograms;
-        return;
+        if (preRemeltCoverWeight >= 1.0) {
+            preQuenchCoverWeightOutput = preRemeltCoverWeight;
+            return;
+        }
     }
+    preQuenchCoverWeightOutput = computeCrustCoverWeight(newBasaltKilograms * inverseAreaPerSquareMeter,
+                                                         newContinentalKilograms * inverseAreaPerSquareMeter,
+                                                         clampedSedimentKilograms * inverseAreaPerSquareMeter);
     const double upperRadiogenicBeforeQuench = newUpperMantleRadiogenicKilograms;
-    const double quenchedBasaltKilograms = applyLocalSurfaceQuenchSolidification(
-        thermal, postTransportCrustTemperatureKelvin, surfaceGravityMetersPerSecondSquared, cellAreaSquareMeters,
-        inverseAreaPerSquareMeter, subcycleDeltaSeconds, coupled, availableMantleMassKilograms, newBasaltKilograms,
-        newContinentalKilograms, clampedSedimentKilograms, newCrustEnthalpyJoules, newBasaltRadiogenicKilograms,
-        newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms);
+    const double quenchedBasaltKilograms = applyLocalSurfaceQuenchSolidificationWithCoverWeight(
+        thermal, postTransportCrustTemperatureKelvin, preRemeltCoverWeight, surfaceGravityMetersPerSecondSquared,
+        cellAreaSquareMeters, inverseAreaPerSquareMeter, subcycleDeltaSeconds, coupled, availableMantleMassKilograms,
+        newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, newCrustEnthalpyJoules,
+        newBasaltRadiogenicKilograms, newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules,
+        newUpperMantleRadiogenicKilograms);
     subcycleRates.mantleToBasaltDeltaKilograms += quenchedBasaltKilograms;
     if (coupled && quenchedBasaltKilograms > 0.0) {
         remainingUpperRadiogenicBudgetKilograms =
             std::max(0.0, remainingUpperRadiogenicBudgetKilograms -
                               std::max(0.0, upperRadiogenicBeforeQuench - newUpperMantleRadiogenicKilograms));
     }
+}
+
+// Preserve persistent plateThermalAgeSeconds across stationary subcycles (zero subcycle-count decay on < 100 m solid
+// crust; cover weighting applies strictly once at lid consumers). Whenever cover weight changes (shrinkage via bulk
+// remelting OR growth via fresh quench/hotspot), telescope by min(preCover, postCover) / max(preCover, postCover):
+// exact 1.0 when unchanged or >= 100 m, semigroup-exact across subdivisions, and C^1-smooth to 0 without a 1e-6 cliff.
+[[nodiscard]] inline double computeUpdatedPlateThermalAgeSeconds(double advectedPlateAgeSeconds, double basaltKilograms,
+                                                                 double continentalKilograms, double sedimentKilograms,
+                                                                 double cellAreaSquareMeters,
+                                                                 double inverseAreaPerSquareMeter,
+                                                                 double preCoverWeight,
+                                                                 double& postCoverWeightOutput) noexcept {
+    const double totalKilograms = basaltKilograms + continentalKilograms + sedimentKilograms;
+    postCoverWeightOutput = computeCrustCoverWeight(basaltKilograms * inverseAreaPerSquareMeter,
+                                                    continentalKilograms * inverseAreaPerSquareMeter,
+                                                    sedimentKilograms * inverseAreaPerSquareMeter);
+    if (totalKilograms <= 0.0 || postCoverWeightOutput <= 0.0) {
+        return 0.0;
+    }
+    const double maximumCoverWeight = std::max(preCoverWeight, postCoverWeightOutput);
+    const double minimumCoverWeight = std::min(preCoverWeight, postCoverWeightOutput);
+    if (maximumCoverWeight <= 0.0 ||
+        totalKilograms <= minimumCrustMassColumnKilogramsPerSquareMeter * cellAreaSquareMeters) {
+        return advectedPlateAgeSeconds * std::clamp(postCoverWeightOutput, 0.0, 1.0);
+    }
+    return advectedPlateAgeSeconds * std::clamp(minimumCoverWeight / maximumCoverWeight, 0.0, 1.0);
 }
 
 } // namespace derivean::simulation::crustEvolution

@@ -169,10 +169,11 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
             CrustSubcycleRates subcycleRates{};
             const double subcycleEndSeconds = std::max(
                 0.0, elapsedEndSeconds - stepDeltaSeconds + subcycleDeltaSeconds * static_cast<double>(subcycle + 1U));
-            if (!applyCrustEvolutionSubcycle(
-                    grid, thermalCells, plateState, meanMantlePotentialTemperatureKelvin,
-                    surfaceGravityMetersPerSecondSquared, subcycleDeltaSeconds, subcycleEndSeconds, availableMantleMass,
-                    workingState, workingCouplingPointer, activeWorkspace, subcycleRates, stepAccumulators)) {
+            // Local crustal transport and volcanism depend strictly on local column/edge state (never global mean T).
+            if (!applyCrustEvolutionSubcycle(grid, thermalCells, plateState, surfaceGravityMetersPerSecondSquared,
+                                             subcycleDeltaSeconds, subcycleEndSeconds, availableMantleMass,
+                                             workingState, workingCouplingPointer, activeWorkspace, subcycleRates,
+                                             stepAccumulators)) {
                 return false;
             }
             stepBasaltAdded += subcycleRates.mantleToBasaltDeltaKilograms;

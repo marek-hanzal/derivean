@@ -61,6 +61,14 @@ inline constexpr double halfSpaceCoolingThicknessFactor = 2.32;
 // Anderson 1981; Turcotte & Schubert 2014 Ch. 6 §6.22).
 inline constexpr double upperMantleSlabPullDepthMeters = 670'000.0;
 
+// Dry peridotite solidus pressure dependence across 0-10 GPa (Hirschmann 2000 Eq. 1: DeltaT_s(P) = 132.899*P -
+// 5.104*P^2 in K for P in GPa; Katz et al. 2003 Table 2 rounds quadratic term to -5.1). Adiabatic decompression
+// conversion to potential temperature uses secularThermal (alpha, c_p) and tectonicPlates lithosphere density directly;
+// above Hirschmann's 10 GPa fit range, C^1 tangent continuation keeps onset strictly monotone at extreme pressures.
+inline constexpr double dryPeridotiteSolidusLinearPressureSlopeKelvinPerPascal = 132.899e-9;
+inline constexpr double dryPeridotiteSolidusQuadraticPressureSlopeKelvinPerPascalSquared = -5.104e-18;
+inline constexpr double dryPeridotiteSolidusQuadraticValidityPressurePascals = 10.0e9;
+
 // Garnet-in / arclogite transition pressures (Green & Ringwood 1967 Fig. 6; Cloos 1993; Kay & Kay 1993;
 // Lee & Anderson 2015):
 // - Cool thickened mafic crust (~700 C base) crosses the garnet-in gabbro-to-garnet-granulite/eclogite densification
@@ -144,12 +152,16 @@ inline constexpr double deepLowerCrustDelaminationTimescaleSeconds = 8.0e6 * chr
 inline constexpr double maficRootAnatexisTemperatureThresholdKelvin = 1'050.0;
 inline constexpr double maficRootAnatexisFelsicConversionFraction = 0.01;
 
-// Mantle plume / hotspot basaltic volcanism (Richards, Duncan & Courtillot 1989; Sleep 1990; Crisp 1984):
-// hot upwelling plumes (>= +100 K above mean upper mantle, Sleep 1990) extract decompression basalt up to a shallow
-// lithospheric-lid ceiling (~22 km, comparable to Iceland / Ontong Java) at 0.2% of broad-cell upwelling flux.
-inline constexpr double hotspotPlumeExcessTemperatureOnsetKelvin = 100.0;
+// Intraplate mantle decompression volcanism broad-cell subgrid closure (McKenzie & Bickle 1988; White & McKenzie 1995;
+// Hirschmann 2000; Katz et al. 2003; Crisp 1984; Shaw 1970): ascending mantle decompresses only to the compacted
+// lithospheric-lid base pressure P_lid (EvaluateCrustStratigraphy) anchored to DeRivean's operational 1,423 K MORB
+// onset (offset above Hirschmann 2000's 1,393.81 K and Katz et al. 2003 Table 2's 1,358.85 K). The productivity factor
+// (0.002), shared 200 K normalization (1,623 - 1,423 K), donorSolid * substrateSolid coherence product, shared 100 m
+// crust-cover taper (crustVolatileSealingThicknessMeters), and independent ridge vs upwelling decompression accounting
+// (~48.8% of cumulative 0-4.568 Gyr hotspot basalt on default Seed 42 L=4 SecularThermalConfiguration lands on cells
+// adjacent to DivergentRidge/ContinentalRift edges, ~14.8% area) are Section 2 closures slated for explicit calibration
+// and ridge-overlap policy under #405 (cross-process Rayleigh HPE budget unification tracked under #401).
 inline constexpr double hotspotVolcanicMeltExtractionEfficiency = 0.002;
-inline constexpr double hotspotBasalticPlateauCeilingMeters = 22'000.0;
 
 // DeRivean closure timescale (100 kyr) for thermodynamic phase liquefaction and magma-ocean re-incorporation once
 // local crust melt fraction exceeds rheological lockup (phi > 0.40, Solomatov 2000): chosen on the conductive

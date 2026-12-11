@@ -16,9 +16,9 @@ namespace derivean::simulation::crustEvolution {
 // coupled crustal enthalpy & radiogenic HPE updates, mass-weighted age advancement, and derived cell updates.
 [[nodiscard]] bool applyCrustLocalProcessesAndFinalize(
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
-    const CrustTransportDeltas& transportDeltas, double meanMantlePotentialTemperatureKelvin,
-    double surfaceGravityMetersPerSecondSquared, double subcycleDeltaSeconds, double elapsedEndSeconds,
-    double& availableMantleMassKilograms, CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling,
-    CrustSubcycleRates& subcycleRates, CrustStepRateAccumulators& stepAccumulators);
+    const CrustTransportDeltas& transportDeltas, double surfaceGravityMetersPerSecondSquared,
+    double subcycleDeltaSeconds, double elapsedEndSeconds, double& availableMantleMassKilograms,
+    CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling, CrustSubcycleRates& subcycleRates,
+    CrustStepRateAccumulators& stepAccumulators);
 
 } // namespace derivean::simulation::crustEvolution

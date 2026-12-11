@@ -1,6 +1,6 @@
-// Cohesive local Stefan quench, post-transport donor solidus crossing, and hotspot-locality unit test owner (486
-// lines): shares one L=2 SCVT fixture to verify liquid-melt quench laws, phi=0.40 continuity, age preservation,
-// stateless lockup diagnostics, live donor solidus crossings, and local solid-lid hotspot volcanism.
+// Cohesive local Stefan quench, post-transport donor solidus crossing, and hotspot-locality unit test owner (510
+// lines): shares one L=1 SCVT fixture to verify liquid-melt quench laws, phi=0.40 continuity, age preservation,
+// stateless lockup diagnostics, live donor solidus crossings, and local lid-pressure hotspot volcanism.
 #pragma once
 
 #include "SecularThermalTestSupport.hpp"
@@ -45,7 +45,7 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
 
     const auto evaluateQuenchColumn = [&](const SecularThermalCellState& thermal, double existingCrustTemperatureKelvin,
                                           double gravity, double deltaSeconds, int stepCount, bool coupledColumn,
-                                          double& productTemperatureKelvinOut, double& enthalpyDriftOut) {
+                                          double& productTemperatureKelvinOutput, double& enthalpyDriftOutput) {
         double availableMantle = mantleTotalMassKilograms;
         double basaltKilograms = 0.0;
         double crustEnthalpy = 0.0;
@@ -56,18 +56,22 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
             cellArea;
         const double initialTotalEnthalpy = upperEnthalpy;
         double upperRadiogenic = upperMass;
+        double summedQuenchKilograms = 0.0;
         for (int step = 0; step < stepCount; ++step) {
-            (void)applyLocalSurfaceQuenchSolidification(thermal, existingCrustTemperatureKelvin, gravity, cellArea,
-                                                        inverseArea, deltaSeconds, coupledColumn, availableMantle,
-                                                        basaltKilograms, 0.0, 0.0, crustEnthalpy, basaltRadiogenic,
-                                                        upperMass, upperEnthalpy, upperRadiogenic);
+            summedQuenchKilograms += applyLocalSurfaceQuenchSolidification(
+                thermal, existingCrustTemperatureKelvin, gravity, cellArea, inverseArea, deltaSeconds, coupledColumn,
+                availableMantle, basaltKilograms, 0.0, 0.0, crustEnthalpy, basaltRadiogenic, upperMass, upperEnthalpy,
+                upperRadiogenic);
         }
-        productTemperatureKelvinOut = coupledColumn ? computeCrustMeanTemperatureFromMassAndEnthalpyKelvin(
-                                                          basaltKilograms * inverseArea, crustEnthalpy * inverseArea)
-                                                    : 0.0;
-        enthalpyDriftOut = coupledColumn
-                               ? std::abs((upperEnthalpy + crustEnthalpy) - initialTotalEnthalpy) / initialTotalEnthalpy
-                               : 0.0;
+        productTemperatureKelvinOutput = coupledColumn ? computeCrustMeanTemperatureFromMassAndEnthalpyKelvin(
+                                                             basaltKilograms * inverseArea, crustEnthalpy * inverseArea)
+                                                       : 0.0;
+        enthalpyDriftOutput =
+            coupledColumn ? std::abs((upperEnthalpy + crustEnthalpy) - initialTotalEnthalpy) / initialTotalEnthalpy
+                          : 0.0;
+        if (std::abs(summedQuenchKilograms - basaltKilograms) > 1.0e-12 * std::max(1.0, basaltKilograms)) {
+            return -1.0;
+        }
         return (basaltKilograms * inverseArea) / oceanicBasaltDensityKilogramsPerCubicMeter;
     };
 
@@ -253,7 +257,7 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
     //    governed by local lithospheric coherence rather than 2.2% plate-area segmentation filtering (Pass 3 P2).
     const auto runPostTransportDonorCheck = [&](double startMantleTemperatureKelvin, double donorMassPerSquareMeter,
                                                 double returnMassPerSquareMeter, double returnTemperatureKelvin,
-                                                double returnRadiogenicRatio, double& extractedRadiogenicRatioOut) {
+                                                double returnRadiogenicRatio, double& extractedRadiogenicRatioOutput) {
         auto testCrust = initializeCrustPlanetState(*grid, mantleTotalMassKilograms);
         const double startMelt = computeMantleMeltFraction(startMantleTemperatureKelvin);
         const double startFlux =
@@ -297,13 +301,13 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
         auto testAccumulators =
             prepareCrustStepRateAccumulators(testWorkspace, grid->totalCellCount, grid->edges.size());
         double testAvailableMantle = mantleTotalMassKilograms;
-        (void)applyCrustLocalProcessesAndFinalize(
-            *grid, testThermal, testDeltas, startMantleTemperatureKelvin, 9.80665, 100'000.0 * secondsPerYear,
-            100'000.0 * secondsPerYear, testAvailableMantle, testCrust, &testCoupling, testRates, testAccumulators);
+        const bool stepSucceeded = applyCrustLocalProcessesAndFinalize(
+            *grid, testThermal, testDeltas, 9.80665, 100'000.0 * secondsPerYear, 100'000.0 * secondsPerYear,
+            testAvailableMantle, testCrust, &testCoupling, testRates, testAccumulators);
         const double createdBasalt = testCrust.cells[0U].oceanicBasaltMassPerSquareMeter;
-        extractedRadiogenicRatioOut =
+        extractedRadiogenicRatioOutput =
             createdBasalt > 0.0 ? (testCrust.cells[0U].oceanicBasaltRadiogenicMassPerSquareMeter / createdBasalt) : 0.0;
-        return createdBasalt;
+        return stepSucceeded ? createdBasalt : -1.0;
     };
     double cooledDonorRatio = 0.0;
     const double cooledBelowSolidusBasalt =
@@ -338,22 +342,43 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
     const bool fullPlateHotspotSucceeded =
         advanceCrustEvolutionPlanetState(*grid, hotspotThermal, fullPlatePlates, 1'650.0, 9.80665, true,
                                          1.0e6 * secondsPerYear, 1.0e6 * secondsPerYear, fullPlateCrust);
-    hotspotThermal[0U].thermalLithosphereThicknessMeters = 2'000.0;
+    auto thickSolidLidHotspotCrust = initializeCrustPlanetState(*grid, mantleTotalMassKilograms);
+    const double twentyFiveKilometerBasalt = 25'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter;
+    thickSolidLidHotspotCrust.cells[0U].oceanicBasaltMassPerSquareMeter = twentyFiveKilometerBasalt;
+    thickSolidLidHotspotCrust.cells[0U].plateThermalAgeSeconds = 50.0e6 * secondsPerYear;
+    thickSolidLidHotspotCrust.cells[0U].lithosphereAgeSeconds = 50.0e6 * secondsPerYear;
+    refreshDerivedCrustCellProperties(thickSolidLidHotspotCrust.cells[0U]);
+    thickSolidLidHotspotCrust.massLedger.currentMantleMassKilograms -= twentyFiveKilometerBasalt * cellArea;
+    thickSolidLidHotspotCrust.massLedger.totalOceanicBasaltMassKilograms = twentyFiveKilometerBasalt * cellArea;
+    const bool thinSolidLidHotspotStronger =
+        advanceCrustEvolutionPlanetState(*grid, hotspotThermal, fullPlatePlates, 1'650.0, 9.80665, true,
+                                         1.0e6 * secondsPerYear, 51.0e6 * secondsPerYear, thickSolidLidHotspotCrust) &&
+        fullPlateCrust.cells[0U].oceanicBasaltMassPerSquareMeter >
+            (thickSolidLidHotspotCrust.cells[0U].oceanicBasaltMassPerSquareMeter - twentyFiveKilometerBasalt);
+    hotspotThermal[0U].surfaceTemperatureKelvin = 2'150.0;
     auto moltenHotspotCrust = initializeCrustPlanetState(*grid, mantleTotalMassKilograms);
     const bool moltenHotspotZero =
         advanceCrustEvolutionPlanetState(*grid, hotspotThermal, fullPlatePlates, 1'650.0, 9.80665, true,
                                          1.0e6 * secondsPerYear, 1.0e6 * secondsPerYear, moltenHotspotCrust) &&
         moltenHotspotCrust.cells[0U].oceanicBasaltMassPerSquareMeter == 0.0;
 
-    // 4. Hotspot decompression volcanism obeys live post-transport donor temperature across 1,423 K (Codex Pass 4 P2)
-    //    with positive control (1,300 K mean -> 1,400 K plume-excess floor isolating 1,423 K), AND live post-transport
-    //    5 km load-bearing thickness in both directions over hot 2,150 K bare mantle (Codex Pass 5 P2).
+    // 4. Hotspot decompression volcanism obeys live post-transport donor temperature across lid-base decompression
+    //    onset T_onset(P_lid) (Hirschmann 2000) in both directions, AND live post-transport crust rheological lockup
+    //    (phi_crust = 0.40) without an artificial 5 km cutoff.
     const auto runHotspotDonorCrossing = [&](double startTemperatureKelvin, double returnMassPerSquareMeter,
                                              double returnTemperatureKelvin) {
         auto hotspotTestCrust = initializeCrustPlanetState(*grid, mantleTotalMassKilograms);
+        const double sevenKilometerMass = 7'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter;
+        hotspotTestCrust.cells[0U].oceanicBasaltMassPerSquareMeter = sevenKilometerMass;
+        hotspotTestCrust.cells[0U].crustColumnEnthalpyJoulesPerSquareMeter =
+            computeMantleColumnEnthalpyJoulesPerSquareMeter(700.0, sevenKilometerMass);
+        hotspotTestCrust.cells[0U].oceanicBasaltRadiogenicMassPerSquareMeter = sevenKilometerMass;
+        hotspotTestCrust.cells[0U].plateThermalAgeSeconds = 50.0e6 * secondsPerYear;
+        refreshDerivedCrustCellProperties(hotspotTestCrust.cells[0U]);
+        refreshCrustTemperatureAndRadiogenicFlux(hotspotTestCrust.cells[0U], 0.0);
         std::vector<SecularThermalCellState> testThermal(grid->totalCellCount,
                                                          SecularThermalCellState{
-                                                             .mantlePotentialTemperatureKelvin = 1'300.0,
+                                                             .mantlePotentialTemperatureKelvin = 1'500.0,
                                                              .surfaceTemperatureKelvin = 300.0,
                                                              .mantleMeltFraction = 0.0,
                                                              .geothermalHeatFluxWattsPerSquareMeter = 0.085,
@@ -362,10 +387,10 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
                                                          });
         testThermal[0U].mantlePotentialTemperatureKelvin = startTemperatureKelvin;
         testThermal[0U].mantleUpwellingVelocityMetersPerSecond = 0.08 / secondsPerYear;
-        constexpr double donorMassPerSquareMeter = 1'000.0;
+        constexpr double donorMassPerSquareMeter = 1.0e6;
         std::vector<double> upperMasses(grid->totalCellCount, donorMassPerSquareMeter);
         std::vector<double> upperEnthalpies(
-            grid->totalCellCount, computeMantleColumnEnthalpyJoulesPerSquareMeter(1'300.0, donorMassPerSquareMeter));
+            grid->totalCellCount, computeMantleColumnEnthalpyJoulesPerSquareMeter(1'500.0, donorMassPerSquareMeter));
         upperEnthalpies[0U] =
             computeMantleColumnEnthalpyJoulesPerSquareMeter(startTemperatureKelvin, donorMassPerSquareMeter);
         std::vector<double> upperRadiogenic(grid->totalCellCount, donorMassPerSquareMeter);
@@ -394,18 +419,18 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
         auto testAccumulators =
             prepareCrustStepRateAccumulators(testWorkspace, grid->totalCellCount, grid->edges.size());
         double testAvailableMantle = mantleTotalMassKilograms;
-        (void)applyCrustLocalProcessesAndFinalize(
-            *grid, testThermal, testDeltas, 1'300.0, 9.80665, 100'000.0 * secondsPerYear, 100'000.0 * secondsPerYear,
+        const bool stepSucceeded = applyCrustLocalProcessesAndFinalize(
+            *grid, testThermal, testDeltas, 9.80665, 100'000.0 * secondsPerYear, 100'000.0 * secondsPerYear,
             testAvailableMantle, hotspotTestCrust, &testCoupling, testRates, testAccumulators);
-        return hotspotTestCrust.cells[0U].oceanicBasaltMassPerSquareMeter;
+        return stepSucceeded ? testAccumulators.cellHotspotAddedKilograms[0U] : -1.0;
     };
-    const double unperturbedAboveDecompressionBasalt = runHotspotDonorCrossing(1'424.0, 0.0, 1'000.0);
-    const double cooledBelowDecompressionBasalt = runHotspotDonorCrossing(1'424.0, 5.0, 1'000.0);
-    const double warmedAboveDecompressionBasalt = runHotspotDonorCrossing(1'421.0, 10.0, 1'800.0);
+    // At 7 km basalt + 50 Myr plate (~71.1 km -> 2.28 GPa), lid-base decompression onset is ~1,671.3 K.
+    const double unperturbedAboveDecompressionBasalt = runHotspotDonorCrossing(1'685.0, 0.0, 1'000.0);
+    const double cooledBelowDecompressionBasalt = runHotspotDonorCrossing(1'685.0, 50'000.0, 1'000.0);
+    const double warmedAboveDecompressionBasalt = runHotspotDonorCrossing(1'665.0, 100'000.0, 1'950.0);
 
-    const auto runHotspotLiveThicknessCrossing = [&](double startThicknessMeters, double startCrustTemperatureKelvin,
-                                                     double inflowThicknessMeters, double inflowTemperatureKelvin,
-                                                     double preTransportLithosphereMeters) {
+    const auto runHotspotSubstrateLockupCrossing = [&](double startThicknessMeters, double startCrustTemperatureKelvin,
+                                                       double inflowThicknessMeters, double inflowTemperatureKelvin) {
         auto liveCrust = initializeCrustPlanetState(*grid, mantleTotalMassKilograms);
         const double startMass = startThicknessMeters * oceanicBasaltDensityKilogramsPerCubicMeter;
         liveCrust.cells[0U].oceanicBasaltMassPerSquareMeter = startMass;
@@ -414,21 +439,23 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
         liveCrust.cells[0U].oceanicBasaltRadiogenicMassPerSquareMeter = startMass;
         refreshDerivedCrustCellProperties(liveCrust.cells[0U]);
         refreshCrustTemperatureAndRadiogenicFlux(liveCrust.cells[0U], 0.0);
-        // Surface at 1,900 K (> 1,820 K solidus) disables Stefan quench, isolating pure hotspot eruption.
-        const double hotMantleMelt = computeMantleMeltFraction(2'150.0);
-        std::vector<SecularThermalCellState> hotThermal(
-            grid->totalCellCount, SecularThermalCellState{
-                                      .mantlePotentialTemperatureKelvin = 2'150.0,
-                                      .surfaceTemperatureKelvin = 1'900.0,
-                                      .mantleMeltFraction = hotMantleMelt,
-                                      .geothermalHeatFluxWattsPerSquareMeter = 1'000.0,
-                                      .mantleToCrustHeatFluxWattsPerSquareMeter = 1'000.0,
-                                      .thermalLithosphereThicknessMeters = preTransportLithosphereMeters,
-                                  });
+        // Partially solid 1,900 K upwelling mantle (phi = 0.049 < 0.40) with surface at 1,850 K (> 1,820 K solidus)
+        // disables Stefan quench while keeping T_m > T_s, isolating pure hotspot eruption vs live post-transport
+        // crust liquefaction across phi_crust = 0.40 (~2,080 K).
+        const double hotMantleMelt = computeMantleMeltFraction(1'900.0);
+        std::vector<SecularThermalCellState> hotThermal(grid->totalCellCount,
+                                                        SecularThermalCellState{
+                                                            .mantlePotentialTemperatureKelvin = 1'900.0,
+                                                            .surfaceTemperatureKelvin = 1'850.0,
+                                                            .mantleMeltFraction = hotMantleMelt,
+                                                            .geothermalHeatFluxWattsPerSquareMeter = 100.0,
+                                                            .mantleToCrustHeatFluxWattsPerSquareMeter = 100.0,
+                                                            .thermalLithosphereThicknessMeters = 5'000.0,
+                                                        });
         hotThermal[0U].mantleUpwellingVelocityMetersPerSecond = 0.08 / secondsPerYear;
         std::vector<double> upperMasses(grid->totalCellCount, baseUpperMass);
         std::vector<double> upperEnthalpies(grid->totalCellCount,
-                                            computeMantleColumnEnthalpyJoulesPerSquareMeter(2'150.0, baseUpperMass));
+                                            computeMantleColumnEnthalpyJoulesPerSquareMeter(1'900.0, baseUpperMass));
         std::vector<double> upperRadiogenic(grid->totalCellCount, baseUpperMass);
         std::vector<double> lowerRadiogenic(grid->totalCellCount, baseUpperMass);
         MantleCrustThermalCoupling liveCoupling{
@@ -455,18 +482,15 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
         auto liveAccumulators =
             prepareCrustStepRateAccumulators(liveWorkspace, grid->totalCellCount, grid->edges.size());
         double liveAvailableMantle = mantleTotalMassKilograms;
-        (void)applyCrustLocalProcessesAndFinalize(*grid, hotThermal, liveDeltas, 1'950.0, 9.80665,
-                                                  100.0 * secondsPerYear, 100.0 * secondsPerYear, liveAvailableMantle,
-                                                  liveCrust, &liveCoupling, liveRates, liveAccumulators);
-        return liveAccumulators.cellHotspotAddedKilograms[0U];
+        const bool stepSucceeded = applyCrustLocalProcessesAndFinalize(
+            *grid, hotThermal, liveDeltas, 9.80665, 100.0 * secondsPerYear, 100.0 * secondsPerYear, liveAvailableMantle,
+            liveCrust, &liveCoupling, liveRates, liveAccumulators);
+        return stepSucceeded ? liveAccumulators.cellHotspotAddedKilograms[0U] : -1.0;
     };
-    const double solidLidPositiveControl = runHotspotLiveThicknessCrossing(5'100.0, 1'850.0, 0.0, 2'400.0, 5'007.6);
-    const double hotInflowDroppedBelowFiveKilometers =
-        runHotspotLiveThicknessCrossing(5'100.0, 1'850.0, 200.0, 2'400.0, 5'007.6);
-    const double subFiveKilometerNegativeControl =
-        runHotspotLiveThicknessCrossing(4'990.0, 1'000.0, 0.0, 1'000.0, 4'990.0);
-    const double coldInflowCrossedAboveFiveKilometers =
-        runHotspotLiveThicknessCrossing(4'990.0, 1'000.0, 20.0, 1'000.0, 4'990.0);
+    const double solidThinCrustPositiveControl = runHotspotSubstrateLockupCrossing(2'000.0, 1'850.0, 0.0, 2'400.0);
+    const double hotInflowLiquefiedSubstrate = runHotspotSubstrateLockupCrossing(2'000.0, 1'850.0, 1'500.0, 2'400.0);
+    const double moltenSubstrateNegativeControl = runHotspotSubstrateLockupCrossing(2'000.0, 2'150.0, 0.0, 1'000.0);
+    const double coldInflowSolidifiedSubstrate = runHotspotSubstrateLockupCrossing(2'000.0, 2'150.0, 1'500.0, 1'000.0);
 
     requireSimulationCondition(
         failureCount,
@@ -475,12 +499,12 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
             fullPlateHotspotSucceeded && subAreaIslandCrust.cells[0U].oceanicBasaltMassPerSquareMeter > 0.0 &&
             subAreaIslandCrust.cells[0U].oceanicBasaltMassPerSquareMeter ==
                 fullPlateCrust.cells[0U].oceanicBasaltMassPerSquareMeter &&
-            moltenHotspotZero && unperturbedAboveDecompressionBasalt > 0.0 && cooledBelowDecompressionBasalt == 0.0 &&
-            warmedAboveDecompressionBasalt > 0.0 && solidLidPositiveControl > 0.0 &&
-            hotInflowDroppedBelowFiveKilometers == 0.0 && subFiveKilometerNegativeControl == 0.0 &&
-            coldInflowCrossedAboveFiveKilometers > 0.0,
-        "Post-transport donor solidus/decompression and live 5 km load-bearing thickness crossings govern quench & "
-        "hotspot volcanism in both directions independent of plate-area filtering");
+            thinSolidLidHotspotStronger && moltenHotspotZero && unperturbedAboveDecompressionBasalt > 0.0 &&
+            cooledBelowDecompressionBasalt == 0.0 && warmedAboveDecompressionBasalt > 0.0 &&
+            solidThinCrustPositiveControl > 0.0 && hotInflowLiquefiedSubstrate == 0.0 &&
+            moltenSubstrateNegativeControl == 0.0 && coldInflowSolidifiedSubstrate > 0.0,
+        "Post-transport donor solidus/decompression and live substrate lockup crossings govern quench & hotspot "
+        "volcanism in both directions independent of plate-area filtering");
 }
 
 } // namespace derivean::simulation::test

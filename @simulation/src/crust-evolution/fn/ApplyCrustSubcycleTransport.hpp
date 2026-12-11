@@ -17,9 +17,9 @@ namespace derivean::simulation::crustEvolution {
 // Returns false on non-finite values; guarantees exact silicate mass, enthalpy, and HPE conservation.
 [[nodiscard]] bool applyCrustEvolutionSubcycle(
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
-    const tectonicPlates::TectonicPlatePlanetState& plateState, double meanMantlePotentialTemperatureKelvin,
-    double surfaceGravityMetersPerSecondSquared, double subcycleDeltaSeconds, double elapsedEndSeconds,
-    double& availableMantleMassKilograms, CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling,
-    CrustSubcycleWorkspace& workspace, CrustSubcycleRates& subcycleRates, CrustStepRateAccumulators& stepAccumulators);
+    const tectonicPlates::TectonicPlatePlanetState& plateState, double surfaceGravityMetersPerSecondSquared,
+    double subcycleDeltaSeconds, double elapsedEndSeconds, double& availableMantleMassKilograms,
+    CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling, CrustSubcycleWorkspace& workspace,
+    CrustSubcycleRates& subcycleRates, CrustStepRateAccumulators& stepAccumulators);
 
 } // namespace derivean::simulation::crustEvolution

@@ -1,4 +1,4 @@
-// Cohesive local crust phase-coupling & snapshot-synchronization test owner (356 lines): validates remelting,
+// Cohesive local crust phase-coupling & snapshot-synchronization test owner (364 lines): validates remelting,
 // post-transport mixture inversion, atomic uncoupled enthalpy/HPE rejection, remelt-to-zero re-quench, and
 // bidirectional same-snapshot 5 km plate-mask synchronization.
 #pragma once
@@ -55,7 +55,8 @@ inline void verifyLocalCrustRemeltingAndCouplingEdgeCases(int& failureCount) {
 
     // 1. Continuous remelting above phi_crust = 0.40, exact semigroup invariance, and < 1e-13 conservation.
     const auto runRemeltCase = [&](double crustTemperatureKelvin, double deltaSeconds, int stepCount,
-                                   double& massErrorOut, double& enthalpyErrorOut, double& radiogenicErrorOut) {
+                                   double& massErrorOutput, double& enthalpyErrorOutput,
+                                   double& radiogenicErrorOutput) {
         double availableMantle = mantleTotalMassKilograms;
         double basaltKilograms = 4'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter * cellArea;
         double continentalKilograms = 2'000.0 * continentalFelsicDensityKilogramsPerCubicMeter * cellArea;
@@ -74,19 +75,26 @@ inline void verifyLocalCrustRemeltingAndCouplingEdgeCases(int& failureCount) {
         const double initialTotalRadiogenic =
             basaltRadiogenic + continentalRadiogenic + sedimentRadiogenic + upperRadiogenic;
 
+        double reportedRecycledTotal = 0.0;
         for (int step = 0; step < stepCount; ++step) {
-            (void)applyLocalCrustThermalRemelting(
+            const auto summary = applyLocalCrustThermalRemelting(
                 crustTemperatureKelvin, deltaSeconds, true, availableMantle, basaltKilograms, continentalKilograms,
                 sedimentKilograms, ageMassKilogramSeconds, crustEnthalpy, basaltRadiogenic, continentalRadiogenic,
                 sedimentRadiogenic, upperMass, upperEnthalpy, upperRadiogenic);
+            reportedRecycledTotal += summary.recycledBasaltKilograms + summary.recycledContinentalKilograms +
+                                     summary.recycledSedimentKilograms;
         }
         const double finalCrustMass = basaltKilograms + continentalKilograms + sedimentKilograms;
-        massErrorOut = std::abs((finalCrustMass + upperMass) - initialTotalMass) / initialTotalMass;
-        enthalpyErrorOut = std::abs((crustEnthalpy + upperEnthalpy) - initialTotalEnthalpy) / initialTotalEnthalpy;
-        radiogenicErrorOut =
+        massErrorOutput = std::abs((finalCrustMass + upperMass) - initialTotalMass) / initialTotalMass;
+        enthalpyErrorOutput = std::abs((crustEnthalpy + upperEnthalpy) - initialTotalEnthalpy) / initialTotalEnthalpy;
+        radiogenicErrorOutput =
             std::abs((basaltRadiogenic + continentalRadiogenic + sedimentRadiogenic + upperRadiogenic) -
                      initialTotalRadiogenic) /
             initialTotalRadiogenic;
+        if (std::abs(reportedRecycledTotal - (initialTotalCrust - finalCrustMass)) >
+            1.0e-12 * std::max(1.0, initialTotalCrust)) {
+            return -1.0;
+        }
         return 1.0 - (finalCrustMass / initialTotalCrust);
     };
     double massError = 0.0;
@@ -168,9 +176,9 @@ inline void verifyLocalCrustRemeltingAndCouplingEdgeCases(int& failureCount) {
     auto mixtureAccumulators = prepareCrustStepRateAccumulators(mixtureWorkspace, cellCount, grid->edges.size());
     double mixtureAvailableMantle = mantleTotalMassKilograms;
     const bool mixtureTriggeredRemelting =
-        applyCrustLocalProcessesAndFinalize(*grid, uniformCoolingMagma, mixtureDeltas, 1'950.0, 9.80665,
-                                            1.0e6 * secondsPerYear, 1.0e6 * secondsPerYear, mixtureAvailableMantle,
-                                            mixtureCrust, &mixtureCoupling, mixtureRates, mixtureAccumulators) &&
+        applyCrustLocalProcessesAndFinalize(*grid, uniformCoolingMagma, mixtureDeltas, 9.80665, 1.0e6 * secondsPerYear,
+                                            1.0e6 * secondsPerYear, mixtureAvailableMantle, mixtureCrust,
+                                            &mixtureCoupling, mixtureRates, mixtureAccumulators) &&
         mixtureCrust.cells[0U].crustThicknessMeters < 3'500.0 &&
         mixtureRates.basaltToMantleRecycledDeltaKilograms > 0.0;
 

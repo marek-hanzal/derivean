@@ -28,12 +28,14 @@ constexpr double maximumEdgeLateralSpreadingExcessFraction = 0.06;
 
 } // namespace
 
-bool applyCrustEvolutionSubcycle(
-    const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
-    const tectonicPlates::TectonicPlatePlanetState& plateState, double meanMantlePotentialTemperatureKelvin,
-    double surfaceGravityMetersPerSecondSquared, double subcycleDeltaSeconds, double elapsedEndSeconds,
-    double& availableMantleMassKilograms, CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling,
-    CrustSubcycleWorkspace& workspace, CrustSubcycleRates& subcycleRates, CrustStepRateAccumulators& stepAccumulators) {
+bool applyCrustEvolutionSubcycle(const sphere::VoronoiSphereGrid& grid,
+                                 std::span<const secularThermal::SecularThermalCellState> thermalCells,
+                                 const tectonicPlates::TectonicPlatePlanetState& plateState,
+                                 double surfaceGravityMetersPerSecondSquared, double subcycleDeltaSeconds,
+                                 double elapsedEndSeconds, double& availableMantleMassKilograms,
+                                 CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling,
+                                 CrustSubcycleWorkspace& workspace, CrustSubcycleRates& subcycleRates,
+                                 CrustStepRateAccumulators& stepAccumulators) {
     if (!std::isfinite(subcycleDeltaSeconds) || subcycleDeltaSeconds <= 0.0 ||
         !std::isfinite(surfaceGravityMetersPerSecondSquared) || surfaceGravityMetersPerSecondSquared < 0.0) {
         return false;
@@ -62,6 +64,8 @@ bool applyCrustEvolutionSubcycle(
                 thermalCoupling->upperMantleEnthalpiesJoulesPerSquareMeter[cellIndex] / upperMass;
             workspace.upperSpecificRadiogenic[cellIndex] =
                 thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter[cellIndex] / upperMass;
+            // Legacy 25% per-subcycle HPE extraction cap for ridge/arc linear enrichment; hotspot volcanism uses exact
+            // self-bounded Shaw (1970) Rayleigh depletion (superseding this cap while still decrementing it; #401).
             workspace.remainingUpperRadiogenicBudgetKilograms[cellIndex] =
                 maximumCellRadiogenicExtractionFractionPerSubcycle *
                 thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter[cellIndex] * area;
@@ -206,9 +210,8 @@ bool applyCrustEvolutionSubcycle(
 
     const CrustTransportDeltas transportDeltas = makeCrustTransportDeltas(workspace);
     return applyCrustLocalProcessesAndFinalize(
-        grid, thermalCells, transportDeltas, meanMantlePotentialTemperatureKelvin, surfaceGravityMetersPerSecondSquared,
-        subcycleDeltaSeconds, elapsedEndSeconds, availableMantleMassKilograms, crustState, thermalCoupling,
-        subcycleRates, stepAccumulators);
+        grid, thermalCells, transportDeltas, surfaceGravityMetersPerSecondSquared, subcycleDeltaSeconds,
+        elapsedEndSeconds, availableMantleMassKilograms, crustState, thermalCoupling, subcycleRates, stepAccumulators);
 }
 
 } // namespace derivean::simulation::crustEvolution

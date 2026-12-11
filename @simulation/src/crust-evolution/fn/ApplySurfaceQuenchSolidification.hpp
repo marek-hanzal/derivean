@@ -2,6 +2,7 @@
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "crust-evolution/fn/EvaluateCrustBuoyancyAndMelting.hpp"
+#include "crust-evolution/fn/EvaluateHotspotDecompressionOnset.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
@@ -21,13 +22,13 @@ namespace derivean::simulation::crustEvolution {
 // phi_crust -> 0.40-, meeting thermal remelting at 0.40+. Quench transfers unenriched 1x bulk mantle HPE composition
 // (distinct from 3x-30x enriched partial-melt extraction subject to the 25% subcycle HPE cap); the 50% per-subcycle
 // donor floor only guards synthetic thin upper-mantle columns against depletion.
-[[nodiscard]] inline double applyLocalSurfaceQuenchSolidification(
+[[nodiscard]] inline double applyLocalSurfaceQuenchSolidificationWithCoverWeight(
     const secularThermal::SecularThermalCellState& thermal, double existingCrustMeanTemperatureKelvin,
-    double surfaceGravityMetersPerSecondSquared, double cellAreaSquareMeters, double inverseAreaPerSquareMeter,
-    double subcycleDeltaSeconds, bool coupled, double& availableMantleMassKilograms, double& newBasaltKilograms,
-    double newContinentalKilograms, double clampedSedimentKilograms, double& newCrustEnthalpyJoules,
-    double& newBasaltRadiogenicKilograms, double& newUpperMantleMassKilograms, double& newUpperMantleEnthalpyJoules,
-    double& newUpperMantleRadiogenicKilograms) noexcept {
+    double substrateCoverWeight, double surfaceGravityMetersPerSecondSquared, double cellAreaSquareMeters,
+    double inverseAreaPerSquareMeter, double subcycleDeltaSeconds, bool coupled, double& availableMantleMassKilograms,
+    double& newBasaltKilograms, double newContinentalKilograms, double clampedSedimentKilograms,
+    double& newCrustEnthalpyJoules, double& newBasaltRadiogenicKilograms, double& newUpperMantleMassKilograms,
+    double& newUpperMantleEnthalpyJoules, double& newUpperMantleRadiogenicKilograms) noexcept {
     if (!std::isfinite(subcycleDeltaSeconds) || subcycleDeltaSeconds <= 0.0 ||
         !std::isfinite(thermal.surfaceTemperatureKelvin) || !std::isfinite(thermal.mantlePotentialTemperatureKelvin) ||
         !std::isfinite(thermal.mantleMeltFraction) ||
@@ -74,12 +75,13 @@ namespace derivean::simulation::crustEvolution {
     const double meltSupplyRateFraction =
         std::clamp(donorMeltFraction / secularThermal::magmaOceanRheologicalLockupMeltFraction, 0.0, 1.0);
 
-    const double currentTotalMassKilograms = newBasaltKilograms + newContinentalKilograms + clampedSedimentKilograms;
+    const double clampedCoverWeight = std::clamp(sanitizeNonNegativeFinite(substrateCoverWeight), 0.0, 1.0);
     double substrateSolidFraction = 1.0;
-    if (currentTotalMassKilograms > minimumCrustMassColumnKilogramsPerSquareMeter * cellAreaSquareMeters &&
-        std::isfinite(existingCrustMeanTemperatureKelvin) && existingCrustMeanTemperatureKelvin > 0.0) {
-        substrateSolidFraction = secularThermal::computeSolidRheologicalFraction(
+    if (clampedCoverWeight > 0.0 && std::isfinite(existingCrustMeanTemperatureKelvin) &&
+        existingCrustMeanTemperatureKelvin > 0.0) {
+        const double crustSolidFraction = secularThermal::computeSolidRheologicalFraction(
             secularThermal::computeMantleMeltFraction(existingCrustMeanTemperatureKelvin));
+        substrateSolidFraction = std::lerp(1.0, crustSolidFraction, clampedCoverWeight);
         if (substrateSolidFraction <= 0.0) {
             return 0.0;
         }
@@ -179,6 +181,24 @@ namespace derivean::simulation::crustEvolution {
         newBasaltRadiogenicKilograms += quenchedRadiogenicKilograms;
     }
     return quenchedMassKilograms;
+}
+
+[[nodiscard]] inline double applyLocalSurfaceQuenchSolidification(
+    const secularThermal::SecularThermalCellState& thermal, double existingCrustMeanTemperatureKelvin,
+    double surfaceGravityMetersPerSecondSquared, double cellAreaSquareMeters, double inverseAreaPerSquareMeter,
+    double subcycleDeltaSeconds, bool coupled, double& availableMantleMassKilograms, double& newBasaltKilograms,
+    double newContinentalKilograms, double clampedSedimentKilograms, double& newCrustEnthalpyJoules,
+    double& newBasaltRadiogenicKilograms, double& newUpperMantleMassKilograms, double& newUpperMantleEnthalpyJoules,
+    double& newUpperMantleRadiogenicKilograms) noexcept {
+    const double currentCoverWeight = computeCrustCoverWeight(newBasaltKilograms * inverseAreaPerSquareMeter,
+                                                              newContinentalKilograms * inverseAreaPerSquareMeter,
+                                                              clampedSedimentKilograms * inverseAreaPerSquareMeter);
+    return applyLocalSurfaceQuenchSolidificationWithCoverWeight(
+        thermal, existingCrustMeanTemperatureKelvin, currentCoverWeight, surfaceGravityMetersPerSecondSquared,
+        cellAreaSquareMeters, inverseAreaPerSquareMeter, subcycleDeltaSeconds, coupled, availableMantleMassKilograms,
+        newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, newCrustEnthalpyJoules,
+        newBasaltRadiogenicKilograms, newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules,
+        newUpperMantleRadiogenicKilograms);
 }
 
 } // namespace derivean::simulation::crustEvolution
