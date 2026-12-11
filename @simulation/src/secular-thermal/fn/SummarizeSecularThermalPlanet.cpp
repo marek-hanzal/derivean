@@ -1,6 +1,7 @@
 #include "secular-thermal/fn/SummarizeSecularThermalPlanet.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
 #include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
@@ -30,14 +31,20 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
     double minimumMantleTemperature = state.cells.front().mantlePotentialTemperatureKelvin;
     double maximumMantleTemperature = minimumMantleTemperature;
     double surfaceTemperatureSum = 0.0;
+    double crustTemperatureAreaSum = 0.0;
+    double solidCrustAreaSum = 0.0;
     double geothermalPowerSum = 0.0;
+    double mantleToCrustPowerSum = 0.0;
     double corePowerSum = 0.0;
     double meltFractionSum = 0.0;
     double mantleAndSkinEnergyJoules = 0.0;
+    double totalMantleRadiogenicMassKilograms = 0.0;
+    double totalCrustRadiogenicMassKilograms = 0.0;
     double maximumUpwelling = 0.0;
     double maximumDownwelling = 0.0;
     double upwellingAreaSum = 0.0;
 
+    const bool hasCrustCells = state.crust.cells.size() == state.cells.size();
     for (std::size_t cellIndex = 0U; cellIndex < state.cells.size(); ++cellIndex) {
         const double area = grid.cellAreasSquareMeters[cellIndex];
         const auto& cell = state.cells[cellIndex];
@@ -47,12 +54,27 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
         maximumMantleTemperature = std::max(maximumMantleTemperature, cell.mantlePotentialTemperatureKelvin);
         surfaceTemperatureSum += cell.surfaceTemperatureKelvin * area;
         geothermalPowerSum += cell.geothermalHeatFluxWattsPerSquareMeter * area;
+        mantleToCrustPowerSum += cell.mantleToCrustHeatFluxWattsPerSquareMeter * area;
         corePowerSum += cell.coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter * area;
         meltFractionSum += cell.mantleMeltFraction * area;
+        totalMantleRadiogenicMassKilograms +=
+            (cell.upperMantleRadiogenicMassPerSquareMeter + cell.lowerMantleRadiogenicMassPerSquareMeter) * area;
+        double crustEnthalpy = 0.0;
+        if (hasCrustCells) {
+            const auto& crustCell = state.crust.cells[cellIndex];
+            crustEnthalpy = crustCell.crustColumnEnthalpyJoulesPerSquareMeter;
+            totalCrustRadiogenicMassKilograms +=
+                crustEvolution::computeCrustRadiogenicMassPerSquareMeter(crustCell) * area;
+            if (crustEvolution::hasSolidCrustTemperatureSample(crustCell)) {
+                crustTemperatureAreaSum += crustCell.crustMeanTemperatureKelvin * area;
+                solidCrustAreaSum += area;
+            }
+        }
         const double columnMantleEnthalpy =
             cell.upperMantleColumnEnthalpyJoulesPerSquareMeter + cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter;
         mantleAndSkinEnergyJoules +=
-            (columnMantleEnthalpy + surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin * cell.surfaceTemperatureKelvin) *
+            (columnMantleEnthalpy + crustEnthalpy +
+             surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin * cell.surfaceTemperatureKelvin) *
             area;
         if (cell.mantleUpwellingVelocityMetersPerSecond > 0.0) {
             maximumUpwelling = std::max(maximumUpwelling, cell.mantleUpwellingVelocityMetersPerSecond);
@@ -66,8 +88,10 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
     state.meanLowerMantlePotentialTemperatureKelvin = lowerMantleTemperatureSum * inverseTotalArea;
     state.mantlePotentialTemperatureContrastKelvin = maximumMantleTemperature - minimumMantleTemperature;
     state.meanSurfaceTemperatureKelvin = surfaceTemperatureSum * inverseTotalArea;
+    state.meanCrustTemperatureKelvin = solidCrustAreaSum > 0.0 ? (crustTemperatureAreaSum / solidCrustAreaSum) : 0.0;
     state.totalGeothermalPowerWatts = geothermalPowerSum;
     state.meanGeothermalHeatFluxWattsPerSquareMeter = geothermalPowerSum * inverseTotalArea;
+    state.meanMantleToCrustHeatFluxWattsPerSquareMeter = mantleToCrustPowerSum * inverseTotalArea;
     state.meanMantleMeltFraction = meltFractionSum / grid.totalSurfaceAreaSquareMeters;
     state.core.coreMantleBoundaryTotalPowerWatts = corePowerSum;
     // RMS and peak horizontal mantle speeds are owned solely by commitMantleConvectionVelocityField /
@@ -133,9 +157,21 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
 
     auto interiorConfiguration = state.configuration.interiorConfiguration;
     interiorConfiguration.enableRadiogenicDecay = state.configuration.enableRadiogenicHeating;
-    state.radiogenicPowerWatts =
-        mantleTotalMassKilograms *
+    const double instantaneousSpecificRadiogenicPower =
         interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfiguration, state.elapsedSeconds);
+    const double totalRadiogenicMass = totalMantleRadiogenicMassKilograms + totalCrustRadiogenicMassKilograms;
+    state.mantleRadiogenicPowerWatts = totalMantleRadiogenicMassKilograms * instantaneousSpecificRadiogenicPower;
+    state.crustRadiogenicPowerWatts = totalCrustRadiogenicMassKilograms * instantaneousSpecificRadiogenicPower;
+    state.radiogenicPowerWatts = state.mantleRadiogenicPowerWatts + state.crustRadiogenicPowerWatts;
+    state.radiogenicBalanceRelativeResidual =
+        mantleTotalMassKilograms > 0.0 ? (totalRadiogenicMass - mantleTotalMassKilograms) / mantleTotalMassKilograms
+                                       : 0.0;
+    if (hasCrustCells) {
+        for (auto& crustCell : state.crust.cells) {
+            crustCell.crustRadiogenicHeatFluxWattsPerSquareMeter =
+                crustCell.crustRadiogenicMassPerSquareMeter * instantaneousSpecificRadiogenicPower;
+        }
+    }
 
     const auto orbitConfiguration = astronomy::makePostImpactOrbitConfiguration();
     const double solarAgeSeconds = state.configuration.enableEvolvingSolarConstant ? state.elapsedSeconds : 0.0;

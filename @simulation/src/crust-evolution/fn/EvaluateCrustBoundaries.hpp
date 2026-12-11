@@ -6,6 +6,7 @@
 #include "tectonic-plates/schema/PlateEdgeCrustForcing.hpp"
 #include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
 
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -20,11 +21,13 @@ void fillPlateEdgeCrustForcings(const sphere::VoronoiSphereGrid& grid,
 
 // Classify every plate boundary edge into its crustal regime (ridge, continental rift, oceanic subduction,
 // continental collision, transform fault) and evaluate transmitted slab-pull force per trench metre.
-void evaluateCrustBoundaryRolesAndSlabPull(const sphere::VoronoiSphereGrid& grid,
-                                           std::span<const secularThermal::SecularThermalCellState> thermalCells,
-                                           const tectonicPlates::TectonicPlatePlanetState& plateState,
-                                           double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
-                                           CrustPlanetState& crustState) noexcept;
+// When `activeBoundaryEdgeIndices` is non-null (subcycles sharing identical plate segmentation after an initial full
+// pass), only those non-interior boundary edges are re-evaluated (including 0 iterations when the subset is empty).
+void evaluateCrustBoundaryRolesAndSlabPull(
+    const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
+    const tectonicPlates::TectonicPlatePlanetState& plateState, double surfaceGravityMetersPerSecondSquared,
+    bool isMagmaOceanLockedUp, CrustPlanetState& crustState,
+    const std::vector<std::uint32_t>* activeBoundaryEdgeIndices = nullptr) noexcept;
 
 // Aggregate area-weighted crustal thicknesses, continental area fraction, oceanic/continental ages, and total
 // reservoir masses into crustState summary metrics.

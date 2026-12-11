@@ -102,6 +102,7 @@ template <typename RecordType, typename... MemberPointers>
             first.massLedger, second.massLedger, &CrustLedger::initialTotalSilicateMassKilograms,
             &CrustLedger::currentMantleMassKilograms, &CrustLedger::totalOceanicBasaltMassKilograms,
             &CrustLedger::totalContinentalFelsicMassKilograms, &CrustLedger::totalSedimentMassKilograms,
+            &CrustLedger::totalCrustRadiogenicMassKilograms, &CrustLedger::relativeRadiogenicBalanceResidual,
             &CrustLedger::cumulativeMantleToBasaltMassKilograms,
             &CrustLedger::cumulativeBasaltToMantleRecycledMassKilograms,
             &CrustLedger::cumulativeMantleToContinentalMassKilograms,
@@ -115,11 +116,17 @@ template <typename RecordType, typename... MemberPointers>
         if (!allDoubleFieldsBitIdentical(
                 first.cells[cellIndex], second.cells[cellIndex], &CrustCell::oceanicBasaltMassPerSquareMeter,
                 &CrustCell::continentalFelsicMassPerSquareMeter, &CrustCell::sedimentMassPerSquareMeter,
+                &CrustCell::crustColumnEnthalpyJoulesPerSquareMeter,
+                &CrustCell::oceanicBasaltRadiogenicMassPerSquareMeter,
+                &CrustCell::continentalFelsicRadiogenicMassPerSquareMeter,
+                &CrustCell::sedimentRadiogenicMassPerSquareMeter, &CrustCell::crustRadiogenicMassPerSquareMeter,
                 &CrustCell::lithosphereAgeSeconds, &CrustCell::plateThermalAgeSeconds, &CrustCell::crustThicknessMeters,
                 &CrustCell::continentalCrustFraction, &CrustCell::meanCrustDensityKilogramsPerCubicMeter,
+                &CrustCell::crustMeanTemperatureKelvin, &CrustCell::crustRadiogenicHeatFluxWattsPerSquareMeter,
                 &CrustCell::hotspotVolcanicFluxKilogramsPerSquareMeterSecond,
                 &CrustCell::arcMagmatismFluxKilogramsPerSquareMeterSecond,
-                &CrustCell::orogenicThickeningRateMetersPerSecond)) {
+                &CrustCell::orogenicThickeningRateMetersPerSecond,
+                &CrustCell::slabCoolingHeatFluxWattsPerSquareMeter)) {
             return false;
         }
     }
@@ -160,10 +167,13 @@ template <typename RecordType, typename... MemberPointers>
     if (!allDoubleFieldsBitIdentical(
             first, second, &State::elapsedSeconds, &State::meanMantlePotentialTemperatureKelvin,
             &State::meanLowerMantlePotentialTemperatureKelvin, &State::mantlePotentialTemperatureContrastKelvin,
-            &State::meanSurfaceTemperatureKelvin, &State::meanGeothermalHeatFluxWattsPerSquareMeter,
+            &State::meanSurfaceTemperatureKelvin, &State::meanCrustTemperatureKelvin,
+            &State::meanGeothermalHeatFluxWattsPerSquareMeter, &State::meanMantleToCrustHeatFluxWattsPerSquareMeter,
             &State::totalGeothermalPowerWatts, &State::meanMantleMeltFraction, &State::radiogenicPowerWatts,
-            &State::solarConstantWattsPerSquareMeter, &State::rootMeanSquareMantleSpeedMetersPerSecond,
-            &State::maximumMantleSpeedMetersPerSecond, &State::maximumMantleUpwellingVelocityMetersPerSecond,
+            &State::mantleRadiogenicPowerWatts, &State::crustRadiogenicPowerWatts,
+            &State::radiogenicBalanceRelativeResidual, &State::solarConstantWattsPerSquareMeter,
+            &State::rootMeanSquareMantleSpeedMetersPerSecond, &State::maximumMantleSpeedMetersPerSecond,
+            &State::maximumMantleUpwellingVelocityMetersPerSecond,
             &State::maximumMantleDownwellingVelocityMetersPerSecond, &State::upwellingAreaFraction) ||
         !allDoubleFieldsBitIdentical(first.core, second.core, &Core::coreMantleBoundaryTemperatureKelvin,
                                      &Core::innerCoreRadiusMeters, &Core::innerCoreMassKilograms,
@@ -185,10 +195,12 @@ template <typename RecordType, typename... MemberPointers>
         const auto& secondCell = second.cells[cellIndex];
         if (!allDoubleFieldsBitIdentical(
                 firstCell, secondCell, &Cell::mantlePotentialTemperatureKelvin,
-                &Cell::lowerMantlePotentialTemperatureKelvin, &Cell::mantleColumnEnthalpyJoulesPerSquareMeter,
-                &Cell::upperMantleColumnEnthalpyJoulesPerSquareMeter,
+                &Cell::lowerMantlePotentialTemperatureKelvin, &Cell::upperMantleColumnMassKilogramsPerSquareMeter,
+                &Cell::upperMantleRadiogenicMassPerSquareMeter, &Cell::lowerMantleRadiogenicMassPerSquareMeter,
+                &Cell::mantleColumnEnthalpyJoulesPerSquareMeter, &Cell::upperMantleColumnEnthalpyJoulesPerSquareMeter,
                 &Cell::lowerMantleColumnEnthalpyJoulesPerSquareMeter, &Cell::surfaceTemperatureKelvin,
                 &Cell::mantleMeltFraction, &Cell::geothermalHeatFluxWattsPerSquareMeter,
+                &Cell::mantleToCrustHeatFluxWattsPerSquareMeter,
                 &Cell::coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter,
                 &Cell::absorbedSolarFluxWattsPerSquareMeter, &Cell::outgoingLongwaveFluxWattsPerSquareMeter,
                 &Cell::thermalLithosphereThicknessMeters, &Cell::mantleDynamicViscosityPascalSeconds,

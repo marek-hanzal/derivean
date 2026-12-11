@@ -12,35 +12,46 @@
 namespace derivean::simulation::secularThermal {
 
 bool applyConservativeMantleMolecularLateralConduction(
-    const sphere::VoronoiSphereGrid& grid, double stepDeltaSeconds, double upperMantleColumnMassKilogramsPerSquareMeter,
-    double lowerMantleColumnMassKilogramsPerSquareMeter, std::span<double> upperMantleEnthalpiesInOut,
-    std::span<double> lowerMantleEnthalpiesInOut, std::span<double> upperMantleTemperaturesInOut,
-    std::span<double> lowerMantleTemperaturesInOut, MantleConvectionWorkspace& workspace) noexcept {
+    const sphere::VoronoiSphereGrid& grid, double stepDeltaSeconds, std::span<const double> upperMantleColumnMasses,
+    double referenceUpperMantleColumnMassKilogramsPerSquareMeter, double lowerMantleColumnMassKilogramsPerSquareMeter,
+    std::span<double> upperMantleEnthalpiesInOut, std::span<double> lowerMantleEnthalpiesInOut,
+    std::span<double> upperMantleTemperaturesInOut, std::span<double> lowerMantleTemperaturesInOut,
+    MantleConvectionWorkspace& workspace) noexcept {
     const std::size_t cellCount = grid.totalCellCount;
     if (grid.totalSurfaceAreaSquareMeters <= 0.0 || workspace.preparedGridPointer != &grid ||
         !std::isfinite(stepDeltaSeconds) || stepDeltaSeconds < 0.0 ||
-        !areDualLayerMantleFieldsValid(cellCount, upperMantleColumnMassKilogramsPerSquareMeter,
-                                       lowerMantleColumnMassKilogramsPerSquareMeter, upperMantleEnthalpiesInOut,
-                                       lowerMantleEnthalpiesInOut, upperMantleTemperaturesInOut,
-                                       lowerMantleTemperaturesInOut)) {
+        !std::isfinite(referenceUpperMantleColumnMassKilogramsPerSquareMeter) ||
+        referenceUpperMantleColumnMassKilogramsPerSquareMeter <= 0.0 ||
+        !areDualLayerMantleFieldsValid(cellCount, upperMantleColumnMasses, lowerMantleColumnMassKilogramsPerSquareMeter,
+                                       upperMantleEnthalpiesInOut, lowerMantleEnthalpiesInOut,
+                                       upperMantleTemperaturesInOut, lowerMantleTemperaturesInOut)) {
         return false;
     }
     if (stepDeltaSeconds == 0.0) {
         return true;
     }
 
-    const auto upperLayer = buildMantleLayerThermalParameters(upperMantleColumnMassKilogramsPerSquareMeter);
+    double minimumUpperColumnMass = upperMantleColumnMasses[0U];
+    double maximumUpperColumnMass = minimumUpperColumnMass;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        minimumUpperColumnMass = std::min(minimumUpperColumnMass, upperMantleColumnMasses[cellIndex]);
+        maximumUpperColumnMass = std::max(maximumUpperColumnMass, upperMantleColumnMasses[cellIndex]);
+    }
     const auto lowerLayer = buildMantleLayerThermalParameters(lowerMantleColumnMassKilogramsPerSquareMeter);
 
-    // Physical lateral Fourier conductance through each spherical mantle shell: k_m * H_layer (W/K).
-    // Stability uses each layer's true sensible diffusivity kappa_layer = (k_m * H_layer) / (m_layer * c_p)
-    // (in mush dH/dT >= m_layer * c_p, so sensible heat capacity bounds the worst-case explicit Fourier number).
-    const double upperLayerConductanceWattsPerKelvin =
+    // Worst-case explicit sensible diffusivity across variable upper-mantle shell thickness:
+    // kappa_upper_max = (k_m * H_upper_max) / (m_upper_min * c_p).
+    const double inverseReferenceUpperMass = 1.0 / referenceUpperMantleColumnMassKilogramsPerSquareMeter;
+    const double upperReferenceConductanceWattsPerKelvin =
         mantleThermalConductivityWattsPerMeterKelvin * upperMantleThicknessMeters;
+    const double maximumUpperConductanceWattsPerKelvin =
+        upperReferenceConductanceWattsPerKelvin * (maximumUpperColumnMass * inverseReferenceUpperMass);
+    const double minimumUpperSensibleCapacity =
+        minimumUpperColumnMass * mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
     const double lowerLayerConductanceWattsPerKelvin =
         mantleThermalConductivityWattsPerMeterKelvin * lowerMantleThicknessMeters;
     const double maximumMolecularDiffusivitySquareMetersPerSecond =
-        std::max(upperLayerConductanceWattsPerKelvin / upperLayer.sensibleHeatCapacityJoulesPerSquareMeterKelvin,
+        std::max(maximumUpperConductanceWattsPerKelvin / minimumUpperSensibleCapacity,
                  lowerLayerConductanceWattsPerKelvin / lowerLayer.sensibleHeatCapacityJoulesPerSquareMeterKelvin);
 
     const double molecularFourierNumber = maximumMolecularDiffusivitySquareMetersPerSecond * stepDeltaSeconds *
@@ -58,11 +69,13 @@ bool applyConservativeMantleMolecularLateralConduction(
                                 : 1U;
     const double subcycleDeltaSeconds = stepDeltaSeconds / static_cast<double>(subcycleCount);
 
-    const double upperConductanceTimesStep = upperLayerConductanceWattsPerKelvin * subcycleDeltaSeconds;
+    const double upperReferenceConductanceTimesStep =
+        upperReferenceConductanceWattsPerKelvin * inverseReferenceUpperMass * subcycleDeltaSeconds;
     const double lowerConductanceTimesStep = lowerLayerConductanceWattsPerKelvin * subcycleDeltaSeconds;
 
     for (std::size_t subcycle = 0U; subcycle < subcycleCount; ++subcycle) {
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto upperLayer = buildMantleLayerThermalParameters(upperMantleColumnMasses[cellIndex]);
             upperMantleTemperaturesInOut[cellIndex] = invertMantleLayerTemperatureFastKelvin(
                 upperMantleEnthalpiesInOut[cellIndex], upperLayer, upperMantleTemperaturesInOut[cellIndex]);
             lowerMantleTemperaturesInOut[cellIndex] = invertMantleLayerTemperatureFastKelvin(
@@ -71,7 +84,9 @@ bool applyConservativeMantleMolecularLateralConduction(
             workspace.lowerEnergyDeltasJoules[cellIndex] = 0.0;
         }
         for (const auto& edge : workspace.compactEdges) {
-            const double upperFlux = upperConductanceTimesStep * edge.edgeGeometryRatio *
+            const double edgeMeanUpperMass =
+                0.5 * (upperMantleColumnMasses[edge.firstCellIndex] + upperMantleColumnMasses[edge.secondCellIndex]);
+            const double upperFlux = upperReferenceConductanceTimesStep * edgeMeanUpperMass * edge.edgeGeometryRatio *
                                      (upperMantleTemperaturesInOut[edge.firstCellIndex] -
                                       upperMantleTemperaturesInOut[edge.secondCellIndex]);
             const double lowerFlux = lowerConductanceTimesStep * edge.edgeGeometryRatio *

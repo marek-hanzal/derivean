@@ -1,5 +1,6 @@
 #include "secular-thermal/fn/StepSecularThermalPlanet.hpp"
 
+#include "crust-evolution/fn/UpdateCrustMassLedger.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
@@ -30,6 +31,12 @@ namespace {
            state.configuration.surfaceGravityMetersPerSecondSquared >= 0.0 &&
            state.cells.size() == state.grid->totalCellCount &&
            state.cellInsolationWeightFactors.size() == state.grid->totalCellCount &&
+           state.tectonicPlates.cells.size() == state.grid->totalCellCount &&
+           state.tectonicPlates.edges.size() == state.grid->edges.size() &&
+           state.tectonicPlates.plates.size() == state.tectonicPlates.activePlateCount &&
+           state.crust.cells.size() == state.grid->totalCellCount &&
+           state.crust.edges.size() == state.grid->edges.size() &&
+           crustEvolution::areCrustInputColumnsValid(state.crust) &&
            std::isfinite(state.configuration.maximumSecularStepYears) &&
            state.configuration.maximumSecularStepYears > 0.0 && std::isfinite(targetElapsedSeconds) &&
            targetElapsedSeconds >= state.elapsedSeconds;

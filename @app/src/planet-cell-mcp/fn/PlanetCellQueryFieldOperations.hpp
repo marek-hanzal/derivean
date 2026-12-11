@@ -55,12 +55,20 @@ namespace derivean::application {
         return cell.upperMantleColumnEnthalpyJoulesPerSquareMeter;
     case PlanetCellQueryField::LowerMantleColumnEnthalpyJoulesPerSquareMeter:
         return cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter;
+    case PlanetCellQueryField::UpperMantleColumnMassKilogramsPerSquareMeter:
+        return cell.upperMantleColumnMassKilogramsPerSquareMeter;
+    case PlanetCellQueryField::UpperMantleRadiogenicMassPerSquareMeter:
+        return cell.upperMantleRadiogenicMassPerSquareMeter;
+    case PlanetCellQueryField::LowerMantleRadiogenicMassPerSquareMeter:
+        return cell.lowerMantleRadiogenicMassPerSquareMeter;
     case PlanetCellQueryField::SurfaceTemperatureKelvin:
         return cell.surfaceTemperatureKelvin;
     case PlanetCellQueryField::MantleMeltFraction:
         return cell.mantleMeltFraction;
     case PlanetCellQueryField::GeothermalHeatFluxWattsPerSquareMeter:
         return cell.geothermalHeatFluxWattsPerSquareMeter;
+    case PlanetCellQueryField::MantleToCrustHeatFluxWattsPerSquareMeter:
+        return cell.mantleToCrustHeatFluxWattsPerSquareMeter;
     case PlanetCellQueryField::CoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter:
         return cell.coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter;
     case PlanetCellQueryField::AbsorbedSolarFluxWattsPerSquareMeter:
@@ -105,6 +113,16 @@ namespace derivean::application {
         return crustCell != nullptr ? crustCell->arcMagmatismFluxKilogramsPerSquareMeterSecond : 0.0;
     case PlanetCellQueryField::OrogenicThickeningRateMetersPerSecond:
         return crustCell != nullptr ? crustCell->orogenicThickeningRateMetersPerSecond : 0.0;
+    case PlanetCellQueryField::CrustColumnEnthalpyJoulesPerSquareMeter:
+        return crustCell != nullptr ? crustCell->crustColumnEnthalpyJoulesPerSquareMeter : 0.0;
+    case PlanetCellQueryField::CrustRadiogenicMassPerSquareMeter:
+        return crustCell != nullptr ? crustCell->crustRadiogenicMassPerSquareMeter : 0.0;
+    case PlanetCellQueryField::CrustMeanTemperatureKelvin:
+        return crustCell != nullptr ? crustCell->crustMeanTemperatureKelvin : 0.0;
+    case PlanetCellQueryField::CrustRadiogenicHeatFluxWattsPerSquareMeter:
+        return crustCell != nullptr ? crustCell->crustRadiogenicHeatFluxWattsPerSquareMeter : 0.0;
+    case PlanetCellQueryField::SlabCoolingHeatFluxWattsPerSquareMeter:
+        return crustCell != nullptr ? crustCell->slabCoolingHeatFluxWattsPerSquareMeter : 0.0;
     }
     return cell.mantlePotentialTemperatureKelvin;
 }

@@ -25,6 +25,25 @@ inline constexpr double subductedEclogiteDensityKilogramsPerCubicMeter = 3'500.0
 inline constexpr double continentalFelsicDensityKilogramsPerCubicMeter = 2'700.0;
 inline constexpr double sedimentDensityKilogramsPerCubicMeter = 2'400.0;
 
+// Effective crustal thermal conductivities (Stein & Stein 1992 GDH1; Clauser & Huenges 1995; Turcotte & Schubert 2014
+// Ch. 4; Jaupart & Mareschal 2014):
+// - Oceanic basaltic plate crust: 3.0 W/(m*K) effective (Stein & Stein 1992 GDH1 oceanic plate k = 3.138 W/(m*K)
+//   accounting for shallow ridge/flank hydrothermal circulation alongside gabbro/basalt conduction).
+// - Bulk felsic/granitic continental crust: 2.5 W/(m*K) (Clauser & Huenges 1995; Jaupart & Mareschal 2014).
+// - Compacted sediment column: 1.8 W/(m*K).
+inline constexpr double oceanicBasaltThermalConductivityWattsPerMeterKelvin = 3.0;
+inline constexpr double continentalFelsicThermalConductivityWattsPerMeterKelvin = 2.5;
+inline constexpr double sedimentThermalConductivityWattsPerMeterKelvin = 1.8;
+
+// Incompatible Heat-Producing Element (U, Th, K) partitioning between Bulk Silicate Earth (BSE) mantle and crust
+// (McDonough & Sun 1995; Rudnick & Gao 2003; Workman & Hart 2005; Arevalo & McDonough 2010; Dye 2012):
+// - Partial melting into MORB/OIB basalt enriches U/Th/K ~3x over depleted upper mantle (~0.1-0.2 TW globally).
+// - Intracrustal differentiation concentrates U/Th/K in upper/middle granitic crust while leaving dense lower-crustal
+//   granulite roots strongly depleted (Rudnick & Gao 2003 Table 12: lower continental crust heat production ~0.19
+//   uW/m^3 vs bulk ~0.79 uW/m^3 -> 0.24x bulk continental layer).
+inline constexpr double basaltMeltingRadiogenicEnrichmentFactor = 3.0;
+inline constexpr double deepLowerCrustDelaminationRadiogenicRetentionFraction = 0.24;
+
 // Modern sub-ridge ambient MORB potential temperature (~1,350 C = 1,623 K, Herzberg et al. 2007) and normal modern
 // oceanic crust thickness (~7.0 km; White, McKenzie & O'Nions 1992: 7.1 +/- 0.8 km).
 inline constexpr double modernMidOceanRidgePotentialTemperatureKelvin = 1'623.0;
@@ -88,6 +107,11 @@ inline constexpr double maximumContinentalCollisionResistanceMultiplier = 6.0;
 inline constexpr double subductionArcFelsicConversionFraction = 0.25;
 inline constexpr double subductionTectonicErosionCoefficient = 0.045;
 inline constexpr double subductionSedimentAccretionFraction = 0.50;
+// Effective hydrous subduction-arc incompatible U/Th/K enrichment (30x over source wedge/slab concentration,
+// calibrated to self-regulate continental radiogenic heat toward Dye 2012 / Jaupart & Mareschal 2014 ~6-8 TW) and
+// per-subcycle upper-mantle HPE extraction cap preserving strictly non-negative depleted MORB mantle inventory.
+inline constexpr double subductionArcFelsicRadiogenicEnrichmentFactor = 30.0;
+inline constexpr double maximumCellRadiogenicExtractionFractionPerSubcycle = 0.25;
 
 // Thin-viscous-sheet gravitational lateral spreading of overthickened crust (England & McKenzie 1982; Bird 1991):
 // gravity-scaled nonlinear ductile lower-crust spreading above 36 km (continental) and 26 km (mafic oceanic plateaus)
@@ -103,9 +127,9 @@ inline constexpr double collisionalStackingSofteningScaleMeters = 12'000.0;
 // - Dense mafic/basaltic lower-crustal cumulates buried past the 1.0 GPa arclogite boundary founder on a 12 Myr scale
 //   (accelerated linearly with excess pressure above 1.0 GPa), purifying arcs into felsic continents while leaving
 //   buoyant felsic rock intact.
-// - Ultra-deep collisional lower-crust roots exceeding 1.7 GPa (~63 km at 1g) founder on an 8 Myr scale.
+// - Ultra-deep collisional lower-crust roots exceeding 1.6 GPa (~59 km at 1g) founder on an 8 Myr scale.
 // Both vanish identically at g = 0 because lithostatic pressure P = columnMass * g = 0.
-inline constexpr double deepLowerCrustDelaminationPressurePascals = 1.7e9;
+inline constexpr double deepLowerCrustDelaminationPressurePascals = 1.6e9;
 inline constexpr double maficArclogiteDelaminationTimescaleSeconds = 12.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double deepLowerCrustDelaminationTimescaleSeconds = 8.0e6 * chronology::secondsPerJulianYear;
 

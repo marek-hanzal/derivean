@@ -90,20 +90,21 @@ namespace {
 
 } // namespace
 
-bool applyConservativeMantleVerticalMixing(std::size_t cellCount, const SecularThermalConfiguration& configuration,
-                                           double stepDeltaSeconds, double upperMantleColumnMassKilogramsPerSquareMeter,
-                                           double lowerMantleColumnMassKilogramsPerSquareMeter,
-                                           std::span<const double> startDynamicViscositiesPascalSeconds,
-                                           std::span<double> upperMantleEnthalpiesInOut,
-                                           std::span<double> lowerMantleEnthalpiesInOut,
-                                           std::span<double> upperMantleTemperaturesInOut,
-                                           std::span<double> lowerMantleTemperaturesInOut) noexcept {
+bool applyConservativeMantleVerticalMixing(
+    std::size_t cellCount, const SecularThermalConfiguration& configuration, double stepDeltaSeconds,
+    std::span<const double> upperMantleColumnMasses, double lowerMantleColumnMassKilogramsPerSquareMeter,
+    std::span<const double> startDynamicViscositiesPascalSeconds, std::span<double> upperMantleEnthalpiesInOut,
+    std::span<double> lowerMantleEnthalpiesInOut, std::span<double> upperMantleTemperaturesInOut,
+    std::span<double> lowerMantleTemperaturesInOut, std::span<double> upperMantleRadiogenicMassesInOut,
+    std::span<double> lowerMantleRadiogenicMassesInOut) noexcept {
+    bool mixRadiogenic = false;
     if (!std::isfinite(stepDeltaSeconds) || stepDeltaSeconds <= 0.0 ||
         startDynamicViscositiesPascalSeconds.size() != cellCount ||
-        !areDualLayerMantleFieldsValid(cellCount, upperMantleColumnMassKilogramsPerSquareMeter,
-                                       lowerMantleColumnMassKilogramsPerSquareMeter, upperMantleEnthalpiesInOut,
-                                       lowerMantleEnthalpiesInOut, upperMantleTemperaturesInOut,
-                                       lowerMantleTemperaturesInOut)) {
+        !areDualLayerMantleFieldsValid(cellCount, upperMantleColumnMasses, lowerMantleColumnMassKilogramsPerSquareMeter,
+                                       upperMantleEnthalpiesInOut, lowerMantleEnthalpiesInOut,
+                                       upperMantleTemperaturesInOut, lowerMantleTemperaturesInOut) ||
+        !areOptionalRadiogenicSpansValid(cellCount, upperMantleRadiogenicMassesInOut, lowerMantleRadiogenicMassesInOut,
+                                         mixRadiogenic)) {
         return false;
     }
 
@@ -120,10 +121,11 @@ bool applyConservativeMantleVerticalMixing(std::size_t cellCount, const SecularT
     const double surfaceGravity = configuration.surfaceGravityMetersPerSecondSquared;
     const bool convectionActive =
         configuration.enableMantleConvection && std::isfinite(surfaceGravity) && surfaceGravity > 0.0;
-    const auto upperLayer = buildMantleLayerThermalParameters(upperMantleColumnMassKilogramsPerSquareMeter);
     const auto lowerLayer = buildMantleLayerThermalParameters(lowerMantleColumnMassKilogramsPerSquareMeter);
 
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double upperMass = upperMantleColumnMasses[cellIndex];
+        const auto upperLayer = buildMantleLayerThermalParameters(upperMass);
         const double upperTemperature = invertMantleLayerTemperatureFastKelvin(
             upperMantleEnthalpiesInOut[cellIndex], upperLayer, upperMantleTemperaturesInOut[cellIndex]);
         const double lowerTemperature = invertMantleLayerTemperatureFastKelvin(
@@ -140,7 +142,6 @@ bool applyConservativeMantleVerticalMixing(std::size_t cellCount, const SecularT
             const double verticalTemperatureJump = lowerTemperature - upperTemperature;
             const double localViscosity = startDynamicViscositiesPascalSeconds[cellIndex];
             if (verticalTemperatureJump > 0.0 && std::isfinite(localViscosity) && localViscosity > 0.0) {
-                // Overflow-safe ordering: divide gravity by viscosity (~1e21) before multiplying by geometry factor.
                 const double rawRayleighNumber =
                     (rayleighGeometryOverDiffusivity * (surfaceGravity / localViscosity)) * verticalTemperatureJump;
                 const double localRayleighNumber = std::isfinite(rawRayleighNumber)
@@ -157,8 +158,8 @@ bool applyConservativeMantleVerticalMixing(std::size_t cellCount, const SecularT
             }
         }
 
-        const double verticalConductance =
-            conductiveVerticalConductance + rayleighBenardConductance + magmaTurbulentConductance;
+        const double convectiveConductance = rayleighBenardConductance + magmaTurbulentConductance;
+        const double verticalConductance = conductiveVerticalConductance + convectiveConductance;
         const double transferFromLowerToUpper = solveImplicitVerticalTransferJoulesPerSquareMeter(
             upperMantleEnthalpiesInOut[cellIndex], lowerMantleEnthalpiesInOut[cellIndex], upperTemperature,
             lowerTemperature, verticalConductance * stepDeltaSeconds, upperLayer, lowerLayer);
@@ -169,6 +170,28 @@ bool applyConservativeMantleVerticalMixing(std::size_t cellCount, const SecularT
             invertMantleLayerTemperatureFastKelvin(upperMantleEnthalpiesInOut[cellIndex], upperLayer, upperTemperature);
         lowerMantleTemperaturesInOut[cellIndex] =
             invertMantleLayerTemperatureFastKelvin(lowerMantleEnthalpiesInOut[cellIndex], lowerLayer, lowerTemperature);
+
+        // Convective vertical mass overturning implied by G_conv = m_dot * c_p remixes upper & lower mantle HPE.
+        if (mixRadiogenic && convectiveConductance > 0.0) {
+            const double massExchangePerSquareMeter =
+                (convectiveConductance / mantleSpecificHeatCapacityJoulesPerKilogramKelvin) * stepDeltaSeconds;
+            const double upperConcentration = upperMantleRadiogenicMassesInOut[cellIndex] / upperMass;
+            const double lowerConcentration =
+                lowerMantleRadiogenicMassesInOut[cellIndex] / lowerMantleColumnMassKilogramsPerSquareMeter;
+            const double inverseReducedMass = (1.0 / upperMass) + (1.0 / lowerMantleColumnMassKilogramsPerSquareMeter);
+            const double exchangeRate = massExchangePerSquareMeter * inverseReducedMass;
+            const double mixingFraction = std::isfinite(exchangeRate) ? (exchangeRate / (1.0 + exchangeRate)) : 1.0;
+            const double equilibriumTransfer =
+                (upperMass / (upperMass + lowerMantleColumnMassKilogramsPerSquareMeter)) *
+                    lowerMantleRadiogenicMassesInOut[cellIndex] -
+                (lowerMantleColumnMassKilogramsPerSquareMeter /
+                 (upperMass + lowerMantleColumnMassKilogramsPerSquareMeter)) *
+                    upperMantleRadiogenicMassesInOut[cellIndex];
+            const double radiogenicTransfer =
+                lowerConcentration == upperConcentration ? 0.0 : (mixingFraction * equilibriumTransfer);
+            upperMantleRadiogenicMassesInOut[cellIndex] += radiogenicTransfer;
+            lowerMantleRadiogenicMassesInOut[cellIndex] -= radiogenicTransfer;
+        }
     }
     return true;
 }

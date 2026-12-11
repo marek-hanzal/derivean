@@ -31,10 +31,15 @@ struct SecularThermalPlanetState {
     double meanLowerMantlePotentialTemperatureKelvin = 0.0;
     double mantlePotentialTemperatureContrastKelvin = 0.0;
     double meanSurfaceTemperatureKelvin = 0.0;
+    double meanCrustTemperatureKelvin = 0.0;
     double meanGeothermalHeatFluxWattsPerSquareMeter = 0.0;
+    double meanMantleToCrustHeatFluxWattsPerSquareMeter = 0.0;
     double totalGeothermalPowerWatts = 0.0;
     double meanMantleMeltFraction = 0.0;
     double radiogenicPowerWatts = 0.0;
+    double mantleRadiogenicPowerWatts = 0.0;
+    double crustRadiogenicPowerWatts = 0.0;
+    double radiogenicBalanceRelativeResidual = 0.0;
     double solarConstantWattsPerSquareMeter = 0.0;
     double rootMeanSquareMantleSpeedMetersPerSecond = 0.0;
     double maximumMantleSpeedMetersPerSecond = 0.0;

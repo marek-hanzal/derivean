@@ -7,6 +7,7 @@
 #include "secular-thermal/fn/ApplyMantleVerticalMixing.hpp"
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
 #include "secular-thermal/fn/PrepareMantleConvectionWorkspace.hpp"
+#include "secular-thermal/fn/ValidateDualLayerMantleFields.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -28,30 +29,31 @@ double computeConvectiveOverturningSubstepLimitSeconds(const SecularThermalPlane
 
 bool applyConservativeMantleTransport(
     const sphere::VoronoiSphereGrid& grid, const SecularThermalConfiguration& configuration, double stepDeltaSeconds,
-    double rootMeanSquareMantleSpeedMetersPerSecond, double upperMantleColumnMassKilogramsPerSquareMeter,
-    double lowerMantleColumnMassKilogramsPerSquareMeter, std::span<const double> startConvectionPotentialsPascals,
+    double rootMeanSquareMantleSpeedMetersPerSecond, std::span<const double> upperMantleColumnMasses,
+    double referenceUpperMantleColumnMassKilogramsPerSquareMeter, double lowerMantleColumnMassKilogramsPerSquareMeter,
+    std::span<const double> startConvectionPotentialsPascals,
     std::span<const double> startDynamicViscositiesPascalSeconds, std::span<double> upperMantleEnthalpiesInOut,
     std::span<double> lowerMantleEnthalpiesInOut, std::span<double> upperMantleTemperaturesInOut,
-    std::span<double> lowerMantleTemperaturesInOut, MantleConvectionWorkspace& workspace) {
+    std::span<double> lowerMantleTemperaturesInOut, MantleConvectionWorkspace& workspace,
+    std::span<double> upperMantleRadiogenicMassesInOut, std::span<double> lowerMantleRadiogenicMassesInOut) {
     const std::size_t cellCount = grid.totalCellCount;
+    bool transportRadiogenic = false;
     if (cellCount == 0U || !std::isfinite(stepDeltaSeconds) || stepDeltaSeconds <= 0.0 ||
         !std::isfinite(rootMeanSquareMantleSpeedMetersPerSecond) || rootMeanSquareMantleSpeedMetersPerSecond < 0.0 ||
-        !std::isfinite(upperMantleColumnMassKilogramsPerSquareMeter) ||
-        upperMantleColumnMassKilogramsPerSquareMeter <= 0.0 ||
-        !std::isfinite(lowerMantleColumnMassKilogramsPerSquareMeter) ||
-        lowerMantleColumnMassKilogramsPerSquareMeter <= 0.0 || startConvectionPotentialsPascals.size() != cellCount ||
-        startDynamicViscositiesPascalSeconds.size() != cellCount || upperMantleEnthalpiesInOut.size() != cellCount ||
-        lowerMantleEnthalpiesInOut.size() != cellCount || upperMantleTemperaturesInOut.size() != cellCount ||
-        lowerMantleTemperaturesInOut.size() != cellCount) {
+        !std::isfinite(referenceUpperMantleColumnMassKilogramsPerSquareMeter) ||
+        referenceUpperMantleColumnMassKilogramsPerSquareMeter <= 0.0 ||
+        startConvectionPotentialsPascals.size() != cellCount ||
+        startDynamicViscositiesPascalSeconds.size() != cellCount ||
+        !areDualLayerMantleFieldsValid(cellCount, upperMantleColumnMasses, lowerMantleColumnMassKilogramsPerSquareMeter,
+                                       upperMantleEnthalpiesInOut, lowerMantleEnthalpiesInOut,
+                                       upperMantleTemperaturesInOut, lowerMantleTemperaturesInOut) ||
+        !areOptionalRadiogenicSpansValid(cellCount, upperMantleRadiogenicMassesInOut, lowerMantleRadiogenicMassesInOut,
+                                         transportRadiogenic)) {
         return false;
     }
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         if (!std::isfinite(startConvectionPotentialsPascals[cellIndex]) ||
-            !std::isfinite(startDynamicViscositiesPascalSeconds[cellIndex]) ||
-            !std::isfinite(upperMantleEnthalpiesInOut[cellIndex]) ||
-            !std::isfinite(lowerMantleEnthalpiesInOut[cellIndex]) ||
-            !std::isfinite(upperMantleTemperaturesInOut[cellIndex]) ||
-            !std::isfinite(lowerMantleTemperaturesInOut[cellIndex])) {
+            !std::isfinite(startDynamicViscositiesPascalSeconds[cellIndex])) {
             return false;
         }
     }
@@ -62,15 +64,16 @@ bool applyConservativeMantleTransport(
                                   configuration.surfaceGravityMetersPerSecondSquared > 0.0;
 
     if (convectionActive &&
-        !applyConservativeMantleUpwindAdvection(grid, stepDeltaSeconds, upperMantleColumnMassKilogramsPerSquareMeter,
+        !applyConservativeMantleUpwindAdvection(grid, stepDeltaSeconds, upperMantleColumnMasses,
                                                 lowerMantleColumnMassKilogramsPerSquareMeter,
                                                 startConvectionPotentialsPascals, startDynamicViscositiesPascalSeconds,
-                                                upperMantleEnthalpiesInOut, lowerMantleEnthalpiesInOut, workspace)) {
+                                                upperMantleEnthalpiesInOut, lowerMantleEnthalpiesInOut, workspace,
+                                                upperMantleRadiogenicMassesInOut, lowerMantleRadiogenicMassesInOut)) {
         return false;
     }
 
     if (!applyConservativeMantleMolecularLateralConduction(
-            grid, stepDeltaSeconds, upperMantleColumnMassKilogramsPerSquareMeter,
+            grid, stepDeltaSeconds, upperMantleColumnMasses, referenceUpperMantleColumnMassKilogramsPerSquareMeter,
             lowerMantleColumnMassKilogramsPerSquareMeter, upperMantleEnthalpiesInOut, lowerMantleEnthalpiesInOut,
             upperMantleTemperaturesInOut, lowerMantleTemperaturesInOut, workspace)) {
         return false;
@@ -80,15 +83,17 @@ bool applyConservativeMantleTransport(
         rootMeanSquareMantleSpeedMetersPerSecond, configuration.enableMantleConvection,
         configuration.surfaceGravityMetersPerSecondSquared);
     if (eddyDiffusivity > 0.0 &&
-        !applyConservativeMantleLateralDiffusion(grid, eddyDiffusivity * stepDeltaSeconds, upperMantleEnthalpiesInOut,
-                                                 lowerMantleEnthalpiesInOut, workspace)) {
+        !applyConservativeMantleLateralDiffusion(grid, eddyDiffusivity * stepDeltaSeconds, upperMantleColumnMasses,
+                                                 upperMantleEnthalpiesInOut, lowerMantleEnthalpiesInOut, workspace,
+                                                 upperMantleRadiogenicMassesInOut, lowerMantleRadiogenicMassesInOut)) {
         return false;
     }
 
     return applyConservativeMantleVerticalMixing(
-        cellCount, configuration, stepDeltaSeconds, upperMantleColumnMassKilogramsPerSquareMeter,
+        cellCount, configuration, stepDeltaSeconds, upperMantleColumnMasses,
         lowerMantleColumnMassKilogramsPerSquareMeter, startDynamicViscositiesPascalSeconds, upperMantleEnthalpiesInOut,
-        lowerMantleEnthalpiesInOut, upperMantleTemperaturesInOut, lowerMantleTemperaturesInOut);
+        lowerMantleEnthalpiesInOut, upperMantleTemperaturesInOut, lowerMantleTemperaturesInOut,
+        upperMantleRadiogenicMassesInOut, lowerMantleRadiogenicMassesInOut);
 }
 
 } // namespace derivean::simulation::secularThermal

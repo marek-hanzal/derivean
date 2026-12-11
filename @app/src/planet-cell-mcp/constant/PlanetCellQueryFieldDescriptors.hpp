@@ -6,7 +6,7 @@
 
 namespace derivean::application {
 
-inline constexpr std::array<PlanetCellQueryFieldDescriptor, 30> planetCellQueryFieldDescriptors{{
+inline constexpr std::array<PlanetCellQueryFieldDescriptor, 39> planetCellQueryFieldDescriptors{{
     {PlanetCellQueryField::MantlePotentialTemperatureKelvin, "mantlePotentialTemperatureKelvin", "K"},
     {PlanetCellQueryField::LowerMantlePotentialTemperatureKelvin, "lowerMantlePotentialTemperatureKelvin", "K"},
     {PlanetCellQueryField::MantleColumnEnthalpyJoulesPerSquareMeter, "mantleColumnEnthalpyJoulesPerSquareMeter",
@@ -15,9 +15,17 @@ inline constexpr std::array<PlanetCellQueryFieldDescriptor, 30> planetCellQueryF
      "upperMantleColumnEnthalpyJoulesPerSquareMeter", "J/m^2"},
     {PlanetCellQueryField::LowerMantleColumnEnthalpyJoulesPerSquareMeter,
      "lowerMantleColumnEnthalpyJoulesPerSquareMeter", "J/m^2"},
+    {PlanetCellQueryField::UpperMantleColumnMassKilogramsPerSquareMeter, "upperMantleColumnMassKilogramsPerSquareMeter",
+     "kg/m^2"},
+    {PlanetCellQueryField::UpperMantleRadiogenicMassPerSquareMeter, "upperMantleRadiogenicMassPerSquareMeter",
+     "kg/m^2"},
+    {PlanetCellQueryField::LowerMantleRadiogenicMassPerSquareMeter, "lowerMantleRadiogenicMassPerSquareMeter",
+     "kg/m^2"},
     {PlanetCellQueryField::SurfaceTemperatureKelvin, "surfaceTemperatureKelvin", "K"},
     {PlanetCellQueryField::MantleMeltFraction, "mantleMeltFraction", "1"},
     {PlanetCellQueryField::GeothermalHeatFluxWattsPerSquareMeter, "geothermalHeatFluxWattsPerSquareMeter", "W/m^2"},
+    {PlanetCellQueryField::MantleToCrustHeatFluxWattsPerSquareMeter, "mantleToCrustHeatFluxWattsPerSquareMeter",
+     "W/m^2"},
     {PlanetCellQueryField::CoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter,
      "coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter", "W/m^2"},
     {PlanetCellQueryField::AbsorbedSolarFluxWattsPerSquareMeter, "absorbedSolarFluxWattsPerSquareMeter", "W/m^2"},
@@ -43,6 +51,12 @@ inline constexpr std::array<PlanetCellQueryFieldDescriptor, 30> planetCellQueryF
     {PlanetCellQueryField::ArcMagmatismFluxKilogramsPerSquareMeterSecond,
      "arcMagmatismFluxKilogramsPerSquareMeterSecond", "kg/(m^2*s)"},
     {PlanetCellQueryField::OrogenicThickeningRateMetersPerSecond, "orogenicThickeningRateMetersPerSecond", "m/s"},
+    {PlanetCellQueryField::CrustColumnEnthalpyJoulesPerSquareMeter, "crustColumnEnthalpyJoulesPerSquareMeter", "J/m^2"},
+    {PlanetCellQueryField::CrustRadiogenicMassPerSquareMeter, "crustRadiogenicMassPerSquareMeter", "kg/m^2"},
+    {PlanetCellQueryField::CrustMeanTemperatureKelvin, "crustMeanTemperatureKelvin", "K"},
+    {PlanetCellQueryField::CrustRadiogenicHeatFluxWattsPerSquareMeter, "crustRadiogenicHeatFluxWattsPerSquareMeter",
+     "W/m^2"},
+    {PlanetCellQueryField::SlabCoolingHeatFluxWattsPerSquareMeter, "slabCoolingHeatFluxWattsPerSquareMeter", "W/m^2"},
 }};
 
 } // namespace derivean::application

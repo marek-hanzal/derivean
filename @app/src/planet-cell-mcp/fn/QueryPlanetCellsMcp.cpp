@@ -1,5 +1,6 @@
 #include "planet-cell-mcp/fn/QueryPlanetCellsMcp.hpp"
 
+#include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-cell-mcp/fn/PlanetCellQueryFieldOperations.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -81,6 +82,10 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         }
         const auto* plateCell = hasTectonicCells ? &state.tectonicPlates.cells[cellIndex] : nullptr;
         const auto* crustCell = hasCrustCells ? &state.crust.cells[cellIndex] : nullptr;
+        if (request.field == PlanetCellQueryField::CrustMeanTemperatureKelvin &&
+            (crustCell == nullptr || !simulation::crustEvolution::hasSolidCrustTemperatureSample(*crustCell))) {
+            continue;
+        }
         const double fieldValue = readPlanetCellFieldValue(cell, plateCell, crustCell, request.field);
         const double areaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
         if (!std::isfinite(fieldValue) || !std::isfinite(areaSquareMeters) || areaSquareMeters <= 0.0) {
@@ -188,6 +193,10 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
                     {"crustThicknessMeters", crustCell.crustThicknessMeters},
                     {"continentalCrustFraction", crustCell.continentalCrustFraction},
                     {"lithosphereAgeSeconds", crustCell.lithosphereAgeSeconds},
+                    {"crustMeanTemperatureKelvin", crustCell.crustMeanTemperatureKelvin},
+                    {"crustRadiogenicHeatFluxWattsPerSquareMeter",
+                     crustCell.crustRadiogenicHeatFluxWattsPerSquareMeter},
+                    {"mantleToCrustHeatFluxWattsPerSquareMeter", cell.mantleToCrustHeatFluxWattsPerSquareMeter},
                 });
             }
         }

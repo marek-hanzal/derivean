@@ -52,7 +52,8 @@ void evaluateCrustBoundaryRolesAndSlabPull(const sphere::VoronoiSphereGrid& grid
                                            std::span<const secularThermal::SecularThermalCellState> thermalCells,
                                            const tectonicPlates::TectonicPlatePlanetState& plateState,
                                            double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
-                                           CrustPlanetState& crustState) noexcept {
+                                           CrustPlanetState& crustState,
+                                           const std::vector<std::uint32_t>* activeBoundaryEdgeIndices) noexcept {
     crustState.totalOceanicRidgeLengthMeters = 0.0;
     crustState.totalContinentalRiftLengthMeters = 0.0;
     crustState.totalSubductionLengthMeters = 0.0;
@@ -71,10 +72,21 @@ void evaluateCrustBoundaryRolesAndSlabPull(const sphere::VoronoiSphereGrid& grid
     }
 
     double slabPullWeightedSum = 0.0;
-    for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+    const std::size_t iterationCount =
+        activeBoundaryEdgeIndices != nullptr ? activeBoundaryEdgeIndices->size() : grid.edges.size();
+    for (std::size_t iterationIndex = 0U; iterationIndex < iterationCount; ++iterationIndex) {
+        const std::size_t edgeIndex =
+            activeBoundaryEdgeIndices != nullptr ? (*activeBoundaryEdgeIndices)[iterationIndex] : iterationIndex;
         const auto& gridEdge = grid.edges[edgeIndex];
         const auto& plateEdge = plateState.edges[edgeIndex];
         auto& crustEdge = crustState.edges[edgeIndex];
+        if (plateEdge.boundaryKind == tectonicPlates::PlateBoundaryKind::Interior) {
+            crustEdge.boundaryRole = CrustBoundaryRole::Interior;
+            crustEdge.subductingSide = 0;
+            crustEdge.ridgeCrustProductionMeters = 0.0;
+            crustEdge.slabPullForcePerMeterNewtons = 0.0;
+            continue;
+        }
 
         const std::uint32_t firstCell = gridEdge.firstCellIndex;
         const std::uint32_t secondCell = gridEdge.secondCellIndex;

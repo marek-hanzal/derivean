@@ -11,8 +11,10 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "tectonic-plates/fn/AdvanceTectonicPlates.hpp"
 #include "tectonic-plates/fn/ClassifyPlateBoundaries.hpp"
 #include "tectonic-plates/fn/SolvePlateEulerMotion.hpp"
 
@@ -402,6 +404,211 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
             std::abs(signedOrogenicAreaIntegral) <= 1.0e-12 * absoluteOrogenicAreaIntegral,
         "Orogenic thickening rate vanishes on uniform rigid plates, matches dH_felsic/dt on head-on collision sutures, "
         "and integrates globally to zero");
+
+    // 8. Coupled mantle-crust subduction slab cooling & arc HPE enrichment: cold 500 K oceanic basalt subducting into
+    // 1,550 K upper mantle chills overriding trench upper mantle, enriches arc crust in HPE, and conserves total
+    // silicate mass, total upperMantle+crust enthalpy, and total upperMantle+crust HPE to <1e-13.
+    const double unitTotalColumnMass =
+        secularThermal::mantleTotalMassKilograms / unitGrid->totalSurfaceAreaSquareMeters;
+    const double unitBaseUpperMass = secularThermal::upperMantleMassFraction * unitTotalColumnMass;
+    const double unitLowerMass = secularThermal::lowerMantleMassFraction * unitTotalColumnMass;
+    auto coupledCrust = initializeCrustPlanetState(*unitGrid, secularThermal::mantleTotalMassKilograms);
+    std::vector<double> coupledUpperMasses(unitGrid->totalCellCount, 0.0);
+    std::vector<double> coupledUpperEnthalpies(unitGrid->totalCellCount, 0.0);
+    std::vector<double> coupledUpperRadiogenic(unitGrid->totalCellCount, 0.0);
+    const std::vector<double> coupledLowerRadiogenic(unitGrid->totalCellCount, unitLowerMass);
+    double initialCoupledTotalMass = 0.0;
+    double initialCoupledTotalEnthalpy = 0.0;
+    double initialCoupledTotalRadiogenic = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < unitGrid->totalCellCount; ++cellIndex) {
+        const bool northern = unitGrid->cellDirections[cellIndex].coordinateY >= 0.0;
+        const double area = unitGrid->cellAreasSquareMeters[cellIndex];
+        auto& cell = coupledCrust.cells[cellIndex];
+        const double basaltMass = 8'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter;
+        cell.oceanicBasaltMassPerSquareMeter = basaltMass;
+        cell.crustColumnEnthalpyJoulesPerSquareMeter =
+            secularThermal::computeMantleColumnEnthalpyJoulesPerSquareMeter(500.0, basaltMass);
+        cell.crustMeanTemperatureKelvin = 500.0;
+        cell.oceanicBasaltRadiogenicMassPerSquareMeter = basaltMass;
+        cell.crustRadiogenicMassPerSquareMeter = basaltMass;
+        cell.lithosphereAgeSeconds = (northern ? 120.0e6 : 40.0e6) * secondsPerYear;
+        cell.plateThermalAgeSeconds = (northern ? 120.0e6 : 40.0e6) * secondsPerYear;
+        refreshDerivedCrustCellProperties(cell);
+        coupledUpperMasses[cellIndex] = unitBaseUpperMass - basaltMass;
+        coupledUpperEnthalpies[cellIndex] =
+            secularThermal::computeMantleColumnEnthalpyJoulesPerSquareMeter(1550.0, coupledUpperMasses[cellIndex]);
+        coupledUpperRadiogenic[cellIndex] = unitBaseUpperMass - basaltMass;
+        initialCoupledTotalMass += (coupledUpperMasses[cellIndex] + unitLowerMass + basaltMass) * area;
+        initialCoupledTotalEnthalpy +=
+            (coupledUpperEnthalpies[cellIndex] + cell.crustColumnEnthalpyJoulesPerSquareMeter) * area;
+        initialCoupledTotalRadiogenic += (coupledUpperRadiogenic[cellIndex] + coupledLowerRadiogenic[cellIndex] +
+                                          cell.crustRadiogenicMassPerSquareMeter) *
+                                         area;
+    }
+    coupledCrust.massLedger.currentMantleMassKilograms =
+        secularThermal::mantleTotalMassKilograms -
+        8'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter * unitGrid->totalSurfaceAreaSquareMeters;
+    summarizeCrustPlanetState(*unitGrid, 120.0e6 * secondsPerYear, coupledCrust);
+    MantleCrustThermalCoupling unitCoupling{
+        .lowerMantleColumnMassKilogramsPerSquareMeter = unitLowerMass,
+        .instantaneousRadiogenicPowerWattsPerKilogram = 5.2e-12,
+        .upperMantleColumnMassesKilogramsPerSquareMeter = coupledUpperMasses,
+        .upperMantleEnthalpiesJoulesPerSquareMeter = coupledUpperEnthalpies,
+        .upperMantleRadiogenicMassesPerSquareMeter = coupledUpperRadiogenic,
+        .lowerMantleRadiogenicMassesPerSquareMeter = coupledLowerRadiogenic,
+    };
+    const bool coupledSubductionSucceeded =
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, fastConvergentPlates, 1550.0, 9.80665, true, true,
+                                         5.0e6 * secondsPerYear, 125.0e6 * secondsPerYear, coupledCrust, &unitCoupling);
+    double finalCoupledTotalMass = 0.0;
+    double finalCoupledTotalEnthalpy = 0.0;
+    double finalCoupledTotalRadiogenic = 0.0;
+    bool sawSlabCoolingAndMantleChill = false;
+    bool sawArcRadiogenicEnrichment = false;
+    for (std::size_t cellIndex = 0U; cellIndex < unitGrid->totalCellCount; ++cellIndex) {
+        const double area = unitGrid->cellAreasSquareMeters[cellIndex];
+        const auto& cell = coupledCrust.cells[cellIndex];
+        const double crustMass = cell.oceanicBasaltMassPerSquareMeter + cell.continentalFelsicMassPerSquareMeter +
+                                 cell.sedimentMassPerSquareMeter;
+        finalCoupledTotalMass += (coupledUpperMasses[cellIndex] + unitLowerMass + crustMass) * area;
+        finalCoupledTotalEnthalpy +=
+            (coupledUpperEnthalpies[cellIndex] + cell.crustColumnEnthalpyJoulesPerSquareMeter) * area;
+        finalCoupledTotalRadiogenic += (coupledUpperRadiogenic[cellIndex] + coupledLowerRadiogenic[cellIndex] +
+                                        cell.crustRadiogenicMassPerSquareMeter) *
+                                       area;
+        const double postUpperTemperature = secularThermal::invertMantleTemperatureFromEnthalpyKelvin(
+            coupledUpperEnthalpies[cellIndex], coupledUpperMasses[cellIndex], 1550.0);
+        if (cell.slabCoolingHeatFluxWattsPerSquareMeter < -1.0e-4 && postUpperTemperature < 1550.0) {
+            sawSlabCoolingAndMantleChill = true;
+        }
+        if (cell.continentalFelsicMassPerSquareMeter > 0.0 &&
+            cell.continentalFelsicRadiogenicMassPerSquareMeter > 2.0 * cell.continentalFelsicMassPerSquareMeter) {
+            sawArcRadiogenicEnrichment = true;
+        }
+    }
+    requireSimulationCondition(
+        failureCount,
+        coupledSubductionSucceeded && sawSlabCoolingAndMantleChill && sawArcRadiogenicEnrichment &&
+            std::abs(finalCoupledTotalMass - initialCoupledTotalMass) <= 1.0e-13 * initialCoupledTotalMass &&
+            std::abs(finalCoupledTotalEnthalpy - initialCoupledTotalEnthalpy) <=
+                1.0e-13 * initialCoupledTotalEnthalpy &&
+            std::abs(finalCoupledTotalRadiogenic - initialCoupledTotalRadiogenic) <=
+                1.0e-13 * initialCoupledTotalRadiogenic,
+        "Coupled subduction chills trench upper mantle (slab cooling), enriches arc HPE, and conserves mass, enthalpy, "
+        "and HPE to <1e-13");
+
+    // 9. Per-lithology HPE fidelity: (a) selective mafic basalt gravitational spreading on a mixed basalt+felsic cell
+    // leaves felsic HPE completely untouched; (b) subduction of an HPE-rich slab into a completely HPE-depleted mantle
+    // wedge (upperMantleRadiogenic == 0) still enriches the overriding arc strictly from the subducted slab.
+    auto selectiveSpreadCrust = initializeCrustPlanetState(*unitGrid, secularThermal::mantleTotalMassKilograms);
+    std::vector<double> spreadUpperMasses(unitGrid->totalCellCount, unitBaseUpperMass);
+    std::vector<double> spreadUpperEnthalpies(unitGrid->totalCellCount, 0.0);
+    std::vector<double> spreadUpperRadiogenic(unitGrid->totalCellCount, unitBaseUpperMass);
+    const double mixedBasaltColumnMass = 30'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter;
+    const double mixedFelsicColumnMass = 25'000.0 * continentalFelsicDensityKilogramsPerCubicMeter;
+    const double targetFelsicRadiogenic = 20.0 * mixedFelsicColumnMass;
+    double initialSpreadCrustMass = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < unitGrid->totalCellCount; ++cellIndex) {
+        const double area = unitGrid->cellAreasSquareMeters[cellIndex];
+        auto& cell = selectiveSpreadCrust.cells[cellIndex];
+        const bool highBasaltCell = (cellIndex == 0U);
+        cell.oceanicBasaltMassPerSquareMeter = highBasaltCell ? mixedBasaltColumnMass : 0.0;
+        cell.continentalFelsicMassPerSquareMeter = mixedFelsicColumnMass;
+        cell.oceanicBasaltRadiogenicMassPerSquareMeter = 0.0;
+        cell.continentalFelsicRadiogenicMassPerSquareMeter = highBasaltCell ? targetFelsicRadiogenic : 0.0;
+        cell.crustRadiogenicMassPerSquareMeter = cell.continentalFelsicRadiogenicMassPerSquareMeter;
+        const double totalColumn = cell.oceanicBasaltMassPerSquareMeter + cell.continentalFelsicMassPerSquareMeter;
+        cell.crustColumnEnthalpyJoulesPerSquareMeter =
+            secularThermal::computeMantleColumnEnthalpyJoulesPerSquareMeter(650.0, totalColumn);
+        cell.crustMeanTemperatureKelvin = 650.0;
+        refreshDerivedCrustCellProperties(cell);
+        spreadUpperMasses[cellIndex] = unitBaseUpperMass - totalColumn;
+        spreadUpperEnthalpies[cellIndex] =
+            secularThermal::computeMantleColumnEnthalpyJoulesPerSquareMeter(1550.0, spreadUpperMasses[cellIndex]);
+        spreadUpperRadiogenic[cellIndex] = unitBaseUpperMass - cell.crustRadiogenicMassPerSquareMeter;
+        initialSpreadCrustMass += totalColumn * area;
+    }
+    selectiveSpreadCrust.massLedger.currentMantleMassKilograms =
+        secularThermal::mantleTotalMassKilograms - initialSpreadCrustMass;
+    summarizeCrustPlanetState(*unitGrid, 100.0e6 * secondsPerYear, selectiveSpreadCrust);
+    MantleCrustThermalCoupling spreadCoupling{
+        .lowerMantleColumnMassKilogramsPerSquareMeter = unitLowerMass,
+        .instantaneousRadiogenicPowerWattsPerKilogram = 5.2e-12,
+        .upperMantleColumnMassesKilogramsPerSquareMeter = spreadUpperMasses,
+        .upperMantleEnthalpiesJoulesPerSquareMeter = spreadUpperEnthalpies,
+        .upperMantleRadiogenicMassesPerSquareMeter = spreadUpperRadiogenic,
+        .lowerMantleRadiogenicMassesPerSquareMeter = coupledLowerRadiogenic,
+    };
+    const auto staticPlates = tectonicPlates::initializeTectonicPlatePlanetState(*unitGrid);
+    const bool selectiveSpreadSucceeded = advanceCrustEvolutionPlanetState(
+        *unitGrid, coldThermal, staticPlates, 1550.0, 9.80665, true, true, 1.0e6 * secondsPerYear,
+        101.0e6 * secondsPerYear, selectiveSpreadCrust, &spreadCoupling);
+    const bool basaltSpreadMovedMass =
+        selectiveSpreadCrust.cells[0U].oceanicBasaltMassPerSquareMeter < mixedBasaltColumnMass - 1.0;
+    const bool felsicRadiogenicUntouched =
+        std::abs(selectiveSpreadCrust.cells[0U].continentalFelsicRadiogenicMassPerSquareMeter -
+                 targetFelsicRadiogenic) <= 1.0e-12 * targetFelsicRadiogenic;
+
+    // Depleted-wedge subduction: overriding southern wedge starts with 0.0 HPE, subducting northern basalt carries HPE.
+    auto depletedWedgeCrust = initializeCrustPlanetState(*unitGrid, secularThermal::mantleTotalMassKilograms);
+    std::vector<double> depletedUpperMasses(unitGrid->totalCellCount, 0.0);
+    std::vector<double> depletedUpperEnthalpies(unitGrid->totalCellCount, 0.0);
+    std::vector<double> depletedUpperRadiogenic(unitGrid->totalCellCount, 0.0);
+    std::vector<double> depletedLowerRadiogenic(unitGrid->totalCellCount, unitLowerMass);
+    double totalSlabRadiogenicBudget = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < unitGrid->totalCellCount; ++cellIndex) {
+        const bool northern = unitGrid->cellDirections[cellIndex].coordinateY >= 0.0;
+        const double area = unitGrid->cellAreasSquareMeters[cellIndex];
+        auto& cell = depletedWedgeCrust.cells[cellIndex];
+        const double basaltMass = 8'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter;
+        cell.oceanicBasaltMassPerSquareMeter = basaltMass;
+        cell.crustColumnEnthalpyJoulesPerSquareMeter =
+            secularThermal::computeMantleColumnEnthalpyJoulesPerSquareMeter(500.0, basaltMass);
+        cell.crustMeanTemperatureKelvin = 500.0;
+        cell.oceanicBasaltRadiogenicMassPerSquareMeter = northern ? (5.0 * basaltMass) : 0.0;
+        cell.crustRadiogenicMassPerSquareMeter = cell.oceanicBasaltRadiogenicMassPerSquareMeter;
+        cell.lithosphereAgeSeconds = (northern ? 120.0e6 : 40.0e6) * secondsPerYear;
+        cell.plateThermalAgeSeconds = (northern ? 120.0e6 : 40.0e6) * secondsPerYear;
+        refreshDerivedCrustCellProperties(cell);
+        depletedUpperMasses[cellIndex] = unitBaseUpperMass - basaltMass;
+        depletedUpperEnthalpies[cellIndex] =
+            secularThermal::computeMantleColumnEnthalpyJoulesPerSquareMeter(1550.0, depletedUpperMasses[cellIndex]);
+        depletedUpperRadiogenic[cellIndex] = 0.0;
+        totalSlabRadiogenicBudget += cell.crustRadiogenicMassPerSquareMeter * area;
+    }
+    // Balance lower-mantle radiogenic mass so global BSE inventory starts exact at mantleTotalMassKilograms.
+    const double lowerAdjustment =
+        (secularThermal::mantleTotalMassKilograms - totalSlabRadiogenicBudget) / unitGrid->totalSurfaceAreaSquareMeters;
+    std::fill(depletedLowerRadiogenic.begin(), depletedLowerRadiogenic.end(), lowerAdjustment);
+    depletedWedgeCrust.massLedger.currentMantleMassKilograms =
+        secularThermal::mantleTotalMassKilograms -
+        8'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter * unitGrid->totalSurfaceAreaSquareMeters;
+    summarizeCrustPlanetState(*unitGrid, 120.0e6 * secondsPerYear, depletedWedgeCrust);
+    MantleCrustThermalCoupling depletedCoupling{
+        .lowerMantleColumnMassKilogramsPerSquareMeter = unitLowerMass,
+        .instantaneousRadiogenicPowerWattsPerKilogram = 5.2e-12,
+        .upperMantleColumnMassesKilogramsPerSquareMeter = depletedUpperMasses,
+        .upperMantleEnthalpiesJoulesPerSquareMeter = depletedUpperEnthalpies,
+        .upperMantleRadiogenicMassesPerSquareMeter = depletedUpperRadiogenic,
+        .lowerMantleRadiogenicMassesPerSquareMeter = depletedLowerRadiogenic,
+    };
+    const bool depletedSubductionSucceeded = advanceCrustEvolutionPlanetState(
+        *unitGrid, coldThermal, fastConvergentPlates, 1550.0, 9.80665, true, true, 5.0e6 * secondsPerYear,
+        125.0e6 * secondsPerYear, depletedWedgeCrust, &depletedCoupling);
+    bool depletedArcReceivedSlabRadiogenic = false;
+    for (std::size_t cellIndex = 0U; cellIndex < unitGrid->totalCellCount; ++cellIndex) {
+        if (unitGrid->cellDirections[cellIndex].coordinateY < 0.0 &&
+            depletedWedgeCrust.cells[cellIndex].continentalFelsicMassPerSquareMeter > 0.0 &&
+            depletedWedgeCrust.cells[cellIndex].continentalFelsicRadiogenicMassPerSquareMeter > 0.0) {
+            depletedArcReceivedSlabRadiogenic = true;
+        }
+    }
+    requireSimulationCondition(
+        failureCount,
+        selectiveSpreadSucceeded && basaltSpreadMovedMass && felsicRadiogenicUntouched && depletedSubductionSucceeded &&
+            depletedArcReceivedSlabRadiogenic,
+        "Per-lithology HPE keeps felsic HPE isolated during mafic basalt spreading and feeds depleted-wedge arcs "
+        "from subducting slab HPE");
 }
 
 } // namespace derivean::simulation::test

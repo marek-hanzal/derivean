@@ -8,9 +8,13 @@ enum class PlanetCellQueryField {
     MantleColumnEnthalpyJoulesPerSquareMeter,
     UpperMantleColumnEnthalpyJoulesPerSquareMeter,
     LowerMantleColumnEnthalpyJoulesPerSquareMeter,
+    UpperMantleColumnMassKilogramsPerSquareMeter,
+    UpperMantleRadiogenicMassPerSquareMeter,
+    LowerMantleRadiogenicMassPerSquareMeter,
     SurfaceTemperatureKelvin,
     MantleMeltFraction,
     GeothermalHeatFluxWattsPerSquareMeter,
+    MantleToCrustHeatFluxWattsPerSquareMeter,
     CoreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter,
     AbsorbedSolarFluxWattsPerSquareMeter,
     OutgoingLongwaveFluxWattsPerSquareMeter,
@@ -33,6 +37,11 @@ enum class PlanetCellQueryField {
     HotspotVolcanicFluxKilogramsPerSquareMeterSecond,
     ArcMagmatismFluxKilogramsPerSquareMeterSecond,
     OrogenicThickeningRateMetersPerSecond,
+    CrustColumnEnthalpyJoulesPerSquareMeter,
+    CrustRadiogenicMassPerSquareMeter,
+    CrustMeanTemperatureKelvin,
+    CrustRadiogenicHeatFluxWattsPerSquareMeter,
+    SlabCoolingHeatFluxWattsPerSquareMeter,
 };
 
 } // namespace derivean::application

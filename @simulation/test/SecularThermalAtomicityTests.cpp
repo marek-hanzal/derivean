@@ -126,15 +126,44 @@ int runSecularThermalAtomicityTests() {
         executeSecularThermalSubstep(crustCleanRetry, 1.0e5 * chronology::secondsPerJulianYear, crustStepEndSeconds,
                                      orbitConfiguration, interiorConfiguration, crustScratch);
 
+    // Corrupted empty state.crust.cells, mismatched derived crust HPE sum, and cleared active plate records must all
+    // reject atomically without mutating state.
+    auto emptyCrustReference = referenceState;
+    emptyCrustReference.crust.cells.clear();
+    auto emptyCrustTrial = emptyCrustReference;
+    const bool emptyCrustRejected =
+        !advanceSecularThermalPlanet(emptyCrustTrial, tinyStepSeconds) && !emptyCrustTrial.lastAdvanceSucceeded;
+    emptyCrustTrial.lastAdvanceSucceeded = emptyCrustReference.lastAdvanceSucceeded;
+    const bool emptyCrustBitUnchanged = areSecularStatesBitIdentical(emptyCrustTrial, emptyCrustReference);
+
+    auto corruptedRadiogenicReference = crustRollbackReference;
+    corruptedRadiogenicReference.crust.cells[0U].crustRadiogenicMassPerSquareMeter *= 2.0;
+    auto corruptedRadiogenicTrial = corruptedRadiogenicReference;
+    const bool corruptedRadiogenicRejected =
+        !advanceSecularThermalPlanet(corruptedRadiogenicTrial, crustStepEndSeconds) &&
+        !corruptedRadiogenicTrial.lastAdvanceSucceeded;
+    corruptedRadiogenicTrial.lastAdvanceSucceeded = corruptedRadiogenicReference.lastAdvanceSucceeded;
+    const bool corruptedRadiogenicUnchanged =
+        areSecularStatesBitIdentical(corruptedRadiogenicTrial, corruptedRadiogenicReference);
+
+    auto clearedPlatesReference = tectonicOverflowReference;
+    clearedPlatesReference.tectonicPlates.plates.clear();
+    SecularThermalPlanetState clearedPlatesSample{};
+    const bool clearedPlatesRejected =
+        clearedPlatesReference.tectonicPlates.activePlateCount > 0U &&
+        !sampleSecularThermalPlanetAtTarget(clearedPlatesReference, clearedPlatesReference.elapsedSeconds,
+                                            clearedPlatesSample);
+
     requireSimulationCondition(
         failureCount,
         thermalStagesSucceeded && convectionSubstepRejected && substepBitUnchanged && directVelocityRejected &&
             directVelocityBitUnchanged && extremeSkinRejected && extremeSkinBitUnchanged && reachedLockedLid &&
             lateEndSeconds > tectonicOverflowReference.elapsedSeconds && disabledTectonicsPassed &&
             tectonicOverflowRejected && tectonicOverflowBitUnchanged && crustBaseReached && crustSubstepRejected &&
-            crustRollbackBitUnchanged && crustRetrySucceeded,
-        "Rejected convection, skin-overflow, late tectonic-overflow, and late crust-ledger substeps leave "
-        "SecularThermalPlanetState bit-identical and allow clean retry");
+            crustRollbackBitUnchanged && crustRetrySucceeded && emptyCrustRejected && emptyCrustBitUnchanged &&
+            corruptedRadiogenicRejected && corruptedRadiogenicUnchanged && clearedPlatesRejected,
+        "Rejected convection, skin-overflow, late tectonic-overflow, late crust-ledger, and corrupted crust/plate "
+        "substeps leave SecularThermalPlanetState bit-identical and allow clean retry");
 
     // 2. Provably trigger both remainder and canonical substep halving and verify bit-identity to clean half-steps.
     const SecularThermalConfiguration coarseConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel};

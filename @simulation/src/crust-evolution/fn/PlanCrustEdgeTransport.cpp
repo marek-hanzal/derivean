@@ -37,17 +37,45 @@ constexpr double maximumAdvectionOutflowAreaFraction = 0.45;
 
 } // namespace
 
-void planCrustEdgeTransport(const sphere::VoronoiSphereGrid& grid,
-                            const tectonicPlates::TectonicPlatePlanetState& plateState,
-                            const CrustPlanetState& crustState,
-                            std::span<const math::Vector3Double> cellAngularVelocities, double subcycleDeltaSeconds,
-                            std::vector<CrustEdgeTransportPlan>& edgePlans, std::vector<double>& donorScales) {
-    const std::size_t cellCount = grid.totalCellCount;
+void precomputeCrustEdgeStokesFluxRates(const sphere::VoronoiSphereGrid& grid,
+                                        const tectonicPlates::TectonicPlatePlanetState& plateState,
+                                        std::span<const math::Vector3Double> cellAngularVelocities,
+                                        std::vector<double>& edgeFirstStokesFluxRatesOut,
+                                        std::vector<double>& edgeSecondStokesFluxRatesOut,
+                                        std::vector<std::uint32_t>& activeBoundaryEdgeIndicesOut) {
     const std::size_t edgeCount = grid.edges.size();
     const double radiusSquared = grid.planetRadiusMeters * grid.planetRadiusMeters;
+    edgeFirstStokesFluxRatesOut.assign(edgeCount, 0.0);
+    edgeSecondStokesFluxRatesOut.assign(edgeCount, 0.0);
+    activeBoundaryEdgeIndicesOut.clear();
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        if (plateState.edges[edgeIndex].boundaryKind != tectonicPlates::PlateBoundaryKind::Interior) {
+            activeBoundaryEdgeIndicesOut.push_back(static_cast<std::uint32_t>(edgeIndex));
+        }
+        const auto& edge = grid.edges[edgeIndex];
+        const std::uint32_t firstCell = edge.firstCellIndex;
+        const std::uint32_t secondCell = edge.secondCellIndex;
+        if (plateState.cells[firstCell].plateIdentifier == 0U || plateState.cells[secondCell].plateIdentifier == 0U) {
+            continue;
+        }
+        edgeFirstStokesFluxRatesOut[edgeIndex] =
+            computeOrientedStokesFluxRate(edge, cellAngularVelocities[firstCell], radiusSquared);
+        edgeSecondStokesFluxRatesOut[edgeIndex] =
+            -computeOrientedStokesFluxRate(edge, cellAngularVelocities[secondCell], radiusSquared);
+    }
+}
 
-    edgePlans.assign(edgeCount, CrustEdgeTransportPlan{});
-    std::vector<double> cellTotalOutflowArea(cellCount, 0.0);
+void planCrustEdgeTransport(const sphere::VoronoiSphereGrid& grid,
+                            const tectonicPlates::TectonicPlatePlanetState& plateState,
+                            const CrustPlanetState& crustState, std::span<const double> edgeFirstStokesFluxRates,
+                            std::span<const double> edgeSecondStokesFluxRates, double subcycleDeltaSeconds,
+                            std::vector<CrustEdgeTransportPlan>& edgePlans, std::vector<double>& cellTotalOutflowArea,
+                            std::vector<double>& donorScales) {
+    const std::size_t cellCount = grid.totalCellCount;
+    const std::size_t edgeCount = grid.edges.size();
+
+    edgePlans.resize(edgeCount);
+    cellTotalOutflowArea.assign(cellCount, 0.0);
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
         const auto& edge = grid.edges[edgeIndex];
@@ -55,15 +83,14 @@ void planCrustEdgeTransport(const sphere::VoronoiSphereGrid& grid,
         const std::uint32_t secondCell = edge.secondCellIndex;
         const std::uint32_t firstPlate = plateState.cells[firstCell].plateIdentifier;
         const std::uint32_t secondPlate = plateState.cells[secondCell].plateIdentifier;
+        CrustEdgeTransportPlan plan{};
         if (firstPlate == 0U || secondPlate == 0U) {
+            edgePlans[edgeIndex] = plan;
             continue;
         }
 
-        const double firstFluxRate =
-            computeOrientedStokesFluxRate(edge, cellAngularVelocities[firstCell], radiusSquared);
-        const double secondFluxRate =
-            -computeOrientedStokesFluxRate(edge, cellAngularVelocities[secondCell], radiusSquared);
-        CrustEdgeTransportPlan& plan = edgePlans[edgeIndex];
+        const double firstFluxRate = edgeFirstStokesFluxRates[edgeIndex];
+        const double secondFluxRate = edgeSecondStokesFluxRates[edgeIndex];
         const auto& crustEdge = crustState.edges[edgeIndex];
 
         if (firstPlate == secondPlate || crustEdge.boundaryRole == CrustBoundaryRole::Interior) {
@@ -129,6 +156,7 @@ void planCrustEdgeTransport(const sphere::VoronoiSphereGrid& grid,
             }
         }
 
+        edgePlans[edgeIndex] = plan;
         cellTotalOutflowArea[firstCell] += plan.firstToSecondArea + plan.subductFirstArea;
         cellTotalOutflowArea[secondCell] += plan.secondToFirstArea + plan.subductSecondArea;
     }

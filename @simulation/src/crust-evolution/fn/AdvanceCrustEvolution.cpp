@@ -3,14 +3,15 @@
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "crust-evolution/fn/ApplyCrustSubcycleTransport.hpp"
 #include "crust-evolution/fn/EvaluateCrustBoundaries.hpp"
-#include "crust-evolution/fn/EvaluateCrustBuoyancyAndMelting.hpp"
+#include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
+#include "crust-evolution/fn/ExtractPrimordialQuenchCrust.hpp"
+#include "crust-evolution/fn/PlanCrustEdgeTransport.hpp"
 #include "crust-evolution/fn/UpdateCrustMassLedger.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -32,11 +33,13 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
                                       double meanMantlePotentialTemperatureKelvin,
                                       double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
                                       bool enableCrustEvolution, double stepDeltaSeconds, double elapsedEndSeconds,
-                                      CrustPlanetState& crustState) {
-    if (grid.totalCellCount == 0U || !std::isfinite(grid.totalSurfaceAreaSquareMeters) ||
-        grid.totalSurfaceAreaSquareMeters <= 0.0 || thermalCells.size() != grid.totalCellCount ||
-        plateState.cells.size() != grid.totalCellCount || plateState.edges.size() != grid.edges.size() ||
-        crustState.cells.size() != grid.totalCellCount || crustState.edges.size() != grid.edges.size() ||
+                                      CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling,
+                                      CrustSubcycleWorkspace* subcycleWorkspace) {
+    const std::size_t cellCount = grid.totalCellCount;
+    if (cellCount == 0U || !std::isfinite(grid.totalSurfaceAreaSquareMeters) ||
+        grid.totalSurfaceAreaSquareMeters <= 0.0 || thermalCells.size() != cellCount ||
+        plateState.cells.size() != cellCount || plateState.edges.size() != grid.edges.size() ||
+        crustState.cells.size() != cellCount || crustState.edges.size() != grid.edges.size() ||
         !std::isfinite(meanMantlePotentialTemperatureKelvin) || !std::isfinite(surfaceGravityMetersPerSecondSquared) ||
         surfaceGravityMetersPerSecondSquared < 0.0 || !std::isfinite(stepDeltaSeconds) || stepDeltaSeconds < 0.0 ||
         !std::isfinite(elapsedEndSeconds) || !std::isfinite(plateState.maximumPlateSpeedMetersPerSecond) ||
@@ -44,7 +47,42 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
         return false;
     }
 
-    // Stage into a candidate copy so any numerical, Courant, or mass-ledger rejection leaves crustState bit-identical.
+    // Stage candidate copies of both crust and optional upper-mantle thermal spans for 100% atomic rollback on failure.
+    std::vector<double> candidateUpperMasses;
+    std::vector<double> candidateUpperEnthalpies;
+    std::vector<double> candidateUpperRadiogenic;
+    MantleCrustThermalCoupling workingCoupling{};
+    MantleCrustThermalCoupling* workingCouplingPointer = nullptr;
+    if (thermalCoupling != nullptr) {
+        if (!std::isfinite(thermalCoupling->lowerMantleColumnMassKilogramsPerSquareMeter) ||
+            thermalCoupling->lowerMantleColumnMassKilogramsPerSquareMeter <= 0.0 ||
+            !std::isfinite(thermalCoupling->instantaneousRadiogenicPowerWattsPerKilogram) ||
+            thermalCoupling->instantaneousRadiogenicPowerWattsPerKilogram < 0.0 ||
+            thermalCoupling->upperMantleColumnMassesKilogramsPerSquareMeter.size() != cellCount ||
+            thermalCoupling->upperMantleEnthalpiesJoulesPerSquareMeter.size() != cellCount ||
+            thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter.size() != cellCount ||
+            thermalCoupling->lowerMantleRadiogenicMassesPerSquareMeter.size() != cellCount) {
+            return false;
+        }
+        candidateUpperMasses.assign(thermalCoupling->upperMantleColumnMassesKilogramsPerSquareMeter.begin(),
+                                    thermalCoupling->upperMantleColumnMassesKilogramsPerSquareMeter.end());
+        candidateUpperEnthalpies.assign(thermalCoupling->upperMantleEnthalpiesJoulesPerSquareMeter.begin(),
+                                        thermalCoupling->upperMantleEnthalpiesJoulesPerSquareMeter.end());
+        candidateUpperRadiogenic.assign(thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter.begin(),
+                                        thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter.end());
+        workingCoupling = {
+            .lowerMantleColumnMassKilogramsPerSquareMeter =
+                thermalCoupling->lowerMantleColumnMassKilogramsPerSquareMeter,
+            .instantaneousRadiogenicPowerWattsPerKilogram =
+                thermalCoupling->instantaneousRadiogenicPowerWattsPerKilogram,
+            .upperMantleColumnMassesKilogramsPerSquareMeter = candidateUpperMasses,
+            .upperMantleEnthalpiesJoulesPerSquareMeter = candidateUpperEnthalpies,
+            .upperMantleRadiogenicMassesPerSquareMeter = candidateUpperRadiogenic,
+            .lowerMantleRadiogenicMassesPerSquareMeter = thermalCoupling->lowerMantleRadiogenicMassesPerSquareMeter,
+        };
+        workingCouplingPointer = &workingCoupling;
+    }
+
     CrustPlanetState workingState = crustState;
     for (auto& edgeState : workingState.edges) {
         edgeState.fluxSubductingSide = 0;
@@ -55,6 +93,7 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
         cell.hotspotVolcanicFluxKilogramsPerSquareMeterSecond = 0.0;
         cell.arcMagmatismFluxKilogramsPerSquareMeterSecond = 0.0;
         cell.orogenicThickeningRateMetersPerSecond = 0.0;
+        cell.slabCoolingHeatFluxWattsPerSquareMeter = 0.0;
     }
 
     if (!enableCrustEvolution || !isMagmaOceanLockedUp) {
@@ -72,30 +111,17 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
     double stepSedimentRecycled = 0.0;
     double availableMantleMass = std::max(0.0, workingState.massLedger.currentMantleMassKilograms);
 
-    // 1. At initial magma-ocean lockup, extract a primordial mafic quench crust conservatively from the BSE mantle.
+    // 1. At initial magma-ocean lockup, extract a primordial primitive mafic quench crust conservatively from mantle.
     const double currentTotalCrustMass = workingState.massLedger.totalOceanicBasaltMassKilograms +
                                          workingState.massLedger.totalContinentalFelsicMassKilograms +
                                          workingState.massLedger.totalSedimentMassKilograms;
-    if (currentTotalCrustMass <= minimumCrustMassColumnKilogramsPerSquareMeter * grid.totalSurfaceAreaSquareMeters) {
-        for (std::size_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
-            const double primordialThickness =
-                computeRidgeDecompressionCrustThicknessMeters(thermalCells[cellIndex].mantlePotentialTemperatureKelvin);
-            const double requestedMass = oceanicBasaltDensityKilogramsPerCubicMeter * primordialThickness *
-                                         grid.cellAreasSquareMeters[cellIndex];
-            const double extractedMass = std::min(std::max(0.0, availableMantleMass), std::max(0.0, requestedMass));
-            workingState.cells[cellIndex].oceanicBasaltMassPerSquareMeter +=
-                extractedMass * grid.cellInverseAreasPerSquareMeter[cellIndex];
-            workingState.cells[cellIndex].lithosphereAgeSeconds = 0.0;
-            workingState.cells[cellIndex].plateThermalAgeSeconds = 0.0;
-            refreshDerivedCrustCellProperties(workingState.cells[cellIndex]);
-            stepBasaltAdded += extractedMass;
-            availableMantleMass -= extractedMass;
-        }
+    if (currentTotalCrustMass <= minimumCrustMassColumnKilogramsPerSquareMeter * grid.totalSurfaceAreaSquareMeters &&
+        !extractPrimordialQuenchCrust(grid, thermalCells, workingState, workingCouplingPointer, availableMantleMass,
+                                      stepBasaltAdded)) {
+        return false;
     }
 
     if (stepDeltaSeconds > 0.0) {
-        // 2. Map plate Euler poles per cell and enforce strict Courant subcycle budget (rejecting overflow for
-        // halving).
         const double maximumCourant = (plateState.maximumPlateSpeedMetersPerSecond * stepDeltaSeconds) /
                                       std::max(1.0, grid.minimumCellWidthMeters);
         const double requiredSubcyclesDouble = std::ceil(maximumCourant / crustAdvectionMaximumCourantNumber);
@@ -106,22 +132,21 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
         const std::size_t subcycleCount = static_cast<std::size_t>(std::max(1.0, requiredSubcyclesDouble));
         const double subcycleDeltaSeconds = stepDeltaSeconds / static_cast<double>(subcycleCount);
 
-        std::unordered_map<std::uint32_t, math::Vector3Double> angularVelocityByPlate;
-        for (const auto& record : plateState.plates) {
-            angularVelocityByPlate.emplace(record.plateIdentifier, record.eulerPoleAngularVelocityRadiansPerSecond);
-        }
-        std::vector<math::Vector3Double> cellAngularVelocities(grid.totalCellCount, math::Vector3Double{});
-        for (std::size_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
-            if (const auto found = angularVelocityByPlate.find(plateState.cells[cellIndex].plateIdentifier);
-                found != angularVelocityByPlate.end()) {
-                cellAngularVelocities[cellIndex] = found->second;
+        std::vector<math::Vector3Double> cellAngularVelocities(cellCount, math::Vector3Double{});
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const std::uint32_t plateIdentifier = plateState.cells[cellIndex].plateIdentifier;
+            for (const auto& record : plateState.plates) {
+                if (record.plateIdentifier == plateIdentifier) {
+                    cellAngularVelocities[cellIndex] = record.eulerPoleAngularVelocityRadiansPerSecond;
+                    break;
+                }
             }
         }
 
-        std::vector<double> edgeRidgeThicknessMeters(grid.edges.size(), 0.0);
-        std::vector<double> stepHotspotAddedKilograms(grid.totalCellCount, 0.0);
-        std::vector<double> stepArcAddedKilograms(grid.totalCellCount, 0.0);
-        std::vector<double> stepOrogenicContinentalDeltaKilograms(grid.totalCellCount, 0.0);
+        std::vector<double> stepHotspotAddedKilograms(cellCount, 0.0);
+        std::vector<double> stepArcAddedKilograms(cellCount, 0.0);
+        std::vector<double> stepOrogenicContinentalDeltaKilograms(cellCount, 0.0);
+        std::vector<double> stepSlabCoolingJoules(cellCount, 0.0);
         std::vector<double> stepEdgeSubductedBasaltKilograms(grid.edges.size(), 0.0);
         std::vector<double> stepEdgeArcFelsicKilograms(grid.edges.size(), 0.0);
         std::vector<std::int8_t> stepEdgeFluxSubductingSide(grid.edges.size(), 0);
@@ -130,25 +155,34 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
             .cellHotspotAddedKilograms = stepHotspotAddedKilograms,
             .cellArcAddedKilograms = stepArcAddedKilograms,
             .cellOrogenicContinentalDeltaKilograms = stepOrogenicContinentalDeltaKilograms,
+            .cellSlabCoolingJoules = stepSlabCoolingJoules,
             .edgeSubductedBasaltKilograms = stepEdgeSubductedBasaltKilograms,
             .edgeArcFelsicKilograms = stepEdgeArcFelsicKilograms,
             .edgeFluxSubductingSide = stepEdgeFluxSubductingSide,
             .edgeFluxPolarityMixed = stepEdgeFluxPolarityMixed,
         };
 
+        CrustSubcycleWorkspace localSubcycleWorkspace{};
+        CrustSubcycleWorkspace& activeWorkspace =
+            subcycleWorkspace != nullptr ? *subcycleWorkspace : localSubcycleWorkspace;
+        precomputeCrustEdgeStokesFluxRates(
+            grid, plateState, cellAngularVelocities, activeWorkspace.edgeFirstStokesFluxRate,
+            activeWorkspace.edgeSecondStokesFluxRate, activeWorkspace.activeBoundaryEdgeIndices);
+        evaluateCrustBoundaryRolesAndSlabPull(grid, thermalCells, plateState, surfaceGravityMetersPerSecondSquared,
+                                              true, workingState);
         for (std::size_t subcycle = 0U; subcycle < subcycleCount; ++subcycle) {
-            evaluateCrustBoundaryRolesAndSlabPull(grid, thermalCells, plateState, surfaceGravityMetersPerSecondSquared,
-                                                  true, workingState);
-            for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
-                edgeRidgeThicknessMeters[edgeIndex] = workingState.edges[edgeIndex].ridgeCrustProductionMeters;
+            if (subcycle > 0U) {
+                evaluateCrustBoundaryRolesAndSlabPull(grid, thermalCells, plateState,
+                                                      surfaceGravityMetersPerSecondSquared, true, workingState,
+                                                      &activeWorkspace.activeBoundaryEdgeIndices);
             }
             CrustSubcycleRates subcycleRates{};
             const double subcycleEndSeconds = std::max(
                 0.0, elapsedEndSeconds - stepDeltaSeconds + subcycleDeltaSeconds * static_cast<double>(subcycle + 1U));
             if (!applyCrustEvolutionSubcycle(
-                    grid, thermalCells, plateState, cellAngularVelocities, edgeRidgeThicknessMeters,
-                    meanMantlePotentialTemperatureKelvin, surfaceGravityMetersPerSecondSquared, subcycleDeltaSeconds,
-                    subcycleEndSeconds, availableMantleMass, workingState, subcycleRates, stepAccumulators)) {
+                    grid, thermalCells, plateState, meanMantlePotentialTemperatureKelvin,
+                    surfaceGravityMetersPerSecondSquared, subcycleDeltaSeconds, subcycleEndSeconds, availableMantleMass,
+                    workingState, workingCouplingPointer, activeWorkspace, subcycleRates, stepAccumulators)) {
                 return false;
             }
             stepBasaltAdded += subcycleRates.mantleToBasaltDeltaKilograms;
@@ -159,8 +193,12 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
         }
 
         const double inverseStepDelta = 1.0 / stepDeltaSeconds;
-        for (std::size_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             auto& cell = workingState.cells[cellIndex];
+            if (workingCouplingPointer != nullptr) {
+                refreshCrustTemperatureAndRadiogenicFlux(
+                    cell, workingCouplingPointer->instantaneousRadiogenicPowerWattsPerKilogram);
+            }
             const double inverseArea = grid.cellInverseAreasPerSquareMeter[cellIndex];
             cell.hotspotVolcanicFluxKilogramsPerSquareMeterSecond =
                 stepHotspotAddedKilograms[cellIndex] * inverseArea * inverseStepDelta;
@@ -170,6 +208,8 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
                 (stepOrogenicContinentalDeltaKilograms[cellIndex] * inverseArea /
                  continentalFelsicDensityKilogramsPerCubicMeter) *
                 inverseStepDelta;
+            cell.slabCoolingHeatFluxWattsPerSquareMeter =
+                stepSlabCoolingJoules[cellIndex] * inverseArea * inverseStepDelta;
         }
         for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
             auto& edgeState = workingState.edges[edgeIndex];
@@ -180,7 +220,6 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
         }
     }
 
-    // 3. Recompute final end-state boundary roles / slab pull and validate exact mass conservation before commit.
     const double previousTotalMass = workingState.massLedger.currentMantleMassKilograms +
                                      workingState.massLedger.totalOceanicBasaltMassKilograms +
                                      workingState.massLedger.totalContinentalFelsicMassKilograms +
@@ -188,11 +227,20 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
     evaluateCrustBoundaryRolesAndSlabPull(grid, thermalCells, plateState, surfaceGravityMetersPerSecondSquared, true,
                                           workingState);
     summarizeCrustPlanetState(grid, elapsedEndSeconds, workingState);
-    if (!updateCrustMassLedger(workingState, previousTotalMass, stepBasaltAdded, stepBasaltRecycled,
-                               stepContinentalAdded, stepContinentalRecycled, stepSedimentRecycled)) {
+    if (!updateCrustMassLedger(grid, workingState, workingCouplingPointer, previousTotalMass, stepBasaltAdded,
+                               stepBasaltRecycled, stepContinentalAdded, stepContinentalRecycled,
+                               stepSedimentRecycled)) {
         return false;
     }
 
+    if (thermalCoupling != nullptr) {
+        std::copy(candidateUpperMasses.begin(), candidateUpperMasses.end(),
+                  thermalCoupling->upperMantleColumnMassesKilogramsPerSquareMeter.begin());
+        std::copy(candidateUpperEnthalpies.begin(), candidateUpperEnthalpies.end(),
+                  thermalCoupling->upperMantleEnthalpiesJoulesPerSquareMeter.begin());
+        std::copy(candidateUpperRadiogenic.begin(), candidateUpperRadiogenic.end(),
+                  thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter.begin());
+    }
     crustState = std::move(workingState);
     return true;
 }

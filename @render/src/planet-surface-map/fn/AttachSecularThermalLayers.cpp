@@ -50,7 +50,9 @@ void refreshPlanetSurfaceMapGradientOverlays(engine::camera::OrbitalDiagnosticOv
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
     if ((activeOverlayMode == CrustType && !surfaceMap.crustType.values.empty()) ||
         (activeOverlayMode == CrustThickness && !surfaceMap.crustThickness.values.empty()) ||
-        (activeOverlayMode == CrustAge && !surfaceMap.crustAge.values.empty())) {
+        (activeOverlayMode == CrustAge && !surfaceMap.crustAge.values.empty()) ||
+        (activeOverlayMode == CrustTemperature && !surfaceMap.crustTemperature.values.empty()) ||
+        (activeOverlayMode == CrustRadiogenicHeat && !surfaceMap.crustRadiogenicHeat.values.empty())) {
         populateCrustOverlays(targetGrid, surfaceMap);
     } else if (activeOverlayMode == TectonicPlates && !surfaceMap.tectonicPlates.values.empty()) {
         populateTectonicPlateOverlays(targetGrid, surfaceMap);
@@ -77,11 +79,8 @@ void refreshPlanetSurfaceMapGradientOverlays(engine::camera::OrbitalDiagnosticOv
 void attachSecularThermalLayers(const simulation::secularThermal::SecularThermalPlanetState& secularState,
                                 engine::camera::OrbitalDiagnosticOverlayMode activeOverlayMode,
                                 PlanetSurfaceMap& surfaceMap) {
-    if (surfaceMap.grid == nullptr) {
-        return;
-    }
-    if (surfaceMap.grid->totalCellCount == 0U || secularState.grid == nullptr || secularState.cells.empty() ||
-        secularState.cells.size() != secularState.grid->totalCellCount) {
+    if (surfaceMap.grid == nullptr || surfaceMap.grid->totalCellCount == 0U || secularState.grid == nullptr ||
+        secularState.cells.empty() || secularState.cells.size() != secularState.grid->totalCellCount) {
         surfaceMap.emissionColors.clear();
         surfaceMap.temperature = {};
         surfaceMap.geothermalHeatFlux = {};
@@ -91,7 +90,8 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
         clearTectonicPlateLayers(surfaceMap);
         clearCrustLayers(surfaceMap);
         surfaceMap.secularLayersInterpolated = false;
-        refreshPlanetSurfaceMapGradientOverlays(activeOverlayMode, surfaceMap);
+        surfaceMap.tangentVectorsAndStrengths.clear();
+        surfaceMap.edgeOverlayColorsAndWeights.clear();
         return;
     }
 

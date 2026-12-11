@@ -3,6 +3,7 @@
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/ApplyMantleConvectiveTransport.hpp"
 #include "secular-thermal/fn/ApplyMantleMolecularLateralConduction.hpp"
+#include "secular-thermal/fn/ApplyMantleUpwindAdvection.hpp"
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
 #include "secular-thermal/fn/EvaluateMantleEnthalpy.hpp"
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
@@ -40,15 +41,17 @@ void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
         }
         // Free-stream preservation: identical specific enthalpy in both layers must stay strictly constant.
         constexpr double constantSpecific = 2.0e6;
+        std::vector<double> upperMasses(coarseGrid->totalCellCount, upperMass);
         std::vector<double> constantUpper(coarseGrid->totalCellCount, constantSpecific * upperMass);
         std::vector<double> constantLower(coarseGrid->totalCellCount, constantSpecific * lowerMass);
         std::vector<double> constantUpperTemperature(coarseGrid->totalCellCount, 1600.0);
         std::vector<double> constantLowerTemperature(coarseGrid->totalCellCount, 1600.0);
         SecularThermalConfiguration transportConfiguration{.subdivisionLevel =
                                                                sphere::coarsePostImpactSubdivisionLevel};
-        const bool freeStreamSucceeded = applyConservativeMantleTransport(
-            *coarseGrid, transportConfiguration, 5.0e13, 0.0, upperMass, lowerMass, potentials, viscosities,
-            constantUpper, constantLower, constantUpperTemperature, constantLowerTemperature, coarseWorkspace);
+        const bool freeStreamSucceeded =
+            applyConservativeMantleTransport(*coarseGrid, transportConfiguration, 5.0e13, 0.0, upperMasses, upperMass,
+                                             lowerMass, potentials, viscosities, constantUpper, constantLower,
+                                             constantUpperTemperature, constantLowerTemperature, coarseWorkspace);
         for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
             if (std::abs(constantUpper[cellIndex] - constantSpecific * upperMass) >
                     1.0e-12 * constantSpecific * upperMass ||
@@ -70,8 +73,8 @@ void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
                 (spikeUpper[cellIndex] + spikeLower[cellIndex]) * coarseGrid->cellAreasSquareMeters[cellIndex];
         }
         const bool spikeSucceeded = applyConservativeMantleTransport(
-            *coarseGrid, transportConfiguration, 5.0e13, 0.0, upperMass, lowerMass, potentials, viscosities, spikeUpper,
-            spikeLower, spikeUpperTemperature, spikeLowerTemperature, coarseWorkspace);
+            *coarseGrid, transportConfiguration, 5.0e13, 0.0, upperMasses, upperMass, lowerMass, potentials,
+            viscosities, spikeUpper, spikeLower, spikeUpperTemperature, spikeLowerTemperature, coarseWorkspace);
         double finalTotalEnergy = 0.0;
         for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
             finalTotalEnergy +=
@@ -140,12 +143,13 @@ void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
     const double solidStartLowerCell0 = solidLower[0U];
     const double mushStartUpperCell0 = mushUpper[0U];
     const double mushStartLowerCell0 = mushLower[0U];
+    std::vector<double> standardUpperMasses(standardGrid->totalCellCount, upperMass);
     const bool solidConductionSucceeded = applyConservativeMantleMolecularLateralConduction(
-        *standardGrid, molecularStepSeconds, upperMass, lowerMass, solidUpper, solidLower, solidUpperTemperature,
-        solidLowerTemperature, standardWorkspace);
+        *standardGrid, molecularStepSeconds, standardUpperMasses, upperMass, lowerMass, solidUpper, solidLower,
+        solidUpperTemperature, solidLowerTemperature, standardWorkspace);
     const bool mushConductionSucceeded = applyConservativeMantleMolecularLateralConduction(
-        *standardGrid, molecularStepSeconds, upperMass, lowerMass, mushUpper, mushLower, mushUpperTemperature,
-        mushLowerTemperature, standardWorkspace);
+        *standardGrid, molecularStepSeconds, standardUpperMasses, upperMass, lowerMass, mushUpper, mushLower,
+        mushUpperTemperature, mushLowerTemperature, standardWorkspace);
     const double solidUpperLoss = solidStartUpperCell0 - solidUpper[0U];
     const double solidLowerLoss = solidStartLowerCell0 - solidLower[0U];
     const double mushUpperLoss = mushStartUpperCell0 - mushUpper[0U];
@@ -172,6 +176,120 @@ void verifyBoussinesqAdvectionAndMolecularConductionUnits(int& failureCount) {
     requireSimulationCondition(failureCount, summaryPreservedRootMeanSquare,
                                "Diagnostic planet summary never mutates integrator-owned RMS mantle speed and "
                                "preserves closed energy balance");
+
+    // 4. Variable upper-mantle column mass (0.85x under 70 km continent vs 1.0x under bare ocean): exact 2nd-law
+    // preservation of constant temperature & constant HPE concentration plus exact total conservation across all 4
+    // mantle transport stages (advection, molecular conduction, eddy diffusion, and vertical mixing).
+    std::vector<double> variableUpperMasses(coarseGrid->totalCellCount, 0.0);
+    std::vector<double> variablePotentials(coarseGrid->totalCellCount, 0.0);
+    std::vector<double> variableViscosities(coarseGrid->totalCellCount, mantleReferenceDynamicViscosityPascalSeconds);
+    const double coarseBaseUpper = upperMantleMassFraction * totalColumnMass;
+    const double coarseBaseLower = lowerMantleMassFraction * totalColumnMass;
+    std::vector<double> isothermalUpperEnthalpy(coarseGrid->totalCellCount, 0.0);
+    std::vector<double> isothermalLowerEnthalpy(
+        coarseGrid->totalCellCount, computeMantleColumnEnthalpyJoulesPerSquareMeter(1600.0, coarseBaseLower));
+    std::vector<double> isothermalUpperTemperature(coarseGrid->totalCellCount, 1600.0);
+    std::vector<double> isothermalLowerTemperature(coarseGrid->totalCellCount, 1600.0);
+    std::vector<double> isothermalUpperRadiogenic(coarseGrid->totalCellCount, 0.0);
+    std::vector<double> isothermalLowerRadiogenic(coarseGrid->totalCellCount, coarseBaseLower);
+    for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+        const bool thickCrustHemisphere = coarseGrid->cellDirections[cellIndex].coordinateY >= 0.0;
+        const double cellUpperMass = (thickCrustHemisphere ? 0.85 : 1.0) * coarseBaseUpper;
+        variableUpperMasses[cellIndex] = cellUpperMass;
+        variablePotentials[cellIndex] = 2.0e8 * coarseGrid->cellDirections[cellIndex].coordinateX;
+        isothermalUpperEnthalpy[cellIndex] = computeMantleColumnEnthalpyJoulesPerSquareMeter(1600.0, cellUpperMass);
+        isothermalUpperRadiogenic[cellIndex] = cellUpperMass;
+    }
+    SecularThermalConfiguration variableMassConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel};
+    const bool isothermalTransportSucceeded = applyConservativeMantleTransport(
+        *coarseGrid, variableMassConfiguration, 5.0e13, 2.0e-9, variableUpperMasses, coarseBaseUpper, coarseBaseLower,
+        variablePotentials, variableViscosities, isothermalUpperEnthalpy, isothermalLowerEnthalpy,
+        isothermalUpperTemperature, isothermalLowerTemperature, coarseWorkspace, isothermalUpperRadiogenic,
+        isothermalLowerRadiogenic);
+    bool variableMassIsothermalExact = isothermalTransportSucceeded;
+    for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+        const double expectedUpperEnthalpy =
+            computeMantleColumnEnthalpyJoulesPerSquareMeter(1600.0, variableUpperMasses[cellIndex]);
+        if (std::abs(isothermalUpperEnthalpy[cellIndex] - expectedUpperEnthalpy) > 1.0e-12 * expectedUpperEnthalpy ||
+            std::abs(isothermalUpperRadiogenic[cellIndex] - variableUpperMasses[cellIndex]) >
+                1.0e-12 * variableUpperMasses[cellIndex] ||
+            std::abs(isothermalLowerRadiogenic[cellIndex] - coarseBaseLower) > 1.0e-12 * coarseBaseLower) {
+            variableMassIsothermalExact = false;
+        }
+    }
+    // Non-uniform HPE & temperature under variable upper-mantle mass conserves total enthalpy & total HPE to <1e-13.
+    std::vector<double> mixedUpperEnthalpy = isothermalUpperEnthalpy;
+    std::vector<double> mixedLowerEnthalpy = isothermalLowerEnthalpy;
+    std::vector<double> mixedUpperRadiogenic = isothermalUpperRadiogenic;
+    std::vector<double> mixedLowerRadiogenic = isothermalLowerRadiogenic;
+    for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+        if (coarseGrid->cellDirections[cellIndex].coordinateZ > 0.0) {
+            mixedUpperEnthalpy[cellIndex] =
+                computeMantleColumnEnthalpyJoulesPerSquareMeter(1720.0, variableUpperMasses[cellIndex]);
+            mixedUpperRadiogenic[cellIndex] = 0.45 * variableUpperMasses[cellIndex];
+        }
+    }
+    double startMixedEnergy = 0.0;
+    double startMixedRadiogenic = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+        const double area = coarseGrid->cellAreasSquareMeters[cellIndex];
+        startMixedEnergy += (mixedUpperEnthalpy[cellIndex] + mixedLowerEnthalpy[cellIndex]) * area;
+        startMixedRadiogenic += (mixedUpperRadiogenic[cellIndex] + mixedLowerRadiogenic[cellIndex]) * area;
+    }
+    const bool mixedTransportSucceeded = applyConservativeMantleTransport(
+        *coarseGrid, variableMassConfiguration, 5.0e13, 2.0e-9, variableUpperMasses, coarseBaseUpper, coarseBaseLower,
+        variablePotentials, variableViscosities, mixedUpperEnthalpy, mixedLowerEnthalpy, isothermalUpperTemperature,
+        isothermalLowerTemperature, coarseWorkspace, mixedUpperRadiogenic, mixedLowerRadiogenic);
+    double endMixedEnergy = 0.0;
+    double endMixedRadiogenic = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+        const double area = coarseGrid->cellAreasSquareMeters[cellIndex];
+        endMixedEnergy += (mixedUpperEnthalpy[cellIndex] + mixedLowerEnthalpy[cellIndex]) * area;
+        endMixedRadiogenic += (mixedUpperRadiogenic[cellIndex] + mixedLowerRadiogenic[cellIndex]) * area;
+    }
+
+    // Verify reconstructed mantleUpwellingVelocityMetersPerSecond matches advection's exact mass-weighted divergence
+    // on uneven column masses (identical sign and magnitude to <1e-13 across every cell).
+    std::vector<SecularThermalCellState> divergenceCells(coarseGrid->totalCellCount);
+    for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+        divergenceCells[cellIndex].mantlePotentialTemperatureKelvin = solidMantleReferencePotentialTemperatureKelvin;
+        divergenceCells[cellIndex].upperMantleColumnMassKilogramsPerSquareMeter = variableUpperMasses[cellIndex];
+        coarseWorkspace.helmholtzSolution[cellIndex] = variablePotentials[cellIndex];
+    }
+    double rootMeanSquareDivergenceSpeed = 0.0;
+    double maximumDivergenceSpeed = 0.0;
+    reconstructMantleConvectionVelocityField(*coarseGrid, coarseWorkspace, true, divergenceCells,
+                                             rootMeanSquareDivergenceSpeed, maximumDivergenceSpeed);
+    std::vector<double> advectionUpwellingEnthalpy = isothermalUpperEnthalpy;
+    std::vector<double> advectionLowerEnthalpy = isothermalLowerEnthalpy;
+    const bool advectionCheckSucceeded = applyConservativeMantleUpwindAdvection(
+        *coarseGrid, 1.0e11, variableUpperMasses, coarseBaseLower, variablePotentials, variableViscosities,
+        advectionUpwellingEnthalpy, advectionLowerEnthalpy, coarseWorkspace);
+    double maximumExpectedUpwellingMagnitude = 1.0e-18;
+    for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+        const double expectedUpwelling =
+            (coarseWorkspace.netUpperDivergenceMassRateKilogramsPerSecond[cellIndex] / coarseBaseUpper) *
+            upperMantleThicknessMeters * coarseGrid->cellInverseAreasPerSquareMeter[cellIndex];
+        maximumExpectedUpwellingMagnitude = std::max(maximumExpectedUpwellingMagnitude, std::abs(expectedUpwelling));
+    }
+    bool massWeightedDivergenceMatches = advectionCheckSucceeded && maximumExpectedUpwellingMagnitude > 1.0e-12;
+    for (std::size_t cellIndex = 0U; cellIndex < coarseGrid->totalCellCount; ++cellIndex) {
+        const double expectedUpwelling =
+            (coarseWorkspace.netUpperDivergenceMassRateKilogramsPerSecond[cellIndex] / coarseBaseUpper) *
+            upperMantleThicknessMeters * coarseGrid->cellInverseAreasPerSquareMeter[cellIndex];
+        const double actualUpwelling = divergenceCells[cellIndex].mantleUpwellingVelocityMetersPerSecond;
+        if (std::abs(actualUpwelling - expectedUpwelling) > 1.0e-12 * maximumExpectedUpwellingMagnitude) {
+            massWeightedDivergenceMatches = false;
+        }
+    }
+
+    requireSimulationCondition(
+        failureCount,
+        variableMassIsothermalExact && mixedTransportSucceeded && massWeightedDivergenceMatches &&
+            std::abs(endMixedEnergy - startMixedEnergy) <= 1.0e-13 * startMixedEnergy &&
+            std::abs(endMixedRadiogenic - startMixedRadiogenic) <= 1.0e-13 * startMixedRadiogenic,
+        "Variable upper-mantle mass preserves constant T & HPE (2nd law), matches mass-weighted divergence, and "
+        "conserves enthalpy & HPE (<1e-13)");
 }
 
 } // namespace

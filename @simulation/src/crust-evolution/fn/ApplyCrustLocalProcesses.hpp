@@ -4,6 +4,7 @@
 #include "crust-evolution/schema/CrustStepRateAccumulators.hpp"
 #include "crust-evolution/schema/CrustSubcycleRates.hpp"
 #include "crust-evolution/schema/CrustTransportDeltas.hpp"
+#include "crust-evolution/schema/MantleCrustThermalCoupling.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 #include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
@@ -12,13 +13,14 @@
 
 namespace derivean::simulation::crustEvolution {
 
-// Apply per-cell hotspot plume basaltic volcanism, pressure-gated eclogite/arclogite root delamination,
-// mass-weighted crustal & area-weighted thermal plate age advancement, and derived cell updates for one subcycle.
+// Apply per-cell hotspot plume basaltic volcanism, pressure-gated arclogite & deep root delamination,
+// coupled crustal enthalpy & radiogenic HPE updates, mass-weighted age advancement, and derived cell updates.
 [[nodiscard]] bool applyCrustLocalProcessesAndFinalize(
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
     const tectonicPlates::TectonicPlatePlanetState& plateState, const CrustTransportDeltas& transportDeltas,
     double meanMantlePotentialTemperatureKelvin, double surfaceGravityMetersPerSecondSquared,
     double subcycleDeltaSeconds, double elapsedEndSeconds, double& availableMantleMassKilograms,
-    CrustPlanetState& crustState, CrustSubcycleRates& subcycleRates, CrustStepRateAccumulators& stepAccumulators);
+    CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling, CrustSubcycleRates& subcycleRates,
+    CrustStepRateAccumulators& stepAccumulators);
 
 } // namespace derivean::simulation::crustEvolution

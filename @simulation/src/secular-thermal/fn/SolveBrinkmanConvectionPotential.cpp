@@ -72,20 +72,58 @@ namespace {
 bool solveScreenedSphericalHelmholtz(const sphere::VoronoiSphereGrid& grid, MantleConvectionWorkspace& workspace,
                                      double operatorLengthSquaredMetersSquared, double relativeResidualTolerance,
                                      std::uint32_t maximumIterations, std::span<const double> rightHandSide,
-                                     double rightHandSideNormSquared, std::span<double> solutionInOut) noexcept {
+                                     double rightHandSideNormSquared, std::span<double> solutionInOut,
+                                     std::span<const double> cellMassRatios, bool reuseWeightedOperator) noexcept {
     const std::size_t cellCount = grid.totalCellCount;
+    const bool useWeightedMasses = !cellMassRatios.empty();
     if (cellCount == 0U || workspace.preparedGridPointer != &grid || workspace.preparedCellCount != cellCount ||
         workspace.helmholtzDiagonal.size() != cellCount || workspace.helmholtzInverseDiagonal.size() != cellCount ||
         workspace.cellStencilNeighbors.size() != cellCount * 6U ||
-        workspace.cellStencilEdgeRatios.size() != cellCount * 6U || rightHandSide.size() != cellCount ||
-        solutionInOut.size() != cellCount || !std::isfinite(operatorLengthSquaredMetersSquared) ||
-        operatorLengthSquaredMetersSquared < 0.0 || !std::isfinite(relativeResidualTolerance) ||
-        relativeResidualTolerance < 0.0 || !std::isfinite(rightHandSideNormSquared) ||
-        rightHandSideNormSquared <= 0.0) {
+        workspace.cellStencilEdgeRatios.size() != cellCount * 6U ||
+        (useWeightedMasses &&
+         (cellMassRatios.size() != cellCount || workspace.weightedStencilEdgeRatios.size() != cellCount * 6U ||
+          workspace.weightedHelmholtzDiagonal.size() != cellCount ||
+          workspace.weightedHelmholtzInverseDiagonal.size() != cellCount)) ||
+        rightHandSide.size() != cellCount || solutionInOut.size() != cellCount ||
+        !std::isfinite(operatorLengthSquaredMetersSquared) || operatorLengthSquaredMetersSquared < 0.0 ||
+        !std::isfinite(relativeResidualTolerance) || relativeResidualTolerance < 0.0 ||
+        !std::isfinite(rightHandSideNormSquared) || rightHandSideNormSquared <= 0.0) {
         return false;
     }
 
-    if (workspace.cachedDiagonalLengthSquared != operatorLengthSquaredMetersSquared) {
+    const double* diagonalPointer = workspace.helmholtzDiagonal.data();
+    const double* inverseDiagonalPointer = workspace.helmholtzInverseDiagonal.data();
+    const double* edgeRatioPointer = workspace.cellStencilEdgeRatios.data();
+    if (useWeightedMasses) {
+        if (!reuseWeightedOperator ||
+            workspace.cachedWeightedDiagonalLengthSquared != operatorLengthSquaredMetersSquared) {
+            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (!std::isfinite(cellMassRatios[cellIndex]) || cellMassRatios[cellIndex] <= 0.0) {
+                    return false;
+                }
+            }
+            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const std::size_t base = cellIndex * 6U;
+                const double cellRatio = cellMassRatios[cellIndex];
+                double weightedRatioSum = 0.0;
+                for (std::size_t slot = 0U; slot < 6U; ++slot) {
+                    const double baseEdgeRatio = workspace.cellStencilEdgeRatios[base + slot];
+                    const double neighborRatio = cellMassRatios[workspace.cellStencilNeighbors[base + slot]];
+                    const double weightedEdgeRatio = 0.5 * (cellRatio + neighborRatio) * baseEdgeRatio;
+                    workspace.weightedStencilEdgeRatios[base + slot] = weightedEdgeRatio;
+                    weightedRatioSum += weightedEdgeRatio;
+                }
+                const double diagonal = grid.cellAreasSquareMeters[cellIndex] * cellRatio +
+                                        operatorLengthSquaredMetersSquared * weightedRatioSum;
+                workspace.weightedHelmholtzDiagonal[cellIndex] = diagonal;
+                workspace.weightedHelmholtzInverseDiagonal[cellIndex] = diagonal > 0.0 ? (1.0 / diagonal) : 0.0;
+            }
+            workspace.cachedWeightedDiagonalLengthSquared = operatorLengthSquaredMetersSquared;
+        }
+        diagonalPointer = workspace.weightedHelmholtzDiagonal.data();
+        inverseDiagonalPointer = workspace.weightedHelmholtzInverseDiagonal.data();
+        edgeRatioPointer = workspace.weightedStencilEdgeRatios.data();
+    } else if (workspace.cachedDiagonalLengthSquared != operatorLengthSquaredMetersSquared) {
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const double diagonal = grid.cellAreasSquareMeters[cellIndex] +
                                     operatorLengthSquaredMetersSquared * workspace.cellEdgeRatioSums[cellIndex];
@@ -100,10 +138,7 @@ bool solveScreenedSphericalHelmholtz(const sphere::VoronoiSphereGrid& grid, Mant
         }
     }
 
-    const double* diagonalPointer = workspace.helmholtzDiagonal.data();
-    const double* inverseDiagonalPointer = workspace.helmholtzInverseDiagonal.data();
     const std::uint32_t* neighborPointer = workspace.cellStencilNeighbors.data();
-    const double* edgeRatioPointer = workspace.cellStencilEdgeRatios.data();
     double* residualPointer = workspace.helmholtzResidual.data();
     double* preconditionedPointer = workspace.helmholtzPreconditionedResidual.data();
     double* searchPointer = workspace.helmholtzSearchDirection.data();

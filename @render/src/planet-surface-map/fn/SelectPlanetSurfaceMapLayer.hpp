@@ -38,6 +38,12 @@ namespace derivean::render::world {
     if (mode == CrustAge) {
         return available(map.crustAge);
     }
+    if (mode == CrustTemperature) {
+        return available(map.crustTemperature);
+    }
+    if (mode == CrustRadiogenicHeat) {
+        return available(map.crustRadiogenicHeat);
+    }
     return nullptr;
 }
 

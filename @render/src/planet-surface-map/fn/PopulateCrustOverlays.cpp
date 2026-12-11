@@ -2,63 +2,25 @@
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "crust-evolution/fn/EvaluateCrustBuoyancyAndMelting.hpp"
+#include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
-#include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
+#include "planet-surface-map/fn/ColorCrustSurfaceMapLayers.hpp"
 #include "planet-surface-map/fn/PopulateNormalizedVelocityArrows.hpp"
 #include "planet-surface-map/fn/SourceEdgeLookup.hpp"
-#include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace derivean::render::world {
-namespace {
-
-constexpr glm::vec3 moltenCrustPlaceholderColor{0.18f, 0.16f, 0.20f};
-constexpr double minimumVisibleCrustThicknessKilometers = 1.0e-3;
-
-void colorCrustTypeAndAgeLayers(PlanetSurfaceMap& surfaceMap) {
-    const std::size_t cellCount = surfaceMap.crustThickness.values.size();
-    surfaceMap.crustType.colors.resize(cellCount, glm::vec4{moltenCrustPlaceholderColor, 1.0f});
-    surfaceMap.crustAge.colors.resize(cellCount, glm::vec4{moltenCrustPlaceholderColor, 1.0f});
-    if (cellCount == 0U) {
-        surfaceMap.crustType.minimum = 0.0;
-        surfaceMap.crustType.maximum = 0.0;
-        surfaceMap.crustAge.minimum = 0.0;
-        surfaceMap.crustAge.maximum = 0.0;
-        return;
-    }
-
-    surfaceMap.crustType.minimum = 0.0;
-    surfaceMap.crustType.maximum = 100.0;
-    const auto [minimumAge, maximumAge] = std::ranges::minmax(surfaceMap.crustAge.values);
-    surfaceMap.crustAge.minimum = minimumAge;
-    surfaceMap.crustAge.maximum = maximumAge;
-
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double thicknessKilometers = surfaceMap.crustThickness.values[cellIndex];
-        if (thicknessKilometers < minimumVisibleCrustThicknessKilometers) {
-            surfaceMap.crustType.colors[cellIndex] = glm::vec4{moltenCrustPlaceholderColor, 1.0f};
-            surfaceMap.crustAge.colors[cellIndex] = glm::vec4{moltenCrustPlaceholderColor, 1.0f};
-            continue;
-        }
-        const double continentalFraction = surfaceMap.crustType.values[cellIndex] * 0.01;
-        surfaceMap.crustType.colors[cellIndex] = glm::vec4{crustCompositionColor(continentalFraction), 1.0f};
-        const double normalizedAge =
-            normalizeLogarithmicCrustAgeFraction(surfaceMap.crustAge.values[cellIndex], surfaceMap.crustAge.maximum);
-        surfaceMap.crustAge.colors[cellIndex] = glm::vec4{crustAgeRampColor(normalizedAge), 1.0f};
-    }
-}
-
-} // namespace
 
 void clearCrustLayers(PlanetSurfaceMap& surfaceMap) {
     surfaceMap.crustType = {};
     surfaceMap.crustThickness = {};
     surfaceMap.crustAge = {};
+    surfaceMap.crustTemperature = {};
+    surfaceMap.crustRadiogenicHeat = {};
     surfaceMap.continentalAreaFraction = 0.0;
     surfaceMap.cellIsContinentalCrust.clear();
     surfaceMap.crustEdgeBoundaryRoles.clear();
@@ -83,6 +45,8 @@ void attachCrustLayers(const simulation::secularThermal::SecularThermalPlanetSta
     surfaceMap.crustType.values.resize(targetCellCount, 0.0);
     surfaceMap.crustThickness.values.resize(targetCellCount, 0.0);
     surfaceMap.crustAge.values.resize(targetCellCount, 0.0);
+    surfaceMap.crustTemperature.values.resize(targetCellCount, 0.0);
+    surfaceMap.crustRadiogenicHeat.values.resize(targetCellCount, 0.0);
     surfaceMap.cellIsContinentalCrust.assign(targetCellCount, 0U);
     surfaceMap.crustEdgeBoundaryRoles.assign(targetEdgeCount, simulation::crustEvolution::CrustBoundaryRole::Interior);
 
@@ -92,6 +56,10 @@ void attachCrustLayers(const simulation::secularThermal::SecularThermalPlanetSta
             surfaceMap.crustType.values[cellIndex] = cell.continentalCrustFraction * 100.0;
             surfaceMap.crustThickness.values[cellIndex] = cell.crustThicknessMeters * 1.0e-3;
             surfaceMap.crustAge.values[cellIndex] = cell.lithosphereAgeSeconds * secondsToMillionYears;
+            surfaceMap.crustTemperature.values[cellIndex] =
+                simulation::crustEvolution::hasSolidCrustTemperatureSample(cell) ? cell.crustMeanTemperatureKelvin
+                                                                                 : 0.0;
+            surfaceMap.crustRadiogenicHeat.values[cellIndex] = cell.crustRadiogenicHeatFluxWattsPerSquareMeter * 1.0e3;
             surfaceMap.cellIsContinentalCrust[cellIndex] =
                 simulation::crustEvolution::isContinentalCrustCell(cell) ? 1U : 0U;
         }
@@ -112,6 +80,9 @@ void attachCrustLayers(const simulation::secularThermal::SecularThermalPlanetSta
             double continentalThicknessMeters = 0.0;
             double thicknessKilometers = 0.0;
             double ageMillionYears = 0.0;
+            double solidTemperatureWeightedSum = 0.0;
+            double solidTemperatureWeightSum = 0.0;
+            double radiogenicFluxMilliwatts = 0.0;
             for (std::size_t cornerSlot = 0U; cornerSlot < 3U; ++cornerSlot) {
                 const auto& sourceCell = crustState.cells[location.vertexCellIndices[cornerSlot]];
                 const double weight = location.barycentricWeights[cornerSlot];
@@ -120,10 +91,20 @@ void attachCrustLayers(const simulation::secularThermal::SecularThermalPlanetSta
                     weight * simulation::crustEvolution::computeContinentalThicknessMeters(sourceCell);
                 thicknessKilometers += weight * (sourceCell.crustThicknessMeters * 1.0e-3);
                 ageMillionYears += weight * (sourceCell.lithosphereAgeSeconds * secondsToMillionYears);
+                if (simulation::crustEvolution::hasSolidCrustTemperatureSample(sourceCell)) {
+                    solidTemperatureWeightedSum += weight * sourceCell.crustMeanTemperatureKelvin;
+                    solidTemperatureWeightSum += weight;
+                }
+                radiogenicFluxMilliwatts += weight * (sourceCell.crustRadiogenicHeatFluxWattsPerSquareMeter * 1.0e3);
             }
             surfaceMap.crustType.values[cellIndex] = continentalPercent;
             surfaceMap.crustThickness.values[cellIndex] = thicknessKilometers;
             surfaceMap.crustAge.values[cellIndex] = ageMillionYears;
+            surfaceMap.crustTemperature.values[cellIndex] =
+                (thicknessKilometers >= minimumVisibleCrustThicknessKilometers && solidTemperatureWeightSum > 0.0)
+                    ? (solidTemperatureWeightedSum / solidTemperatureWeightSum)
+                    : 0.0;
+            surfaceMap.crustRadiogenicHeat.values[cellIndex] = radiogenicFluxMilliwatts;
             const bool interpolatedContinental =
                 continentalThicknessMeters >=
                     simulation::crustEvolution::continentalClassificationMinimumThicknessMeters &&
@@ -148,8 +129,7 @@ void attachCrustLayers(const simulation::secularThermal::SecularThermalPlanetSta
         }
     }
 
-    colorSequentialPlanetSurfaceMapLayer(surfaceMap.crustThickness);
-    colorCrustTypeAndAgeLayers(surfaceMap);
+    colorCrustSurfaceMapLayers(surfaceMap);
 }
 
 void populateCrustOverlays(const simulation::sphere::VoronoiSphereGrid& grid, PlanetSurfaceMap& surfaceMap) {

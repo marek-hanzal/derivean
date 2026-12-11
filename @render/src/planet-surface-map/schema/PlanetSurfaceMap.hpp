@@ -30,6 +30,8 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer crustType;
     PlanetSurfaceMapLayer crustThickness;
     PlanetSurfaceMapLayer crustAge;
+    PlanetSurfaceMapLayer crustTemperature;
+    PlanetSurfaceMapLayer crustRadiogenicHeat;
     // True when authoritative simulation layers were barycentrically resampled onto a different display grid.
     bool secularLayersInterpolated = false;
     // Authoritative physical horizontal mantle flow velocities (m/s) resampled onto surfaceMap.grid.

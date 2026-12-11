@@ -2,9 +2,12 @@
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "crust-evolution/schema/CrustPlanetState.hpp"
+#include "crust-evolution/schema/MantleCrustThermalCoupling.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace derivean::simulation::crustEvolution {
 
@@ -18,34 +21,82 @@ namespace derivean::simulation::crustEvolution {
         if (!std::isfinite(cell.oceanicBasaltMassPerSquareMeter) || cell.oceanicBasaltMassPerSquareMeter < 0.0 ||
             !std::isfinite(cell.continentalFelsicMassPerSquareMeter) ||
             cell.continentalFelsicMassPerSquareMeter < 0.0 || !std::isfinite(cell.sedimentMassPerSquareMeter) ||
-            cell.sedimentMassPerSquareMeter < 0.0 || !std::isfinite(cell.lithosphereAgeSeconds) ||
+            cell.sedimentMassPerSquareMeter < 0.0 || !std::isfinite(cell.crustColumnEnthalpyJoulesPerSquareMeter) ||
+            cell.crustColumnEnthalpyJoulesPerSquareMeter < 0.0 ||
+            !std::isfinite(cell.oceanicBasaltRadiogenicMassPerSquareMeter) ||
+            cell.oceanicBasaltRadiogenicMassPerSquareMeter < 0.0 ||
+            !std::isfinite(cell.continentalFelsicRadiogenicMassPerSquareMeter) ||
+            cell.continentalFelsicRadiogenicMassPerSquareMeter < 0.0 ||
+            !std::isfinite(cell.sedimentRadiogenicMassPerSquareMeter) ||
+            cell.sedimentRadiogenicMassPerSquareMeter < 0.0 || !std::isfinite(cell.crustRadiogenicMassPerSquareMeter) ||
+            cell.crustRadiogenicMassPerSquareMeter < 0.0 || !std::isfinite(cell.lithosphereAgeSeconds) ||
             cell.lithosphereAgeSeconds < 0.0 || !std::isfinite(cell.plateThermalAgeSeconds) ||
             cell.plateThermalAgeSeconds < 0.0) {
+            return false;
+        }
+        const double lithologyRadiogenicSum = cell.oceanicBasaltRadiogenicMassPerSquareMeter +
+                                              cell.continentalFelsicRadiogenicMassPerSquareMeter +
+                                              cell.sedimentRadiogenicMassPerSquareMeter;
+        if (!std::isfinite(lithologyRadiogenicSum) ||
+            std::abs(cell.crustRadiogenicMassPerSquareMeter - lithologyRadiogenicSum) >
+                1.0e-12 * std::max(1.0, lithologyRadiogenicSum)) {
             return false;
         }
     }
     return true;
 }
 
-[[nodiscard]] inline bool updateCrustMassLedger(CrustPlanetState& crustState, double previousTotalMass,
-                                                double stepBasaltAdded, double stepBasaltRecycled,
-                                                double stepContinentalAdded, double stepContinentalRecycled,
-                                                double stepSedimentRecycled) noexcept {
+[[nodiscard]] inline bool updateCrustMassLedger(const sphere::VoronoiSphereGrid& grid, CrustPlanetState& crustState,
+                                                const MantleCrustThermalCoupling* thermalCoupling,
+                                                double previousTotalMass, double stepBasaltAdded,
+                                                double stepBasaltRecycled, double stepContinentalAdded,
+                                                double stepContinentalRecycled, double stepSedimentRecycled) noexcept {
     auto& ledger = crustState.massLedger;
     ledger.cumulativeMantleToBasaltMassKilograms += stepBasaltAdded;
     ledger.cumulativeBasaltToMantleRecycledMassKilograms += stepBasaltRecycled;
     ledger.cumulativeMantleToContinentalMassKilograms += stepContinentalAdded;
     ledger.cumulativeContinentalToMantleRecycledMassKilograms += stepContinentalRecycled;
     ledger.cumulativeSedimentToMantleRecycledMassKilograms += stepSedimentRecycled;
-    ledger.currentMantleMassKilograms += (stepBasaltRecycled + stepContinentalRecycled + stepSedimentRecycled) -
-                                         (stepBasaltAdded + stepContinentalAdded);
+
+    double totalCrustRadiogenicKilograms = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        totalCrustRadiogenicKilograms +=
+            crustState.cells[cellIndex].crustRadiogenicMassPerSquareMeter * grid.cellAreasSquareMeters[cellIndex];
+    }
+    ledger.totalCrustRadiogenicMassKilograms = totalCrustRadiogenicKilograms;
+
+    double radiogenicRelativeResidual = 0.0;
+    if (thermalCoupling != nullptr) {
+        double integratedMantleMass = 0.0;
+        double integratedMantleRadiogenic = 0.0;
+        for (std::size_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            integratedMantleMass += (thermalCoupling->upperMantleColumnMassesKilogramsPerSquareMeter[cellIndex] +
+                                     thermalCoupling->lowerMantleColumnMassKilogramsPerSquareMeter) *
+                                    area;
+            integratedMantleRadiogenic += (thermalCoupling->upperMantleRadiogenicMassesPerSquareMeter[cellIndex] +
+                                           thermalCoupling->lowerMantleRadiogenicMassesPerSquareMeter[cellIndex]) *
+                                          area;
+        }
+        ledger.currentMantleMassKilograms = integratedMantleMass;
+        const double totalRadiogenic = integratedMantleRadiogenic + totalCrustRadiogenicKilograms;
+        radiogenicRelativeResidual = ledger.initialTotalSilicateMassKilograms > 0.0
+                                         ? (totalRadiogenic - ledger.initialTotalSilicateMassKilograms) /
+                                               ledger.initialTotalSilicateMassKilograms
+                                         : 0.0;
+    } else {
+        ledger.currentMantleMassKilograms += (stepBasaltRecycled + stepContinentalRecycled + stepSedimentRecycled) -
+                                             (stepBasaltAdded + stepContinentalAdded);
+    }
+    ledger.relativeRadiogenicBalanceResidual = radiogenicRelativeResidual;
 
     const double newTotalCrustMass = ledger.totalOceanicBasaltMassKilograms +
                                      ledger.totalContinentalFelsicMassKilograms + ledger.totalSedimentMassKilograms;
     const double currentTotalMass = ledger.currentMantleMassKilograms + newTotalCrustMass;
     const double initialMass = ledger.initialTotalSilicateMassKilograms;
     if (!std::isfinite(initialMass) || initialMass <= 0.0 || !std::isfinite(currentTotalMass) ||
-        !std::isfinite(ledger.currentMantleMassKilograms) || ledger.currentMantleMassKilograms < 0.0) {
+        !std::isfinite(ledger.currentMantleMassKilograms) || ledger.currentMantleMassKilograms < 0.0 ||
+        !std::isfinite(radiogenicRelativeResidual)) {
         ledger.massBalanceWithinTolerance = false;
         return false;
     }
@@ -59,7 +110,8 @@ namespace derivean::simulation::crustEvolution {
         std::abs(ledger.relativeMassBalanceResidual) <= crustMassBalanceRelativeTolerance &&
         stepRelativeResidual <= crustMassBalanceRelativeTolerance &&
         ledger.maximumSubstepRelativeMassResidual <= crustMassBalanceRelativeTolerance &&
-        ledger.accumulatedAbsoluteRelativeMassResidual <= crustMassBalanceAccumulatedL1RelativeTolerance;
+        ledger.accumulatedAbsoluteRelativeMassResidual <= crustMassBalanceAccumulatedL1RelativeTolerance &&
+        std::abs(radiogenicRelativeResidual) <= crustMassBalanceRelativeTolerance;
     return ledger.massBalanceWithinTolerance;
 }
 

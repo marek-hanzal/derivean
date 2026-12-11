@@ -15,7 +15,12 @@ struct SecularThermalDiagnosticsReading {
     double meanGeothermalHeatFluxWattsPerSquareMeter = 0.0;
     double totalGeothermalPowerWatts = 0.0;
     double meanMantleMeltFraction = 0.0;
+    double meanCrustTemperatureKelvin = 0.0;
+    double meanMantleToCrustHeatFluxWattsPerSquareMeter = 0.0;
     double radiogenicPowerWatts = 0.0;
+    double mantleRadiogenicPowerWatts = 0.0;
+    double crustRadiogenicPowerWatts = 0.0;
+    double radiogenicBalanceRelativeResidual = 0.0;
     double coreMantleBoundaryTemperatureKelvin = 0.0;
     double coreMantleBoundaryTotalPowerWatts = 0.0;
     double innerCoreRadiusMeters = 0.0;
@@ -76,6 +81,8 @@ struct SecularThermalDiagnosticsReading {
     double crustTotalOceanicBasaltMassKilograms = 0.0;
     double crustTotalContinentalFelsicMassKilograms = 0.0;
     double crustTotalSedimentMassKilograms = 0.0;
+    double crustTotalRadiogenicMassKilograms = 0.0;
+    double crustRelativeRadiogenicBalanceResidual = 0.0;
     double crustMassBalanceResidualKilograms = 0.0;
     double crustRelativeMassBalanceResidual = 0.0;
     double crustMaximumSubstepRelativeMassResidual = 0.0;
@@ -89,6 +96,7 @@ struct SecularThermalDiagnosticsReading {
     double probedMantlePotentialTemperatureKelvin = 0.0;
     double probedLowerMantlePotentialTemperatureKelvin = 0.0;
     double probedGeothermalHeatFluxWattsPerSquareMeter = 0.0;
+    double probedMantleToCrustHeatFluxWattsPerSquareMeter = 0.0;
     double probedMantleMeltFraction = 0.0;
     double probedThermalLithosphereThicknessMeters = 0.0;
     double probedMantleDynamicViscosityPascalSeconds = 0.0;
@@ -106,6 +114,9 @@ struct SecularThermalDiagnosticsReading {
     double probedLithosphereAgeYears = 0.0;
     double probedHotspotVolcanicFluxKilogramsPerSquareMeterSecond = 0.0;
     double probedArcMagmatismFluxKilogramsPerSquareMeterSecond = 0.0;
+    double probedCrustMeanTemperatureKelvin = 0.0;
+    double probedCrustRadiogenicHeatFluxWattsPerSquareMeter = 0.0;
+    double probedSlabCoolingHeatFluxWattsPerSquareMeter = 0.0;
 };
 
 } // namespace derivean::application

@@ -55,14 +55,23 @@ template <typename ElementLookup, typename ClickElement>
             .plateSpeedMetersPerSecond = simulation::math::computeVectorLength(velocity),
         };
         auto& crustCell = crustSample.crust.cells[cellIndex];
+        auto& secularCell = crustSample.cells[cellIndex];
         if (northern) {
             crustCell.oceanicBasaltMassPerSquareMeter = 3'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter;
             crustCell.continentalFelsicMassPerSquareMeter = 35'000.0 * continentalFelsicDensityKilogramsPerCubicMeter;
             crustCell.lithosphereAgeSeconds = 900.0 * millionYearsSeconds;
+            crustCell.crustMeanTemperatureKelvin = 620.0;
+            crustCell.crustRadiogenicHeatFluxWattsPerSquareMeter = 42.0e-3;
+            crustCell.slabCoolingHeatFluxWattsPerSquareMeter = 0.0;
+            secularCell.mantleToCrustHeatFluxWattsPerSquareMeter = 35.0e-3;
         } else {
             crustCell.oceanicBasaltMassPerSquareMeter = 8'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter;
             crustCell.continentalFelsicMassPerSquareMeter = 0.0;
             crustCell.lithosphereAgeSeconds = 80.0 * millionYearsSeconds;
+            crustCell.crustMeanTemperatureKelvin = 340.0;
+            crustCell.crustRadiogenicHeatFluxWattsPerSquareMeter = 1.2e-3;
+            crustCell.slabCoolingHeatFluxWattsPerSquareMeter = -28.5e-3;
+            secularCell.mantleToCrustHeatFluxWattsPerSquareMeter = 78.0e-3;
         }
         refreshDerivedCrustCellProperties(crustCell);
     }
@@ -139,14 +148,53 @@ template <typename ElementLookup, typename ClickElement>
         element("planet-grid-toggle-vectors")->GetInnerRML() == "Plate velocity [V]" &&
         hasStrongOverlay(nativeCrustMap.edgeOverlayColorsAndWeights, 1.8f);
 
-    // Molten planet (0 km crust) must show "No solid crust", "Molten · 0.0 Myr", and dark placeholder swatches.
+    const bool temperatureClicked = clickElement("overlay-crust-temperature");
+    const auto temperatureSelected = diagnosticHud.consumePendingOrbitalDiagnosticOverlayMode();
+    render::world::refreshPlanetSurfaceMapGradientOverlays(CrustTemperature, nativeCrustMap);
+    diagnosticHud.publishPlanetMap(true, CrustTemperature, nativeCrustMap, probedFineGridCellIndex, true);
+    context->Update();
+    const bool crustTemperatureValid = temperatureClicked && temperatureSelected == CrustTemperature &&
+                                       element("surface-map-scale-title")->GetInnerRML() == "Crust mean temperature" &&
+                                       element("surface-map-minimum")->GetInnerRML() == "340.0 K" &&
+                                       element("surface-map-maximum")->GetInnerRML() == "620.0 K" &&
+                                       element("surface-map-range")->GetInnerRML() == "Δ 280.0 K" &&
+                                       element("planet-grid-toggle-vectors")->GetInnerRML() == "Plate velocity [V]" &&
+                                       hasStrongOverlay(nativeCrustMap.edgeOverlayColorsAndWeights, 1.8f);
+
+    const bool radiogenicClicked = clickElement("overlay-crust-radiogenic-heat");
+    const auto radiogenicSelected = diagnosticHud.consumePendingOrbitalDiagnosticOverlayMode();
+    render::world::refreshPlanetSurfaceMapGradientOverlays(CrustRadiogenicHeat, nativeCrustMap);
+    diagnosticHud.publishPlanetMap(true, CrustRadiogenicHeat, nativeCrustMap, probedFineGridCellIndex, true);
+    context->Update();
+    const bool crustRadiogenicValid = radiogenicClicked && radiogenicSelected == CrustRadiogenicHeat &&
+                                      element("surface-map-scale-title")->GetInnerRML() == "Crust radiogenic heat" &&
+                                      element("surface-map-minimum")->GetInnerRML() == "0.0 mW/m²" &&
+                                      element("surface-map-maximum")->GetInnerRML() == "42.0 mW/m²" &&
+                                      element("surface-map-range")->GetInnerRML() == "Observed 1.2–42.0 mW/m²" &&
+                                      element("planet-grid-toggle-vectors")->GetInnerRML() == "Plate velocity [V]" &&
+                                      hasStrongOverlay(nativeCrustMap.edgeOverlayColorsAndWeights, 1.8f);
+
+    // Molten planet (0 km crust) must show "No solid crust", molten local text, and dark placeholder swatches across
+    // CrustAge, CrustTemperature, and CrustRadiogenicHeat.
     auto moltenCrustMap = baseSecularMap;
     render::world::attachSecularThermalLayers(secularSample, CrustAge, moltenCrustMap);
     diagnosticHud.publishPlanetMap(true, CrustAge, moltenCrustMap, 0U, true);
     context->Update();
-    const bool moltenCrustLegendValid =
+    bool moltenCrustLegendValid =
         element("surface-map-range")->GetInnerRML() == "No solid crust" &&
         element("surface-map-here")->GetInnerRML() == "Molten · 0.0 Myr" &&
+        rampElement->GetChild(0)->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(46, 41, 51, 255);
+    diagnosticHud.publishPlanetMap(true, CrustTemperature, moltenCrustMap, 0U, true);
+    context->Update();
+    moltenCrustLegendValid =
+        moltenCrustLegendValid && element("surface-map-range")->GetInnerRML() == "No solid crust" &&
+        element("surface-map-here")->GetInnerRML() == "Molten · 0 K" &&
+        rampElement->GetChild(0)->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(46, 41, 51, 255);
+    diagnosticHud.publishPlanetMap(true, CrustRadiogenicHeat, moltenCrustMap, 0U, true);
+    context->Update();
+    moltenCrustLegendValid =
+        moltenCrustLegendValid && element("surface-map-range")->GetInnerRML() == "No solid crust" &&
+        element("surface-map-here")->GetInnerRML() == "Molten · 0.0 mW/m²" &&
         rampElement->GetChild(0)->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(46, 41, 51, 255);
 
     // Freshly quenched 0.0 Myr solid crust must use crimson crustAgeRampColor(0.0) legend swatches, AND a mixed
@@ -197,10 +245,12 @@ template <typename ElementLookup, typename ClickElement>
         projectedSawCollision = projectedSawCollision || role == CrustBoundaryRole::ContinentalCollision;
         projectedSawRidge = projectedSawRidge || role == CrustBoundaryRole::DivergentRidge;
     }
-    diagnosticHud.publishPlanetMap(true, CrustThickness, highDetailCrustMap, 0U, true);
+    diagnosticHud.publishPlanetMap(true, CrustTemperature, highDetailCrustMap, 0U, true);
     context->Update();
     const bool highDetailCrustValid = highDetailCrustMap.secularLayersInterpolated && projectedSawSubduction &&
                                       projectedSawCollision && projectedSawRidge &&
+                                      highDetailCrustMap.crustTemperature.maximum >= 619.0 &&
+                                      highDetailCrustMap.crustRadiogenicHeat.maximum >= 41.9 &&
                                       hasStrongOverlay(highDetailCrustMap.edgeOverlayColorsAndWeights, 1.8f) &&
                                       element("surface-map-here")->GetInnerRML().find("Interpolated ") == 0U;
 
@@ -210,34 +260,50 @@ template <typename ElementLookup, typename ClickElement>
     zeroCellMap.continentalAreaFraction = 0.42;
     zeroCellMap.cellIsContinentalCrust.push_back(1U);
     render::world::attachSecularThermalLayers(crustSample, CrustType, zeroCellMap);
-    const bool zeroCellCrustSafe = zeroCellMap.crustType.values.empty() && zeroCellMap.crustThickness.values.empty() &&
-                                   zeroCellMap.crustAge.values.empty() && zeroCellMap.cellIsContinentalCrust.empty() &&
-                                   zeroCellMap.crustEdgeBoundaryRoles.empty() &&
-                                   zeroCellMap.continentalAreaFraction == 0.0;
+    const bool zeroCellCrustSafe =
+        zeroCellMap.crustType.values.empty() && zeroCellMap.crustThickness.values.empty() &&
+        zeroCellMap.crustAge.values.empty() && zeroCellMap.crustTemperature.values.empty() &&
+        zeroCellMap.crustRadiogenicHeat.values.empty() && zeroCellMap.cellIsContinentalCrust.empty() &&
+        zeroCellMap.crustEdgeBoundaryRoles.empty() && zeroCellMap.continentalAreaFraction == 0.0;
 
-    // 4. Simulation tab crust summary and warning class on mass-balance breach.
+    // 4. Simulation tab crust thermal/radiogenic summary, Cell Probe thermal/slab rows, and warning class.
     auto warningReading = baseReading;
     warningReading.secularThermal->continentalAreaFraction = 0.263;
     warningReading.secularThermal->meanOceanicCrustThicknessMeters = 10'900.0;
     warningReading.secularThermal->meanContinentalCrustThicknessMeters = 36'800.0;
     warningReading.secularThermal->maximumCrustThicknessMeters = 65'200.0;
+    warningReading.secularThermal->meanCrustTemperatureKelvin = 481.5;
+    warningReading.secularThermal->meanMantleToCrustHeatFluxWattsPerSquareMeter = 56.2e-3;
+    warningReading.secularThermal->radiogenicPowerWatts = 21.2e12;
+    warningReading.secularThermal->mantleRadiogenicPowerWatts = 15.2e12;
+    warningReading.secularThermal->crustRadiogenicPowerWatts = 6.0e12;
     warningReading.secularThermal->meanOceanicLithosphereAgeYears = 285.0e6;
     warningReading.secularThermal->meanContinentalLithosphereAgeYears = 865.0e6;
     warningReading.secularThermal->meanSlabPullForcePerMeterNewtons = 5.5e12;
     warningReading.secularThermal->crustRelativeMassBalanceResidual = 2.0e-9;
     warningReading.secularThermal->crustMassBalanceWithinTolerance = false;
+    warningReading.secularThermal->probedCrustThicknessMeters = 8'000.0;
+    warningReading.secularThermal->probedCrustMeanTemperatureKelvin = 340.0;
+    warningReading.secularThermal->probedCrustRadiogenicHeatFluxWattsPerSquareMeter = 1.2e-3;
+    warningReading.secularThermal->probedMantleToCrustHeatFluxWattsPerSquareMeter = 78.0e-3;
+    warningReading.secularThermal->probedSlabCoolingHeatFluxWattsPerSquareMeter = -28.5e-3;
     diagnosticHud.publishPlanetGenerationDiagnostics(warningReading);
     context->Update();
     const bool hudSummaryAndWarningValid =
         element("secular-crust-coverage")->GetInnerRML().find("26.3%") != std::string::npos &&
         element("secular-crust-ages")->GetInnerRML().find("Pull 5.50 TN/m") != std::string::npos &&
+        element("secular-crust-temperature")->GetInnerRML().find("481.5 K") != std::string::npos &&
+        element("secular-radiogenic-power")->GetInnerRML().find("M 15.2") != std::string::npos &&
+        element("secular-radiogenic-power")->GetInnerRML().find("C 6.0") != std::string::npos &&
+        element("probe-cell-crust-thermal")->GetInnerRML() == "340.0 K · 1.2 mW/m²" &&
+        element("probe-cell-mantle-basal-flux")->GetInnerRML().find("slab -28.50 mW/m²") != std::string::npos &&
         element("secular-crust-mass-drift")->IsClassSet("is-warning");
 
     diagnosticHud.publishPlanetGenerationDiagnostics(baseReading);
     context->Update();
-    return crustTypeValid && crustThicknessValid && crustAgeValid && moltenCrustLegendValid && quenchedAgeSwatchValid &&
-           mixedArcLegendValid && mixedArcProbeValid && highDetailCrustValid && zeroCellCrustSafe &&
-           hudSummaryAndWarningValid;
+    return crustTypeValid && crustThicknessValid && crustAgeValid && crustTemperatureValid && crustRadiogenicValid &&
+           moltenCrustLegendValid && quenchedAgeSwatchValid && mixedArcLegendValid && mixedArcProbeValid &&
+           highDetailCrustValid && zeroCellCrustSafe && hudSummaryAndWarningValid;
 }
 
 } // namespace derivean::application::test

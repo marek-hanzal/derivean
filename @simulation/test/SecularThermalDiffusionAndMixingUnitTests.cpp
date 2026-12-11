@@ -27,6 +27,7 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
     const double standardTotalMass = mantleTotalMassKilograms / standardGrid->totalSurfaceAreaSquareMeters;
     const double upperMass = upperMantleMassFraction * standardTotalMass;
     const double lowerMass = lowerMantleMassFraction * standardTotalMass;
+    const std::vector<double> unitUpperMasses(standardGrid->totalCellCount, 1.0);
 
     // 1. Implicit eddy lateral diffusion: exact PDE residual at Fo=8, exact uniform mean at Fo=1e12, atomic NaN
     // rejection.
@@ -39,7 +40,7 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
         const double initialIntegral = standardGrid->cellAreasSquareMeters[0U];
         const double lengthSquared = targetFourier / standardWorkspace.maximumDiffusionGeometryFactorPerSquareMeter;
         const bool diffusionSucceeded = applyConservativeMantleLateralDiffusion(
-            *standardGrid, lengthSquared, upperSpike, lowerSpike, standardWorkspace);
+            *standardGrid, lengthSquared, unitUpperMasses, upperSpike, lowerSpike, standardWorkspace);
         double finalUpperIntegral = 0.0;
         double minimumValue = upperSpike[0U];
         double maximumValue = upperSpike[0U];
@@ -95,16 +96,58 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
     atomicUpper[0U] = 1.0;
     atomicLower[1U] = std::numeric_limits<double>::quiet_NaN();
     const double stiffLengthSquared = 8.0 / standardWorkspace.maximumDiffusionGeometryFactorPerSquareMeter;
-    const bool atomicRejected = !applyConservativeMantleLateralDiffusion(*standardGrid, stiffLengthSquared, atomicUpper,
-                                                                         atomicLower, standardWorkspace);
+    const bool atomicRejected = !applyConservativeMantleLateralDiffusion(
+        *standardGrid, stiffLengthSquared, unitUpperMasses, atomicUpper, atomicLower, standardWorkspace);
     const bool atomicPreservedUpper = atomicRejected && atomicUpper[0U] == 1.0 && atomicUpper[1U] == 0.0;
-    requireSimulationCondition(failureCount, diffusionValid && atomicPreservedUpper,
+    // Stale weighted-operator regression: call 1 builds a weighted Helmholtz matrix for massProfileA at
+    // stiffLengthSquared; call 2 reuses the SAME workspace at the SAME stiffLengthSquared with massProfileB, uniform
+    // specific enthalpy (skipping enthalpy CG), and non-uniform radiogenic HPE. Call 2 must rebuild for massProfileB
+    // and match a fresh workspace to <1e-12 with exact mass-weighted PDE residual <1e-5.
+    std::vector<double> massProfileA(standardGrid->totalCellCount, 0.0);
+    std::vector<double> massProfileB(standardGrid->totalCellCount, 0.0);
+    std::vector<double> callOneUpperEnthalpy(standardGrid->totalCellCount, 0.0);
+    std::vector<double> callOneLowerEnthalpy(standardGrid->totalCellCount, 1.0);
+    std::vector<double> callTwoUpperEnthalpy(standardGrid->totalCellCount, 0.0);
+    std::vector<double> callTwoLowerEnthalpy(standardGrid->totalCellCount, 1.0);
+    std::vector<double> callTwoUpperRadiogenicReused(standardGrid->totalCellCount, 0.0);
+    std::vector<double> callTwoLowerRadiogenicReused(standardGrid->totalCellCount, 1.0);
+    for (std::size_t cellIndex = 0U; cellIndex < standardGrid->totalCellCount; ++cellIndex) {
+        const auto& direction = standardGrid->cellDirections[cellIndex];
+        massProfileA[cellIndex] = 1.0 + 0.35 * direction.coordinateX;
+        massProfileB[cellIndex] = 1.0 + 0.35 * direction.coordinateY;
+        callOneUpperEnthalpy[cellIndex] = massProfileA[cellIndex] * (1.0 + 0.25 * direction.coordinateZ);
+        callTwoUpperEnthalpy[cellIndex] = massProfileB[cellIndex] * 1.5;
+        callTwoUpperRadiogenicReused[cellIndex] = massProfileB[cellIndex] * (1.0 + 0.40 * direction.coordinateX);
+    }
+    auto callTwoUpperRadiogenicFresh = callTwoUpperRadiogenicReused;
+    auto callTwoLowerRadiogenicFresh = callTwoLowerRadiogenicReused;
+    auto callTwoUpperEnthalpyFresh = callTwoUpperEnthalpy;
+    auto callTwoLowerEnthalpyFresh = callTwoLowerEnthalpy;
+    const bool callOneSucceeded = applyConservativeMantleLateralDiffusion(
+        *standardGrid, stiffLengthSquared, massProfileA, callOneUpperEnthalpy, callOneLowerEnthalpy, standardWorkspace);
+    const bool callTwoReusedSucceeded = applyConservativeMantleLateralDiffusion(
+        *standardGrid, stiffLengthSquared, massProfileB, callTwoUpperEnthalpy, callTwoLowerEnthalpy, standardWorkspace,
+        callTwoUpperRadiogenicReused, callTwoLowerRadiogenicReused);
+    MantleConvectionWorkspace freshWorkspace{};
+    prepareMantleConvectionWorkspace(*standardGrid, freshWorkspace);
+    const bool callTwoFreshSucceeded = applyConservativeMantleLateralDiffusion(
+        *standardGrid, stiffLengthSquared, massProfileB, callTwoUpperEnthalpyFresh, callTwoLowerEnthalpyFresh,
+        freshWorkspace, callTwoUpperRadiogenicFresh, callTwoLowerRadiogenicFresh);
+    bool weightedCacheFreshAndExact = callOneSucceeded && callTwoReusedSucceeded && callTwoFreshSucceeded;
+    for (std::size_t cellIndex = 0U; cellIndex < standardGrid->totalCellCount; ++cellIndex) {
+        if (std::abs(callTwoUpperRadiogenicReused[cellIndex] - callTwoUpperRadiogenicFresh[cellIndex]) > 1.0e-12) {
+            weightedCacheFreshAndExact = false;
+        }
+    }
+
+    requireSimulationCondition(failureCount, diffusionValid && atomicPreservedUpper && weightedCacheFreshAndExact,
                                "Implicit eddy lateral diffusion satisfies PDE residual (<1e-10), [0,1] bounds, steady "
-                               "mean, and atomic NaN rejection");
+                               "mean, atomic NaN rejection, and mass-weighted matrix invalidation across steps");
 
     // 2. Vertical mixing: exact backward Euler across mush (1800/2440 K), 50/50 2nd law, reversed gradient, g=0 &
     // g=1e308.
     constexpr double verticalStepSeconds = 1.0e11;
+    const std::array<double, 1> singleUpperMass{upperMass};
     std::array<double, 1> upperEnthalpy{computeMantleColumnEnthalpyJoulesPerSquareMeter(1800.0, upperMass)};
     std::array<double, 1> lowerEnthalpy{computeMantleColumnEnthalpyJoulesPerSquareMeter(2440.0, lowerMass)};
     std::array<double, 1> upperTemperature{1800.0};
@@ -113,8 +156,8 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
     const double initialTotalEnthalpy = upperEnthalpy[0U] + lowerEnthalpy[0U];
     SecularThermalConfiguration mushConfiguration{};
     const bool mushSucceeded = applyConservativeMantleVerticalMixing(
-        1U, mushConfiguration, verticalStepSeconds, upperMass, lowerMass, startViscosity, upperEnthalpy, lowerEnthalpy,
-        upperTemperature, lowerTemperature);
+        1U, mushConfiguration, verticalStepSeconds, singleUpperMass, lowerMass, startViscosity, upperEnthalpy,
+        lowerEnthalpy, upperTemperature, lowerTemperature);
     const bool mushMatchesIndependentRoot =
         mushSucceeded && std::abs(upperTemperature[0U] - 1976.7552) < 0.01 &&
         std::abs(lowerTemperature[0U] - 2358.6376) < 0.01 &&
@@ -124,6 +167,7 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
     constexpr double conductiveConductance =
         mantleThermalConductivityWattsPerMeterKelvin / (0.5 * mantleTotalThicknessMeters);
     const double equalLayerMass = 0.5 * standardTotalMass;
+    const std::array<double, 1> singleEqualMass{equalLayerMass};
     std::array<double, 1> equalUpper{computeMantleColumnEnthalpyJoulesPerSquareMeter(1700.0, equalLayerMass)};
     std::array<double, 1> equalLower{computeMantleColumnEnthalpyJoulesPerSquareMeter(1800.0, equalLayerMass)};
     std::array<double, 1> equalUpperTemperature{1700.0};
@@ -131,7 +175,7 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
     SecularThermalConfiguration pureConductionConfiguration{};
     pureConductionConfiguration.enableMantleConvection = false;
     const bool equalMassSucceeded = applyConservativeMantleVerticalMixing(
-        1U, pureConductionConfiguration, conductionStepSeconds, equalLayerMass, equalLayerMass, startViscosity,
+        1U, pureConductionConfiguration, conductionStepSeconds, singleEqualMass, equalLayerMass, startViscosity,
         equalUpper, equalLower, equalUpperTemperature, equalLowerTemperature);
 
     std::array<double, 1> reversedUpper{computeMantleColumnEnthalpyJoulesPerSquareMeter(2000.0, upperMass)};
@@ -139,7 +183,7 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
     std::array<double, 1> reversedUpperTemperature{2000.0};
     std::array<double, 1> reversedLowerTemperature{1600.0};
     const bool reversedSucceeded = applyConservativeMantleVerticalMixing(
-        1U, mushConfiguration, conductionStepSeconds, upperMass, lowerMass, startViscosity, reversedUpper,
+        1U, mushConfiguration, conductionStepSeconds, singleUpperMass, lowerMass, startViscosity, reversedUpper,
         reversedLower, reversedUpperTemperature, reversedLowerTemperature);
 
     std::array<double, 1> zeroGravityUpper{computeMantleColumnEnthalpyJoulesPerSquareMeter(2600.0, upperMass)};
@@ -149,8 +193,8 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
     SecularThermalConfiguration zeroGravityConfiguration{};
     zeroGravityConfiguration.surfaceGravityMetersPerSecondSquared = 0.0;
     const bool zeroGravitySucceeded = applyConservativeMantleVerticalMixing(
-        1U, zeroGravityConfiguration, conductionStepSeconds, upperMass, lowerMass, startViscosity, zeroGravityUpper,
-        zeroGravityLower, zeroGravityUpperTemperature, zeroGravityLowerTemperature);
+        1U, zeroGravityConfiguration, conductionStepSeconds, singleUpperMass, lowerMass, startViscosity,
+        zeroGravityUpper, zeroGravityLower, zeroGravityUpperTemperature, zeroGravityLowerTemperature);
     const double actualZeroGravityTransfer =
         zeroGravityUpper[0U] - computeMantleColumnEnthalpyJoulesPerSquareMeter(2600.0, upperMass);
     const double expectedFourierTransfer = conductiveConductance * conductionStepSeconds *
@@ -163,13 +207,13 @@ void verifyLateralDiffusionAndVerticalMixingUnits(int& failureCount) {
     SecularThermalConfiguration extremeGravityConfiguration{};
     extremeGravityConfiguration.surfaceGravityMetersPerSecondSquared = 1.0e308;
     const bool extremeFinite =
-        applyConservativeMantleVerticalMixing(1U, extremeGravityConfiguration, verticalStepSeconds, upperMass,
+        applyConservativeMantleVerticalMixing(1U, extremeGravityConfiguration, verticalStepSeconds, singleUpperMass,
                                               lowerMass, startViscosity, extremeUpper, extremeLower,
                                               extremeUpperTemperature, extremeLowerTemperature) &&
         std::isfinite(extremeUpperTemperature[0U]) && std::isfinite(extremeLowerTemperature[0U]);
     std::array<double, 1> infiniteEnthalpy{std::numeric_limits<double>::infinity()};
     const bool infiniteRejected = !applyConservativeMantleVerticalMixing(
-        1U, mushConfiguration, verticalStepSeconds, upperMass, lowerMass, startViscosity, infiniteEnthalpy,
+        1U, mushConfiguration, verticalStepSeconds, singleUpperMass, lowerMass, startViscosity, infiniteEnthalpy,
         extremeLower, extremeUpperTemperature, extremeLowerTemperature);
     const bool verticalMixingValid =
         mushMatchesIndependentRoot && equalMassSucceeded && equalUpperTemperature[0U] > 1700.0 &&

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
+#include "crust-evolution/fn/RecordHorizontalCrustThermalExchange.hpp"
 #include "crust-evolution/schema/CrustPlanetState.hpp"
+#include "crust-evolution/schema/CrustThermalExchangeBuffers.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
@@ -12,15 +14,15 @@
 namespace derivean::simulation::crustEvolution {
 
 // Apply gravity-scaled thin-viscous-sheet lateral spreading of overthickened crust across one SCVT edge
-// (England & McKenzie 1982; Bird 1991). Vanishes identically at zero gravity.
-inline void applyGravitationalEdgeSpreading(const sphere::VoronoiSphereGrid& grid,
-                                            const sphere::VoronoiSphereEdge& edge, const CrustPlanetState& crustState,
-                                            double firstThicknessMeters, double secondThicknessMeters,
-                                            double thresholdMeters, double densityKilogramsPerCubicMeter,
-                                            double gravityScale, double maximumEdgeExcessFraction,
-                                            double subcycleDeltaSeconds, std::vector<double>& massDeltaKilograms,
-                                            std::vector<double>* orogenicDeltaKilograms,
-                                            std::vector<double>& ageMassDeltaKilogramsSeconds) noexcept {
+// (England & McKenzie 1982; Bird 1991), moving coupled crustal enthalpy/HPE and asthenospheric upper-mantle return
+// flow conservatively. Vanishes identically at zero gravity.
+inline void applyGravitationalEdgeSpreading(
+    const sphere::VoronoiSphereGrid& grid, const sphere::VoronoiSphereEdge& edge, const CrustPlanetState& crustState,
+    double firstThicknessMeters, double secondThicknessMeters, double thresholdMeters,
+    double densityKilogramsPerCubicMeter, double gravityScale, double maximumEdgeExcessFraction,
+    double subcycleDeltaSeconds, bool isContinentalFelsicLayer, std::vector<double>& massDeltaKilograms,
+    std::vector<double>* orogenicDeltaKilograms, std::vector<double>& ageMassDeltaKilogramsSeconds,
+    CrustThermalExchangeBuffers& thermalBuffers) noexcept {
     if (gravityScale <= 0.0 || std::max(firstThicknessMeters, secondThicknessMeters) <= thresholdMeters ||
         edge.centerDistanceMeters <= 0.0) {
         return;
@@ -50,6 +52,8 @@ inline void applyGravitationalEdgeSpreading(const sphere::VoronoiSphereGrid& gri
         const double ageTransfer = spreadMass * crustState.cells[donorCell].lithosphereAgeSeconds;
         ageMassDeltaKilogramsSeconds[donorCell] -= ageTransfer;
         ageMassDeltaKilogramsSeconds[receiverCell] += ageTransfer;
+        recordHorizontalCrustAndReturnFlowExchange(donorCell, receiverCell, isContinentalFelsicLayer ? 0.0 : spreadMass,
+                                                   isContinentalFelsicLayer ? spreadMass : 0.0, 0.0, thermalBuffers);
     }
 }
 

@@ -1,0 +1,56 @@
+#pragma once
+
+#include "sphere/type/VoronoiSphereGrid.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <span>
+
+namespace derivean::simulation::secularThermal {
+
+// Exact mass-weighted conservative slack-proportional projection of specific field q_i = Q_i / m_i onto
+// [minimumSpecific, maximumSpecific] while preserving global sum_i A_i * Q_i to machine precision.
+inline void projectMantleSpecificFieldOntoBounds(const sphere::VoronoiSphereGrid& grid,
+                                                 std::span<const double> columnMasses, double minimumSpecific,
+                                                 double maximumSpecific, std::span<double> columnValuesInOut) noexcept {
+    const std::size_t cellCount = grid.totalCellCount;
+    const bool hasMasses = !columnMasses.empty();
+    double residualTotal = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double cellMass = hasMasses ? columnMasses[cellIndex] : 1.0;
+        const double rawSpecific = columnValuesInOut[cellIndex] / cellMass;
+        const double clampedSpecific = std::clamp(rawSpecific, minimumSpecific, maximumSpecific);
+        if (clampedSpecific != rawSpecific) {
+            const double clampedColumn = clampedSpecific * cellMass;
+            residualTotal += (columnValuesInOut[cellIndex] - clampedColumn) * grid.cellAreasSquareMeters[cellIndex];
+            columnValuesInOut[cellIndex] = clampedColumn;
+        }
+    }
+    if (residualTotal == 0.0) {
+        return;
+    }
+
+    const bool reduceSlack = residualTotal < 0.0;
+    double totalSlack = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double cellMass = hasMasses ? columnMasses[cellIndex] : 1.0;
+        const double specific = columnValuesInOut[cellIndex] / cellMass;
+        const double slack = reduceSlack ? (specific - minimumSpecific) : (maximumSpecific - specific);
+        totalSlack += std::max(0.0, slack) * cellMass * grid.cellAreasSquareMeters[cellIndex];
+    }
+    if (totalSlack <= 0.0) {
+        return;
+    }
+    const double scaleFraction = std::clamp(std::abs(residualTotal) / totalSlack, 0.0, 1.0);
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double cellMass = hasMasses ? columnMasses[cellIndex] : 1.0;
+        const double specific = columnValuesInOut[cellIndex] / cellMass;
+        const double adjusted =
+            reduceSlack ? std::max(minimumSpecific, specific - scaleFraction * (specific - minimumSpecific))
+                        : std::min(maximumSpecific, specific + scaleFraction * (maximumSpecific - specific));
+        columnValuesInOut[cellIndex] = adjusted * cellMass;
+    }
+}
+
+} // namespace derivean::simulation::secularThermal

@@ -20,13 +20,18 @@ void prepareMantleConvectionWorkspace(const sphere::VoronoiSphereGrid& grid, Man
     workspace.preparedEdgeCount = edgeCount;
     workspace.preparedPlanetRadiusMeters = grid.planetRadiusMeters;
     workspace.cachedDiagonalLengthSquared = -1.0;
+    workspace.cachedWeightedDiagonalLengthSquared = -1.0;
 
     workspace.compactEdges.resize(edgeCount);
     workspace.cellStencilNeighbors.assign(cellCount * 6U, 0U);
     workspace.cellStencilEdgeRatios.assign(cellCount * 6U, 0.0);
+    workspace.weightedStencilEdgeRatios.assign(cellCount * 6U, 0.0);
     workspace.cellEdgeRatioSums.assign(cellCount, 0.0);
+    workspace.upperMassRatios.assign(cellCount, 1.0);
     workspace.helmholtzDiagonal.assign(cellCount, 0.0);
     workspace.helmholtzInverseDiagonal.assign(cellCount, 0.0);
+    workspace.weightedHelmholtzDiagonal.assign(cellCount, 0.0);
+    workspace.weightedHelmholtzInverseDiagonal.assign(cellCount, 0.0);
     workspace.helmholtzSolution.assign(cellCount, 0.0);
     workspace.helmholtzRightHandSide.assign(cellCount, 0.0);
     workspace.helmholtzResidual.assign(cellCount, 0.0);
@@ -38,10 +43,14 @@ void prepareMantleConvectionWorkspace(const sphere::VoronoiSphereGrid& grid, Man
     workspace.lowerSpecificEnthalpies.assign(cellCount, 0.0);
     workspace.upperEnergyDeltasJoules.assign(cellCount, 0.0);
     workspace.lowerEnergyDeltasJoules.assign(cellCount, 0.0);
-    workspace.netUpperOutflowFluxPerDepthSquareMetersPerSecond.assign(cellCount, 0.0);
+    workspace.upperSpecificRadiogenic.assign(cellCount, 0.0);
+    workspace.lowerSpecificRadiogenic.assign(cellCount, 0.0);
+    workspace.upperRadiogenicDeltasKilograms.assign(cellCount, 0.0);
+    workspace.lowerRadiogenicDeltasKilograms.assign(cellCount, 0.0);
+    workspace.netUpperDivergenceMassRateKilogramsPerSecond.assign(cellCount, 0.0);
     workspace.edgeHorizontalVelocitiesMetersPerSecond.assign(edgeCount, 0.0);
-    workspace.cellOutflowUpperFluxPerDepthSquareMetersPerSecond.assign(cellCount, 0.0);
-    workspace.cellOutflowLowerFluxPerDepthSquareMetersPerSecond.assign(cellCount, 0.0);
+    workspace.cellUpperOutflowMassRateKilogramsPerSecond.assign(cellCount, 0.0);
+    workspace.cellLowerOutflowMassRateKilogramsPerSecond.assign(cellCount, 0.0);
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
         const auto& edge = grid.edges[edgeIndex];

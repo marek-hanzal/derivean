@@ -16,6 +16,7 @@ struct MantleConvectionWorkspace {
     std::size_t preparedEdgeCount = 0U;
     double preparedPlanetRadiusMeters = 0.0;
     double cachedDiagonalLengthSquared = -1.0;
+    double cachedWeightedDiagonalLengthSquared = -1.0;
     double maximumDiffusionGeometryFactorPerSquareMeter = 0.0;
 
     std::vector<CompactConvectionEdge> compactEdges;
@@ -23,9 +24,13 @@ struct MantleConvectionWorkspace {
     // scatter store-to-load stalls in spherical Helmholtz Conjugate Gradient iterations.
     std::vector<std::uint32_t> cellStencilNeighbors;
     std::vector<double> cellStencilEdgeRatios;
+    std::vector<double> weightedStencilEdgeRatios;
     std::vector<double> cellEdgeRatioSums;
+    std::vector<double> upperMassRatios;
     std::vector<double> helmholtzDiagonal;
     std::vector<double> helmholtzInverseDiagonal;
+    std::vector<double> weightedHelmholtzDiagonal;
+    std::vector<double> weightedHelmholtzInverseDiagonal;
     std::vector<double> helmholtzSolution;
     std::vector<double> helmholtzRightHandSide;
     std::vector<double> helmholtzResidual;
@@ -37,10 +42,14 @@ struct MantleConvectionWorkspace {
     std::vector<double> lowerSpecificEnthalpies;
     std::vector<double> upperEnergyDeltasJoules;
     std::vector<double> lowerEnergyDeltasJoules;
-    std::vector<double> netUpperOutflowFluxPerDepthSquareMetersPerSecond;
+    std::vector<double> upperSpecificRadiogenic;
+    std::vector<double> lowerSpecificRadiogenic;
+    std::vector<double> upperRadiogenicDeltasKilograms;
+    std::vector<double> lowerRadiogenicDeltasKilograms;
+    std::vector<double> netUpperDivergenceMassRateKilogramsPerSecond;
     std::vector<double> edgeHorizontalVelocitiesMetersPerSecond;
-    std::vector<double> cellOutflowUpperFluxPerDepthSquareMetersPerSecond;
-    std::vector<double> cellOutflowLowerFluxPerDepthSquareMetersPerSecond;
+    std::vector<double> cellUpperOutflowMassRateKilogramsPerSecond;
+    std::vector<double> cellLowerOutflowMassRateKilogramsPerSecond;
 };
 
 } // namespace derivean::simulation::secularThermal

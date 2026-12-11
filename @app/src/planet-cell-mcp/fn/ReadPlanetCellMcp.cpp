@@ -3,6 +3,8 @@
 #include "crust-evolution/fn/CrustBoundaryRoleOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet-cell-mcp/fn/BuildPlanetCellStateJson.hpp"
+#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/EvaluateMantleConvectionVelocity.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "tectonic-plates/fn/PlateBoundaryKindOperations.hpp"
@@ -85,6 +87,12 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
     const double plateNorthVelocityMetersPerSecond =
         simulation::math::computeDotProduct(plateCell.plateVelocityMetersPerSecond, northTangent);
 
+    const double baseUpperMantleColumnMass =
+        simulation::secularThermal::upperMantleMassFraction *
+        (simulation::secularThermal::mantleTotalMassKilograms / grid.totalSurfaceAreaSquareMeters);
+    const double inverseBaseUpperMantleColumnMass =
+        baseUpperMantleColumnMass > 0.0 ? (1.0 / baseUpperMantleColumnMass) : 0.0;
+
     auto neighbors = nlohmann::json::array();
     for (std::uint8_t slot = 0U; slot < polygonSideCount; ++slot) {
         const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[resolvedCellIndex][slot];
@@ -106,6 +114,16 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
                 inverseCenterDistancePerMeter);
         const double outwardNormalVelocityMetersPerSecond =
             static_cast<double>(incidentEdgeSign) * edgeVelocityFromFirstMetersPerSecond;
+        const double firstUpperMass = firstEdgeCell.upperMantleColumnMassKilogramsPerSquareMeter > 0.0
+                                          ? firstEdgeCell.upperMantleColumnMassKilogramsPerSquareMeter
+                                          : baseUpperMantleColumnMass;
+        const double secondUpperMass = secondEdgeCell.upperMantleColumnMassKilogramsPerSquareMeter > 0.0
+                                           ? secondEdgeCell.upperMantleColumnMassKilogramsPerSquareMeter
+                                           : baseUpperMantleColumnMass;
+        const double edgeUpperMantleMassRatio =
+            0.5 * (firstUpperMass + secondUpperMass) * inverseBaseUpperMantleColumnMass;
+        const double outwardNormalMassWeightedVelocityMetersPerSecond =
+            edgeUpperMantleMassRatio * outwardNormalVelocityMetersPerSecond;
         const std::uint32_t neighborPlateIdentifier =
             hasTectonicCells ? state.tectonicPlates.cells[neighborCellIndex].plateIdentifier : 0U;
         const simulation::tectonicPlates::TectonicPlateEdgeState plateEdge =
@@ -140,6 +158,8 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
             {"mantleConvectionPotentialDifferencePascals",
              neighborCell.mantleConvectionPotentialPascals - cell.mantleConvectionPotentialPascals},
             {"outwardNormalVelocityMetersPerSecond", outwardNormalVelocityMetersPerSecond},
+            {"edgeUpperMantleMassRatio", edgeUpperMantleMassRatio},
+            {"outwardNormalMassWeightedVelocityMetersPerSecond", outwardNormalMassWeightedVelocityMetersPerSecond},
             {"plateIdentifier", neighborPlateIdentifier},
             {"edgeStressPascals", plateEdge.stressPascals},
             {"edgeYieldStrengthPascals", plateEdge.yieldStrengthPascals},
@@ -176,59 +196,9 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         {"unitDirection", {cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ}},
         {"areaSquareMeters", grid.cellAreasSquareMeters[resolvedCellIndex]},
         {"insolationWeightFactor", insolationWeightFactor},
-        {"state",
-         {
-             {"mantlePotentialTemperatureKelvin", cell.mantlePotentialTemperatureKelvin},
-             {"lowerMantlePotentialTemperatureKelvin", cell.lowerMantlePotentialTemperatureKelvin},
-             {"mantleColumnEnthalpyJoulesPerSquareMeter", cell.mantleColumnEnthalpyJoulesPerSquareMeter},
-             {"upperMantleColumnEnthalpyJoulesPerSquareMeter", cell.upperMantleColumnEnthalpyJoulesPerSquareMeter},
-             {"lowerMantleColumnEnthalpyJoulesPerSquareMeter", cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter},
-             {"surfaceTemperatureKelvin", cell.surfaceTemperatureKelvin},
-             {"mantleMeltFraction", cell.mantleMeltFraction},
-             {"geothermalHeatFluxWattsPerSquareMeter", cell.geothermalHeatFluxWattsPerSquareMeter},
-             {"coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter",
-              cell.coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter},
-             {"absorbedSolarFluxWattsPerSquareMeter", cell.absorbedSolarFluxWattsPerSquareMeter},
-             {"outgoingLongwaveFluxWattsPerSquareMeter", cell.outgoingLongwaveFluxWattsPerSquareMeter},
-             {"thermalLithosphereThicknessMeters", cell.thermalLithosphereThicknessMeters},
-             {"mantleDynamicViscosityPascalSeconds", cell.mantleDynamicViscosityPascalSeconds},
-             {"mantleConvectionPotentialPascals", cell.mantleConvectionPotentialPascals},
-             {"mantleHorizontalVelocityMetersPerSecond",
-              {
-                  cell.mantleHorizontalVelocityMetersPerSecond.coordinateX,
-                  cell.mantleHorizontalVelocityMetersPerSecond.coordinateY,
-                  cell.mantleHorizontalVelocityMetersPerSecond.coordinateZ,
-              }},
-             {"mantleHorizontalSpeedMetersPerSecond", cell.mantleHorizontalSpeedMetersPerSecond},
-             {"mantleEastVelocityMetersPerSecond", mantleEastVelocityMetersPerSecond},
-             {"mantleNorthVelocityMetersPerSecond", mantleNorthVelocityMetersPerSecond},
-             {"mantleUpwellingVelocityMetersPerSecond", cell.mantleUpwellingVelocityMetersPerSecond},
-             {"plateIdentifier", plateCell.plateIdentifier},
-             {"lithosphereStressPascals", plateCell.lithosphereStressPascals},
-             {"lithosphereYieldStrengthPascals", plateCell.lithosphereYieldStrengthPascals},
-             {"lithosphereDamage", plateCell.lithosphereDamage},
-             {"plateVelocityMetersPerSecond",
-              {
-                  plateCell.plateVelocityMetersPerSecond.coordinateX,
-                  plateCell.plateVelocityMetersPerSecond.coordinateY,
-                  plateCell.plateVelocityMetersPerSecond.coordinateZ,
-              }},
-             {"plateSpeedMetersPerSecond", plateCell.plateSpeedMetersPerSecond},
-             {"plateEastVelocityMetersPerSecond", plateEastVelocityMetersPerSecond},
-             {"plateNorthVelocityMetersPerSecond", plateNorthVelocityMetersPerSecond},
-             {"oceanicBasaltMassPerSquareMeter", crustCell.oceanicBasaltMassPerSquareMeter},
-             {"continentalFelsicMassPerSquareMeter", crustCell.continentalFelsicMassPerSquareMeter},
-             {"sedimentMassPerSquareMeter", crustCell.sedimentMassPerSquareMeter},
-             {"lithosphereAgeSeconds", crustCell.lithosphereAgeSeconds},
-             {"plateThermalAgeSeconds", crustCell.plateThermalAgeSeconds},
-             {"crustThicknessMeters", crustCell.crustThicknessMeters},
-             {"continentalCrustFraction", crustCell.continentalCrustFraction},
-             {"meanCrustDensityKilogramsPerCubicMeter", crustCell.meanCrustDensityKilogramsPerCubicMeter},
-             {"hotspotVolcanicFluxKilogramsPerSquareMeterSecond",
-              crustCell.hotspotVolcanicFluxKilogramsPerSquareMeterSecond},
-             {"arcMagmatismFluxKilogramsPerSquareMeterSecond", crustCell.arcMagmatismFluxKilogramsPerSquareMeterSecond},
-             {"orogenicThickeningRateMetersPerSecond", crustCell.orogenicThickeningRateMetersPerSecond},
-         }},
+        {"state", buildPlanetCellStateJson(cell, plateCell, crustCell, mantleEastVelocityMetersPerSecond,
+                                           mantleNorthVelocityMetersPerSecond, plateEastVelocityMetersPerSecond,
+                                           plateNorthVelocityMetersPerSecond)},
         {"neighbors", std::move(neighbors)},
     };
     return {std::move(payload), std::nullopt};

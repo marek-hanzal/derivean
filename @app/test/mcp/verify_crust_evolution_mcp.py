@@ -18,12 +18,21 @@ def verify_crust_evolution_mcp(binary):
         assert initial_crust["continentalCrustOnsetAgeYears"] is None, initial_crust
         assert initial_crust["massBalanceWithinTolerance"] is True, initial_crust
         assert abs(initial_crust["relativeMassBalanceResidual"]) <= 1.0e-12, initial_crust
+        initial_crust_temperature_query = client.call("game_query_planet_cells", {
+            "field": "crustMeanTemperatureKelvin",
+            "limit": 4,
+        })
+        assert (
+            initial_crust_temperature_query["matchingCellCount"] == 0
+            and initial_crust_temperature_query["statistics"] is None
+        )
 
         # 2. Advance 250 Myr so magma-ocean lockup, ridge spreading, subduction, and proto-continents all emerge.
         client.call("game_step", {"seconds": 250_000_000.0 * year_seconds})
         state = client.await_step()
         assert state["status"] == "ready"
-        crust = state["secularThermal"]["crust"]
+        secular = state["secularThermal"]
+        crust = secular["crust"]
         assert crust["meanOceanicCrustThicknessMeters"] > 4_000.0, crust
         assert crust["maximumCrustThicknessMeters"] > crust["meanOceanicCrustThicknessMeters"], crust
         assert crust["continentalAreaFraction"] > 0.01, crust
@@ -35,6 +44,17 @@ def verify_crust_evolution_mcp(binary):
         assert crust["massBalanceWithinTolerance"] is True, crust
         assert abs(crust["relativeMassBalanceResidual"]) <= 1.0e-12, crust
         assert crust["maximumSubstepRelativeMassResidual"] <= 1.0e-12, crust
+        assert secular["meanCrustTemperatureKelvin"] > 250.0, secular
+        assert secular["meanMantleToCrustHeatFluxWattsPerSquareMeter"] > 0.0, secular
+        assert secular["crustRadiogenicPowerWatts"] > 0.0 and secular["mantleRadiogenicPowerWatts"] > 0.0, secular
+        assert math.isclose(
+            secular["mantleRadiogenicPowerWatts"] + secular["crustRadiogenicPowerWatts"],
+            secular["radiogenicPowerWatts"],
+            rel_tol=1e-12,
+        )
+        assert abs(secular["radiogenicBalanceRelativeResidual"]) <= 1.0e-12, secular
+        assert crust["totalCrustRadiogenicMassKilograms"] > 0.0, crust
+        assert abs(crust["relativeRadiogenicBalanceResidual"]) <= 1.0e-12, crust
         recomputed_total_mass = (
             crust["currentMantleMassKilograms"]
             + crust["totalOceanicBasaltMassKilograms"]
@@ -82,6 +102,40 @@ def verify_crust_evolution_mcp(binary):
         })
         assert age_query["unit"] == "s" and age_query["statistics"]["maximum"] > 0.0
 
+        crust_temperature_query = client.call("game_query_planet_cells", {
+            "field": "crustMeanTemperatureKelvin",
+            "order": "descending",
+            "limit": 4,
+        })
+        assert crust_temperature_query["unit"] == "K" and crust_temperature_query["statistics"]["maximum"] > 250.0
+        assert math.isclose(
+            crust_temperature_query["statistics"]["areaWeightedMean"],
+            secular["meanCrustTemperatureKelvin"],
+            rel_tol=1e-12,
+        )
+        crust_radiogenic_query = client.call("game_query_planet_cells", {
+            "field": "crustRadiogenicHeatFluxWattsPerSquareMeter",
+            "order": "descending",
+            "limit": 4,
+        })
+        assert crust_radiogenic_query["unit"] == "W/m^2" and crust_radiogenic_query["statistics"]["maximum"] > 0.0
+        basal_flux_query = client.call("game_query_planet_cells", {
+            "field": "mantleToCrustHeatFluxWattsPerSquareMeter",
+            "order": "descending",
+            "limit": 4,
+        })
+        assert basal_flux_query["unit"] == "W/m^2" and math.isclose(
+            basal_flux_query["statistics"]["areaWeightedMean"],
+            secular["meanMantleToCrustHeatFluxWattsPerSquareMeter"],
+            rel_tol=1e-12,
+        )
+        slab_cooling_query = client.call("game_query_planet_cells", {
+            "field": "slabCoolingHeatFluxWattsPerSquareMeter",
+            "order": "ascending",
+            "limit": 4,
+        })
+        assert slab_cooling_query["unit"] == "W/m^2" and slab_cooling_query["statistics"]["minimum"] < -1.0e-4
+
         # 4. Inspect individual cells and verify two-sided neighbor crust boundary role & subduction symmetry.
         thick_cell = client.call("game_get_planet_cell", {"cellIndex": thickness_query["cells"][0]["cellIndex"]})
         thick_state = thick_cell["state"]
@@ -89,6 +143,26 @@ def verify_crust_evolution_mcp(binary):
         assert 2_400.0 <= thick_state["meanCrustDensityKilogramsPerCubicMeter"] <= 3_000.0
         assert thick_state["lithosphereAgeSeconds"] >= 0.0
         assert thick_state["plateThermalAgeSeconds"] >= 0.0
+        assert thick_state["crustMeanTemperatureKelvin"] > 250.0
+        assert thick_state["crustColumnEnthalpyJoulesPerSquareMeter"] > 0.0
+        assert thick_state["crustRadiogenicMassPerSquareMeter"] > 0.0
+        assert thick_state["crustRadiogenicHeatFluxWattsPerSquareMeter"] > 0.0
+        assert thick_state["upperMantleColumnMassKilogramsPerSquareMeter"] > 0.0
+        assert thick_state["upperMantleRadiogenicMassPerSquareMeter"] > 0.0
+        assert thick_state["lowerMantleRadiogenicMassPerSquareMeter"] > 0.0
+        assert thick_state["mantleToCrustHeatFluxWattsPerSquareMeter"] > 0.0
+        assert math.isfinite(thick_state["slabCoolingHeatFluxWattsPerSquareMeter"])
+        # Post-subduction cell must preserve exact mass-weighted divergence with its final post-crust viscosity & mass.
+        post_crust_flux_sum = math.fsum(
+            neighbor["edgeLengthMeters"] * neighbor["outwardNormalMassWeightedVelocityMetersPerSecond"]
+            for neighbor in thick_cell["neighbors"]
+        )
+        assert math.isclose(
+            post_crust_flux_sum * 670_000.0 / thick_cell["areaSquareMeters"],
+            thick_state["mantleUpwellingVelocityMetersPerSecond"],
+            rel_tol=1e-12,
+            abs_tol=1e-18,
+        )
 
         damage_query = client.call("game_query_planet_cells", {
             "field": "lithosphereDamage",

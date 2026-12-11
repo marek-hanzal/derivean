@@ -145,15 +145,16 @@ void verifyFullPlanetaryCrustEvolution(int& failureCount) {
         const auto& crust = state.crust;
         peakTimelineThicknessMeters = std::max(peakTimelineThicknessMeters, crust.maximumCrustThicknessMeters);
         std::printf("[crust-evolution] age=%6.1f Myr | cont=%5.1f%% | H_oc=%4.1f H_cont=%4.1f max=%4.1f km | "
-                    "age_oc=%5.1f/%5.1f age_c=%6.1f Myr | R=%5.0f Rf=%4.0f S=%5.0f O=%5.0f km | F_sp=%.2f TN/m | "
-                    "drift=%.2e\n",
+                    "T_c=%5.0f K | H_c=%4.2f/%4.2f TW | q_s=%5.1f q_m=%5.1f mW/m2 | F_sp=%.2f TN/m | "
+                    "drift=%.2e/%.2e\n",
                     ageMillionYears, crust.continentalAreaFraction * 100.0,
                     crust.meanOceanicCrustThicknessMeters * 1.0e-3, crust.meanContinentalCrustThicknessMeters * 1.0e-3,
-                    crust.maximumCrustThicknessMeters * 1.0e-3, crust.meanOceanicCrustAgeYears * 1.0e-6,
-                    crust.maximumOceanicCrustAgeYears * 1.0e-6, crust.meanContinentalCrustAgeYears * 1.0e-6,
-                    crust.totalOceanicRidgeLengthMeters * 1.0e-3, crust.totalContinentalRiftLengthMeters * 1.0e-3,
-                    crust.totalSubductionLengthMeters * 1.0e-3, crust.totalCollisionLengthMeters * 1.0e-3,
-                    crust.meanSlabPullForcePerMeterNewtons * 1.0e-12, crust.massLedger.relativeMassBalanceResidual);
+                    crust.maximumCrustThicknessMeters * 1.0e-3, state.meanCrustTemperatureKelvin,
+                    state.crustRadiogenicPowerWatts * 1.0e-12, state.mantleRadiogenicPowerWatts * 1.0e-12,
+                    state.meanGeothermalHeatFluxWattsPerSquareMeter * 1.0e3,
+                    state.meanMantleToCrustHeatFluxWattsPerSquareMeter * 1.0e3,
+                    crust.meanSlabPullForcePerMeterNewtons * 1.0e-12, crust.massLedger.relativeMassBalanceResidual,
+                    crust.massLedger.relativeRadiogenicBalanceResidual);
     }
     const double elapsedWallSeconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count();
@@ -190,6 +191,45 @@ void verifyFullPlanetaryCrustEvolution(int& failureCount) {
                                "4.5 Gyr continental cratons are older than recycled oceanic crust");
     requireSimulationCondition(failureCount, finalCrust.continentalCrustOnsetAgeYears.has_value(),
                                "Continental crust onset age is recorded once continents emerge");
+
+    // Verify Dye (2012) crustal radiogenic enrichment, closed HPE conservation, and continental thermal blanketing.
+    double continentalArea = 0.0;
+    double oceanicArea = 0.0;
+    double continentalTemperatureSum = 0.0;
+    double oceanicTemperatureSum = 0.0;
+    double continentalRadiogenicFluxSum = 0.0;
+    double oceanicRadiogenicFluxSum = 0.0;
+    double continentalBasalFluxSum = 0.0;
+    double oceanicBasalFluxSum = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < state.cells.size(); ++cellIndex) {
+        const double area = state.grid->cellAreasSquareMeters[cellIndex];
+        const auto& crustCell = finalCrust.cells[cellIndex];
+        const auto& thermalCell = state.cells[cellIndex];
+        if (isContinentalCrustCell(crustCell)) {
+            continentalArea += area;
+            continentalTemperatureSum += crustCell.crustMeanTemperatureKelvin * area;
+            continentalRadiogenicFluxSum += crustCell.crustRadiogenicHeatFluxWattsPerSquareMeter * area;
+            continentalBasalFluxSum += thermalCell.mantleToCrustHeatFluxWattsPerSquareMeter * area;
+        } else if (crustCell.crustThicknessMeters > 0.0) {
+            oceanicArea += area;
+            oceanicTemperatureSum += crustCell.crustMeanTemperatureKelvin * area;
+            oceanicRadiogenicFluxSum += crustCell.crustRadiogenicHeatFluxWattsPerSquareMeter * area;
+            oceanicBasalFluxSum += thermalCell.mantleToCrustHeatFluxWattsPerSquareMeter * area;
+        }
+    }
+    const bool thermalAndRadiogenicSplitPhysical =
+        state.crustRadiogenicPowerWatts >= 3.0e12 && state.crustRadiogenicPowerWatts <= 12.0e12 &&
+        continentalRadiogenicFluxSum >= 3.0e12 &&
+        continentalRadiogenicFluxSum > 0.70 * state.crustRadiogenicPowerWatts &&
+        state.mantleRadiogenicPowerWatts > 0.0 && std::abs(state.radiogenicBalanceRelativeResidual) < 1.0e-12 &&
+        continentalArea > 0.0 && oceanicArea > 0.0 &&
+        (continentalTemperatureSum / continentalArea) > (oceanicTemperatureSum / oceanicArea) &&
+        (continentalRadiogenicFluxSum / continentalArea) > 3.0 * (oceanicRadiogenicFluxSum / oceanicArea) &&
+        (continentalBasalFluxSum / continentalArea) < (oceanicBasalFluxSum / oceanicArea);
+    requireSimulationCondition(
+        failureCount, thermalAndRadiogenicSplitPhysical,
+        "4.5 Gyr continents concentrate 3-12 TW radiogenic HPE (<1e-12 drift), stay hotter than oceans, and blanket "
+        "basal mantle heat flux");
 
     // Verify bit-determinism and alternate seed 43 emergence.
     auto replay = initializeSecularThermalPlanet(configuration);

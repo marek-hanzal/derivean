@@ -61,7 +61,8 @@ template <typename ElementLookup>
         emptyReading.secularTotalCellCount == 0U && !emptyReading.probedSecularCellIndex.has_value() &&
         mismatchedReading.secularTotalCellCount == 0U && !mismatchedReading.probedSecularCellIndex.has_value();
 
-    // 2. Engaged secularThermal reading without a valid probed cell must clear ALL ten probe-cell secular rows to "--".
+    // 2. Engaged secularThermal reading without a valid probed cell must clear ALL twelve probe-cell secular rows to
+    // "--".
     auto missingProbeHudReading = baseReading;
     missingProbeHudReading.secularThermal = buildSecularThermalDiagnosticsReading(secularSample, glm::dvec3{0.0});
     hud.publishPlanetGenerationDiagnostics(missingProbeHudReading);
@@ -75,7 +76,9 @@ template <typename ElementLookup>
                                             element("probe-cell-tectonic-plate")->GetInnerRML() == "--" &&
                                             element("probe-cell-lithosphere-stress")->GetInnerRML() == "--" &&
                                             element("probe-cell-crust-composition")->GetInnerRML() == "--" &&
-                                            element("probe-cell-crust-age-density")->GetInnerRML() == "--";
+                                            element("probe-cell-crust-age-density")->GetInnerRML() == "--" &&
+                                            element("probe-cell-crust-thermal")->GetInnerRML() == "--" &&
+                                            element("probe-cell-mantle-basal-flux")->GetInnerRML() == "--";
 
     // 3. Transitioning a previously populated single-authority map onto an empty/mismatched state clears ALL stale
     // arrays (surface temperature, emission, geothermal, mantle, tectonics, crust, vectors, edges) and hides
@@ -92,7 +95,8 @@ template <typename ElementLookup>
         staleTransitionMap.mantleHorizontalVelocitiesMetersPerSecond.empty() &&
         staleTransitionMap.tectonicPlates.values.empty() && staleTransitionMap.lithosphereStress.values.empty() &&
         staleTransitionMap.crustType.values.empty() && staleTransitionMap.crustThickness.values.empty() &&
-        staleTransitionMap.crustAge.values.empty() && staleTransitionMap.cellIsContinentalCrust.empty() &&
+        staleTransitionMap.crustAge.values.empty() && staleTransitionMap.crustTemperature.values.empty() &&
+        staleTransitionMap.crustRadiogenicHeat.values.empty() && staleTransitionMap.cellIsContinentalCrust.empty() &&
         staleTransitionMap.crustEdgeBoundaryRoles.empty() && staleTransitionMap.continentalAreaFraction == 0.0 &&
         staleTransitionMap.cellPlateIdentifiers.empty() && staleTransitionMap.activeTectonicPlateCount == 0U &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, ThermalState) == nullptr &&
@@ -102,6 +106,8 @@ template <typename ElementLookup>
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, CrustType) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, CrustThickness) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, CrustAge) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, CrustTemperature) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(staleTransitionMap, CrustRadiogenicHeat) == nullptr &&
         staleTransitionMap.tangentVectorsAndStrengths.empty() && staleTransitionMap.edgeOverlayColorsAndWeights.empty();
 
     auto mismatchedTransitionMap = populatedSecularMap;
@@ -116,6 +122,8 @@ template <typename ElementLookup>
         mismatchedTransitionMap.tectonicPlates.values.empty() &&
         mismatchedTransitionMap.lithosphereStress.values.empty() && mismatchedTransitionMap.crustType.values.empty() &&
         mismatchedTransitionMap.crustThickness.values.empty() && mismatchedTransitionMap.crustAge.values.empty() &&
+        mismatchedTransitionMap.crustTemperature.values.empty() &&
+        mismatchedTransitionMap.crustRadiogenicHeat.values.empty() &&
         mismatchedTransitionMap.cellIsContinentalCrust.empty() &&
         mismatchedTransitionMap.crustEdgeBoundaryRoles.empty() &&
         mismatchedTransitionMap.continentalAreaFraction == 0.0 &&
@@ -124,8 +132,24 @@ template <typename ElementLookup>
         render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, MantleConvection) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, TectonicPlates) == nullptr &&
         render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, CrustType) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, CrustTemperature) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(mismatchedTransitionMap, CrustRadiogenicHeat) == nullptr &&
         mismatchedTransitionMap.tangentVectorsAndStrengths.empty() &&
         mismatchedTransitionMap.edgeOverlayColorsAndWeights.empty();
+
+    // Null target grid pointer on a previously populated map must ALSO clear ALL stale layers & interpolation flags.
+    auto nullGridTransitionMap = populatedSecularMap;
+    nullGridTransitionMap.secularLayersInterpolated = true;
+    nullGridTransitionMap.grid.reset();
+    render::world::attachSecularThermalLayers(secularSample, CrustTemperature, nullGridTransitionMap);
+    const bool nullGridClearedStale =
+        !nullGridTransitionMap.secularLayersInterpolated && nullGridTransitionMap.temperature.values.empty() &&
+        nullGridTransitionMap.crustTemperature.values.empty() &&
+        nullGridTransitionMap.crustRadiogenicHeat.values.empty() &&
+        render::world::selectPlanetSurfaceMapLayer(nullGridTransitionMap, CrustTemperature) == nullptr &&
+        render::world::selectPlanetSurfaceMapLayer(nullGridTransitionMap, CrustRadiogenicHeat) == nullptr &&
+        nullGridTransitionMap.tangentVectorsAndStrengths.empty() &&
+        nullGridTransitionMap.edgeOverlayColorsAndWeights.empty();
 
     hud.publishPlanetMap(true, GeothermalHeatFlux, staleTransitionMap, probedFineGridCellIndex, true);
     context->Update();
@@ -187,10 +211,10 @@ template <typename ElementLookup>
     hud.publishPlanetGenerationDiagnostics(baseReading);
     context->Update();
     return validProbeMatched && invalidDirectionsRejected && invalidStatesHandled && missingProbeClearedAllRows &&
-           emptyClearedStale && mismatchedClearedStale && emptyGeothermalHidesLegendAndFallsBack &&
-           mantleTemperatureWithFlowLabel && mantleTemperatureGradientFallbackLabel && tectonicPlateVelocityLabel &&
-           lithosphereStressFlowLabel && solidLabel && traceMushLabel && exactHalfPercentLabel && lockedMushLabel &&
-           magmaOceanLabel;
+           emptyClearedStale && mismatchedClearedStale && nullGridClearedStale &&
+           emptyGeothermalHidesLegendAndFallsBack && mantleTemperatureWithFlowLabel &&
+           mantleTemperatureGradientFallbackLabel && tectonicPlateVelocityLabel && lithosphereStressFlowLabel &&
+           solidLabel && traceMushLabel && exactHalfPercentLabel && lockedMushLabel && magmaOceanLabel;
 }
 
 } // namespace derivean::application::test

@@ -13,19 +13,6 @@
 
 namespace derivean::simulation::secularThermal {
 
-namespace {
-
-void clearCellConvectionVelocities(std::span<SecularThermalCellState> cells) noexcept {
-    for (auto& cell : cells) {
-        cell.mantleConvectionPotentialPascals = 0.0;
-        cell.mantleHorizontalVelocityMetersPerSecond = math::Vector3Double{0.0, 0.0, 0.0};
-        cell.mantleHorizontalSpeedMetersPerSecond = 0.0;
-        cell.mantleUpwellingVelocityMetersPerSecond = 0.0;
-    }
-}
-
-} // namespace
-
 bool evaluateCandidateMantleConvectionPotential(const sphere::VoronoiSphereGrid& grid,
                                                 const SecularThermalConfiguration& configuration,
                                                 std::span<const double> upperMantleTemperaturesKelvin,
@@ -120,85 +107,6 @@ bool evaluateCandidateMantleConvectionPotential(const sphere::VoronoiSphereGrid&
     }
     hasActiveFlowOut = true;
     return true;
-}
-
-void reconstructMantleConvectionVelocityField(const sphere::VoronoiSphereGrid& grid,
-                                              const MantleConvectionWorkspace& workspace, bool hasActiveFlow,
-                                              std::span<SecularThermalCellState> candidateCells,
-                                              double& rootMeanSquareSpeedMetersPerSecondOut,
-                                              double& maximumSpeedMetersPerSecondOut) noexcept {
-    const std::size_t cellCount = grid.totalCellCount;
-    const std::size_t edgeCount = grid.edges.size();
-    if (candidateCells.size() != cellCount || !std::isfinite(grid.totalSurfaceAreaSquareMeters) ||
-        grid.totalSurfaceAreaSquareMeters <= 0.0 ||
-        (hasActiveFlow && (workspace.preparedGridPointer != &grid || workspace.helmholtzSolution.size() != cellCount ||
-                           workspace.compactEdges.size() != edgeCount))) {
-        return;
-    }
-
-    // Update physical Arrhenius viscosity on every cell regardless of convection ablation.
-    for (auto& cell : candidateCells) {
-        cell.mantleDynamicViscosityPascalSeconds =
-            computeMantleDynamicViscosityPascalSeconds(cell.mantlePotentialTemperatureKelvin);
-    }
-
-    if (!hasActiveFlow) {
-        clearCellConvectionVelocities(candidateCells);
-        rootMeanSquareSpeedMetersPerSecondOut = 0.0;
-        maximumSpeedMetersPerSecondOut = 0.0;
-        return;
-    }
-
-    // 3. Reconstruct SCVT edge velocities, exact discrete upwelling divergence, and Perot (2000) / Ringler (2010)
-    // cell-center tangent velocity vectors using the single-owner edge-velocity helper.
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        auto& cell = candidateCells[cellIndex];
-        cell.mantleConvectionPotentialPascals = workspace.helmholtzSolution[cellIndex];
-        cell.mantleHorizontalVelocityMetersPerSecond = math::Vector3Double{0.0, 0.0, 0.0};
-        cell.mantleUpwellingVelocityMetersPerSecond = 0.0;
-    }
-
-    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        const auto& edge = grid.edges[edgeIndex];
-        const auto& compactEdge = workspace.compactEdges[edgeIndex];
-        auto& firstCell = candidateCells[compactEdge.firstCellIndex];
-        auto& secondCell = candidateCells[compactEdge.secondCellIndex];
-
-        const double edgeVelocity = computeMantleEdgeHorizontalVelocityFromInverseDistanceMetersPerSecond(
-            firstCell.mantleConvectionPotentialPascals, secondCell.mantleConvectionPotentialPascals,
-            firstCell.mantleDynamicViscosityPascalSeconds, secondCell.mantleDynamicViscosityPascalSeconds,
-            compactEdge.inverseCenterDistancePerMeter);
-        const double volumeFluxPerDepth = compactEdge.edgeLengthMeters * edgeVelocity;
-        firstCell.mantleUpwellingVelocityMetersPerSecond += volumeFluxPerDepth;
-        secondCell.mantleUpwellingVelocityMetersPerSecond -= volumeFluxPerDepth;
-
-        const double vectorWeight = 0.5 * edge.centerDistanceMeters * compactEdge.edgeLengthMeters * edgeVelocity;
-        firstCell.mantleHorizontalVelocityMetersPerSecond =
-            math::addVectors(firstCell.mantleHorizontalVelocityMetersPerSecond,
-                             math::scaleVector(edge.outwardTangentFromFirst, vectorWeight));
-        secondCell.mantleHorizontalVelocityMetersPerSecond =
-            math::addVectors(secondCell.mantleHorizontalVelocityMetersPerSecond,
-                             math::scaleVector(edge.outwardTangentFromSecond, -vectorWeight));
-    }
-
-    double speedSquaredAreaSum = 0.0;
-    double maximumSpeed = 0.0;
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        auto& cell = candidateCells[cellIndex];
-        const double inverseArea = grid.cellInverseAreasPerSquareMeter[cellIndex];
-        cell.mantleUpwellingVelocityMetersPerSecond *= upperMantleThicknessMeters * inverseArea;
-        const auto rawVelocity = math::scaleVector(cell.mantleHorizontalVelocityMetersPerSecond, inverseArea);
-        const auto tangentVelocity = math::projectOntoTangentPlane(rawVelocity, grid.cellDirections[cellIndex]);
-        const double speed = math::computeVectorLength(tangentVelocity);
-        cell.mantleHorizontalVelocityMetersPerSecond = tangentVelocity;
-        cell.mantleHorizontalSpeedMetersPerSecond = speed;
-        speedSquaredAreaSum += speed * speed * grid.cellAreasSquareMeters[cellIndex];
-        maximumSpeed = std::max(maximumSpeed, speed);
-    }
-
-    rootMeanSquareSpeedMetersPerSecondOut =
-        computeAreaWeightedRootMeanSquareSpeedMetersPerSecond(speedSquaredAreaSum, grid.totalSurfaceAreaSquareMeters);
-    maximumSpeedMetersPerSecondOut = maximumSpeed;
 }
 
 void commitMantleConvectionVelocityField(SecularThermalPlanetState& state, const MantleConvectionWorkspace& workspace,

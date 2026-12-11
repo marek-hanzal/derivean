@@ -36,7 +36,12 @@ namespace derivean::application {
         .meanGeothermalHeatFluxWattsPerSquareMeter = state.meanGeothermalHeatFluxWattsPerSquareMeter,
         .totalGeothermalPowerWatts = state.totalGeothermalPowerWatts,
         .meanMantleMeltFraction = state.meanMantleMeltFraction,
+        .meanCrustTemperatureKelvin = state.meanCrustTemperatureKelvin,
+        .meanMantleToCrustHeatFluxWattsPerSquareMeter = state.meanMantleToCrustHeatFluxWattsPerSquareMeter,
         .radiogenicPowerWatts = state.radiogenicPowerWatts,
+        .mantleRadiogenicPowerWatts = state.mantleRadiogenicPowerWatts,
+        .crustRadiogenicPowerWatts = state.crustRadiogenicPowerWatts,
+        .radiogenicBalanceRelativeResidual = state.radiogenicBalanceRelativeResidual,
         .coreMantleBoundaryTemperatureKelvin = state.core.coreMantleBoundaryTemperatureKelvin,
         .coreMantleBoundaryTotalPowerWatts = state.core.coreMantleBoundaryTotalPowerWatts,
         .innerCoreRadiusMeters = state.core.innerCoreRadiusMeters,
@@ -95,6 +100,8 @@ namespace derivean::application {
         .crustTotalOceanicBasaltMassKilograms = state.crust.massLedger.totalOceanicBasaltMassKilograms,
         .crustTotalContinentalFelsicMassKilograms = state.crust.massLedger.totalContinentalFelsicMassKilograms,
         .crustTotalSedimentMassKilograms = state.crust.massLedger.totalSedimentMassKilograms,
+        .crustTotalRadiogenicMassKilograms = state.crust.massLedger.totalCrustRadiogenicMassKilograms,
+        .crustRelativeRadiogenicBalanceResidual = state.crust.massLedger.relativeRadiogenicBalanceResidual,
         .crustMassBalanceResidualKilograms = state.crust.massLedger.massBalanceResidualKilograms,
         .crustRelativeMassBalanceResidual = state.crust.massLedger.relativeMassBalanceResidual,
         .crustMaximumSubstepRelativeMassResidual = state.crust.massLedger.maximumSubstepRelativeMassResidual,
@@ -118,6 +125,7 @@ namespace derivean::application {
                 reading.probedMantlePotentialTemperatureKelvin = cell.mantlePotentialTemperatureKelvin;
                 reading.probedLowerMantlePotentialTemperatureKelvin = cell.lowerMantlePotentialTemperatureKelvin;
                 reading.probedGeothermalHeatFluxWattsPerSquareMeter = cell.geothermalHeatFluxWattsPerSquareMeter;
+                reading.probedMantleToCrustHeatFluxWattsPerSquareMeter = cell.mantleToCrustHeatFluxWattsPerSquareMeter;
                 reading.probedMantleMeltFraction = cell.mantleMeltFraction;
                 reading.probedThermalLithosphereThicknessMeters = cell.thermalLithosphereThicknessMeters;
                 reading.probedMantleDynamicViscosityPascalSeconds = cell.mantleDynamicViscosityPascalSeconds;
@@ -144,6 +152,11 @@ namespace derivean::application {
                         cellCrust.hotspotVolcanicFluxKilogramsPerSquareMeterSecond;
                     reading.probedArcMagmatismFluxKilogramsPerSquareMeterSecond =
                         cellCrust.arcMagmatismFluxKilogramsPerSquareMeterSecond;
+                    reading.probedCrustMeanTemperatureKelvin = cellCrust.crustMeanTemperatureKelvin;
+                    reading.probedCrustRadiogenicHeatFluxWattsPerSquareMeter =
+                        cellCrust.crustRadiogenicHeatFluxWattsPerSquareMeter;
+                    reading.probedSlabCoolingHeatFluxWattsPerSquareMeter =
+                        cellCrust.slabCoolingHeatFluxWattsPerSquareMeter;
                 }
             }
         }

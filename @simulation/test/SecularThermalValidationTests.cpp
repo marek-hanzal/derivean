@@ -22,25 +22,47 @@ namespace {
 using namespace secularThermal;
 
 [[nodiscard]] bool hasClosedLedgerAndIndependentEnergy(const SecularThermalPlanetState& state) noexcept {
-    double mantleAndSkinEnergyJoules = 0.0;
+    double mantleCrustAndSkinEnergyJoules = 0.0;
+    double totalSilicateMassKilograms = 0.0;
+    double totalRadiogenicMassKilograms = 0.0;
+    const double lowerMantleColumnMass =
+        lowerMantleMassFraction * (mantleTotalMassKilograms / state.grid->totalSurfaceAreaSquareMeters);
+    const bool hasCrust = state.crust.cells.size() == state.cells.size();
     for (std::size_t cellIndex = 0U; cellIndex < state.cells.size(); ++cellIndex) {
         const auto& cell = state.cells[cellIndex];
-        const double columnEnthalpy =
-            cell.upperMantleColumnEnthalpyJoulesPerSquareMeter + cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter;
-        mantleAndSkinEnergyJoules +=
-            (columnEnthalpy + surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin * cell.surfaceTemperatureKelvin) *
-            state.grid->cellAreasSquareMeters[cellIndex];
+        const double area = state.grid->cellAreasSquareMeters[cellIndex];
+        const double crustEnthalpy =
+            hasCrust ? state.crust.cells[cellIndex].crustColumnEnthalpyJoulesPerSquareMeter : 0.0;
+        const double crustMass = hasCrust ? (state.crust.cells[cellIndex].oceanicBasaltMassPerSquareMeter +
+                                             state.crust.cells[cellIndex].continentalFelsicMassPerSquareMeter +
+                                             state.crust.cells[cellIndex].sedimentMassPerSquareMeter)
+                                          : 0.0;
+        const double crustRadiogenic = hasCrust ? state.crust.cells[cellIndex].crustRadiogenicMassPerSquareMeter : 0.0;
+        const double columnEnthalpy = cell.upperMantleColumnEnthalpyJoulesPerSquareMeter +
+                                      cell.lowerMantleColumnEnthalpyJoulesPerSquareMeter + crustEnthalpy;
+        mantleCrustAndSkinEnergyJoules +=
+            (columnEnthalpy + surfaceSkinHeatCapacityJoulesPerSquareMeterKelvin * cell.surfaceTemperatureKelvin) * area;
+        totalSilicateMassKilograms +=
+            (cell.upperMantleColumnMassKilogramsPerSquareMeter + lowerMantleColumnMass + crustMass) * area;
+        totalRadiogenicMassKilograms += (cell.upperMantleRadiogenicMassPerSquareMeter +
+                                         cell.lowerMantleRadiogenicMassPerSquareMeter + crustRadiogenic) *
+                                        area;
     }
-    const double independentTotalEnergy = mantleAndSkinEnergyJoules + state.core.coreEnthalpyJoules;
+    const double independentTotalEnergy = mantleCrustAndSkinEnergyJoules + state.core.coreEnthalpyJoules;
     const double independentMismatch = std::abs(independentTotalEnergy - state.ledger.currentTotalEnergyJoules) /
                                        std::max(std::abs(independentTotalEnergy), 1.0);
+    const double independentMassMismatch =
+        std::abs(totalSilicateMassKilograms - mantleTotalMassKilograms) / mantleTotalMassKilograms;
+    const double independentRadiogenicMismatch =
+        std::abs(totalRadiogenicMassKilograms - mantleTotalMassKilograms) / mantleTotalMassKilograms;
     return state.ledger.allSubstepsWithinEnergyTolerance && state.ledger.energyBalanceWithinTolerance &&
            std::abs(state.ledger.relativeEnergyBalanceResidual) < 1.0e-11 &&
            state.ledger.accumulatedAbsoluteRelativeEnergyResidual < 1.0e-11 &&
            state.ledger.maximumSubstepRelativeEnergyResidual < 1.0e-11 &&
            state.ledger.accumulatedAbsoluteSubstepEnergyResidualJoules >=
                state.ledger.maximumSubstepAbsoluteEnergyResidualJoules &&
-           independentMismatch < 1.0e-14;
+           independentMismatch < 1.0e-14 && independentMassMismatch < 1.0e-12 &&
+           independentRadiogenicMismatch < 1.0e-12;
 }
 
 [[nodiscard]] bool hasValidPresentDayBenchmarks(const SecularThermalPlanetState& state) noexcept {
@@ -118,9 +140,9 @@ void verifyGeologicalEonWaypointsAndPerStepConservation(int& failureCount) {
         snapshots[2U].coreBoundaryTemperatureKelvin < snapshots[1U].coreBoundaryTemperatureKelvin &&
         snapshots[3U].coreBoundaryTemperatureKelvin < snapshots[2U].coreBoundaryTemperatureKelvin &&
         snapshots[4U].coreBoundaryTemperatureKelvin < snapshots[3U].coreBoundaryTemperatureKelvin;
-    // Post-lockup upper mantle reheats to an Archean radiogenic peak, then cools monotonically through Proterozoic &
-    // Phanerozoic.
-    const bool mantleTrajectoryValid = snapshots[1U].mantleTemperatureKelvin > snapshots[0U].mantleTemperatureKelvin &&
+    // Primordial quenched basalt buffers the post-lockup quench so Hadean mantle stays hot (~1,800-2,050 K at 10 Myr)
+    // and cools monotonically from Archean through Proterozoic and Phanerozoic toward modern terrestrial temperatures.
+    const bool mantleTrajectoryValid = snapshots[0U].mantleTemperatureKelvin >= 1700.0 &&
                                        snapshots[1U].mantleTemperatureKelvin > snapshots[2U].mantleTemperatureKelvin &&
                                        snapshots[2U].mantleTemperatureKelvin > snapshots[3U].mantleTemperatureKelvin &&
                                        snapshots[3U].mantleTemperatureKelvin > snapshots[4U].mantleTemperatureKelvin;

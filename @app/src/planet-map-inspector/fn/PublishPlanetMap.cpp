@@ -1,7 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "planet-map-inspector/fn/PublishCrustMapLegend.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
-#include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 #include "ui/overlay/constant/OrbitalOverlaySelectors.hpp"
@@ -12,6 +12,39 @@
 #include <string>
 
 namespace derivean::application::ui {
+namespace {
+
+[[nodiscard]] glm::vec3 samplePlanetMapLegendSwatchColor(engine::camera::OrbitalDiagnosticOverlayMode mode,
+                                                         const render::world::PlanetSurfaceMapLayer& layer,
+                                                         bool hasSolidCrust, int swatchIndex,
+                                                         double uniformFraction) noexcept {
+    using enum engine::camera::OrbitalDiagnosticOverlayMode;
+    const double fraction = layer.maximum > layer.minimum ? uniformFraction : 0.5;
+    if (mode == TectonicPlates) {
+        return render::world::tectonicPlateColor(static_cast<std::uint32_t>(swatchIndex + 1));
+    }
+    if (mode == MantleConvection) {
+        return render::world::divergingConvectionColor(fraction);
+    }
+    if (mode == CrustType) {
+        return hasSolidCrust ? render::world::crustCompositionColor(uniformFraction)
+                             : render::world::moltenCrustPlaceholderColor;
+    }
+    if (mode == CrustAge) {
+        return hasSolidCrust ? render::world::crustAgeRampColor(layer.maximum > 1.0e-9 ? uniformFraction : 0.0)
+                             : render::world::moltenCrustPlaceholderColor;
+    }
+    if (mode == CrustTemperature) {
+        return hasSolidCrust ? render::world::surfaceMapColor(fraction) : render::world::moltenCrustPlaceholderColor;
+    }
+    if (mode == CrustRadiogenicHeat) {
+        return hasSolidCrust ? render::world::surfaceMapColor(layer.maximum > 1.0e-12 ? uniformFraction : 0.0)
+                             : render::world::moltenCrustPlaceholderColor;
+    }
+    return render::world::surfaceMapColor(fraction);
+}
+
+} // namespace
 
 void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
                                      const render::world::PlanetSurfaceMap& map, std::size_t localCellIndex,
@@ -41,7 +74,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         }
     }
     if (auto* vectorsButton = document_->GetElementById("planet-grid-toggle-vectors")) {
-        const bool isCrustOverlay = mode == CrustType || mode == CrustThickness || mode == CrustAge;
+        const bool isCrustOverlay = isCrustDiagnosticOverlayMode(mode);
         const bool showPlateVelocity =
             (mode == TectonicPlates && !map.tectonicPlates.values.empty()) || (isCrustOverlay && layer != nullptr);
         const bool showMantleFlow =
@@ -64,7 +97,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     }
     const double localValue = localCellIndex < layer->values.size() ? layer->values[localCellIndex] : 0.0;
     const char* locationPrefix = map.secularLayersInterpolated ? "Interpolated" : "Here";
-    if (mode == GeothermalHeatFlux) {
+    if (publishCrustMapLegend(*document_, mode, map, *layer, localCellIndex, localValue, locationPrefix)) {
+        // Crust overlay legends are published by the dedicated helper.
+    } else if (mode == GeothermalHeatFlux) {
         const bool highFluxWatts = std::abs(layer->maximum) >= 1000.0;
         const double displayScale = highFluxWatts ? 1.0e-3 : 1.0;
         const char* valueFormat = highFluxWatts ? "%.1f W/m²" : "%.2f mW/m²";
@@ -117,47 +152,6 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementNumber(*document_, "surface-map-range", "Δ %.1f MPa", layer->maximum - layer->minimum);
         setDocumentElementText(*document_, "surface-map-here",
                                std::format("{} {:.1f} MPa", locationPrefix, localValue).c_str());
-    } else if (mode == CrustType) {
-        const double localThicknessKilometers =
-            localCellIndex < map.crustThickness.values.size() ? map.crustThickness.values[localCellIndex] : 0.0;
-        const bool hasSolidCrust = map.crustThickness.maximum >= 1.0e-3;
-        const std::string rangeText = hasSolidCrust
-                                          ? std::format("Continental {:.1f}%", map.continentalAreaFraction * 100.0)
-                                          : std::string("No solid crust");
-        const bool localIsContinental =
-            localCellIndex < map.cellIsContinentalCrust.size() && map.cellIsContinentalCrust[localCellIndex] != 0U;
-        const char* kindLabel = localIsContinental ? "Continental" : (localValue >= 20.0 ? "Arc / shelf" : "Oceanic");
-        const std::string localText = localThicknessKilometers < 1.0e-3
-                                          ? std::string("Molten · 0.0 km")
-                                          : std::format("{} {} · {:.0f}%", locationPrefix, kindLabel, localValue);
-        setDocumentElementText(*document_, "surface-map-scale-title", "Crust type");
-        setDocumentElementText(*document_, "surface-map-minimum", "0% oceanic");
-        setDocumentElementText(*document_, "surface-map-maximum", "100% continental");
-        setDocumentElementText(*document_, "surface-map-range", rangeText.c_str());
-        setDocumentElementText(*document_, "surface-map-here", localText.c_str());
-    } else if (mode == CrustThickness) {
-        setDocumentElementText(*document_, "surface-map-scale-title", "Crust thickness");
-        setDocumentElementNumber(*document_, "surface-map-minimum", "%.1f km", layer->minimum);
-        setDocumentElementNumber(*document_, "surface-map-maximum", "%.1f km", layer->maximum);
-        setDocumentElementNumber(*document_, "surface-map-range", "Δ %.1f km", layer->maximum - layer->minimum);
-        setDocumentElementText(*document_, "surface-map-here",
-                               std::format("{} {:.1f} km", locationPrefix, localValue).c_str());
-    } else if (mode == CrustAge) {
-        const double localThicknessKilometers =
-            localCellIndex < map.crustThickness.values.size() ? map.crustThickness.values[localCellIndex] : 0.0;
-        const bool hasSolidCrust = map.crustThickness.maximum >= 1.0e-3;
-        const std::string rangeText = hasSolidCrust
-                                          ? std::format("Observed {:.1f}–{:.1f} Myr", layer->minimum, layer->maximum)
-                                          : std::string("No solid crust");
-        const std::string localText = localThicknessKilometers < 1.0e-3
-                                          ? std::string("Molten · 0.0 Myr")
-                                          : std::format("{} {:.1f} Myr", locationPrefix, localValue);
-        // Map colors anchor 0.0 Myr at swatch 0 (crimson) through layer->maximum at swatch N-1 (violet).
-        setDocumentElementText(*document_, "surface-map-scale-title", "Crust age (log)");
-        setDocumentElementText(*document_, "surface-map-minimum", "0.0 Myr");
-        setDocumentElementNumber(*document_, "surface-map-maximum", "%.1f Myr", layer->maximum);
-        setDocumentElementText(*document_, "surface-map-range", rangeText.c_str());
-        setDocumentElementText(*document_, "surface-map-here", localText.c_str());
     } else {
         setDocumentElementText(*document_, "surface-map-scale-title", "Surface temperature");
         setDocumentElementNumber(*document_, "surface-map-minimum", "%.3f K", layer->minimum);
@@ -168,25 +162,11 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     }
     auto* ramp = document_->GetElementById("surface-map-ramp");
     const int swatchCount = ramp->GetNumChildren();
-    const bool hasSolidCrust = map.crustThickness.maximum >= 1.0e-3;
-    constexpr glm::vec3 moltenPlaceholderColor{0.18f, 0.16f, 0.20f};
+    const bool hasSolidCrust = map.crustThickness.maximum >= render::world::minimumVisibleCrustThicknessKilometers;
     for (int swatchIndex = 0; swatchIndex < swatchCount; ++swatchIndex) {
         const double uniformFraction = swatchCount > 1 ? static_cast<double>(swatchIndex) / (swatchCount - 1) : 0.5;
-        const double fraction = layer->maximum > layer->minimum ? uniformFraction : 0.5;
         const auto color =
-            (mode == TectonicPlates
-                 ? render::world::tectonicPlateColor(static_cast<std::uint32_t>(swatchIndex + 1))
-                 : (mode == MantleConvection
-                        ? render::world::divergingConvectionColor(fraction)
-                        : (mode == CrustType
-                               ? (hasSolidCrust ? render::world::crustCompositionColor(uniformFraction)
-                                                : moltenPlaceholderColor)
-                               : (mode == CrustAge
-                                      ? (hasSolidCrust ? render::world::crustAgeRampColor(
-                                                             layer->maximum > 1.0e-9 ? uniformFraction : 0.0)
-                                                       : moltenPlaceholderColor)
-                                      : render::world::surfaceMapColor(fraction))))) *
-            255.0f;
+            samplePlanetMapLegendSwatchColor(mode, *layer, hasSolidCrust, swatchIndex, uniformFraction) * 255.0f;
         char background[8];
         std::snprintf(background, sizeof(background), "#%02x%02x%02x", static_cast<unsigned>(std::lround(color.r)),
                       static_cast<unsigned>(std::lround(color.g)), static_cast<unsigned>(std::lround(color.b)));
