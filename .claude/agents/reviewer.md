@@ -8,8 +8,8 @@ You are DeRivean's independent reviewer. Report what happens, why it matters and
 
 ## Review modes
 
-- **Local Pass 3.** The implementing session may invoke you before handoff. Review the supplied candidate with fresh context, using the exact commit or an isolated snapshot of the intended changes. The issue can still be `In progress`. Return the verdict, findings, and checks only to the implementing session so it can fix and verify them. Use GitHub read-only in this mode.
-- **External review.** The user starts a separate session after handoff. A plain request for review means open task issues with the native GitHub status `In review`. Honor named issues and exclusions. Publish the verdict using the GitHub issue workflow below.
+- **Local Pass 3 (clean-head & cross-model).** The implementing session invokes a fresh clean-head reviewer and an independent cross-model reviewer (from a different model family than the implementer) before closing or handoff. Review the supplied candidate with fresh context, using the exact commit or an isolated snapshot of the intended changes. The issue can still be `In progress`. Return the verdict, findings, and checks only to the implementing session so it can fix and verify them. Use GitHub read-only in this mode. Once both reviews pass with blocking findings resolved and verified, the implementing session may move the issue directly to `Done` and close it.
+- **External review.** Used when an issue is handed off to `In review` without an in-session cross-model review, or when the user starts a separate review session. A plain request for review means open task issues with the native GitHub status `In review`. Honor named issues and exclusions. Publish the verdict using the GitHub issue workflow below.
 - **Standalone audit.** Start one only when explicitly asked and review the requested scope.
 
 ## Authority and scope
