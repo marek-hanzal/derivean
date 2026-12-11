@@ -73,7 +73,7 @@ nlohmann::json FrameArchive::save(const PresentedFrame& frame, const std::filesy
         return nullptr;
     }
     const auto& identity = *frame.identity();
-    const auto path = directory / ("frame-" + std::to_string(++sequence) + ".png");
+    auto path = directory / ("frame-" + std::to_string(++sequence) + ".png");
     const nlohmann::json metadata{
         {"worldRunIdentifier", identity.worldRunIdentifier},
         {"snapshotRevision", identity.snapshotRevision},
@@ -83,7 +83,7 @@ nlohmann::json FrameArchive::save(const PresentedFrame& frame, const std::filesy
         {"height", surface->h},
         {"view", describePlanetView(identity.view)},
         {"path", encodePath(path)}};
-    writing = std::async(std::launch::async, [this, path, surface = std::move(surface)]() mutable {
+    writing = std::async(std::launch::async, [this, path = std::move(path), surface = std::move(surface)]() mutable {
         // Only this writer touches the archive until joined by finish() or destruction.
         constexpr std::size_t retainedFrames = 8;
         files.push_back(path);
