@@ -15,6 +15,7 @@ bool verifyThermalGlobePlayerMarker(int drawableHeight, const RenderFrame& rende
                                     const UnmapPixels& unmapPixels) {
     engine::camera::CameraState camera{};
     camera.orbitalAzimuthRadians = 0.0f;
+    camera.orbitalUnlitEnabled = true;
     camera.orbitalElevationRadians = 0.0f;
     using render::world::SurfaceLocationMarker;
     const SurfaceLocationMarker northward{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}};
@@ -43,7 +44,7 @@ bool verifyThermalGlobePlayerMarker(int drawableHeight, const RenderFrame& rende
                std::abs(verticalSum) <= 2.0 * coveredPixels;
     };
     const auto redHeight = [&](const engine::camera::CameraState& view) {
-        if (!renderFrame(view, 4000.0f, nullptr, false, northward)) {
+        if (!renderFrame(view, nullptr, false, northward)) {
             return 0;
         }
         int height = 0;
@@ -57,12 +58,12 @@ bool verifyThermalGlobePlayerMarker(int drawableHeight, const RenderFrame& rende
         unmapPixels();
         return height;
     };
-    if (!renderFrame(camera, 4000.0f)) {
+    if (!renderFrame(camera)) {
         return false;
     }
     const auto uncoveredNotch = readPixel(0, 26);
     unmapPixels();
-    if (!renderFrame(camera, 4000.0f, nullptr, false, northward)) {
+    if (!renderFrame(camera, nullptr, false, northward)) {
         return false;
     }
     const bool shape = isRed(readPixel(10, 0)) && isBlack(readPixel(-10, 0)) && isBlack(readPixel(18, 0)) &&
@@ -79,7 +80,7 @@ bool verifyThermalGlobePlayerMarker(int drawableHeight, const RenderFrame& rende
 
     const SurfaceLocationMarker eastward{northward.surfaceDirection, {0.0, 0.0, -1.0}};
     const auto followsEastwardHeading = [&](const engine::camera::CameraState& view) {
-        if (!renderFrame(view, 4000.0f, nullptr, false, eastward)) {
+        if (!renderFrame(view, nullptr, false, eastward)) {
             return false;
         }
         const bool turned = isRed(readPixel(4, 12)) && isBlack(readPixel(14, -4)) && centeredOnPlayer();
@@ -89,7 +90,7 @@ bool verifyThermalGlobePlayerMarker(int drawableHeight, const RenderFrame& rende
     const bool globeTurns = followsEastwardHeading(camera);
 
     const auto redWidth = [&](const SurfaceLocationMarker& marker, int centerColumn) {
-        if (!renderFrame(camera, 4000.0f, nullptr, false, marker)) {
+        if (!renderFrame(camera, nullptr, false, marker)) {
             return -1;
         }
         int width = 0;

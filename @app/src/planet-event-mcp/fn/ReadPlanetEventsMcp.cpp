@@ -8,7 +8,7 @@
 
 namespace derivean::application {
 
-nlohmann::json readPlanetEventsMcp(std::span<const engine::planetEvent::PlanetEvent> events, std::uint64_t impactSeed,
+nlohmann::json readPlanetEventsMcp(std::span<const engine::planetEvent::PlanetEvent> events, std::uint64_t seed,
                                    std::uint64_t worldRunIdentifier, std::uint64_t snapshotRevision,
                                    const simulation::time::SimulationClock& observedClock,
                                    double minimumDisplacementMeters,
@@ -37,7 +37,7 @@ nlohmann::json readPlanetEventsMcp(std::span<const engine::planetEvent::PlanetEv
     return {
         {"worldRunIdentifier", worldRunIdentifier},
         {"snapshotRevision", snapshotRevision},
-        {"impactSeed", std::to_string(impactSeed)},
+        {"seed", std::to_string(seed)},
         {"observedAtSeconds", simulation::time::toApproximateTotalSeconds(observedClock)},
         {"observedClock",
          {

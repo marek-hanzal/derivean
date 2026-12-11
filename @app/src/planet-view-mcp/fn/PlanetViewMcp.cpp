@@ -28,8 +28,6 @@ json planetViewProperties() {
               {"description", "Projection remembered on the surface. Requires projection=surface."}}},
             {"layer", {{"type", "string"}, {"enum", std::move(layers)}}},
             {"voronoi", {{"type", "boolean"}}},
-            {"vectors", {{"type", "boolean"}}},
-            {"edges", {{"type", "boolean"}}},
             {"hudVisible", {{"type", "boolean"}}}};
 }
 
@@ -40,8 +38,6 @@ json describePlanetView(const PlanetView& view) {
     json settings{{"projection", view.mapOpen ? mapProjection : "surface"},
                   {"layer", layer == selectors.end() ? std::string_view{} : layerName(*layer)},
                   {"voronoi", view.voronoi},
-                  {"vectors", view.vectors},
-                  {"edges", view.edges},
                   {"hudVisible", view.hudVisible}};
     if (!view.mapOpen) {
         settings["mapProjection"] = mapProjection;
@@ -88,10 +84,6 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
             mapSetting = true;
             if (key == "voronoi") {
                 view.voronoi = value.get<bool>();
-            } else if (key == "vectors") {
-                view.vectors = value.get<bool>();
-            } else if (key == "edges") {
-                view.edges = value.get<bool>();
             } else {
                 return {.errorMessage = "Unknown view setting."};
             }

@@ -16,14 +16,10 @@ uint readCellNeighborIndex(GlobeVoronoiCellRecord cell, uint neighborSlot) {
     return neighborSlot < 4u ? cell.neighborCellsLow[neighborSlot] : cell.neighborCellsHighAndCount[neighborSlot - 4u];
 }
 
-uint readCellIncidentEdgeIndex(GlobeVoronoiCellRecord cell, uint neighborSlot) {
-    return neighborSlot < 4u ? cell.incidentEdgesLow[neighborSlot] : cell.incidentEdgesHigh[neighborSlot - 4u];
-}
-
 // O(log N) hierarchical geodesic descent followed by Delaunay triangle walking
 // (Devillers, Pion & Teillaud 2002) and 1-ring Voronoi verification.
 uint locateThermalGlobeRegion(float3 direction) {
-    const uint totalCellCount = uniforms.regionalGridCountsAndFlags.x;
+    const uint totalCellCount = uniforms.regionalGridCounts.x;
     if (totalCellCount == 0u) {
         return 0u;
     }

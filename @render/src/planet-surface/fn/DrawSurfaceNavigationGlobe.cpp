@@ -4,14 +4,14 @@
 
 namespace derivean::render::world {
 
-bool PlanetSurfaceRenderer::drawNavigationGlobe(
-    SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, const engine::camera::CameraState& camera,
-    float aspectRatio, float temperatureKelvin, float emissivity, std::optional<SurfaceLocationMarker> playerMarker,
-    const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid,
-    const SpaceSkyLayout& skyLayout, bool showVectorOverlay, bool showEdgeOverlay) {
+bool PlanetSurfaceRenderer::drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
+                                                const engine::camera::CameraState& camera, float aspectRatio,
+                                                std::optional<SurfaceLocationMarker> playerMarker,
+                                                const PlanetSurfaceMap& map,
+                                                engine::camera::OrbitalDiagnosticOverlayMode mapMode,
+                                                bool showRegionGrid, const SpaceSkyLayout& skyLayout) {
     return drawThermalGlobe(commands, colorTarget, globePipeline_, sky_, globeStorageBuffers_, camera, aspectRatio,
-                            temperatureKelvin, emissivity, skyLayout, playerMarker, &map, mapMode, showRegionGrid,
-                            showVectorOverlay, showEdgeOverlay);
+                            skyLayout, playerMarker, &map, mapMode, showRegionGrid);
 }
 
 } // namespace derivean::render::world

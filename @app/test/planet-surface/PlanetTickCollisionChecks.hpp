@@ -1,8 +1,8 @@
 #pragma once
 
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
-#include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
-#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
+#include "planet/constant/PlanetConstants.hpp"
+#include "planet/fn/PlanetState.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -22,19 +22,18 @@ namespace derivean::application::test {
 // non-settling interval independently of Jolt's particular edge response.
 inline bool verifyBoundedPlanetTick(bool highFall) {
     using namespace engine::surfaceExplorer;
-    using namespace simulation::secularThermal;
+    using namespace simulation::planet;
     using namespace simulation::time;
     SurfacePlayerCollision collision;
-    SurfaceCoolingWorker worker;
+    PlanetStepWorker worker;
     SurfaceTeleport teleport;
     PlanetSurfaceSessionState session;
-    session.coolingWorker = &worker;
+    session.planetWorker = &worker;
     session.collision = &collision;
     session.teleport = &teleport;
     session.hasLanded = true;
-    session.orbitConfiguration = simulation::astronomy::makePostImpactOrbitConfiguration();
-    session.secularThermalState = initializeSecularThermalPlanet({});
-    const auto& grid = session.secularThermalState.grid;
+    session.planetState = initializePlanet().value();
+    const auto& grid = session.planetState.grid;
     const auto& edge = grid->edges.front();
     const auto direction = [](auto point) {
         return glm::dvec3{point.coordinateX, point.coordinateY, point.coordinateZ};
@@ -60,8 +59,8 @@ inline bool verifyBoundedPlanetTick(bool highFall) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     int movementWakes = 0;
     while (session.computing && movementWakes < 257 && std::chrono::steady_clock::now() < deadline) {
-        pollPlanetCoolingWorker(session);
-        if (session.pendingPublication || !session.computing) {
+        pollPlanetStep(session);
+        if (!session.pendingMotion || session.pendingMotion->completedIntervals > 0) {
             ++movementWakes;
         } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -81,7 +80,7 @@ inline bool verifyBoundedPlanetTick(bool highFall) {
            areSimulationClocksEqual(session.timeline.confirmedClock, {}) &&
            session.explorer.chartMeters == initial.chartMeters &&
            session.explorer.altitudeMeters == initial.altitudeMeters &&
-           session.explorer.radialVelocityMetersPerSecond == 0.0 && session.secularThermalState.elapsedSeconds == 0.0;
+           session.explorer.radialVelocityMetersPerSecond == 0.0 && session.planetState.clock.epochSeconds == 0.0;
 }
 
 } // namespace derivean::application::test

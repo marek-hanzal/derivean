@@ -40,16 +40,14 @@ bool verifyVoronoiGlobeStorage(const render::device::GraphicsDevice& graphicsDev
     double lastFrameMilliseconds = 0.0;
 
     const auto renderAndReadback = [&](const engine::camera::CameraState& camera,
-                                       const render::world::PlanetSurfaceMap& map, bool showGrid, bool showVectors,
-                                       bool showEdges) -> bool {
+                                       const render::world::PlanetSurfaceMap& map, bool showGrid) -> bool {
         auto* drawCommands = SDL_AcquireGPUCommandBuffer(device);
         if (drawCommands == nullptr) {
             return false;
         }
         if (!render::world::drawThermalGlobe(drawCommands, readbackTarget.colorTexture(), pipeline, textures,
-                                             storageBuffers, camera, aspectRatio, 300.0f, 1.0f, skyLayout, std::nullopt,
-                                             &map, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, showGrid,
-                                             showVectors, showEdges)) {
+                                             storageBuffers, camera, aspectRatio, skyLayout, std::nullopt, &map,
+                                             engine::camera::OrbitalDiagnosticOverlayMode::CellArea, showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
             storageBuffers.finishSubmission(false);
             return false;
@@ -75,7 +73,7 @@ bool verifyVoronoiGlobeStorage(const render::device::GraphicsDevice& graphicsDev
             const render::world::PlanetSurfaceMap& encodedMap, std::uint32_t startRow, std::uint32_t endRow,
             std::uint32_t rowStep, std::uint32_t startColumn, std::uint32_t endColumn, std::uint32_t columnStep,
             bool skipCenterMeridian, std::size_t& checkedOut, std::size_t& mismatchesOut) -> bool {
-        if (!renderAndReadback(camera, encodedMap, false, false, false)) {
+        if (!renderAndReadback(camera, encodedMap, false)) {
             return false;
         }
         checkedOut = 0U;
@@ -116,8 +114,12 @@ bool verifyVoronoiGlobeStorage(const render::device::GraphicsDevice& graphicsDev
     const auto verifySubdivisionExactMatch = [&](std::uint32_t subdivisionLevel, std::uint64_t revision,
                                                  bool testCancelledFirstUpload) -> bool {
         const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-            subdivisionLevel, simulation::secularThermal::planetReferenceRadiusMeters);
-        const auto encodedMap = buildIndexEncodedGlobeMap(grid, revision);
+            subdivisionLevel, simulation::planet::planetReferenceRadiusMeters);
+        auto encodedMap = render::world::buildPlanetSurfaceMap(grid, revision, 1U, revision);
+        if (!verifyNativeCellAreas(*grid, encodedMap, revision)) {
+            return false;
+        }
+        encodeGlobeCellIndices(encodedMap);
 
         engine::camera::CameraState sphereCamera{};
         sphereCamera.orbitalDistanceUnits = 16.0f;
@@ -131,8 +133,8 @@ bool verifyVoronoiGlobeStorage(const render::device::GraphicsDevice& graphicsDev
             }
             const bool recorded = render::world::drawThermalGlobe(
                 cancelledCommands, readbackTarget.colorTexture(), pipeline, textures, storageBuffers, sphereCamera,
-                aspectRatio, 300.0f, 1.0f, skyLayout, std::nullopt, &encodedMap,
-                engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, false, false, false);
+                aspectRatio, skyLayout, std::nullopt, &encodedMap,
+                engine::camera::OrbitalDiagnosticOverlayMode::CellArea, false);
             SDL_CancelGPUCommandBuffer(cancelledCommands);
             storageBuffers.finishSubmission(false);
             if (!recorded) {
@@ -164,116 +166,15 @@ bool verifyVoronoiGlobeStorage(const render::device::GraphicsDevice& graphicsDev
     };
 
     const bool coarseMatched =
-        verifySubdivisionExactMatch(simulation::sphere::coarsePostImpactSubdivisionLevel, 1U, false);
+        verifySubdivisionExactMatch(simulation::sphere::coarsePlanetarySubdivisionLevel, 1U, false);
     const bool standardMatched =
         verifySubdivisionExactMatch(simulation::sphere::standardPlanetarySubdivisionLevel, 2U, false);
     const bool backToCoarse =
-        verifySubdivisionExactMatch(simulation::sphere::coarsePostImpactSubdivisionLevel, 3U, false);
+        verifySubdivisionExactMatch(simulation::sphere::coarsePlanetarySubdivisionLevel, 3U, false);
     const bool highDetailCancelledRetryMatched =
         verifySubdivisionExactMatch(simulation::sphere::highDetailPlanetarySubdivisionLevel, 4U, true);
 
-    const auto standardGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::standardPlanetarySubdivisionLevel, simulation::secularThermal::planetReferenceRadiusMeters);
-    const auto highDetailGrid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::highDetailPlanetarySubdivisionLevel,
-        simulation::secularThermal::planetReferenceRadiusMeters);
-    render::world::PlanetSurfaceMap projectedStandardMap{};
-    render::world::PlanetSurfaceMap projectedHighDetailMap{};
-    const bool projectionValid = verifyProjectedMapAndGradientContracts(standardGrid, highDetailGrid,
-                                                                        projectedStandardMap, projectedHighDetailMap);
-    engine::camera::CameraState timingCamera{};
-    timingCamera.orbitalDistanceUnits = 16.0f;
-    if (!renderAndReadback(timingCamera, projectedStandardMap, true, true, true)) {
-        return false;
-    }
-    unmapPixels();
-    if (!renderAndReadback(timingCamera, projectedStandardMap, true, true, true)) {
-        return false;
-    }
-    const double standardAllOverlaysMilliseconds = lastFrameMilliseconds;
-    unmapPixels();
-    if (!renderAndReadback(timingCamera, projectedHighDetailMap, true, true, true)) {
-        return false;
-    }
-    unmapPixels();
-    if (!renderAndReadback(timingCamera, projectedHighDetailMap, true, true, true)) {
-        return false;
-    }
-    const double highDetailAllOverlaysMilliseconds = lastFrameMilliseconds;
-    unmapPixels();
-
-    const auto overlayMap = buildSyntheticSingleCellOverlayMap(standardGrid, 200U);
-    const auto& focusDirection = standardGrid->cellDirections[0U];
-
-    const auto countOverlayPixels = [&](const engine::camera::CameraState& camera, int& arrowPixelsOut,
-                                        int& edgePixelsOut) -> bool {
-        if (!renderAndReadback(camera, overlayMap, false, false, false)) {
-            return false;
-        }
-        const auto baselineCenter = readPixelChannels(width / 2U + 12U, height / 2U);
-        unmapPixels();
-        arrowPixelsOut = 0;
-        if (!renderAndReadback(camera, overlayMap, false, true, false)) {
-            return false;
-        }
-        for (std::uint32_t row = height / 2U - 28U; row <= height / 2U + 28U; ++row) {
-            for (std::uint32_t column = width / 2U - 36U; column <= width / 2U + 36U; ++column) {
-                if (std::abs(static_cast<int>(column) - static_cast<int>(width / 2U)) <= 3) {
-                    continue;
-                }
-                const auto channels = readPixelChannels(column, row);
-                if (channels[0] > baselineCenter[0] + 100 && channels[1] > baselineCenter[1] + 100) {
-                    ++arrowPixelsOut;
-                }
-            }
-        }
-        unmapPixels();
-        edgePixelsOut = 0;
-        if (!renderAndReadback(camera, overlayMap, false, false, true)) {
-            return false;
-        }
-        for (std::uint32_t row = height / 2U - 140U; row <= height / 2U + 140U; ++row) {
-            for (std::uint32_t column = width / 2U - 140U; column <= width / 2U + 140U; ++column) {
-                if (std::abs(static_cast<int>(column) - static_cast<int>(width / 2U)) <= 3) {
-                    continue;
-                }
-                const auto channels = readPixelChannels(column, row);
-                if (channels[0] > 180 && channels[1] > 130 && channels[2] < 100) {
-                    ++edgePixelsOut;
-                }
-            }
-        }
-        unmapPixels();
-        return true;
-    };
-
-    engine::camera::CameraState sphereZoomCamera{};
-    sphereZoomCamera.orbitalDistanceUnits = 12.2f;
-    sphereZoomCamera.orbitalAzimuthRadians =
-        static_cast<float>(std::atan2(focusDirection.coordinateZ, focusDirection.coordinateX));
-    sphereZoomCamera.orbitalElevationRadians =
-        static_cast<float>(std::asin(std::clamp(focusDirection.coordinateY, -1.0, 1.0)));
-    engine::camera::CameraState flatZoomCamera = sphereZoomCamera;
-    flatZoomCamera.orbitalFlatMapEnabled = true;
-    flatZoomCamera.orbitalFlatZoom = 3.0f;
-    flatZoomCamera.orbitalFlatCenterLongitudeRadians = -sphereZoomCamera.orbitalAzimuthRadians;
-    flatZoomCamera.orbitalFlatCenterLatitudeRadians = sphereZoomCamera.orbitalElevationRadians;
-
-    int sphereArrowPixels = 0, sphereEdgePixels = 0, flatArrowPixels = 0, flatEdgePixels = 0;
-    if (!countOverlayPixels(sphereZoomCamera, sphereArrowPixels, sphereEdgePixels) ||
-        !countOverlayPixels(flatZoomCamera, flatArrowPixels, flatEdgePixels)) {
-        return false;
-    }
-    const bool overlaysRendered =
-        sphereArrowPixels >= 20 && sphereEdgePixels >= 80 && flatArrowPixels >= 20 && flatEdgePixels >= 80;
-    const bool performanceHealthy = standardAllOverlaysMilliseconds < 16.0 && highDetailAllOverlaysMilliseconds < 16.0;
-    const bool passed = coarseMatched && standardMatched && backToCoarse && highDetailCancelledRetryMatched &&
-                        projectionValid && overlaysRendered && performanceHealthy;
-    std::printf("[voronoi-globe-overlays] sphere(vec=%d edge=%d) flat(vec=%d edge=%d) | allOverlays level4=%.2f ms "
-                "level5=%.2f ms (%s)\n",
-                sphereArrowPixels, sphereEdgePixels, flatArrowPixels, flatEdgePixels, standardAllOverlaysMilliseconds,
-                highDetailAllOverlaysMilliseconds, passed ? "PASS" : "FAIL");
-    return passed;
+    return coarseMatched && standardMatched && backToCoarse && highDetailCancelledRetryMatched;
 }
 
 } // namespace derivean::application::test

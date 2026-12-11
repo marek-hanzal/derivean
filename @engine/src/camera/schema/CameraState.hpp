@@ -1,7 +1,5 @@
 #pragma once
 
-#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
-
 namespace derivean::engine::camera {
 
 struct CameraState {
@@ -15,7 +13,6 @@ struct CameraState {
     float orbitalFlatCenterLongitudeRadians = 0.0f;
     float orbitalFlatCenterLatitudeRadians = 0.0f;
     float orbitalFlatZoom = 1.0f;
-    OrbitalDiagnosticOverlayMode orbitalDiagnosticOverlayMode = OrbitalDiagnosticOverlayMode::NaturalSurface;
 
     float verticalFieldOfViewRadians = 1.082104f; // 62 deg default matching original DeRivean
 };

@@ -1,19 +1,14 @@
+// 270 lines exercise a single RmlUi event selection lifecycle and its projection math.
 #include "GpuContractTests.hpp"
 
 #include "globe/fn/ProjectOrbitalMapPoint.hpp"
-#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-event-cluster/fn/ClusterPlanetEvents.hpp"
 #include "planet-event-navigation/fn/ApplyPlanetEventMapAction.hpp"
 #include "planet-event/fn/QueryPlanetEvents.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
-#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
-#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
-#include "tectonic-events/fn/ReadTectonicPlanetEvents.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
@@ -74,64 +69,20 @@ namespace {
 bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) {
     using namespace engine::planetEvent;
     using namespace engine::surfaceExplorer;
-    constexpr double surfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double surfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
     constexpr float density = 2.0f;
     constexpr input::DesktopViewport viewport{800, 600, 1600, 1200};
     constexpr float aspectRatio = 4.0f / 3.0f;
 
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::standardPlanetarySubdivisionLevel, surfaceRadiusMeters);
-    auto secularState = simulation::secularThermal::initializeSecularThermalPlanet(
-        {.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}, grid);
-    const auto emptyOriginEvents = readTectonicPlanetEvents(secularState);
-
-    // Populate a synthetic multi-boundary L=4 tectonic + elevation step scenario at edge 0.
-    secularState.tectonicPlates.plateTectonicsOnsetAgeYears = 12.5e6;
-    const auto& primaryEdge = grid->edges.front();
-    secularState.cells[primaryEdge.firstCellIndex].thermalLithosphereThicknessMeters = 45'000.0;
-    secularState.cells[primaryEdge.secondCellIndex].thermalLithosphereThicknessMeters = 55'000.0;
-    secularState.tectonicPlates.edges[0U] = {
-        .damage = 0.85,
-        .stressPascals = 60.0e6,
-        .yieldStrengthPascals = 35.0e6,
-        .boundaryKind = simulation::tectonicPlates::PlateBoundaryKind::Convergent,
-        .normalConvergenceMetersPerSecond = 0.05 / simulation::chronology::secondsPerJulianYear,
-        .tangentialSlipMetersPerSecond = 0.0,
-    };
-    secularState.crust.edges[0U].boundaryRole = simulation::crustEvolution::CrustBoundaryRole::OceanicSubduction;
-    auto relief = buildPlanetarySurfaceRelief(grid);
-    relief.cellColumns[primaryEdge.secondCellIndex] = makeSurfaceVoxelColumn(2.5);
-    refreshPlanetarySurfaceReliefBounds(relief);
-
-    const auto tectonicEvents = readTectonicPlanetEvents(secularState, &relief);
-    auto collisionState = secularState;
-    collisionState.crust.edges[0U].boundaryRole = simulation::crustEvolution::CrustBoundaryRole::ContinentalCollision;
-    const auto collisionEvents = readTectonicPlanetEvents(collisionState, &relief);
-    auto sutureState = secularState;
-    sutureState.crust.edges[0U].boundaryRole = simulation::crustEvolution::CrustBoundaryRole::StationarySuture;
-    const auto sutureEvents = readTectonicPlanetEvents(sutureState, &relief);
-    const bool source = emptyOriginEvents.empty() && tectonicEvents.size() >= 2U &&
-                        tectonicEvents[0U].kind == PlanetEventKind::CrustFracture &&
-                        tectonicEvents[0U].title == "Convergent subduction zone" && !collisionEvents.empty() &&
-                        collisionEvents[0U].title == "Continental collision orogen" && !sutureEvents.empty() &&
-                        sutureEvents[0U].title == "Convergent plate boundary" &&
-                        !tectonicEvents[0U].occurredAtSeconds.has_value() &&
-                        tectonicEvents[0U].depthMeters == 50'000.0 &&
-                        std::abs(tectonicEvents[0U].displacementMeters - 0.05) < 1.0e-12 &&
-                        std::abs(tectonicEvents[0U].surfaceVoxelStepMeters - 2.5) < 1.0e-12;
-    if (!source) {
-        return false;
-    }
-
-    const glm::dvec3 primaryDirection = tectonicEvents[0U].surfaceDirection;
+    const glm::dvec3 primaryDirection{1.0, 0.0, 0.0};
     const std::vector<PlanetEvent> clusteredEvents{
-        tectonicEvents[0U],
+        {"fracture", PlanetEventKind::CrustFracture, "First fracture", primaryDirection, {}, 50'000.0, 0.05, 2.5},
         PlanetEvent{
             .identifier = "tectonic-edge-0-transform",
             .kind = PlanetEventKind::CrustFracture,
             .title = "Transform fault",
             .surfaceDirection = primaryDirection,
-            .occurredAtSeconds = tectonicEvents[0U].occurredAtSeconds,
+            .occurredAtSeconds = std::nullopt,
             .depthMeters = 62'000.0,
             .displacementMeters = 0.04,
             .surfaceVoxelStepMeters = 0.0,
@@ -170,9 +121,9 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
     auto explorer = placeSurfaceExplorer(-primaryDirection);
     centerSurfaceNavigationOn(navigation.camera, -primaryDirection, aspectRatio);
     const render::world::PlanetSurfaceMap map{};
-    const auto mode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
+    const auto mode = engine::camera::OrbitalDiagnosticOverlayMode::CellArea;
     const auto publishReading = [&](std::span<const PlanetEvent> reading, double frameDeltaSeconds = 0.0) {
-        inspector.publishPlanetMap(navigation.opened, mode, map, 0U);
+        inspector.publishPlanetMap(navigation.opened, mode, map, 0U, !reading.empty());
         inspector.publishPlanetEvents(navigation.opened, navigation.camera, reading, frameDeltaSeconds);
         context->Update();
     };
@@ -258,7 +209,7 @@ bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice) 
         details.find("Annual slip") != std::string::npos && details.find("4.00 cm/yr") != std::string::npos &&
         verticallySeparated(popup->GetChild(0), popup->GetChild(1)) &&
         verticallySeparated(popup->GetChild(2), document->GetElementById("planet-event-visit"));
-    const bool independent = document->GetElementById("overlay-thermal-state")->IsClassSet("is-active") &&
+    const bool independent = document->GetElementById("overlay-cell-area")->IsClassSet("is-active") &&
                              document->GetElementById("planet-event-fractures")->IsClassSet("is-active") &&
                              document->GetElementById("planet-event-movement")->IsClassSet("is-active");
     if (!click("planet-event-pin-0")) {

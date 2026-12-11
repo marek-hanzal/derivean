@@ -48,16 +48,8 @@ void DiagnosticHud::publishPlanetSurfaceReadings(const PlanetSurfaceInspectorRea
         document, "surface-location",
         std::format("{:+.6f}° / {:+.6f}°", position.latitudeDegrees, position.longitudeDegrees).c_str());
     setDocumentElementText(document, "surface-cell-index", std::to_string(reading.cellIndex).c_str());
-    setDocumentElementNumber(document, "surface-temperature", "%.3f K", reading.surfaceTemperatureKelvin);
     setDocumentElementNumber(document, "surface-ground-elevation", "%+.4f m", reading.groundElevationMeters);
     setDocumentElementNumber(document, "surface-altitude", "%.2f m", reading.altitudeMeters);
-    if (reading.lithosphereThicknessMeters >= 1000.0) {
-        setDocumentElementNumber(document, "surface-lithosphere-thickness", "%.1f km",
-                                 reading.lithosphereThicknessMeters * 1.0e-3);
-    } else {
-        setDocumentElementNumber(document, "surface-lithosphere-thickness", "%.1f m",
-                                 reading.lithosphereThicknessMeters);
-    }
 
     const bool airborne = !reading.flying && reading.altitudeMeters > 0.0;
     setDocumentElementText(

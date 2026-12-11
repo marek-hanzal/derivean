@@ -6,7 +6,7 @@
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -37,10 +37,10 @@ bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdenti
                         std::uint32_t height, render::device::GraphicsDevice& graphicsDevice,
                         render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector,
                         const SurfaceExplorer& explorer, const SurfaceChunkStream& stream,
-                        const SurfaceNavigation& navigation, float temperatureKelvin, const SurfaceRelief& relief,
+                        const SurfaceNavigation& navigation, const SurfaceRelief& relief,
                         const render::world::PlanetSurfaceMap& surfaceMap, const PlanetSurfaceInput& controls,
                         SurfaceTeleport& teleport, const render::world::SpaceSkyLayout& skyLayout) {
-    constexpr double radiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
     auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (commands == nullptr) {
         return false;
@@ -78,16 +78,13 @@ bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdenti
                     surfaceDirectionToWorld(explorer, glm::cross(view.radialUp, view.right)),
                 };
             }
-            drawn = renderer.drawNavigationGlobe(commands, screen, navigation.camera, aspectRatio, temperatureKelvin,
-                                                 static_cast<float>(simulation::secularThermal::bareSilicateEmissivity),
-                                                 marker, surfaceMap, navigation.mapMode, navigation.showRegionGrid,
-                                                 skyLayout, navigation.showVectorOverlay, navigation.showEdgeOverlay);
+            drawn = renderer.drawNavigationGlobe(commands, screen, navigation.camera, aspectRatio, marker, surfaceMap,
+                                                 navigation.mapMode, navigation.showRegionGrid, skyLayout);
         } else {
             auto* depth = graphicsDevice.prepareDepthTarget(width, height);
             drawn = depth != nullptr &&
-                    renderer.draw(commands, screen, depth, explorer, stream, radiusMeters, temperatureKelvin,
-                                  aspectRatio, skyLayout, &relief, controls.lookCaptured ? &depthProjection : nullptr,
-                                  controls.showVoxelGrid);
+                    renderer.draw(commands, screen, depth, explorer, stream, radiusMeters, aspectRatio, skyLayout,
+                                  &relief, controls.lookCaptured ? &depthProjection : nullptr, controls.showVoxelGrid);
             if (controls.lookCaptured) {
                 pickableDepth = depth;
             }

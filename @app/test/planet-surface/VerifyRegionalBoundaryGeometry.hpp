@@ -1,9 +1,8 @@
 #pragma once
 
-#include "planet-session/fn/BuildProbedPlanetCell.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -29,7 +28,7 @@ namespace derivean::application::test {
                                                          double lowerGround, double upperGround) {
     using namespace engine::surfaceExplorer;
     using namespace render::world;
-    constexpr double surfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double surfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 
     player.east = glm::normalize(towardHigher + tangent);
     player.south = glm::cross(player.east, player.up);
@@ -100,7 +99,7 @@ namespace derivean::application::test {
 [[nodiscard]] inline bool verifyEmptyGridFallbackAndBoundaryVoxelTieAgreement() {
     using namespace engine::surfaceExplorer;
     using namespace render::world;
-    constexpr double surfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double surfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
     const auto raycastRoofHeight = [](const JPH::RefConst<JPH::Shape>& shape, float localX, float localZ) -> double {
         const JPH::RayCast ray{{localX, 100.0f, localZ}, {0.0f, -200.0f, 0.0f}};
         JPH::RayCastResult hit{};
@@ -119,19 +118,16 @@ namespace derivean::application::test {
          .planetaryCells = PlanetarySurfaceRelief{.grid = emptyGrid, .cellColumns = {}, .isUniformElevation = true}},
     }};
     const auto fallbackPlayer = placeSurfaceExplorer({1.0, 0.0, 0.0});
-    const simulation::secularThermal::SecularThermalPlanetState emptySecular{};
-    const simulation::astronomy::PlanetaryAstronomyState defaultAstronomy{};
     const std::array<glm::vec4, 1> singleChunk{{{-2.0f, -2.0f, 2.0f, 0.0f}}};
     for (const SurfaceRelief& relief : emptyCases) {
         const double ground = readSurfaceExplorerGroundElevationMeters(fallbackPlayer, surfaceRadiusMeters, &relief);
-        const auto probed = buildProbedPlanetCell({1.0, 0.0, 0.0}, emptySecular, &relief, {}, defaultAstronomy);
         const auto shape = buildSurfaceCollisionTile(fallbackPlayer, &relief, surfaceRadiusMeters, {0, 0});
         const double collisionHeight = raycastRoofHeight(shape, 0.5f, 0.5f);
         RegionalSurfaceGeometry geometry;
         PlanetSurfaceUniforms uniforms{};
         buildRegionalSurfaceGeometry(geometry, uniforms, singleChunk, fallbackPlayer, surfaceRadiusMeters, &relief);
-        if (ground != 4.0 || probed.elevationMeters != 4.0 || std::abs(collisionHeight - 4.0) > 1.0e-3 ||
-            geometry.chunkCount != 1U || geometry.drawWords[1U].x != 4.0f) {
+        if (ground != 4.0 || std::abs(collisionHeight - 4.0) > 1.0e-3 || geometry.chunkCount != 1U ||
+            geometry.drawWords[1U].x != 4.0f) {
             return false;
         }
     }

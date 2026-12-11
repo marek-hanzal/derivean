@@ -1,11 +1,11 @@
 #include "SimulationTestSupport.hpp"
 
+#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
-#include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "solar-corona/fn/EvaluateSolarCorona.hpp"
 
 #include <cmath>
@@ -40,7 +40,7 @@ bool verifyFrameAndClock() {
     const double solarRotationPerDay = 14.1844 * radiansPerDegree;
     const auto nextPrime = addVectors(scaleVector(expectedPrime, std::cos(solarRotationPerDay)),
                                       scaleVector(expectedLongitude, std::sin(solarRotationPerDay)));
-    const auto configuration = makePostImpactOrbitConfiguration();
+    const auto configuration = makeInitialOrbitConfiguration();
     const auto sky = evaluatePlanetSkyAstronomy(configuration, boundary);
     const auto matching = evaluateSolarCorona(boundary, sky.planet.wrappedSpinPhaseRadians);
     auto volumeConfiguration = configuration;

@@ -49,15 +49,10 @@ int runPlanetChronologyTests() {
         computePlanetGenerationProgressFraction(planetGenerationEnd) == 1.0 &&
         computePlanetGenerationProgressFraction(clockAtYears(5'000'000'000.0)) == 1.0 &&
         !planPlanetAdvance({}, 0.0).has_value() &&
-        !planPlanetAdvance({}, std::numeric_limits<double>::quiet_NaN()).has_value() &&
-        time::compareSimulationClocks(nextPlanetProgressTarget(clockAtYears(100'000'000.0), planetGenerationEnd),
-                                      independentArcheanBoundary) == 0 &&
-        time::compareSimulationClocks(nextPlanetProgressTarget(clockAtYears(3'500'000'000.0), planetGenerationEnd),
-                                      independentPhanerozoicBoundary) == 0;
+        !planPlanetAdvance({}, std::numeric_limits<double>::quiet_NaN()).has_value();
     requireSimulationCondition(
         failureCount, progressValid,
-        "Generation progress stays strictly <1.0 before 4.568 Gyr and publication milestones align "
-        "exactly with ICS eon boundaries");
+        "Generation progress stays strictly below one before 4.568 billion years and rejects invalid increments");
 
     return failureCount;
 }

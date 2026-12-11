@@ -15,40 +15,18 @@ int runGeographicCoordinatesTests();
 int runMaterialPropertiesTests();
 int runRadiogenicHeatingTests();
 int runPlanetChronologyTests();
-int runSecularThermalThermodynamicsUnitTests();
-int runSecularThermalVelocityAndSkinUnitTests();
-int runSecularThermalAdvectionAndConductionUnitTests();
-int runSecularThermalDiffusionAndMixingUnitTests();
-int runSecularThermalCanonicalTests();
-int runSecularThermalCanonicalTimelineTests();
-int runSecularThermalAtomicityTests();
-int runSecularThermalTimelineTests();
-int runSecularThermalValidationTests();
-int runTectonicPlatesTests();
-int runCrustEvolutionTests();
-int runPlanetaryIsostasyTests();
+int runPlanetStateTests();
 int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
 int runTidalRotationIntegralTests();
 int runTidalDeepEpochPrecisionTests();
 int runTidalClampedFloorContinuityTests();
 int runSimulationClockTickAndToleranceTests();
-int runHotspotPlumeRootTests();
-int runSimulationWakeReplayTests();
-int runConcurrentPhaseExchangeTests();
-int runCrustExchangeAccuracyTests();
 int runSimulationClockRolloverContinuityTests();
 int runSignedClockOffsetContinuityTests();
 int runLunarAstronomyTests();
 int runSolarCoronaTests();
 int runSynchronousTidalSpinTests();
-int runCrustStepSensitivityTests();
-int runProductionCrustStepSensitivityTests();
-int runEarlyCrustConvergenceTests();
-int runMechanicalOnsetConvergenceTests();
-int runTectonicPlatesTimelineTests();
-int runCrustEvolutionTimelineTests();
-int runPlanetaryIsostasyTimelineTests();
 
 using TestFunction = int (*)();
 
@@ -56,39 +34,15 @@ struct SimulationTestSuite {
     const char* name;
     TestFunction core = nullptr;
     TestFunction integration = nullptr;
-    TestFunction extended = nullptr;
 };
 
-// Schedule long histories first. Unfiltered --only runs every registered part of the named suite.
 constexpr SimulationTestSuite simulationTestSuites[]{
-    {.name = "secularThermalTimeline", .extended = runSecularThermalTimelineTests},
-    {.name = "secularThermalValidation", .extended = runSecularThermalValidationTests},
-    {.name = "tectonicPlates", .core = runTectonicPlatesTests, .extended = runTectonicPlatesTimelineTests},
-    {.name = "crustEvolution", .core = runCrustEvolutionTests, .extended = runCrustEvolutionTimelineTests},
-    {.name = "planetaryIsostasy", .core = runPlanetaryIsostasyTests, .extended = runPlanetaryIsostasyTimelineTests},
-    {.name = "secularThermalCanonical",
-     .integration = runSecularThermalCanonicalTests,
-     .extended = runSecularThermalCanonicalTimelineTests},
-    {.name = "secularThermalAtomicity", .integration = runSecularThermalAtomicityTests},
-    {.name = "crustStepSensitivity",
-     .core = runHotspotPlumeRootTests,
-     .integration = runCrustStepSensitivityTests,
-     .extended = runProductionCrustStepSensitivityTests},
-    {.name = "crustFromOrigin", .extended = runEarlyCrustConvergenceTests},
-    {.name = "mechanicalOnset", .extended = runMechanicalOnsetConvergenceTests},
-    {.name = "crustExchangeAccuracy",
-     .core = runConcurrentPhaseExchangeTests,
-     .integration = runCrustExchangeAccuracyTests},
-    {.name = "simulationWake", .integration = runSimulationWakeReplayTests},
+    {.name = "planetState", .integration = runPlanetStateTests},
     {.name = "voronoiSphereGrid", .core = runVoronoiSphereGridTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "radiogenicHeating", .core = runRadiogenicHeatingTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
-    {.name = "secularThermalThermodynamics", .core = runSecularThermalThermodynamicsUnitTests},
-    {.name = "secularThermalVelocitySkin", .core = runSecularThermalVelocityAndSkinUnitTests},
-    {.name = "secularThermalAdvectionConduction", .core = runSecularThermalAdvectionAndConductionUnitTests},
-    {.name = "secularThermalDiffusionMixing", .core = runSecularThermalDiffusionAndMixingUnitTests},
     {.name = "astronomyCalendarBoundary", .core = runAstronomyCalendarAndBoundaryTests},
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
     {.name = "tidalRotationIntegral", .core = runTidalRotationIntegralTests},
@@ -134,11 +88,11 @@ int main(int argumentCount, char* argumentValues[]) try {
             continue;
         }
         if (group == "core") {
-            suite.integration = suite.extended = nullptr;
+            suite.integration = nullptr;
         } else if (group == "integration") {
-            suite.core = suite.extended = nullptr;
+            suite.core = nullptr;
         }
-        if (suite.core || suite.integration || suite.extended) {
+        if (suite.core || suite.integration) {
             scheduledSuites.push_back(suite);
         }
     }
@@ -168,13 +122,11 @@ int main(int argumentCount, char* argumentValues[]) try {
         const auto suiteStart = std::chrono::steady_clock::now();
         currentTest = {.executable = executable, .suiteName = suite.name, .verbose = verbose};
         int suiteFailures = 0;
-        for (const auto run : {suite.core, suite.integration, suite.extended}) {
+        for (const auto run : {suite.core, suite.integration}) {
             if (!run) {
                 continue;
             }
-            currentTest.groupArguments = run == suite.core          ? "--group core "
-                                         : run == suite.integration ? "--group integration "
-                                                                    : "";
+            currentTest.groupArguments = run == suite.core ? "--group core " : "--group integration ";
             const auto previousChecks = currentTest.checks;
             try {
                 suiteFailures += run();

@@ -2,7 +2,6 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface-picking/schema/SurfaceDepthProjection.hpp"
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
@@ -125,9 +124,8 @@ bool PlanetSurfaceRenderer::uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands
 
 bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
                                  SDL_GPUTexture* depthTarget, const SurfaceExplorer& explorer,
-                                 const SurfaceChunkStream& stream, double radiusMeters, float surfaceTemperatureKelvin,
-                                 float aspectRatio, const SpaceSkyLayout& skyLayout,
-                                 const engine::surfaceExplorer::SurfaceRelief* relief,
+                                 const SurfaceChunkStream& stream, double radiusMeters, float aspectRatio,
+                                 const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
                                  SurfaceDepthProjection* depthProjection, bool showVoxelGrid) {
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
@@ -139,15 +137,11 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         glm::dvec3{glm::dot(sun, explorer.east), glm::dot(sun, explorer.up), glm::dot(sun, explorer.south)});
     const auto projection = engine::camera::computeReversedZProjectionMatrix(verticalFieldOfView, aspectRatio, 0.06f,
                                                                              4.0f * outerSurfaceChartExtentMeters);
-    if (surfaceTemperatureKelvin != previousSurfaceTemperatureKelvin_) {
-        previousSurfaceTemperatureKelvin_ = surfaceTemperatureKelvin;
-        emissionRadiance_ = computeSurfaceEmissionRadiance(surfaceTemperatureKelvin);
-    }
     PlanetSurfaceUniforms surface{
         projection * glm::lookAt(glm::vec3{0.0f}, glm::vec3(view.look), glm::vec3(viewUp)),
         {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)},
         {localSun, static_cast<float>(cellsPerSurfaceChunkSide)},
-        {emissionRadiance_, skyLayout.sunDirectionAndIrradianceScale.w},
+        {skyLayout.sunDirectionAndIrradianceScale.w, 0.0f, 0.0f, 0.0f},
         {explorer.surfaceGridOriginCells, surfaceCellsPerMeter, 0U},
     };
     if (skyLayout.eclipseGeometry.sunCenterAndRadius.w > 0.0f) {

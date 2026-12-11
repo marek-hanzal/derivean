@@ -4,12 +4,8 @@
 #include "gravity/constant/StandardGravity.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
-#include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
-#include "planet-surface/schema/PlanetSurfaceSessionState.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
-#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -28,7 +24,7 @@ namespace derivean::application::test {
 namespace {
 
 using namespace engine::surfaceExplorer;
-constexpr double radiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
 
 } // namespace
 
@@ -152,7 +148,7 @@ bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice,
         if (!commands) {
             return false;
         }
-        if (!renderer.draw(commands, color, depth, explorer, stream, radiusMeters, 2300.0f, aspectRatio,
+        if (!renderer.draw(commands, color, depth, explorer, stream, radiusMeters, aspectRatio,
                            buildPreviewSpaceSkyLayout(), nullptr, &projection)) {
             SDL_CancelGPUCommandBuffer(commands);
             return false;
@@ -177,31 +173,18 @@ bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice,
         std::sqrt(alongRay * alongRay - (glm::dot(eyeFromCenter, eyeFromCenter) - radiusMeters * radiusMeters));
     const auto expectedDirection = glm::normalize(surfaceDirectionToWorld(explorer, eyeFromCenter + distance * ray));
 
-    ui::DiagnosticHud snapshotInspector;
-    engine::surfaceExplorer::SurfacePlayerCollision snapshotCollision;
-    PlanetSurfaceSessionState snapshotSession{};
-    snapshotSession.inspector = &snapshotInspector;
-    snapshotSession.teleport = &teleport;
-    snapshotSession.collision = &snapshotCollision;
-    snapshotSession.navigation.globeSubdivisionLevel = simulation::sphere::coarsePostImpactSubdivisionLevel;
-    const auto coarsePlanetState = simulation::secularThermal::initializeSecularThermalPlanet(
-        {.subdivisionLevel = simulation::sphere::coarsePostImpactSubdivisionLevel});
-    publishPlanetCoolingSnapshot(snapshotSession, coarsePlanetState, true);
-    const std::uint64_t stableReliefRevision = snapshotSession.terrain.revision;
-
+    constexpr std::uint64_t stableReliefRevision = 11U;
     if (!rememberFrame(stableReliefRevision)) {
         return false;
     }
     explorer.pitchRadians = -0.2;
     teleport.request();
-    publishPlanetCoolingSnapshot(snapshotSession, coarsePlanetState, true); // Unchanged relief keeps teleport alive.
     if (!SDL_WaitForGPUIdle(device)) {
         return false;
     }
-    teleport.applyCompleted(explorer, radiusMeters, 7U, snapshotSession.terrain.revision);
+    teleport.applyCompleted(explorer, radiusMeters, 7U, stableReliefRevision);
     const bool reachedGround =
-        snapshotSession.terrain.revision == stableReliefRevision && explorer.flying && explorer.altitudeMeters == 0.0 &&
-        explorer.pitchRadians == -0.2 &&
+        explorer.flying && explorer.altitudeMeters == 0.0 && explorer.pitchRadians == -0.2 &&
         glm::distance(expectedDirection, surfaceExplorerDirection(explorer, radiusMeters)) * radiusMeters < 0.005;
 
     // Stale snapshot revision / world run must discard an in-flight teleport pick instead of landing on old relief.

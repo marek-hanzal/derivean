@@ -1,10 +1,10 @@
 #pragma once
 
 #include "camera/fn/CameraOperations.hpp"
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
-#include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
@@ -22,29 +22,18 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
                                  const RenderFrame& renderFrame, const ReadPixel& readPixel,
                                  const UnmapPixels& unmapPixels) {
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
-    constexpr double surfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double surfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
     const auto direction = glm::normalize(engine::camera::computeActiveCameraPosition(camera));
     const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::coarsePostImpactSubdivisionLevel, surfaceRadiusMeters);
-    auto secularState = simulation::secularThermal::initializeSecularThermalPlanet(
-        {.subdivisionLevel = simulation::sphere::coarsePostImpactSubdivisionLevel}, grid);
-    // Distinct geothermal flux values ensure shader switches layers cleanly instead of reusing temperature colors.
-    for (std::size_t cellIndex = 0U; cellIndex < secularState.cells.size(); ++cellIndex) {
-        secularState.cells[cellIndex].geothermalHeatFluxWattsPerSquareMeter =
-            0.05 + 0.02 * static_cast<double>(cellIndex);
-        secularState.cells[cellIndex].mantlePotentialTemperatureKelvin =
-            1'500.0 + 15.0 * static_cast<double>(cellIndex);
-    }
-    const auto map = render::world::buildPlanetSurfaceMap(grid, secularState, ThermalState, 1U);
-    const auto readsLandingCell = [&](const engine::camera::CameraState& view,
-                                      engine::camera::OrbitalDiagnosticOverlayMode mode,
-                                      const render::world::PlanetSurfaceMapLayer& layer) {
+        simulation::sphere::coarsePlanetarySubdivisionLevel, surfaceRadiusMeters);
+    const auto map = render::world::buildPlanetSurfaceMap(grid, 1U, 1U, 1U);
+    const auto readsLandingCell = [&](const engine::camera::CameraState& view) {
         const auto landing = engine::surfaceExplorer::pickSurfaceDestination(view, {0.5f, 0.5f}, aspectRatio);
-        if (!landing || !renderFrame(view, 100.0f, &map, false, std::nullopt, mode)) {
+        if (!landing || !renderFrame(view, &map, false, std::nullopt, CellArea)) {
             return false;
         }
         const auto cell = simulation::sphere::locateVoronoiCell(*grid, {landing->x, landing->y, landing->z});
-        const auto expected = layer.colors[cell] * 255.0f;
+        const auto expected = map.cellArea.colors[cell] * 255.0f;
         const auto pixel = readPixel(0, 0);
         unmapPixels();
         return std::abs(pixel[0] - expected.r) < 2.0f && std::abs(pixel[1] - expected.g) < 2.0f &&
@@ -54,33 +43,24 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     flatCamera.orbitalFlatMapEnabled = true;
     flatCamera.orbitalFlatCenterLongitudeRadians = std::atan2(-direction.z, direction.x);
     flatCamera.orbitalFlatCenterLatitudeRadians = std::asin(direction.y);
-    const bool temperatureMatches = readsLandingCell(camera, ThermalState, map.temperature) &&
-                                    readsLandingCell(flatCamera, ThermalState, map.temperature);
-    const bool fluxMatches = readsLandingCell(camera, GeothermalHeatFlux, map.geothermalHeatFlux) &&
-                             readsLandingCell(flatCamera, GeothermalHeatFlux, map.geothermalHeatFlux);
-    const bool mantleMatches = readsLandingCell(camera, MantlePotentialTemperature, map.mantlePotentialTemperature) &&
-                               readsLandingCell(flatCamera, MantlePotentialTemperature, map.mantlePotentialTemperature);
-    const bool cellMatches = temperatureMatches && fluxMatches && mantleMatches;
-    std::printf("[thermal-globe-legend] CPU cell matches sphere and flat map (temperature=%d flux=%d mantle=%d): %s\n",
-                temperatureMatches, fluxMatches, mantleMatches, cellMatches ? "PASS" : "FAIL");
+    const bool cellMatches = readsLandingCell(camera) && readsLandingCell(flatCamera);
+    std::printf("[globe-legend] CPU cell area matches sphere and flat map (%s)\n", cellMatches ? "PASS" : "FAIL");
 
-    // Center both projections on a real cell edge. A uniform fill isolates the stroke from temperature contrast.
+    // Center both projections on a real cell edge. A uniform fill isolates the stroke from area contrast.
     const auto& edges = grid->edges;
     const auto& midpoint = std::ranges::min_element(edges, {}, [](const auto& edge) {
                                return std::abs(edge.midpointDirection.coordinateY);
                            })->midpointDirection;
-    auto uniformState = secularState;
-    for (auto& cell : uniformState.cells) {
-        cell.surfaceTemperatureKelvin = 100.0;
-    }
-    const auto uniformMap = render::world::buildPlanetSurfaceMap(grid, uniformState, ThermalState, 2U);
+    auto uniformMap = map;
+    uniformMap.visualRevision = 2U;
+    std::ranges::fill(uniformMap.cellArea.colors, glm::vec4{0.12f, 0.16f, 0.24f, 1.0f});
     const auto strokeWidth = [&](const engine::camera::CameraState& view) {
-        if (!renderFrame(view, 100.0f, &uniformMap, false)) {
+        if (!renderFrame(view, &uniformMap, false)) {
             return 0;
         }
         const auto baseline = readPixel(0, 0);
         unmapPixels();
-        if (!renderFrame(view, 100.0f, &uniformMap, true)) {
+        if (!renderFrame(view, &uniformMap, true)) {
             return 0;
         }
         const auto touchesStroke = [&](int column, int row) {
@@ -121,16 +101,11 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
 template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>
 bool verifyThermalGlobeAxis(int drawableHeight, const RenderFrame& renderFrame, const ReadPixel& readPixel,
                             const UnmapPixels& unmapPixels) {
-    constexpr double surfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double surfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
     const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::coarsePostImpactSubdivisionLevel, surfaceRadiusMeters);
-    auto uniformState = simulation::secularThermal::initializeSecularThermalPlanet(
-        {.subdivisionLevel = simulation::sphere::coarsePostImpactSubdivisionLevel}, grid);
-    for (auto& cell : uniformState.cells) {
-        cell.surfaceTemperatureKelvin = 100.0;
-    }
-    const auto uniformMap = render::world::buildPlanetSurfaceMap(
-        grid, uniformState, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, 3U);
+        simulation::sphere::coarsePlanetarySubdivisionLevel, surfaceRadiusMeters);
+    auto uniformMap = render::world::buildPlanetSurfaceMap(grid, 3U, 1U, 1U);
+    std::ranges::fill(uniformMap.cellArea.colors, glm::vec4{0.12f, 0.16f, 0.24f, 1.0f});
     engine::camera::CameraState camera{};
     camera.orbitalElevationRadians = 0.0f;
     const auto projectHeightToRow = [drawableHeight](const engine::camera::CameraState& view, float heightAboveCenter) {
@@ -152,7 +127,7 @@ bool verifyThermalGlobeAxis(int drawableHeight, const RenderFrame& renderFrame, 
         return northLetter[2] > 215 && southLetterRed > 230;
     };
     const auto measureGuide = [&](const engine::camera::CameraState& view) {
-        if (!renderFrame(view, 100.0f, &uniformMap, false)) {
+        if (!renderFrame(view, &uniformMap, false)) {
             return 0;
         }
         const auto northRing = readPixel(3, projectHeightToRow(view, globeRadius));
@@ -174,13 +149,13 @@ bool verifyThermalGlobeAxis(int drawableHeight, const RenderFrame& renderFrame, 
     auto tilted = camera;
     tilted.orbitalDistanceUnits = 65.0f;
     tilted.orbitalElevationRadians = 1.48f;
-    if (!renderFrame(tilted, 100.0f, &uniformMap, false)) {
+    if (!renderFrame(tilted, &uniformMap, false)) {
         return false;
     }
     const bool separatedLabels = readsPoleLetters(tilted);
     unmapPixels();
     camera.orbitalFlatMapEnabled = true;
-    if (!renderFrame(camera, 100.0f, &uniformMap, false)) {
+    if (!renderFrame(camera, &uniformMap, false)) {
         return false;
     }
     const int northLabelRow = projectHeightToRow(camera, guideRadius) - labelOffset;

@@ -5,7 +5,6 @@
 namespace derivean::application::test {
 
 bool verifyRegionalSurfaceRelief();
-bool verifySurfaceCoolingSession();
 bool verifyPlanetTicks();
 bool verifyPlanetEventMap(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice);

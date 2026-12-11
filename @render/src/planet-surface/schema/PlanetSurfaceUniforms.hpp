@@ -12,7 +12,7 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::mat4 viewProjection;
     glm::vec4 eyeMetersAndRadius;
     glm::vec4 localSunAndCellsPerSide;
-    glm::vec4 emissionRadianceAndSolarIrradianceScale;
+    glm::vec4 solarIrradianceScaleAndPadding;
     glm::uvec4 surfaceGrid;        // xy: origin in cells, z: cells per metre, w: terrain pass.
     glm::uvec4 regionalGeometry{}; // x: wall offset, y: solar shadow possible, z: mixed roofs, w: transition roofs.
                                    // Offsets count float4 words.

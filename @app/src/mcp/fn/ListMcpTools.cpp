@@ -58,7 +58,10 @@ nlohmann::json listMcpTools(const McpTools& tools) {
         buildToolDefinition(
             "game_reset",
             "Cancel pending work, start a new worldRunIdentifier, and reset the simulation clock to zero, paused, "
-            "preserving the selected initial seed. Returns the resulting scene state."),
+            "preserving omitted inputs. Returns the resulting scene state.",
+            {{"seed",
+              {{"type", "string"}, {"pattern", "^[0-9]{1,20}$"}, {"description", "Unsigned 64-bit decimal seed."}}},
+             {"cellCount", {{"type", "integer"}, {"enum", {2562, 10242}}}}}),
     });
     if (tools.setView) {
         definitions.push_back(buildToolDefinition(
@@ -90,15 +93,12 @@ nlohmann::json listMcpTools(const McpTools& tools) {
     if (tools.readPlanetCell) {
         json cellLookupDefinition = buildToolDefinition(
             "game_get_planet_cell",
-            "Inspect one authoritative secular-thermal SCVT cell from the latest confirmed snapshot by either "
-            "cellIndex or (latitudeDegrees, longitudeDegrees). Returns worldRunIdentifier, snapshotRevision, "
-            "observedClock, raw SI physical cell fields, local east/north/horizontal/upwelling velocities, and "
-            "immediate Voronoi neighbors with shared edge metrics, state differences, and outward edge velocities.",
+            "Inspect a confirmed Voronoi cell by index or coordinates, including its area and shared edges.",
             {{"cellIndex",
               {{"type", "integer"},
                {"minimum", 0},
                {"maximum", std::numeric_limits<std::uint32_t>::max()},
-               {"description", "Zero-based authoritative secular SCVT cell index (exclusive with coordinates)."}}},
+               {"description", "Zero-based authoritative Voronoi cell index (exclusive with coordinates)."}}},
              {"latitudeDegrees",
               {{"type", "number"},
                {"minimum", -90.0},
@@ -130,33 +130,30 @@ nlohmann::json listMcpTools(const McpTools& tools) {
         definitions.push_back(buildToolDefinition(
             "game_query_planet_cells",
             "Compute area-weighted statistics (minimum, mean, maximum, standard deviation, and percentiles) and return "
-            "up to 32 ranked authoritative secular-thermal SCVT cells for one physical field on the latest confirmed "
-            "snapshot. Supports optional value bounds, vertical convection flow filtering, and limit=0 for "
+            "up to 32 ranked authoritative Voronoi cells for one geometric field on the latest confirmed "
+            "snapshot. Supports optional value bounds, and limit=0 for "
             "statistics-only queries.",
-            {{"field",
-              {{"type", "string"},
-               {"enum", std::move(fieldNames)},
-               {"description", "Authoritative secular cell scalar field in SI units."}}},
-             {"order",
-              {{"type", "string"},
-               {"enum", {"descending", "ascending"}},
-               {"default", "descending"},
-               {"description", "Sort direction for returned cells (ties break by ascending cellIndex)."}}},
-             {"limit",
-              {{"type", "integer"},
-               {"minimum", 0},
-               {"maximum", maximumPlanetCellQueryLimit},
-               {"default", defaultPlanetCellQueryLimit},
-               {"description", "Maximum ranked cells to return (0 for statistics only)."}}},
-             {"minimumValue",
-              {{"type", "number"}, {"description", "Optional inclusive lower bound filter on field value."}}},
-             {"maximumValue",
-              {{"type", "number"}, {"description", "Optional inclusive upper bound filter on field value."}}},
-             {"verticalFlow",
-              {{"type", "string"},
-               {"enum", {"any", "upwelling", "downwelling"}},
-               {"default", "any"},
-               {"description", "Optional filter on mantle vertical flow sign."}}}},
+            {
+                {"field",
+                 {{"type", "string"},
+                  {"enum", std::move(fieldNames)},
+                  {"description", "Geometric field of the active cells."}}},
+                {"order",
+                 {{"type", "string"},
+                  {"enum", {"descending", "ascending"}},
+                  {"default", "descending"},
+                  {"description", "Sort direction for returned cells (ties break by ascending cellIndex)."}}},
+                {"limit",
+                 {{"type", "integer"},
+                  {"minimum", 0},
+                  {"maximum", maximumPlanetCellQueryLimit},
+                  {"default", defaultPlanetCellQueryLimit},
+                  {"description", "Maximum ranked cells to return (0 for statistics only)."}}},
+                {"minimumValue",
+                 {{"type", "number"}, {"description", "Optional inclusive lower bound filter on field value."}}},
+                {"maximumValue",
+                 {{"type", "number"}, {"description", "Optional inclusive upper bound filter on field value."}}},
+            },
             {"field"}));
     }
     return {{"tools", std::move(definitions)}};

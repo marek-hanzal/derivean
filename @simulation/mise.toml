@@ -25,7 +25,7 @@ depends = ["prepare-tests"]
 run = "../.out/simulation/simulation-tests --group integration"
 
 [tasks.test]
-description = "Run all deterministic CPU tests including long planetary histories"
+description = "Run CPU core and focused integration tests"
 depends = ["prepare-tests"]
 run = "../.out/simulation/simulation-tests"
 
@@ -41,11 +41,11 @@ run = [
 ]
 
 [tasks.test-tsan]
-description = "Run concurrent & planetary CPU simulation suites under ThreadSanitizer"
+description = "Run CPU core and focused integration tests under ThreadSanitizer"
 env.XMAKE_CONFIGDIR = "{{ config_root }}/../.out/simulation/xmake-tsan"
 env.TSAN_OPTIONS = "halt_on_error=1"
 run = [
   "xmake config --yes --mode=release --builddir=../.out/simulation/build-tsan --cxflags='-g -fno-omit-frame-pointer' --policies=build.sanitizer.thread",
   "xmake build --yes simulation-tests",
-  "../.out/simulation/tsan/simulation-tests --only secularThermalCanonical --only secularThermalAtomicity --only tectonicPlates --only crustEvolution",
+  "../.out/simulation/tsan/simulation-tests",
 ]

@@ -34,8 +34,7 @@ class SurfaceTeleport;
     render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
     ui::DiagnosticHud& inspector, const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceChunkStream& stream, const SurfaceNavigation& navigation,
-    float temperatureKelvin, const engine::surfaceExplorer::SurfaceRelief& relief,
-    const render::world::PlanetSurfaceMap& surfaceMap, const PlanetSurfaceInput& controls, SurfaceTeleport& teleport,
-    const render::world::SpaceSkyLayout& skyLayout);
+    const engine::surfaceExplorer::SurfaceRelief& relief, const render::world::PlanetSurfaceMap& surfaceMap,
+    const PlanetSurfaceInput& controls, SurfaceTeleport& teleport, const render::world::SpaceSkyLayout& skyLayout);
 
 } // namespace derivean::application

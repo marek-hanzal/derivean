@@ -9,10 +9,9 @@
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
-#include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "planet-view/fn/PlanetView.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "surface-eclipse-look/fn/LookTowardEclipse.hpp"
 
 #include <utility>
@@ -22,7 +21,7 @@ namespace derivean::application {
 namespace {
 
 using TimeAction = orbit::DesktopTimeControl::Action;
-constexpr double planetSurfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+constexpr double planetSurfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 
 } // namespace
 
@@ -64,7 +63,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                                     session.controls, session.explorer, planetSurfaceRadiusMeters,
                                     !session.computing)) {
             if (session.navigation.opened) {
-                keepGlobeCameraOutsideMoon(session.navigation.camera, session.astronomy.moon,
+                keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon,
                                            planetSurfaceRadiusMeters);
             }
             if (session.navigation.opened || !session.controls.lookCaptured) {
@@ -91,7 +90,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                                                           session.controls, session.navigation.opened);
         if (session.inspector->takeRetryGenerationRequested() &&
             session.navigation.sessionStage == PlanetSessionStage::Generating) {
-            resetPlanetToOrigin(session, true);
+            static_cast<void>(resetPlanetToOrigin(session, session.planetState.configuration, true));
             continue;
         }
         if (const auto visible = session.inspector->takePlanetSurfaceInspectorVisibilityChange()) {
@@ -116,7 +115,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                 closeInspectorQuietly(*session.inspector);
             }
             if (session.navigation.opened) {
-                keepGlobeCameraOutsideMoon(session.navigation.camera, session.astronomy.moon,
+                keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon,
                                            planetSurfaceRadiusMeters);
             }
             session.teleport->cancel();
@@ -133,22 +132,24 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
         if (const auto gridAction = session.inspector->takePlanetGridControlAction();
             gridAction && session.launchMode == PlanetLaunchMode::GenerationInspector) {
             if (gridAction->targetSubdivisionLevel &&
-                *gridAction->targetSubdivisionLevel != session.navigation.globeSubdivisionLevel) {
-                session.navigation.globeSubdivisionLevel = *gridAction->targetSubdivisionLevel;
-                session.surfaceMap = buildActivePlanetSurfaceMap(session);
+                *gridAction->targetSubdivisionLevel != session.planetState.configuration.subdivisionLevel) {
+                auto configuration = session.planetState.configuration;
+                configuration.subdivisionLevel = *gridAction->targetSubdivisionLevel;
+                static_cast<void>(resetPlanetToOrigin(session, configuration, false));
+                continue;
             }
             if (gridAction->toggleVoronoiGrid) {
                 session.navigation.showRegionGrid = !session.navigation.showRegionGrid;
             }
-            if (gridAction->toggleVectorOverlay) {
-                session.navigation.showVectorOverlay = !session.navigation.showVectorOverlay;
-            }
-            if (gridAction->toggleEdgeOverlay) {
-                session.navigation.showEdgeOverlay = !session.navigation.showEdgeOverlay;
-            }
         }
-        if (const auto step = session.inspector->takeImpactSeedStep()) {
-            switchPlanetImpactSeed(session, *step);
+        if (const auto step = session.inspector->takePlanetSeedStep()) {
+            auto configuration = session.planetState.configuration;
+            if (*step == PlanetSeedStep::Next) {
+                ++configuration.seed;
+            } else {
+                --configuration.seed;
+            }
+            static_cast<void>(resetPlanetToOrigin(session, configuration, false));
             continue;
         }
         if (!wasLanded && session.hasLanded) {

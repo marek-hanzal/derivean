@@ -1,12 +1,12 @@
 #pragma once
 
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
-#include "planet-generation-inspector/schema/SecularThermalDiagnosticsReading.hpp"
 #include "planet-session/schema/GenerationBenchmarkMetrics.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
 #include "planet-session/schema/PlanetSessionStage.hpp"
 #include "planet-session/schema/ProbedPlanetCell.hpp"
 #include "planet-surface-astronomy/schema/SurfaceSkyObservation.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "time/schema/SimulationClock.hpp"
 
 #include <cstddef>
@@ -21,17 +21,15 @@ struct PlanetMcpStateInput {
     const simulation::time::SimulationClock& reportedTargetClock;
     const GenerationBenchmarkMetrics& benchmark;
     const ProbedPlanetCell& probedCell;
-    const SecularThermalDiagnosticsReading* secularThermal = nullptr;
+    const simulation::sphere::VoronoiSphereGrid& grid;
     PlanetLaunchMode launchMode = PlanetLaunchMode::Player;
     PlanetSessionStage sessionStage = PlanetSessionStage::Generating;
     std::uint64_t worldRunIdentifier = 1U;
     std::uint64_t snapshotRevision = 1U;
     std::uint64_t acceptedTicks = 0;
     std::uint64_t completedTicks = 0;
-    std::uint64_t activeImpactSeed = 0U;
+    std::uint64_t seed = 0U;
     std::size_t playerCellIndex = 0U;
-    double playerSurfaceTemperatureKelvin = 0.0;
-    double playerLithosphereThicknessMeters = 0.0;
     double playerGroundElevationMeters = 0.0;
     double playerAltitudeMeters = 0.0;
     bool runningClock = false;

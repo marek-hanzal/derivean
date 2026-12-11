@@ -84,7 +84,7 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
 void DiagnosticHud::shutdown() noexcept {
     planetGridControls_.reset();
     planetLandingControls_.reset();
-    impactSeedControls_.reset();
+    planetSeedControls_.reset();
     planetEventControls_.reset();
     planetSurfaceInspector_.reset();
     if (document_ != nullptr) {

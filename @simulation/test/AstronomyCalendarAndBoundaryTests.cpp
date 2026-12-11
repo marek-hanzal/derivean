@@ -1,6 +1,7 @@
 #include "AstronomyTestSupport.hpp"
 #include "SimulationTestSupport.hpp"
 
+#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "chronology/constant/JulianTime.hpp"
@@ -8,7 +9,6 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
-#include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -21,7 +21,7 @@ namespace derivean::simulation::test {
 int runAstronomyCalendarAndBoundaryTests() {
     int failureCount = 0;
 
-    // 1. Mean solar calendar from young post-impact day (~5.2 h) to modern 24 h day and trillion-day precision.
+    // 1. Mean solar calendar from initial day (~5.2 h) to modern 24 h day and trillion-day precision.
     {
         const astronomy::PlanetaryOrbitConfiguration reference{};
         const auto young = astronomy::evaluatePlanetaryAstronomy(reference, 0.0);
@@ -34,18 +34,18 @@ int runAstronomyCalendarAndBoundaryTests() {
         const auto midnight = astronomy::computeMeanSolarCalendar({0.5, 0.0});
         const auto deepBeforeMidnight = astronomy::computeMeanSolarCalendar({1'000'000'000'000.5, -0.5 / 86400.0});
         const auto deepAfterMidnight = astronomy::computeMeanSolarCalendar({1'000'000'000'000.5, 0.5 / 86400.0});
-        requireSimulationCondition(
-            failureCount,
-            young.solarDaySeconds > 5.1 * 3600 && young.solarDaySeconds < 5.3 * 3600 &&
-                std::abs(modern.solarDaySeconds - 86400.0) < 1.0,
-            "The same spin model gives a roughly 5.2 hour day after Theia and a 24 hour day at modern age");
+        requireSimulationCondition(failureCount,
+                                   young.solarDaySeconds > 5.1 * 3600 && young.solarDaySeconds < 5.3 * 3600 &&
+                                       std::abs(modern.solarDaySeconds - 86400.0) < 1.0,
+                                   "The same spin model gives a roughly 5.2 hour day at the simulation origin and a 24 "
+                                   "hour day at modern age");
         requireSimulationCondition(
             failureCount,
             noon.dayNumber == 1 && noon.secondOfDay == 43200 && easternTime.secondOfDay == 64800 &&
                 westernTime.secondOfDay == 21600 && midnight.dayNumber == 2 && midnight.secondOfDay == 0 &&
                 deepBeforeMidnight.dayNumber == 1'000'000'000'001 && deepBeforeMidnight.secondOfDay == 86399 &&
                 deepAfterMidnight.dayNumber == 1'000'000'000'002 && deepAfterMidnight.secondOfDay == 0,
-            "Post-impact calendar keeps Greenwich noon, east-positive longitude and midnight at a trillion days");
+            "Initial calendar keeps Greenwich noon, east-positive longitude and midnight at a trillion days");
     }
 
     // 2. Generation boundary clamping, Gregorian year 0000 start on 21 Dec, and continuous lunar/solar sky.
@@ -84,7 +84,7 @@ int runAstronomyCalendarAndBoundaryTests() {
                 !chronology::planPlanetAdvance(boundary, chronology::maximumLiveAdvanceSeconds + 1.0),
             "Planet generation clamps to the exact split-clock boundary and enables a Gregorian calendar in year 0000");
 
-        const auto gameOrbit = astronomy::makePostImpactOrbitConfiguration();
+        const auto gameOrbit = astronomy::makeInitialOrbitConfiguration();
         const auto lateGeneration = time::makeSimulationClock(4.4e9 * chronology::secondsPerJulianYear);
         const auto generationGoal =
             chronology::planPlanetAdvance(lateGeneration, 10.0e9 * chronology::secondsPerJulianYear);
@@ -92,13 +92,10 @@ int runAstronomyCalendarAndBoundaryTests() {
         const auto oneYearGoal = chronology::planPlanetAdvance(boundary, chronology::secondsPerJulianYear);
         requireSimulationCondition(
             failureCount,
-            generationGoal && liveGoal && oneYearGoal &&
-                time::areSimulationClocksEqual(chronology::nextPlanetProgressTarget(lateGeneration, *generationGoal),
-                                               boundary) &&
-                time::computeSimulationClockDifferenceSeconds(chronology::nextPlanetProgressTarget(boundary, *liveGoal),
-                                                              boundary) == 64.125 &&
-                time::areSimulationClocksEqual(chronology::nextPlanetProgressTarget(boundary, *oneYearGoal),
-                                               *oneYearGoal),
+            generationGoal && liveGoal && oneYearGoal && time::areSimulationClocksEqual(*generationGoal, boundary) &&
+                time::computeSimulationClockDifferenceSeconds(*liveGoal, boundary) == 64.125 &&
+                time::computeSimulationClockDifferenceSeconds(*oneYearGoal, boundary) ==
+                    chronology::secondsPerJulianYear,
             "Generation stops at the boundary and live advances request only their exact endpoint");
 
         const auto boundarySky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, boundary);

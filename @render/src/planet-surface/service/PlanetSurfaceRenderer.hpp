@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/schema/CameraState.hpp"
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "regional-surface-geometry/schema/RegionalSurfaceGeometry.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
@@ -32,14 +33,15 @@ class PlanetSurfaceRenderer {
     [[nodiscard]] bool draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
                             const engine::surfaceExplorer::SurfaceExplorer& explorer,
                             const engine::surfaceExplorer::SurfaceChunkStream& stream, double radiusMeters,
-                            float surfaceTemperatureKelvin, float aspectRatio, const SpaceSkyLayout& skyLayout,
+                            float aspectRatio, const SpaceSkyLayout& skyLayout,
                             const engine::surfaceExplorer::SurfaceRelief* relief = nullptr,
                             SurfaceDepthProjection* depthProjection = nullptr, bool showVoxelGrid = false);
-    [[nodiscard]] bool drawNavigationGlobe(
-        SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, const engine::camera::CameraState& camera,
-        float aspectRatio, float temperatureKelvin, float emissivity, std::optional<SurfaceLocationMarker> playerMarker,
-        const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid,
-        const SpaceSkyLayout& skyLayout, bool showVectorOverlay = false, bool showEdgeOverlay = false);
+    [[nodiscard]] bool drawNavigationGlobe(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
+                                           const engine::camera::CameraState& camera, float aspectRatio,
+                                           std::optional<SurfaceLocationMarker> playerMarker,
+                                           const PlanetSurfaceMap& map,
+                                           engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid,
+                                           const SpaceSkyLayout& skyLayout);
 
     void finishFrameSubmission(bool wasSubmitted) noexcept {
         globeStorageBuffers_.finishSubmission(wasSubmitted);
@@ -64,8 +66,6 @@ class PlanetSurfaceRenderer {
     ThermalGlobeStorageBuffers globeStorageBuffers_;
     std::vector<glm::vec4> visibleChunks_;
     RegionalSurfaceGeometry regionalGeometry_;
-    float previousSurfaceTemperatureKelvin_ = -1.0f;
-    glm::vec3 emissionRadiance_{0.0f};
 };
 
 } // namespace derivean::render::world

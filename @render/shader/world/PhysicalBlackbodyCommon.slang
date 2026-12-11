@@ -1,6 +1,6 @@
 #pragma once
 // Shared Planck (1901) + Wyman, Sloan & Shirley (2013) CIE 1931 380-780 nm 16-bin quadrature
-// blackbody emission helper for ThermalGlobe.vert.slang (matching ComputeSurfaceEmissionRadiance.cpp).
+// blackbody emission helper for measured per-voxel temperatures.
 
 static const float kBlackbodyReferenceLinearLuminanceAt1800K = 5.8013436e-5;
 // Visual exposure choice [linear radiance units]: CIE Rec. 709 luminance at 1800 K calibrated for

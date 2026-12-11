@@ -103,16 +103,6 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
             navigation.showRegionGrid = !navigation.showRegionGrid;
             return true;
         }
-        if (navigation.opened && navigation.sessionStage == PlanetSessionStage::GenerationInspector &&
-            event.key.key == SDLK_V) {
-            navigation.showVectorOverlay = !navigation.showVectorOverlay;
-            return true;
-        }
-        if (navigation.opened && navigation.sessionStage == PlanetSessionStage::GenerationInspector &&
-            event.key.key == SDLK_B) {
-            navigation.showEdgeOverlay = !navigation.showEdgeOverlay;
-            return true;
-        }
     }
 
     if (!navigation.opened) {

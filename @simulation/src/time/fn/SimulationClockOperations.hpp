@@ -50,7 +50,7 @@ inline SimulationClock normalizeSimulationClock(const SimulationClock& clock) no
 
 // Lossy binary64 scalar projection of SimulationClock (~32 s ULP at 4.568 Gyr).
 // SimulationClock is the sole authoritative time representation. Use this projection ONLY at
-// explicit coarse-timescale boundaries: deep-time geological/secular thermal solvers, coarse UI
+// explicit coarse-timescale boundaries such as UI
 // age formatting (years/Gyr/progress), and legacy scalar telemetry mirrors paired with split clocks.
 // NEVER use this for equality, ordering, backward-seek detection, cache invalidation, astronomy,
 // or live gameplay physics — use compareSimulationClocks, areSimulationClocksEqual, and

@@ -54,8 +54,7 @@ class Client:
         assert json.loads(result["content"][0]["text"]) == data, result
         return data
 
-    # Full generation resolves the first mechanical transition before publishing.
-    def await_step(self, timeout_seconds=300):
+    def await_step(self, timeout_seconds=30):
         deadline = time.monotonic() + timeout_seconds
         while time.monotonic() < deadline:
             readings = self.call("game_get_state")

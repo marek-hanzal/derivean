@@ -1,20 +1,17 @@
 #pragma once
 
-#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
-#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 #include "input/schema/DesktopViewport.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-event/schema/PlanetEvent.hpp"
 #include "planet-session/schema/GenerationBenchmarkMetrics.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
-#include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
+#include "planet-step/service/PlanetStepWorker.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
-#include "secular-thermal/schema/SecularThermalPlanetState.hpp"
+#include "planet/schema/PlanetState.hpp"
 #include "simulation-tick/schema/SimulationTimeline.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -42,7 +39,7 @@ struct PlanetSurfaceSessionState {
     ui::DiagnosticHud* inspector = nullptr;
     SurfaceTeleport* teleport = nullptr;
     engine::surfaceExplorer::SurfacePlayerCollision* collision = nullptr;
-    SurfaceCoolingWorker* coolingWorker = nullptr;
+    PlanetStepWorker* planetWorker = nullptr;
 
     engine::surfaceExplorer::SurfaceExplorer explorer{};
     engine::surfaceExplorer::SurfaceChunkStream stream{};
@@ -52,27 +49,19 @@ struct PlanetSurfaceSessionState {
 
     std::uint64_t worldRunIdentifier = 1U;
     std::uint64_t snapshotRevision = 1U;
-    std::uint64_t activeImpactSeed = simulation::secularThermal::defaultPlanetImpactSeed;
-    simulation::secularThermal::SecularThermalPlanetState initialSecularThermalState{};
-    simulation::secularThermal::SecularThermalPlanetState secularThermalState{};
+    simulation::planet::PlanetState planetState{};
     std::uint64_t nextSurfaceMapRevision = 1U;
     render::world::PlanetSurfaceMap surfaceMap{};
     std::vector<engine::planetEvent::PlanetEvent> planetEvents{};
 
     engine::SimulationTimeline timeline{};
     engine::surfaceExplorer::SurfaceMotionTimeline motion{};
-    std::optional<SurfaceCoolingSnapshot> pendingPublication;
+    std::optional<PlanetStepResult> pendingPublication;
     engine::surfaceExplorer::SurfaceExplorer pendingExplorer{};
     std::optional<engine::surfaceExplorer::SurfaceMotionDraft> pendingMotion;
-    simulation::time::SimulationClock progressClock{};
     std::uint64_t liveOriginNanoseconds = 0;
     std::uint64_t liveTicksIssued = 0;
     simulation::time::SimulationClock liveOriginClock{};
-    simulation::time::SimulationClock requestedClock{};
-    simulation::time::SimulationClock astronomyClock{};
-    simulation::astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
-    simulation::astronomy::PlanetSkyAstronomyState astronomy{};
-
     GenerationBenchmarkMetrics benchmark{};
     std::optional<std::chrono::steady_clock::time_point> activeGenerationStepStart{};
 

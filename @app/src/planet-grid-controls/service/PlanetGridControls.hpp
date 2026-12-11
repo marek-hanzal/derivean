@@ -23,8 +23,6 @@ class PlanetGridControls final : public Rml::EventListener {
     Rml::Element* standardLevelButton_ = nullptr;
     Rml::Element* highDetailLevelButton_ = nullptr;
     Rml::Element* toggleVoronoiGridButton_ = nullptr;
-    Rml::Element* toggleVectorOverlayButton_ = nullptr;
-    Rml::Element* toggleEdgeOverlayButton_ = nullptr;
     std::optional<PlanetGridControlAction> pendingAction_;
 };
 

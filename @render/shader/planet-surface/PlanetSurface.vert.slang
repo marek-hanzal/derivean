@@ -20,7 +20,7 @@ float4 loadSurfaceGeometryWord(uint wordIndex) {
 
 float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
     return surfaceTemperatureKelvin > 0.0 ? computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) :
-        uniforms.emissionRadianceAndSolarIrradianceScale.xyz;
+        float3(0.0);
 }
 
 float3 projectChart(float2 chartMeters, float radiusMeters) {

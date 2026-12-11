@@ -169,7 +169,7 @@ void verifyPlanetarySubdivisionLevels(int& failureCount) {
     constexpr double planetRadiusMeters = 6371000.0;
     const double analyticalSphereArea = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
     constexpr std::uint32_t testedLevels[] = {
-        sphere::coarsePostImpactSubdivisionLevel,
+        sphere::coarsePlanetarySubdivisionLevel,
         sphere::standardPlanetarySubdivisionLevel,
         sphere::highDetailPlanetarySubdivisionLevel,
     };
@@ -288,7 +288,7 @@ void verifyPlanetarySubdivisionLevels(int& failureCount) {
     const auto invalidNanRadius =
         sphere::buildVoronoiSphereGridForSubdivisionLevel(2U, std::numeric_limits<double>::quiet_NaN());
     auto corruptedGrid =
-        sphere::buildVoronoiSphereGridForSubdivisionLevel(sphere::coarsePostImpactSubdivisionLevel, planetRadiusMeters);
+        sphere::buildVoronoiSphereGridForSubdivisionLevel(sphere::coarsePlanetarySubdivisionLevel, planetRadiusMeters);
     for (auto& triangle : corruptedGrid.triangles) {
         triangle.neighborTriangleIndices = {0U, 0U, 0U};
     }

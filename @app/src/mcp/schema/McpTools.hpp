@@ -22,7 +22,7 @@ struct McpTools {
     // A non-null return describes why the command was rejected.
     std::function<const char*(double seconds)> step;
     std::function<const char*(bool running)> setRunning;
-    std::function<void()> reset;
+    std::function<const char*(const nlohmann::json&)> reset;
     std::function<nlohmann::json(double minimumMeters, std::optional<engine::planetEvent::PlanetEventKind>)>
         findPlanetEvents{};
     std::function<McpToolCallOutcome(const PlanetCellLookupRequest&)> readPlanetCell{};

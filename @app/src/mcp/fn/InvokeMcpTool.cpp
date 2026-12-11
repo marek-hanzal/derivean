@@ -133,7 +133,7 @@ json invokeQueryPlanetCells(const json& arguments, const McpTools& tools) {
         if (key == "field" && value.is_string()) {
             const auto parsedField = parsePlanetCellQueryField(value.get_ref<const std::string&>());
             if (!parsedField) {
-                return buildToolError("field must be one of the secular cell fields advertised by tools/list.");
+                return buildToolError("field must be one of the cell fields advertised by tools/list.");
             }
             request.field = *parsedField;
             hasField = true;
@@ -162,15 +162,9 @@ json invokeQueryPlanetCells(const json& arguments, const McpTools& tools) {
                 return buildToolError("maximumValue must be finite.");
             }
             request.maximumValue = maximumValue;
-        } else if (key == "verticalFlow" && value.is_string()) {
-            const auto parsedFilter = parsePlanetCellVerticalFlowFilter(value.get_ref<const std::string&>());
-            if (!parsedFilter) {
-                return buildToolError("verticalFlow must be any, upwelling, or downwelling.");
-            }
-            request.verticalFlowFilter = *parsedFilter;
         } else {
             return buildToolError(
-                "Supported arguments are field and optional order, limit, minimumValue, maximumValue, verticalFlow.");
+                "Supported arguments are field and optional order, limit, minimumValue, maximumValue.");
         }
     }
     if (!hasField) {
@@ -211,12 +205,13 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
         return invokeQueryPlanetCells(arguments, tools);
     }
 
-    if (name == "game_get_state" || name == "game_reset") {
+    if (name == "game_get_state") {
         if (!arguments.empty()) {
             return buildToolError("This tool takes no arguments.");
         }
-        if (name == "game_reset") {
-            tools.reset();
+    } else if (name == "game_reset") {
+        if (const auto* error = tools.reset(arguments)) {
+            return buildToolError(error);
         }
     } else if (name == "game_step") {
         if (arguments.size() != 1 || !arguments.contains("seconds") || !arguments["seconds"].is_number()) {

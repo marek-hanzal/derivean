@@ -1,6 +1,5 @@
 #include "planet-cell-mcp/fn/QueryPlanetCellsMcp.hpp"
 
-#include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-cell-mcp/fn/PlanetCellQueryFieldOperations.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -22,19 +21,6 @@ struct MatchedPlanetCellSample {
     double areaSquareMeters = 0.0;
 };
 
-[[nodiscard]] bool matchesVerticalFlowFilter(double upwellingVelocityMetersPerSecond,
-                                             PlanetCellVerticalFlowFilter filter) noexcept {
-    switch (filter) {
-    case PlanetCellVerticalFlowFilter::Any:
-        return true;
-    case PlanetCellVerticalFlowFilter::Upwelling:
-        return upwellingVelocityMetersPerSecond > 0.0;
-    case PlanetCellVerticalFlowFilter::Downwelling:
-        return upwellingVelocityMetersPerSecond < 0.0;
-    }
-    return true;
-}
-
 [[nodiscard]] double selectAreaWeightedPercentile(std::span<const MatchedPlanetCellSample> sortedAscendingSamples,
                                                   double totalMatchingAreaSquareMeters,
                                                   double quantileFraction) noexcept {
@@ -52,10 +38,9 @@ struct MatchedPlanetCellSample {
 } // namespace
 
 McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, const PlanetCellQueryRequest& request) {
-    const auto& state = context.secularThermalState;
-    if (state.grid == nullptr || state.grid->totalCellCount == 0U ||
-        state.cells.size() != static_cast<std::size_t>(state.grid->totalCellCount)) {
-        return {{}, std::string("Secular thermal planet grid is not available.")};
+    const auto& state = context.planet;
+    if (!state.grid || !state.grid->totalCellCount) {
+        return {{}, std::string("Planet grid unavailable.")};
     }
     if (request.limit > maximumPlanetCellQueryLimit) {
         return {{}, std::string("limit exceeds the maximum supported cell count.")};
@@ -69,26 +54,14 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     }
 
     const auto& grid = *state.grid;
-    const bool hasTectonicCells = state.tectonicPlates.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
-    const bool hasCrustCells = state.crust.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
-    const bool hasIsostasyCells = state.isostasy.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
     std::vector<MatchedPlanetCellSample> matchedSamples;
     matchedSamples.reserve(grid.totalCellCount);
     double matchingAreaSquareMeters = 0.0;
 
     for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
-        const auto& cell = state.cells[cellIndex];
-        if (!matchesVerticalFlowFilter(cell.mantleUpwellingVelocityMetersPerSecond, request.verticalFlowFilter)) {
-            continue;
-        }
-        const auto* plateCell = hasTectonicCells ? &state.tectonicPlates.cells[cellIndex] : nullptr;
-        const auto* crustCell = hasCrustCells ? &state.crust.cells[cellIndex] : nullptr;
-        const auto* isostasyCell = hasIsostasyCells ? &state.isostasy.cells[cellIndex] : nullptr;
-        if (request.field == PlanetCellQueryField::CrustMeanTemperatureKelvin &&
-            (crustCell == nullptr || !simulation::crustEvolution::hasSolidCrustTemperatureSample(*crustCell))) {
-            continue;
-        }
-        const double fieldValue = readPlanetCellFieldValue(cell, plateCell, crustCell, isostasyCell, request.field);
+        const double fieldValue = request.field == PlanetCellQueryField::AreaSquareMeters
+                                      ? grid.cellAreasSquareMeters[cellIndex]
+                                      : grid.cellPolygonVertexCounts[cellIndex];
         const double areaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
         if (!std::isfinite(fieldValue) || !std::isfinite(areaSquareMeters) || areaSquareMeters <= 0.0) {
             continue;
@@ -169,41 +142,15 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             }
             for (std::size_t rank = 0U; rank < resultCount; ++rank) {
                 const auto& sample = matchedSamples[rank];
-                const auto& cell = state.cells[sample.cellIndex];
                 const auto coordinates =
                     simulation::sphere::computeGeographicCoordinatesDegrees(grid.cellDirections[sample.cellIndex]);
-                const simulation::tectonicPlates::TectonicPlateCellState plateCell =
-                    hasTectonicCells ? state.tectonicPlates.cells[sample.cellIndex]
-                                     : simulation::tectonicPlates::TectonicPlateCellState{};
-                const simulation::crustEvolution::CrustCellState crustCell =
-                    hasCrustCells ? state.crust.cells[sample.cellIndex] : simulation::crustEvolution::CrustCellState{};
-                const simulation::planetaryIsostasy::PlanetaryIsostasyCellState isostasyCell =
-                    hasIsostasyCells ? state.isostasy.cells[sample.cellIndex]
-                                     : simulation::planetaryIsostasy::PlanetaryIsostasyCellState{};
                 selectedCells.push_back({
                     {"cellIndex", sample.cellIndex},
                     {"value", sample.value},
                     {"latitudeDegrees", coordinates.latitudeDegrees},
                     {"longitudeDegrees", coordinates.longitudeDegrees},
                     {"areaSquareMeters", sample.areaSquareMeters},
-                    {"mantlePotentialTemperatureKelvin", cell.mantlePotentialTemperatureKelvin},
-                    {"surfaceTemperatureKelvin", cell.surfaceTemperatureKelvin},
-                    {"geothermalHeatFluxWattsPerSquareMeter", cell.geothermalHeatFluxWattsPerSquareMeter},
-                    {"mantleHorizontalSpeedMetersPerSecond", cell.mantleHorizontalSpeedMetersPerSecond},
-                    {"mantleUpwellingVelocityMetersPerSecond", cell.mantleUpwellingVelocityMetersPerSecond},
-                    {"plateIdentifier", plateCell.plateIdentifier},
-                    {"plateSpeedMetersPerSecond", plateCell.plateSpeedMetersPerSecond},
-                    {"lithosphereStressPascals", plateCell.lithosphereStressPascals},
-                    {"lithosphereDamage", plateCell.lithosphereDamage},
-                    {"crustThicknessMeters", crustCell.crustThicknessMeters},
-                    {"continentalCrustFraction", crustCell.continentalCrustFraction},
-                    {"lithosphereAgeSeconds", crustCell.lithosphereAgeSeconds},
-                    {"crustMeanTemperatureKelvin", crustCell.crustMeanTemperatureKelvin},
-                    {"crustRadiogenicHeatFluxWattsPerSquareMeter",
-                     crustCell.crustRadiogenicHeatFluxWattsPerSquareMeter},
-                    {"mantleToCrustHeatFluxWattsPerSquareMeter", cell.mantleToCrustHeatFluxWattsPerSquareMeter},
-                    {"surfaceElevationMeters", isostasyCell.surfaceElevationMeters},
-                    {"mohoDepthMeters", isostasyCell.mohoDepthMeters},
+                    {"polygonSideCount", grid.cellPolygonVertexCounts[sample.cellIndex]},
                 });
             }
         }
@@ -212,17 +159,16 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     nlohmann::json payload{
         {"worldRunIdentifier", context.worldRunIdentifier},
         {"snapshotRevision", context.snapshotRevision},
-        {"impactSeed", std::to_string(context.impactSeed)},
-        {"observedAtSeconds", simulation::time::toApproximateTotalSeconds(context.observedClock)},
+        {"seed", std::to_string(state.configuration.seed)},
+        {"observedAtSeconds", simulation::time::toApproximateTotalSeconds(state.clock)},
         {"observedClock",
          {
-             {"epochSeconds", context.observedClock.epochSeconds},
-             {"localSeconds", context.observedClock.localSeconds},
+             {"epochSeconds", state.clock.epochSeconds},
+             {"localSeconds", state.clock.localSeconds},
          }},
         {"field", std::string(planetCellQueryFieldName(request.field))},
         {"unit", std::string(planetCellQueryFieldUnit(request.field))},
         {"order", std::string(planetCellQueryOrderName(request.order))},
-        {"verticalFlow", std::string(planetCellVerticalFlowFilterName(request.verticalFlowFilter))},
         {"totalCellCount", grid.totalCellCount},
         {"matchingCellCount", matchedSamples.size()},
         {"matchingAreaSquareMeters", matchingAreaSquareMeters},

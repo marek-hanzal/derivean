@@ -7,9 +7,10 @@
 #include "planet-session/fn/PlanetSessionStageName.hpp"
 #include "planet-session/fn/ResolvePlanetSessionStage.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
-#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
@@ -44,7 +45,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     if (!hud.initialize(graphicsDevice, viewport.pixelWidth, viewport.pixelHeight, pixelDensity,
                         "ui/planet-surface.rml") ||
         !hud.initializePlanetSurfaceInspector() || !hud.initializePlanetLandingControls() ||
-        !hud.initializePlanetGridControls()) {
+        !hud.initializePlanetGridControls() || !hud.initializePlanetSeedControls()) {
         return false;
     }
 
@@ -88,7 +89,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     reading.geologicalEon = simulation::chronology::GeologicalEon::Archean;
     reading.elapsedYears = 1.25e9;
     reading.generationProgressFraction = 1.25 / 4.568;
-    reading.impactSeed = 42U;
+    reading.seed = 42U;
     reading.navigationOpen = true;
     reading.computing = true;
     reading.benchmark = {145.0, 820.0, 6U};
@@ -110,7 +111,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     centerDown.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_LEFT, .x = 720.0f, .y = 450.0f};
     SDL_Event centerUp{};
     centerUp.button = {.type = SDL_EVENT_MOUSE_BUTTON_UP, .button = SDL_BUTTON_LEFT, .x = 720.0f, .y = 450.0f};
-    constexpr double radiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
     static_cast<void>(
         handleSurfaceNavigation(tabKey, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
     static_cast<void>(
@@ -146,25 +147,19 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     reading.failed = false;
     reading.probedCell = {
         .unitDirection = {1.0, 0.0, 0.0},
-        .secularCellIndex = 1234U,
         .gridCellIndex = 1234U,
         .gridTotalCellCount = 2562U,
         .gridPolygonSideCount = 6U,
         .gridCellAreaSquareKilometers = 199050.0,
         .latitudeDegrees = 12.5,
         .longitudeDegrees = -45.25,
-        .surfaceTemperatureKelvin = 288.4,
-        .lithosphereThicknessMeters = 48'200.0,
-        .elevationMeters = -152.5,
         .localSolarSecondOfDay = 36000.0,
         .hasLocalSolarTime = true,
     };
-    render::world::PlanetSurfaceMap map{};
-    map.temperature.values.assign(1235U, 288.4);
-    map.temperature.colors.assign(1235U, glm::vec4{1.0f});
-    map.temperature.minimum = 250.0;
-    map.temperature.maximum = 320.0;
-    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::ThermalState, map, 1234U);
+    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        simulation::sphere::standardPlanetarySubdivisionLevel, radiusMeters);
+    const auto map = render::world::buildPlanetSurfaceMap(grid, 1U, 1U, 1U);
+    hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::CellArea, map, 1234U);
     hud.publishPlanetSurfaceOverlay(true, false, false, false, false, true, 0.0, PlanetSessionStage::ChooseLanding,
                                     PlanetLaunchMode::Player);
     hud.publishPlanetGenerationDiagnostics(reading);
@@ -206,10 +201,10 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         element("surface-map-scale")->IsVisible(true) &&
         boxesSeparatedVertically(*element("surface-map-scale"), *element("planet-generation-banner"));
     const bool landHereButtonRemoved = element("confirm-landing-site") == nullptr;
-    const bool playerElevationLayerVisible =
-        element("overlay-elevation")->IsVisible(true) && !element("overlay-moho-depth")->IsVisible(true);
+    const bool playerAreaLayerVisible =
+        element("overlay-cell-area")->IsVisible(true) && !element("planet-grid-panel")->IsVisible(true);
     const bool chooseLandingValid = singleClickStaysOnGlobe && doubleClickConfirmedLanding && bannerSwallowedClick &&
-                                    legendAboveBanner && landHereButtonRemoved && playerElevationLayerVisible &&
+                                    legendAboveBanner && landHereButtonRemoved && playerAreaLayerVisible &&
                                     element("choose-landing-section")->IsVisible(true) &&
                                     !element("generation-loading-section")->IsVisible(true) &&
                                     element("landing-site-solar-time")->GetInnerRML() == "10:00:00";
@@ -229,7 +224,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     const bool worldMapDoubleClickTeleports =
         !worldMapNavigation.opened && !worldMapNavigation.pickedSurfaceDirection.has_value();
 
-    // 4. GenerationInspector overlays, secular thermal diagnostics, and grid controls.
+    // 4. GenerationInspector inputs, cell selection and navigation.
     const bool inspectorValid = verifyGenerationInspectorOverlayAndDiagnostics(
         hud, context, viewport, pixelDensity, reading, navigation, controls, explorer, tabKey, centerDown, centerUp,
         element, clickElement, elementCenter, boxesSeparatedVertically);

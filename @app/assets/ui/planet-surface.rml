@@ -60,7 +60,7 @@
         <div class="surface-hud-panels">
             <div id="surface-inspector" class="diagnostic-card surface-inspector">
                 <div class="surface-inspector-heading">
-                    <span>Inspector</span><span class="metric-label">Seed <span id="impact-seed" class="metric-value"></span></span>
+                    <span>Inspector</span><span class="metric-label">Seed <span id="planet-seed" class="metric-value"></span></span>
                 </div>
                 <div class="surface-inspector-tabs">
                     <button id="surface-inspect-location" class="time-jump-button is-active">Location</button>
@@ -73,30 +73,13 @@
                             <div class="panel-heading">Cell probe</div>
                             <div class="metric-row"><span class="metric-label">Voronoi cell</span><span id="probe-cell-grid-index" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Cell area</span><span id="probe-cell-area" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Simulation cell</span><span id="probe-cell-secular-index" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="probe-cell-temperature" class="metric-warm"></span></div>
-                            <div class="metric-row"><span class="metric-label">Mantle potential</span><span id="probe-cell-mantle-temperature" class="metric-warm"></span></div>
-                            <div class="metric-row"><span class="metric-label">Geothermal flux</span><span id="probe-cell-geothermal-flux" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Melt / lithosphere</span><span id="probe-cell-melt-lithosphere" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Mantle flow</span><span id="probe-cell-mantle-flow" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Mantle viscosity</span><span id="probe-cell-mantle-viscosity" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Plate / speed</span><span id="probe-cell-tectonic-plate" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Stress / damage</span><span id="probe-cell-lithosphere-stress" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Crust / thickness</span><span id="probe-cell-crust-composition" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Crust age / density</span><span id="probe-cell-crust-age-density" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Crust temp / rad</span><span id="probe-cell-crust-thermal" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Mantle basal flux</span><span id="probe-cell-mantle-basal-flux" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Isostatic balance</span><span id="probe-cell-isostasy" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Moho depth</span><span id="probe-cell-moho-depth" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Surface elevation</span><span id="probe-cell-elevation" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="probe-cell-solar-time" class="metric-value"></span></div>
                         </div>
                         <div id="surface-explorer-readings" class="surface-inspector-section">
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="surface-local-solar-time" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Voronoi cell</span><span id="surface-cell-index" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Surface temperature</span><span id="surface-temperature" class="metric-warm"></span></div>
-                            <div class="metric-row"><span class="metric-label">Lithosphere</span><span id="surface-lithosphere-thickness" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Height above ground</span><span id="surface-altitude" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
@@ -117,43 +100,12 @@
                             <div class="metric-row"><span class="metric-label">Mean solar day</span><span id="surface-solar-day-length" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Moon diameter / distance</span><span id="surface-lunar-size" class="metric-value"></span></div>
                         </div>
-                        <div id="surface-impact-origin" class="surface-inspector-section">
-                            <div class="panel-heading">After Theia</div>
-                            <div class="metric-row"><span class="metric-label">Initial surface</span><span id="impact-initial-surface-temperature" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Inherited iron core</span><span id="impact-core-mass-share" class="metric-value"></span></div>
-                            <div class="time-jump-group">
-                                <button id="previous-impact-seed" class="time-jump-button">Prev seed</button>
-                                <button id="next-impact-seed" class="time-jump-button">Next seed</button>
-                            </div>
-                        </div>
                     </div>
                     <div id="surface-inspector-simulation" class="surface-inspector-page" style="display: none;">
-                        <div id="surface-secular-thermal" class="surface-inspector-section" style="display: none;">
-                            <div class="panel-heading">Planetary simulation (2 562)</div>
-                            <div class="metric-row"><span class="metric-label">Geological eon</span><span id="secular-geological-eon" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Thermal regime</span><span id="secular-thermal-regime" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Surface min/mean/max</span><span id="secular-temperature-range" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Mantle potential</span><span id="secular-mantle-temperature" class="metric-warm"></span></div>
-                            <div class="metric-row"><span class="metric-label">Lower / lateral span</span><span id="secular-lower-mantle-contrast" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Convection / plumes</span><span id="secular-mantle-convection" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Tectonic plates</span><span id="secular-tectonic-plates" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Plate boundaries</span><span id="secular-plate-boundaries" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Continents / crust</span><span id="secular-crust-coverage" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Crust age / slab pull</span><span id="secular-crust-ages" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Crust temp / basal</span><span id="secular-crust-temperature" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Crust boundaries</span><span id="secular-crust-boundaries" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Elevation min/max</span><span id="secular-elevation-range" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Ocean / land mean</span><span id="secular-hypsometry-means" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Hypsometry / Moho</span><span id="secular-hypsometry-moho" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Crust mass / HPE drift</span><span id="secular-crust-mass-drift" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Geothermal flux</span><span id="secular-geothermal-flux" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Radiogenic power</span><span id="secular-radiogenic-power" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Core boundary / inner</span><span id="secular-core-state" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Core boundary flux</span><span id="secular-core-boundary-power" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Solar constant</span><span id="secular-solar-constant" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Radiated energy</span><span id="secular-radiated-energy" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Energy drift</span><span id="secular-energy-drift" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Step max / L1 drift</span><span id="secular-step-energy-drift" class="metric-value"></span></div>
+                        <div class="surface-inspector-section">
+                            <div class="panel-heading">Simulation clock</div>
+                            <div class="metric-row"><span class="metric-label">Time since start</span><span id="simulation-elapsed-age" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Geological eon</span><span id="simulation-geological-eon" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Last step wall time</span><span id="benchmark-last-step" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Total generation time</span><span id="benchmark-total-time" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Completed steps</span><span id="benchmark-step-count" class="metric-value"></span></div>
@@ -162,35 +114,30 @@
                 </div>
             </div>
             <div id="surface-map-panels" class="surface-map-panels">
-                <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
-                    <div class="panel-heading">Map layers</div>
-                    <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Surface</button>
-                    <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
-                    <button id="overlay-elevation" class="time-jump-button map-layer-button">Elevation</button>
-                    <button id="overlay-geothermal-heat-flux" class="time-jump-button map-layer-button" style="display: none;">Geothermal flux</button>
-                    <button id="overlay-mantle-potential-temperature" class="time-jump-button map-layer-button" style="display: none;">Mantle temperature</button>
-                    <button id="overlay-mantle-convection" class="time-jump-button map-layer-button" style="display: none;">Mantle convection</button>
-                    <button id="overlay-tectonic-plates" class="time-jump-button map-layer-button" style="display: none;">Tectonic plates</button>
-                    <button id="overlay-lithosphere-stress" class="time-jump-button map-layer-button" style="display: none;">Lithosphere stress</button>
-                    <button id="overlay-crust-type" class="time-jump-button map-layer-button" style="display: none;">Crust type</button>
-                    <button id="overlay-crust-thickness" class="time-jump-button map-layer-button" style="display: none;">Crust thickness</button>
-                    <button id="overlay-crust-age" class="time-jump-button map-layer-button" style="display: none;">Crust age</button>
-                    <button id="overlay-crust-temperature" class="time-jump-button map-layer-button" style="display: none;">Crust temperature</button>
-                    <button id="overlay-crust-radiogenic-heat" class="time-jump-button map-layer-button" style="display: none;">Crust radiogenic heat</button>
-                    <button id="overlay-moho-depth" class="time-jump-button map-layer-button" style="display: none;">Moho depth</button>
-                </div>
                 <div id="planet-grid-panel" class="diagnostic-card surface-map-panel" style="display: none;">
-                    <div class="panel-heading">Voronoi mesh</div>
-                    <div id="planet-grid-summary" class="surface-clock-status"></div>
-                    <div class="time-jump-group">
+                    <div class="panel-heading">Simulation inputs</div>
+                    <div class="metric-row"><span class="metric-label">Seed</span><span id="simulation-input-seed" class="metric-value"></span></div>
+                    <div class="planet-input-options">
+                        <button id="previous-planet-seed" class="time-jump-button">Previous</button>
+                        <button id="next-planet-seed" class="time-jump-button">Next</button>
+                    </div>
+                    <div class="metric-label">Voronoi cells</div>
+                    <div class="planet-input-options">
                         <button id="planet-grid-level-standard" class="time-jump-button">2 562</button>
                         <button id="planet-grid-level-high-detail" class="time-jump-button">10 242</button>
                     </div>
-                    <button id="planet-grid-toggle-mesh" class="time-jump-button map-layer-button">Voronoi grid [G]</button>
-                    <button id="planet-grid-toggle-vectors" class="time-jump-button map-layer-button">Surface thermal gradient [V]</button>
-                    <button id="planet-grid-toggle-edges" class="time-jump-button map-layer-button">Boundary edges [B]</button>
+                    <div class="surface-clock-status">Changing either restarts at year 0.</div>
                 </div>
-                <div id="planet-event-panel" class="diagnostic-card surface-map-panel">
+                <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
+                    <div class="panel-heading">Map layers</div>
+                    <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Reference sphere</button>
+                    <button id="overlay-cell-area" class="time-jump-button map-layer-button">Cell area</button>
+                    <div id="planet-mesh-controls" style="display: none;">
+                        <button id="planet-grid-toggle-mesh" class="time-jump-button map-layer-button">Voronoi grid [G]</button>
+                        <div id="planet-grid-summary" class="surface-clock-status"></div>
+                    </div>
+                </div>
+                <div id="planet-event-panel" class="diagnostic-card surface-map-panel" style="display: none;">
                     <div class="panel-heading">Map events</div>
                     <button id="planet-event-fractures" class="time-jump-button map-layer-button">Crust fractures</button>
                     <button id="planet-event-movement" class="time-jump-button map-layer-button">Terrain movement</button>
@@ -235,9 +182,8 @@
                     <span class="surface-clock-status">21 Dec 0000 · Local solar <span id="landing-site-solar-time" class="metric-value"></span></span>
                 </div>
                 <div class="generation-banner-metrics">
-                    <span class="metric-label">Elevation <span id="landing-site-elevation" class="metric-value"></span></span>
-                    <span class="metric-label">Temperature <span id="landing-site-temperature" class="metric-warm"></span></span>
-                    <span class="metric-label">Lithosphere <span id="landing-site-lithosphere" class="metric-value"></span></span>
+                    <span class="metric-label">Voronoi cell <span id="landing-site-cell" class="metric-value"></span></span>
+                    <span class="metric-label">Cell area <span id="landing-site-area" class="metric-value"></span></span>
                 </div>
                 <div class="generation-banner-footer">
                     <span class="surface-clock-status">Click the globe to preview site details · Double-click anywhere on the globe (or press Enter) to land</span>

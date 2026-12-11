@@ -1,7 +1,7 @@
 #include "SurfaceCollisionStreamingTests.hpp"
 
 #include "gravity/constant/StandardGravity.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -22,7 +22,7 @@ namespace derivean::application::test {
 
 bool verifySurfaceCollisionStreaming() {
     using namespace engine::surfaceExplorer;
-    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
     constexpr double gravity = simulation::gravity::standardGravityMetersPerSecondSquared;
     const auto flat = makeSurfaceVoxelColumn(0.0);
     const auto cliff = makeSurfaceVoxelColumn(4.0);

@@ -4,11 +4,11 @@
 #include "planet-cell-mcp/fn/QueryPlanetCellsMcp.hpp"
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
 #include "planet-event-mcp/fn/ReadPlanetEventsMcp.hpp"
-#include "planet-generation-inspector/fn/BuildSecularThermalDiagnosticsReading.hpp"
+#include "planet-session/fn/PlanetInputs.hpp"
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
@@ -19,15 +19,13 @@ namespace derivean::application {
 namespace {
 
 using TimeAction = orbit::DesktopTimeControl::Action;
-constexpr double planetSurfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+constexpr double planetSurfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 
 [[nodiscard]] PlanetCellMcpContext makePlanetCellMcpContext(const PlanetSurfaceSessionState& session) noexcept {
     return PlanetCellMcpContext{
-        .secularThermalState = session.secularThermalState,
-        .impactSeed = session.activeImpactSeed,
+        .planet = session.planetState,
         .worldRunIdentifier = session.worldRunIdentifier,
         .snapshotRevision = session.snapshotRevision,
-        .observedClock = session.timeline.confirmedClock,
     };
 }
 
@@ -38,48 +36,32 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .minimumStepSeconds = 1.0e-6,
         .maximumStepSeconds = std::numeric_limits<double>::max(),
         .readingsDescription =
-            "The planet reports failed if the simulation worker rejects a step. All planetary thermodynamics, mantle "
-            "convection, tectonic plates, crustal composition/thickness/age evolution, planetary Airy+Pratt isostasy "
-            "and hypsometry, surface temperatures, and energy/silicate-mass conservation balances come from the single "
-            "authoritative 2,562-cell secularThermal simulation state. Player ground elevation is measured from the "
-            "reference sphere, and player altitude from the local ground. Geological eon, probed cell, player state, "
-            "session stage, worldRunIdentifier, snapshotRevision, and wall-time benchmark metrics are exposed on every "
-            "state poll. Use game_get_planet_cell and game_query_planet_cells to inspect individual authoritative "
-            "2,562-cell states, neighbors, and area-weighted distributions on the same confirmed snapshot. Generation "
-            "stops at generationEndSeconds. Live fast-forward has a lower maximumAdvanceSeconds. "
+            "Read the last committed planet snapshot. Seed and cellCount identify the selected inputs. "
+            "The inspector, map and cell queries use that same Voronoi grid. Astronomy and cell geometry "
+            "are available. Material, temperature, relief evolution and tectonics have no model yet. "
             "acceptedTicks includes one pending tick, if any. completedTicks counts atomic publications. "
-            "A failed tick restores the confirmed counters, clock and physical state.",
+            "Generation stops at generationEndSeconds. Live jumps are limited to one Julian year.",
         .readState =
             [&session] {
                 const PlanetSessionStage sessionStage = resolveCurrentPlanetSessionStage(session);
                 const auto probed = resolveCurrentProbedPlanetCell(session, sessionStage);
-                const auto secularReading =
-                    buildSecularThermalDiagnosticsReading(session.secularThermalState, probed.unitDirection);
                 const std::size_t explorerCellIndex = resolveExplorerCellIndex(session);
-                const bool hasCell = explorerCellIndex < session.secularThermalState.cells.size();
-                const double playerTemperature =
-                    hasCell ? session.secularThermalState.cells[explorerCellIndex].surfaceTemperatureKelvin : 0.0;
-                const double playerLithosphere =
-                    hasCell ? session.secularThermalState.cells[explorerCellIndex].thermalLithosphereThicknessMeters
-                            : 0.0;
                 auto state = buildPlanetMcpState({
-                    .astronomy = session.astronomy,
+                    .astronomy = session.planetState.astronomy,
                     .skyObservation = readPlanetSurfaceSky(session),
                     .confirmedClock = session.timeline.confirmedClock,
                     .reportedTargetClock = session.timeline.targetClock,
                     .benchmark = session.benchmark,
                     .probedCell = probed,
-                    .secularThermal = &secularReading,
+                    .grid = *session.planetState.grid,
                     .launchMode = session.launchMode,
                     .sessionStage = sessionStage,
                     .worldRunIdentifier = session.worldRunIdentifier,
                     .snapshotRevision = session.snapshotRevision,
                     .acceptedTicks = session.timeline.acceptedTicks,
                     .completedTicks = session.timeline.completedTicks,
-                    .activeImpactSeed = session.activeImpactSeed,
+                    .seed = session.planetState.configuration.seed,
                     .playerCellIndex = explorerCellIndex,
-                    .playerSurfaceTemperatureKelvin = playerTemperature,
-                    .playerLithosphereThicknessMeters = playerLithosphere,
                     .playerGroundElevationMeters = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
                         session.explorer, planetSurfaceRadiusMeters, &session.terrain),
                     .playerAltitudeMeters = session.explorer.altitudeMeters,
@@ -102,15 +84,32 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             applyPlanetTimeControl(session, {running ? TimeAction::Live : TimeAction::Pause});
             return nullptr;
         },
-        .reset =
-            [&session] {
-                resetPlanetToOrigin(session, true, false);
-            },
+        .reset = [&session](const nlohmann::json& arguments) -> const char* {
+            auto configuration = session.planetState.configuration;
+            for (const auto& [key, value] : arguments.items()) {
+                if (key == "seed" && value.is_string()) {
+                    const auto seed = parsePlanetInput(value.get_ref<const std::string&>());
+                    if (!seed) {
+                        return "Expected an unsigned 64-bit seed.";
+                    }
+                    configuration.seed = *seed;
+                } else if (key == "cellCount" && value.is_number_unsigned()) {
+                    const auto level = subdivisionForCellCount(value.get<std::uint64_t>());
+                    if (!level) {
+                        return "Expected 2562 or 10242 cells.";
+                    }
+                    configuration.subdivisionLevel = *level;
+                } else {
+                    return "Supply an optional decimal string seed and integer cellCount.";
+                }
+            }
+            return resetPlanetToOrigin(session, configuration, false) ? nullptr : "Failed to initialize the planet.";
+        },
         .findPlanetEvents =
             [&session](double minimumMeters, auto kind) {
-                return readPlanetEventsMcp(session.planetEvents, session.activeImpactSeed, session.worldRunIdentifier,
-                                           session.snapshotRevision, session.timeline.confirmedClock, minimumMeters,
-                                           kind);
+                return readPlanetEventsMcp(session.planetEvents, session.planetState.configuration.seed,
+                                           session.worldRunIdentifier, session.snapshotRevision,
+                                           session.timeline.confirmedClock, minimumMeters, kind);
             },
         .readPlanetCell =
             [&session](const PlanetCellLookupRequest& lookup) {

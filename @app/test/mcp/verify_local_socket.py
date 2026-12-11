@@ -124,6 +124,7 @@ def verify_frames(binary, headless):
             tools = discover(client)
             assert "game_screenshot" in tools
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
+            assert set(layers) == {"cell-area", "natural-surface"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
             assert window_count(process) == int(not headless)
@@ -133,16 +134,16 @@ def verify_frames(binary, headless):
             assert state["snapshotRevision"] == initial["snapshotRevision"] + 1 and state["completedTicks"] == 1
             assert state["elapsedSeconds"] == 5400 and state["running"] is False
             for invalid in ({"projection": "invalid"}, {"layer": "invalid", "voronoi": False},
-                            {"vectors": 0}, {"edges": None}, {"unexpected": True}, {}):
+                            {"unexpected": True}, {}):
                 client.call("game_set_view", invalid, expect_error=True)
             assert client.call("game_get_state")["view"] == state["view"]
             for layer in layers:
                 assert client.call("game_set_view", {"layer": layer})["layer"] == layer
             if headless:
                 client.call("game_set_view", {"hudVisible": True}, expect_error=True)
-            variations = [{"projection": "globe", "layer": "thermal-state", "voronoi": False,
-                           "edges": False, "vectors": False, "hudVisible": False},
-                          {"voronoi": True}, {"vectors": True}, {"edges": True},
+            variations = [{"projection": "globe", "layer": "cell-area", "voronoi": False,
+                           "hudVisible": False},
+                          {"voronoi": True},
                           {"projection": "flat"}, {"layer": "natural-surface"}]
             if not headless:
                 variations.append({"hudVisible": True})
@@ -155,7 +156,7 @@ def verify_frames(binary, headless):
                 for field in ("snapshotRevision", "worldRunIdentifier", "elapsedClock"):
                     assert image[field] == state[field]
                 last = Path(image["path"])
-            assert client.call("game_get_state")["secularThermal"] == state["secularThermal"]
+            assert client.call("game_get_state")["elapsedClock"] == state["elapsedClock"]
         with connected(endpoint) as client:
             discover(client)
             again = client.call("game_get_state")
@@ -169,25 +170,25 @@ def verify_frames(binary, headless):
             assert image["elapsedClock"] == reset["elapsedClock"]
             assert len(list(endpoint.parent.glob("*.png"))) <= 8
     assert not last.exists()
-    print("Headless" if headless else "Window", "confirmed frames, 14 layers, overlays and reset passed")
+    print("Headless" if headless else "Window", "confirmed globe, flat map, cell areas, Voronoi mesh and reset passed")
 
 
 def verify_player_reset(binary):
     settings = {"projection": "flat", "layer": "natural-surface", "voronoi": False,
-                "vectors": True, "edges": True, "hudVisible": False}
+                "hudVisible": False}
     with game_process(binary, headless=False) as (_, endpoint), connected(endpoint) as client:
         discover(client)
         client.call("game_reset")
-        client.call("game_set_view", {"layer": "tectonic-plates"})
+        client.call("game_set_view", {"layer": "cell-area"})
         reset = client.call("game_reset")
         view = client.call("game_set_view", settings)
         image, direct = read_frame(client, endpoint.parent, view)
-        client.call("game_set_view", {"layer": "thermal-state"})
+        client.call("game_set_view", {"layer": "cell-area"})
         assert client.call("game_set_view", settings) == view
         control, restored = read_frame(client, endpoint.parent, view)
         assert image["snapshotRevision"] == control["snapshotRevision"] == reset["snapshotRevision"]
         assert direct == restored, "Player reset left stale map overlays"
-    print("Player reset restores the matching map, vectors and edges")
+    print("Player reset restores matching map and mesh")
 
 
 def verify_archive(binary):
@@ -197,7 +198,7 @@ def verify_archive(binary):
         client.call("game_set_view", {"projection": "surface"})
         original = client.call("game_screenshot")
         assert original["view"]["projection"] == "surface"
-        client.call("game_set_view", {"projection": "flat", "layer": "tectonic-plates"})
+        client.call("game_set_view", {"projection": "flat", "layer": "cell-area"})
         assert client.call("game_set_view", original["view"]) == original["view"]
         reopened = client.call("game_set_view", {"layer": original["view"]["layer"]})
         assert reopened["projection"] == original["view"]["mapProjection"] == "globe"

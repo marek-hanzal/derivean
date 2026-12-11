@@ -18,29 +18,18 @@ PlanetGridControls::~PlanetGridControls() {
     if (toggleVoronoiGridButton_) {
         toggleVoronoiGridButton_->RemoveEventListener(Rml::EventId::Click, this);
     }
-    if (toggleVectorOverlayButton_) {
-        toggleVectorOverlayButton_->RemoveEventListener(Rml::EventId::Click, this);
-    }
-    if (toggleEdgeOverlayButton_) {
-        toggleEdgeOverlayButton_->RemoveEventListener(Rml::EventId::Click, this);
-    }
 }
 
 bool PlanetGridControls::attach(Rml::ElementDocument& document) {
     standardLevelButton_ = document.GetElementById("planet-grid-level-standard");
     highDetailLevelButton_ = document.GetElementById("planet-grid-level-high-detail");
     toggleVoronoiGridButton_ = document.GetElementById("planet-grid-toggle-mesh");
-    toggleVectorOverlayButton_ = document.GetElementById("planet-grid-toggle-vectors");
-    toggleEdgeOverlayButton_ = document.GetElementById("planet-grid-toggle-edges");
-    if (!standardLevelButton_ || !highDetailLevelButton_ || !toggleVoronoiGridButton_ || !toggleVectorOverlayButton_ ||
-        !toggleEdgeOverlayButton_) {
+    if (!standardLevelButton_ || !highDetailLevelButton_ || !toggleVoronoiGridButton_) {
         return false;
     }
     standardLevelButton_->AddEventListener(Rml::EventId::Click, this);
     highDetailLevelButton_->AddEventListener(Rml::EventId::Click, this);
     toggleVoronoiGridButton_->AddEventListener(Rml::EventId::Click, this);
-    toggleVectorOverlayButton_->AddEventListener(Rml::EventId::Click, this);
-    toggleEdgeOverlayButton_->AddEventListener(Rml::EventId::Click, this);
     return true;
 }
 
@@ -56,10 +45,6 @@ void PlanetGridControls::ProcessEvent(Rml::Event& event) {
         };
     } else if (source == toggleVoronoiGridButton_) {
         pendingAction_ = PlanetGridControlAction{.toggleVoronoiGrid = true};
-    } else if (source == toggleVectorOverlayButton_) {
-        pendingAction_ = PlanetGridControlAction{.toggleVectorOverlay = true};
-    } else if (source == toggleEdgeOverlayButton_) {
-        pendingAction_ = PlanetGridControlAction{.toggleEdgeOverlay = true};
     }
 }
 

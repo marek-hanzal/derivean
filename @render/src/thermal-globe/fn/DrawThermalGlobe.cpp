@@ -5,7 +5,7 @@
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
@@ -28,7 +28,7 @@ SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevic
             .resourcePath = "shader/thermal-globe/ThermalGlobe.frag",
             .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
             .samplerCount = 3U,
-            .storageBufferCount = 5U,
+            .storageBufferCount = 4U,
             .uniformBufferCount = 1U,
         });
         SDL_GPUGraphicsPipeline* pipeline = nullptr;
@@ -56,11 +56,10 @@ SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevic
 bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
                       SDL_GPUGraphicsPipeline* pipeline, const SpaceSkyTextures& skyTextures,
                       ThermalGlobeStorageBuffers& storageBuffers, const engine::camera::CameraState& camera,
-                      float viewportAspectRatio, float temperatureKelvin, float emissivity,
-                      const SpaceSkyLayout& spaceSky, std::optional<SurfaceLocationMarker> playerMarker,
-                      const PlanetSurfaceMap* regionalMap, engine::camera::OrbitalDiagnosticOverlayMode mapMode,
-                      bool showRegionGrid, bool showVectorOverlay, bool showEdgeOverlay) {
-    if (!storageBuffers.prepareForMap(commandBuffer, regionalMap, mapMode, showVectorOverlay, showEdgeOverlay)) {
+                      float viewportAspectRatio, const SpaceSkyLayout& spaceSky,
+                      std::optional<SurfaceLocationMarker> playerMarker, const PlanetSurfaceMap* regionalMap,
+                      engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid) {
+    if (!storageBuffers.prepareForMap(commandBuffer, regionalMap, mapMode)) {
         return false;
     }
 
@@ -72,17 +71,12 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
     const auto observer = engine::camera::computeActiveCameraPosition(camera);
     constexpr float globeRadius = engine::globe::orbitalGlobeRenderRadius;
     constexpr float metersPerOrbitalUnit =
-        static_cast<float>(::derivean::simulation::secularThermal::planetReferenceRadiusMeters / globeRadius);
+        static_cast<float>(::derivean::simulation::planet::planetReferenceRadiusMeters / globeRadius);
     ThermalGlobeUniforms uniforms{
         .inverseViewProjection = glm::inverse(viewProjection),
         .cameraPositionAndRadius = {observer, globeRadius},
-        .temperatureEmissivityAndMapCenter =
-            {
-                temperatureKelvin,
-                emissivity,
-                camera.orbitalFlatCenterLongitudeRadians,
-                camera.orbitalFlatCenterLatitudeRadians,
-            },
+        .mapCenterRadians = {camera.orbitalFlatCenterLongitudeRadians, camera.orbitalFlatCenterLatitudeRadians, 0.0f,
+                             0.0f},
         .mapScaleAndVisibility =
             {
                 mapScale.x,
@@ -96,7 +90,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         .globeMarkerHeadingAndProjectionScale = {},
         .projectedGlobeAxis = {},
         .regionalMapOptionsAndMetersPerOrbitalUnit = {0.0f, 0.0f, 0.0f, metersPerOrbitalUnit},
-        .regionalGridCountsAndFlags = {0U, 0U, 0U, 0U},
+        .regionalGridCounts = {0U, 0U, 0U, 0U},
         .rootHierarchyNodeIndices = {},
     };
     if (playerMarker) {
@@ -118,22 +112,13 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, globeRadius);
         }
         const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
-        const bool vectorsAvailable =
-            showVectorOverlay && regionalMap->tangentVectorsAndStrengths.size() == grid.totalCellCount;
-        const bool edgeOverlaysAvailable = showEdgeOverlay && !grid.edges.empty() &&
-                                           regionalMap->edgeOverlayColorsAndWeights.size() == grid.edges.size();
         uniforms.regionalMapOptionsAndMetersPerOrbitalUnit = {
             1.0f,
             layer != nullptr ? 1.0f : 0.0f,
             showRegionGrid ? 1.0f : 0.0f,
             metersPerOrbitalUnit,
         };
-        uniforms.regionalGridCountsAndFlags = {
-            grid.totalCellCount,
-            static_cast<std::uint32_t>(grid.edges.size()),
-            vectorsAvailable ? 1U : 0U,
-            edgeOverlaysAvailable ? 1U : 0U,
-        };
+        uniforms.regionalGridCounts = {grid.totalCellCount, 0U, 0U, 0U};
         uniforms.rootHierarchyNodeIndices = storageBuffers.rootHierarchyNodeIndices();
     }
 

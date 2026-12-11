@@ -42,10 +42,6 @@ constexpr GpuContractSuite suites[]{
      [](const GpuContractContext&) {
          return verifyPlanetTicks();
      }},
-    {"surface-cooling-session", "surfaceCoolingSession",
-     [](const GpuContractContext&) {
-         return verifySurfaceCoolingSession();
-     }},
     {"planet-event-map", "planetEventMap", runDeviceContract<verifyPlanetEventMap>},
 };
 

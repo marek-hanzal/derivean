@@ -1,7 +1,7 @@
 #pragma once
 
 #include "camera/fn/CameraOperations.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -19,7 +19,7 @@ namespace derivean::application::test {
 
 [[nodiscard]] inline bool verifySurfaceExplorerMotion() {
     using namespace engine::surfaceExplorer;
-    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
     SurfacePlayerCollision collision;
     SurfaceExplorer explorer;
     explorer.pitchRadians = 0.7;
@@ -87,7 +87,7 @@ namespace derivean::application::test {
 
 [[nodiscard]] inline bool verifySurfaceDestination() {
     using namespace engine::surfaceExplorer;
-    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
     engine::camera::CameraState camera;
     constexpr float aspectRatio = 16.0f / 9.0f;
     const auto center = pickSurfaceDestination(camera, {0.5f, 0.5f}, aspectRatio);

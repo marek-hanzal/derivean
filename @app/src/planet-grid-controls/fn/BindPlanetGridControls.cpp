@@ -26,16 +26,15 @@ std::optional<PlanetGridControlAction> DiagnosticHud::takePlanetGridControlActio
 }
 
 void DiagnosticHud::publishPlanetGridControls(bool visible, std::uint32_t activeSubdivisionLevel, std::size_t cellCount,
-                                              std::size_t edgeCount, bool showRegionGrid, bool showVectorOverlay,
-                                              bool showEdgeOverlay) {
+                                              std::size_t edgeCount, bool showRegionGrid) {
     if (!document_) {
         return;
     }
-    auto* panel = document_->GetElementById("planet-grid-panel");
-    if (!panel) {
-        return;
+    for (const char* identifier : {"planet-grid-panel", "planet-mesh-controls"}) {
+        if (auto* panel = document_->GetElementById(identifier)) {
+            panel->SetProperty("display", visible ? "block" : "none");
+        }
     }
-    panel->SetProperty("display", visible ? "block" : "none");
     if (!visible) {
         return;
     }
@@ -52,12 +51,6 @@ void DiagnosticHud::publishPlanetGridControls(bool visible, std::uint32_t active
     }
     if (auto* button = document_->GetElementById("planet-grid-toggle-mesh")) {
         button->SetClass("is-active", showRegionGrid);
-    }
-    if (auto* button = document_->GetElementById("planet-grid-toggle-vectors")) {
-        button->SetClass("is-active", showVectorOverlay);
-    }
-    if (auto* button = document_->GetElementById("planet-grid-toggle-edges")) {
-        button->SetClass("is-active", showEdgeOverlay);
     }
 }
 

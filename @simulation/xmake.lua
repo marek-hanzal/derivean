@@ -1,4 +1,4 @@
--- Pure deterministic planetary physics, topology, material catalog, astronomy, and cooling library (`derivean-simulation`).
+-- Deterministic planetary state, topology, material laws, time, and astronomy (`derivean-simulation`).
 -- CPU physics and contracts with zero GPU, windowing, or UI dependencies.
 add_rules("mode.release", "mode.debug")
 set_languages("cxx23")

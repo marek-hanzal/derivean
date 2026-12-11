@@ -1,6 +1,6 @@
 #include "gravity/constant/StandardGravity.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 #include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
@@ -17,7 +17,7 @@ using namespace engine;
 using namespace engine::surfaceExplorer;
 using namespace simulation::time;
 
-constexpr double radiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
 constexpr double gravity = simulation::gravity::standardGravityMetersPerSecondSquared;
 constexpr auto origin = simulation::chronology::planetGenerationEnd;
 

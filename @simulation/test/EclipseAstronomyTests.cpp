@@ -1,5 +1,6 @@
 #include "SimulationTestSupport.hpp"
 
+#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
@@ -7,7 +8,6 @@
 #include "lunar-eclipse/fn/EvaluateLunarEclipse.hpp"
 #include "lunar-orbit/constant/LunarOrbitReference.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "solar-eclipse/fn/ComputeSolarDiscOccultation.hpp"
 #include "solar-eclipse/fn/ObserveSolarEclipse.hpp"
 
@@ -114,7 +114,7 @@ bool verifyLunarGeometry() {
 }
 
 bool verifyEventsFromSimulationClock() {
-    const auto configuration = makePostImpactOrbitConfiguration();
+    const auto configuration = makeInitialOrbitConfiguration();
     constexpr double generationEndSeconds = 4.568e9 * chronology::secondsPerJulianYear;
     constexpr int hoursPerSearch = 2 * 366 * 24;
     constexpr double secondsPerHour = chronology::secondsPerJulianDay / 24.0;

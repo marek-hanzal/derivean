@@ -19,7 +19,7 @@ struct PlanetaryOrbitConfiguration {
     double presentSolarConstantWattsPerSquareMeter = 1361.0;
     double solarMainSequenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds;
 
-    // Geological epoch at simulation t = 0 [s]. 0.0 = Year-0 post-impact Hadean (~972 W/m^2, ~5.18 h day);
+    // Geological epoch at simulation t = 0 [s]. 0.0 = initial epoch (~972 W/m^2, ~5.18 h day);
     // 4.568e9 Julian yr = present-day Earth (1361.0 W/m^2, 24.0 h day, 384,400 km Moon).
     double initialEpochAgeSeconds = 0.0;
 

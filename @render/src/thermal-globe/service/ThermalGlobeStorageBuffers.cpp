@@ -1,6 +1,6 @@
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
-#include "thermal-globe/fn/PackGlobeVisualRecords.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
 #include "thermal-globe/fn/ResizableStorageBufferOperations.hpp"
 #include "thermal-globe/schema/GlobeDelaunayTriangleRecord.hpp"
@@ -15,8 +15,7 @@ ThermalGlobeStorageBuffers::~ThermalGlobeStorageBuffers() {
 
 void ThermalGlobeStorageBuffers::release() noexcept {
     if (graphicsDeviceHandle_ != nullptr) {
-        for (ResizableStorageBuffer* slot :
-             {&edgeOverlays_, &cellVisuals_, &hierarchyNodes_, &delaunayTriangles_, &cellTopology_}) {
+        for (ResizableStorageBuffer* slot : {&cellVisuals_, &hierarchyNodes_, &delaunayTriangles_, &cellTopology_}) {
             releaseResizableStorageBuffer(graphicsDeviceHandle_, *slot);
         }
         graphicsDeviceHandle_ = nullptr;
@@ -43,8 +42,7 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
     const GlobeVoronoiCellRecord fallbackCell{};
     const GlobeDelaunayTriangleRecord fallbackTriangle{};
     const GlobeHierarchyNodeRecord fallbackNode{};
-    const GlobeCellVisualRecord fallbackVisual{};
-    const GlobeEdgeOverlayRecord fallbackEdge{};
+    const glm::vec4 fallbackVisual{};
 
     struct InitialSlotUpload {
         ResizableStorageBuffer* slot;
@@ -52,12 +50,11 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
         std::uint32_t byteCount;
     };
 
-    const InitialSlotUpload initialUploads[5] = {
+    const InitialSlotUpload initialUploads[4] = {
         {&cellTopology_, &fallbackCell, sizeof(fallbackCell)},
         {&delaunayTriangles_, &fallbackTriangle, sizeof(fallbackTriangle)},
         {&hierarchyNodes_, &fallbackNode, sizeof(fallbackNode)},
         {&cellVisuals_, &fallbackVisual, sizeof(fallbackVisual)},
-        {&edgeOverlays_, &fallbackEdge, sizeof(fallbackEdge)},
     };
     for (const auto& entry : initialUploads) {
         bool reallocated = false;
@@ -89,8 +86,7 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
 }
 
 bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuffer, const PlanetSurfaceMap* regionalMap,
-                                               engine::camera::OrbitalDiagnosticOverlayMode mapMode,
-                                               bool showVectorOverlay, bool showEdgeOverlay) {
+                                               engine::camera::OrbitalDiagnosticOverlayMode mapMode) {
     if (graphicsDeviceHandle_ == nullptr || commandBuffer == nullptr) {
         return false;
     }
@@ -101,10 +97,13 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         return true;
     }
 
+    const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
+    if (mapMode != engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface && layer == nullptr) {
+        return SDL_SetError("The selected globe layer must provide one value and color per cell");
+    }
     const bool topologyChanged = uploadedGrid_ != regionalMap->grid;
     const bool visualsChanged = topologyChanged || !hasUploadedVisuals_ || regionalMap->visualRevision == 0U ||
-                                regionalMap->visualRevision != uploadedVisualRevision_ || mapMode != uploadedMapMode_ ||
-                                showVectorOverlay != uploadedVectorOverlay_ || showEdgeOverlay != uploadedEdgeOverlay_;
+                                regionalMap->visualRevision != uploadedVisualRevision_ || mapMode != uploadedMapMode_;
     if (!topologyChanged && !visualsChanged) {
         return true;
     }
@@ -144,22 +143,10 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         }
     }
 
-    packGlobeCellVisualRecords(*regionalMap, mapMode, showVectorOverlay, scratchCellVisuals_);
-    const std::uint32_t cellVisualBytes =
-        static_cast<std::uint32_t>(scratchCellVisuals_.size() * sizeof(GlobeCellVisualRecord));
-    if (!stageTrackedUpload(cellVisuals_, scratchCellVisuals_.data(), cellVisualBytes, false)) {
+    static_assert(sizeof(glm::vec4) == 16U);
+    const auto colorBytes = layer ? static_cast<std::uint32_t>(layer->colors.size() * sizeof(glm::vec4)) : 0U;
+    if (layer && !stageTrackedUpload(cellVisuals_, layer->colors.data(), colorBytes, false)) {
         return false;
-    }
-
-    std::uint32_t edgeOverlayBytes = 0U;
-    if (showEdgeOverlay) {
-        packGlobeEdgeOverlayRecords(*regionalMap, scratchEdgeOverlays_);
-        if (!scratchEdgeOverlays_.empty()) {
-            edgeOverlayBytes = static_cast<std::uint32_t>(scratchEdgeOverlays_.size() * sizeof(GlobeEdgeOverlayRecord));
-            if (!stageTrackedUpload(edgeOverlays_, scratchEdgeOverlays_.data(), edgeOverlayBytes, false)) {
-                return false;
-            }
-        }
     }
 
     auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
@@ -171,9 +158,8 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         recordResizableStorageBufferCopy(copyPass, delaunayTriangles_, triangleBytes, true);
         recordResizableStorageBufferCopy(copyPass, hierarchyNodes_, hierarchyBytes, true);
     }
-    recordResizableStorageBufferCopy(copyPass, cellVisuals_, cellVisualBytes, true);
-    if (edgeOverlayBytes > 0U) {
-        recordResizableStorageBufferCopy(copyPass, edgeOverlays_, edgeOverlayBytes, true);
+    if (layer) {
+        recordResizableStorageBufferCopy(copyPass, cellVisuals_, colorBytes, true);
     }
     SDL_EndGPUCopyPass(copyPass);
 
@@ -184,8 +170,6 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     }
     pendingVisualRevision_ = regionalMap->visualRevision;
     pendingMapMode_ = mapMode;
-    pendingVectorOverlay_ = showVectorOverlay;
-    pendingEdgeOverlay_ = showEdgeOverlay;
     hasPendingUpload_ = true;
     return true;
 }
@@ -198,8 +182,6 @@ void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
         }
         uploadedVisualRevision_ = pendingVisualRevision_;
         uploadedMapMode_ = pendingMapMode_;
-        uploadedVectorOverlay_ = pendingVectorOverlay_;
-        uploadedEdgeOverlay_ = pendingEdgeOverlay_;
         hasUploadedVisuals_ = true;
     }
     pendingGrid_.reset();
@@ -208,11 +190,13 @@ void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
 }
 
 void ThermalGlobeStorageBuffers::bind(SDL_GPURenderPass* renderPass) const noexcept {
-    SDL_GPUBuffer* const buffers[5] = {
-        cellTopology_.buffer, delaunayTriangles_.buffer, hierarchyNodes_.buffer,
-        cellVisuals_.buffer,  edgeOverlays_.buffer,
+    SDL_GPUBuffer* const buffers[4] = {
+        cellTopology_.buffer,
+        delaunayTriangles_.buffer,
+        hierarchyNodes_.buffer,
+        cellVisuals_.buffer,
     };
-    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, buffers, 5U);
+    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, buffers, 4U);
 }
 
 } // namespace derivean::render::world

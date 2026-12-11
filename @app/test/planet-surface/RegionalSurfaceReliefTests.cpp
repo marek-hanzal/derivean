@@ -1,11 +1,12 @@
+// 289 lines. One relief fixture checks the same column boundaries in rendering, collision and grounding.
 #include "GpuContractTests.hpp"
 #include "VerifyRegionalBoundaryGeometry.hpp"
 
 #include "gravity/constant/StandardGravity.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -28,7 +29,7 @@ namespace {
 
 using namespace engine::surfaceExplorer;
 using namespace render::world;
-constexpr double surfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+constexpr double surfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 constexpr double surfaceGravityMetersPerSecondSquared = simulation::gravity::standardGravityMetersPerSecondSquared;
 
 [[nodiscard]] glm::dvec3 vector(simulation::math::Vector3Double value) noexcept {

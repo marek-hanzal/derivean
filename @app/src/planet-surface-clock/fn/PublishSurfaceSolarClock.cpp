@@ -10,14 +10,14 @@
 
 namespace derivean::application::ui {
 
-void DiagnosticHud::publishSurfaceSolarClock(const simulation::time::SimulationClock& ageSinceImpact,
+void DiagnosticHud::publishSurfaceSolarClock(const simulation::time::SimulationClock& ageSinceOrigin,
                                              double longitudeDegrees,
                                              const simulation::astronomy::PlanetaryAstronomyState& astronomy) {
     if (!document_) {
         return;
     }
     constexpr std::array monthNames{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    const auto date = simulation::chronology::readPlanetCalendarDate(ageSinceImpact);
+    const auto date = simulation::chronology::readPlanetCalendarDate(ageSinceOrigin);
     const auto formatTime = [](int secondOfDay) {
         return std::format("{:02}:{:02}:{:02}", secondOfDay / 3600, secondOfDay / 60 % 60, secondOfDay % 60);
     };

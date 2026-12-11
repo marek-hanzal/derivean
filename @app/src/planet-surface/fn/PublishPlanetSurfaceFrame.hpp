@@ -17,7 +17,6 @@ namespace derivean::application {
                                                               PlanetSessionStage sessionStage);
 
 [[nodiscard]] render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionState& session,
-                                                                      double realSeconds,
-                                                                      float& localSurfaceTemperatureKelvinOut);
+                                                                      double realSeconds);
 
 } // namespace derivean::application

@@ -40,11 +40,9 @@ PackedGlobeVoronoiTopology packGlobeVoronoiTopology(const simulation::sphere::Vo
                 edge.firstCellIndex == cellIndex ? edge.secondCellIndex : edge.firstCellIndex;
             if (slot < 4U) {
                 record.neighborCellsLow[static_cast<glm::length_t>(slot)] = neighborCellIndex;
-                record.incidentEdgesLow[static_cast<glm::length_t>(slot)] = edgeIndex;
             } else {
                 const auto highSlot = static_cast<glm::length_t>(slot - 4U);
                 record.neighborCellsHighAndCount[highSlot] = neighborCellIndex;
-                record.incidentEdgesHigh[highSlot] = edgeIndex;
             }
         }
         packed.cells[cellIndex] = record;

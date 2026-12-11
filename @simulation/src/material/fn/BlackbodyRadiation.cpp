@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace derivean::simulation::material {
 
@@ -46,7 +47,7 @@ double evaluatePlanckSpectralRadiance(double wavelengthMeters, double temperatur
 } // namespace
 
 LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept {
-    if (temperatureKelvin < 500.0) {
+    if (!std::isfinite(temperatureKelvin) || temperatureKelvin <= 0.0) {
         return LinearRgbColor{0.0, 0.0, 0.0};
     }
     constexpr int wavelengthSampleCount = 41;
@@ -82,20 +83,20 @@ LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept {
 
 double computeRadiativeHeatFluxWattsPerSquareMeter(double thermalEmissivity, double temperatureKelvin,
                                                    double spaceTemperatureKelvin) noexcept {
-    if (thermalEmissivity <= 0.0) {
-        return 0.0;
+    if (!std::isfinite(thermalEmissivity) || thermalEmissivity < 0.0 || thermalEmissivity > 1.0 ||
+        !std::isfinite(temperatureKelvin) || temperatureKelvin < 0.0 || !std::isfinite(spaceTemperatureKelvin) ||
+        spaceTemperatureKelvin < 0.0) {
+        return std::numeric_limits<double>::quiet_NaN();
     }
-    const double surfaceTemperatureKelvin = std::max(temperatureKelvin, 0.0);
-    const double backgroundTemperatureKelvin = std::max(spaceTemperatureKelvin, 0.0);
-    const double temperatureDifferenceKelvin = surfaceTemperatureKelvin - backgroundTemperatureKelvin;
-    if (temperatureDifferenceKelvin == 0.0) {
+    if (thermalEmissivity == 0.0 || temperatureKelvin == spaceTemperatureKelvin) {
         return 0.0;
     }
 
-    // Factor the difference of fourth powers as in the GPU diagnostic to retain precision near equilibrium.
-    const double temperatureSumKelvin = surfaceTemperatureKelvin + backgroundTemperatureKelvin;
+    // Factoring the fourth powers retains accuracy close to equilibrium.
+    const double temperatureDifferenceKelvin = temperatureKelvin - spaceTemperatureKelvin;
+    const double temperatureSumKelvin = temperatureKelvin + spaceTemperatureKelvin;
     const double sumOfSquaredTemperatures =
-        surfaceTemperatureKelvin * surfaceTemperatureKelvin + backgroundTemperatureKelvin * backgroundTemperatureKelvin;
+        temperatureKelvin * temperatureKelvin + spaceTemperatureKelvin * spaceTemperatureKelvin;
     return thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
            ((temperatureDifferenceKelvin * temperatureSumKelvin) * sumOfSquaredTemperatures);
 }

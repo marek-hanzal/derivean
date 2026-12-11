@@ -3,7 +3,6 @@
 #include "camera/schema/CameraState.hpp"
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-session/schema/PlanetSessionStage.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -16,7 +15,6 @@ struct SurfaceNavigation {
     engine::camera::CameraState camera;
     engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     PlanetSessionStage sessionStage = PlanetSessionStage::WorldMap;
-    std::uint32_t globeSubdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel;
     std::optional<glm::vec2> pressedAt;
     std::optional<glm::vec2> lastClickPositionPixels;
     std::uint64_t lastClickTimestampNanoseconds = 0U;
@@ -24,8 +22,6 @@ struct SurfaceNavigation {
     bool opened = false;
     bool dragged = false;
     bool showRegionGrid = true;
-    bool showVectorOverlay = false;
-    bool showEdgeOverlay = false;
     bool landingConfirmedByAction = false;
 };
 

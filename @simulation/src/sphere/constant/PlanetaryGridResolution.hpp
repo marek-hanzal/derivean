@@ -11,9 +11,9 @@ inline constexpr std::uint32_t minimumPlanetarySubdivisionLevel = 1U;
 inline constexpr std::uint32_t maximumPlanetarySubdivisionLevel = 7U;
 
 // 42 cells (~3,527 km spacing on Earth) — coarse icosahedral grid for fast unit-test fixtures.
-inline constexpr std::uint32_t coarsePostImpactSubdivisionLevel = 1U;
+inline constexpr std::uint32_t coarsePlanetarySubdivisionLevel = 1U;
 
-// 2,562 cells (~441 km spacing on Earth) — default interactive planetary generation grid.
+// 2,562 cells (~441 km spacing on Earth) — standard planetary grid.
 inline constexpr std::uint32_t standardPlanetarySubdivisionLevel = 4U;
 
 // 10,242 cells (~220 km spacing on Earth) — high-detail planetary generation grid.

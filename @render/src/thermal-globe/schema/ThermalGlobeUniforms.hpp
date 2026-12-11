@@ -12,7 +12,7 @@ namespace derivean::render::world {
 struct alignas(16) ThermalGlobeUniforms {
     glm::mat4 inverseViewProjection;
     glm::vec4 cameraPositionAndRadius;
-    glm::vec4 temperatureEmissivityAndMapCenter;
+    glm::vec4 mapCenterRadians;
     glm::vec4 mapScaleAndVisibility;
     SpaceSkyLayout spaceSky;
     glm::vec4 flatMarkerLocationAndHeading;
@@ -20,7 +20,7 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 globeMarkerHeadingAndProjectionScale;
     glm::vec4 projectedGlobeAxis;
     glm::vec4 regionalMapOptionsAndMetersPerOrbitalUnit;
-    glm::uvec4 regionalGridCountsAndFlags;
+    glm::uvec4 regionalGridCounts;
     std::array<glm::uvec4, 5U> rootHierarchyNodeIndices;
 };
 

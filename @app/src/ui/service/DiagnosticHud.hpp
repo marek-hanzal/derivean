@@ -6,10 +6,10 @@
 #include "planet-event-map/service/PlanetEventMapControls.hpp"
 #include "planet-grid-controls/service/PlanetGridControls.hpp"
 #include "planet-landing-controls/service/PlanetLandingControls.hpp"
+#include "planet-seed-controls/service/PlanetSeedControls.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
 #include "planet-session/schema/PlanetSessionStage.hpp"
 #include "planet-surface-inspector/service/PlanetSurfaceInspectorControls.hpp"
-#include "post-impact-origin-inspector/service/ImpactSeedControls.hpp"
 #include "ui/schema/HudClockTelemetry.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
@@ -83,7 +83,7 @@ class DiagnosticHud {
     [[nodiscard]] bool planetSurfaceInspectorVisible() const noexcept;
     [[nodiscard]] std::optional<bool> takePlanetSurfaceInspectorVisibilityChange() noexcept;
     void publishPlanetSurfaceReadings(const PlanetSurfaceInspectorReading& reading);
-    void publishSurfaceSolarClock(const simulation::time::SimulationClock& ageSinceImpact, double longitudeDegrees,
+    void publishSurfaceSolarClock(const simulation::time::SimulationClock& elapsedClock, double longitudeDegrees,
                                   const simulation::astronomy::PlanetaryAstronomyState& astronomy);
     void publishSurfaceMoon(const simulation::astronomy::LunarObservation& moon);
     void publishSurfaceEclipse(const SurfaceSkyObservation& observation, bool observingFromSurface);
@@ -97,17 +97,14 @@ class DiagnosticHud {
     bool initializePlanetGridControls();
     [[nodiscard]] std::optional<PlanetGridControlAction> takePlanetGridControlAction() noexcept;
     void publishPlanetGridControls(bool visible, std::uint32_t activeSubdivisionLevel, std::size_t cellCount,
-                                   std::size_t edgeCount, bool showRegionGrid, bool showVectorOverlay,
-                                   bool showEdgeOverlay);
+                                   std::size_t edgeCount, bool showRegionGrid);
     void publishPlanetGenerationDiagnostics(const PlanetGenerationDiagnosticsReading& reading);
-    bool initializeImpactSeedControls();
-    std::optional<ImpactSeedStep> takeImpactSeedStep() noexcept;
-    void publishPostImpactPlanetOrigin(std::uint64_t impactSeed, double initialMinimumSurfaceTemperatureKelvin,
-                                       double initialMaximumSurfaceTemperatureKelvin);
+    bool initializePlanetSeedControls();
+    std::optional<PlanetSeedStep> takePlanetSeedStep() noexcept;
     void publishPlanetSize(double referenceRadiusMeters);
     void publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
                           const render::world::PlanetSurfaceMap& map, std::size_t localCellIndex,
-                          bool showSecularThermalLayers = false);
+                          bool hasPlanetEvents = false);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 
@@ -154,7 +151,7 @@ class DiagnosticHud {
     Rml::ElementDocument* document_ = nullptr;
     std::unique_ptr<PlanetSurfaceInspectorControls> planetSurfaceInspector_;
     std::unique_ptr<PlanetEventMapControls> planetEventControls_;
-    std::unique_ptr<ImpactSeedControls> impactSeedControls_;
+    std::unique_ptr<PlanetSeedControls> planetSeedControls_;
     std::unique_ptr<PlanetLandingControls> planetLandingControls_;
     std::unique_ptr<PlanetGridControls> planetGridControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;

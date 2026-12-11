@@ -1,3 +1,4 @@
+// 294 lines. One eclipse fixture shares a GPU capture and sky geometry across all optical comparisons.
 #include "EclipseScenes.hpp"
 #include "EclipseSkyCapture.hpp"
 #include "GpuContractTests.hpp"
@@ -5,6 +6,7 @@
 
 #include "astronomy/constant/AstronomicalUnit.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-eclipse-look/fn/LookTowardEclipse.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -253,7 +255,7 @@ bool verifyEclipseLook(const EclipseSkyScene& scene, bool solar) {
     using namespace engine::surfaceExplorer;
     const auto& observer = scene.observer;
     auto explorer = placeSurfaceExplorer(glm::dvec3{observer.coordinateX, observer.coordinateY, observer.coordinateZ});
-    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
     const auto previousChart = explorer.chartMeters;
     if (!lookTowardEclipse(explorer, scene.observation, radius) || explorer.chartMeters != previousChart) {
         return false;

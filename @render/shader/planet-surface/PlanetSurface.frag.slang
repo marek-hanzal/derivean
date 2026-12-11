@@ -26,7 +26,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     if (sunlight > 0.0 && uniforms.regionalGeometry.y != 0u) {
         sunlight *= evaluatePlanetSolarVisibility(input.planetCenteredPosition, radialUp, uniforms.localEclipseGeometry);
     }
-    const float3 reflected = float3(0.88, 0.89, 0.92) * (0.034 + 0.33 * sunlight * uniforms.emissionRadianceAndSolarIrradianceScale.w);
+    const float3 reflected = float3(0.88, 0.89, 0.92) * (0.034 + 0.33 * sunlight * uniforms.solarIrradianceScaleAndPadding.x);
     const float3 emission = compressThermalGlobeHighlights(input.emissionRadiance);
     const float3 displayLinear = applyAgxToneMapping(reflected + emission, 0.94);
     const float3 voxelCoordinates = input.materialCoordinatesMeters * float(uniforms.surfaceGrid.z);

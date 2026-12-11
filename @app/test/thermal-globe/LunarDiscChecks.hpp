@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/fn/CameraOperations.hpp"
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "lunar-orbit/constant/LunarOrbitReference.hpp"
 #include "lunar-orbit/schema/LunarOrbitState.hpp"
@@ -53,7 +54,7 @@ bool verifyLunarDiscRendering(const engine::camera::CameraState& camera, render:
     layout.moonNorthDirectionAndFill.w = 0.0f;
 
     const auto draw = [&](const engine::camera::CameraState& observer) {
-        return renderFrame(observer, 181.0f, nullptr, false, std::nullopt,
+        return renderFrame(observer, nullptr, false, std::nullopt,
                            engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, &layout);
     };
     const auto measureLitSides = [&](glm::vec3 light, double& west, double& east) {

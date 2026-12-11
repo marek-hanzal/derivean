@@ -6,7 +6,7 @@ struct PlanetSurfaceUniforms {
     float4x4 viewProjection;
     float4 eyeMetersAndRadius;
     float4 localSunAndCellsPerSide;
-    float4 emissionRadianceAndSolarIrradianceScale;
+    float4 solarIrradianceScaleAndPadding;
     uint4 surfaceGrid; // xy: origin in cells, z: cells per metre, w: terrain pass.
     uint4 regionalGeometry; // x: wall offset, y: solar shadow possible, z: mixed roofs, w: transition roofs. Offsets count float4 words.
     EclipseGeometry localEclipseGeometry;

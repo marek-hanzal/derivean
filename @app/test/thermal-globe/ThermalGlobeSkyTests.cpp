@@ -12,6 +12,7 @@
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "lunar-observation/schema/LunarObservation.hpp"
 #include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/PreviewSpaceSkyFixture.hpp"
@@ -43,11 +44,11 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     const auto previewSkyLayout = buildPreviewSpaceSkyLayout();
     double elapsedMilliseconds = 0.0;
     const std::uint8_t* pixels = nullptr;
-    const auto renderFrame = [&](const engine::camera::CameraState& camera, float temperatureKelvin = 181.0f,
+    const auto renderFrame = [&](const engine::camera::CameraState& camera,
                                  const render::world::PlanetSurfaceMap* map = nullptr, bool showGrid = false,
                                  std::optional<render::world::SurfaceLocationMarker> playerMarker = std::nullopt,
                                  engine::camera::OrbitalDiagnosticOverlayMode mapMode =
-                                     engine::camera::OrbitalDiagnosticOverlayMode::ThermalState,
+                                     engine::camera::OrbitalDiagnosticOverlayMode::CellArea,
                                  const render::world::SpaceSkyLayout* planetSky = nullptr) {
         auto* drawCommands = SDL_AcquireGPUCommandBuffer(device);
         if (drawCommands == nullptr) {
@@ -55,8 +56,8 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         }
         if (!render::world::drawThermalGlobe(drawCommands, readbackTarget.colorTexture(), pipeline, textures,
                                              storageBuffers, camera, static_cast<float>(width) / height,
-                                             temperatureKelvin, 1.0f, planetSky ? *planetSky : previewSkyLayout,
-                                             playerMarker, map, mapMode, showGrid)) {
+                                             planetSky ? *planetSky : previewSkyLayout, playerMarker, map, mapMode,
+                                             showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
             storageBuffers.finishSubmission(false);
             return false;
@@ -173,18 +174,6 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
                                       static_cast<std::uint32_t>(static_cast<int>(width / 2U) + horizontalOffset),
                                       static_cast<std::uint32_t>(static_cast<int>(height / 2U) + verticalOffset));
     };
-    const auto surfaceColor = [&](float temperatureKelvin) -> std::array<int, 3> {
-        if (!renderFrame(camera, temperatureKelvin)) {
-            return {};
-        }
-        const auto rgb = readCenterPixel(0, 0);
-        unmapPixels();
-        return rgb;
-    };
-    const auto yearZero = surfaceColor(4000.0f);
-    const auto convectingSurface = surfaceColor(2340.0f);
-    const auto bareSurfaceAfterOneDay = surfaceColor(862.0f);
-    const auto coldSurface = surfaceColor(181.0f);
     const bool regionalMap = verifyThermalGlobeMapLayers(camera, static_cast<float>(width) / height, renderFrame,
                                                          readCenterPixel, unmapPixels);
     const bool globeAxis = verifyThermalGlobeAxis(height, renderFrame, readCenterPixel, unmapPixels);
@@ -193,19 +182,19 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     engine::camera::CameraState equatorialView{};
     equatorialView.orbitalAzimuthRadians = 0.0f;
     equatorialView.orbitalElevationRadians = 0.0f;
-    const auto postImpactNoon = simulation::astronomy::evaluatePlanetSkyAstronomy({}, {});
-    const auto postImpactNight =
-        simulation::astronomy::evaluatePlanetSkyAstronomy({}, {postImpactNoon.planet.solarDaySeconds / 2.0});
-    constexpr double planetRadiusMeters = 6'371'000.0;
+    const auto initialNoon = simulation::astronomy::evaluatePlanetSkyAstronomy({}, {});
+    const auto initialNight =
+        simulation::astronomy::evaluatePlanetSkyAstronomy({}, {initialNoon.planet.solarDaySeconds / 2.0});
+    constexpr double planetRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
     const auto buildGlobeSky = [](const simulation::astronomy::PlanetSkyAstronomyState& sky) {
         const auto observation = observeSurfaceSky(sky, {}, planetRadiusMeters);
         return render::world::buildPlanetSpaceSkyLayout(sky, {}, observation.solarEclipse, observation.lunarEclipse,
                                                         planetRadiusMeters);
     };
-    const auto daySky = buildGlobeSky(postImpactNoon);
-    const auto nightSky = buildGlobeSky(postImpactNight);
+    const auto daySky = buildGlobeSky(initialNoon);
+    const auto nightSky = buildGlobeSky(initialNight);
     const auto measurePlanetCenter = [&](const render::world::SpaceSkyLayout& sky) {
-        if (!renderFrame(equatorialView, 181.0f, nullptr, false, std::nullopt,
+        if (!renderFrame(equatorialView, nullptr, false, std::nullopt,
                          engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, &sky)) {
             return -1;
         }
@@ -223,20 +212,14 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
     const bool eclipseBlocksSun = eclipseRed >= 0 && std::abs(eclipseRed - midnightRed) <= 1;
     std::printf("[thermal-globe-eclipse] Greenwich daylight %d, eclipse %d, night %d (%s).\n", noonRed, eclipseRed,
                 midnightRed, eclipseBlocksSun ? "PASS" : "FAIL");
-    const bool daylightMoves = midnightRed >= 0 && noonRed > midnightRed + 30;
-    std::printf("[thermal-globe-daylight] Greenwich at noon %d, midnight %d (%s).\n", noonRed, midnightRed,
-                daylightMoves ? "PASS" : "FAIL");
-    const bool hotSurfaceKeepsColor =
-        yearZero[0] > 180 && yearZero[0] < 252 && yearZero[0] > yearZero[1] + 8 && yearZero[1] > yearZero[2] + 8 &&
-        convectingSurface[0] > convectingSurface[1] + 25 && convectingSurface[1] > convectingSurface[2] + 25;
-    const bool surfaceGlowFades = coldSurface[0] > 20 && std::abs(bareSurfaceAfterOneDay[0] - coldSurface[0]) <= 2 &&
-                                  std::abs(bareSurfaceAfterOneDay[1] - coldSurface[1]) <= 2 &&
-                                  std::abs(bareSurfaceAfterOneDay[2] - coldSurface[2]) <= 2;
-    std::printf("[thermal-globe-exposure] 4000 K RGB %d/%d/%d, 2340 K RGB %d/%d/%d, 862 K RGB %d/%d/%d (%s).\n",
-                yearZero[0], yearZero[1], yearZero[2], convectingSurface[0], convectingSurface[1], convectingSurface[2],
-                bareSurfaceAfterOneDay[0], bareSurfaceAfterOneDay[1], bareSurfaceAfterOneDay[2],
-                hotSurfaceKeepsColor && surfaceGlowFades ? "PASS" : "FAIL");
-
+    equatorialView.orbitalFlatMapEnabled = true;
+    const int flatNoonRed = measurePlanetCenter(daySky);
+    const int flatMidnightRed = measurePlanetCenter(nightSky);
+    const bool daylightMoves =
+        midnightRed >= 0 && noonRed > midnightRed + 30 && flatMidnightRed >= 0 && flatNoonRed > flatMidnightRed + 30;
+    std::printf("[globe-daylight] Greenwich red at noon and midnight, sphere %d/%d and map %d/%d, expected contrast "
+                ">30 (%s).\n",
+                noonRed, midnightRed, flatNoonRed, flatMidnightRed, daylightMoves ? "PASS" : "FAIL");
     const bool passed = litRim > nightSide + 7.0 && nightSide > darkSky + 6.0 && sun > 220.0 && moon > darkSky + 35.0 &&
                         ribbon > darkSky + 14.0 && std::abs(sun - zoomedSun) <= 2.0 &&
                         std::abs(moon - zoomedMoon) <= 2.0 && solarOcclusion && coveredSun < 90.0 &&
@@ -247,7 +230,7 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
         litRim, nightSide, sun, zoomedSun, moon, zoomedMoon, ribbon, darkSky, coveredSun, visibleSun, coveredMoon,
         visibleMoon, initialFrameMilliseconds, passed ? "PASS" : "FAIL");
     return verifyGlobeCameraMoonClearance() && passed && lunarPhases && daylightMoves && eclipseBlocksSun &&
-           hotSurfaceKeepsColor && surfaceGlowFades && regionalMap && globeAxis && playerMarker;
+           regionalMap && globeAxis && playerMarker;
 }
 
 } // namespace derivean::application::test

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "lunar-eclipse/fn/EvaluateLunarEclipse.hpp"
@@ -7,8 +8,7 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
-#include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 
 #include <array>
@@ -26,7 +26,7 @@ struct EclipseSkyScene {
 inline std::optional<simulation::math::Vector3Double> findSolarShadowAxisObserver(
     const simulation::astronomy::PlanetSkyAstronomyState& sky) {
     using namespace simulation::math;
-    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
     const auto& moon = sky.moon.earthCenteredPositionMeters;
     const auto shadowDirection = normalizeVector(subtractVectors(moon, sky.earthCenteredSunPositionMeters));
     if (computeDotProduct(moon, shadowDirection) >= 0.0) {
@@ -42,7 +42,7 @@ inline std::optional<simulation::math::Vector3Double> findSolarShadowAxisObserve
 
 inline EclipseSkyScene makeEclipseScene(const simulation::astronomy::PlanetSkyAstronomyState& sky,
                                         const simulation::math::Vector3Double& observer) {
-    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
     const auto observation = observeSurfaceSky(sky, observer, radius);
     return {observer, observation,
             render::world::buildPlanetSpaceSkyLayout(sky, observation.moon, observation.solarEclipse,
@@ -54,8 +54,8 @@ inline std::optional<std::array<EclipseSkyScene, 3>> findSolarEclipseScenes(
         simulation::astronomy::SolarCoronaDensityModel::SaitoQuietSun) {
     using namespace simulation::astronomy;
     using namespace simulation::math;
-    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
-    auto configuration = makePostImpactOrbitConfiguration();
+    constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
+    auto configuration = makeInitialOrbitConfiguration();
     configuration.modernSolarCoronaDensityModel = model;
     const auto stateAtHour = [&](double hour) {
         return evaluatePlanetSkyAstronomy(configuration,
@@ -109,8 +109,8 @@ inline std::optional<std::array<EclipseSkyScene, 3>> findSolarEclipseScenes(
 inline std::optional<std::array<EclipseSkyScene, 3>> findLunarEclipseScenes() {
     using namespace simulation::astronomy;
     using namespace simulation::math;
-    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
-    const auto configuration = makePostImpactOrbitConfiguration();
+    constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
+    const auto configuration = makeInitialOrbitConfiguration();
     const auto sceneAtHour = [&](double hour) {
         const auto sky = evaluatePlanetSkyAstronomy(
             configuration, {simulation::chronology::planetGenerationEnd.epochSeconds, hour * 3600.0});
@@ -159,8 +159,8 @@ inline std::optional<double> findVisibleLunarEclipseFromSpawn() {
     using namespace simulation::math;
     const auto spawn = buildSurfaceSpawn();
     const Vector3Double up{spawn.up.x, spawn.up.y, spawn.up.z};
-    constexpr double radius = simulation::secularThermal::planetReferenceRadiusMeters;
-    const auto configuration = makePostImpactOrbitConfiguration();
+    constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
+    const auto configuration = makeInitialOrbitConfiguration();
     constexpr int searchIntervals = 366 * 24 * 4;
     std::optional<double> visible;
     auto deepest = LunarEclipseKind::None;

@@ -6,7 +6,6 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "planet-session/fn/PlanetSessionStageName.hpp"
-#include "planet-surface-mcp/fn/BuildSecularThermalMcpJson.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <nlohmann/json.hpp>
@@ -25,8 +24,6 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);
     const double progressFraction = computePlanetGenerationProgressFraction(input.confirmedClock);
 
-    const auto secularThermalReadings = buildSecularThermalMcpJson(input.secularThermal);
-
     return nlohmann::json{
         {"scene", "planet_surface"},
         {"status", input.failed ? "failed" : input.computing ? "computing" : "ready"},
@@ -34,7 +31,10 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"snapshotRevision", input.snapshotRevision},
         {"acceptedTicks", input.acceptedTicks},
         {"completedTicks", input.completedTicks},
-        {"impactSeed", std::to_string(input.activeImpactSeed)},
+        {"seed", std::to_string(input.seed)},
+        {"cellCount", input.grid.totalCellCount},
+        {"meanCellSpacingKilometers", input.grid.meanCellSpacingKilometers},
+        {"totalSurfaceAreaSquareMeters", input.grid.totalSurfaceAreaSquareMeters},
         {"phase", calendar ? "live" : "generation"},
         {"sessionStage", std::string(planetSessionStageName(input.sessionStage))},
         {"generationInspector", input.launchMode == PlanetLaunchMode::GenerationInspector},
@@ -66,23 +66,16 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         }},
         {"player", {
             {"cellIndex", input.playerCellIndex},
-            {"surfaceTemperatureKelvin", input.playerSurfaceTemperatureKelvin},
-            {"lithosphereThicknessMeters", input.playerLithosphereThicknessMeters},
             {"groundElevationMeters", input.playerGroundElevationMeters},
             {"altitudeMeters", input.playerAltitudeMeters},
         }},
         {"probedCell", {
-            {"secularCellIndex", input.probedCell.secularCellIndex},
             {"gridCellIndex", input.probedCell.gridCellIndex},
             {"gridTotalCellCount", input.probedCell.gridTotalCellCount},
             {"gridPolygonSideCount", input.probedCell.gridPolygonSideCount},
             {"gridCellAreaSquareKilometers", input.probedCell.gridCellAreaSquareKilometers},
             {"latitudeDegrees", input.probedCell.latitudeDegrees},
             {"longitudeDegrees", input.probedCell.longitudeDegrees},
-            {"surfaceTemperatureKelvin", input.probedCell.surfaceTemperatureKelvin},
-            {"projectedSurfaceTemperatureKelvin", input.probedCell.projectedSurfaceTemperatureKelvin},
-            {"lithosphereThicknessMeters", input.probedCell.lithosphereThicknessMeters},
-            {"elevationMeters", input.probedCell.elevationMeters},
         }},
         {"sun", {
             {"declinationRadians", input.astronomy.planet.solarDeclinationRadians},
@@ -111,7 +104,6 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"lunarKind", ui::nameOfLunarEclipse(input.skyObservation.lunarEclipse)},
             {"moonAboveHorizon", input.skyObservation.moonAboveHorizon},
         }},
-        {"secularThermal", secularThermalReadings},
     };
 }
 

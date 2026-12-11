@@ -1,11 +1,14 @@
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 
 #include "gravity/constant/StandardGravity.hpp"
-#include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
+#include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
+#include <numbers>
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +28,7 @@ SimulationProgress advancePlayerCandidate(PlanetSurfaceSessionState& session) {
         session.pendingMotion->timeline.confirmed = session.timeline.targetClock;
         return SimulationProgress::CaughtUp;
     }
-    constexpr double radiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+    constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
     constexpr double horizonMeters =
         outerSurfaceChartExtentMeters - reanchorDistanceMeters - surfaceStreamAnchorStepMeters;
     const double maximumAltitudeMeters = std::hypot(radiusMeters, horizonMeters) - radiusMeters - eyeHeightMeters;
@@ -56,7 +59,6 @@ void discardCandidate(PlanetSurfaceSessionState& session) {
     session.pendingExplorer = {};
     session.activeGenerationStepStart.reset();
     session.computing = session.advancing = false;
-    session.progressClock = session.timeline.confirmedClock;
 }
 
 } // namespace
@@ -65,8 +67,7 @@ void rejectPlanetTick(PlanetSurfaceSessionState& session) {
     std::fprintf(stderr, "[surface] Rejected tick at %.17g + %.17g s.\n", session.timeline.targetClock.epochSeconds,
                  session.timeline.targetClock.localSeconds);
     engine::rejectSimulationTick(session.timeline);
-    // The worker cache may already include private intermediate ages.
-    session.coolingWorker->discardPending();
+    session.planetWorker->discardPending();
     session.collision->invalidateTerrain();
     discardCandidate(session);
     session.failed = true;
@@ -76,64 +77,56 @@ void rejectPlanetTick(PlanetSurfaceSessionState& session) {
 void completePlanetTick(PlanetSurfaceSessionState& session) try {
     const auto& timeline = session.timeline;
     const auto target = timeline.targetClock;
-    const bool newThermalSample = session.pendingPublication.has_value();
     if (!engine::hasUnfinishedTick(timeline) || !session.pendingMotion ||
-        (newThermalSample &&
-         (!session.pendingPublication->secularThermal ||
-          session.pendingPublication->worldRunIdentifier != session.worldRunIdentifier ||
-          !session.pendingPublication->secularThermal->lastAdvanceSucceeded ||
-          session.pendingPublication->secularThermal->elapsedSeconds != toApproximateTotalSeconds(target) ||
-          !areSimulationClocksEqual(session.pendingPublication->clock, target))) ||
-        (!newThermalSample && toApproximateTotalSeconds(target) != session.secularThermalState.elapsedSeconds)) {
+        !areSimulationClocksEqual(session.planetState.clock, timeline.confirmedClock)) {
         rejectPlanetTick(session);
         return;
     }
-    const auto progress = advancePlayerCandidate(session);
-    if (progress == SimulationProgress::Pending) {
-        session.computing = true;
-        return;
+    // Motion and planetary evolution consume the same committed interval independently.
+    // Neither candidate is published until both finish and agree on the endpoint.
+    if (!session.pendingPublication) {
+        session.pendingPublication = session.planetWorker->takeReady();
     }
-    if (progress != SimulationProgress::CaughtUp) {
+    auto& motion = session.pendingMotion->timeline;
+    const auto progress = areSimulationClocksEqual(motion.confirmed, target) ? SimulationProgress::CaughtUp
+                                                                             : advancePlayerCandidate(session);
+    if (progress == SimulationProgress::Rejected ||
+        (session.pendingPublication && !session.pendingPublication->candidate)) {
         rejectPlanetTick(session);
         return;
     }
-
-    // Build everything that can fail off the published state. This session
-    // has no UI or collision handles and cannot notify observers.
-    PlanetSurfaceSessionState candidate{};
-    candidate.timeline.confirmedClock = target;
-    candidate.explorer = session.pendingExplorer;
-    candidate.navigation = session.navigation;
-    candidate.astronomy = session.astronomy;
-    candidate.astronomyClock = session.astronomyClock;
-    candidate.orbitConfiguration = session.orbitConfiguration;
-    synchronizePlanetAstronomy(candidate);
-    if (newThermalSample) {
-        candidate.terrain = session.terrain;
-        candidate.worldRunIdentifier = session.worldRunIdentifier;
-        candidate.snapshotRevision = session.snapshotRevision + 1U;
-        candidate.nextSurfaceMapRevision = session.nextSurfaceMapRevision;
-        preparePlanetCoolingSnapshot(candidate, std::move(*session.pendingPublication->secularThermal), true);
+    if (progress == SimulationProgress::Pending || !session.pendingPublication) {
+        return;
     }
-    const bool enteringLivePlay =
-        !isPlanetGenerationComplete(timeline.confirmedClock) && isPlanetGenerationComplete(target);
-    const bool reliefChanged = newThermalSample && candidate.terrain.revision != session.terrain.revision;
-    const bool committed = engine::commitSimulationTick(session.timeline, target, [&]() noexcept {
-        session.explorer = candidate.explorer;
-        commitSurfaceMotion(session.motion, *session.pendingMotion);
-        session.navigation = candidate.navigation;
-        session.astronomy = candidate.astronomy;
-        session.astronomyClock = candidate.astronomyClock;
-        ++session.snapshotRevision;
-        if (newThermalSample) {
-            session.coolingWorker->confirmPending();
-            session.secularThermalState = std::move(candidate.secularThermalState);
-            session.terrain = std::move(candidate.terrain);
-            session.planetEvents = std::move(candidate.planetEvents);
-            session.surfaceMap = std::move(candidate.surfaceMap);
-            session.nextSurfaceMapRevision = candidate.nextSurfaceMapRevision;
+    auto& next = *session.pendingPublication->candidate;
+    if (!areSimulationClocksEqual(next.clock, target) || !areSimulationClocksEqual(motion.confirmed, target) ||
+        next.grid != session.planetState.grid || next.configuration.seed != session.planetState.configuration.seed) {
+        rejectPlanetTick(session);
+        return;
+    }
+    auto navigation = session.navigation;
+    if (navigation.opened) {
+        if (!navigation.camera.orbitalFlatMapEnabled) {
+            navigation.camera.orbitalAzimuthRadians =
+                std::remainder(navigation.camera.orbitalAzimuthRadians + next.astronomy.planet.wrappedSpinPhaseRadians -
+                                   session.planetState.astronomy.planet.wrappedSpinPhaseRadians,
+                               2.0 * std::numbers::pi);
         }
-        session.surfaceMap.snapshotRevision = session.snapshotRevision;
+        keepGlobeCameraOutsideMoon(navigation.camera, next.astronomy.moon,
+                                   simulation::planet::planetReferenceRadiusMeters);
+    }
+    const bool generating = !isPlanetGenerationComplete(timeline.confirmedClock);
+    const bool enteringLivePlay = generating && isPlanetGenerationComplete(target);
+    const bool committed = engine::commitSimulationTick(session.timeline, target, [&]() noexcept {
+        session.explorer = session.pendingExplorer;
+        commitSurfaceMotion(session.motion, *session.pendingMotion);
+        session.navigation = navigation;
+        session.planetState = std::move(next);
+        session.surfaceMap.snapshotRevision = ++session.snapshotRevision;
+        session.benchmark.lastStepWallMilliseconds = session.pendingPublication->computeWallMilliseconds;
+        if (generating) {
+            session.benchmark.cumulativeGenerationWallMilliseconds += session.benchmark.lastStepWallMilliseconds;
+        }
     });
     if (!committed) {
         rejectPlanetTick(session);
@@ -144,10 +137,6 @@ void completePlanetTick(PlanetSurfaceSessionState& session) try {
         session.runningClock = false;
     }
     discardCandidate(session);
-    if (reliefChanged) {
-        session.collision->invalidateTerrain();
-        session.teleport->cancel();
-    }
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[surface] Tick preparation failed: %s\n", failure.what());
     rejectPlanetTick(session);

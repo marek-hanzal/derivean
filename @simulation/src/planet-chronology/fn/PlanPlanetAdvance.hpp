@@ -1,10 +1,8 @@
 #pragma once
 
-#include "planet-chronology/constant/GeologicalEonBoundaries.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
-#include <array>
 #include <optional>
 
 namespace derivean::simulation::chronology {
@@ -35,41 +33,6 @@ namespace derivean::simulation::chronology {
         return planetGenerationEnd;
     }
     return time::compareSimulationClocks(target, confirmed) > 0 ? std::optional{target} : std::nullopt;
-}
-
-// Private generation progress only. The solver selects all physical steps.
-// One accepted live advance always has a single observation at its endpoint.
-[[nodiscard]] inline time::SimulationClock nextPlanetProgressTarget(const time::SimulationClock& confirmed,
-                                                                    const time::SimulationClock& target) noexcept {
-    if (isPlanetGenerationComplete(confirmed)) {
-        return target;
-    }
-    constexpr std::array<double, 16> generationMilestoneYears{
-        100.0,
-        1'000.0,
-        10'000.0,
-        100'000.0,
-        1'000'000.0,
-        10'000'000.0,
-        100'000'000.0,
-        archeanStartYears,
-        1'000'000'000.0,
-        1'500'000'000.0,
-        proterozoicStartYears,
-        2'500'000'000.0,
-        3'000'000'000.0,
-        3'500'000'000.0,
-        phanerozoicStartYears,
-        4'300'000'000.0,
-    };
-    for (const double milestoneYears : generationMilestoneYears) {
-        const auto milestoneClock = time::makeSimulationClock(milestoneYears * secondsPerJulianYear);
-        if (time::compareSimulationClocks(milestoneClock, confirmed) > 0 &&
-            time::compareSimulationClocks(milestoneClock, target) < 0) {
-            return milestoneClock;
-        }
-    }
-    return target;
 }
 
 } // namespace derivean::simulation::chronology

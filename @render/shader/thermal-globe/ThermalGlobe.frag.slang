@@ -2,11 +2,23 @@
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "thermal-globe/ThermalGlobeBuffers.slang"
 #include "thermal-globe/SampleThermalGlobeRegions.slang"
-#include "thermal-globe/ThermalGlobeExposure.slang"
 #include "thermal-globe/ThermalGlobeGrid.slang"
-#include "thermal-globe/ThermalGlobeVectorOverlay.slang"
 #include "thermal-globe/SurfaceLocationArrow.slang"
 #include "world/CameraDisplayTransform.slang"
+
+// Neutral display reference in both projections, lit by the same Sun and Moon.
+float3 shadeReferenceSphere(float3 normal, float facing, float exposure) {
+    const float3 sunDirection = uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.w > 0.0 ?
+        normalize(uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.xyz - normal) :
+        uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
+    float sunlight = saturate(dot(normal, sunDirection)) * uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
+    if (sunlight > 0.0 && uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5) {
+        sunlight *= evaluatePlanetSolarVisibility(normal, normal, uniforms.spaceSky.eclipseGeometry);
+    }
+    const float previewFill = 0.017 + 0.020 * facing;
+    const float reflectedLight = uniforms.mapScaleAndVisibility.w > 0.5 ? 0.20 : previewFill + 0.44 * sunlight;
+    return applyAgxToneMapping(float3(0.86, 0.91, 1.0) * reflectedLight, exposure);
+}
 
 [shader("fragment")]
 float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
@@ -15,46 +27,31 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const bool regionalMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.x > 0.5;
     const bool diagnosticMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.y > 0.5;
     const bool showGrid = regionalMap && uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.z > 0.5;
-    const bool showVectorOverlay = regionalMap && uniforms.regionalGridCountsAndFlags.z != 0u;
-    const bool showEdgeOverlay = regionalMap && uniforms.regionalGridCountsAndFlags.w != 0u;
-    const bool sampleRegionalDerivatives = showGrid || showVectorOverlay || showEdgeOverlay;
 
     if (uniforms.mapScaleAndVisibility.z > 0.5) {
         const float2 normalizedCoordinates = input.clipCoordinates / uniforms.mapScaleAndVisibility.xy;
         const float2 degreesAtPixel =
-            normalizedCoordinates * float2(180.0, 90.0) + degrees(uniforms.temperatureEmissivityAndMapCenter.zw);
-        const float3 direction = regionalMap ? directionFromThermalMapCoordinates(degreesAtPixel) : float3(0.0);
-        const float3 rightDirectionStep = sampleRegionalDerivatives ? ddx(direction) : float3(0.0);
-        const float3 downDirectionStep = sampleRegionalDerivatives ? ddy(direction) : float3(0.0);
+            normalizedCoordinates * float2(180.0, 90.0) + degrees(uniforms.mapCenterRadians.xy);
+        const float3 direction = directionFromThermalMapCoordinates(degreesAtPixel);
+        const float3 rightDirectionStep = showGrid ? ddx(direction) : float3(0.0);
+        const float3 downDirectionStep = showGrid ? ddy(direction) : float3(0.0);
         const float2 graticuleDistance = abs(frac(degreesAtPixel / 30.0 + 0.5) - 0.5) * 30.0;
         const float2 graticuleWidth = fwidth(degreesAtPixel);
         const bool insideMap = abs(normalizedCoordinates.x) <= 1.0 && abs(degreesAtPixel.y) <= 90.0;
         const float2 lineWeight = 1.0 - smoothstep(float2(0.0), graticuleWidth, graticuleDistance);
         float3 displayColor = float3(0.015, 0.014, 0.022);
         if (insideMap) {
-            const uint region = regionalMap ? locateThermalGlobeRegion(direction) : 0u;
-            const float3 regionColor = regionalMap ? loadGlobeCellVisual(region).colorAndScalar.xyz : float3(0.0);
+            const uint region = diagnosticMap || showGrid ? locateThermalGlobeRegion(direction) : 0u;
             if (diagnosticMap) {
-                displayColor = regionColor;
+                displayColor = loadGlobeCellVisual(region).xyz;
             } else {
-                const float3 emission = regionalMap ? compressThermalGlobeHighlights(regionColor) : input.previewEmissionRadiance;
-                const float3 linearColor = applyAgxToneMapping(emission + float3(0.09, 0.10, 0.12), exposure);
+                const float3 linearColor = shadeReferenceSphere(direction, 1.0, exposure);
                 const float graticule = regionalMap ? 0.0 : max(lineWeight.x, lineWeight.y) * 0.14;
                 displayColor = encodeLinearToSrgb(lerp(linearColor, float3(0.45, 0.58, 0.72), graticule));
             }
-            if (showGrid || showEdgeOverlay) {
-                const ThermalGlobeEdgeSample edgeSample = evaluateThermalGlobeEdges(
-                    region, direction, rightDirectionStep, downDirectionStep, showGrid, showEdgeOverlay);
-                if (showGrid) {
-                    displayColor = drawThermalGlobeGrid(displayColor, edgeSample.gridDistancePixels, 1.0);
-                }
-                if (showEdgeOverlay) {
-                    displayColor = drawThermalGlobeEdgeOverlay(displayColor, edgeSample, 1.0);
-                }
-            }
-            if (showVectorOverlay) {
-                displayColor = drawThermalGlobeVectorOverlay(
-                    displayColor, region, direction, rightDirectionStep, downDirectionStep, 1.0);
+            if (showGrid) {
+                const float distancePixels = gridDistancePixels(region, direction, rightDirectionStep, downDirectionStep);
+                displayColor = drawThermalGlobeGrid(displayColor, distancePixels, 1.0);
             }
         }
         return float4(drawFlatSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.flatMarkerLocationAndHeading), 1.0);
@@ -79,36 +76,20 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const MoonDiscSample moon = evaluateMoonDisc(ray, pixelAngle, uniforms.spaceSky);
     const bool foregroundMoon = planetCoverage > 0.0 && moon.nearDistanceMeters > 0.0 &&
         moon.nearDistanceMeters < distanceToSurface * uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.w;
-    const bool sampleSurfaceDirections = sampleRegionalDerivatives || uniforms.globeMarkerNormalAndDepth.w > 0.0;
+    const bool sampleSurfaceDirections = showGrid || uniforms.globeMarkerNormalAndDepth.w > 0.0;
     const float3 rightDirectionStep = sampleSurfaceDirections ? ddx(normal) : float3(0.0);
     const float3 downDirectionStep = sampleSurfaceDirections ? ddy(normal) : float3(0.0);
     float3 globeColor = float3(0.0);
-    uint locatedRegion = 0u;
-    ThermalGlobeEdgeSample edgeSample;
-    edgeSample.gridDistancePixels = 1.0e6;
-    edgeSample.overlayColor = float3(0.0);
-    edgeSample.overlayCoverage = 0.0;
+    float edgeDistancePixels = 1.0e6;
     if (planetCoverage > 0.0) {
-        locatedRegion = regionalMap ? locateThermalGlobeRegion(normal) : 0u;
-        const float3 regionColor = regionalMap ? loadGlobeCellVisual(locatedRegion).colorAndScalar.xyz : float3(0.0);
-        if (showGrid || showEdgeOverlay) {
-            edgeSample = evaluateThermalGlobeEdges(
-                locatedRegion, normal, rightDirectionStep, downDirectionStep, showGrid, showEdgeOverlay);
+        const uint locatedRegion = diagnosticMap || showGrid ? locateThermalGlobeRegion(normal) : 0u;
+        if (showGrid) {
+            edgeDistancePixels = gridDistancePixels(locatedRegion, normal, rightDirectionStep, downDirectionStep);
         }
         if (diagnosticMap) {
-            globeColor = regionColor;
+            globeColor = loadGlobeCellVisual(locatedRegion).xyz;
         } else {
-            const float3 sunDirection = uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.w > 0.0 ?
-                normalize(uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.xyz - normal) :
-                uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
-            float sunlight = saturate(dot(normal, sunDirection)) * uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
-            if (sunlight > 0.0 && uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5) {
-                sunlight *= evaluatePlanetSolarVisibility(normal, normal, uniforms.spaceSky.eclipseGeometry);
-            }
-            const float previewFill = 0.017 + 0.020 * saturate(dot(normal, -ray));
-            const float reflectedLight = uniforms.mapScaleAndVisibility.w > 0.5 ? 0.20 : previewFill + 0.44 * sunlight;
-            const float3 emission = regionalMap ? compressThermalGlobeHighlights(regionColor) : input.previewEmissionRadiance;
-            globeColor = applyAgxToneMapping(emission + float3(0.86, 0.91, 1.0) * reflectedLight, exposure);
+            globeColor = shadeReferenceSphere(normal, saturate(dot(normal, -ray)), exposure);
         }
     }
     const float3 foregroundMoonColor = foregroundMoon ? applyAgxToneMapping(moon.radiance, exposure) : float3(0.0);
@@ -131,14 +112,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         }
     }
     const float surfaceOverlayCoverage = foregroundMoon ? planetCoverage * (1.0 - moon.coverage) : planetCoverage;
-    float3 overlaidColor = showGrid ? drawThermalGlobeGrid(shadedColor, edgeSample.gridDistancePixels, surfaceOverlayCoverage) : shadedColor;
-    if (showEdgeOverlay && surfaceOverlayCoverage > 0.0) {
-        overlaidColor = drawThermalGlobeEdgeOverlay(overlaidColor, edgeSample, surfaceOverlayCoverage);
-    }
-    if (showVectorOverlay && surfaceOverlayCoverage > 0.0) {
-        overlaidColor = drawThermalGlobeVectorOverlay(
-            overlaidColor, locatedRegion, normal, rightDirectionStep, downDirectionStep, surfaceOverlayCoverage);
-    }
+    const float3 overlaidColor = showGrid ? drawThermalGlobeGrid(shadedColor, edgeDistancePixels, surfaceOverlayCoverage) : shadedColor;
     const float3 displayColor = regionalMap ? drawGlobeAxis(overlaidColor, input.clipCoordinates, pixelSize,
         uniforms.projectedGlobeAxis, planetCoverage, cameraPosition.y, radius) : overlaidColor;
     return float4(drawGlobeSurfaceLocationArrow(displayColor, normal, rightDirectionStep, downDirectionStep,

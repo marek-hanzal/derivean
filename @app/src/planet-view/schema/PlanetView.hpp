@@ -8,8 +8,6 @@ struct PlanetView {
     bool flat;
     engine::camera::OrbitalDiagnosticOverlayMode layer;
     bool voronoi;
-    bool vectors;
-    bool edges;
     bool hudVisible;
 };
 

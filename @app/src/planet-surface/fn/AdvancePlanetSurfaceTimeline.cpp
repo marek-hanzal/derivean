@@ -3,13 +3,15 @@
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
-#include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
 #include "planet-view/fn/PlanetView.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
+#include "planet/fn/PlanetState.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <cstdio>
@@ -23,7 +25,7 @@ namespace {
 using namespace simulation::time;
 using namespace simulation::chronology;
 using TimeAction = orbit::DesktopTimeControl::Action;
-constexpr double planetSurfaceRadiusMeters = simulation::secularThermal::planetReferenceRadiusMeters;
+constexpr double planetSurfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 // Only the desktop pacer reads wall time. Both rates have integral nanosecond
 // periods. A stalled frame leaves unsent pulses due on subsequent calls.
 constexpr std::uint64_t playerTickNanoseconds = SDL_NS_PER_SECOND / 128;
@@ -36,7 +38,7 @@ void startLiveSource(PlanetSurfaceSessionState& session) {
     session.runningClock = true;
 }
 
-bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& target) try {
+bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& target, bool manual) try {
     if (!engine::acceptSimulationTick(session.timeline, target)) {
         return false;
     }
@@ -44,27 +46,25 @@ bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& 
     session.pendingExplorer = session.explorer;
     session.computing = true;
     session.failed = false;
+    if (!isPlanetGenerationComplete(session.timeline.confirmedClock)) {
+        session.activeGenerationStepStart = std::chrono::steady_clock::now();
+    }
+    if (manual) {
+        session.planetWorker->request({session.planetState, target});
+    } else {
+        // A live wake can drain several due ticks. Keep the same candidate and commit boundary
+        // without waiting for another display frame between successive short steps.
+        const auto start = std::chrono::steady_clock::now();
+        auto planet = simulation::planet::advancePlanet(session.planetState, target);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        session.pendingPublication =
+            PlanetStepResult{std::move(planet), std::chrono::duration<double, std::milli>(elapsed).count()};
+    }
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[surface] Tick admission failed: %s\n", failure.what());
     rejectPlanetTick(session);
     return false;
-}
-
-void requestPlanetCooling(PlanetSurfaceSessionState& session, const SimulationClock& clock) try {
-    session.requestedClock = clock;
-    if (!isPlanetGenerationComplete(session.timeline.confirmedClock)) {
-        session.activeGenerationStepStart = std::chrono::steady_clock::now();
-    }
-    session.coolingWorker->request({
-        clock,
-        session.activeImpactSeed,
-        simulation::sphere::standardPlanetarySubdivisionLevel,
-        session.worldRunIdentifier,
-    });
-} catch (const std::exception& failure) {
-    std::fprintf(stderr, "[surface] Tick scheduling failed: %s\n", failure.what());
-    rejectPlanetTick(session);
 }
 
 } // namespace
@@ -89,30 +89,44 @@ const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double dura
         session.controls.movementBlocksAdvance = true;
         return "Release movement before fast-forwarding or request at most 16 seconds of driven movement.";
     }
-    if (!beginPlanetTick(session, *next)) {
+    if (!beginPlanetTick(session, *next, true)) {
         return "Could not admit the requested simulation tick.";
     }
     session.controls.movementBlocksAdvance = false;
     session.runningClock = false;
-    session.progressClock = session.timeline.confirmedClock;
     session.advancing = true;
-    requestPlanetCooling(session,
-                         nextPlanetProgressTarget(session.timeline.confirmedClock, session.timeline.targetClock));
     return nullptr;
 }
 
 void startPlayerGenerationSession(PlanetSurfaceSessionState& session, bool advance) {
     setPlanetLayer(session, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface);
     preparePlayerGenerationGlobe(session.window, session.viewport, *session.inspector, session.navigation,
-                                 session.controls, *session.teleport, session.explorer, session.astronomy.moon,
-                                 planetSurfaceRadiusMeters, session.hasLanded);
+                                 session.controls, *session.teleport, session.explorer,
+                                 session.planetState.astronomy.moon, planetSurfaceRadiusMeters, session.hasLanded);
     if (advance) {
         static_cast<void>(requestPlanetAdvance(session, planetGenerationEnd.epochSeconds));
     }
 }
 
-void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet, bool resumeGeneration) {
-    session.coolingWorker->discardPending();
+bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet::PlanetConfiguration configuration,
+                         bool resumeGeneration) try {
+    auto initial = simulation::planet::initializePlanet(configuration);
+    if (!initial) {
+        return false;
+    }
+    auto map = render::world::buildPlanetSurfaceMap(initial->grid, session.nextSurfaceMapRevision,
+                                                    session.worldRunIdentifier + 1U, session.snapshotRevision + 1U);
+    auto relief = engine::surfaceExplorer::buildPlanetarySurfaceRelief(initial->grid);
+    auto explorer = buildSurfaceSpawn(initial->grid.get());
+    session.planetWorker->discardPending();
+    session.collision->invalidateTerrain();
+    session.terrain.planetaryCells = std::move(relief);
+    ++session.terrain.revision;
+    session.explorer = explorer;
+    session.stream = {};
+    session.surfaceMap = std::move(map);
+    ++session.nextSurfaceMapRevision;
+    session.planetState = std::move(*initial);
     session.teleport->cancel();
     session.benchmark = {};
     session.activeGenerationStepStart.reset();
@@ -125,22 +139,27 @@ void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet,
     session.motion = {};
     session.pendingMotion = {};
     session.pendingPublication.reset();
-    session.progressClock = {};
     session.controls.heldKeys.reset();
     session.controls.movementBlocksAdvance = false;
     session.controls.jump = false;
-    publishPlanetCoolingSnapshot(session, session.initialSecularThermalState, refreshPlanet);
-    synchronizePlanetAstronomy(session);
+    if (session.navigation.opened) {
+        keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon,
+                                   planetSurfaceRadiusMeters);
+    }
     session.runningClock = session.computing = session.failed = session.advancing = false;
     if (session.launchMode == PlanetLaunchMode::Player && session.window) {
         startPlayerGenerationSession(session, resumeGeneration);
     }
+    return true;
+} catch (const std::exception& failure) {
+    std::fprintf(stderr, "[planet] Initialization failed: %s\n", failure.what());
+    return false;
 }
 
 void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::DesktopTimeControl& timeControl) {
     switch (timeControl.action) {
     case TimeAction::Reset:
-        resetPlanetToOrigin(session, !areSimulationClocksEqual(session.timeline.confirmedClock, {}));
+        static_cast<void>(resetPlanetToOrigin(session, session.planetState.configuration, true));
         break;
     case TimeAction::Jump:
         static_cast<void>(requestPlanetAdvance(session, timeControl.durationSeconds));
@@ -158,48 +177,10 @@ void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::Des
     }
 }
 
-void switchPlanetImpactSeed(PlanetSurfaceSessionState& session, ImpactSeedStep step) {
-    const std::uint64_t nextSeed = step == ImpactSeedStep::Next ? session.activeImpactSeed + std::uint64_t{1}
-                                                                : session.activeImpactSeed - std::uint64_t{1};
-    auto nextState = makeInitialPlanetSecularThermalState(nextSeed);
-    if (!nextState.lastAdvanceSucceeded) {
-        std::fprintf(stderr, "[surface] Could not initialize the selected impact seed.\n");
-        return;
+void pollPlanetStep(PlanetSurfaceSessionState& session) {
+    if (session.computing) {
+        completePlanetTick(session);
     }
-    session.activeImpactSeed = nextSeed;
-    session.initialSecularThermalState = std::move(nextState);
-    publishPlanetOriginSummary(*session.inspector, session.initialSecularThermalState);
-    resetPlanetToOrigin(session, true);
-}
-
-void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session) {
-    if (!session.computing) {
-        return;
-    }
-    if (!session.pendingPublication && (session.advancing || toApproximateTotalSeconds(session.timeline.targetClock) !=
-                                                                 session.secularThermalState.elapsedSeconds)) {
-        auto result = session.coolingWorker->takeReady();
-        if (!result || result->worldRunIdentifier != session.worldRunIdentifier ||
-            !areSimulationClocksEqual(result->clock, session.requestedClock)) {
-            return;
-        }
-        if (!result->secularThermal) {
-            rejectPlanetTick(session);
-            return;
-        }
-        session.benchmark.lastStepWallMilliseconds = result->computeWallMilliseconds;
-        if (!isPlanetGenerationComplete(session.timeline.confirmedClock)) {
-            session.benchmark.cumulativeGenerationWallMilliseconds += result->computeWallMilliseconds;
-        }
-        session.progressClock = result->clock;
-        if (!areSimulationClocksEqual(result->clock, session.timeline.targetClock)) {
-            // Only the progress indicator may see an intermediate age.
-            requestPlanetCooling(session, nextPlanetProgressTarget(result->clock, session.timeline.targetClock));
-            return;
-        }
-        session.pendingPublication = std::move(result);
-    }
-    completePlanetTick(session);
 }
 
 void advanceLivePlanetClock(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
@@ -216,17 +197,11 @@ void advanceLivePlanetClock(PlanetSurfaceSessionState& session, std::uint64_t no
         }
         const double seconds = static_cast<double>(period) / static_cast<double>(SDL_NS_PER_SECOND);
         const auto next = planPlanetAdvance(session.timeline.confirmedClock, seconds);
-        if (!next || !beginPlanetTick(session, *next)) {
-            rejectPlanetTick(session);
+        if (!next || !beginPlanetTick(session, *next, false)) {
+            session.runningClock = false;
             return;
         }
         ++session.liveTicksIssued;
-        if (toApproximateTotalSeconds(*next) != session.secularThermalState.elapsedSeconds) {
-            requestPlanetCooling(session, *next);
-            return;
-        }
-        // At deep epochs many distinct instants share a geological projection.
-        // Reuse that immutable sample and still advance movement and astronomy.
         completePlanetTick(session);
     }
 }

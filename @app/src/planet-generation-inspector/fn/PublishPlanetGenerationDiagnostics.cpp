@@ -1,7 +1,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
-#include "planet-generation-inspector/fn/PublishSecularThermalDiagnostics.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
@@ -43,6 +42,9 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     }
     auto& document = *document_;
 
+    const auto seed = std::to_string(reading.seed);
+    setDocumentElementText(document, "planet-seed", seed.c_str());
+    setDocumentElementText(document, "simulation-input-seed", seed.c_str());
     const bool showGeneratingBanner = reading.sessionStage == PlanetSessionStage::Generating;
     const bool showChooseLandingBanner = reading.sessionStage == PlanetSessionStage::ChooseLanding;
     const bool showBanner = showGeneratingBanner || showChooseLandingBanner;
@@ -63,7 +65,7 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         setDocumentElementText(document, "generation-banner-eon", std::string(eonName).c_str());
         setDocumentElementText(document, "generation-banner-age", formattedAge.c_str());
         setDocumentElementNumber(document, "generation-banner-progress", "%.1f%%", progressPercent);
-        setDocumentElementText(document, "generation-banner-seed", std::to_string(reading.impactSeed).c_str());
+        setDocumentElementText(document, "generation-banner-seed", seed.c_str());
         setDocumentElementNumber(document, "generation-banner-wall-time", "%.1f s",
                                  reading.benchmark.cumulativeGenerationWallMilliseconds / 1000.0);
         if (auto* fill = document.GetElementById("generation-progress-fill")) {
@@ -86,15 +88,13 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
 
     const auto& cell = reading.probedCell;
     const std::string cellCoordinates = std::format("{:+.4f}° / {:+.4f}°", cell.latitudeDegrees, cell.longitudeDegrees);
+    const auto localSolarClock =
+        cell.hasLocalSolarTime ? formatLocalSolarClock(cell.localSolarSecondOfDay) : "--:--:--";
     if (showChooseLandingBanner) {
         setDocumentElementText(document, "landing-site-coordinates", cellCoordinates.c_str());
-        setDocumentElementNumber(document, "landing-site-elevation", "%+.2f m", cell.elevationMeters);
-        setDocumentElementNumber(document, "landing-site-temperature", "%.2f K", cell.surfaceTemperatureKelvin);
-        setDocumentElementNumber(document, "landing-site-lithosphere", "%.1f km",
-                                 cell.lithosphereThicknessMeters * 1.0e-3);
-        setDocumentElementText(document, "landing-site-solar-time",
-                               cell.hasLocalSolarTime ? formatLocalSolarClock(cell.localSolarSecondOfDay).c_str()
-                                                      : "--:--:--");
+        setDocumentElementText(document, "landing-site-cell", std::to_string(cell.gridCellIndex).c_str());
+        setDocumentElementNumber(document, "landing-site-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
+        setDocumentElementText(document, "landing-site-solar-time", localSolarClock.c_str());
     }
 
     const bool showInspectorDiagnostics = reading.launchMode == PlanetLaunchMode::GenerationInspector;
@@ -108,27 +108,19 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         explorerReadingsSection->SetProperty("display",
                                              showInspectorDiagnostics && reading.navigationOpen ? "none" : "block");
     }
-    if (auto* secularSection = document.GetElementById("surface-secular-thermal")) {
-        secularSection->SetProperty("display",
-                                    showInspectorDiagnostics && reading.secularThermal.has_value() ? "block" : "none");
-    }
     if (!showInspectorDiagnostics) {
         return;
     }
 
-    const std::string gridCellLabel =
-        cell.gridTotalCellCount > 0U
-            ? std::format("{} / {} ({}-gon)", cell.gridCellIndex, cell.gridTotalCellCount, cell.gridPolygonSideCount)
-            : std::to_string(cell.secularCellIndex);
+    const auto gridCellLabel =
+        std::format("{} / {} ({}-gon)", cell.gridCellIndex, cell.gridTotalCellCount, cell.gridPolygonSideCount);
     setDocumentElementText(document, "probe-cell-grid-index", gridCellLabel.c_str());
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
-    setDocumentElementNumber(document, "probe-cell-temperature", "%.3f K", cell.surfaceTemperatureKelvin);
-    setDocumentElementNumber(document, "probe-cell-elevation", "%+.3f m", cell.elevationMeters);
+    setDocumentElementText(document, "probe-cell-solar-time", localSolarClock.c_str());
 
-    publishSecularThermalDiagnostics(document, reading.secularThermal);
-
-    setDocumentElementText(document, "secular-geological-eon", std::string(eonName).c_str());
+    setDocumentElementText(document, "simulation-geological-eon", std::string(eonName).c_str());
+    setDocumentElementText(document, "simulation-elapsed-age", formattedAge.c_str());
     setDocumentElementNumber(document, "benchmark-last-step", "%.1f ms", reading.benchmark.lastStepWallMilliseconds);
     setDocumentElementNumber(document, "benchmark-total-time", "%.1f ms",
                              reading.benchmark.cumulativeGenerationWallMilliseconds);

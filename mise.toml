@@ -23,7 +23,7 @@ run = "mise -C @simulation run test-core"
 
 [tasks.test-integration]
 quiet = true
-description = "Check coupled CPU physics, replay and step sensitivity"
+description = "Check small CPU integrations"
 run = "mise -C @simulation run test-integration"
 
 [tasks.test-engine]
@@ -31,14 +31,12 @@ description = "Run headless tick and Jolt movement checks"
 run = "mise -C @app run test-engine"
 
 [tasks.test]
-description = "Run all CPU checks, long planetary histories and GPU verification"
-run = """
-result=0
-mise -C @simulation run test || result=$?
-mise -C @app run test-engine || result=$?
-mise -C @app run test || result=$?
-exit "$result"
-"""
+description = "Run core laws and small CPU integrations"
+run = "mise -C @simulation run test"
+
+[tasks.test-gpu]
+description = "Run optional native renderer, inspector and surface checks"
+run = "mise -C @app run test"
 
 [tasks.clangd]
 description = "Generate compile_commands.json databases for clangd and clang-tidy under .out/clangd"

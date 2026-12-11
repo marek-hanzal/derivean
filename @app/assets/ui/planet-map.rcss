@@ -46,6 +46,7 @@
     display: block;
     box-sizing: border-box;
     width: 100%;
+    pointer-events: auto;
 }
 
 .surface-map-panel .panel-heading {
@@ -53,17 +54,23 @@
 }
 
 #planet-grid-panel {
-    margin-top: 8dp;
-    pointer-events: auto;
+    margin-bottom: 8dp;
+}
+
+.planet-input-options {
+    display: flex;
+    gap: 5dp;
+    margin: 4dp 0 9dp;
+}
+
+.planet-input-options button {
+    flex: 1;
+    margin-right: 0;
+    text-align: center;
 }
 
 #planet-grid-summary {
-    margin: 4dp 0 6dp;
-}
-
-.surface-planet-size,
-#surface-impact-origin {
-    margin-top: 8dp;
+    margin-top: 6dp;
 }
 
 .map-layer-button {

@@ -1,14 +1,16 @@
-// 260 lines keep the ordered visibility, input and layout checks on a single live RmlUi document.
+// 259 lines keep the ordered visibility, input and layout checks on a single live RmlUi document.
 #include "GpuContractTests.hpp"
 
 #include "astronomy/schema/PlanetaryAstronomyState.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-inspector/schema/PlanetSurfaceInspectorReading.hpp"
-#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
-#include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "planet/constant/PlanetConstants.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -186,12 +188,10 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     key.key.repeat = true;
     static_cast<void>(handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls));
     const bool repeatIgnored = !inspector.takePlanetSurfaceInspectorVisibilityChange();
-    inspector.publishPostImpactPlanetOrigin(43U, 3757.0, 4243.0);
+    inspector.publishPlanetGenerationDiagnostics({.seed = 43U});
     inspector.publishPlanetSurfaceReadings({
         .playerDirection = {1.0, 0.0, 0.0},
         .cellIndex = 14U,
-        .surfaceTemperatureKelvin = 123.0,
-        .lithosphereThicknessMeters = 45'000.0,
         .groundElevationMeters = -8.3125,
         .altitudeMeters = 10.0,
         .verticalMetersPerSecond = -2.0,
@@ -201,10 +201,9 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     });
     context->Update();
     const bool location = element("surface-inspector-location")->IsVisible(true) &&
-                          element("impact-seed")->GetInnerRML() == "43" &&
+                          element("planet-seed")->GetInnerRML() == "43" &&
                           element("surface-location")->GetInnerRML().find("0.000000° / ") != std::string::npos &&
                           element("surface-cell-index")->GetInnerRML() == "14" &&
-                          element("surface-lithosphere-thickness")->GetInnerRML() == "45.0 km" &&
                           element("surface-ground-elevation")->GetInnerRML() == "-8.3125 m" &&
                           element("surface-motion")->GetInnerRML() == "Falling" &&
                           element("surface-vertical-speed")->GetInnerRML() == "-2.00 m/s" &&
@@ -212,14 +211,14 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
                           element("surface-visible-chunks")->GetInnerRML() == "1234";
 
     using engine::camera::OrbitalDiagnosticOverlayMode;
-    render::world::PlanetSurfaceMap map{};
-    map.temperature.values = {300.0};
-    map.temperature.colors = {glm::vec4{1.0f}};
-    inspector.publishPlanetMap(true, OrbitalDiagnosticOverlayMode::ThermalState, map, 0);
+    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        simulation::sphere::minimumPlanetarySubdivisionLevel, simulation::planet::planetReferenceRadiusMeters);
+    const auto map = render::world::buildPlanetSurfaceMap(grid, 1U, 1U, 1U);
+    inspector.publishPlanetMap(true, OrbitalDiagnosticOverlayMode::CellArea, map, 0);
     inspector.publishPlanetSurfaceOverlay(true, false, false, true, false);
     context->Update();
     const bool global =
-        element("planet-event-panel")->IsVisible(true) && element("surface-map-scale")->IsVisible(true) &&
+        !element("planet-event-panel")->IsVisible(true) && element("surface-map-scale")->IsVisible(true) &&
         !element("surface-crosshair")->IsVisible(true) && element("surface-clock-state")->GetInnerRML() == "Generating";
     const bool planetPressed = click("surface-inspect-planet");
     context->Update();
@@ -237,7 +236,7 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     SurfaceNavigation navigation{.opened = true};
     const auto before = navigation.camera.orbitalDistanceUnits;
     const bool consumed = handleSurfaceNavigation(wheel, nullptr, compactViewport, inspector, navigation, controls,
-                                                  explorer, simulation::secularThermal::planetReferenceRadiusMeters);
+                                                  explorer, simulation::planet::planetReferenceRadiusMeters);
     context->Update();
     const bool scrolling = consumed && navigation.camera.orbitalDistanceUnits == before &&
                            scroll->GetClientWidth() > 0.0f && scroll->GetClientHeight() > 0.0f &&
