@@ -20,14 +20,33 @@ void prepareMantleConvectionWorkspace(const sphere::VoronoiSphereGrid& grid, Man
     workspace.preparedEdgeCount = edgeCount;
     workspace.preparedPlanetRadiusMeters = grid.planetRadiusMeters;
     workspace.cachedDiagonalLengthSquared = -1.0;
-    workspace.cachedWeightedDiagonalLengthSquared = -1.0;
+    workspace.hasBuiltWeightedOperator = false;
+    workspace.cachedWeightedHasCellMassRatios = false;
+    workspace.cachedWeightedHasEdgeLengthSquared = false;
+    workspace.cachedWeightedOperatorLengthSquared = -1.0;
 
     workspace.compactEdges.resize(edgeCount);
     workspace.cellStencilNeighbors.assign(cellCount * 6U, 0U);
     workspace.cellStencilEdgeRatios.assign(cellCount * 6U, 0.0);
     workspace.weightedStencilEdgeRatios.assign(cellCount * 6U, 0.0);
+    workspace.cachedWeightedCellMassRatios.assign(cellCount, 0.0);
+    workspace.cachedWeightedEdgeOperatorLengthSquared.assign(edgeCount, 0.0);
     workspace.cellEdgeRatioSums.assign(cellCount, 0.0);
     workspace.upperMassRatios.assign(cellCount, 1.0);
+    workspace.cellLocalFourierNumbers.assign(cellCount, 0.0);
+    workspace.edgeDiffusionLengthSquaredMetersSquared.assign(edgeCount, 0.0);
+    workspace.cellTangentVelocitiesScratch.assign(cellCount, math::Vector3Double{0.0, 0.0, 0.0});
+    workspace.cellHorizontalSpeedsMetersPerSecond.assign(cellCount, 0.0);
+    workspace.cellComponentIdentifiers.assign(cellCount, 0U);
+    workspace.componentBreadthFirstQueue.assign(cellCount, 0U);
+    workspace.subComponentIdentifiers.assign(cellCount, 0U);
+    workspace.subComponentBreadthFirstQueue.assign(cellCount, 0U);
+    workspace.subComponentCellOffsets.assign(cellCount + 1U, 0U);
+    workspace.subComponentMeanSpecifics.assign(cellCount, 0.0);
+    workspace.subComponentCapacityAnomalyNormsSquared.assign(cellCount, 0.0);
+    workspace.subComponentFieldCapacityNormsSquared.assign(cellCount, 0.0);
+    workspace.blockRightHandSide.assign(cellCount, 0.0);
+    workspace.scaledHelmholtzRightHandSide.assign(cellCount, 0.0);
     workspace.helmholtzDiagonal.assign(cellCount, 0.0);
     workspace.helmholtzInverseDiagonal.assign(cellCount, 0.0);
     workspace.weightedHelmholtzDiagonal.assign(cellCount, 0.0);
@@ -51,6 +70,12 @@ void prepareMantleConvectionWorkspace(const sphere::VoronoiSphereGrid& grid, Man
     workspace.edgeHorizontalVelocitiesMetersPerSecond.assign(edgeCount, 0.0);
     workspace.cellUpperOutflowMassRateKilogramsPerSecond.assign(cellCount, 0.0);
     workspace.cellLowerOutflowMassRateKilogramsPerSecond.assign(cellCount, 0.0);
+    workspace.transportRollbackUpperEnthalpies.assign(cellCount, 0.0);
+    workspace.transportRollbackLowerEnthalpies.assign(cellCount, 0.0);
+    workspace.transportRollbackUpperTemperatures.assign(cellCount, 0.0);
+    workspace.transportRollbackLowerTemperatures.assign(cellCount, 0.0);
+    workspace.transportRollbackUpperRadiogenic.assign(cellCount, 0.0);
+    workspace.transportRollbackLowerRadiogenic.assign(cellCount, 0.0);
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
         const auto& edge = grid.edges[edgeIndex];

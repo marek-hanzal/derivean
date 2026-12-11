@@ -32,8 +32,8 @@ def verify_crust_evolution_mcp(binary):
             and initial_crust_temperature_query["statistics"] is None
         )
 
-        # 2. Advance 250 Myr so magma-ocean lockup, ridge spreading, subduction, and proto-continents all emerge.
-        client.call("game_step", {"seconds": 250_000_000.0 * year_seconds})
+        # 2. Advance 3.0 Gyr into mature Proterozoic tectonics so ridges, oceanic subduction, slab pull, and continents emerge.
+        client.call("game_step", {"seconds": 3_000_000_000.0 * year_seconds})
         state = client.await_step()
         assert state["status"] == "ready"
         secular = state["secularThermal"]

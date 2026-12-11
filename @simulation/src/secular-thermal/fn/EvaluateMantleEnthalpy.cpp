@@ -55,11 +55,12 @@ bool isPlanetarySurfaceLockedUp(double meanUpperMantleMeltFraction, double meanC
 double computeMantleColumnEnthalpyJoulesPerSquareMeter(double mantlePotentialTemperatureKelvin,
                                                        double mantleColumnMassKilogramsPerSquareMeter) noexcept {
     const double clampedTemperature = std::max(minimumPhysicalTemperatureKelvin, mantlePotentialTemperatureKelvin);
-    const double sensibleHeat = mantleColumnMassKilogramsPerSquareMeter *
-                                mantleSpecificHeatCapacityJoulesPerKilogramKelvin * clampedTemperature;
-    const double latentHeat = mantleColumnMassKilogramsPerSquareMeter * mantleSilicateLatentHeatJoulesPerKilogram *
-                              computeMantleMeltFraction(clampedTemperature);
-    return sensibleHeat + latentHeat;
+    // Compute specific enthalpy first and scale once by column mass so isothermal shells with distinct column masses
+    // preserve specific enthalpy to <= 1 ULP without separate sensible/latent mass-multiplication rounding drift.
+    const double specificEnthalpy =
+        mantleSpecificHeatCapacityJoulesPerKilogramKelvin * clampedTemperature +
+        mantleSilicateLatentHeatJoulesPerKilogram * computeMantleMeltFraction(clampedTemperature);
+    return mantleColumnMassKilogramsPerSquareMeter * specificEnthalpy;
 }
 
 double invertMantleTemperatureFromEnthalpyKelvin(double mantleColumnEnthalpyJoulesPerSquareMeter,
@@ -68,26 +69,25 @@ double invertMantleTemperatureFromEnthalpyKelvin(double mantleColumnEnthalpyJoul
     if (mantleColumnMassKilogramsPerSquareMeter <= 0.0) {
         return minimumPhysicalTemperatureKelvin;
     }
-    const double minimumEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
-        minimumPhysicalTemperatureKelvin, mantleColumnMassKilogramsPerSquareMeter);
-    if (mantleColumnEnthalpyJoulesPerSquareMeter <= minimumEnthalpy) {
+    const double specificEnthalpy = mantleColumnEnthalpyJoulesPerSquareMeter / mantleColumnMassKilogramsPerSquareMeter;
+    constexpr double minimumSpecificEnthalpy =
+        mantleSpecificHeatCapacityJoulesPerKilogramKelvin * minimumPhysicalTemperatureKelvin;
+    if (specificEnthalpy <= minimumSpecificEnthalpy) {
         return minimumPhysicalTemperatureKelvin;
     }
 
-    const double columnHeatCapacity =
-        mantleColumnMassKilogramsPerSquareMeter * mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
-    const double totalLatentHeat = mantleColumnMassKilogramsPerSquareMeter * mantleSilicateLatentHeatJoulesPerKilogram;
-
-    // Outside the mush interval the enthalpy relation is strictly linear.
-    const double solidusEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
-        mantleEffectiveSolidusTemperatureKelvin, mantleColumnMassKilogramsPerSquareMeter);
-    if (mantleColumnEnthalpyJoulesPerSquareMeter <= solidusEnthalpy) {
-        return mantleColumnEnthalpyJoulesPerSquareMeter / columnHeatCapacity;
+    // Outside the mush interval the specific enthalpy relation is strictly linear and mass-independent.
+    constexpr double solidusSpecificEnthalpy =
+        mantleSpecificHeatCapacityJoulesPerKilogramKelvin * mantleEffectiveSolidusTemperatureKelvin;
+    if (specificEnthalpy <= solidusSpecificEnthalpy) {
+        return specificEnthalpy / mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
     }
-    const double liquidusEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(
-        mantleEffectiveLiquidusTemperatureKelvin, mantleColumnMassKilogramsPerSquareMeter);
-    if (mantleColumnEnthalpyJoulesPerSquareMeter >= liquidusEnthalpy) {
-        return (mantleColumnEnthalpyJoulesPerSquareMeter - totalLatentHeat) / columnHeatCapacity;
+    constexpr double liquidusSpecificEnthalpy =
+        mantleSpecificHeatCapacityJoulesPerKilogramKelvin * mantleEffectiveLiquidusTemperatureKelvin +
+        mantleSilicateLatentHeatJoulesPerKilogram;
+    if (specificEnthalpy >= liquidusSpecificEnthalpy) {
+        return (specificEnthalpy - mantleSilicateLatentHeatJoulesPerKilogram) /
+               mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
     }
 
     double lowTemperature = mantleEffectiveSolidusTemperatureKelvin;
@@ -97,14 +97,16 @@ double invertMantleTemperatureFromEnthalpyKelvin(double mantleColumnEnthalpyJoul
                           : 0.5 * (lowTemperature + highTemperature);
     constexpr double inverseMushSpan =
         1.0 / (mantleEffectiveLiquidusTemperatureKelvin - mantleEffectiveSolidusTemperatureKelvin);
-    const double tolerance = 1.0e-13 * mantleColumnEnthalpyJoulesPerSquareMeter;
+    const double tolerance = 4.0 * std::numeric_limits<double>::epsilon() * specificEnthalpy;
 
-    for (int iteration = 0; iteration < 32; ++iteration) {
+    for (int iteration = 0; iteration < 48; ++iteration) {
         const double normalized = (estimate - mantleEffectiveSolidusTemperatureKelvin) * inverseMushSpan;
         const double meltFraction = normalized * normalized * (3.0 - 2.0 * normalized);
-        const double value =
-            (columnHeatCapacity * estimate + totalLatentHeat * meltFraction) - mantleColumnEnthalpyJoulesPerSquareMeter;
-        if (std::abs(value) <= tolerance) {
+        const double value = (mantleSpecificHeatCapacityJoulesPerKilogramKelvin * estimate +
+                              mantleSilicateLatentHeatJoulesPerKilogram * meltFraction) -
+                             specificEnthalpy;
+        if (std::abs(value) <= tolerance ||
+            (highTemperature - lowTemperature) <= 4.0 * std::numeric_limits<double>::epsilon() * estimate) {
             break;
         }
         if (value < 0.0) {
@@ -113,7 +115,8 @@ double invertMantleTemperatureFromEnthalpyKelvin(double mantleColumnEnthalpyJoul
             highTemperature = estimate;
         }
         const double meltDerivative = (6.0 * normalized * (1.0 - normalized)) * inverseMushSpan;
-        const double derivative = columnHeatCapacity + totalLatentHeat * meltDerivative;
+        const double derivative = mantleSpecificHeatCapacityJoulesPerKilogramKelvin +
+                                  mantleSilicateLatentHeatJoulesPerKilogram * meltDerivative;
         const double newtonCandidate = estimate - value / derivative;
         estimate = (newtonCandidate > lowTemperature && newtonCandidate < highTemperature)
                        ? newtonCandidate

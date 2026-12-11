@@ -1,5 +1,6 @@
 #pragma once
 
+#include "math/schema/Vector3Double.hpp"
 #include "secular-thermal/schema/CompactConvectionEdge.hpp"
 #include "sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -16,7 +17,10 @@ struct MantleConvectionWorkspace {
     std::size_t preparedEdgeCount = 0U;
     double preparedPlanetRadiusMeters = 0.0;
     double cachedDiagonalLengthSquared = -1.0;
-    double cachedWeightedDiagonalLengthSquared = -1.0;
+    bool hasBuiltWeightedOperator = false;
+    bool cachedWeightedHasCellMassRatios = false;
+    bool cachedWeightedHasEdgeLengthSquared = false;
+    double cachedWeightedOperatorLengthSquared = -1.0;
     double maximumDiffusionGeometryFactorPerSquareMeter = 0.0;
 
     std::vector<CompactConvectionEdge> compactEdges;
@@ -25,8 +29,24 @@ struct MantleConvectionWorkspace {
     std::vector<std::uint32_t> cellStencilNeighbors;
     std::vector<double> cellStencilEdgeRatios;
     std::vector<double> weightedStencilEdgeRatios;
+    std::vector<double> cachedWeightedCellMassRatios;
+    std::vector<double> cachedWeightedEdgeOperatorLengthSquared;
     std::vector<double> cellEdgeRatioSums;
     std::vector<double> upperMassRatios;
+    std::vector<double> cellLocalFourierNumbers;
+    std::vector<double> edgeDiffusionLengthSquaredMetersSquared;
+    std::vector<math::Vector3Double> cellTangentVelocitiesScratch;
+    std::vector<double> cellHorizontalSpeedsMetersPerSecond;
+    std::vector<std::uint32_t> cellComponentIdentifiers;
+    std::vector<std::uint32_t> componentBreadthFirstQueue;
+    std::vector<std::uint32_t> subComponentIdentifiers;
+    std::vector<std::uint32_t> subComponentBreadthFirstQueue;
+    std::vector<std::uint32_t> subComponentCellOffsets;
+    std::vector<double> subComponentMeanSpecifics;
+    std::vector<double> subComponentCapacityAnomalyNormsSquared;
+    std::vector<double> subComponentFieldCapacityNormsSquared;
+    std::vector<double> blockRightHandSide;
+    std::vector<double> scaledHelmholtzRightHandSide;
     std::vector<double> helmholtzDiagonal;
     std::vector<double> helmholtzInverseDiagonal;
     std::vector<double> weightedHelmholtzDiagonal;
@@ -50,6 +70,12 @@ struct MantleConvectionWorkspace {
     std::vector<double> edgeHorizontalVelocitiesMetersPerSecond;
     std::vector<double> cellUpperOutflowMassRateKilogramsPerSecond;
     std::vector<double> cellLowerOutflowMassRateKilogramsPerSecond;
+    std::vector<double> transportRollbackUpperEnthalpies;
+    std::vector<double> transportRollbackLowerEnthalpies;
+    std::vector<double> transportRollbackUpperTemperatures;
+    std::vector<double> transportRollbackLowerTemperatures;
+    std::vector<double> transportRollbackUpperRadiogenic;
+    std::vector<double> transportRollbackLowerRadiogenic;
 };
 
 } // namespace derivean::simulation::secularThermal

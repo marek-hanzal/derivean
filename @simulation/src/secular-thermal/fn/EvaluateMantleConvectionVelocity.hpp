@@ -51,26 +51,25 @@ namespace derivean::simulation::secularThermal {
     return std::sqrt(speedSquaredAreaSum / totalSurfaceAreaSquareMeters);
 }
 
-// Prandtl mixing-length sub-grid convective eddy thermal diffusivity (vanishes identically at zero flow).
+// Local Prandtl mixing-length sub-grid convective eddy diffusivity (vanishes identically at zero local flow).
 [[nodiscard]] inline double computeMantleEddyLateralDiffusivitySquareMetersPerSecond(
-    double rootMeanSquareMantleSpeedMetersPerSecond, bool enableMantleConvection,
+    double localMantleSpeedMetersPerSecond, bool enableMantleConvection,
     double surfaceGravityMetersPerSecondSquared) noexcept {
     if (!enableMantleConvection || !std::isfinite(surfaceGravityMetersPerSecondSquared) ||
-        surfaceGravityMetersPerSecondSquared <= 0.0 || !std::isfinite(rootMeanSquareMantleSpeedMetersPerSecond) ||
-        rootMeanSquareMantleSpeedMetersPerSecond <= 0.0) {
+        surfaceGravityMetersPerSecondSquared <= 0.0 || !std::isfinite(localMantleSpeedMetersPerSecond) ||
+        localMantleSpeedMetersPerSecond <= 0.0) {
         return 0.0;
     }
-    return mantleEddyDiffusivityMixingCoefficient * rootMeanSquareMantleSpeedMetersPerSecond *
-           upperMantleThicknessMeters;
+    return mantleEddyDiffusivityMixingCoefficient * localMantleSpeedMetersPerSecond * upperMantleThicknessMeters;
 }
 
-// Combined effective lateral diffusivity (molecular + Prandtl eddy).
+// Combined effective local lateral diffusivity (molecular + Prandtl eddy).
 [[nodiscard]] inline double computeMantleEffectiveLateralDiffusivitySquareMetersPerSecond(
-    double rootMeanSquareMantleSpeedMetersPerSecond, bool enableMantleConvection,
+    double localMantleSpeedMetersPerSecond, bool enableMantleConvection,
     double surfaceGravityMetersPerSecondSquared) noexcept {
     return mantleMolecularThermalDiffusivitySquareMetersPerSecond +
            computeMantleEddyLateralDiffusivitySquareMetersPerSecond(
-               rootMeanSquareMantleSpeedMetersPerSecond, enableMantleConvection, surfaceGravityMetersPerSecondSquared);
+               localMantleSpeedMetersPerSecond, enableMantleConvection, surfaceGravityMetersPerSecondSquared);
 }
 
 // Solves the candidate spherical Brinkman pressure potential into workspace.helmholtzSolution without mutating state.
@@ -83,14 +82,14 @@ namespace derivean::simulation::secularThermal {
 // Reconstructs Arrhenius viscosities and SCVT convection velocities into candidateCells from a matching preceding
 // evaluateCandidateMantleConvectionPotential call without mutating any committed planet state.
 void reconstructMantleConvectionVelocityField(const sphere::VoronoiSphereGrid& grid,
-                                              const MantleConvectionWorkspace& workspace, bool hasActiveFlow,
+                                              MantleConvectionWorkspace& workspace, bool hasActiveFlow,
                                               std::span<SecularThermalCellState> candidateCells,
                                               double& rootMeanSquareSpeedMetersPerSecondOut,
                                               double& maximumSpeedMetersPerSecondOut) noexcept;
 
 // Commits Arrhenius viscosities and reconstructed SCVT convection velocities from a matching preceding
 // evaluateCandidateMantleConvectionPotential call on the same *state.grid and workspace.
-void commitMantleConvectionVelocityField(SecularThermalPlanetState& state, const MantleConvectionWorkspace& workspace,
+void commitMantleConvectionVelocityField(SecularThermalPlanetState& state, MantleConvectionWorkspace& workspace,
                                          bool hasActiveFlow) noexcept;
 
 // Atomically solves the spherical Brinkman velocity field and updates state viscosities/velocities only on convergence.

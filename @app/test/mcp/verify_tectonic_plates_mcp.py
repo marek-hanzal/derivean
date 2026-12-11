@@ -19,8 +19,8 @@ def verify_tectonic_plates_mcp(binary):
         assert initial_plates["maximumLithosphereStressPascals"] == 0.0
         assert initial_plates["plateTectonicsOnsetAgeYears"] is None
 
-        # 2. Advance 50 Myr past magma-ocean lockup and early stagnant proto-lid breakup into active rigid plates.
-        client.call("game_step", {"seconds": 50_000_000.0 * year_seconds})
+        # 2. Advance 1.5 Gyr past magma-ocean lockup and early stagnant lid into sustained mobile-lid rigid plates.
+        client.call("game_step", {"seconds": 1_500_000_000.0 * year_seconds})
         state = client.await_step()
         assert state["status"] == "ready"
         plates = state["secularThermal"]["tectonicPlates"]
