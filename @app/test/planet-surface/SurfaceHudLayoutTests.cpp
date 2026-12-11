@@ -96,6 +96,7 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
 
     constexpr input::DesktopViewport wideViewport{1440, 900, 2880, 1800};
     constexpr input::DesktopViewport compactViewport{800, 600, 1600, 1200};
+    inspector.publishPlanetSurfaceOverlay(true, false, false, false, false);
     const bool wide = layout(wideViewport, true);
     const bool compact = layout(compactViewport, false);
     inspector.updateTelemetry({
@@ -110,6 +111,12 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
                        element("surface-clock-state")->GetInnerRML() == "Paused" &&
                        element("simulation-time")->GetInnerRML() == "100.00 ky";
 
+    if (element("jump-one-day")->IsVisible(true) || element("finish-planet-generation")->IsVisible(true) ||
+        !element("live-time")->IsVisible(true) || !element("pause-time")->IsVisible(true)) {
+        return false;
+    }
+    inspector.publishPlanetSurfaceOverlay(true, false, false, false, false);
+    context->Update();
     if (!click("finish-planet-generation")) {
         return false;
     }
@@ -126,6 +133,11 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     inspector.publishSurfaceSolarClock(simulation::chronology::planetGenerationEnd, 0.0, sun);
     inspector.publishPlanetSurfaceOverlay(false, true, false, false, false, true);
     context->Update();
+    if (element("jump-one-year")->IsVisible(true) || element("jump-one-hour")->IsVisible(true)) {
+        return false;
+    }
+    inspector.publishPlanetSurfaceOverlay(true, false, false, false, false, true);
+    context->Update();
     const bool calendarAtSolstice = element("surface-geological-date")->GetInnerRML() == "21 Dec 0000" &&
                                     element("surface-solar-calendar")->GetInnerRML() == "00:00:00" &&
                                     element("jump-one-year")->IsVisible(true) &&
@@ -139,6 +151,15 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
     engine::surfaceExplorer::SurfaceExplorer explorer;
     PlanetSurfaceInput controls{.lookCaptured = true};
     SDL_Event key{};
+    key.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_4};
+    if (handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls, false)) {
+        return false;
+    }
+    const auto fromGlobe = handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls, true);
+    if (!fromGlobe || fromGlobe->action != orbit::DesktopTimeControl::Action::Jump ||
+        fromGlobe->durationSeconds != orbit::secondsPerJulianYear) {
+        return false;
+    }
     key.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_I};
     static_cast<void>(handlePlanetSurfaceInput(key, nullptr, inspector, explorer, controls));
     const bool keyboard = inspector.takePlanetSurfaceInspectorVisibilityChange() == true;

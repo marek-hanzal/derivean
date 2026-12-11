@@ -7,6 +7,7 @@
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <exception>
@@ -28,11 +29,25 @@ SimulationProgress advancePlayerCandidate(PlanetSurfaceSessionState& session) {
     constexpr double horizonMeters =
         outerSurfaceChartExtentMeters - reanchorDistanceMeters - surfaceStreamAnchorStepMeters;
     const double maximumAltitudeMeters = std::hypot(radiusMeters, horizonMeters) - radiusMeters - eyeHeightMeters;
+    // Bound a manual warp even if contact never settles. Reserve a second
+    // 16 seconds of collision intervals for passive motion after key release.
+    // Pending consumes the whole allowance, irrespective of how often we poll.
+    constexpr std::size_t maximumIntervalsPerTick = 4096;
     constexpr std::size_t movementStepsPerWake = 16;
-    return wakeSurfaceMotion(session.pendingMotion->timeline, session.pendingExplorer, *session.collision,
-                             {session.timeline.targetClock, movementStepsPerWake}, radiusMeters,
-                             simulation::gravity::standardGravityMetersPerSecondSquared, maximumAltitudeMeters,
-                             &session.terrain, MotionBoundary::TickEndpoint);
+    auto& draft = *session.pendingMotion;
+    const auto allowance = std::min(maximumIntervalsPerTick - draft.completedIntervals, movementStepsPerWake);
+    const auto progress = wakeSurfaceMotion(draft.timeline, session.pendingExplorer, *session.collision,
+                                            {session.timeline.targetClock, allowance}, radiusMeters,
+                                            simulation::gravity::standardGravityMetersPerSecondSquared,
+                                            maximumAltitudeMeters, &session.terrain, MotionBoundary::TickEndpoint);
+    if (progress == SimulationProgress::Pending) {
+        draft.completedIntervals += allowance;
+        if (draft.completedIntervals == maximumIntervalsPerTick) {
+            std::fprintf(stderr, "[surface] Movement did not settle within the tick work limit.\n");
+            return SimulationProgress::Rejected;
+        }
+    }
+    return progress;
 }
 
 void discardCandidate(PlanetSurfaceSessionState& session) {

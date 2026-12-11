@@ -14,7 +14,7 @@ namespace derivean::application {
 std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Event& event, SDL_Window* window,
                                                                   ui::DiagnosticHud& inspector,
                                                                   engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                                  PlanetSurfaceInput& input) {
+                                                                  PlanetSurfaceInput& input, bool navigationOpen) {
     using Action = orbit::DesktopTimeControl::Action;
     using namespace engine::surfaceExplorer;
     if (event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_KEY_DOWN) {
@@ -105,7 +105,7 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
             input.showVoxelGrid = !input.showVoxelGrid;
         } else if (event.key.key == SDLK_R) {
             return orbit::DesktopTimeControl{Action::Reset};
-        } else {
+        } else if (navigationOpen) {
             for (const auto& preset : orbit::desktopTimeJumpPresets) {
                 if (preset.shortcut != SDLK_UNKNOWN && event.key.key == preset.shortcut) {
                     return orbit::DesktopTimeControl{Action::Jump, preset.durationSeconds};
@@ -116,7 +116,11 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
     default:
         break;
     }
-    return inspector.consumePendingTimeControl();
+    const auto control = inspector.consumePendingTimeControl();
+    if (control && control->action == Action::Jump && !navigationOpen) {
+        return std::nullopt;
+    }
+    return control;
 }
 
 engine::surfaceExplorer::SurfaceMotion readPlanetSurfaceMotion(PlanetSurfaceInput& input) noexcept {

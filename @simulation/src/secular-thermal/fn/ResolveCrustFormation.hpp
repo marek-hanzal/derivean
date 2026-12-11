@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
+#include "gravity/constant/StandardGravity.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 #include "tectonic-plates/fn/EvaluateLithosphereStrength.hpp"
@@ -43,8 +44,14 @@ namespace derivean::simulation::secularThermal {
             }
         }
     }
-    return integratedSquaredRate > 0.0 ? std::sqrt(state.grid->totalSurfaceAreaSquareMeters / integratedSquaredRate)
-                                       : std::numeric_limits<double>::infinity();
+    // Match the magma convective conductance in buildMantleSurfaceExchangeParameters.
+    // In the zero-gravity control only molecular conduction remains. Its ordinary
+    // heat-flux limit still applies without millions of fictitious sealing steps.
+    const double gravityScale = std::cbrt(state.configuration.surfaceGravityMetersPerSecondSquared /
+                                          gravity::standardGravityMetersPerSecondSquared);
+    return integratedSquaredRate > 0.0 && gravityScale > 0.0
+               ? std::sqrt(state.grid->totalSurfaceAreaSquareMeters / integratedSquaredRate) / gravityScale
+               : std::numeric_limits<double>::infinity();
 }
 
 // Resolve changes across the volatile seal even when a predictor missed

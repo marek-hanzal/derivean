@@ -28,7 +28,7 @@ inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, const S
                                      const engine::surfaceExplorer::SurfaceExplorer& pose) {
     using namespace simulation::time;
     using namespace engine::surfaceExplorer;
-    if (!session.controls.lookCaptured) {
+    if (session.navigation.opened || !session.controls.lookCaptured) {
         session.controls.heldKeys.reset();
     }
     const auto motion = readPlanetSurfaceMotion(session.controls);

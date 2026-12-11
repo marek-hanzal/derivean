@@ -16,7 +16,7 @@ namespace derivean::application {
 
 [[nodiscard]] std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(
     const SDL_Event& event, SDL_Window* window, ui::DiagnosticHud& inspector,
-    engine::surfaceExplorer::SurfaceExplorer& explorer, PlanetSurfaceInput& input);
+    engine::surfaceExplorer::SurfaceExplorer& explorer, PlanetSurfaceInput& input, bool navigationOpen = false);
 
 [[nodiscard]] engine::surfaceExplorer::SurfaceMotion readPlanetSurfaceMotion(PlanetSurfaceInput& input) noexcept;
 

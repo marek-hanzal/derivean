@@ -125,6 +125,19 @@ SimulationProgress wakeSurfaceMotion(SurfaceMotionTimeline& timeline, SurfaceExp
                 collision.invalidateTerrain();
                 return SimulationProgress::Rejected;
             }
+            // The foot can rest on a neighboring column while the center
+            // column is lower. A full, unchanged gravity solve on fixed terrain
+            // proves support until the next input, even at positive altitude.
+            if (boundary == MotionBoundary::TickEndpoint && seconds == movementIntervalSeconds && !candidate.flying &&
+                !held.jump && !drivesSurfaceMotion(held, false) && gravityMetersPerSecondSquared > 0.0 &&
+                explorer.radialVelocityMetersPerSecond == 0.0 && candidate.radialVelocityMetersPerSecond == 0.0 &&
+                candidate.chartMeters == explorer.chartMeters && candidate.altitudeMeters == explorer.altitudeMeters) {
+                end = request.target;
+                if (consumed < timeline.inputs.size() &&
+                    compareSimulationClocks(timeline.inputs[consumed].clock, end) < 0) {
+                    end = timeline.inputs[consumed].clock;
+                }
+            }
             held.jump = false;
         }
         explorer = candidate;

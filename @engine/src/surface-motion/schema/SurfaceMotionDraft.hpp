@@ -10,6 +10,7 @@ namespace derivean::engine::surfaceExplorer {
 struct SurfaceMotionDraft {
     SurfaceMotionTimeline timeline;
     std::size_t admittedInputCount;
+    std::size_t completedIntervals = 0;
 };
 
 } // namespace derivean::engine::surfaceExplorer

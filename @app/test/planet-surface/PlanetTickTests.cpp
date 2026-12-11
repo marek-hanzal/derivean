@@ -1,6 +1,8 @@
 #include "GpuContractTests.hpp"
+#include "PlanetTickCollisionChecks.hpp"
 
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
+#include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 #include "planet-surface/fn/PublishPlanetCoolingSnapshot.hpp"
@@ -119,8 +121,23 @@ bool verifyFastForwardAdmission() {
         session.snapshotRevision != 1 || drivenSurfaceMotionSeconds(session.motion, false, target) != year) {
         return false;
     }
-    if (!queueSurfaceMotion(session.motion, {advanceSimulationClock(origin, 0.5), {}}) ||
-        drivenSurfaceMotionSeconds(session.motion, false, target) != 0.5 || requestPlanetAdvance(session, year)) {
+    ui::DiagnosticHud inspector;
+    session.navigation.sessionStage = PlanetSessionStage::LivePlay;
+    session.controls.lookCaptured = true;
+    session.controls.heldKeys.set(SDL_SCANCODE_W);
+    session.liveOriginClock = origin;
+    SDL_Event openGlobe{};
+    openGlobe.key.type = SDL_EVENT_KEY_DOWN;
+    openGlobe.key.key = SDLK_TAB;
+    openGlobe.key.timestamp = SDL_NS_PER_SECOND / 2;
+    if (!handleSurfaceNavigation(openGlobe, nullptr, {1280, 720, 1280, 720}, inspector, session.navigation,
+                                 session.controls, session.explorer, planetReferenceRadiusMeters) ||
+        !session.navigation.opened) {
+        return false;
+    }
+    queuePlanetSurfaceMotion(session, openGlobe, session.explorer);
+    if (session.controls.heldKeys.any() || drivenSurfaceMotionSeconds(session.motion, false, target) != 0.5 ||
+        requestPlanetAdvance(session, year)) {
         return false;
     }
     worker.discardPending();
@@ -217,6 +234,6 @@ bool verifyPlanetTicks() {
                         slow.chartMeters == regular.chartMeters && regular.chartMeters == fast.chartMeters;
     std::printf("[planet-ticks] rollback and retry=%d paced replay=%d sealed inputs=%d fast forward=%d\n", atomic,
                 replay, sealed, fastForward);
-    return atomic && sealed && replay && fastForward;
+    return atomic && sealed && replay && fastForward && verifyBoundedPlanetTick(false) && verifyBoundedPlanetTick(true);
 }
 } // namespace derivean::application::test

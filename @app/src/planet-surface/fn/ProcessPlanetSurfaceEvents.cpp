@@ -84,8 +84,8 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                                     session.failed)) {
             continue;
         }
-        const auto timeControl =
-            handlePlanetSurfaceInput(event, session.window, *session.inspector, requestedPose, session.controls);
+        const auto timeControl = handlePlanetSurfaceInput(event, session.window, *session.inspector, requestedPose,
+                                                          session.controls, session.navigation.opened);
         if (session.inspector->takeRetryGenerationRequested() &&
             session.navigation.sessionStage == PlanetSessionStage::Generating) {
             resetPlanetToOrigin(session, true);

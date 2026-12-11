@@ -50,7 +50,7 @@ bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& 
     return false;
 }
 
-void requestPlanetCooling(PlanetSurfaceSessionState& session, const SimulationClock& clock) {
+void requestPlanetCooling(PlanetSurfaceSessionState& session, const SimulationClock& clock) try {
     session.requestedClock = clock;
     if (!isPlanetGenerationComplete(session.timeline.confirmedClock)) {
         session.activeGenerationStepStart = std::chrono::steady_clock::now();
@@ -61,6 +61,9 @@ void requestPlanetCooling(PlanetSurfaceSessionState& session, const SimulationCl
         simulation::sphere::standardPlanetarySubdivisionLevel,
         session.worldRunIdentifier,
     });
+} catch (const std::exception& failure) {
+    std::fprintf(stderr, "[surface] Tick scheduling failed: %s\n", failure.what());
+    rejectPlanetTick(session);
 }
 
 } // namespace
