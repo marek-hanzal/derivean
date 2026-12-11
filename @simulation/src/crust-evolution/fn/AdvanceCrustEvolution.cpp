@@ -4,7 +4,6 @@
 #include "crust-evolution/fn/ApplyCrustSubcycleTransport.hpp"
 #include "crust-evolution/fn/EvaluateCrustBoundaries.hpp"
 #include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
-#include "crust-evolution/fn/ExtractPrimordialQuenchCrust.hpp"
 #include "crust-evolution/fn/PlanCrustEdgeTransport.hpp"
 #include "crust-evolution/fn/PrepareCrustSubcycleWorkspace.hpp"
 #include "crust-evolution/fn/UpdateCrustMassLedger.hpp"
@@ -32,9 +31,9 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
                                       std::span<const secularThermal::SecularThermalCellState> thermalCells,
                                       const tectonicPlates::TectonicPlatePlanetState& plateState,
                                       double meanMantlePotentialTemperatureKelvin,
-                                      double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
-                                      bool enableCrustEvolution, double stepDeltaSeconds, double elapsedEndSeconds,
-                                      CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling,
+                                      double surfaceGravityMetersPerSecondSquared, bool enableCrustEvolution,
+                                      double stepDeltaSeconds, double elapsedEndSeconds, CrustPlanetState& crustState,
+                                      MantleCrustThermalCoupling* thermalCoupling,
                                       CrustSubcycleWorkspace* subcycleWorkspace) {
     const std::size_t cellCount = grid.totalCellCount;
     if (cellCount == 0U || !std::isfinite(grid.totalSurfaceAreaSquareMeters) ||
@@ -80,6 +79,15 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
             thermalCoupling->lowerMantleRadiogenicMassesPerSquareMeter,
         };
         workingCouplingPointer = &workingCoupling;
+    } else if (enableCrustEvolution && stepDeltaSeconds > 0.0) {
+        // Reject uncoupled calls when crust carries stored thermal enthalpy or radiogenic HPE inventory, so mass
+        // removal/remelting can never strand enthalpy or radiogenic tracers in empty cells (docs/architecture.md).
+        for (const auto& cell : crustState.cells) {
+            if (cell.crustColumnEnthalpyJoulesPerSquareMeter > 0.0 ||
+                computeCrustRadiogenicMassPerSquareMeter(cell) > 0.0) {
+                return false;
+            }
+        }
     }
 
     CrustPlanetState workingState = crustState;
@@ -95,7 +103,7 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
         cell.slabCoolingHeatFluxWattsPerSquareMeter = 0.0;
     }
 
-    if (!enableCrustEvolution || !isMagmaOceanLockedUp) {
+    if (!enableCrustEvolution) {
         evaluateCrustBoundaryRolesAndSlabPull(grid, thermalCells, plateState, surfaceGravityMetersPerSecondSquared,
                                               false, workingState);
         summarizeCrustPlanetState(grid, elapsedEndSeconds, workingState);
@@ -109,15 +117,6 @@ bool advanceCrustEvolutionPlanetState(const sphere::VoronoiSphereGrid& grid,
     double stepContinentalRecycled = 0.0;
     double stepSedimentRecycled = 0.0;
     double availableMantleMass = std::max(0.0, workingState.massLedger.currentMantleMassKilograms);
-
-    const double currentTotalCrustMass = workingState.massLedger.totalOceanicBasaltMassKilograms +
-                                         workingState.massLedger.totalContinentalFelsicMassKilograms +
-                                         workingState.massLedger.totalSedimentMassKilograms;
-    if (currentTotalCrustMass <= minimumCrustMassColumnKilogramsPerSquareMeter * grid.totalSurfaceAreaSquareMeters &&
-        !extractPrimordialQuenchCrust(grid, thermalCells, workingState, workingCouplingPointer, availableMantleMass,
-                                      stepBasaltAdded)) {
-        return false;
-    }
 
     if (stepDeltaSeconds > 0.0) {
         std::vector<math::Vector3Double> cellAngularVelocities(cellCount, math::Vector3Double{});

@@ -6,6 +6,7 @@
 #include "secular-thermal/schema/CandidateThermalAggregation.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 #include "secular-thermal/schema/SecularThermalSubstepWorkspace.hpp"
+#include "tectonic-plates/fn/EvaluateLithosphereStrength.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,15 +14,26 @@
 
 namespace derivean::simulation::secularThermal {
 
+// Solid load-bearing thickness of an existing crust column below rheological lockup (Solomatov 2000; Labrosse,
+// Hernlund & Coltice 2007): equals full crust thickness for solid rock (phi_crust = 0) and decreases continuously
+// via computeSolidRheologicalFraction to 0 at phi_crust >= 0.40, ensuring local cold-crust thermal inertia without
+// a discontinuity at rheological lockup.
+[[nodiscard]] inline double computeSolidCrustThicknessMeters(const crustEvolution::CrustCellState& crustCell) noexcept {
+    if (!std::isfinite(crustCell.crustThicknessMeters) || crustCell.crustThicknessMeters <= 0.0 ||
+        !std::isfinite(crustCell.crustMeanTemperatureKelvin) || crustCell.crustMeanTemperatureKelvin <= 0.0) {
+        return 0.0;
+    }
+    const double crustMeltFraction = computeMantleMeltFraction(crustCell.crustMeanTemperatureKelvin);
+    return crustCell.crustThicknessMeters * computeSolidRheologicalFraction(crustMeltFraction);
+}
+
 // Populate candidateCells thermal fields from post-transport mantle & skin states before tectonic/crust coupling.
 [[nodiscard]] inline bool populatePreCrustCandidateThermalCells(const SecularThermalPlanetState& state,
                                                                 SecularThermalSubstepWorkspace& scratch,
-                                                                double& meanUpperMantleTemperatureOut,
-                                                                double& meanUpperMeltFractionOut) noexcept {
+                                                                double& meanUpperMantleTemperatureOut) noexcept {
     const auto& grid = *state.grid;
     const std::size_t cellCount = state.cells.size();
     double temperatureAreaSum = 0.0;
-    double meltAreaSum = 0.0;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
         const auto& skinSolution = scratch.skinSolutions[cellIndex];
@@ -41,7 +53,6 @@ namespace derivean::simulation::secularThermal {
         }
         const double nextUpperMeltFraction = computeMantleMeltFraction(nextUpperTemperature);
         temperatureAreaSum += nextUpperTemperature * cellArea;
-        meltAreaSum += nextUpperMeltFraction * cellArea;
 
         // Sub-crustal convective thermal boundary-layer thickness h_lith(T_u, T_s, g) measured directly from bare
         // mantle heat transfer, isolated from felsic blanketing and transient crustal storage cooling spikes.
@@ -65,13 +76,17 @@ namespace derivean::simulation::secularThermal {
         candidateCell.coreMantleBoundaryHeatFluxAtSurfaceWattsPerSquareMeter = scratch.coreFluxes[cellIndex];
         candidateCell.absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux;
         candidateCell.outgoingLongwaveFluxWattsPerSquareMeter = skinSolution.outgoingLongwaveFluxWattsPerSquareMeter;
-        candidateCell.thermalLithosphereThicknessMeters = computeThermalLithosphereThicknessMeters(
-            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, mantleBoundaryLayerFlux);
+        const double bareMantleLithosphereMeters = computeThermalLithosphereThicknessMeters(
+            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, mantleBoundaryLayerFlux,
+            state.configuration.surfaceGravityMetersPerSecondSquared);
+        const double solidCrustThicknessMeters =
+            computeSolidCrustThicknessMeters(scratch.candidateCrust.cells[cellIndex]);
+        candidateCell.thermalLithosphereThicknessMeters = std::min(
+            maximumThermalLithosphereThicknessMeters, std::max(bareMantleLithosphereMeters, solidCrustThicknessMeters));
     }
     const double inverseTotalArea = 1.0 / grid.totalSurfaceAreaSquareMeters;
     meanUpperMantleTemperatureOut = temperatureAreaSum * inverseTotalArea;
-    meanUpperMeltFractionOut = meltAreaSum * inverseTotalArea;
-    return std::isfinite(meanUpperMantleTemperatureOut) && std::isfinite(meanUpperMeltFractionOut);
+    return std::isfinite(meanUpperMantleTemperatureOut);
 }
 
 // Re-invert post-crust-exchange upper-mantle temperatures & viscosities and aggregate exact unified 5-reservoir
@@ -146,8 +161,17 @@ namespace derivean::simulation::secularThermal {
         candidateCell.mantleColumnEnthalpyJoulesPerSquareMeter = columnMantleEnthalpy;
         candidateCell.mantlePotentialTemperatureKelvin = nextUpperTemperature;
         candidateCell.mantleMeltFraction = nextUpperMeltFraction;
-        candidateCell.thermalLithosphereThicknessMeters = computeThermalLithosphereThicknessMeters(
-            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, mantleBoundaryLayerFlux);
+        const bool wasLocallySolid = tectonicPlates::isLocallySolidLithosphereCell(candidateCell);
+        const double bareMantleLithosphereMeters = computeThermalLithosphereThicknessMeters(
+            nextUpperTemperature, skinSolution.surfaceTemperatureKelvin, mantleBoundaryLayerFlux,
+            state.configuration.surfaceGravityMetersPerSecondSquared);
+        const double solidCrustThicknessMeters =
+            computeSolidCrustThicknessMeters(scratch.candidateCrust.cells[cellIndex]);
+        candidateCell.thermalLithosphereThicknessMeters = std::min(
+            maximumThermalLithosphereThicknessMeters, std::max(bareMantleLithosphereMeters, solidCrustThicknessMeters));
+        if (wasLocallySolid != tectonicPlates::isLocallySolidLithosphereCell(candidateCell)) {
+            aggregation.solidLithosphereMaskChanged = true;
+        }
         candidateCell.mantleDynamicViscosityPascalSeconds =
             computeMantleDynamicViscosityPascalSeconds(nextUpperTemperature);
     }

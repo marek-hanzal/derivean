@@ -15,13 +15,14 @@ namespace derivean::simulation::crustEvolution {
                                                           double initialTotalSilicateMassKilograms);
 
 // Atomically advance conserved crustal reservoirs, oceanic age, subduction arc growth, collision orogeny,
-// hotspot volcanism, arclogite/root delamination, coupled mantle-crust enthalpy & radiogenic HPE exchange, and the
-// closed silicate mass & radiogenic ledger over stepDeltaSeconds.
+// local conductive Stefan quench solidification, molten-crust thermal remelting, hotspot volcanism, arclogite/root
+// delamination, coupled mantle-crust enthalpy & radiogenic HPE exchange, and the closed silicate mass & radiogenic
+// ledger over stepDeltaSeconds.
 [[nodiscard]] bool advanceCrustEvolutionPlanetState(
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
     const tectonicPlates::TectonicPlatePlanetState& plateState, double meanMantlePotentialTemperatureKelvin,
-    double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp, bool enableCrustEvolution,
-    double stepDeltaSeconds, double elapsedEndSeconds, CrustPlanetState& crustState,
-    MantleCrustThermalCoupling* thermalCoupling = nullptr, CrustSubcycleWorkspace* subcycleWorkspace = nullptr);
+    double surfaceGravityMetersPerSecondSquared, bool enableCrustEvolution, double stepDeltaSeconds,
+    double elapsedEndSeconds, CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling = nullptr,
+    CrustSubcycleWorkspace* subcycleWorkspace = nullptr);
 
 } // namespace derivean::simulation::crustEvolution

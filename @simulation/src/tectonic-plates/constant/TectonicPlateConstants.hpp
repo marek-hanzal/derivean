@@ -48,8 +48,9 @@ inline constexpr double lithosphereDamageHealingActivationTemperatureKelvin = 18
 inline constexpr double lithosphereMinimumYieldStrengthPascals = 1.0e6;
 inline constexpr double lithosphereRuptureDamageThreshold = 0.50;
 
-// Minimum fraction of global edge length that must be ruptured (D >= 0.50) before a stagnant lid breaks into plates.
-inline constexpr double minimumGlobalRupturedEdgeLengthFraction = 0.03;
+// Minimum fraction of a connected solid component's internal edge length that must be ruptured (D >= 0.50)
+// before that component breaks into multiple coherent plates.
+inline constexpr double minimumComponentRupturedEdgeLengthFraction = 0.03;
 // DeRivean geometric core-separation calibration (~3,200 km, chosen as the characteristic half-diameter of a ~12-plate
 // Earth partition sqrt(4*pi/12)*R / 2 to produce Earth-like ~7-15 major plates independently of SCVT mesh resolution;
 // cf. Mallard et al. 2016 for natural subduction-controlled large-plate area distributions).

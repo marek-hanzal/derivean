@@ -71,7 +71,7 @@ void fillPlateCrustGravitationalPotentials(const sphere::VoronoiSphereGrid& grid
 void evaluateCrustBoundaryRolesAndSlabPull(const sphere::VoronoiSphereGrid& grid,
                                            std::span<const secularThermal::SecularThermalCellState> thermalCells,
                                            const tectonicPlates::TectonicPlatePlanetState& plateState,
-                                           double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
+                                           double surfaceGravityMetersPerSecondSquared, bool enableCrustEvolution,
                                            CrustPlanetState& crustState,
                                            const std::vector<std::uint32_t>* activeBoundaryEdgeIndices) noexcept {
     crustState.totalOceanicRidgeLengthMeters = 0.0;
@@ -84,7 +84,7 @@ void evaluateCrustBoundaryRolesAndSlabPull(const sphere::VoronoiSphereGrid& grid
         thermalCells.size() != grid.totalCellCount || plateState.edges.size() != grid.edges.size()) {
         return;
     }
-    if (!isMagmaOceanLockedUp) {
+    if (!enableCrustEvolution) {
         for (auto& edgeState : crustState.edges) {
             edgeState = {};
         }

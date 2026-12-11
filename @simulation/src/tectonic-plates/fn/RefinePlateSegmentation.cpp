@@ -21,12 +21,18 @@ void smoothSingleCellPeninsulas(const sphere::VoronoiSphereGrid& grid, std::vect
     std::vector<std::uint32_t> nextComponents = cellComponents;
     for (std::size_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
         const std::uint32_t ownComponent = cellComponents[cellIndex];
+        if (ownComponent == unassignedComponentIndex) {
+            continue;
+        }
         const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
         std::uint8_t sameCount = 0U;
         std::uint32_t dominantOtherComponent = unassignedComponentIndex;
         std::uint8_t dominantOtherCount = 0U;
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
             const std::uint32_t neighborComponent = cellComponents[grid.cellNeighborIndices[cellIndex][slot]];
+            if (neighborComponent == unassignedComponentIndex) {
+                continue;
+            }
             if (neighborComponent == ownComponent) {
                 ++sameCount;
                 continue;
@@ -77,7 +83,7 @@ std::uint32_t mergeSmallPlateComponents(const sphere::VoronoiSphereGrid& grid,
                 smallestComponent = componentIndex;
             }
         }
-        if (activeCount <= 1U || smallestComponent == unassignedComponentIndex) {
+        if (activeCount == 0U || smallestComponent == unassignedComponentIndex) {
             break;
         }
         std::unordered_map<std::uint32_t, double> sharedIntegrityByNeighbor;
@@ -85,7 +91,8 @@ std::uint32_t mergeSmallPlateComponents(const sphere::VoronoiSphereGrid& grid,
             const auto& edge = grid.edges[edgeIndex];
             const std::uint32_t firstComponent = cellComponents[edge.firstCellIndex];
             const std::uint32_t secondComponent = cellComponents[edge.secondCellIndex];
-            if (firstComponent == secondComponent) {
+            if (firstComponent == secondComponent || firstComponent == unassignedComponentIndex ||
+                secondComponent == unassignedComponentIndex) {
                 continue;
             }
             if (firstComponent == smallestComponent || secondComponent == smallestComponent) {
@@ -106,7 +113,14 @@ std::uint32_t mergeSmallPlateComponents(const sphere::VoronoiSphereGrid& grid,
             }
         }
         if (targetComponent == unassignedComponentIndex) {
-            break;
+            // Isolated sub-threshold solid floe floating in liquid magma with no adjacent solid plate to join.
+            for (std::uint32_t& assigned : cellComponents) {
+                if (assigned == smallestComponent) {
+                    assigned = unassignedComponentIndex;
+                }
+            }
+            componentAreas[smallestComponent] = 0.0;
+            continue;
         }
         for (std::uint32_t& assigned : cellComponents) {
             if (assigned == smallestComponent) {

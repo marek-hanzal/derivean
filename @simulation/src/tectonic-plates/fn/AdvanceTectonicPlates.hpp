@@ -13,8 +13,8 @@ namespace derivean::simulation::tectonicPlates {
 
 [[nodiscard]] bool advanceTectonicPlatePlanetState(
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
-    double meanMantlePotentialTemperatureKelvin, double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
-    bool enableTectonicPlates, double stepDeltaSeconds, double elapsedAgeYears, TectonicPlatePlanetState& plateState,
+    double meanMantlePotentialTemperatureKelvin, double surfaceGravityMetersPerSecondSquared, bool enableTectonicPlates,
+    double stepDeltaSeconds, double elapsedAgeYears, TectonicPlatePlanetState& plateState,
     std::span<const PlateEdgeCrustForcing> edgeCrustForcings = {},
     std::span<const double> cellGravitationalPotentialsNewtonsPerMeter = {});
 

@@ -3,14 +3,14 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "tectonic-plates/constant/TectonicPlateConstants.hpp"
 #include "tectonic-plates/fn/AssignStablePlateIdentifiers.hpp"
+#include "tectonic-plates/fn/EvaluateLithosphereStrength.hpp"
 #include "tectonic-plates/fn/RefinePlateSegmentation.hpp"
+#include "tectonic-plates/fn/SelectCoherentPlateCores.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <numbers>
 #include <queue>
 #include <vector>
 
@@ -39,123 +39,28 @@ struct WatershedFrontierOrder {
     }
 };
 
-[[nodiscard]] double computeEdgeBasalDragAlignmentCosine(
-    const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
-    std::uint32_t edgeIndex) noexcept {
-    const auto& edge = grid.edges[edgeIndex];
-    const auto firstTangentVelocity = math::projectOntoTangentPlane(
-        thermalCells[edge.firstCellIndex].mantleHorizontalVelocityMetersPerSecond, edge.midpointDirection);
-    const auto secondTangentVelocity = math::projectOntoTangentPlane(
-        thermalCells[edge.secondCellIndex].mantleHorizontalVelocityMetersPerSecond, edge.midpointDirection);
-    const double firstSpeed = math::computeVectorLength(firstTangentVelocity);
-    const double secondSpeed = math::computeVectorLength(secondTangentVelocity);
-    if (firstSpeed <= 1.0e-18 || secondSpeed <= 1.0e-18) {
-        return 0.0;
-    }
-    return std::clamp(math::computeDotProduct(firstTangentVelocity, secondTangentVelocity) / (firstSpeed * secondSpeed),
-                      -1.0, 1.0);
-}
-
-[[nodiscard]] std::vector<std::uint32_t> selectCoherentPlateCoreCells(
-    const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
-    const TectonicPlatePlanetState& plateState) {
-    const std::size_t cellCount = grid.totalCellCount;
-    double speedSquaredAreaSum = 0.0;
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double speed = thermalCells[cellIndex].mantleHorizontalSpeedMetersPerSecond;
-        speedSquaredAreaSum += speed * speed * grid.cellAreasSquareMeters[cellIndex];
-    }
-    const double rootMeanSquareHorizontalSpeed =
-        grid.totalSurfaceAreaSquareMeters > 0.0 ? std::sqrt(speedSquaredAreaSum / grid.totalSurfaceAreaSquareMeters)
-                                                : 0.0;
-    if (rootMeanSquareHorizontalSpeed <= 1.0e-18) {
-        return {};
-    }
-
-    // Score each cell by RMS-saturated coherent basal driving speed weighted by mechanical integrity (1 - damage):
-    // peaks lie inside intact plate interiors midway between upwelling ridges (u ~ 0) and downwelling trenches (u ~ 0),
-    // and saturating against RMS speed prevents a single localized plume spike from suppressing other plates.
-    std::vector<double> coreScores(cellCount, 0.0);
-    double maximumCoreScore = 0.0;
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double speed = thermalCells[cellIndex].mantleHorizontalSpeedMetersPerSecond;
-        const double speedWeight = speed / (speed + 0.5 * rootMeanSquareHorizontalSpeed);
-        const double integrity = std::clamp(1.0 - plateState.cells[cellIndex].lithosphereDamage, 0.05, 1.0);
-        const std::uint8_t sideCount = grid.cellPolygonVertexCounts[cellIndex];
-        double alignmentSum = 0.0;
-        for (std::uint8_t slot = 0U; slot < sideCount; ++slot) {
-            alignmentSum += std::max(0.0, computeEdgeBasalDragAlignmentCosine(
-                                              grid, thermalCells, grid.cellIncidentEdgeIndices[cellIndex][slot]));
-        }
-        const double meanAlignment = sideCount > 0U ? alignmentSum / static_cast<double>(sideCount) : 0.0;
-        const double score = speedWeight * integrity * meanAlignment;
-        coreScores[cellIndex] = score;
-        maximumCoreScore = std::max(maximumCoreScore, score);
-    }
-    if (maximumCoreScore <= 1.0e-9) {
-        return {};
-    }
-
-    std::vector<std::uint32_t> candidateCores;
-    const double minimumCoreScore = 0.15 * maximumCoreScore;
-    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double score = coreScores[cellIndex];
-        if (score <= minimumCoreScore) {
-            continue;
-        }
-        bool isLocalMaximum = true;
-        const std::uint8_t sideCount = grid.cellPolygonVertexCounts[cellIndex];
-        for (std::uint8_t slot = 0U; slot < sideCount; ++slot) {
-            const std::uint32_t neighborCell = grid.cellNeighborIndices[cellIndex][slot];
-            if (coreScores[neighborCell] > score || (coreScores[neighborCell] == score && neighborCell < cellIndex)) {
-                isLocalMaximum = false;
-                break;
-            }
-        }
-        if (isLocalMaximum) {
-            candidateCores.push_back(static_cast<std::uint32_t>(cellIndex));
-        }
-    }
-
-    std::sort(candidateCores.begin(), candidateCores.end(), [&](std::uint32_t first, std::uint32_t second) {
-        if (coreScores[first] != coreScores[second]) {
-            return coreScores[first] > coreScores[second];
-        }
-        return first < second;
-    });
-
-    const double minimumSeparationRadians =
-        grid.planetRadiusMeters > 0.0 ? minimumPlateCoreSeparationMeters / grid.planetRadiusMeters : 0.0;
-    const double maximumDotProduct = std::cos(std::min(minimumSeparationRadians, std::numbers::pi));
-    std::vector<std::uint32_t> acceptedCores;
-    for (const std::uint32_t candidate : candidateCores) {
-        const auto& candidateDirection = grid.cellDirections[candidate];
-        bool separated = true;
-        for (const std::uint32_t accepted : acceptedCores) {
-            if (math::computeDotProduct(candidateDirection, grid.cellDirections[accepted]) > maximumDotProduct) {
-                separated = false;
-                break;
-            }
-        }
-        if (separated) {
-            acceptedCores.push_back(candidate);
-        }
-    }
-    return acceptedCores;
-}
-
 } // namespace
 
 void segmentTectonicPlates(const sphere::VoronoiSphereGrid& grid,
                            std::span<const secularThermal::SecularThermalCellState> thermalCells,
-                           bool hasSolidLithosphere, TectonicPlatePlanetState& plateState) {
+                           bool enableTectonicPlates, TectonicPlatePlanetState& plateState) {
     const std::size_t cellCount = grid.totalCellCount;
     if (cellCount == 0U || plateState.cells.size() != cellCount || plateState.edges.size() != grid.edges.size() ||
         thermalCells.size() != cellCount) {
         return;
     }
 
-    if (!hasSolidLithosphere) {
+    std::vector<std::uint8_t> cellIsSolid(cellCount, 0U);
+    std::size_t solidCellCount = 0U;
+    if (enableTectonicPlates) {
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (isLocallySolidLithosphereCell(thermalCells[cellIndex])) {
+                cellIsSolid[cellIndex] = 1U;
+                ++solidCellCount;
+            }
+        }
+    }
+    if (!enableTectonicPlates || solidCellCount == 0U) {
         for (auto& cellState : plateState.cells) {
             cellState.plateIdentifier = 0U;
         }
@@ -169,20 +74,16 @@ void segmentTectonicPlates(const sphere::VoronoiSphereGrid& grid,
         previousIdentifiers[cellIndex] = plateState.cells[cellIndex].plateIdentifier;
     }
 
-    if (plateState.rupturedEdgeFraction < minimumGlobalRupturedEdgeLengthFraction) {
-        assignStagnantLidIdentifier(grid, previousIdentifiers, plateState);
-        return;
-    }
-
-    // 1. Select physically separated coherent lithospheric plate cores in intact interior bands.
-    const std::vector<std::uint32_t> coreCells = selectCoherentPlateCoreCells(grid, thermalCells, plateState);
+    // 1. Select physically separated coherent lithospheric plate cores independently per connected solid component
+    //    (each connected component applies the 3% ruptured-edge threshold locally so remote islands never merge it).
+    const std::vector<std::uint32_t> coreCells =
+        selectCoherentPlateCoreCells(grid, thermalCells, plateState, cellIsSolid);
     if (coreCells.size() <= 1U) {
-        assignStagnantLidIdentifier(grid, previousIdentifiers, plateState);
+        assignConnectedSolidComponentIdentifiers(grid, cellIsSolid, previousIdentifiers, plateState);
         return;
     }
 
-    // 2. Grow plate cores across highest-integrity, most flow-coherent edges so boundaries lock onto fault/ridge/trench
-    // seams.
+    // 2. Grow plate cores across locally solid, highest-integrity, most flow-coherent edges.
     std::vector<std::uint32_t> cellComponents(cellCount, unassignedComponentIndex);
     std::vector<math::Vector3Double> componentAngularAxes(coreCells.size(), math::Vector3Double{0.0, 0.0, 0.0});
     std::priority_queue<WatershedFrontierEntry, std::vector<WatershedFrontierEntry>, WatershedFrontierOrder> frontier;
@@ -202,7 +103,7 @@ void segmentTectonicPlates(const sphere::VoronoiSphereGrid& grid,
             const auto& edge = grid.edges[edgeIndex];
             const std::uint32_t neighborCell =
                 edge.firstCellIndex == sourceCell ? edge.secondCellIndex : edge.firstCellIndex;
-            if (cellComponents[neighborCell] != unassignedComponentIndex) {
+            if (cellIsSolid[neighborCell] == 0U || cellComponents[neighborCell] != unassignedComponentIndex) {
                 continue;
             }
             const auto& edgeState = plateState.edges[edgeIndex];
@@ -237,11 +138,17 @@ void segmentTectonicPlates(const sphere::VoronoiSphereGrid& grid,
         enqueueNeighbors(entry.cellIndex, entry.componentIndex);
     }
 
+    const std::uint32_t expandedComponentCount = appendConnectedSolidComponents(
+        grid, cellIsSolid, unassignedComponentIndex, static_cast<std::uint32_t>(coreCells.size()), cellComponents);
     smoothSingleCellPeninsulas(grid, cellComponents);
     const std::uint32_t finalComponentCount =
-        mergeSmallPlateComponents(grid, plateState, cellComponents, static_cast<std::uint32_t>(coreCells.size()));
-    if (finalComponentCount <= 1U) {
-        assignStagnantLidIdentifier(grid, previousIdentifiers, plateState);
+        mergeSmallPlateComponents(grid, plateState, cellComponents, expandedComponentCount);
+    if (finalComponentCount == 0U) {
+        for (auto& cellState : plateState.cells) {
+            cellState.plateIdentifier = 0U;
+        }
+        plateState.plates.clear();
+        plateState.activePlateCount = 0U;
         return;
     }
     assignStablePlateIdentifiers(grid, previousIdentifiers, cellComponents, finalComponentCount, plateState);

@@ -45,10 +45,10 @@ double computeMantleColumnEnthalpyDerivativeJoulesPerSquareMeterKelvin(
            mantleColumnMassKilogramsPerSquareMeter * mantleSilicateLatentHeatJoulesPerKilogram * meltDerivative;
 }
 
-bool isPlanetarySurfaceLockedUp(double meanUpperMantleMeltFraction, bool hadPreviousLockup,
-                                double meanCrustThicknessMeters, double meanCrustTemperatureKelvin) noexcept {
+bool isPlanetarySurfaceLockedUp(double meanUpperMantleMeltFraction, double meanCrustThicknessMeters,
+                                double meanCrustTemperatureKelvin) noexcept {
     return meanUpperMantleMeltFraction <= magmaOceanRheologicalLockupMeltFraction ||
-           (hadPreviousLockup && meanCrustThicknessMeters >= 1'000.0 && meanCrustTemperatureKelvin > 0.0 &&
+           (meanCrustThicknessMeters >= 1'000.0 && meanCrustTemperatureKelvin > 0.0 &&
             computeMantleMeltFraction(meanCrustTemperatureKelvin) <= magmaOceanRheologicalLockupMeltFraction);
 }
 
@@ -139,14 +139,39 @@ double computeSurfaceOutgoingLongwaveFluxWattsPerSquareMeter(double surfaceTempe
 
 double computeThermalLithosphereThicknessMeters(double mantlePotentialTemperatureKelvin,
                                                 double surfaceTemperatureKelvin,
-                                                double geothermalHeatFluxWattsPerSquareMeter) noexcept {
-    const double temperatureDifference = std::max(0.0, mantlePotentialTemperatureKelvin - surfaceTemperatureKelvin);
-    if (temperatureDifference <= 0.0) {
-        return maximumThermalLithosphereThicknessMeters;
+                                                double geothermalHeatFluxWattsPerSquareMeter,
+                                                double surfaceGravityMetersPerSecondSquared) noexcept {
+    if (!std::isfinite(mantlePotentialTemperatureKelvin) || !std::isfinite(surfaceTemperatureKelvin) ||
+        !std::isfinite(geothermalHeatFluxWattsPerSquareMeter) || !std::isfinite(surfaceGravityMetersPerSecondSquared) ||
+        surfaceGravityMetersPerSecondSquared < 0.0) {
+        return 0.0;
     }
-    const double effectiveFlux = std::max(geothermalHeatFluxWattsPerSquareMeter, 1.0e-4);
-    return std::clamp(lithosphereThermalConductivityWattsPerMeterKelvin * temperatureDifference / effectiveFlux, 0.0,
-                      maximumThermalLithosphereThicknessMeters);
+    const double mantleMeltFraction = computeMantleMeltFraction(mantlePotentialTemperatureKelvin);
+    const double solidFraction =
+        std::min(computeSolidRheologicalFraction(mantleMeltFraction),
+                 computeSolidRheologicalFraction(computeMantleMeltFraction(surfaceTemperatureKelvin)));
+    if (solidFraction <= 0.0) {
+        return 0.0;
+    }
+    // Exact dT -> 0+ bare-mantle linear conductance (molecular floor k_lith / h_max plus any linear magma-ocean mush
+    // convective conductance active for phi_m in (0.30, 0.40) under g > 0), guaranteeing C^0 continuity across
+    // dT = +0.001 K -> 0 K -> -0.001 K without a spurious thickness jump at isothermality.
+    const auto exchangeParameters = buildMantleSurfaceExchangeParameters(
+        mantlePotentialTemperatureKelvin, mantleMeltFraction, surfaceGravityMetersPerSecondSquared);
+    const double isothermalEffectiveConductance =
+        exchangeParameters.conductiveFloorConductanceWattsPerSquareMeterKelvin +
+        exchangeParameters.magmaConvectiveSlopeWattsPerSquareMeterKelvin;
+    const double isothermalMaximumThicknessMeters =
+        std::min(maximumThermalLithosphereThicknessMeters,
+                 lithosphereThermalConductivityWattsPerMeterKelvin / isothermalEffectiveConductance);
+    const double temperatureDifference = std::max(0.0, mantlePotentialTemperatureKelvin - surfaceTemperatureKelvin);
+    const double minimumConductiveFlux = isothermalEffectiveConductance * temperatureDifference;
+    if (temperatureDifference <= 0.0 || geothermalHeatFluxWattsPerSquareMeter <= minimumConductiveFlux) {
+        return solidFraction * isothermalMaximumThicknessMeters;
+    }
+    const double rawConductiveThickness = (lithosphereThermalConductivityWattsPerMeterKelvin * temperatureDifference) /
+                                          geothermalHeatFluxWattsPerSquareMeter;
+    return solidFraction * std::clamp(rawConductiveThickness, 0.0, isothermalMaximumThicknessMeters);
 }
 
 } // namespace derivean::simulation::secularThermal

@@ -151,6 +151,14 @@ inline constexpr double hotspotPlumeExcessTemperatureOnsetKelvin = 100.0;
 inline constexpr double hotspotVolcanicMeltExtractionEfficiency = 0.002;
 inline constexpr double hotspotBasalticPlateauCeilingMeters = 22'000.0;
 
+// DeRivean closure timescale (100 kyr) for thermodynamic phase liquefaction and magma-ocean re-incorporation once
+// local crust melt fraction exceeds rheological lockup (phi > 0.40, Solomatov 2000): chosen on the conductive
+// thermal-diffusion scale of a 2-4 km chilled lid (H^2 / kappa ~ 125-500 kyr, Turcotte & Schubert 2014 Ch. 4) and
+// well shorter than the ~1 Myr magma-ocean solidification epoch so liquefied crust assimilates smoothly without
+// numerical stiffness. Independent of gravity because crystal-matrix liquefaction above phi = 0.40 is thermodynamic;
+// vanishes continuously as phi -> 0.40+ and conserves mass, enthalpy, and HPE locally.
+inline constexpr double moltenCrustAssimilationTimescaleSeconds = 1.0e5 * chronology::secondsPerJulianYear;
+
 // Conservative finite-volume crust advection subcycling & mass-conservation tolerances.
 inline constexpr double crustAdvectionMaximumCourantNumber = 0.40;
 inline constexpr std::size_t crustMaximumAdvectionSubcycles = 256U;

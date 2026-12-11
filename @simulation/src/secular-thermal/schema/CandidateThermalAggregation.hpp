@@ -12,6 +12,7 @@ struct CandidateThermalAggregation {
     double stepUpperMantleTemperatureAreaSum = 0.0;
     double stepSolidCrustTemperatureAreaSum = 0.0;
     double stepSolidCrustAreaSum = 0.0;
+    bool solidLithosphereMaskChanged = false;
 };
 
 } // namespace derivean::simulation::secularThermal

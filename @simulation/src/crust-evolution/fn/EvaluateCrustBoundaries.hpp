@@ -34,7 +34,7 @@ void fillPlateCrustGravitationalPotentials(const sphere::VoronoiSphereGrid& grid
 void evaluateCrustBoundaryRolesAndSlabPull(
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
     const tectonicPlates::TectonicPlatePlanetState& plateState, double surfaceGravityMetersPerSecondSquared,
-    bool isMagmaOceanLockedUp, CrustPlanetState& crustState,
+    bool enableCrustEvolution, CrustPlanetState& crustState,
     const std::vector<std::uint32_t>* activeBoundaryEdgeIndices = nullptr) noexcept;
 
 // Aggregate area-weighted crustal thicknesses, continental area fraction, oceanic/continental ages, and total

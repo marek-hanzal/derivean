@@ -22,6 +22,22 @@ inline void accumulateRotationResistanceTensor(SymmetricTensor3x3& tensor, const
     tensor.element22 += weight * (coordinateX * coordinateX + coordinateY * coordinateY);
 }
 
+// Accumulates exact finite-disk normal-axis rotational drag c * (A^2 / (2 * pi)) * (n * n^T) for a cell of finite
+// area A with unit surface normal n, keeping even a single-cell floating solid floe strictly SPD.
+inline void accumulateFiniteCellNormalResistanceTensor(SymmetricTensor3x3& tensor,
+                                                       const math::Vector3Double& unitDirection,
+                                                       double normalSpinWeight) noexcept {
+    const double coordinateX = unitDirection.coordinateX;
+    const double coordinateY = unitDirection.coordinateY;
+    const double coordinateZ = unitDirection.coordinateZ;
+    tensor.element00 += normalSpinWeight * coordinateX * coordinateX;
+    tensor.element01 += normalSpinWeight * coordinateX * coordinateY;
+    tensor.element02 += normalSpinWeight * coordinateX * coordinateZ;
+    tensor.element11 += normalSpinWeight * coordinateY * coordinateY;
+    tensor.element12 += normalSpinWeight * coordinateY * coordinateZ;
+    tensor.element22 += normalSpinWeight * coordinateZ * coordinateZ;
+}
+
 // Multiplies a symmetric 3x3 tensor by a 3D vector: result = tensor * vector.
 [[nodiscard]] inline math::Vector3Double multiplySymmetricTensor3x3(const SymmetricTensor3x3& tensor,
                                                                     const math::Vector3Double& vector) noexcept {

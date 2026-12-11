@@ -15,7 +15,7 @@ namespace derivean::simulation::tectonicPlates {
 bool evaluateLithosphereStressAndDamage(const sphere::VoronoiSphereGrid& grid,
                                         std::span<const secularThermal::SecularThermalCellState> thermalCells,
                                         double meanMantlePotentialTemperatureKelvin,
-                                        double surfaceGravityMetersPerSecondSquared, bool hasSolidLithosphere,
+                                        double surfaceGravityMetersPerSecondSquared, bool enableTectonicPlates,
                                         double stepDeltaSeconds, TectonicPlatePlanetState& plateState) {
     const std::size_t cellCount = grid.totalCellCount;
     const std::size_t edgeCount = grid.edges.size();
@@ -29,7 +29,7 @@ bool evaluateLithosphereStressAndDamage(const sphere::VoronoiSphereGrid& grid,
 
     for (const auto& thermal : thermalCells) {
         if (!std::isfinite(thermal.surfaceTemperatureKelvin) ||
-            !std::isfinite(thermal.mantlePotentialTemperatureKelvin) ||
+            !std::isfinite(thermal.mantlePotentialTemperatureKelvin) || !std::isfinite(thermal.mantleMeltFraction) ||
             !std::isfinite(thermal.thermalLithosphereThicknessMeters) ||
             thermal.thermalLithosphereThicknessMeters < 0.0 ||
             !std::isfinite(thermal.mantleDynamicViscosityPascalSeconds) ||
@@ -45,7 +45,7 @@ bool evaluateLithosphereStressAndDamage(const sphere::VoronoiSphereGrid& grid,
     plateState.cells.resize(cellCount);
     plateState.edges.resize(edgeCount);
 
-    if (!hasSolidLithosphere) {
+    if (!enableTectonicPlates) {
         for (auto& edgeState : plateState.edges) {
             edgeState = TectonicPlateEdgeState{};
         }
@@ -62,7 +62,7 @@ bool evaluateLithosphereStressAndDamage(const sphere::VoronoiSphereGrid& grid,
     const std::vector<double> cellSymmetricStrainRates =
         evaluateCellCovariantSymmetricStrainRatesPerSecond(grid, thermalCells);
 
-    double totalEdgeLengthMeters = 0.0;
+    double activeSolidEdgeLengthMeters = 0.0;
     double rupturedEdgeLengthMeters = 0.0;
 
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
@@ -78,14 +78,18 @@ bool evaluateLithosphereStressAndDamage(const sphere::VoronoiSphereGrid& grid,
         const double edgeMantleTemperatureKelvin =
             0.5 * (firstThermal.mantlePotentialTemperatureKelvin + secondThermal.mantlePotentialTemperatureKelvin);
 
-        totalEdgeLengthMeters += edge.edgeLengthMeters;
-        if (edgeLithosphereThicknessMeters < minimumMechanicalLithosphereThicknessMeters) {
+        // Local mechanical coherence check (single-owner predicate shared with SegmentTectonicPlates):
+        // columns with load-bearing solid thickness < 5 km carry zero integrated yield strength, membrane stress, or
+        // brittle fault memory (liquefaction/melt-through physically erases cracks) and never inflate
+        // rupturedEdgeFraction.
+        if (!isLocallySolidLithosphereCell(firstThermal) || !isLocallySolidLithosphereCell(secondThermal)) {
             edgeState.stressPascals = 0.0;
             edgeState.yieldStrengthPascals = 0.0;
-            edgeState.damage = 1.0;
-            rupturedEdgeLengthMeters += edge.edgeLengthMeters;
+            edgeState.damage = 0.0;
             continue;
         }
+
+        activeSolidEdgeLengthMeters += edge.edgeLengthMeters;
 
         // Covariant symmetric membrane strain rate vanishes identically under rigid-body rotation omega x r,
         // while capturing pure shear, stretching, and sharp normal convergence/divergence on the shared edge.
@@ -189,7 +193,7 @@ bool evaluateLithosphereStressAndDamage(const sphere::VoronoiSphereGrid& grid,
     plateState.maximumLithosphereStressPascals = maximumCellStressPascals;
     plateState.meanLithosphereDamage = damageAreaSum * inverseTotalArea;
     plateState.rupturedEdgeFraction =
-        totalEdgeLengthMeters > 0.0 ? rupturedEdgeLengthMeters / totalEdgeLengthMeters : 0.0;
+        activeSolidEdgeLengthMeters > 0.0 ? rupturedEdgeLengthMeters / activeSolidEdgeLengthMeters : 0.0;
     return std::isfinite(plateState.meanLithosphereStressPascals) &&
            std::isfinite(plateState.maximumLithosphereStressPascals) &&
            std::isfinite(plateState.meanLithosphereDamage) && std::isfinite(plateState.rupturedEdgeFraction);

@@ -173,15 +173,15 @@ def verify_planet_events(binary):
         assert origin["observedAtSeconds"] == 0 and not origin["events"], origin
         assert origin["observedClock"] == {"epochSeconds": 0, "localSeconds": 0}, origin
 
-        # Advance 15 Myr so mobile tectonic plates rupture and isostasy produces both plate fractures and terrain steps.
-        client.call("game_step", {"seconds": 15_000_000 * year})
+        # Advance 50 Myr past stagnant proto-lid breakup so mobile plates and isostasy produce fractures and relief.
+        client.call("game_step", {"seconds": 50_000_000 * year})
         state = client.await_step()
-        assert state["status"] == "ready" and state["elapsedSeconds"] == 15_000_000 * year
+        assert state["status"] == "ready" and state["elapsedSeconds"] == 50_000_000 * year
         result = client.call("game_find_planet_events")
         events = result["events"]
         assert result["impactSeed"] == origin["impactSeed"]
-        assert result["observedAtSeconds"] == 15_000_000 * year and len(events) >= 3, result
-        assert result["observedClock"] == {"epochSeconds": 15_000_000 * year, "localSeconds": 0}, result
+        assert result["observedAtSeconds"] == 50_000_000 * year and len(events) >= 3, result
+        assert result["observedClock"] == {"epochSeconds": 50_000_000 * year, "localSeconds": 0}, result
         assert len({event["id"] for event in events}) == len(events)
         fractures_only = client.call("game_find_planet_events", {"kind": "crust_fracture"})
         assert len(fractures_only["events"]) >= 3, fractures_only

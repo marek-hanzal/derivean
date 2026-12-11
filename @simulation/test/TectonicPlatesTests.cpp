@@ -1,3 +1,7 @@
+// Cohesive tectonic-plate test owner (269 lines): pairs lithosphere strength/damage unit laws with the full
+// 0->4.568 Gyr L=4 tectonic plate evolution, NNR, ablation, and determinism verification.
+#include "LocalLockupEdgeRegimesUnitTests.hpp"
+#include "LocalLockupTectonicsUnitTests.hpp"
 #include "SimulationTestSupport.hpp"
 #include "TectonicPlatesMechanicsUnitTests.hpp"
 
@@ -107,7 +111,9 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
         const auto zeroGravityState =
             evaluateSecularThermalPlanetAtAge(zeroGravityConfiguration, 200.0e6 * secondsPerYear);
         zeroGravityPassed = zeroGravityState.lastAdvanceSucceeded &&
-                            zeroGravityState.tectonicPlates.activePlateCount <= 1U &&
+                            zeroGravityState.tectonicPlates.maximumLithosphereStressPascals == 0.0 &&
+                            zeroGravityState.tectonicPlates.meanLithosphereDamage == 0.0 &&
+                            zeroGravityState.tectonicPlates.rupturedEdgeFraction == 0.0 &&
                             zeroGravityState.tectonicPlates.maximumPlateSpeedMetersPerSecond == 0.0;
 
         SecularThermalConfiguration noConvectionConfiguration = configuration;
@@ -144,12 +150,20 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
 
     constexpr std::array<double, 10> probeAgesMillionYears{
         0.5, 2.0, 10.0, 15.0, 50.0, 150.0, 500.0, 2000.0, 3500.0, chronology::planetGenerationYears * 1.0e-6};
+    bool magmaOceanStayedUnplated = true;
+    bool seenMultiPlateOnset = false;
     bool sustainedMultiPlateAfterOnset = true;
     for (const double ageMillionYears : probeAgesMillionYears) {
         const bool stepSucceeded = advanceSecularThermalPlanet(state, ageMillionYears * 1.0e6 * secondsPerYear);
         requireSimulationCondition(failureCount, stepSucceeded, "Secular thermal + tectonic step succeeded");
         const auto& plates = state.tectonicPlates;
-        if (ageMillionYears >= 10.0 && plates.activePlateCount < 3U) {
+        if (ageMillionYears <= 0.5 && (plates.activePlateCount != 0U || plates.maximumLithosphereStressPascals != 0.0 ||
+                                       plates.meanLithosphereDamage != 0.0)) {
+            magmaOceanStayedUnplated = false;
+        }
+        if (plates.activePlateCount >= 3U) {
+            seenMultiPlateOnset = true;
+        } else if (seenMultiPlateOnset) {
             sustainedMultiPlateAfterOnset = false;
         }
         std::printf("[tectonic-plates] age=%6.1f Myr | lockup=%d plates=%2u | v_rms=%5.2f v_max=%5.2f cm/yr | "
@@ -163,8 +177,9 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
                     plates.transformBoundaryLengthMeters * 1.0e-3, plates.netLithosphereRotationRadiansPerSecond);
     }
     requireSimulationCondition(
-        failureCount, sustainedMultiPlateAfterOnset,
-        "Multi-plate mobile-lid tectonics stays active without spurious collapse from 10 Myr through 4.568 Gyr");
+        failureCount, magmaOceanStayedUnplated && seenMultiPlateOnset && sustainedMultiPlateAfterOnset,
+        "Magma ocean stays unplated, solid proto-lid transitions to mobile-lid tectonics, and multi-plate regime "
+        "persists without spurious collapse through 4.568 Gyr");
 
     const auto& finalPlates = state.tectonicPlates;
     const double finalRootMeanSquareCentimetersPerYear =
@@ -185,8 +200,12 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
         finalPlates.divergentBoundaryLengthMeters > 0.0 && finalPlates.convergentBoundaryLengthMeters > 0.0 &&
             finalPlates.transformBoundaryLengthMeters > 0.0,
         "All three kinematic boundary types (divergent, convergent, transform) emerge naturally");
-    requireSimulationCondition(failureCount, finalPlates.plateTectonicsOnsetAgeYears.has_value(),
-                               "Plate tectonics onset age is recorded once lithosphere fractures");
+    requireSimulationCondition(failureCount,
+                               finalPlates.plateTectonicsOnsetAgeYears.has_value() &&
+                                   *finalPlates.plateTectonicsOnsetAgeYears >= 1.0e6 &&
+                                   *finalPlates.plateTectonicsOnsetAgeYears <= 100.0e6,
+                               "Plate tectonics onset age is recorded once solidified lithosphere genuinely fractures "
+                               "(1-100 Myr)");
 
     // Exact rigid-body tangency, total plate area partition, minimum area fraction, and zero-net-rotation (NNR)
     // invariants.
@@ -227,7 +246,8 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
     requireSimulationCondition(failureCount, alternateSeedPassed,
                                "Alternate seed 43 sustains multi-plate tectonics, all boundary types, and exact NNR");
     requireSimulationCondition(failureCount, zeroGravityPassed,
-                               "Zero-gravity ablation stays an immobile stagnant lid with zero plate velocity");
+                               "Zero-gravity ablation sustains zero lithosphere stress, zero damage, zero rupture, "
+                               "and zero plate velocity");
     requireSimulationCondition(failureCount, noConvectionPassed,
                                "Disabled-convection ablation stays an immobile stagnant lid with zero plate velocity");
     requireSimulationCondition(failureCount, determinismPassed,
@@ -240,6 +260,8 @@ int runTectonicPlatesTests() {
     int failureCount = 0;
     verifyLithosphereStrengthAndDamageUnitLaws(failureCount);
     verifyTectonicPlatesMechanicsAnalyticFixtures(failureCount);
+    verifyLocalLockupTectonicFixtures(failureCount);
+    verifyLocalLockupEdgeRegimeFixtures(failureCount);
     verifyTectonicPlatesEvolutionAndInvariants(failureCount);
     return failureCount;
 }

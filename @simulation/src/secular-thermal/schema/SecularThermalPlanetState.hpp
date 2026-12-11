@@ -49,6 +49,7 @@ struct SecularThermalPlanetState {
     double maximumMantleDownwellingVelocityMetersPerSecond = 0.0;
     double upwellingAreaFraction = 0.0;
     std::uint32_t activePlumeCount = 0U;
+    // Read-only planetary lockup diagnostic projection and first-crossing milestone (never read by physics solvers).
     bool isMagmaOceanLockedUp = false;
     bool lastAdvanceSucceeded = true;
     std::optional<double> magmaOceanLockupAgeYears;

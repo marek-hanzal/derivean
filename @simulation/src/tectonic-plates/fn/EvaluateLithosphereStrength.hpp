@@ -1,6 +1,7 @@
 #pragma once
 
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
+#include "secular-thermal/schema/SecularThermalCellState.hpp"
 #include "tectonic-plates/constant/TectonicPlateConstants.hpp"
 
 #include <algorithm>
@@ -8,6 +9,16 @@
 #include <cstddef>
 
 namespace derivean::simulation::tectonicPlates {
+
+// Single-owner local mechanical coherence predicate shared by stress/damage evolution and plate segmentation:
+// a cell supports rigid lithospheric stress and plate assignment strictly when its load-bearing solid thickness
+// reaches the 5 km mechanical minimum (thermalLithosphereThicknessMeters already incorporates continuous
+// computeSolidRheologicalFraction below phi = 0.40 for both bare mantle and crust). Thinning or liquefaction below
+// 5 km physically erases brittle fault memory (damage -> 0); re-solidification starts intact.
+[[nodiscard]] inline bool isLocallySolidLithosphereCell(
+    const secularThermal::SecularThermalCellState& thermalCell) noexcept {
+    return thermalCell.thermalLithosphereThicknessMeters >= minimumMechanicalLithosphereThicknessMeters;
+}
 
 // Arrhenius solid-state ductile creep strength at the reference tectonic strain rate (Solomatov 1995; Korenaga 2008).
 // Unlike bulk mantle convection viscosity, this envelope omits the 1e24 Pa*s upper cap so cold shallow crust

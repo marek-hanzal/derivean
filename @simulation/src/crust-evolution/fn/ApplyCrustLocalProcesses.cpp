@@ -2,6 +2,7 @@
 
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "crust-evolution/fn/ApplyCrustRootDelamination.hpp"
+#include "crust-evolution/fn/ApplyCrustThermalRemelting.hpp"
 #include "crust-evolution/fn/ApplyHotspotPlumeVolcanism.hpp"
 #include "crust-evolution/fn/EvaluateCrustBuoyancyAndMelting.hpp"
 #include "crust-evolution/fn/EvaluateCrustThermalProperties.hpp"
@@ -14,11 +15,10 @@ namespace derivean::simulation::crustEvolution {
 
 bool applyCrustLocalProcessesAndFinalize(
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
-    const tectonicPlates::TectonicPlatePlanetState& plateState, const CrustTransportDeltas& transportDeltas,
-    double meanMantlePotentialTemperatureKelvin, double surfaceGravityMetersPerSecondSquared,
-    double subcycleDeltaSeconds, double elapsedEndSeconds, double& availableMantleMassKilograms,
-    CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling, CrustSubcycleRates& subcycleRates,
-    CrustStepRateAccumulators& stepAccumulators) {
+    const CrustTransportDeltas& transportDeltas, double meanMantlePotentialTemperatureKelvin,
+    double surfaceGravityMetersPerSecondSquared, double subcycleDeltaSeconds, double elapsedEndSeconds,
+    double& availableMantleMassKilograms, CrustPlanetState& crustState, MantleCrustThermalCoupling* thermalCoupling,
+    CrustSubcycleRates& subcycleRates, CrustStepRateAccumulators& stepAccumulators) {
     if (!std::isfinite(subcycleDeltaSeconds) || subcycleDeltaSeconds <= 0.0 ||
         !std::isfinite(surfaceGravityMetersPerSecondSquared) || surfaceGravityMetersPerSecondSquared < 0.0) {
         return false;
@@ -51,7 +51,7 @@ bool applyCrustLocalProcessesAndFinalize(
         }
         newBasaltKilograms = std::max(0.0, newBasaltKilograms);
         newContinentalKilograms = std::max(0.0, newContinentalKilograms);
-        const double clampedSedimentKilograms = std::max(0.0, newSedimentKilograms);
+        double clampedSedimentKilograms = std::max(0.0, newSedimentKilograms);
 
         double newCrustEnthalpyJoules = 0.0, newBasaltRadiogenicKilograms = 0.0,
                newContinentalRadiogenicKilograms = 0.0;
@@ -59,8 +59,6 @@ bool applyCrustLocalProcessesAndFinalize(
         double newUpperMantleEnthalpyJoules = 0.0, newUpperMantleRadiogenicKilograms = 0.0;
         const double upperSpecificEnthalpyJoulesPerKilogram =
             coupled ? transportDeltas.upperSpecificEnthalpyJoulesPerKilogram[cellIndex] : 0.0;
-        const double upperSpecificRadiogenicRatio =
-            coupled ? transportDeltas.upperSpecificRadiogenicRatio[cellIndex] : 0.0;
         if (coupled) {
             newCrustEnthalpyJoules = cell.crustColumnEnthalpyJoulesPerSquareMeter * cellArea +
                                      transportDeltas.crustEnthalpyDeltaJoules[cellIndex];
@@ -81,12 +79,33 @@ bool applyCrustLocalProcessesAndFinalize(
                 transportDeltas.upperMantleRadiogenicDeltaKilograms[cellIndex];
         }
 
+        const double postTransportTotalKilograms =
+            newBasaltKilograms + newContinentalKilograms + clampedSedimentKilograms;
+        const bool hasPostTransportCrust =
+            postTransportTotalKilograms > minimumCrustMassColumnKilogramsPerSquareMeter * cellArea;
+        const double postTransportCrustTemperatureKelvin =
+            !hasPostTransportCrust
+                ? 0.0
+                : (coupled ? computeCrustMeanTemperatureFromMassAndEnthalpyKelvin(
+                                 postTransportTotalKilograms * inverseArea,
+                                 std::max(0.0, newCrustEnthalpyJoules) * inverseArea, cell.crustMeanTemperatureKelvin)
+                           : cell.crustMeanTemperatureKelvin);
+        applyLocalSurfacePhaseExchange(
+            thermalCells[cellIndex], hasPostTransportCrust, postTransportCrustTemperatureKelvin,
+            surfaceGravityMetersPerSecondSquared, cellArea, inverseArea, subcycleDeltaSeconds, coupled,
+            transportDeltas.remainingUpperRadiogenicBudgetKilograms[cellIndex], availableMantleMassKilograms,
+            newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, newAgeMass, newCrustEnthalpyJoules,
+            newBasaltRadiogenicKilograms, newContinentalRadiogenicKilograms, newSedimentRadiogenicKilograms,
+            newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
+            subcycleRates);
+
         const double plumeBasaltKilograms = applyHotspotPlumeVolcanism(
-            plateState.cells[cellIndex].plateIdentifier, thermalCells[cellIndex], meanMantlePotentialTemperatureKelvin,
-            cellArea, inverseArea, subcycleDeltaSeconds, coupled, upperSpecificEnthalpyJoulesPerKilogram,
-            upperSpecificRadiogenicRatio, transportDeltas.remainingUpperRadiogenicBudgetKilograms[cellIndex],
-            availableMantleMassKilograms, newBasaltKilograms, newCrustEnthalpyJoules, newBasaltRadiogenicKilograms,
-            newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms);
+            thermalCells[cellIndex], postTransportCrustTemperatureKelvin, meanMantlePotentialTemperatureKelvin,
+            surfaceGravityMetersPerSecondSquared, cellArea, inverseArea, subcycleDeltaSeconds, coupled,
+            transportDeltas.remainingUpperRadiogenicBudgetKilograms[cellIndex], availableMantleMassKilograms,
+            newBasaltKilograms, newContinentalKilograms, clampedSedimentKilograms, newCrustEnthalpyJoules,
+            newBasaltRadiogenicKilograms, newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules,
+            newUpperMantleRadiogenicKilograms);
         subcycleRates.mantleToBasaltDeltaKilograms += plumeBasaltKilograms;
 
         // Pressure-gated arclogite & deep lower-crustal root delamination (Green & Ringwood 1967; Kay & Kay 1993;
@@ -101,8 +120,8 @@ bool applyCrustLocalProcessesAndFinalize(
             double anatecticFelsicAddedKilograms = 0.0;
             const double delaminatedMaficKilograms = applyMaficRootAnatecticFelsicExtraction(
                 newBasaltKilograms, preDelaminationTotalKilograms, cellArea, inverseArea,
-                surfaceGravityMetersPerSecondSquared, cell.crustMeanTemperatureKelvin, subcycleDeltaSeconds, coupled,
-                upperSpecificEnthalpyJoulesPerKilogram, availableMantleMassKilograms, newContinentalKilograms,
+                surfaceGravityMetersPerSecondSquared, postTransportCrustTemperatureKelvin, subcycleDeltaSeconds,
+                coupled, upperSpecificEnthalpyJoulesPerKilogram, availableMantleMassKilograms, newContinentalKilograms,
                 newCrustEnthalpyJoules, newBasaltRadiogenicKilograms, newContinentalRadiogenicKilograms,
                 newUpperMantleMassKilograms, newUpperMantleEnthalpyJoules, newUpperMantleRadiogenicKilograms,
                 transportDeltas.slabCoolingDeltaJoules[cellIndex], anatecticFelsicAddedKilograms);
@@ -179,6 +198,14 @@ bool applyCrustLocalProcessesAndFinalize(
             cell.continentalFelsicRadiogenicMassPerSquareMeter =
                 std::max(0.0, newContinentalRadiogenicKilograms) * inverseArea;
             cell.sedimentRadiogenicMassPerSquareMeter = std::max(0.0, newSedimentRadiogenicKilograms) * inverseArea;
+            cell.crustMeanTemperatureKelvin =
+                hasSolidCrust
+                    ? computeCrustMeanTemperatureFromMassAndEnthalpyKelvin(finalTotalKilograms * inverseArea,
+                                                                           cell.crustColumnEnthalpyJoulesPerSquareMeter,
+                                                                           postTransportCrustTemperatureKelvin)
+                    : 0.0;
+        } else if (!hasSolidCrust) {
+            cell.crustMeanTemperatureKelvin = 0.0;
         }
 
         if (hasSolidCrust) {

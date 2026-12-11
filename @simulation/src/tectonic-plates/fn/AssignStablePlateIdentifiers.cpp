@@ -1,8 +1,12 @@
 #include "tectonic-plates/fn/AssignStablePlateIdentifiers.hpp"
 
+#include "tectonic-plates/constant/TectonicPlateConstants.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <queue>
 #include <unordered_map>
 #include <vector>
 
@@ -17,31 +21,82 @@ struct PlateOverlapCandidate {
 
 } // namespace
 
-void assignStagnantLidIdentifier(const sphere::VoronoiSphereGrid& grid,
-                                 const std::vector<std::uint32_t>& previousIdentifiers,
-                                 TectonicPlatePlanetState& plateState) {
-    std::unordered_map<std::uint32_t, double> areaByPreviousIdentifier;
+std::uint32_t appendConnectedSolidComponents(const sphere::VoronoiSphereGrid& grid,
+                                             std::span<const std::uint8_t> cellIsSolid,
+                                             std::uint32_t unassignedComponentIndex,
+                                             std::uint32_t initialComponentCount,
+                                             std::vector<std::uint32_t>& cellComponents) {
+    const std::size_t cellCount = grid.totalCellCount;
+    std::uint32_t componentCount = initialComponentCount;
+    std::queue<std::uint32_t> pendingCells;
+    for (std::size_t seedCell = 0U; seedCell < cellCount; ++seedCell) {
+        if (cellIsSolid[seedCell] == 0U || cellComponents[seedCell] != unassignedComponentIndex) {
+            continue;
+        }
+        const std::uint32_t assignedComponent = componentCount++;
+        cellComponents[seedCell] = assignedComponent;
+        pendingCells.push(static_cast<std::uint32_t>(seedCell));
+        while (!pendingCells.empty()) {
+            const std::uint32_t currentCell = pendingCells.front();
+            pendingCells.pop();
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[currentCell];
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const std::uint32_t neighborCell = grid.cellNeighborIndices[currentCell][slot];
+                if (cellIsSolid[neighborCell] == 0U || cellComponents[neighborCell] != unassignedComponentIndex) {
+                    continue;
+                }
+                cellComponents[neighborCell] = assignedComponent;
+                pendingCells.push(neighborCell);
+            }
+        }
+    }
+    return componentCount;
+}
+
+void assignConnectedSolidComponentIdentifiers(const sphere::VoronoiSphereGrid& grid,
+                                              std::span<const std::uint8_t> cellIsSolid,
+                                              const std::vector<std::uint32_t>& previousIdentifiers,
+                                              TectonicPlatePlanetState& plateState) {
+    constexpr std::uint32_t unassignedComponentIndex = std::numeric_limits<std::uint32_t>::max();
+    std::vector<std::uint32_t> cellComponents(grid.totalCellCount, unassignedComponentIndex);
+    const std::uint32_t rawComponentCount =
+        appendConnectedSolidComponents(grid, cellIsSolid, unassignedComponentIndex, 0U, cellComponents);
+    if (rawComponentCount == 0U) {
+        for (auto& cellState : plateState.cells) {
+            cellState.plateIdentifier = 0U;
+        }
+        plateState.plates.clear();
+        plateState.activePlateCount = 0U;
+        return;
+    }
+
+    // Drop isolated sub-plate solid floes surrounded by liquid magma until they coalesce to coherent plate area.
+    const double minimumAreaSquareMeters = minimumTectonicPlateAreaFraction * grid.totalSurfaceAreaSquareMeters;
+    std::vector<double> componentAreas(rawComponentCount, 0.0);
     for (std::size_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
-        const std::uint32_t previousIdentifier = previousIdentifiers[cellIndex];
-        if (previousIdentifier != 0U) {
-            areaByPreviousIdentifier[previousIdentifier] += grid.cellAreasSquareMeters[cellIndex];
+        if (cellComponents[cellIndex] < rawComponentCount) {
+            componentAreas[cellComponents[cellIndex]] += grid.cellAreasSquareMeters[cellIndex];
         }
     }
-    std::uint32_t lidIdentifier = 0U;
-    double largestAreaSquareMeters = -1.0;
-    for (const auto& [candidateIdentifier, areaSquareMeters] : areaByPreviousIdentifier) {
-        if (areaSquareMeters > largestAreaSquareMeters ||
-            (areaSquareMeters == largestAreaSquareMeters && candidateIdentifier < lidIdentifier)) {
-            largestAreaSquareMeters = areaSquareMeters;
-            lidIdentifier = candidateIdentifier;
+    std::vector<std::uint32_t> remap(rawComponentCount, unassignedComponentIndex);
+    std::uint32_t compactedCount = 0U;
+    for (std::uint32_t componentIndex = 0U; componentIndex < rawComponentCount; ++componentIndex) {
+        if (componentAreas[componentIndex] >= minimumAreaSquareMeters) {
+            remap[componentIndex] = compactedCount++;
         }
     }
-    if (lidIdentifier == 0U) {
-        lidIdentifier = plateState.nextPlateIdentifier++;
+    for (std::uint32_t& assigned : cellComponents) {
+        assigned = assigned < rawComponentCount ? remap[assigned] : unassignedComponentIndex;
     }
-    for (auto& cellState : plateState.cells) {
-        cellState.plateIdentifier = lidIdentifier;
+    if (compactedCount == 0U) {
+        for (auto& cellState : plateState.cells) {
+            cellState.plateIdentifier = 0U;
+        }
+        plateState.plates.clear();
+        plateState.activePlateCount = 0U;
+        return;
     }
+    assignStablePlateIdentifiers(grid, previousIdentifiers, cellComponents, compactedCount, plateState);
 }
 
 void assignStablePlateIdentifiers(const sphere::VoronoiSphereGrid& grid,

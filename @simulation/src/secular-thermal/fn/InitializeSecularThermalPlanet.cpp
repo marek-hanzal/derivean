@@ -205,7 +205,8 @@ SecularThermalPlanetState initializeSecularThermalPlanet(const SecularThermalCon
             .absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux,
             .outgoingLongwaveFluxWattsPerSquareMeter = outgoingFlux,
             .thermalLithosphereThicknessMeters =
-                computeThermalLithosphereThicknessMeters(mantleTemperature, surfaceTemperature, geothermalFlux),
+                computeThermalLithosphereThicknessMeters(mantleTemperature, surfaceTemperature, geothermalFlux,
+                                                         configuration.surfaceGravityMetersPerSecondSquared),
             .mantleDynamicViscosityPascalSeconds = computeMantleDynamicViscosityPascalSeconds(mantleTemperature),
         };
     }

@@ -69,6 +69,8 @@ void precomputeCrustEdgeStokesFluxRates(const sphere::VoronoiSphereGrid& grid,
         const auto& edge = grid.edges[edgeIndex];
         const std::uint32_t firstCell = edge.firstCellIndex;
         const std::uint32_t secondCell = edge.secondCellIndex;
+        // Fixed-grid shoreline no-flux boundary: crust stays on plated cells while unplated molten cells carry zero
+        // Stokes transport (free-boundary moving-shoreline magma-raft advection is tracked separately in Backlog).
         if (plateState.cells[firstCell].plateIdentifier == 0U || plateState.cells[secondCell].plateIdentifier == 0U) {
             continue;
         }

@@ -10,7 +10,7 @@ namespace derivean::simulation::tectonicPlates {
 
 [[nodiscard]] bool evaluateLithosphereStressAndDamage(
     const sphere::VoronoiSphereGrid& grid, std::span<const secularThermal::SecularThermalCellState> thermalCells,
-    double meanMantlePotentialTemperatureKelvin, double surfaceGravityMetersPerSecondSquared, bool hasSolidLithosphere,
+    double meanMantlePotentialTemperatureKelvin, double surfaceGravityMetersPerSecondSquared, bool enableTectonicPlates,
     double stepDeltaSeconds, TectonicPlatePlanetState& plateState);
 
 } // namespace derivean::simulation::tectonicPlates

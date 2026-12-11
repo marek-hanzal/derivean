@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -73,7 +74,8 @@ bool solvePlateEulerMotionAndBoundaries(const sphere::VoronoiSphereGrid& grid,
         plateState.plates[slot].plateIdentifier = sortedIdentifiers[slot];
     }
 
-    // A single global stagnant lid has exact zero rigid-body motion in the no-net-rotation (NNR) frame.
+    // Any single rigid plate (whether a full global stagnant lid or a sole floating solid island) has mathematically
+    // identical zero angular velocity in the solid-lithosphere no-net-rotation (NNR) frame (docs/architecture.md).
     if (plateCount == 1U) {
         auto& lid = plateState.plates.front();
         math::Vector3Double weightedCentroid{0.0, 0.0, 0.0};
@@ -166,6 +168,9 @@ bool solvePlateEulerMotionAndBoundaries(const sphere::VoronoiSphereGrid& grid,
             ridgeTractionPascals);
         accumulateRotationResistanceTensor(plateBasalResistanceTensors[slot], positionMeters,
                                            basalCouplingCoefficient * area);
+        accumulateFiniteCellNormalResistanceTensor(plateBasalResistanceTensors[slot], grid.cellDirections[cellIndex],
+                                                   basalCouplingCoefficient *
+                                                       ((area * area) / (2.0 * std::numbers::pi)));
         plateDrivingTorques[slot] =
             math::addVectors(plateDrivingTorques[slot],
                              math::scaleVector(math::computeCrossProduct(positionMeters, basalDriveTraction), area));

@@ -179,9 +179,8 @@ void summarizeSecularThermalPlanet(SecularThermalPlanetState& state, bool captur
         astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, solarAgeSeconds).solarConstantWattsPerSquareMeter;
 
     const double elapsedYears = state.elapsedSeconds / chronology::secondsPerJulianYear;
-    state.isMagmaOceanLockedUp =
-        isPlanetarySurfaceLockedUp(state.meanMantleMeltFraction, state.magmaOceanLockupAgeYears.has_value(),
-                                   state.crust.meanCrustThicknessMeters, state.meanCrustTemperatureKelvin);
+    state.isMagmaOceanLockedUp = isPlanetarySurfaceLockedUp(
+        state.meanMantleMeltFraction, state.crust.meanCrustThicknessMeters, state.meanCrustTemperatureKelvin);
     if (state.isMagmaOceanLockedUp && !state.magmaOceanLockupAgeYears.has_value()) {
         state.magmaOceanLockupAgeYears = elapsedYears;
     }

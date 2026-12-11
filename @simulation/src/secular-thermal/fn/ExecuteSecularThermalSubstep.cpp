@@ -101,8 +101,7 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         return false;
     }
     double preCrustMeanTemperature = 0.0;
-    double preCrustMeanMeltFraction = 0.0;
-    if (!populatePreCrustCandidateThermalCells(state, scratch, preCrustMeanTemperature, preCrustMeanMeltFraction)) {
+    if (!populatePreCrustCandidateThermalCells(state, scratch, preCrustMeanTemperature)) {
         return false;
     }
 
@@ -120,15 +119,13 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
 
     // 5. Advance tectonic plates, couple same-segmentation crust forcings, and advance unified 3-layer crustal
     //    evolution exchanging conserved mass, enthalpy, and radiogenic HPE with candidate upper mantle.
-    const bool preCrustLockedUp =
-        isPlanetarySurfaceLockedUp(preCrustMeanMeltFraction, state.magmaOceanLockupAgeYears.has_value(),
-                                   state.crust.meanCrustThicknessMeters, state.meanCrustTemperatureKelvin);
+    //    Every cell/edge is governed strictly by its own local thermal & mechanical state (no global lockup switch).
     const double nextElapsedYears = exactEndElapsedSeconds / chronology::secondsPerJulianYear;
     const bool enableCrust = state.configuration.enableTectonicPlates && state.configuration.enableCrustEvolution;
     scratch.candidateTectonicPlates = state.tectonicPlates;
     if (!std::isfinite(nextRootMeanSquareMantleSpeed) || !std::isfinite(nextMaximumMantleSpeed) ||
         !advanceCoupledPlatesAndCrustForcings(
-            grid, preCrustMeanTemperature, state.configuration.surfaceGravityMetersPerSecondSquared, preCrustLockedUp,
+            grid, preCrustMeanTemperature, state.configuration.surfaceGravityMetersPerSecondSquared,
             state.configuration.enableTectonicPlates, enableCrust, stepDeltaSeconds, nextElapsedYears, scratch)) {
         return false;
     }
@@ -142,7 +139,7 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
     };
     if (!crustEvolution::advanceCrustEvolutionPlanetState(
             grid, scratch.candidateCells, scratch.candidateTectonicPlates, preCrustMeanTemperature,
-            state.configuration.surfaceGravityMetersPerSecondSquared, preCrustLockedUp, enableCrust, stepDeltaSeconds,
+            state.configuration.surfaceGravityMetersPerSecondSquared, enableCrust, stepDeltaSeconds,
             exactEndElapsedSeconds, scratch.candidateCrust, &thermalCoupling, &scratch.crustSubcycleWorkspace)) {
         return false;
     }
@@ -154,7 +151,16 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
     if (!finalizeCandidateThermalCellsAndEnergy(state, stepDeltaSeconds, scratch, aggregation)) {
         return false;
     }
-    if (enableCrust && preCrustLockedUp) {
+    const double inverseTotalArea = 1.0 / grid.totalSurfaceAreaSquareMeters;
+    const double nextMeanMeltFraction = aggregation.stepMeltFractionAreaSum * inverseTotalArea;
+    const double nextMeanMantleTemperature = aggregation.stepUpperMantleTemperatureAreaSum * inverseTotalArea;
+    const double nextMeanCrustTemperature =
+        aggregation.stepSolidCrustAreaSum > 0.0
+            ? (aggregation.stepSolidCrustTemperatureAreaSum / aggregation.stepSolidCrustAreaSum)
+            : 0.0;
+    const bool hadActiveCrustExchange =
+        scratch.candidateCrust.meanCrustThicknessMeters > 0.0 || state.crust.meanCrustThicknessMeters > 0.0;
+    if (enableCrust && hadActiveCrustExchange) {
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             scratch.startConvectionPotentials[cellIndex] =
                 scratch.candidateCells[cellIndex].mantleConvectionPotentialPascals;
@@ -170,21 +176,22 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         if (!std::isfinite(nextRootMeanSquareMantleSpeed) || !std::isfinite(nextMaximumMantleSpeed)) {
             return false;
         }
-        // Refresh committed crust boundary diagnostics against post-exchange upper-mantle temperatures.
+        if (aggregation.solidLithosphereMaskChanged) {
+            restoreCommittedPlateIdentityBeforePostCrustResynchronization(state.tectonicPlates,
+                                                                          scratch.candidateTectonicPlates);
+            if (!advanceCoupledPlatesAndCrustForcings(
+                    grid, nextMeanMantleTemperature, state.configuration.surfaceGravityMetersPerSecondSquared,
+                    state.configuration.enableTectonicPlates, true, 0.0, nextElapsedYears, scratch)) {
+                return false;
+            }
+        }
+        // Refresh committed crust boundary diagnostics against post-exchange temperatures & synchronized plates.
         crustEvolution::evaluateCrustBoundaryRolesAndSlabPull(
             grid, scratch.candidateCells, scratch.candidateTectonicPlates,
             state.configuration.surfaceGravityMetersPerSecondSquared, true, scratch.candidateCrust);
     }
-    const double inverseTotalArea = 1.0 / grid.totalSurfaceAreaSquareMeters;
-    const double nextMeanMeltFraction = aggregation.stepMeltFractionAreaSum * inverseTotalArea;
-    const double nextMeanMantleTemperature = aggregation.stepUpperMantleTemperatureAreaSum * inverseTotalArea;
-    const double nextMeanCrustTemperature =
-        aggregation.stepSolidCrustAreaSum > 0.0
-            ? (aggregation.stepSolidCrustTemperatureAreaSum / aggregation.stepSolidCrustAreaSum)
-            : 0.0;
-    const bool nextIsMagmaOceanLockedUp =
-        isPlanetarySurfaceLockedUp(nextMeanMeltFraction, state.magmaOceanLockupAgeYears.has_value(),
-                                   scratch.candidateCrust.meanCrustThicknessMeters, nextMeanCrustTemperature);
+    const bool nextIsMagmaOceanLockedUp = isPlanetarySurfaceLockedUp(
+        nextMeanMeltFraction, scratch.candidateCrust.meanCrustThicknessMeters, nextMeanCrustTemperature);
     scratch.candidateIsostasy = state.isostasy;
     if (!planetaryIsostasy::advancePlanetaryIsostasyPlanetState(
             grid, scratch.candidateCells, scratch.candidateCrust, nextMeanMantleTemperature,

@@ -40,27 +40,34 @@ namespace derivean::simulation::crustEvolution {
            (sedimentThickness / sedimentThermalConductivityWattsPerMeterKelvin);
 }
 
+// Single-owner enthalpy-to-temperature inversion for a crustal silicate column [K], shared by per-subcycle
+// post-transport phase evaluation and end-of-step summary refreshes.
+[[nodiscard]] inline double computeCrustMeanTemperatureFromMassAndEnthalpyKelvin(
+    double columnMassKilogramsPerSquareMeter, double columnEnthalpyJoulesPerSquareMeter,
+    double initialGuessKelvin = 0.0) noexcept {
+    if (columnMassKilogramsPerSquareMeter <= minimumCrustMassColumnKilogramsPerSquareMeter ||
+        !std::isfinite(columnMassKilogramsPerSquareMeter) || !std::isfinite(columnEnthalpyJoulesPerSquareMeter) ||
+        columnEnthalpyJoulesPerSquareMeter <= 0.0) {
+        return 0.0;
+    }
+    const double sensibleCapacity =
+        columnMassKilogramsPerSquareMeter * secularThermal::mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
+    const double solidusEnthalpy = sensibleCapacity * secularThermal::mantleEffectiveSolidusTemperatureKelvin;
+    if (columnEnthalpyJoulesPerSquareMeter <= solidusEnthalpy) {
+        return std::max(secularThermal::minimumPhysicalTemperatureKelvin,
+                        columnEnthalpyJoulesPerSquareMeter / sensibleCapacity);
+    }
+    return secularThermal::invertMantleTemperatureFromEnthalpyKelvin(
+        columnEnthalpyJoulesPerSquareMeter, columnMassKilogramsPerSquareMeter, initialGuessKelvin);
+}
+
 // Re-invert exact crustal mean temperature from conserved crustal column enthalpy and update instantaneous
 // crustal radiogenic surface heat flux [W/m^2].
 inline void refreshCrustTemperatureAndRadiogenicFlux(CrustCellState& cell,
                                                      double instantaneousRadiogenicPowerWattsPerKilogram) noexcept {
     const double totalColumnMass = computeCrustColumnMassKilogramsPerSquareMeter(cell);
-    if (totalColumnMass > minimumCrustMassColumnKilogramsPerSquareMeter &&
-        std::isfinite(cell.crustColumnEnthalpyJoulesPerSquareMeter) &&
-        cell.crustColumnEnthalpyJoulesPerSquareMeter > 0.0) {
-        const double sensibleCapacity =
-            totalColumnMass * secularThermal::mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
-        const double solidusEnthalpy = sensibleCapacity * secularThermal::mantleEffectiveSolidusTemperatureKelvin;
-        if (cell.crustColumnEnthalpyJoulesPerSquareMeter <= solidusEnthalpy) {
-            cell.crustMeanTemperatureKelvin = std::max(secularThermal::minimumPhysicalTemperatureKelvin,
-                                                       cell.crustColumnEnthalpyJoulesPerSquareMeter / sensibleCapacity);
-        } else {
-            cell.crustMeanTemperatureKelvin = secularThermal::invertMantleTemperatureFromEnthalpyKelvin(
-                cell.crustColumnEnthalpyJoulesPerSquareMeter, totalColumnMass, cell.crustMeanTemperatureKelvin);
-        }
-    } else {
-        cell.crustMeanTemperatureKelvin = 0.0;
-    }
+    cell.crustMeanTemperatureKelvin = computeCrustMeanTemperatureFromMassAndEnthalpyKelvin(
+        totalColumnMass, cell.crustColumnEnthalpyJoulesPerSquareMeter, cell.crustMeanTemperatureKelvin);
     cell.crustRadiogenicMassPerSquareMeter =
         sanitizeNonNegativeFinite(cell.oceanicBasaltRadiogenicMassPerSquareMeter) +
         sanitizeNonNegativeFinite(cell.continentalFelsicRadiogenicMassPerSquareMeter) +

@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive crustal micro-physics test suite (~360 lines): shares one coarse SCVT grid and plate/thermal fixture across
+// Cohesive crustal micro-physics test suite (388 lines): shares one coarse SCVT grid and plate/thermal fixture across
 // 10 focused independent checks (buoyancy/GPE, braking, rigid cratons, transform basalt, melt-through, mafic-donor
 // anatexis + ledger, spreading, quench receipts, and uncoupled oceanic summary).
 
@@ -9,10 +9,10 @@
 #include "crust-evolution/fn/AdvanceCrustEvolution.hpp"
 #include "crust-evolution/fn/ApplyCrustRootDelamination.hpp"
 #include "crust-evolution/fn/ApplyGravitationalEdgeSpreading.hpp"
+#include "crust-evolution/fn/ApplySurfaceQuenchSolidification.hpp"
 #include "crust-evolution/fn/EvaluateCrustBoundaries.hpp"
 #include "crust-evolution/fn/EvaluateCrustBuoyancyAndMelting.hpp"
 #include "crust-evolution/fn/EvaluateCrustGravitationalPotential.hpp"
-#include "crust-evolution/fn/ExtractPrimordialQuenchCrust.hpp"
 #include "crust-evolution/fn/PrepareCrustSubcycleWorkspace.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
@@ -191,7 +191,7 @@ inline void verifyCrustPhysicsRefinements(int& failureCount) {
         secularThermal::mantleTotalMassKilograms - nonUniformTotalMass;
     summarizeCrustPlanetState(*unitGrid, 500.0e6 * secondsPerYear, nonUniformCraton);
     const bool nonUniformRotated =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, rotatingPlate, 1'500.0, 9.80665, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, rotatingPlate, 1'500.0, 9.80665, true,
                                          1.0e6 * secondsPerYear, 501.0e6 * secondsPerYear, nonUniformCraton);
     double maximumNonUniformRigidRate = 0.0;
     for (const auto& cell : nonUniformCraton.cells) {
@@ -201,8 +201,17 @@ inline void verifyCrustPhysicsRefinements(int& failureCount) {
 
     auto transformPlates = makeTwoHemispherePlates(-1.0e-16, tectonicPlates::PlateBoundaryKind::Transform);
     auto transformCrust = initializeCrustPlanetState(*unitGrid, secularThermal::mantleTotalMassKilograms);
+    double seededTransformBasalt = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < unitGrid->totalCellCount; ++cellIndex) {
+        auto& cell = transformCrust.cells[cellIndex];
+        cell.oceanicBasaltMassPerSquareMeter = 8'000.0 * oceanicBasaltDensityKilogramsPerCubicMeter;
+        refreshDerivedCrustCellProperties(cell);
+        seededTransformBasalt += cell.oceanicBasaltMassPerSquareMeter * unitGrid->cellAreasSquareMeters[cellIndex];
+    }
+    transformCrust.massLedger.currentMantleMassKilograms -= seededTransformBasalt;
+    transformCrust.massLedger.totalOceanicBasaltMassKilograms = seededTransformBasalt;
     const bool transformPullApartValid =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, transformPlates, 1'650.0, 9.80665, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, transformPlates, 1'650.0, 9.80665, true,
                                          1.0e6 * secondsPerYear, 1.0e6 * secondsPerYear, transformCrust) &&
         transformCrust.massLedger.cumulativeMantleToBasaltMassKilograms > 0.0;
 
@@ -211,10 +220,15 @@ inline void verifyCrustPhysicsRefinements(int& failureCount) {
     meltThroughThermal[meltThroughEdge.firstCellIndex].thermalLithosphereThicknessMeters = 2'000.0;
     meltThroughThermal[meltThroughEdge.secondCellIndex].thermalLithosphereThicknessMeters = 2'000.0;
     auto meltThroughPlates = tectonicPlates::initializeTectonicPlatePlanetState(*unitGrid);
+    meltThroughPlates.edges.front().damage = 0.75;
     const bool meltThroughValid =
-        tectonicPlates::evaluateLithosphereStressAndDamage(*unitGrid, meltThroughThermal, 1'650.0, 9.80665, true,
-                                                           1.0e13, meltThroughPlates) &&
-        meltThroughPlates.edges.front().damage == 1.0 && meltThroughPlates.rupturedEdgeFraction > 0.0;
+        tectonicPlates::advanceTectonicPlatePlanetState(*unitGrid, meltThroughThermal, 1'650.0, 9.80665, true, 1.0e13,
+                                                        1.0e6, meltThroughPlates) &&
+        meltThroughPlates.edges.front().yieldStrengthPascals == 0.0 &&
+        meltThroughPlates.edges.front().stressPascals == 0.0 && meltThroughPlates.edges.front().damage == 0.0 &&
+        meltThroughPlates.cells[meltThroughEdge.firstCellIndex].plateIdentifier == 0U &&
+        meltThroughPlates.cells[meltThroughEdge.secondCellIndex].plateIdentifier == 0U &&
+        meltThroughPlates.activePlateCount >= 1U;
 
     // 3. Direct mafic-donor anatexis over zero-HPE mantle (Rapp et al. 2003), isolated gravitational spreading,
     // 50%-capped primordial quench receipts, and uncoupled summarizeCrustPlanetState oceanic threshold (>= 1.0 m).
@@ -258,7 +272,7 @@ inline void verifyCrustPhysicsRefinements(int& failureCount) {
     anatexisLedgerCrust.massLedger.currentMantleMassKilograms -= initialPlanetBasaltKilograms;
     const auto stationaryPlates = makeTwoHemispherePlates(0.0, tectonicPlates::PlateBoundaryKind::Interior);
     const bool anatexisStepSucceeded =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, stationaryPlates, 1'500.0, 9.80665, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, stationaryPlates, 1'500.0, 9.80665, true,
                                          1.0e6 * secondsPerYear, 1.0e6 * secondsPerYear, anatexisLedgerCrust);
     const double basaltRemovedKilograms =
         initialPlanetBasaltKilograms - anatexisLedgerCrust.massLedger.totalOceanicBasaltMassKilograms;
@@ -290,7 +304,6 @@ inline void verifyCrustPhysicsRefinements(int& failureCount) {
                  spreadWorkspace.crustEnthalpyDeltaJoules[spreadEdge.secondCellIndex]) <=
             1.0e-12 * std::abs(spreadWorkspace.crustEnthalpyDeltaJoules[spreadEdge.firstCellIndex]);
 
-    auto quenchCrust = initializeCrustPlanetState(*unitGrid, secularThermal::mantleTotalMassKilograms);
     std::vector<double> quenchUpperMass(unitGrid->totalCellCount, unitBaseUpperMass);
     std::vector<double> quenchUpperEnthalpy(unitGrid->totalCellCount, 0.0);
     std::vector<double> quenchUpperRadiogenic(unitGrid->totalCellCount, unitBaseUpperMass);
@@ -298,36 +311,54 @@ inline void verifyCrustPhysicsRefinements(int& failureCount) {
     quenchUpperRadiogenic[0U] = quenchUpperMass[0U];
     for (std::size_t cellIndex = 0U; cellIndex < unitGrid->totalCellCount; ++cellIndex) {
         quenchUpperEnthalpy[cellIndex] =
-            secularThermal::computeMantleColumnEnthalpyJoulesPerSquareMeter(1'700.0, quenchUpperMass[cellIndex]);
+            secularThermal::computeMantleColumnEnthalpyJoulesPerSquareMeter(2'150.0, quenchUpperMass[cellIndex]);
     }
     const double initialQuenchUpperMassFirst = quenchUpperMass[0U];
     const double initialQuenchEnthalpyFirst = quenchUpperEnthalpy[0U];
     const double initialQuenchRadiogenicFirst = quenchUpperRadiogenic[0U];
-    MantleCrustThermalCoupling quenchCoupling{
-        .lowerMantleColumnMassKilogramsPerSquareMeter = unitLowerMass,
-        .instantaneousRadiogenicPowerWattsPerKilogram = 5.2e-12,
-        .upperMantleColumnMassesKilogramsPerSquareMeter = quenchUpperMass,
-        .upperMantleEnthalpiesJoulesPerSquareMeter = quenchUpperEnthalpy,
-        .upperMantleRadiogenicMassesPerSquareMeter = quenchUpperRadiogenic,
-        .lowerMantleRadiogenicMassesPerSquareMeter = unitLowerRadiogenic,
-    };
-    const auto hotLockupThermal = makeColdThermal(1'700.0);
+    auto hotLockupThermal = makeColdThermal(2'150.0);
+    for (auto& thermalCell : hotLockupThermal) {
+        thermalCell.mantleMeltFraction = secularThermal::computeMantleMeltFraction(2'150.0);
+        thermalCell.geothermalHeatFluxWattsPerSquareMeter = 100.0;
+        thermalCell.mantleToCrustHeatFluxWattsPerSquareMeter = 100.0;
+    }
+    const double cellAreaFirst = unitGrid->cellAreasSquareMeters[0U];
+    const double inverseAreaFirst = unitGrid->cellInverseAreasPerSquareMeter[0U];
     double quenchAvailableMantle = secularThermal::mantleTotalMassKilograms;
-    double quenchAdded = 0.0;
-    const bool quenchSucceeded = extractPrimordialQuenchCrust(*unitGrid, hotLockupThermal, quenchCrust, &quenchCoupling,
-                                                              quenchAvailableMantle, quenchAdded);
-    const auto& firstQuenchCell = quenchCrust.cells[0U];
+    double newBasaltFirst = 0.0;
+    double newCrustEnthalpyFirst = 0.0;
+    double newBasaltRadiogenicFirst = 0.0;
+    double newUpperMassFirst = initialQuenchUpperMassFirst * cellAreaFirst;
+    double newUpperEnthalpyFirst = initialQuenchEnthalpyFirst * cellAreaFirst;
+    double newUpperRadiogenicFirst = initialQuenchRadiogenicFirst * cellAreaFirst;
+    const double quenchedFirstKilograms = applyLocalSurfaceQuenchSolidification(
+        hotLockupThermal[0U], 0.0, 0.0, cellAreaFirst, inverseAreaFirst, 50.0e6 * secondsPerYear, true,
+        quenchAvailableMantle, newBasaltFirst, 0.0, 0.0, newCrustEnthalpyFirst, newBasaltRadiogenicFirst,
+        newUpperMassFirst, newUpperEnthalpyFirst, newUpperRadiogenicFirst);
+    double secondCellBasalt = 0.0;
+    double secondCellEnthalpy = 0.0;
+    double secondCellRadiogenic = 0.0;
+    double secondUpperMass = unitBaseUpperMass * unitGrid->cellAreasSquareMeters[1U];
+    double secondUpperEnthalpy = quenchUpperEnthalpy[1U] * unitGrid->cellAreasSquareMeters[1U];
+    double secondUpperRadiogenic = unitBaseUpperMass * unitGrid->cellAreasSquareMeters[1U];
+    const double quenchedSecondKilograms = applyLocalSurfaceQuenchSolidification(
+        hotLockupThermal[1U], 0.0, 0.0, unitGrid->cellAreasSquareMeters[1U],
+        unitGrid->cellInverseAreasPerSquareMeter[1U], 50.0e6 * secondsPerYear, true, quenchAvailableMantle,
+        secondCellBasalt, 0.0, 0.0, secondCellEnthalpy, secondCellRadiogenic, secondUpperMass, secondUpperEnthalpy,
+        secondUpperRadiogenic);
+    const double secondThicknessMeters =
+        (secondCellBasalt * unitGrid->cellInverseAreasPerSquareMeter[1U]) / oceanicBasaltDensityKilogramsPerCubicMeter;
     const bool quenchCapAndReceiptsValid =
-        quenchSucceeded && quenchAdded > 0.0 &&
-        std::abs(firstQuenchCell.oceanicBasaltMassPerSquareMeter - 0.5 * initialQuenchUpperMassFirst) <=
+        quenchedFirstKilograms > 0.0 && quenchedSecondKilograms > 0.0 &&
+        std::abs((newBasaltFirst * inverseAreaFirst) - 0.5 * initialQuenchUpperMassFirst) <=
             1.0e-12 * initialQuenchUpperMassFirst &&
-        std::abs((quenchUpperMass[0U] + firstQuenchCell.oceanicBasaltMassPerSquareMeter) -
-                 initialQuenchUpperMassFirst) <= 1.0e-13 * initialQuenchUpperMassFirst &&
-        std::abs((quenchUpperEnthalpy[0U] + firstQuenchCell.crustColumnEnthalpyJoulesPerSquareMeter) -
-                 initialQuenchEnthalpyFirst) <= 1.0e-13 * initialQuenchEnthalpyFirst &&
-        std::abs((quenchUpperRadiogenic[0U] + firstQuenchCell.oceanicBasaltRadiogenicMassPerSquareMeter) -
+        std::abs(((newUpperMassFirst + newBasaltFirst) * inverseAreaFirst) - initialQuenchUpperMassFirst) <=
+            1.0e-13 * initialQuenchUpperMassFirst &&
+        std::abs(((newUpperEnthalpyFirst + newCrustEnthalpyFirst) * inverseAreaFirst) - initialQuenchEnthalpyFirst) <=
+            1.0e-13 * initialQuenchEnthalpyFirst &&
+        std::abs(((newUpperRadiogenicFirst + newBasaltRadiogenicFirst) * inverseAreaFirst) -
                  initialQuenchRadiogenicFirst) <= 1.0e-13 * initialQuenchRadiogenicFirst &&
-        quenchCrust.cells[1U].crustThicknessMeters <= modernMidOceanRidgeCrustThicknessMeters + 1.0e-6;
+        secondThicknessMeters <= modernMidOceanRidgeCrustThicknessMeters + 1.0e-6;
 
     // Uncoupled oceanic crust summary (crustMeanTemperatureKelvin == 0.0) includes >= 1 m basalt and excludes 0.99 m.
     auto uncoupledSummaryCrust = initializeCrustPlanetState(*unitGrid, secularThermal::mantleTotalMassKilograms);

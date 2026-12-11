@@ -19,8 +19,8 @@ TectonicPlatePlanetState initializeTectonicPlatePlanetState(const sphere::Vorono
 bool advanceTectonicPlatePlanetState(const sphere::VoronoiSphereGrid& grid,
                                      std::span<const secularThermal::SecularThermalCellState> thermalCells,
                                      double meanMantlePotentialTemperatureKelvin,
-                                     double surfaceGravityMetersPerSecondSquared, bool isMagmaOceanLockedUp,
-                                     bool enableTectonicPlates, double stepDeltaSeconds, double elapsedAgeYears,
+                                     double surfaceGravityMetersPerSecondSquared, bool enableTectonicPlates,
+                                     double stepDeltaSeconds, double elapsedAgeYears,
                                      TectonicPlatePlanetState& plateState,
                                      std::span<const PlateEdgeCrustForcing> edgeCrustForcings,
                                      std::span<const double> cellGravitationalPotentialsNewtonsPerMeter) {
@@ -32,19 +32,25 @@ bool advanceTectonicPlatePlanetState(const sphere::VoronoiSphereGrid& grid,
 
     // Stage into a candidate copy so any numerical rejection leaves plateState bit-identical.
     TectonicPlatePlanetState workingState = plateState;
-    const bool hasSolidLithosphere = isMagmaOceanLockedUp && enableTectonicPlates;
     if (!evaluateLithosphereStressAndDamage(grid, thermalCells, meanMantlePotentialTemperatureKelvin,
-                                            surfaceGravityMetersPerSecondSquared, hasSolidLithosphere, stepDeltaSeconds,
-                                            workingState)) {
+                                            surfaceGravityMetersPerSecondSquared, enableTectonicPlates,
+                                            stepDeltaSeconds, workingState)) {
         return false;
     }
-    segmentTectonicPlates(grid, thermalCells, hasSolidLithosphere, workingState);
+    segmentTectonicPlates(grid, thermalCells, enableTectonicPlates, workingState);
     if (!solvePlateEulerMotionAndBoundaries(grid, thermalCells, surfaceGravityMetersPerSecondSquared, workingState,
                                             edgeCrustForcings, cellGravitationalPotentialsNewtonsPerMeter)) {
         return false;
     }
 
-    if (workingState.activePlateCount >= 2U && !workingState.plateTectonicsOnsetAgeYears.has_value() &&
+    // Latch plate-tectonics onset only once solidified lithosphere genuinely ruptures into multiple plates sharing
+    // active kinematic boundaries (divergent, convergent, or transform); intact disconnected icebergs floating over a
+    // magma ocean with zero rupture and zero shared plate boundaries do not prematurely trigger mobile-lid onset.
+    const double activeBoundaryLengthMeters = workingState.divergentBoundaryLengthMeters +
+                                              workingState.convergentBoundaryLengthMeters +
+                                              workingState.transformBoundaryLengthMeters;
+    if (workingState.activePlateCount >= 2U && workingState.rupturedEdgeFraction > 0.0 &&
+        activeBoundaryLengthMeters > 0.0 && !workingState.plateTectonicsOnsetAgeYears.has_value() &&
         std::isfinite(elapsedAgeYears)) {
         workingState.plateTectonicsOnsetAgeYears = elapsedAgeYears;
     }

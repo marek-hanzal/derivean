@@ -206,9 +206,9 @@ bool applyCrustEvolutionSubcycle(
 
     const CrustTransportDeltas transportDeltas = makeCrustTransportDeltas(workspace);
     return applyCrustLocalProcessesAndFinalize(
-        grid, thermalCells, plateState, transportDeltas, meanMantlePotentialTemperatureKelvin,
-        surfaceGravityMetersPerSecondSquared, subcycleDeltaSeconds, elapsedEndSeconds, availableMantleMassKilograms,
-        crustState, thermalCoupling, subcycleRates, stepAccumulators);
+        grid, thermalCells, transportDeltas, meanMantlePotentialTemperatureKelvin, surfaceGravityMetersPerSecondSquared,
+        subcycleDeltaSeconds, elapsedEndSeconds, availableMantleMassKilograms, crustState, thermalCoupling,
+        subcycleRates, stepAccumulators);
 }
 
 } // namespace derivean::simulation::crustEvolution

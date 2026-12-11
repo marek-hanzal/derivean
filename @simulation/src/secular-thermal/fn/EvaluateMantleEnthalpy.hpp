@@ -38,8 +38,20 @@ namespace derivean::simulation::secularThermal {
     return normalized * normalized * (3.0 - 2.0 * normalized);
 }
 
-[[nodiscard]] bool isPlanetarySurfaceLockedUp(double meanUpperMantleMeltFraction, bool hadPreviousLockup,
-                                              double meanCrustThicknessMeters,
+// Continuous crystal-framework mechanical load-bearing fraction below Solomatov (2000) rheological lockup
+// (phi_lockup = 0.40): 1.0 in fully solid silicate (phi = 0) and vanishes linearly to 0.0 at phi >= 0.40.
+[[nodiscard]] inline double computeSolidRheologicalFraction(double meltFraction) noexcept {
+    if (!std::isfinite(meltFraction)) {
+        return 0.0;
+    }
+    return std::clamp(1.0 - std::max(0.0, meltFraction) / magmaOceanRheologicalLockupMeltFraction, 0.0, 1.0);
+}
+
+// Read-only planetary lockup diagnostic projection (HUD / Inspector / MCP milestone; Solomatov 2000; Labrosse,
+// Hernlund & Coltice 2007): true when planetary mean upper-mantle melt fraction is at or below rheological lockup
+// (phi <= 0.40) OR the planet carries a solidified surface crust (>= 1 km mean thickness with solid crust melt
+// fraction <= 0.40). Never gates authoritative local plate, crust, or isostasy physics.
+[[nodiscard]] bool isPlanetarySurfaceLockedUp(double meanUpperMantleMeltFraction, double meanCrustThicknessMeters,
                                               double meanCrustTemperatureKelvin) noexcept;
 
 // Precomputes hoisted enthalpy-temperature conversion parameters for one silicate mantle layer.
@@ -221,9 +233,11 @@ namespace derivean::simulation::secularThermal {
 [[nodiscard]] double computeSurfaceOutgoingLongwaveFluxWattsPerSquareMeter(double surfaceTemperatureKelvin,
                                                                            double mantleMeltFraction) noexcept;
 
-// Conductive thermal lithosphere thickness diagnostic h_lith = k * (T_m - T_s) / q_geo [m].
-[[nodiscard]] double computeThermalLithosphereThicknessMeters(double mantlePotentialTemperatureKelvin,
-                                                              double surfaceTemperatureKelvin,
-                                                              double geothermalHeatFluxWattsPerSquareMeter) noexcept;
+// Conductive thermal lithosphere thickness diagnostic h_lith = solidFraction * k * (T_m - T_s) / q_geo [m],
+// matching the exact dT -> 0+ bare-mantle conductance limit continuously at every (T_m, g).
+[[nodiscard]] double computeThermalLithosphereThicknessMeters(
+    double mantlePotentialTemperatureKelvin, double surfaceTemperatureKelvin,
+    double geothermalHeatFluxWattsPerSquareMeter,
+    double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared) noexcept;
 
 } // namespace derivean::simulation::secularThermal

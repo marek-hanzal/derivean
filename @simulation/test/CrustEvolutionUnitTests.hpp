@@ -1,3 +1,5 @@
+// Cohesive crust-evolution transport & coupled-exchange unit test owner (~616 lines): shares one L=2 fixture to
+// validate advection, subduction, arc growth, erosion, spreading, radiogenic budgets, and coupled enthalpy closure.
 #pragma once
 
 #include "SecularThermalTestSupport.hpp"
@@ -101,7 +103,7 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
     tracerCrust.massLedger.totalContinentalFelsicMassKilograms = initialTracerKilograms;
     const auto coldThermal = makeColdThermal();
     const bool tracerAdvected =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, rotatingPlate, 1'500.0, 9.80665, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, rotatingPlate, 1'500.0, 9.80665, true,
                                          2.0e6 * secondsPerYear, 52.0e6 * secondsPerYear, tracerCrust);
     double negativeZMass = 0.0;
     double positiveZMass = 0.0;
@@ -140,7 +142,7 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
     youngCrust.massLedger.currentMantleMassKilograms -= youngExtracted;
     youngCrust.massLedger.totalOceanicBasaltMassKilograms = youngExtracted;
     const bool youngConverged =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, youngPlates, 1'500.0, 9.80665, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, youngPlates, 1'500.0, 9.80665, true,
                                          1.0e6 * secondsPerYear, 2.0e6 * secondsPerYear, youngCrust);
     requireSimulationCondition(
         failureCount,
@@ -170,7 +172,7 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
     stationaryPlate.plates[0U].eulerPoleAngularVelocityRadiansPerSecond = {};
     stationaryPlate.maximumPlateSpeedMetersPerSecond = 0.0;
     const bool cappedAdvanced =
-        advanceCrustEvolutionPlanetState(*unitGrid, hotspotThermal, stationaryPlate, 1'650.0, 9.80665, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, hotspotThermal, stationaryPlate, 1'650.0, 9.80665, true,
                                          10.0e6 * secondsPerYear, 110.0e6 * secondsPerYear, cappedSlabCrust);
     const double cappedSlabBuoyancy =
         computeColumnSubductionBuoyancyKilogramsPerSquareMeter(cappedSlabCrust.cells[0U], 1'600.0, 288.0);
@@ -199,7 +201,7 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
     zeroGravityThickCrust.massLedger.totalOceanicBasaltMassKilograms =
         thickBasaltMass * unitGrid->cellAreasSquareMeters[0U];
     const bool zeroGravityThickSucceeded =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, stationaryPlate, 1'500.0, 0.0, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, stationaryPlate, 1'500.0, 0.0, true,
                                          50.0e6 * secondsPerYear, 550.0e6 * secondsPerYear, zeroGravityThickCrust);
     requireSimulationCondition(
         failureCount,
@@ -230,7 +232,7 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
     sedimentSubductionCrust.massLedger.currentMantleMassKilograms -= initialSubductionMass;
     summarizeCrustPlanetState(*unitGrid, 120.0e6 * secondsPerYear, sedimentSubductionCrust);
     const bool multiSubcycleSucceeded =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, fastConvergentPlates, 1'500.0, 9.80665, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, fastConvergentPlates, 1'500.0, 9.80665, true,
                                          12.0e6 * secondsPerYear, 132.0e6 * secondsPerYear, sedimentSubductionCrust);
     double summedCellArcFlux = 0.0;
     for (std::size_t cellIndex = 0U; cellIndex < unitGrid->totalCellCount; ++cellIndex) {
@@ -266,20 +268,20 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
     courantedPlates.maximumPlateSpeedMetersPerSecond = 1.0e6;
     const auto snapshotBeforeReject = sedimentSubductionCrust;
     const bool courantRejected = !advanceCrustEvolutionPlanetState(
-        *unitGrid, coldThermal, courantedPlates, 1'500.0, 9.80665, true, true, 1.0e15, 1.0e15, sedimentSubductionCrust);
+        *unitGrid, coldThermal, courantedPlates, 1'500.0, 9.80665, true, 1.0e15, 1.0e15, sedimentSubductionCrust);
     courantedPlates.maximumPlateSpeedMetersPerSecond = std::numeric_limits<double>::infinity();
     const bool infiniteSpeedRejected = !advanceCrustEvolutionPlanetState(
-        *unitGrid, coldThermal, courantedPlates, 1'500.0, 9.80665, true, true, 1.0e6, 1.0e6, sedimentSubductionCrust);
-    auto nanColumnCrust = snapshotBeforeReject;
-    nanColumnCrust.cells[0U].lithosphereAgeSeconds = std::numeric_limits<double>::quiet_NaN();
-    const bool nanAgeRejected = !advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, stationaryPlate, 1'500.0,
-                                                                  9.80665, true, true, 0.0, 0.0, nanColumnCrust);
+        *unitGrid, coldThermal, courantedPlates, 1'500.0, 9.80665, true, 1.0e6, 1.0e6, sedimentSubductionCrust);
+    auto nonFiniteColumnCrust = snapshotBeforeReject;
+    nonFiniteColumnCrust.cells[0U].lithosphereAgeSeconds = std::numeric_limits<double>::quiet_NaN();
+    const bool nonFiniteAgeRejected = !advanceCrustEvolutionPlanetState(
+        *unitGrid, coldThermal, stationaryPlate, 1'500.0, 9.80665, true, 0.0, 0.0, nonFiniteColumnCrust);
     sphere::VoronoiSphereGrid emptyGrid{};
     CrustPlanetState emptyState{};
     summarizeCrustPlanetState(emptyGrid, 0.0, emptyState);
     requireSimulationCondition(
         failureCount,
-        courantRejected && infiniteSpeedRejected && nanAgeRejected &&
+        courantRejected && infiniteSpeedRejected && nonFiniteAgeRejected &&
             areCrustPlanetStatesBitIdentical(sedimentSubductionCrust, snapshotBeforeReject) &&
             emptyState.continentalAreaFraction == 0.0,
         "Courant overflow, non-finite inputs, and empty grids reject atomically without UB or stale state");
@@ -357,7 +359,7 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
 
     auto rigidRotatingContinental = uniformContinentalCrust;
     const bool rigidRotated =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, rotatingPlate, 1'500.0, 9.80665, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, rotatingPlate, 1'500.0, 9.80665, true,
                                          1.0e6 * secondsPerYear, 501.0e6 * secondsPerYear, rigidRotatingContinental);
     double maximumRigidOrogenicRate = 0.0;
     for (const auto& cell : rigidRotatingContinental.cells) {
@@ -369,7 +371,7 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
     const double collisionStepSeconds = 1.0e6 * secondsPerYear;
     const auto collidingPlates = makeTwoHemispherePlates(2.0e-16, tectonicPlates::PlateBoundaryKind::Convergent);
     const bool collisionStepped =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, collidingPlates, 1'500.0, 9.80665, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, collidingPlates, 1'500.0, 9.80665, true,
                                          collisionStepSeconds, 501.0e6 * secondsPerYear, collidingContinental);
     std::vector<std::uint8_t> isCollisionSutureCell(unitGrid->totalCellCount, 0U);
     for (std::size_t edgeIndex = 0U; edgeIndex < unitGrid->edges.size(); ++edgeIndex) {
@@ -458,7 +460,7 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
         .lowerMantleRadiogenicMassesPerSquareMeter = coupledLowerRadiogenic,
     };
     const bool coupledSubductionSucceeded =
-        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, fastConvergentPlates, 1550.0, 9.80665, true, true,
+        advanceCrustEvolutionPlanetState(*unitGrid, coldThermal, fastConvergentPlates, 1550.0, 9.80665, true,
                                          5.0e6 * secondsPerYear, 125.0e6 * secondsPerYear, coupledCrust, &unitCoupling);
     double finalCoupledTotalMass = 0.0;
     double finalCoupledTotalEnthalpy = 0.0;
@@ -541,8 +543,8 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
     };
     const auto staticPlates = tectonicPlates::initializeTectonicPlatePlanetState(*unitGrid);
     const bool selectiveSpreadSucceeded = advanceCrustEvolutionPlanetState(
-        *unitGrid, coldThermal, staticPlates, 1550.0, 9.80665, true, true, 1.0e6 * secondsPerYear,
-        101.0e6 * secondsPerYear, selectiveSpreadCrust, &spreadCoupling);
+        *unitGrid, coldThermal, staticPlates, 1550.0, 9.80665, true, 1.0e6 * secondsPerYear, 101.0e6 * secondsPerYear,
+        selectiveSpreadCrust, &spreadCoupling);
     const bool basaltSpreadMovedMass =
         selectiveSpreadCrust.cells[0U].oceanicBasaltMassPerSquareMeter < mixedBasaltColumnMass - 1.0;
     const bool felsicRadiogenicUntouched =
@@ -593,7 +595,7 @@ inline void verifyCrustUnitAndTransportEdgeCases(int& failureCount) {
         .lowerMantleRadiogenicMassesPerSquareMeter = depletedLowerRadiogenic,
     };
     const bool depletedSubductionSucceeded = advanceCrustEvolutionPlanetState(
-        *unitGrid, coldThermal, fastConvergentPlates, 1550.0, 9.80665, true, true, 5.0e6 * secondsPerYear,
+        *unitGrid, coldThermal, fastConvergentPlates, 1550.0, 9.80665, true, 5.0e6 * secondsPerYear,
         125.0e6 * secondsPerYear, depletedWedgeCrust, &depletedCoupling);
     bool depletedArcReceivedSlabRadiogenic = false;
     for (std::size_t cellIndex = 0U; cellIndex < unitGrid->totalCellCount; ++cellIndex) {

@@ -14,14 +14,31 @@
 
 namespace derivean::simulation::secularThermal {
 
+// Restores committed pre-step plate identity and milestone metadata before post-crust zero-dt re-synchronization
+// while preserving Step 5's evolved edge fault damage on edges that remain solid.
+inline void restoreCommittedPlateIdentityBeforePostCrustResynchronization(
+    const tectonicPlates::TectonicPlatePlanetState& committedState,
+    tectonicPlates::TectonicPlatePlanetState& candidateState) {
+    candidateState.activePlateCount = committedState.activePlateCount;
+    candidateState.nextPlateIdentifier = committedState.nextPlateIdentifier;
+    candidateState.plateTectonicsOnsetAgeYears = committedState.plateTectonicsOnsetAgeYears;
+    candidateState.plates = committedState.plates;
+    const std::size_t cellCount = std::min(committedState.cells.size(), candidateState.cells.size());
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        candidateState.cells[cellIndex].plateIdentifier = committedState.cells[cellIndex].plateIdentifier;
+    }
+}
+
 // Advances tectonic plate segmentation and solves coupled plate-crust Euler motion via a warm-started Picard loop
 // (up to 4 fixed-point passes until boundary roles, polarities, slab pull, and resistance stabilize, with a final
 // boundary re-classification pass if a near-zero edge oscillates) with exact Airy-compensated potentials.
-[[nodiscard]] inline bool advanceCoupledPlatesAndCrustForcings(
-    const sphere::VoronoiSphereGrid& grid, double preCrustMeanTemperature, double surfaceGravityMetersPerSecondSquared,
-    bool preCrustLockedUp, bool enableTectonicPlates, bool enableCrustEvolution, double stepDeltaSeconds,
-    double nextElapsedYears, SecularThermalSubstepWorkspace& scratch) {
-    const bool coupleCrustForcings = enableCrustEvolution && preCrustLockedUp;
+[[nodiscard]] inline bool advanceCoupledPlatesAndCrustForcings(const sphere::VoronoiSphereGrid& grid,
+                                                               double preCrustMeanTemperature,
+                                                               double surfaceGravityMetersPerSecondSquared,
+                                                               bool enableTectonicPlates, bool enableCrustEvolution,
+                                                               double stepDeltaSeconds, double nextElapsedYears,
+                                                               SecularThermalSubstepWorkspace& scratch) {
+    const bool coupleCrustForcings = enableCrustEvolution;
     if (coupleCrustForcings) {
         crustEvolution::fillPlateCrustGravitationalPotentials(grid, scratch.candidateCells, scratch.candidateCrust,
                                                               surfaceGravityMetersPerSecondSquared, true,
@@ -39,7 +56,7 @@ namespace derivean::simulation::secularThermal {
 
     if (!tectonicPlates::advanceTectonicPlatePlanetState(
             grid, scratch.candidateCells, preCrustMeanTemperature, surfaceGravityMetersPerSecondSquared,
-            preCrustLockedUp, enableTectonicPlates, stepDeltaSeconds, nextElapsedYears, scratch.candidateTectonicPlates,
+            enableTectonicPlates, stepDeltaSeconds, nextElapsedYears, scratch.candidateTectonicPlates,
             scratch.edgeCrustForcings, scratch.cellCrustGravitationalPotentials)) {
         return false;
     }

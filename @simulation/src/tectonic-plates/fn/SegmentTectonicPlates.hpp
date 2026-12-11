@@ -10,6 +10,6 @@ namespace derivean::simulation::tectonicPlates {
 
 void segmentTectonicPlates(const sphere::VoronoiSphereGrid& grid,
                            std::span<const secularThermal::SecularThermalCellState> thermalCells,
-                           bool hasSolidLithosphere, TectonicPlatePlanetState& plateState);
+                           bool enableTectonicPlates, TectonicPlatePlanetState& plateState);
 
 } // namespace derivean::simulation::tectonicPlates
