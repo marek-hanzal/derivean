@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <cstddef>

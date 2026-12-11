@@ -1,6 +1,6 @@
 #pragma once
 
-#include "globe/type/GlobeRaycastHit.hpp"
+#include "globe/schema/GlobeRaycastHit.hpp"
 
 #include <glm/vec2.hpp>
 

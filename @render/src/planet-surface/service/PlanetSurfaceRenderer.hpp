@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera/type/CameraState.hpp"
+#include "camera/schema/CameraState.hpp"
 #include "regional-surface-geometry/schema/RegionalSurfaceGeometry.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"

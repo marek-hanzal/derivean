@@ -11,7 +11,7 @@
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Context.h>

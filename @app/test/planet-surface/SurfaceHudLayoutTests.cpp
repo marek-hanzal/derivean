@@ -1,6 +1,6 @@
 #include "GpuContractTests.hpp"
 
-#include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "astronomy/schema/PlanetaryAstronomyState.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "orbit/time/type/DesktopTimeControl.hpp"
+#include "orbit/time/schema/DesktopTimeControl.hpp"
 #include "planet-event-map/service/PlanetEventMapControls.hpp"
 #include "planet-grid-controls/service/PlanetGridControls.hpp"
 #include "planet-landing-controls/service/PlanetLandingControls.hpp"

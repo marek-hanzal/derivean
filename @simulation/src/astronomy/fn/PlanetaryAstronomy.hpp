@@ -1,8 +1,8 @@
 #pragma once
 
-#include "astronomy/type/PlanetaryAstronomyState.hpp"
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "astronomy/schema/PlanetaryAstronomyState.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 namespace derivean::simulation::astronomy {
 

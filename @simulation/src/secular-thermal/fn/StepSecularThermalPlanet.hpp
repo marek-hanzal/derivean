@@ -2,7 +2,7 @@
 
 #include "secular-thermal/schema/SecularThermalConfiguration.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <memory>
 #include <stop_token>

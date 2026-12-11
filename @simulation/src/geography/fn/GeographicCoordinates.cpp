@@ -1,6 +1,6 @@
 #include "geography/fn/GeographicCoordinates.hpp"
-#include "geography/type/GeographicCoordinatesDegrees.hpp"
-#include "math/type/Vector3Double.hpp"
+#include "geography/schema/GeographicCoordinatesDegrees.hpp"
+#include "math/schema/Vector3Double.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 

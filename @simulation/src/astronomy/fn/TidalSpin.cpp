@@ -1,7 +1,7 @@
 #include "astronomy/fn/TidalSpin.hpp"
 
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
-#include "astronomy/type/TidalSpinRates.hpp"
+#include "astronomy/schema/TidalSpinRates.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "tidal-orbit/fn/ComputeTidalDistanceRootPowerFactor.hpp"
 #include "tidal-orbit/fn/EvaluateLunarTidalTrajectory.hpp"

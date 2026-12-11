@@ -14,9 +14,9 @@
 
 namespace derivean::application::test {
 
-// Verifies that split SimulationClock ordering remains authoritative around 4.5 Gyr (where binary64
-// scalar projection has a 16 s ULP): forward sub-ULP steps reuse the cached geological sample while
-// advancing latestRequestedClock, and backward sub-ULP seeks (< 16 s) rebuild session history cleanly.
+// Verifies that split SimulationClock ordering remains authoritative around 4.568 Gyr (where binary64
+// scalar projection has a 32 s ULP): forward sub-ULP steps reuse the cached geological sample while
+// advancing latestRequestedClock, and backward sub-ULP seeks (< 32 s) rebuild session history cleanly.
 [[nodiscard]] inline bool verifyDeepEpochClockBoundaryAuthority() {
     using namespace simulation::time;
     using namespace std::chrono_literals;
@@ -55,14 +55,16 @@ namespace derivean::application::test {
         atQuarterAfterEnd && session.canonicalState->completedSubstepCount == cachedSubstepCount &&
         session.latestRequestedClock && areSimulationClocksEqual(*session.latestRequestedClock, quarterSecondAfterEnd);
 
-    // Seek backward by 0.75 s across 4.5 Gyr (inside the 16 s binary64 step): must reset and replay deterministically.
+    // Seek backward by 0.75 s across 4.568 Gyr (inside the 32 s binary64 step): must reset and replay
+    // deterministically.
     const auto soughtBackward = sampleSurfaceCooling(session, {halfSecondBeforeEnd, seed, coarseLevel});
     const bool backwardSubResolutionReplayed =
         soughtBackward && session.latestRequestedClock &&
         areSimulationClocksEqual(*session.latestRequestedClock, halfSecondBeforeEnd) &&
         soughtBackward->meanMantlePotentialTemperatureKelvin == atBeforeEnd->meanMantlePotentialTemperatureKelvin;
 
-    // Verify SurfaceCoolingWorker preserves exact split clocks across 4.5 Gyr - 1 s -> 4.5 Gyr -> +0.25 s -> -0.5 s.
+    // Verify SurfaceCoolingWorker preserves exact split clocks across 4.568 Gyr - 1 s -> 4.568 Gyr -> +0.25 s -> -0.5
+    // s.
     SurfaceCoolingWorker worker;
     const auto waitForSnapshot = [&](const SimulationClock& clock) -> std::optional<SurfaceCoolingSnapshot> {
         worker.request({clock, seed, coarseLevel, 1U});

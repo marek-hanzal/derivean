@@ -1,9 +1,9 @@
 #pragma once
 
-#include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
 #include <memory>

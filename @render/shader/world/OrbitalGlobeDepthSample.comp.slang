@@ -12,7 +12,7 @@ Sampler2D globeDepth;
 // Sample the rendered depth at the exact center of one drawable pixel, without filtering.
 [numthreads(1, 1, 1)]
 [shader("compute")]
-void csMain() {
+void computeMain() {
     const float depthValue = globeDepth.SampleLevel(pixelCenter.xy, 0.0).r;
 #ifdef DERIVEAN_DXIL
     sampledDepth.Store(0u, asuint(depthValue));

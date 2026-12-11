@@ -12,7 +12,7 @@ struct InterfaceVertexOutput {
 };
 
 [shader("fragment")]
-float4 fsMain(InterfaceVertexOutput input) : SV_Target {
+float4 fragmentMain(InterfaceVertexOutput input) : SV_Target {
     const float4 sampledTexel = (interfaceFragmentUniforms.flags.x > 0.5)
         ? interfaceTexture.Sample(input.textureCoordinate)
         : float4(1.0, 1.0, 1.0, 1.0);

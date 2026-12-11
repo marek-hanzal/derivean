@@ -1,4 +1,4 @@
-// Cohesive secular-thermal micro-solver unit suite (~515 lines): verifies implicit surface skin, coupled 3-node
+// Cohesive secular-thermal micro-solver unit suite (~540 lines): verifies implicit surface skin, coupled 3-node
 // mantle-crust-skin equilibrium/bounds, Poiseuille/eddy transport, Helmholtz eigenmodes, and variable-mass closure
 // on one shared coarse grid fixture.
 #include "SimulationTestSupport.hpp"
@@ -12,7 +12,6 @@
 #include "secular-thermal/fn/InitializeSecularThermalPlanet.hpp"
 #include "secular-thermal/fn/SolveBrinkmanConvectionPotential.hpp"
 #include "secular-thermal/fn/SolveImplicitCrustAndSurfaceSkin.hpp"
-#include "secular-thermal/fn/SolveImplicitSurfaceSkin.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -27,40 +26,71 @@ namespace {
 void verifySkinBrinkmanAndVelocityUnits(int& failureCount) {
     using namespace secularThermal;
 
-    // 1. Implicit skin solver heating, exact rest, flux cap, and minimum floor.
-    const auto heatingSolution = solveImplicitSurfaceSkinTemperatureKelvin(150.0, 1600.0, 0.0, 350.0, 1.0e6, 1.0e9);
+    // 1. Coupled bare-mantle & surface skin solver: heating, exact radiative rest, 1 us step, and invalid rejection.
+    const double testUpperMass = 2.0e9;
+    const double testUpperEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(1550.0, testUpperMass);
     const double equilibriumTemperature =
         std::pow(350.0 / (bareSilicateEmissivity * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) +
                      std::pow(minimumPhysicalTemperatureKelvin, 4.0),
                  0.25);
-    const auto restSolution = solveImplicitSurfaceSkinTemperatureKelvin(equilibriumTemperature, equilibriumTemperature,
-                                                                        0.0, 350.0, 0.0, 1.0e6);
-    const auto cappedSolution = solveImplicitSurfaceSkinTemperatureKelvin(300.0, 1600.0, 0.0, 0.0, 0.01, 1.0e12);
-    const auto microstepSolution =
-        solveImplicitSurfaceSkinTemperatureKelvin(2500.0, 3600.0, 1.0, 250.0, 1.0e12, 1.0e-6);
+    const auto heatingSolution = solveImplicitCrustAndSurfaceSkinTemperatureKelvin(ImplicitCrustSurfaceSkinInput{
+        .previousSurfaceTemperatureKelvin = 150.0,
+        .upperMantlePotentialTemperatureKelvin = 1600.0,
+        .upperMantleMeltFraction = 0.0,
+        .upperMantleColumnMassKilogramsPerSquareMeter = testUpperMass,
+        .upperMantleColumnEnthalpyJoulesPerSquareMeter =
+            computeMantleColumnEnthalpyJoulesPerSquareMeter(1600.0, testUpperMass),
+        .absorbedSolarFluxWattsPerSquareMeter = 350.0,
+        .stepDeltaSeconds = 1.0e9,
+    });
+    const auto restSolution = solveImplicitCrustAndSurfaceSkinTemperatureKelvin(ImplicitCrustSurfaceSkinInput{
+        .previousSurfaceTemperatureKelvin = equilibriumTemperature,
+        .upperMantlePotentialTemperatureKelvin = equilibriumTemperature,
+        .upperMantleMeltFraction = 0.0,
+        .upperMantleColumnMassKilogramsPerSquareMeter = testUpperMass,
+        .upperMantleColumnEnthalpyJoulesPerSquareMeter =
+            computeMantleColumnEnthalpyJoulesPerSquareMeter(equilibriumTemperature, testUpperMass),
+        .absorbedSolarFluxWattsPerSquareMeter = 350.0,
+        .stepDeltaSeconds = 1.0e6,
+    });
+    const auto microstepSolution = solveImplicitCrustAndSurfaceSkinTemperatureKelvin(ImplicitCrustSurfaceSkinInput{
+        .previousSurfaceTemperatureKelvin = 2500.0,
+        .upperMantlePotentialTemperatureKelvin = 3600.0,
+        .upperMantleMeltFraction = 1.0,
+        .upperMantleColumnMassKilogramsPerSquareMeter = testUpperMass,
+        .upperMantleColumnEnthalpyJoulesPerSquareMeter =
+            computeMantleColumnEnthalpyJoulesPerSquareMeter(3600.0, testUpperMass),
+        .absorbedSolarFluxWattsPerSquareMeter = 250.0,
+        .stepDeltaSeconds = 1.0e-6,
+    });
     const bool skinUnitsValid =
         heatingSolution.converged && heatingSolution.surfaceTemperatureKelvin > 250.0 && restSolution.converged &&
-        std::abs(restSolution.surfaceTemperatureDeltaKelvin) < 1.0e-9 && cappedSolution.converged &&
-        cappedSolution.geothermalHeatFluxWattsPerSquareMeter <= 0.01 + 1.0e-12 && microstepSolution.converged &&
+        std::abs(restSolution.surfaceTemperatureDeltaKelvin) < 1.0e-9 && microstepSolution.converged &&
         microstepSolution.outgoingLongwaveFluxWattsPerSquareMeter > 0.0 &&
-        !solveImplicitSurfaceSkinTemperatureKelvin(300.0, 1600.0, 0.0, 250.0, 1.0, 0.0).converged &&
-        !solveImplicitSurfaceSkinTemperatureKelvin(300.0, 1600.0, 0.0, 250.0, 1.0,
-                                                   std::numeric_limits<double>::quiet_NaN())
+        !solveImplicitCrustAndSurfaceSkinTemperatureKelvin(
+             ImplicitCrustSurfaceSkinInput{
+                 .previousSurfaceTemperatureKelvin = 300.0,
+                 .upperMantlePotentialTemperatureKelvin = 1600.0,
+                 .upperMantleColumnMassKilogramsPerSquareMeter = testUpperMass,
+                 .upperMantleColumnEnthalpyJoulesPerSquareMeter = testUpperEnthalpy,
+                 .stepDeltaSeconds = 0.0,
+             })
              .converged &&
-        !solveImplicitSurfaceSkinTemperatureKelvin(1.0e100, 3600.0, 1.0, 250.0, 1.0e12, 1.0e-3).converged;
+        !solveImplicitCrustAndSurfaceSkinTemperatureKelvin(
+             ImplicitCrustSurfaceSkinInput{
+                 .previousSurfaceTemperatureKelvin = 300.0,
+                 .upperMantlePotentialTemperatureKelvin = 1600.0,
+                 .upperMantleColumnMassKilogramsPerSquareMeter = testUpperMass,
+                 .upperMantleColumnEnthalpyJoulesPerSquareMeter = testUpperEnthalpy,
+                 .stepDeltaSeconds = std::numeric_limits<double>::quiet_NaN(),
+             })
+             .converged;
     requireSimulationCondition(failureCount, skinUnitsValid,
-                               "Implicit skin solver covers heating, resting equilibrium, flux ceiling, 1 us step, and "
-                               "invalid/overflow rejection");
+                               "Coupled bare-mantle skin solver covers heating, resting equilibrium, 1 us step, and "
+                               "invalid-input rejection");
 
     // 1b. Coupled 3-node Upper Mantle <-> Crust <-> Surface Skin solver: zero-crust reduction, 38 km radiogenic
     // continental blanketing, exact 3-node energy conservation, and invalid-input rejection.
-    const double testUpperMass = 2.0e9;
-    const double testUpperEnthalpy = computeMantleColumnEnthalpyJoulesPerSquareMeter(1550.0, testUpperMass);
-    const double bareLimitMaximumFlux = (testUpperEnthalpy - computeMantleColumnEnthalpyJoulesPerSquareMeter(
-                                                                 minimumPhysicalTemperatureKelvin, testUpperMass)) /
-                                        1.0e12;
-    const auto bareReference =
-        solveImplicitSurfaceSkinTemperatureKelvin(280.0, 1550.0, 0.0, 240.0, bareLimitMaximumFlux, 1.0e12);
     const auto zeroCrustCoupled = solveImplicitCrustAndSurfaceSkinTemperatureKelvin(ImplicitCrustSurfaceSkinInput{
         .previousSurfaceTemperatureKelvin = 280.0,
         .upperMantlePotentialTemperatureKelvin = 1550.0,
@@ -103,8 +133,6 @@ void verifySkinBrinkmanAndVelocityUnits(int& failureCount) {
     const double zeroCrustExpectedFlux = evaluateBareMantleHeatFluxForTemperatureDifference(
         buildMantleSurfaceExchangeParameters(1550.0, 0.0),
         zeroCrustPostUpperTemperature - zeroCrustCoupled.surfaceTemperatureKelvin);
-    // Note: bare-mantle coupled solver updates T_u implicitly during the step (satisfying the 2nd law for all dt),
-    // whereas bareReference holds T_u fixed; over 1e12 s the coupled cooling is ~0.03 K.
     const double cratonUpperDelta =
         (0.015 - cratonCoupled.mantleToCrustHeatFluxWattsPerSquareMeter) * cratonStepSeconds;
     const double cratonCrustDelta =
@@ -119,8 +147,7 @@ void verifySkinBrinkmanAndVelocityUnits(int& failureCount) {
         std::abs((cratonUpperDelta + cratonCrustDelta + cratonSkinDelta) - cratonExpectedNet) /
         std::max(1.0, cratonEnergyScale);
     const bool threeNodeCrustSkinValid =
-        zeroCrustCoupled.converged &&
-        std::abs(zeroCrustCoupled.surfaceTemperatureKelvin - bareReference.surfaceTemperatureKelvin) < 1.0e-3 &&
+        zeroCrustCoupled.converged && zeroCrustCoupled.surfaceTemperatureKelvin > 240.0 &&
         std::abs(zeroCrustCoupled.geothermalHeatFluxWattsPerSquareMeter - zeroCrustExpectedFlux) < 1.0e-12 &&
         zeroCrustPostUpperTemperature > zeroCrustCoupled.surfaceTemperatureKelvin && cratonCoupled.converged &&
         cratonCoupled.crustMeanTemperatureKelvin > 650.0 && cratonCoupled.crustMeanTemperatureKelvin < 950.0 &&

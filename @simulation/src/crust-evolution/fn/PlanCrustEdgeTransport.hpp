@@ -2,8 +2,8 @@
 
 #include "crust-evolution/schema/CrustEdgeTransportPlan.hpp"
 #include "crust-evolution/schema/CrustPlanetState.hpp"
-#include "math/type/Vector3Double.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "math/schema/Vector3Double.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
 
 #include <cstdint>

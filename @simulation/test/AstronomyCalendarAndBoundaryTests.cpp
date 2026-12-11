@@ -3,7 +3,6 @@
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
-#include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -92,14 +91,45 @@ int runAstronomyCalendarAndBoundaryTests() {
         const auto liveGoal = chronology::planPlanetAdvance(boundary, 64.125);
         const auto intermediate = chronology::nextPlanetAdvancePublication(boundary, *liveGoal);
         const auto final = chronology::nextPlanetAdvancePublication(intermediate, *liveGoal);
+        const double oneYearStep =
+            chronology::computeLiveTimelapsePublicationStepSeconds(chronology::secondsPerJulianYear);
+        const auto oneYearGoal = chronology::planPlanetAdvance(boundary, chronology::secondsPerJulianYear);
+        int oneYearFrames = 0;
+        time::SimulationClock timelapseCursor = boundary;
+        while (oneYearGoal && time::compareSimulationClocks(timelapseCursor, *oneYearGoal) < 0 && oneYearFrames < 200) {
+            timelapseCursor = chronology::nextPlanetAdvancePublication(timelapseCursor, *oneYearGoal, oneYearStep);
+            ++oneYearFrames;
+        }
+        constexpr double justOverThreeHoursSeconds = 10'801.0;
+        const double justOverThreeHoursStep =
+            chronology::computeLiveTimelapsePublicationStepSeconds(justOverThreeHoursSeconds);
+        const auto justOverThreeHoursGoal = chronology::planPlanetAdvance(boundary, justOverThreeHoursSeconds);
+        int justOverThreeHoursFrames = 0;
+        double lastJustOverThreeHoursDelta = 0.0;
+        time::SimulationClock justOverThreeHoursCursor = boundary;
+        while (justOverThreeHoursGoal &&
+               time::compareSimulationClocks(justOverThreeHoursCursor, *justOverThreeHoursGoal) < 0 &&
+               justOverThreeHoursFrames < 200) {
+            const auto next = chronology::nextPlanetAdvancePublication(justOverThreeHoursCursor,
+                                                                       *justOverThreeHoursGoal, justOverThreeHoursStep);
+            lastJustOverThreeHoursDelta = time::computeSimulationClockDifferenceSeconds(next, justOverThreeHoursCursor);
+            justOverThreeHoursCursor = next;
+            ++justOverThreeHoursFrames;
+        }
         requireSimulationCondition(
             failureCount,
             generationGoal &&
                 time::areSimulationClocksEqual(
                     chronology::nextPlanetAdvancePublication(lateGeneration, *generationGoal), boundary) &&
                 time::computeSimulationClockDifferenceSeconds(intermediate, boundary) == 60.0 &&
-                time::computeSimulationClockDifferenceSeconds(final, intermediate) == 4.125,
-            "Fast-forward publishes a regular intermediate sky and stops at the exact fractional endpoint");
+                time::computeSimulationClockDifferenceSeconds(final, intermediate) == 4.125 && oneYearGoal &&
+                oneYearFrames == chronology::maximumLiveTimelapsePublicationFrames &&
+                time::areSimulationClocksEqual(timelapseCursor, *oneYearGoal) && justOverThreeHoursGoal &&
+                justOverThreeHoursFrames == chronology::maximumLiveTimelapsePublicationFrames &&
+                std::abs(lastJustOverThreeHoursDelta - justOverThreeHoursStep) < 1.0e-6 &&
+                time::areSimulationClocksEqual(justOverThreeHoursCursor, *justOverThreeHoursGoal),
+            "Fast-forward publishes a steady uniform timelapse (60 s minimum, exact 180 frames above 3 h through +1 "
+            "yr) and stops at the exact endpoint");
 
         const auto boundarySky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, boundary);
         const auto priorSky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, before);
@@ -136,20 +166,15 @@ int runAstronomyCalendarAndBoundaryTests() {
                 (1.0 + 0.5 * direction) * orbitalAngularSpeedRadiansPerSecond;
             const auto start = astronomy::evaluatePlanetaryAstronomy(orbit, 0.0);
             const auto end = astronomy::evaluatePlanetaryAstronomy(orbit, intervalSeconds);
-            const auto arc = astronomy::computeSolarIntervalArcParameters(orbit, 0.0, intervalSeconds);
-            const double expectedEndRadians =
-                std::remainder(arc.startSubsolarWestRadians + arc.totalDeltaHourAngleRadians, testTwoPiRadians);
+            const double expectedEndRadians = std::remainder(
+                start.wrappedSubsolarWestAngleRadians + direction * 2.25 * testTwoPiRadians, testTwoPiRadians);
             passed = passed &&
-                     std::abs(arc.totalDeltaHourAngleRadians - direction * 2.25 * testTwoPiRadians) <
-                         angleToleranceRadians &&
-                     arc.fullSolarDayCount == 2.0 &&
-                     std::abs(arc.remainderDeltaHourAngleRadians - 0.25 * testTwoPiRadians) < angleToleranceRadians &&
                      std::abs(expectedEndRadians - end.wrappedSubsolarWestAngleRadians) < angleToleranceRadians &&
                      std::abs(start.solarDaySeconds / solarDayDurationSeconds - 1.0) < 1.0e-12;
         }
         requireSimulationCondition(
             failureCount, passed,
-            "#185: both solar-day directions preserve the endpoint, elapsed duration, full days and remainder");
+            "#185: both solar-day directions preserve the exact wrapped subsolar angle and solar day duration");
     }
 
     // 4. Exact 1-second Gregorian midnight rollover past 2^53 s (4.5 Gyr + 300 Myr), negative lowPart solar-calendar

@@ -5,7 +5,7 @@
 #include "secular-thermal/schema/SecularThermalConfiguration.hpp"
 #include "secular-thermal/schema/SecularThermalCoreState.hpp"
 #include "secular-thermal/schema/SecularThermalEnergyLedger.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
 
 #include <cstdint>

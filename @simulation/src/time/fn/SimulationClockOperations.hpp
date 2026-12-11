@@ -1,6 +1,6 @@
 #pragma once
 
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -48,7 +48,7 @@ inline SimulationClock normalizeSimulationClock(const SimulationClock& clock) no
     return computeErrorFreeSum(clock.epochSeconds, clock.localSeconds);
 }
 
-// Lossy binary64 scalar projection of SimulationClock (~16 s ULP at 4.5 Gyr).
+// Lossy binary64 scalar projection of SimulationClock (~32 s ULP at 4.568 Gyr).
 // SimulationClock is the sole authoritative time representation. Use this projection ONLY at
 // explicit coarse-timescale boundaries: deep-time geological/secular thermal solvers, coarse UI
 // age formatting (years/Gyr/progress), and legacy scalar telemetry mirrors paired with split clocks.
@@ -91,7 +91,7 @@ inline SimulationClock advanceSimulationClock(const SimulationClock& clock, doub
 }
 
 // Returns the signed elapsed duration (endClock - startClock) [s] with full local precision even
-// at 4.5 Gyr epochs and across differing (epochSeconds, localSeconds) splits.
+// at 4.568 Gyr epochs and across differing (epochSeconds, localSeconds) splits.
 inline double computeSimulationClockDifferenceSeconds(const SimulationClock& endClock,
                                                       const SimulationClock& startClock) noexcept {
     if (!isFiniteSimulationClock(endClock) || !isFiniteSimulationClock(startClock)) {

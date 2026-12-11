@@ -57,11 +57,11 @@ target("derivean-render")
             local fileName = path.filename(sourcePath)
             local shaderStage, entryPointName
             if fileName:endswith(".vert.slang") then
-                shaderStage, entryPointName = "vertex", "vsMain"
+                shaderStage, entryPointName = "vertex", "vertexMain"
             elseif fileName:endswith(".frag.slang") then
-                shaderStage, entryPointName = "fragment", "fsMain"
+                shaderStage, entryPointName = "fragment", "fragmentMain"
             elseif fileName:endswith(".comp.slang") then
-                shaderStage, entryPointName = "compute", "csMain"
+                shaderStage, entryPointName = "compute", "computeMain"
             end
             if shaderStage then
                 local relativePath = path.unix(path.relative(sourcePath, shaderIncludeDirectory))

@@ -6,7 +6,7 @@
 #include "crust-evolution/schema/CrustPlanetState.hpp"
 #include "crust-evolution/schema/MantleCrustThermalCoupling.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <cstddef>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-surface-map/fn/ColorCrustSurfaceMapLayers.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"

@@ -4,7 +4,7 @@
 #include "crust-evolution/schema/CrustSubcycleWorkspace.hpp"
 #include "crust-evolution/schema/MantleCrustThermalCoupling.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
 
 #include <span>

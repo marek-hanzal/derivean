@@ -1,7 +1,7 @@
 #include "sphere/construction/fn/RelaxVoronoiCellDirections.hpp"
 
 #include "geometry/fn/SphericalGeometry.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 

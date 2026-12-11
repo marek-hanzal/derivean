@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera/type/CameraState.hpp"
+#include "camera/schema/CameraState.hpp"
 
 #include <SDL3/SDL_events.h>
 

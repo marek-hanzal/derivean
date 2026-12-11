@@ -1,7 +1,7 @@
 #pragma once
 
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <glm/vec3.hpp>
 #include <span>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "input/type/DesktopViewport.hpp"
+#include "input/schema/DesktopViewport.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"

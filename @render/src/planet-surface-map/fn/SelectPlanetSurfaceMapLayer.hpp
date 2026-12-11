@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 
 namespace derivean::render::world {

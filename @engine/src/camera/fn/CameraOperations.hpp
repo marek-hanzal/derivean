@@ -1,7 +1,7 @@
 #pragma once
 
-#include "camera/type/CameraRay.hpp"
-#include "camera/type/CameraState.hpp"
+#include "camera/schema/CameraRay.hpp"
+#include "camera/schema/CameraState.hpp"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>

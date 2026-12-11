@@ -3,7 +3,7 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "math/type/Vector3Double.hpp"
+#include "math/schema/Vector3Double.hpp"
 
 #include <cmath>
 #include <cstdio>

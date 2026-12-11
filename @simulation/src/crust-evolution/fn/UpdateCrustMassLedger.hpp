@@ -3,7 +3,7 @@
 #include "crust-evolution/constant/CrustEvolutionConstants.hpp"
 #include "crust-evolution/schema/CrustPlanetState.hpp"
 #include "crust-evolution/schema/MantleCrustThermalCoupling.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <cmath>

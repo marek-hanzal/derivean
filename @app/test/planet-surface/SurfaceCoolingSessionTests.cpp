@@ -6,11 +6,8 @@
 #include "planet-surface-clock/service/SurfaceCoolingWorker.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
-#include "threading/service/NativeThreadPool.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
-#include <array>
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -80,8 +77,8 @@ namespace {
     const auto midpoint = waitForCoolingWorkerSnapshot(worker, fiveHundredYears);
     const auto viaMidpoint = waitForCoolingWorkerSnapshot(worker, oneThousandYears);
 
-    // Supersede a long 4.5 Gyr secular request mid-flight and confirm the replacement target matches identically.
-    worker.request({{4.5e9 * yearSeconds}, baseSeed, coarseLevel, 1U});
+    // Supersede a long 4.568 Gyr secular request mid-flight and confirm the replacement target matches identically.
+    worker.request({{4.568e9 * yearSeconds}, baseSeed, coarseLevel, 1U});
     std::this_thread::sleep_for(2ms);
     const auto afterCancel = waitForCoolingWorkerSnapshot(worker, oneThousandYears);
 
@@ -112,7 +109,6 @@ namespace {
 } // namespace
 
 bool verifySurfaceCoolingSession() {
-    using namespace engine::threading;
     constexpr auto baseSeed = simulation::secularThermal::defaultPlanetImpactSeed;
     constexpr auto coarseLevel = simulation::sphere::coarsePostImpactSubdivisionLevel;
     constexpr double yearSeconds = 365.25 * 86400.0;
@@ -138,43 +134,18 @@ bool verifySurfaceCoolingSession() {
     const auto direct = evaluateSurfaceCoolingFromFreshSession({{seekAge}, baseSeed, coarseLevel, 1U});
     const bool backwardReplay = sought && direct && sameSecularState(*sought, *direct);
 
-    NativeThreadPool workers{ThreadQualityOfService::PerformanceCore, 3};
-    std::atomic<bool> validSlots{true};
-    for (const std::uint32_t batch : {0U, 1U, 2U, 3U, 42U, 642U}) {
-        for (int repeat = 0; repeat < 12; ++repeat) {
-            std::array<std::atomic<int>, 642> visits{};
-            std::array<std::atomic<int>, 4> active{};
-            workers.executeParallelFor(batch, [&](std::uint32_t item, std::uint32_t slot) {
-                if (item >= batch || slot >= active.size()) {
-                    validSlots.store(false);
-                    return;
-                }
-                if (active[slot].fetch_add(1) != 0) {
-                    validSlots.store(false);
-                }
-                ++visits[item];
-                --active[slot];
-            });
-            for (std::uint32_t item = 0; item < batch; ++item) {
-                if (visits[item] != 1) {
-                    validSlots.store(false);
-                }
-            }
-        }
-    }
-
     const bool cancelled = verifySupersededRequest();
     const bool seedReplay = verifySeededReplay();
     const bool secularPathIndependent = verifySecularWorkerPathIndependence();
     const bool deepEpochClockAuthority = verifyDeepEpochClockBoundaryAuthority();
     const bool snapshotIdentity = verifySurfaceCoolingSnapshotIdentity();
     const bool liveClockAndRelief = verifyLiveClockJumpToLiveAndReliefRevision();
-    const bool passed = seedReplay && checkpoints && usesCachedState && backwardReplay && validSlots && cancelled &&
+    const bool passed = seedReplay && checkpoints && usesCachedState && backwardReplay && cancelled &&
                         secularPathIndependent && deepEpochClockAuthority && snapshotIdentity && liveClockAndRelief;
-    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d worker slots=%d superseded=%d "
+    std::printf("[surface-cooling-session] %s replay=%d cache=%d backward=%d superseded=%d "
                 "seed replay=%d secular path=%d deep clock=%d snapshot id=%d live jump/relief=%d\n",
-                passed ? "PASS" : "FAIL", checkpoints, usesCachedState, backwardReplay, validSlots.load(), cancelled,
-                seedReplay, secularPathIndependent, deepEpochClockAuthority, snapshotIdentity, liveClockAndRelief);
+                passed ? "PASS" : "FAIL", checkpoints, usesCachedState, backwardReplay, cancelled, seedReplay,
+                secularPathIndependent, deepEpochClockAuthority, snapshotIdentity, liveClockAndRelief);
     return passed;
 }
 

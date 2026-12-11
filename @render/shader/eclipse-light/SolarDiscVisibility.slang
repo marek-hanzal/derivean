@@ -56,6 +56,20 @@ float evaluateVisibleSolarDiscFraction(float3 toSun, float sunRadius, float3 toO
     return saturate(1.0 - coveredArea / visibleSolarArea);
 }
 
+// Exact unoccluded fraction [0, 1] of the solar disc above the local spherical horizon.
+float evaluateSolarDiscHorizonFraction(float3 toSun, float sunRadius, float3 radialUp) {
+    const float sunDistance = length(toSun);
+    if (sunDistance <= 0.0) return 0.0;
+    const float solarAltitudeSine = dot(radialUp, toSun / sunDistance);
+    if (sunRadius <= 0.0 || sunRadius >= sunDistance) return solarAltitudeSine > 0.0 ? 1.0 : 0.0;
+    const float solarSineRadius = sunRadius / sunDistance;
+    if (solarAltitudeSine >= solarSineRadius) return 1.0;
+    if (solarAltitudeSine <= -solarSineRadius) return 0.0;
+    const float solarRadiusRadians = asin(solarSineRadius);
+    const float minimumSolarHeight = clamp(-asin(solarAltitudeSine) / solarRadiusRadians, -1.0, 1.0);
+    return saturate(circularSegmentArea(1.0, minimumSolarHeight) / 3.14159265358979323846);
+}
+
 float evaluatePlanetSolarVisibility(float3 point, float3 radialUp, EclipseGeometry geometry) {
     return evaluateVisibleSolarDiscFraction(geometry.sunCenterAndRadius.xyz - point, geometry.sunCenterAndRadius.w,
         geometry.moonCenterAndRadius.xyz - point, geometry.moonCenterAndRadius.w, radialUp);

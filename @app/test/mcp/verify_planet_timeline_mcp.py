@@ -48,20 +48,20 @@ def verify_planet_generation_boundary(binary):
         discover(client)
         initial = client.call("game_get_state")
         year_seconds = 365.25 * 86400
-        generation_end = 4.5e9 * year_seconds
+        generation_end = 4.568e9 * year_seconds
         assert initial["phase"] == "generation" and initial["calendar"] is None
         assert initial["generationEndSeconds"] == generation_end
 
-        # Reach exactly 4.5 Gyr - 1 s (inside the 16 s binary64 ULP of 4.5 Gyr) before crossing into live play.
-        client.call("game_step", {"seconds": generation_end - 16.0})
-        sixteen_before = client.await_step()
-        assert sixteen_before["phase"] == "generation" and sixteen_before["calendar"] is None
-        client.call("game_step", {"seconds": 15.0})
+        # Reach exactly 4.568 Gyr - 1 s (inside the 32 s binary64 ULP of 4.568 Gyr) before crossing into live play.
+        client.call("game_step", {"seconds": generation_end - 32.0})
+        thirty_two_before = client.await_step()
+        assert thirty_two_before["phase"] == "generation" and thirty_two_before["calendar"] is None
+        client.call("game_step", {"seconds": 31.0})
         one_second_before = client.await_step()
         assert one_second_before["status"] == "ready" and one_second_before["phase"] == "generation"
         assert one_second_before["calendar"] is None and one_second_before["generationProgressFraction"] < 1.0
         assert one_second_before["elapsedSeconds"] == generation_end
-        assert one_second_before["elapsedClock"] == {"epochSeconds": generation_end - 16.0, "localSeconds": 15.0}
+        assert one_second_before["elapsedClock"] == {"epochSeconds": generation_end - 32.0, "localSeconds": 31.0}
 
         queued = client.call("game_step", {"seconds": 10.0})
         assert queued["status"] == "computing" and queued["targetClock"] == {"epochSeconds": generation_end, "localSeconds": 0}
@@ -73,7 +73,7 @@ def verify_planet_generation_boundary(binary):
         assert events_at_boundary["observedAtSeconds"] == generation_end
         assert events_at_boundary["observedClock"] == {"epochSeconds": generation_end, "localSeconds": 0}
 
-        # Advance 0.25 s and +0.75 s inside live play (both within the 16 s binary64 ULP) and verify split clocks,
+        # Advance 0.25 s and +0.75 s inside live play (both within the 32 s binary64 ULP) and verify split clocks,
         # astronomy, calendar second rollover, and event query clocks all stay exact and distinct.
         client.call("game_step", {"seconds": 0.25})
         live_tick = client.await_step()
@@ -116,7 +116,7 @@ def verify_planet_generation_boundary(binary):
         assert isinstance(secular["probedMantleUpwellingVelocityMetersPerSecond"], (int, float)), secular
         assert 1.0e6 <= secular["innerCoreRadiusMeters"] <= 1.35e6, secular
         assert 1300.0 <= secular["solarConstantWattsPerSquareMeter"] <= 1370.0, secular
-        print(f"Planet generation reached 4.5 billion years with secular energy residual {secular['relativeEnergyBalanceResidual']:+.3e}")
+        print(f"Planet generation reached 4.568 billion years with secular energy residual {secular['relativeEnergyBalanceResidual']:+.3e}")
 
 
 def verify_generation_inspector_mcp(binary):

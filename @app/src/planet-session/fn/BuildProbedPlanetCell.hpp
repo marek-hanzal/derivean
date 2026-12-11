@@ -1,16 +1,16 @@
 #pragma once
 
-#include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "astronomy/schema/PlanetaryAstronomyState.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-session/schema/ProbedPlanetCell.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 #include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include <glm/geometric.hpp>
 #include <span>

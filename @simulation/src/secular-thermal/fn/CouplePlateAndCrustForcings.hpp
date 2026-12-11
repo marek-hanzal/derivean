@@ -2,7 +2,7 @@
 
 #include "crust-evolution/fn/EvaluateCrustBoundaries.hpp"
 #include "secular-thermal/schema/SecularThermalSubstepWorkspace.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "tectonic-plates/fn/AdvanceTectonicPlates.hpp"
 #include "tectonic-plates/fn/SolvePlateEulerMotion.hpp"
 

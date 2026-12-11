@@ -2,7 +2,7 @@
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cmath>
 #include <cstddef>

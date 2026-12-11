@@ -1,6 +1,6 @@
 #pragma once
 
-#include "interior/type/PlanetInteriorConfiguration.hpp"
+#include "interior/schema/PlanetInteriorConfiguration.hpp"
 
 namespace derivean::simulation::interior {
 

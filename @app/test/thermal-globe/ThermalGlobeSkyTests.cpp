@@ -7,7 +7,7 @@
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "lunar-observation/schema/LunarObservation.hpp"

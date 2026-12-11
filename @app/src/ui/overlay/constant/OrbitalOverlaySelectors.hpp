@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ui/overlay/type/OrbitalOverlaySelector.hpp"
+#include "ui/overlay/schema/OrbitalOverlaySelector.hpp"
 
 #include <array>
 

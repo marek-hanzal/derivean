@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera/type/CameraState.hpp"
+#include "camera/schema/CameraState.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 
 #include <algorithm>

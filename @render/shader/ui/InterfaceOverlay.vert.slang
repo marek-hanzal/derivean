@@ -18,7 +18,7 @@ struct InterfaceVertexOutput {
 };
 
 [shader("vertex")]
-InterfaceVertexOutput vsMain(InterfaceVertexInput input) {
+InterfaceVertexOutput vertexMain(InterfaceVertexInput input) {
     InterfaceVertexOutput output;
     const float2 translatedPosition = input.positionPixels + interfaceVertexUniforms.translationAndFlags.xy;
     output.clipPosition = mul(interfaceVertexUniforms.projectionMatrix, float4(translatedPosition, 0.0, 1.0));

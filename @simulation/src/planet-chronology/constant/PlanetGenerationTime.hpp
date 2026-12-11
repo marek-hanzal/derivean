@@ -1,12 +1,13 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 namespace derivean::simulation::chronology {
 
-// DeRivean's nominal post-impact scenario. This exact gameplay boundary is not a measured impact date.
-inline constexpr double planetGenerationYears = 4'500'000'000.0;
+// Authoritative 4.568 billion Julian year planetary horizon (Solar System CAI age, Connelly et al. 2012),
+// unified across radiogenic decay, Faint Young Sun luminosity, tidal spin-down, and ICS 2024 eon boundaries.
+inline constexpr double planetGenerationYears = 4'568'000'000.0;
 inline constexpr time::SimulationClock planetGenerationEnd{planetGenerationYears * secondsPerJulianYear};
 inline constexpr double maximumLiveAdvanceSeconds = secondsPerJulianYear;
 

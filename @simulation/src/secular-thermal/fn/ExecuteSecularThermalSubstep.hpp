@@ -1,7 +1,7 @@
 #pragma once
 
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
-#include "interior/type/PlanetInteriorConfiguration.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
+#include "interior/schema/PlanetInteriorConfiguration.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
 #include "secular-thermal/schema/SecularThermalSubstepWorkspace.hpp"
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera/type/CameraState.hpp"
+#include "camera/schema/CameraState.hpp"
 #include "planet-event-map/schema/PlanetEventMapAction.hpp"
 #include "planet-event/schema/PlanetEvent.hpp"
 

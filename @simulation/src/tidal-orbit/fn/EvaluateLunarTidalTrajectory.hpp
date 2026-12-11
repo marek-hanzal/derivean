@@ -1,6 +1,6 @@
 #pragma once
 
-#include "astronomy/type/DoubleDoubleValue.hpp"
+#include "astronomy/schema/DoubleDoubleValue.hpp"
 #include "tidal-orbit/schema/LunarTidalTrajectory.hpp"
 
 namespace derivean::simulation::astronomy {

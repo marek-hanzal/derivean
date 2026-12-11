@@ -1,7 +1,7 @@
 #pragma once
 
 #include "planet-calendar/schema/PlanetCalendarDate.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include <optional>
 

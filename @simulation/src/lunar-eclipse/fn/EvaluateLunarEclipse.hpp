@@ -1,7 +1,7 @@
 #pragma once
 
 #include "lunar-eclipse/schema/LunarEclipseKind.hpp"
-#include "math/type/Vector3Double.hpp"
+#include "math/schema/Vector3Double.hpp"
 
 namespace derivean::simulation::astronomy {
 

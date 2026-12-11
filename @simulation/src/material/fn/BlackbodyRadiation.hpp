@@ -1,7 +1,6 @@
 #pragma once
 
-#include "material/type/LinearRgbColor.hpp"
-#include "material/type/MaterialProperties.hpp"
+#include "material/schema/LinearRgbColor.hpp"
 
 namespace derivean::simulation::material {
 
@@ -15,8 +14,5 @@ LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept;
 // Negative flux means the radiative background heats the surface.
 double computeRadiativeHeatFluxWattsPerSquareMeter(double thermalEmissivity, double temperatureKelvin,
                                                    double spaceTemperatureKelvin) noexcept;
-
-// Broadband linear solar albedo derived from the material's linear reflectance (ITU-R BT.709 luminance).
-double computeSurfaceSolarAlbedo(const MaterialProperties& materialProperties) noexcept;
 
 } // namespace derivean::simulation::material

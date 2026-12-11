@@ -1,12 +1,10 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
-#include "astronomy/solar/constant/NominalSolarRadius.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "post-impact-astronomy/fn/MakePostImpactOrbitConfiguration.hpp"
 #include "solar-corona/fn/EvaluateSolarCorona.hpp"
-#include "solar-corona/fn/SampleCoronalElectronDensity.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -72,67 +70,12 @@ bool verifyFrameAndClock() {
            isClose(sky.solarCorona.northDirectionUnit, matching.northDirectionUnit);
 }
 
-bool verifyRadialBoundaries() {
-    const auto boundary = chronology::planetGenerationEnd;
-    // Sample both shell edges with rotated vectors rather than Cartesian axes.
-    for (int hour = 0; hour < 48; ++hour) {
-        const auto corona = evaluateSolarCorona({boundary.epochSeconds, hour * 3600.0}, hour * 0.13);
-        const auto direction = addVectors(scaleVector(corona.primeMeridianDirectionUnit, std::sqrt(0.75)),
-                                          scaleVector(corona.northDirectionUnit, 0.5));
-        const auto inner =
-            sampleCoronalElectronsPerCubicMeter(corona, scaleVector(direction, 1.05 * nominalSolarRadiusMeters));
-        const auto outer =
-            sampleCoronalElectronsPerCubicMeter(corona, scaleVector(direction, 3.0 * nominalSolarRadiusMeters));
-        if (!inner || !outer || *inner <= *outer || *outer <= 0.0) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool verifyDensities() {
-    const auto boundary = chronology::planetGenerationEnd;
-    const auto modern = evaluateSolarCorona(boundary, 0.0);
-    const auto earlier = evaluateSolarCorona({boundary.epochSeconds, -0.125}, 0.0);
-    constexpr double radiusMeters = 2.0 * nominalSolarRadiusMeters;
-    const auto equator = scaleVector(modern.primeMeridianDirectionUnit, radiusMeters);
-    const auto eastEquator = scaleVector(modern.positiveLongitudeDirectionUnit, radiusMeters);
-    const auto north = scaleVector(modern.northDirectionUnit, radiusMeters);
-    const auto northThirty = addVectors(scaleVector(equator, std::sqrt(0.75)), scaleVector(north, 0.5));
-    const auto equatorialDensity = sampleCoronalElectronsPerCubicMeter(modern, equator);
-    const auto rotatedDensity = sampleCoronalElectronsPerCubicMeter(modern, eastEquator);
-    const auto polarDensity = sampleCoronalElectronsPerCubicMeter(modern, north);
-    const auto southDensity = sampleCoronalElectronsPerCubicMeter(modern, scaleVector(north, -1.0));
-    const auto thirtyDegreeDensity = sampleCoronalElectronsPerCubicMeter(modern, northThirty);
-    if (!equatorialDensity || !rotatedDensity || !polarDensity || !southDensity || !thirtyDegreeDensity) {
-        return false;
-    }
-
-    const auto relativeError = [](double actual, double expected) {
-        return std::abs(actual / expected - 1.0);
-    };
-    const auto inner = sampleCoronalElectronsPerCubicMeter(modern, scaleVector(equator, 1.06 / 2.0));
-    const auto outer = sampleCoronalElectronsPerCubicMeter(modern, scaleVector(equator, 2.95 / 2.0));
-    std::printf("[solar-corona] At two solar radii, equator %.8g, latitude 30 %.8g, pole %.8g electrons/m3.\n",
-                *equatorialDensity, *thirtyDegreeDensity, *polarDensity);
-    return relativeError(*equatorialDensity, 2.91717447101487e12) < 1.0e-7 &&
-           relativeError(*thirtyDegreeDensity, 1.42958947955979e12) < 1.0e-12 &&
-           relativeError(*polarDensity, 1.25794982910156e11) < 1.0e-12 &&
-           relativeError(*rotatedDensity, *equatorialDensity) < 1.0e-7 && *southDensity == *polarDensity && inner &&
-           outer && *inner > *equatorialDensity && *outer < *equatorialDensity &&
-           !sampleCoronalElectronsPerCubicMeter(earlier, equator) &&
-           !sampleCoronalElectronsPerCubicMeter(modern, scaleVector(equator, 0.52)) &&
-           !sampleCoronalElectronsPerCubicMeter(modern, scaleVector(equator, 1.51));
-}
-
 } // namespace
 
 int runSolarCoronaTests() {
     const bool frame = verifyFrameAndClock();
-    const bool density = verifyDensities() && verifyRadialBoundaries();
-    std::printf("[solar-corona] Frame and clock %s; density and validity %s.\n", frame ? "PASS" : "FAIL",
-                density ? "PASS" : "FAIL");
-    return frame && density ? 0 : 1;
+    std::printf("[solar-corona] Frame and clock %s.\n", frame ? "PASS" : "FAIL");
+    return frame ? 0 : 1;
 }
 
 } // namespace derivean::simulation::test

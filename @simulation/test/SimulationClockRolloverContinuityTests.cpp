@@ -2,9 +2,8 @@
 #include "SimulationTestSupport.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include <algorithm>
 #include <array>
@@ -50,17 +49,6 @@ int runSimulationClockRolloverContinuityTests() {
     const double rolloverTickJumpErrorRadians =
         std::abs(rolloverSubsolarIncrementRadians - unrolledSubsolarIncrementRadians);
 
-    const auto preRolloverArc = astronomy::computeSolarIntervalArcParameters(orbitConfiguration, preRolloverClock,
-                                                                             testCanonicalMicroStepSeconds);
-    const auto postRolloverArc = astronomy::computeSolarIntervalArcParameters(orbitConfiguration, postRolloverClock,
-                                                                              testCanonicalMicroStepSeconds);
-    const double preRolloverArcEndSubsolarWestRadians =
-        wrapSignedAngleRadians(preRolloverArc.startSubsolarWestRadians + preRolloverArc.totalDeltaHourAngleRadians);
-    const double rolloverArcContinuityErrorRadians = std::abs(
-        wrapSignedAngleRadians(postRolloverArc.startSubsolarWestRadians - preRolloverArcEndSubsolarWestRadians));
-    const double rolloverIncrementVersusArcErrorRadians =
-        std::abs(rolloverSubsolarIncrementRadians - preRolloverArc.totalDeltaHourAngleRadians);
-
     double maximumDecompositionPhaseDifferenceRadians = 0.0;
     const std::array<double, 2> decompositionEpochsSeconds{
         9.0e6 * testCanonicalJulianYearSeconds,
@@ -103,10 +91,8 @@ int runSimulationClockRolloverContinuityTests() {
         rolloverTickIndex >= 5183999 && rolloverTickIndex <= 5184002 &&
             std::abs(postRolloverClock.localSeconds) < 1.0 && rolledVersusUnrolledPhaseDifferenceRadians < 1.0e-12 &&
             std::abs(rolloverSubsolarIncrementRadians - 1.212308e-6) < 1.0e-9 &&
-            rolloverTickJumpErrorRadians < 1.0e-12 && rolloverIncrementVersusArcErrorRadians < 1.0e-11 &&
-            rolloverArcContinuityErrorRadians < 1.0e-11 && maximumDecompositionPhaseDifferenceRadians < 1.0e-12,
-        "#132 v2: 4.5 Gyr 1-day rollover (5,184,000 ticks), arbitrary clock splits, and solar arc endpoints are "
-        "jump-free (< 1e-11 rad)");
+            rolloverTickJumpErrorRadians < 1.0e-12 && maximumDecompositionPhaseDifferenceRadians < 1.0e-12,
+        "#132 v2: 1-day clock rollover (5,184,000 ticks) and arbitrary clock splits are jump-free (< 1e-12 rad)");
 
     return failureCount;
 }

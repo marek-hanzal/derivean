@@ -38,7 +38,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 "worldRunIdentifier and snapshotRevision uniquely identify the confirmed physical snapshot across "
                 "all MCP queries. elapsedClock ({epochSeconds, localSeconds}) is the authoritative accepted split "
                 "time and targetClock is the authoritative queued split target while computing; elapsedSeconds and "
-                "targetSeconds are legacy scalar approximations (~16 s resolution at 4.5 Gyr). Poll until computing "
+                "targetSeconds are legacy scalar approximations (~32 s resolution at 4.568 Gyr). Poll until computing "
                 "ends after a step. ") +
                 tools.readingsDescription),
         buildToolDefinition(

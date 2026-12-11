@@ -7,7 +7,7 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 #endif
 
 [shader("vertex")]
-PlanetSurfaceSkyVertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
+PlanetSurfaceSkyVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     static const float2 coordinates[3] = {float2(-1, -1), float2(3, -1), float2(-1, 3)};
     const float2 point = coordinates[vertexIdentifier];
     PlanetSurfaceSkyVertexOutput output;

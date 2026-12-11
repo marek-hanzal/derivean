@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera/type/CameraState.hpp"
+#include "camera/schema/CameraState.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 
 #include <optional>

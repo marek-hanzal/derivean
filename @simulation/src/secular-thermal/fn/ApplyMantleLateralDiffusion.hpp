@@ -1,7 +1,7 @@
 #pragma once
 
 #include "secular-thermal/schema/MantleConvectionWorkspace.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <span>
 

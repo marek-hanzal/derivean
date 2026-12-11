@@ -113,7 +113,7 @@ bool verifyLunarGeometry() {
 
 bool verifyEventsFromSimulationClock() {
     const auto configuration = makePostImpactOrbitConfiguration();
-    constexpr double generationEndSeconds = 4.5e9 * chronology::secondsPerJulianYear;
+    constexpr double generationEndSeconds = 4.568e9 * chronology::secondsPerJulianYear;
     constexpr int hoursPerSearch = 2 * 366 * 24;
     constexpr double secondsPerHour = chronology::secondsPerJulianDay / 24.0;
     int solarHour = -1;

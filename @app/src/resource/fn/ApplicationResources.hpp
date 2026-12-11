@@ -1,6 +1,6 @@
 #pragma once
 
-#include "resource/type/ApplicationResourceView.hpp"
+#include "resource/schema/ApplicationResourceView.hpp"
 
 #include <string_view>
 

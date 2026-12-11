@@ -9,7 +9,7 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 #endif
 
 [shader("fragment")]
-float4 fsMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
+float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
     const float3 radiance = evaluateSpaceSky(input.worldRay, ddx(input.worldRay), ddy(input.worldRay), uniforms.layout);
     return float4(encodeLinearToSrgb(applyAgxToneMapping(radiance, uniforms.worldLookAndExposure.w)), 1.0);
 }

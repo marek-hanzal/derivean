@@ -1,7 +1,7 @@
 #pragma once
 
-#include "astronomy/type/DoubleDoubleValue.hpp"
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "astronomy/schema/DoubleDoubleValue.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 
 namespace derivean::simulation::astronomy {
 

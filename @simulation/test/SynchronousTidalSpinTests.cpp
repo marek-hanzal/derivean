@@ -1,6 +1,5 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -28,11 +27,11 @@ int runSynchronousTidalSpinTests() {
                             (std::pow(1.0 + powerIncreasePerSecond * duration, 10.0 / 13.0) - 1.0) /
                             powerIncreasePerSecond;
     const double oneStep = evaluatePlanetaryAstronomy(synchronous, duration).integratedSpinAngleRadians;
-    const double firstHalf = evaluatePlanetaryAstronomy(synchronous, duration / 2.0).integratedSpinAngleRadians;
-    const auto secondHalfArc =
-        astronomy::computeSolarIntervalArcParameters(synchronous, duration / 2.0, duration / 2.0);
+    auto secondHalfConfiguration = synchronous;
+    secondHalfConfiguration.initialEpochAgeSeconds = synchronous.initialEpochAgeSeconds + duration / 2.0;
     const double twoSteps =
-        firstHalf + secondHalfArc.totalDeltaHourAngleRadians + secondHalfArc.deltaOrbitalLongitudeRadians;
+        evaluatePlanetaryAstronomy(synchronous, duration / 2.0).integratedSpinAngleRadians +
+        evaluatePlanetaryAstronomy(secondHalfConfiguration, duration / 2.0).integratedSpinAngleRadians;
     const bool synchronousValid =
         std::abs(oneStep - expected) < expected * 2.0e-14 && std::abs(twoSteps - expected) < expected * 2.0e-14;
     std::printf("%s: #187 synchronous phase, one step %.10e rad, two steps %.10e rad, analytic %.10e rad\n",
@@ -67,11 +66,12 @@ int runSynchronousTidalSpinTests() {
                                       rawPrimitive(0.5) + synchronousPrimitive(endRoot) - synchronousPrimitive(1.0);
     const auto transitionState = evaluatePlanetaryAstronomy(transitioning, transitionDuration);
     const double middleSeconds = ageAtRoot(0.75) - transitioning.initialEpochAgeSeconds;
-    const auto afterMiddleArc =
-        astronomy::computeSolarIntervalArcParameters(transitioning, middleSeconds, transitionDuration - middleSeconds);
+    auto afterMiddleConfiguration = transitioning;
+    afterMiddleConfiguration.initialEpochAgeSeconds = transitioning.initialEpochAgeSeconds + middleSeconds;
     const double transitionComposed =
         evaluatePlanetaryAstronomy(transitioning, middleSeconds).integratedSpinAngleRadians +
-        afterMiddleArc.totalDeltaHourAngleRadians + afterMiddleArc.deltaOrbitalLongitudeRadians;
+        evaluatePlanetaryAstronomy(afterMiddleConfiguration, transitionDuration - middleSeconds)
+            .integratedSpinAngleRadians;
     const bool transitionValid =
         std::abs(transitionState.integratedSpinAngleRadians - transitionExpected) < transitionExpected * 2.0e-14 &&
         std::abs(transitionComposed - transitionExpected) < transitionExpected * 2.0e-14 &&

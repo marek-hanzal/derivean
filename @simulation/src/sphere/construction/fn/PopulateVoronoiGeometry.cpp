@@ -2,7 +2,7 @@
 
 #include "geometry/fn/SphericalGeometry.hpp"
 #include "sphere/construction/fn/OrderedVertexPairKey.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <limits>

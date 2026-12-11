@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 
 namespace derivean::simulation::material {
 
@@ -99,14 +98,6 @@ double computeRadiativeHeatFluxWattsPerSquareMeter(double thermalEmissivity, dou
         surfaceTemperatureKelvin * surfaceTemperatureKelvin + backgroundTemperatureKelvin * backgroundTemperatureKelvin;
     return thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
            ((temperatureDifferenceKelvin * temperatureSumKelvin) * sumOfSquaredTemperatures);
-}
-
-double computeSurfaceSolarAlbedo(const MaterialProperties& materialProperties) noexcept {
-    const std::uint32_t hex = materialProperties.drySurfaceColorHex;
-    const double linearRed = std::pow(static_cast<double>((hex >> 16U) & 0xFFU) / 255.0, 2.2);
-    const double linearGreen = std::pow(static_cast<double>((hex >> 8U) & 0xFFU) / 255.0, 2.2);
-    const double linearBlue = std::pow(static_cast<double>(hex & 0xFFU) / 255.0, 2.2);
-    return std::clamp(0.2126 * linearRed + 0.7152 * linearGreen + 0.0722 * linearBlue, 0.0, 0.95);
 }
 
 } // namespace derivean::simulation::material

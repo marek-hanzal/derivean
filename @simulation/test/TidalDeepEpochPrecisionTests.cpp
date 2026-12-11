@@ -2,7 +2,7 @@
 #include "SimulationTestSupport.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -15,8 +15,10 @@ namespace derivean::simulation::test {
 int runTidalDeepEpochPrecisionTests() {
     int failureCount = 0;
 
-    // 100-digit decimal reference over exact IEEE 754 binary inputs at 4.5 Gyr and +-8 adjacent doubles.
-    const astronomy::PlanetaryOrbitConfiguration baseConfiguration{};
+    // 100-digit decimal reference over exact IEEE 754 binary inputs at 4.50 Gyr sidereal calibration and +-8 adjacent
+    // doubles.
+    astronomy::PlanetaryOrbitConfiguration baseConfiguration{};
+    baseConfiguration.tidalCalibrationHorizonSeconds = 4.50e9 * 365.25636 * 86400.0;
     constexpr double referenceHorizonPhaseIntegerRadians = 13962164103125.0;
     constexpr double referenceHorizonPhaseFractionalRadians = 0.10354825085266333167;
     constexpr double referenceHorizonSubsolarWestModuloTwoPiRadians = -2.64059991078486740453;

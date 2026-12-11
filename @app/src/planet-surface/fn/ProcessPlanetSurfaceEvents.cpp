@@ -1,7 +1,7 @@
 #include "planet-surface/fn/ProcessPlanetSurfaceEvents.hpp"
 
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
-#include "orbit/time/type/DesktopTimeControl.hpp"
+#include "orbit/time/schema/DesktopTimeControl.hpp"
 #include "planet-event-navigation/fn/ApplyPlanetEventMapAction.hpp"
 #include "planet-session/fn/PlanetSessionInputGuard.hpp"
 #include "planet-session/fn/PlanetSessionTransitions.hpp"

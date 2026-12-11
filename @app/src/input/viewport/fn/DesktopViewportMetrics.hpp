@@ -1,6 +1,6 @@
 #pragma once
 
-#include "input/type/DesktopViewport.hpp"
+#include "input/schema/DesktopViewport.hpp"
 
 #include <SDL3/SDL.h>
 #include <cstdint>

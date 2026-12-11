@@ -87,7 +87,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     reading.sessionStage = PlanetSessionStage::Generating;
     reading.geologicalEon = simulation::chronology::GeologicalEon::Archean;
     reading.elapsedYears = 1.25e9;
-    reading.generationProgressFraction = 1.25 / 4.5;
+    reading.generationProgressFraction = 1.25 / 4.568;
     reading.impactSeed = 42U;
     reading.navigationOpen = true;
     reading.computing = true;
@@ -140,7 +140,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     // banner.
     reading.sessionStage = PlanetSessionStage::ChooseLanding;
     reading.geologicalEon = simulation::chronology::GeologicalEon::Phanerozoic;
-    reading.elapsedYears = 4.5e9;
+    reading.elapsedYears = 4.568e9;
     reading.generationProgressFraction = 1.0;
     reading.computing = false;
     reading.failed = false;

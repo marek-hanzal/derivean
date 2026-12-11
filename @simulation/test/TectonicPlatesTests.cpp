@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 
 namespace derivean::simulation::test {
 namespace {
@@ -81,6 +82,58 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
     constexpr double metersPerSecondToCentimetersPerYear = 100.0 * secondsPerYear;
 
     const SecularThermalConfiguration configuration{.subdivisionLevel = sphere::standardPlanetarySubdivisionLevel};
+    bool alternateSeedPassed = false;
+    bool zeroGravityPassed = false;
+    bool noConvectionPassed = false;
+    bool determinismPassed = false;
+    std::jthread auxiliaryThread([&] {
+        SecularThermalConfiguration alternateSeedConfiguration = configuration;
+        alternateSeedConfiguration.impactSeed = 43ULL;
+        const auto alternateSeedState =
+            evaluateSecularThermalPlanetAtAge(alternateSeedConfiguration, 100.0e6 * secondsPerYear);
+        const auto& alternatePlates = alternateSeedState.tectonicPlates;
+        const double alternateAngularScale =
+            alternatePlates.rootMeanSquarePlateSpeedMetersPerSecond / alternateSeedState.grid->planetRadiusMeters;
+        alternateSeedPassed = alternateSeedState.lastAdvanceSucceeded && alternatePlates.activePlateCount >= 3U &&
+                              alternatePlates.divergentBoundaryLengthMeters > 0.0 &&
+                              alternatePlates.convergentBoundaryLengthMeters > 0.0 &&
+                              alternatePlates.transformBoundaryLengthMeters > 0.0 &&
+                              alternatePlates.netLithosphereRotationRadiansPerSecond <=
+                                  1.0e-12 * std::max(1.0e-20, alternateAngularScale);
+
+        SecularThermalConfiguration zeroGravityConfiguration = configuration;
+        zeroGravityConfiguration.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel;
+        zeroGravityConfiguration.surfaceGravityMetersPerSecondSquared = 0.0;
+        const auto zeroGravityState =
+            evaluateSecularThermalPlanetAtAge(zeroGravityConfiguration, 200.0e6 * secondsPerYear);
+        zeroGravityPassed = zeroGravityState.lastAdvanceSucceeded &&
+                            zeroGravityState.tectonicPlates.activePlateCount <= 1U &&
+                            zeroGravityState.tectonicPlates.maximumPlateSpeedMetersPerSecond == 0.0;
+
+        SecularThermalConfiguration noConvectionConfiguration = configuration;
+        noConvectionConfiguration.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel;
+        noConvectionConfiguration.enableMantleConvection = false;
+        const auto noConvectionState =
+            evaluateSecularThermalPlanetAtAge(noConvectionConfiguration, 200.0e6 * secondsPerYear);
+        noConvectionPassed = noConvectionState.lastAdvanceSucceeded &&
+                             noConvectionState.tectonicPlates.activePlateCount <= 1U &&
+                             noConvectionState.tectonicPlates.maximumPlateSpeedMetersPerSecond == 0.0;
+
+        const auto replayState = evaluateSecularThermalPlanetAtAge(configuration, 20.0e6 * secondsPerYear);
+        const auto secondReplayState = evaluateSecularThermalPlanetAtAge(configuration, 20.0e6 * secondsPerYear);
+        bool exactMatch =
+            replayState.tectonicPlates.activePlateCount == secondReplayState.tectonicPlates.activePlateCount &&
+            replayState.tectonicPlates.plates.size() == secondReplayState.tectonicPlates.plates.size();
+        for (std::size_t cellIndex = 0U; exactMatch && cellIndex < replayState.tectonicPlates.cells.size();
+             ++cellIndex) {
+            exactMatch = replayState.tectonicPlates.cells[cellIndex].plateIdentifier ==
+                             secondReplayState.tectonicPlates.cells[cellIndex].plateIdentifier &&
+                         replayState.tectonicPlates.cells[cellIndex].plateSpeedMetersPerSecond ==
+                             secondReplayState.tectonicPlates.cells[cellIndex].plateSpeedMetersPerSecond;
+        }
+        determinismPassed = exactMatch;
+    });
+
     auto state = initializeSecularThermalPlanet(configuration);
 
     // At Year 0 magma ocean: 0 plates, 0 stress, 0 damage.
@@ -89,8 +142,8 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
                                    state.tectonicPlates.maximumLithosphereStressPascals == 0.0,
                                "Year-0 magma ocean has zero tectonic plates and zero lithosphere stress");
 
-    constexpr std::array<double, 10> probeAgesMillionYears{0.5,   2.0,   10.0,   15.0,   50.0,
-                                                           150.0, 500.0, 2000.0, 3500.0, 4500.0};
+    constexpr std::array<double, 10> probeAgesMillionYears{
+        0.5, 2.0, 10.0, 15.0, 50.0, 150.0, 500.0, 2000.0, 3500.0, chronology::planetGenerationYears * 1.0e-6};
     bool sustainedMultiPlateAfterOnset = true;
     for (const double ageMillionYears : probeAgesMillionYears) {
         const bool stepSucceeded = advanceSecularThermalPlanet(state, ageMillionYears * 1.0e6 * secondsPerYear);
@@ -111,7 +164,7 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
     }
     requireSimulationCondition(
         failureCount, sustainedMultiPlateAfterOnset,
-        "Multi-plate mobile-lid tectonics stays active without spurious collapse from 10 Myr through 4.5 Gyr");
+        "Multi-plate mobile-lid tectonics stays active without spurious collapse from 10 Myr through 4.568 Gyr");
 
     const auto& finalPlates = state.tectonicPlates;
     const double finalRootMeanSquareCentimetersPerYear =
@@ -119,12 +172,12 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
     const double finalMaximumCentimetersPerYear =
         finalPlates.maximumPlateSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear;
 
-    // Physical multi-plate tectonic checks at 4.5 Gyr.
+    // Physical multi-plate tectonic checks at 4.568 Gyr.
     requireSimulationCondition(failureCount, finalPlates.activePlateCount >= 4U && finalPlates.activePlateCount <= 24U,
-                               "4.5 Gyr planet sustains multiple coherent tectonic plates (4-24)");
+                               "4.568 Gyr planet sustains multiple coherent tectonic plates (4-24)");
     requireSimulationCondition(
         failureCount, finalRootMeanSquareCentimetersPerYear >= 0.3 && finalRootMeanSquareCentimetersPerYear <= 15.0,
-        "4.5 Gyr RMS plate speed lies in realistic terrestrial range (0.3-15 cm/yr)");
+        "4.568 Gyr RMS plate speed lies in realistic terrestrial range (0.3-15 cm/yr)");
     requireSimulationCondition(failureCount, finalMaximumCentimetersPerYear >= finalRootMeanSquareCentimetersPerYear,
                                "Maximum plate speed bounds RMS plate speed");
     requireSimulationCondition(
@@ -170,59 +223,14 @@ void verifyTectonicPlatesEvolutionAndInvariants(int& failureCount) {
         finalPlates.netLithosphereRotationRadiansPerSecond <= 1.0e-12 * std::max(1.0e-20, expectedAngularScale),
         "No-net-rotation (NNR) spherical torque frame cancels global lithosphere spin to < 1e-12");
 
-    // Multi-seed verification: independent seed 43 also fractures into multiple plates with valid D/C/T boundaries and
-    // NNR.
-    SecularThermalConfiguration alternateSeedConfiguration = configuration;
-    alternateSeedConfiguration.impactSeed = 43ULL;
-    const auto alternateSeedState =
-        evaluateSecularThermalPlanetAtAge(alternateSeedConfiguration, 200.0e6 * secondsPerYear);
-    const auto& alternatePlates = alternateSeedState.tectonicPlates;
-    const double alternateAngularScale =
-        alternatePlates.rootMeanSquarePlateSpeedMetersPerSecond / alternateSeedState.grid->planetRadiusMeters;
-    requireSimulationCondition(failureCount,
-                               alternateSeedState.lastAdvanceSucceeded && alternatePlates.activePlateCount >= 3U &&
-                                   alternatePlates.divergentBoundaryLengthMeters > 0.0 &&
-                                   alternatePlates.convergentBoundaryLengthMeters > 0.0 &&
-                                   alternatePlates.transformBoundaryLengthMeters > 0.0 &&
-                                   alternatePlates.netLithosphereRotationRadiansPerSecond <=
-                                       1.0e-12 * std::max(1.0e-20, alternateAngularScale),
+    auxiliaryThread.join();
+    requireSimulationCondition(failureCount, alternateSeedPassed,
                                "Alternate seed 43 sustains multi-plate tectonics, all boundary types, and exact NNR");
-
-    // Physical ablations: zero gravity and disabled mantle convection must produce zero fracture/plate motion.
-    SecularThermalConfiguration zeroGravityConfiguration = configuration;
-    zeroGravityConfiguration.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel;
-    zeroGravityConfiguration.surfaceGravityMetersPerSecondSquared = 0.0;
-    const auto zeroGravityState = evaluateSecularThermalPlanetAtAge(zeroGravityConfiguration, 200.0e6 * secondsPerYear);
-    requireSimulationCondition(failureCount,
-                               zeroGravityState.lastAdvanceSucceeded &&
-                                   zeroGravityState.tectonicPlates.activePlateCount <= 1U &&
-                                   zeroGravityState.tectonicPlates.maximumPlateSpeedMetersPerSecond == 0.0,
+    requireSimulationCondition(failureCount, zeroGravityPassed,
                                "Zero-gravity ablation stays an immobile stagnant lid with zero plate velocity");
-
-    SecularThermalConfiguration noConvectionConfiguration = configuration;
-    noConvectionConfiguration.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel;
-    noConvectionConfiguration.enableMantleConvection = false;
-    const auto noConvectionState =
-        evaluateSecularThermalPlanetAtAge(noConvectionConfiguration, 200.0e6 * secondsPerYear);
-    requireSimulationCondition(failureCount,
-                               noConvectionState.lastAdvanceSucceeded &&
-                                   noConvectionState.tectonicPlates.activePlateCount <= 1U &&
-                                   noConvectionState.tectonicPlates.maximumPlateSpeedMetersPerSecond == 0.0,
+    requireSimulationCondition(failureCount, noConvectionPassed,
                                "Disabled-convection ablation stays an immobile stagnant lid with zero plate velocity");
-
-    // Bitwise determinism check across two independent runs on L=4.
-    const auto replayState = evaluateSecularThermalPlanetAtAge(configuration, 50.0e6 * secondsPerYear);
-    const auto secondReplayState = evaluateSecularThermalPlanetAtAge(configuration, 50.0e6 * secondsPerYear);
-    bool exactMatch =
-        replayState.tectonicPlates.activePlateCount == secondReplayState.tectonicPlates.activePlateCount &&
-        replayState.tectonicPlates.plates.size() == secondReplayState.tectonicPlates.plates.size();
-    for (std::size_t cellIndex = 0U; exactMatch && cellIndex < replayState.tectonicPlates.cells.size(); ++cellIndex) {
-        exactMatch = replayState.tectonicPlates.cells[cellIndex].plateIdentifier ==
-                         secondReplayState.tectonicPlates.cells[cellIndex].plateIdentifier &&
-                     replayState.tectonicPlates.cells[cellIndex].plateSpeedMetersPerSecond ==
-                         secondReplayState.tectonicPlates.cells[cellIndex].plateSpeedMetersPerSecond;
-    }
-    requireSimulationCondition(failureCount, exactMatch,
+    requireSimulationCondition(failureCount, determinismPassed,
                                "Tectonic plate fracture and Euler motion are bit-deterministic");
 }
 

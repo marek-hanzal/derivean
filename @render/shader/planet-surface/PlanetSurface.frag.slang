@@ -12,13 +12,17 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 #endif
 
 [shader("fragment")]
-float4 fsMain(PlanetSurfaceVertexOutput input) : SV_Target {
+float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 radialUp = normalize(input.planetCenteredPosition);
-    const float3 sunDirection = uniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0 ?
-        normalize(uniforms.localEclipseGeometry.sunCenterAndRadius.xyz - input.planetCenteredPosition) :
-        uniforms.localSunAndCellsPerSide.xyz;
-    // A wall's normal can face a Sun occluded by the planet. Test the radial horizon first.
-    float sunlight = dot(radialUp, sunDirection) > 0.0 ? saturate(dot(normalize(input.radialNormal), sunDirection)) : 0.0;
+    const bool hasSolarDisc = uniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0;
+    const float3 toSun = uniforms.localEclipseGeometry.sunCenterAndRadius.xyz - input.planetCenteredPosition;
+    const float3 sunDirection = hasSolarDisc ? normalize(toSun) : uniforms.localSunAndCellsPerSide.xyz;
+    // Weight direct sunlight by the analytical fraction of the solar disc above the local spherical horizon so
+    // vertical walls brighten and dim smoothly across sunrise and sunset instead of snapping at dot(up, sun) == 0.
+    const float horizonFraction = hasSolarDisc ?
+        evaluateSolarDiscHorizonFraction(toSun, uniforms.localEclipseGeometry.sunCenterAndRadius.w, radialUp) :
+        (dot(radialUp, sunDirection) > 0.0 ? 1.0 : 0.0);
+    float sunlight = horizonFraction * saturate(dot(normalize(input.radialNormal), sunDirection));
     if (sunlight > 0.0 && uniforms.regionalGeometry.y != 0u) {
         sunlight *= evaluatePlanetSolarVisibility(input.planetCenteredPosition, radialUp, uniforms.localEclipseGeometry);
     }

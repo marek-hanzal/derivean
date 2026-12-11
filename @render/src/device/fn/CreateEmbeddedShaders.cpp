@@ -25,7 +25,8 @@ SDL_GPUShader* createEmbeddedGraphicsShader(SDL_GPUDevice* gpuDevice,
     shaderInformation.num_samplers = specification.samplerCount;
     shaderInformation.num_storage_buffers = specification.storageBufferCount;
     shaderInformation.num_uniform_buffers = specification.uniformBufferCount;
-    shaderInformation.entrypoint = (specification.shaderStage == SDL_GPU_SHADERSTAGE_VERTEX) ? "vsMain" : "fsMain";
+    shaderInformation.entrypoint =
+        (specification.shaderStage == SDL_GPU_SHADERSTAGE_VERTEX) ? "vertexMain" : "fragmentMain";
     shaderInformation.format = embeddedGpuShaderFormat;
 
     SDL_GPUShader* shaderHandle = SDL_CreateGPUShader(gpuDevice, &shaderInformation);
@@ -52,7 +53,7 @@ SDL_GPUComputePipeline* createEmbeddedGpuComputePipeline(SDL_GPUDevice* gpuDevic
     SDL_GPUComputePipelineCreateInfo pipelineInformation{};
     pipelineInformation.code = resourceView.dataPointer;
     pipelineInformation.code_size = resourceView.byteCount;
-    pipelineInformation.entrypoint = "csMain";
+    pipelineInformation.entrypoint = "computeMain";
     pipelineInformation.format = embeddedGpuShaderFormat;
     pipelineInformation.num_readonly_storage_buffers = specification.readOnlyStorageBufferCount;
     pipelineInformation.num_readwrite_storage_buffers = specification.readWriteStorageBufferCount;

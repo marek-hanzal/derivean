@@ -1,12 +1,10 @@
 #include "SimulationTestSupport.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
-#include "geography/type/GeographicCoordinatesDegrees.hpp"
+#include "geography/schema/GeographicCoordinatesDegrees.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "math/type/Vector3Double.hpp"
-#include "planet/fn/ComputeElevationHistogram.hpp"
+#include "math/schema/Vector3Double.hpp"
 
-#include <array>
 #include <cmath>
 
 namespace derivean::simulation::test {
@@ -109,44 +107,11 @@ void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
                                "agreement hold across S^2");
 }
 
-void verifyElevationHistogramInvariants(int& failureCount) {
-    const std::array<double, 4> bimodalElevations = {-2000.0, -2000.0, 4000.0, 4000.0};
-    const std::array<double, 4> bimodalAreas = {35.0, 35.0, 15.0, 15.0};
-    const planet::ElevationHistogram bimodalHistogram =
-        planet::computeAreaWeightedElevationHistogram(bimodalElevations, bimodalAreas);
-    const double expectedMeanElevation = 0.70 * (-2000.0) + 0.30 * 4000.0;
-    double manualBinSum = 0.0;
-    for (double fraction : bimodalHistogram.binAreaFractions) {
-        manualBinSum += fraction;
-    }
-
-    const std::array<double, 3> flatElevations = {125.0, 125.0, 125.0};
-    const std::array<double, 3> flatAreas = {10.0, 20.0, 30.0};
-    const planet::ElevationHistogram flatHistogram =
-        planet::computeAreaWeightedElevationHistogram(flatElevations, flatAreas);
-
-    requireSimulationCondition(
-        failureCount,
-        std::abs(bimodalHistogram.totalSurfaceAreaFraction - 1.0) < 1.0e-12 && std::abs(manualBinSum - 1.0) < 1.0e-12 &&
-            std::abs(bimodalHistogram.minimumElevationMeters - (-2000.0)) < 1.0e-12 &&
-            std::abs(bimodalHistogram.maximumElevationMeters - 4000.0) < 1.0e-12 &&
-            std::abs(bimodalHistogram.meanElevationMeters - expectedMeanElevation) < 1.0e-12 &&
-            std::abs(bimodalHistogram.percentile10ElevationMeters - (-2000.0)) < 1.0e-12 &&
-            std::abs(bimodalHistogram.percentile50ElevationMeters - (-2000.0)) < 1.0e-12 &&
-            std::abs(bimodalHistogram.percentile90ElevationMeters - 4000.0) < 1.0e-12 &&
-            std::abs(bimodalHistogram.binAreaFractions[0] - 0.70) < 1.0e-12 &&
-            std::abs(bimodalHistogram.binAreaFractions[planet::kElevationHistogramBinCount - 1U] - 0.30) < 1.0e-12 &&
-            std::abs(flatHistogram.totalSurfaceAreaFraction - 1.0) < 1.0e-12 &&
-            std::abs(flatHistogram.meanElevationMeters - 125.0) < 1.0e-12,
-        "#97: Area-weighted elevation histogram conserves 100% area fraction and matches exact bimodal/flat quantiles");
-}
-
 } // namespace
 
 int runGeographicCoordinatesTests() {
     int failureCount = 0;
     verifyGeographicLongitudeConventionAndRoundTrip(failureCount);
-    verifyElevationHistogramInvariants(failureCount);
     return failureCount;
 }
 

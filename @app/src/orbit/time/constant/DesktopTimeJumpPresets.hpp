@@ -1,7 +1,7 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
-#include "orbit/time/type/DesktopTimeJumpPreset.hpp"
+#include "orbit/time/schema/DesktopTimeJumpPreset.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 
 #include <array>

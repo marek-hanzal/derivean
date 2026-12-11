@@ -1,6 +1,6 @@
 #include "sphere/construction/fn/OrderVoronoiCellsSpatially.hpp"
 
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 

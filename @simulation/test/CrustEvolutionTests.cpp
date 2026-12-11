@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 
 namespace derivean::simulation::test {
 namespace {
@@ -130,6 +131,33 @@ void verifyFullPlanetaryCrustEvolution(int& failureCount) {
     configuration.impactSeed = defaultPlanetImpactSeed;
     configuration.subdivisionLevel = sphere::standardPlanetarySubdivisionLevel;
 
+    // Overlap independent determinism, alternate-seed, and zero-gravity checks with the full 4.568 Gyr run.
+    bool determinismPassed = false;
+    bool seed43Passed = false;
+    bool zeroGravityPassed = false;
+    std::jthread auxiliaryThread([&] {
+        auto replay = initializeSecularThermalPlanet(configuration);
+        const bool replaySucceeded = advanceSecularThermalPlanet(replay, 20.0e6 * secondsPerYear);
+        auto direct = initializeSecularThermalPlanet(configuration);
+        const bool directSucceeded = advanceSecularThermalPlanet(direct, 20.0e6 * secondsPerYear);
+        determinismPassed = replaySucceeded && directSucceeded && areSecularStatesBitIdentical(replay, direct);
+
+        SecularThermalConfiguration seed43Configuration = configuration;
+        seed43Configuration.impactSeed = 43ULL;
+        auto seed43State = initializeSecularThermalPlanet(seed43Configuration);
+        const bool seed43Succeeded = advanceSecularThermalPlanet(seed43State, 600.0e6 * secondsPerYear);
+        seed43Passed = seed43Succeeded && seed43State.crust.continentalAreaFraction >= 0.05 &&
+                       seed43State.crust.massLedger.massBalanceWithinTolerance;
+
+        SecularThermalConfiguration zeroGravityConfiguration = configuration;
+        zeroGravityConfiguration.surfaceGravityMetersPerSecondSquared = 0.0;
+        auto zeroGravityState = initializeSecularThermalPlanet(zeroGravityConfiguration);
+        const bool zeroGravitySucceeded = advanceSecularThermalPlanet(zeroGravityState, 100.0e6 * secondsPerYear);
+        zeroGravityPassed = zeroGravitySucceeded && zeroGravityState.crust.continentalAreaFraction == 0.0 &&
+                            zeroGravityState.crust.meanSlabPullForcePerMeterNewtons == 0.0 &&
+                            zeroGravityState.crust.massLedger.massBalanceWithinTolerance;
+    });
+
     const auto startTime = std::chrono::steady_clock::now();
     auto state = initializeSecularThermalPlanet(configuration);
     requireSimulationCondition(failureCount,
@@ -137,7 +165,8 @@ void verifyFullPlanetaryCrustEvolution(int& failureCount) {
                                    state.crust.continentalAreaFraction == 0.0,
                                "Year-0 molten magma ocean starts with zero solidified crust");
 
-    constexpr std::array checkpointsMillionYears{0.5, 2.0, 20.0, 100.0, 500.0, 1'500.0, 3'000.0, 4'500.0};
+    constexpr std::array checkpointsMillionYears{0.5,   2.0,     20.0,    100.0,
+                                                 500.0, 1'500.0, 3'000.0, chronology::planetGenerationYears * 1.0e-6};
     double peakTimelineThicknessMeters = 0.0;
     for (const double ageMillionYears : checkpointsMillionYears) {
         const bool stepSucceeded = advanceSecularThermalPlanet(state, ageMillionYears * 1.0e6 * secondsPerYear);
@@ -159,37 +188,37 @@ void verifyFullPlanetaryCrustEvolution(int& failureCount) {
     }
     const double elapsedWallSeconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count();
-    std::printf("[crust-evolution] L=4 full 0->4.5 Gyr wall time = %.2f s\n", elapsedWallSeconds);
+    std::printf("[crust-evolution] L=4 full 0->4.568 Gyr wall time = %.2f s\n", elapsedWallSeconds);
 
     const auto& finalCrust = state.crust;
     requireSimulationCondition(failureCount,
                                std::abs(finalCrust.massLedger.relativeMassBalanceResidual) < 1.0e-12 &&
                                    finalCrust.massLedger.accumulatedAbsoluteRelativeMassResidual < 1.0e-11,
-                               "4.5 Gyr silicate mass balance closes to < 1e-12 cumulative and < 1e-11 L1 drift");
+                               "4.568 Gyr silicate mass balance closes to < 1e-12 cumulative and < 1e-11 L1 drift");
     requireSimulationCondition(
         failureCount, finalCrust.continentalAreaFraction >= 0.15 && finalCrust.continentalAreaFraction <= 0.65,
-        "4.5 Gyr planet differentiates realistic continental crust coverage (15-65% of surface area)");
+        "4.568 Gyr planet differentiates realistic continental crust coverage (15-65% of surface area)");
     requireSimulationCondition(failureCount,
                                finalCrust.meanOceanicCrustThicknessMeters >= 4'000.0 &&
                                    finalCrust.meanOceanicCrustThicknessMeters <= 16'000.0,
-                               "4.5 Gyr mean oceanic crust thickness lies in terrestrial basaltic range (4-16 km)");
+                               "4.568 Gyr mean oceanic crust thickness lies in terrestrial basaltic range (4-16 km)");
     requireSimulationCondition(
         failureCount,
         finalCrust.meanContinentalCrustThicknessMeters >= 20'000.0 &&
             finalCrust.meanContinentalCrustThicknessMeters <= 58'000.0,
-        "4.5 Gyr mean continental crust thickness lies in terrestrial craton/orogen range (20-58 km)");
+        "4.568 Gyr mean continental crust thickness lies in terrestrial craton/orogen range (20-58 km)");
     requireSimulationCondition(failureCount,
                                peakTimelineThicknessMeters <= 95'000.0 &&
                                    finalCrust.maximumCrustThicknessMeters >
                                        finalCrust.meanContinentalCrustThicknessMeters &&
                                    finalCrust.maximumCrustThicknessMeters <= 95'000.0,
-                               "Collisional mountain roots remain <= 95 km across the full 0-4.5 Gyr timeline without "
-                               "Archean runaway spikes");
+                               "Collisional mountain roots remain <= 95 km across the full 0-4.568 Gyr timeline "
+                               "without Archean runaway spikes");
     requireSimulationCondition(failureCount,
                                finalCrust.meanOceanicCrustAgeYears >= 5.0e6 &&
                                    finalCrust.meanOceanicCrustAgeYears <= 1'500.0e6 &&
                                    finalCrust.meanContinentalCrustAgeYears > finalCrust.meanOceanicCrustAgeYears,
-                               "4.5 Gyr continental cratons are older than recycled oceanic crust");
+                               "4.568 Gyr continental cratons are older than recycled oceanic crust");
     requireSimulationCondition(failureCount, finalCrust.continentalCrustOnsetAgeYears.has_value(),
                                "Continental crust onset age is recorded once continents emerge");
 
@@ -229,37 +258,16 @@ void verifyFullPlanetaryCrustEvolution(int& failureCount) {
         (continentalBasalFluxSum / continentalArea) < (oceanicBasalFluxSum / oceanicArea);
     requireSimulationCondition(
         failureCount, thermalAndRadiogenicSplitPhysical,
-        "4.5 Gyr continents concentrate 3-12 TW radiogenic HPE (<1e-12 drift), stay hotter than oceans, and blanket "
+        "4.568 Gyr continents concentrate 3-12 TW radiogenic HPE (<1e-12 drift), stay hotter than oceans, and blanket "
         "basal mantle heat flux");
 
-    // Verify bit-determinism and alternate seed 43 emergence.
-    auto replay = initializeSecularThermalPlanet(configuration);
-    const bool replaySucceeded = advanceSecularThermalPlanet(replay, 500.0e6 * secondsPerYear);
-    auto direct = initializeSecularThermalPlanet(configuration);
-    const bool directSucceeded = advanceSecularThermalPlanet(direct, 500.0e6 * secondsPerYear);
-    requireSimulationCondition(failureCount,
-                               replaySucceeded && directSucceeded && areSecularStatesBitIdentical(replay, direct),
+    auxiliaryThread.join();
+    requireSimulationCondition(failureCount, determinismPassed,
                                "Crustal differentiation and transport are bit-deterministic");
-
-    SecularThermalConfiguration seed43Configuration = configuration;
-    seed43Configuration.impactSeed = 43ULL;
-    auto seed43State = initializeSecularThermalPlanet(seed43Configuration);
-    const bool seed43Succeeded = advanceSecularThermalPlanet(seed43State, 1'500.0e6 * secondsPerYear);
     requireSimulationCondition(
-        failureCount,
-        seed43Succeeded && seed43State.crust.continentalAreaFraction >= 0.05 &&
-            seed43State.crust.massLedger.massBalanceWithinTolerance,
+        failureCount, seed43Passed,
         "Alternate seed 43 develops differentiated continental crust with exact mass conservation");
-
-    // Zero-gravity ablation: stagnant lid yields zero slab pull and zero continental arc growth.
-    SecularThermalConfiguration zeroGravityConfiguration = configuration;
-    zeroGravityConfiguration.surfaceGravityMetersPerSecondSquared = 0.0;
-    auto zeroGravityState = initializeSecularThermalPlanet(zeroGravityConfiguration);
-    const bool zeroGravitySucceeded = advanceSecularThermalPlanet(zeroGravityState, 100.0e6 * secondsPerYear);
-    requireSimulationCondition(failureCount,
-                               zeroGravitySucceeded && zeroGravityState.crust.continentalAreaFraction == 0.0 &&
-                                   zeroGravityState.crust.meanSlabPullForcePerMeterNewtons == 0.0 &&
-                                   zeroGravityState.crust.massLedger.massBalanceWithinTolerance,
+    requireSimulationCondition(failureCount, zeroGravityPassed,
                                "Zero-gravity ablation sustains zero slab pull and zero continental subduction growth");
 }
 

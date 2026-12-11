@@ -1,8 +1,8 @@
 #pragma once
 
-#include "math/type/Vector3Double.hpp"
-#include "sphere/type/DelaunayBarycentricLocation.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "math/schema/Vector3Double.hpp"
+#include "sphere/schema/DelaunayBarycentricLocation.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 namespace derivean::simulation::sphere {
 

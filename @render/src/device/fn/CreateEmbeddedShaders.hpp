@@ -1,7 +1,7 @@
 #pragma once
 
-#include "device/type/ComputePipelineSpecification.hpp"
-#include "device/type/ShaderLoadSpecification.hpp"
+#include "device/schema/ComputePipelineSpecification.hpp"
+#include "device/schema/ShaderLoadSpecification.hpp"
 
 #include <SDL3/SDL_gpu.h>
 

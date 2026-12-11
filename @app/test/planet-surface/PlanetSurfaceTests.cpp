@@ -259,8 +259,9 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
 
     constexpr double sunriseAltitude = 0.001;
     const glm::vec3 sunriseDirection(glm::normalize(-explorer.east + std::tan(sunriseAltitude) * explorer.up));
-    const int clearSunrise = sampleWallAtSolarElevation(std::tan(sunriseAltitude));
     skyLayout.eclipseGeometry = centerSolarShadowOn(wallPosition, sunriseDirection);
+    skyLayout.solarDiscAndEclipseModes.w = 0.0f;
+    const int clearSunrise = sampleWallAtSolarElevation(std::tan(sunriseAltitude));
     skyLayout.solarDiscAndEclipseModes.w = 1.0f;
     const auto sampleHorizonOccultation = [&](double lunarAltitude) {
         const auto lunarDirection = glm::normalize(-explorer.east + std::tan(lunarAltitude) * explorer.up);
@@ -272,11 +273,27 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     };
     const int hiddenOccultation = sampleHorizonOccultation(-0.00472);
     const int visibleOccultation = sampleHorizonOccultation(0.0030);
+    const auto sampleHorizonDiscWall = [&](double solarAltitudeRadians) {
+        const glm::vec3 direction(glm::normalize(-explorer.east + std::tan(solarAltitudeRadians) * explorer.up));
+        skyLayout.eclipseGeometry = centerSolarShadowOn(wallPosition, direction);
+        skyLayout.solarDiscAndEclipseModes.w = 0.0f;
+        return sampleWallAtSolarElevation(std::tan(solarAltitudeRadians));
+    };
+    const int justAboveHorizonWall = sampleHorizonDiscWall(0.0001);
+    const int justBelowHorizonWall = sampleHorizonDiscWall(-0.0001);
+    const int strictlyBelowDiscHorizonWall = sampleHorizonDiscWall(-0.006);
     skyLayout = previewSkyLayout;
+    const bool smoothHorizonDiscTransition = justAboveHorizonWall > nightWall + 10 &&
+                                             justBelowHorizonWall > nightWall + 10 &&
+                                             std::abs(justAboveHorizonWall - justBelowHorizonWall) <= 6 &&
+                                             std::abs(strictlyBelowDiscHorizonWall - nightWall) <= 1;
     const bool clipsOccultation = hiddenOccultation >= 0 && std::abs(clearSunrise - hiddenOccultation) <= 1 &&
-                                  visibleOccultation >= 0 && visibleOccultation < clearSunrise - 15;
-    std::printf("[planet-surface-eclipse-horizon] Wall clear %d, hidden overlap %d, visible overlap %d (%s).\n",
-                clearSunrise, hiddenOccultation, visibleOccultation, clipsOccultation ? "PASS" : "FAIL");
+                                  visibleOccultation >= 0 && visibleOccultation < clearSunrise - 15 &&
+                                  smoothHorizonDiscTransition;
+    std::printf("[planet-surface-eclipse-horizon] Wall clear %d, hidden overlap %d, visible overlap %d, "
+                "horizon +/-0.0001/-0.006 rad %d/%d/%d (%s).\n",
+                clearSunrise, hiddenOccultation, visibleOccultation, justAboveHorizonWall, justBelowHorizonWall,
+                strictlyBelowDiscHorizonWall, clipsOccultation ? "PASS" : "FAIL");
     if (!clipsOccultation) {
         return false;
     }

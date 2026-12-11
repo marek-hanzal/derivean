@@ -1,8 +1,8 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
-#include "astronomy/type/PlanetaryAstronomyState.hpp"
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "astronomy/schema/PlanetaryAstronomyState.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "astronomy/fn/TidalSpin.hpp"

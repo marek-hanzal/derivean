@@ -1,6 +1,6 @@
 #pragma once
 
-#include "orbit/time/type/DesktopTimeControl.hpp"
+#include "orbit/time/schema/DesktopTimeControl.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"

@@ -15,7 +15,6 @@
 namespace derivean::simulation::test {
 
 int runEclipseAstronomyTests();
-int runLunarSurfaceLightTests();
 
 int runLunarAstronomyTests() {
     using namespace astronomy;
@@ -68,7 +67,7 @@ int runLunarAstronomyTests() {
     const bool phases = verifyPhases(reference, young.moon.siderealPeriodSeconds) &&
                         verifyPhases(modernConfiguration, modern.moon.siderealPeriodSeconds);
 
-    const double deepEpoch = 4.5e9 * chronology::secondsPerJulianYear;
+    const double deepEpoch = 4.568e9 * chronology::secondsPerJulianYear;
     const auto sameInstant = evaluatePlanetSkyAstronomy(reference, {deepEpoch, 0.01});
     const auto splitAgain = evaluatePlanetSkyAstronomy(reference, {deepEpoch + 32.0, -31.99});
     const auto nextFrame = evaluatePlanetSkyAstronomy(reference, {deepEpoch, 0.01 + 1.0 / 60.0});
@@ -96,7 +95,7 @@ int runLunarAstronomyTests() {
                 topocentricParallaxRadians * radiansToDiameterDegrees / 2.0, young.moon.siderealPeriodSeconds / 3600.0,
                 modern.moon.siderealPeriodSeconds / chronology::secondsPerJulianDay, phases, precision, orientation,
                 projection);
-    return (passed ? 0 : 1) + runEclipseAstronomyTests() + runLunarSurfaceLightTests();
+    return (passed ? 0 : 1) + runEclipseAstronomyTests();
 }
 
 } // namespace derivean::simulation::test

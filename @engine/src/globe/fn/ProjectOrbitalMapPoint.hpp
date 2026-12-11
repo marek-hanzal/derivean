@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera/type/CameraState.hpp"
+#include "camera/schema/CameraState.hpp"
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>

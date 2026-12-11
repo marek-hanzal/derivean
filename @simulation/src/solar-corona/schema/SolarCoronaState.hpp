@@ -1,6 +1,6 @@
 #pragma once
 
-#include "math/type/Vector3Double.hpp"
+#include "math/schema/Vector3Double.hpp"
 #include "solar-corona/schema/SolarCoronaDensityModel.hpp"
 
 namespace derivean::simulation::astronomy {

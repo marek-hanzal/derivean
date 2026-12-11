@@ -1,7 +1,7 @@
 #pragma once
 
 #include "secular-thermal/schema/CompactConvectionEdge.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstddef>
 #include <cstdint>

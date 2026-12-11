@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera/type/CameraState.hpp"
+#include "camera/schema/CameraState.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
 

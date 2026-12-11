@@ -2,7 +2,7 @@
 #include "SimulationTestSupport.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>

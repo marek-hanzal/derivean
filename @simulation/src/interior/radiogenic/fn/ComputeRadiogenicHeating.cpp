@@ -1,5 +1,5 @@
 #include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
-#include "interior/type/PlanetInteriorConfiguration.hpp"
+#include "interior/schema/PlanetInteriorConfiguration.hpp"
 
 #include <algorithm>
 #include <array>

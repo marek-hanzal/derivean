@@ -10,7 +10,7 @@
 #include "secular-thermal/fn/SummarizeSecularThermalPlanet.hpp"
 #include "secular-thermal/schema/MantleConvectionWorkspace.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include <array>
 #include <cmath>
@@ -106,9 +106,9 @@ void verifyGeologicalEonWaypointsAndPerStepConservation(int& failureCount) {
 
     constexpr std::array<WaypointTarget, 5U> waypoints{{
         {1.0e7, chronology::GeologicalEon::Hadean},
-        {5.0e8, chronology::GeologicalEon::Archean},
+        {6.0e8, chronology::GeologicalEon::Archean},
         {2.5e9, chronology::GeologicalEon::Proterozoic},
-        {4.0e9, chronology::GeologicalEon::Phanerozoic},
+        {4.1e9, chronology::GeologicalEon::Phanerozoic},
         {chronology::planetGenerationYears, chronology::GeologicalEon::Phanerozoic},
     }};
 
@@ -147,7 +147,7 @@ void verifyGeologicalEonWaypointsAndPerStepConservation(int& failureCount) {
                                        snapshots[2U].mantleTemperatureKelvin > snapshots[3U].mantleTemperatureKelvin &&
                                        snapshots[3U].mantleTemperatureKelvin > snapshots[4U].mantleTemperatureKelvin;
 
-    std::printf("[secular-validation] L=4 eons: T_u(10Myr/0.5/2.5/4.0/4.5Gyr)=%.0f/%.0f/%.0f/%.0f/%.0f K, "
+    std::printf("[secular-validation] L=4 eons: T_u(10Myr/0.6/2.5/4.1/4.568Gyr)=%.0f/%.0f/%.0f/%.0f/%.0f K, "
                 "L1=%.2e, maxStep=%.2e\n",
                 snapshots[0U].mantleTemperatureKelvin, snapshots[1U].mantleTemperatureKelvin,
                 snapshots[2U].mantleTemperatureKelvin, snapshots[3U].mantleTemperatureKelvin,
@@ -214,7 +214,7 @@ void verifyMultiSeedAndPerturbationSelfRegulation(int& failureCount) {
     };
 
     // Temperature-dependent viscosity self-regulation (Tozer 1972): verify exact +/-150 K Year-0 offsets in both
-    // shells, hotter-state heat-loss response, and >10x damping of the initial 300 K gap by 4.5 Gyr.
+    // shells, hotter-state heat-loss response, and >10x damping of the initial 300 K gap by 4.568 Gyr.
     const auto baselineYearZero =
         initializeSecularThermalPlanet({.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel});
     auto colderState = buildShiftedYearZeroPlanet(-150.0);
@@ -246,16 +246,17 @@ void verifyMultiSeedAndPerturbationSelfRegulation(int& failureCount) {
         std::abs(hotterState.meanMantlePotentialTemperatureKelvin - colderState.meanMantlePotentialTemperatureKelvin);
     const double finalLowerGapKelvin = std::abs(hotterState.meanLowerMantlePotentialTemperatureKelvin -
                                                 colderState.meanLowerMantlePotentialTemperatureKelvin);
-    std::printf("[secular-validation] +/-150 K perturbation (Tozer 1972) -> 4.5 Gyr gap = %.2f K upper / %.2f K lower "
-                "(cold=%.1f K, hot=%.1f K)\n",
-                finalUpperGapKelvin, finalLowerGapKelvin, colderState.meanMantlePotentialTemperatureKelvin,
-                hotterState.meanMantlePotentialTemperatureKelvin);
+    std::printf(
+        "[secular-validation] +/-150 K perturbation (Tozer 1972) -> 4.568 Gyr gap = %.2f K upper / %.2f K lower "
+        "(cold=%.1f K, hot=%.1f K)\n",
+        finalUpperGapKelvin, finalLowerGapKelvin, colderState.meanMantlePotentialTemperatureKelvin,
+        hotterState.meanMantlePotentialTemperatureKelvin);
     requireSimulationCondition(
         failureCount,
         initialPerturbationVerified && bothPerturbedAdvanced && finalUpperGapKelvin < 0.1 * initialUpperGapKelvin &&
             finalLowerGapKelvin < 0.1 * initialLowerGapKelvin && hasValidPresentDayBenchmarks(colderState) &&
             hasValidPresentDayBenchmarks(hotterState),
-        "Tozer (1972) viscosity self-regulation damps verified +/-150 K Year-0 perturbation by >10x at 4.5 Gyr");
+        "Tozer (1972) viscosity self-regulation damps verified +/-150 K Year-0 perturbation by >10x at 4.568 Gyr");
 }
 
 } // namespace

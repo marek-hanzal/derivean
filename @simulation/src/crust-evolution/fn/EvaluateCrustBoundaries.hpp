@@ -2,7 +2,7 @@
 
 #include "crust-evolution/schema/CrustPlanetState.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "tectonic-plates/schema/PlateEdgeCrustForcing.hpp"
 #include "tectonic-plates/schema/TectonicPlatePlanetState.hpp"
 

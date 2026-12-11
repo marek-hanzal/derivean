@@ -2,8 +2,8 @@
 #include "SimulationTestSupport.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "astronomy/type/PlanetaryAstronomyState.hpp"
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "astronomy/schema/PlanetaryAstronomyState.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -23,8 +23,8 @@ int runAstronomyOrbitalAndTidalSpinTests() {
             astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, 500.0e6 * testSecondsPerSiderealYear);
         const auto twoPointFiveBillionYearsState =
             astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, 2.5e9 * testSecondsPerSiderealYear);
-        const auto presentState =
-            astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, 4.5e9 * testSecondsPerSiderealYear);
+        const auto presentState = astronomy::evaluatePlanetaryAstronomy(
+            orbitConfiguration, orbitConfiguration.tidalCalibrationHorizonSeconds);
 
         const double totalMass = orbitConfiguration.earthMassKilograms + orbitConfiguration.moonMassKilograms;
         const double reducedMass =

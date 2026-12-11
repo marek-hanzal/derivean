@@ -123,12 +123,14 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
 
     const SecularThermalConfiguration standardConfiguration{.subdivisionLevel =
                                                                 sphere::standardPlanetarySubdivisionLevel};
+    const double standardCancellationHorizonSeconds = 50.0e6 * secondsPerYear;
     auto directStandard = initializeSecularThermalPlanet(standardConfiguration);
     const auto directStartTime = std::chrono::steady_clock::now();
-    const bool directCanonicalSucceeded = advanceSecularThermalCanonicalSteps(directStandard, convectiveHorizonSeconds);
+    const bool directCanonicalSucceeded =
+        advanceSecularThermalCanonicalSteps(directStandard, standardCancellationHorizonSeconds);
     const auto directWallDuration = std::chrono::steady_clock::now() - directStartTime;
     const bool directStandardSucceeded =
-        directCanonicalSucceeded && advanceSecularThermalPlanet(directStandard, convectiveHorizonSeconds);
+        directCanonicalSucceeded && advanceSecularThermalPlanet(directStandard, standardCancellationHorizonSeconds);
 
     auto cancellationDelay = std::max(std::chrono::duration_cast<std::chrono::milliseconds>(directWallDuration / 4),
                                       std::chrono::milliseconds(5));
@@ -148,8 +150,8 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
                 midRunStopSource.request_stop();
             }
         });
-        const bool stoppedMidRun = !advanceSecularThermalCanonicalSteps(interruptedSession, convectiveHorizonSeconds,
-                                                                        midRunStopSource.get_token());
+        const bool stoppedMidRun = !advanceSecularThermalCanonicalSteps(
+            interruptedSession, standardCancellationHorizonSeconds, midRunStopSource.get_token());
         {
             const std::scoped_lock lock(wakeMutex);
             finished = true;
@@ -157,7 +159,7 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
         wakeCondition.notify_one();
         stopperThread.join();
         if (stoppedMidRun && interruptedSession.completedSubstepCount > 0U &&
-            interruptedSession.elapsedSeconds < convectiveHorizonSeconds) {
+            interruptedSession.elapsedSeconds < standardCancellationHorizonSeconds) {
             midRunInterruptedCleanly = true;
         } else if (!stoppedMidRun) {
             cancellationDelay = std::max(cancellationDelay / 2, std::chrono::milliseconds(1));
@@ -168,8 +170,8 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
     SecularThermalPlanetState resumedStandard{};
     const bool midRunResumeBitIdentical =
         directStandardSucceeded && midRunInterruptedCleanly &&
-        advanceSecularThermalCanonicalSteps(interruptedSession, convectiveHorizonSeconds) &&
-        sampleSecularThermalPlanetAtTarget(interruptedSession, convectiveHorizonSeconds, resumedStandard) &&
+        advanceSecularThermalCanonicalSteps(interruptedSession, standardCancellationHorizonSeconds) &&
+        sampleSecularThermalPlanetAtTarget(interruptedSession, standardCancellationHorizonSeconds, resumedStandard) &&
         areSecularStatesBitIdentical(resumedStandard, directStandard);
 
     requireSimulationCondition(

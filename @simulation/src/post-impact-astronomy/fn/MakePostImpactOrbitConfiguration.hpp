@@ -1,6 +1,6 @@
 #pragma once
 
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 
 #include <cmath>
@@ -16,6 +16,7 @@ namespace derivean::simulation::astronomy {
     constexpr double decemberSolsticeRadians = -std::numbers::pi / 2.0;
     const double generationOrbitRemainderSeconds =
         std::fmod(chronology::planetGenerationEnd.epochSeconds, tropicalYearSeconds);
+    configuration.solarMainSequenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds;
     configuration.tidalCalibrationHorizonSeconds = chronology::planetGenerationEnd.epochSeconds;
     configuration.orbitalPeriodSeconds = tropicalYearSeconds;
     configuration.initialOrbitalLongitudeRadians =

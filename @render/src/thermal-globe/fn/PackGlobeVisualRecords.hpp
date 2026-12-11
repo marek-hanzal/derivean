@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "thermal-globe/schema/GlobeCellVisualRecord.hpp"
 #include "thermal-globe/schema/GlobeEdgeOverlayRecord.hpp"

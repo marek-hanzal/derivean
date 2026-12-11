@@ -1,6 +1,6 @@
 #pragma once
 
-#include "math/type/Vector3Double.hpp"
+#include "math/schema/Vector3Double.hpp"
 
 namespace derivean::simulation::secularThermal {
 

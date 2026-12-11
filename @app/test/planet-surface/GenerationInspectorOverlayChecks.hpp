@@ -1,8 +1,8 @@
 #pragma once
 
 #include "SecularOverlayPaletteChecks.hpp"
-#include "astronomy/type/PlanetaryAstronomyState.hpp"
-#include "input/type/DesktopViewport.hpp"
+#include "astronomy/schema/PlanetaryAstronomyState.hpp"
+#include "input/schema/DesktopViewport.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-session/fn/BuildProbedPlanetCell.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
@@ -44,11 +44,11 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         .meanGeothermalHeatFluxWattsPerSquareMeter = 0.0792,
         .totalGeothermalPowerWatts = 40.4e12,
         .meanMantleMeltFraction = 0.0,
-        .radiogenicPowerWatts = 21.2e12,
+        .radiogenicPowerWatts = 20.9e12,
         .coreMantleBoundaryTemperatureKelvin = 3935.8,
         .coreMantleBoundaryTotalPowerWatts = 12.2e12,
         .innerCoreRadiusMeters = 1218100.0,
-        .solarConstantWattsPerSquareMeter = 1352.9,
+        .solarConstantWattsPerSquareMeter = 1361.0,
         .rootMeanSquareMantleSpeedMetersPerSecond = 5.0e-10,
         .maximumMantleSpeedMetersPerSecond = 1.0e-9,
         .maximumMantleUpwellingVelocityMetersPerSecond = 1.4e-9,

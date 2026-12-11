@@ -1,7 +1,7 @@
 #pragma once
 
 #include "planet-event/schema/PlanetEvent.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include <cstdint>
 #include <nlohmann/json_fwd.hpp>

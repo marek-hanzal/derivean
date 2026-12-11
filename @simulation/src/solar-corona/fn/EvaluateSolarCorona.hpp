@@ -1,7 +1,7 @@
 #pragma once
 
 #include "solar-corona/schema/SolarCoronaState.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 namespace derivean::simulation::astronomy {
 

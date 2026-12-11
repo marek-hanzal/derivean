@@ -1,7 +1,7 @@
 #pragma once
 
-#include "runner/type/GpuContractContext.hpp"
-#include "runner/type/GpuContractResults.hpp"
+#include "runner/schema/GpuContractContext.hpp"
+#include "runner/schema/GpuContractResults.hpp"
 
 namespace derivean::application::test {
 

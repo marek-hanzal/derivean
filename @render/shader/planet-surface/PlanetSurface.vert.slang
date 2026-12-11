@@ -99,7 +99,7 @@ PlanetSurfaceVertexOutput drawSurfaceRoof(float2 grid, float2 coarseChordOffset,
 }
 
 [shader("vertex")]
-PlanetSurfaceVertexOutput vsMain(uint vertexIdentifier : SV_VertexID, uint instanceIdentifier : SV_InstanceID) {
+PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint instanceIdentifier : SV_InstanceID) {
     const int cellsPerChunkSide = int(uniforms.localSunAndCellsPerSide.w);
     const float radius = uniforms.eyeMetersAndRadius.w;
     if (uniforms.surfaceGrid.w == 2u) return drawRegionalWall(vertexIdentifier, instanceIdentifier, radius);

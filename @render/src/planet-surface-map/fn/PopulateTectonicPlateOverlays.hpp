@@ -2,7 +2,7 @@
 
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 namespace derivean::render::world {
 

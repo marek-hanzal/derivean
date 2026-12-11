@@ -1,6 +1,6 @@
 #include "planet-surface/fn/BuildPlanetSurfaceMcpTools.hpp"
 
-#include "orbit/time/type/DesktopTimeControl.hpp"
+#include "orbit/time/schema/DesktopTimeControl.hpp"
 #include "planet-cell-mcp/fn/QueryPlanetCellsMcp.hpp"
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
 #include "planet-event-mcp/fn/ReadPlanetEventsMcp.hpp"

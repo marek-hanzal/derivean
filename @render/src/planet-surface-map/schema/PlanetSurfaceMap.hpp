@@ -2,7 +2,7 @@
 
 #include "crust-evolution/schema/CrustBoundaryRole.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "tectonic-plates/schema/PlateBoundaryKind.hpp"
 
 #include <cstdint>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "sphere/constant/PlanetaryGridResolution.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
 #include <memory>

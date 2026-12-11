@@ -217,7 +217,7 @@
                 </div>
                 <div class="generation-banner-footer">
                     <span class="surface-clock-status">Seed <span id="generation-banner-seed" class="metric-value"></span> · Elapsed <span id="generation-banner-wall-time" class="metric-value"></span></span>
-                    <span id="generation-banner-status" class="surface-clock-status">Drag to orbit · Scroll to zoom · Landing unlocks at 4.50 billion years</span>
+                    <span id="generation-banner-status" class="surface-clock-status">Drag to orbit · Scroll to zoom · Landing unlocks at 4.568 billion years</span>
                     <button id="retry-planet-generation" class="time-jump-button landing-confirm-button" style="display: none;">Retry generation</button>
                 </div>
             </div>

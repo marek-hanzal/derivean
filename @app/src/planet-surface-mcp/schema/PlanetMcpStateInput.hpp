@@ -7,7 +7,7 @@
 #include "planet-session/schema/PlanetSessionStage.hpp"
 #include "planet-session/schema/ProbedPlanetCell.hpp"
 #include "planet-surface-astronomy/schema/SurfaceSkyObservation.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include <cstddef>
 #include <cstdint>

@@ -51,8 +51,10 @@ const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double dura
     }
     session.runningClock = false;
     session.targetClock = *next;
+    session.liveAdvancePublicationStepSeconds = computeLiveTimelapsePublicationStepSeconds(durationSeconds);
     session.advancing = true;
-    requestPlanetCooling(session, nextPlanetAdvancePublication(session.confirmedClock, session.targetClock));
+    requestPlanetCooling(session, nextPlanetAdvancePublication(session.confirmedClock, session.targetClock,
+                                                               session.liveAdvancePublicationStepSeconds));
     return nullptr;
 }
 
@@ -74,6 +76,7 @@ void resetPlanetToOrigin(PlanetSurfaceSessionState& session, bool refreshPlanet)
     ++session.worldRunIdentifier;
     ++session.snapshotRevision;
     session.targetClock = session.confirmedClock = {};
+    session.liveAdvancePublicationStepSeconds = minimumLiveTimelapsePublicationSeconds;
     publishPlanetCoolingSnapshot(session, session.initialSecularThermalState, refreshPlanet);
     synchronizePlanetAstronomy(session);
     session.runningClock = session.computing = session.failed = session.advancing = false;
@@ -161,7 +164,8 @@ void pollPlanetCoolingWorker(PlanetSurfaceSessionState& session) {
 
 void advanceLivePlanetClock(PlanetSurfaceSessionState& session, double realSeconds) {
     if (session.advancing && !session.computing) {
-        requestPlanetCooling(session, nextPlanetAdvancePublication(session.confirmedClock, session.targetClock));
+        requestPlanetCooling(session, nextPlanetAdvancePublication(session.confirmedClock, session.targetClock,
+                                                                   session.liveAdvancePublicationStepSeconds));
     } else if (session.runningClock) {
         constexpr double maximumLiveCatchUpLagSeconds = 5.0;
         const SimulationClock& liveBaselineClock = session.computing ? session.requestedClock : session.confirmedClock;

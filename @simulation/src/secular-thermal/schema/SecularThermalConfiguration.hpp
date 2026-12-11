@@ -1,7 +1,7 @@
 #pragma once
 
 #include "gravity/constant/StandardGravity.hpp"
-#include "interior/type/PlanetInteriorConfiguration.hpp"
+#include "interior/schema/PlanetInteriorConfiguration.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 

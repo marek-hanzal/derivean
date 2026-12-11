@@ -1,6 +1,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
-#include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "astronomy/schema/PlanetaryAstronomyState.hpp"
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
 #include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"

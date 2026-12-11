@@ -1,6 +1,6 @@
 #pragma once
 
-#include "input/type/DesktopViewport.hpp"
+#include "input/schema/DesktopViewport.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"

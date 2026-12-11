@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mcp/type/McpTools.hpp"
+#include "mcp/schema/McpTools.hpp"
 
 #include <nlohmann/json.hpp>
 

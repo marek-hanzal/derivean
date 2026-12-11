@@ -1,6 +1,6 @@
 #pragma once
 
-#include "threading/type/ThreadQualityOfService.hpp"
+#include "threading/schema/ThreadQualityOfService.hpp"
 
 namespace derivean::engine::threading {
 

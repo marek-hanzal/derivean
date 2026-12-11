@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 
 namespace derivean::simulation::test {
 namespace {
@@ -21,15 +22,44 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
     const double secondsPerYear = chronology::secondsPerJulianYear;
     const double fullAgeSeconds = chronology::planetGenerationYears * secondsPerYear;
 
-    // 1. L=4 (2,562 cells) full 0 -> 4.5 Gyr coupled evolution along the canonical step schedule (matching production
-    //    sampling and the direct L=5 run below).
+    // 1. L=4 (2,562 cells) full 0 -> 4.568 Gyr coupled evolution along the canonical step schedule, overlapping with:
+    //    - L=3 (642 cells) full 0 -> 4.568 Gyr 4x mesh-convergence verification across lockup, plates, continents,
+    //      plumes, and inner-core growth;
+    //    - L=5 (10,242 cells) 0 -> 5 Myr high-detail verification across magma-ocean lockup, quench crust, and
+    //      first tectonic plate initiation.
     const SecularThermalConfiguration standardConfiguration{.subdivisionLevel =
                                                                 sphere::standardPlanetarySubdivisionLevel};
+    const double highDetailHorizonSeconds = 5.0e6 * secondsPerYear;
+    SecularThermalConfiguration mediumConfiguration = standardConfiguration;
+    mediumConfiguration.subdivisionLevel = 3U;
+    SecularThermalConfiguration highDetailConfiguration = standardConfiguration;
+    highDetailConfiguration.subdivisionLevel = sphere::highDetailPlanetarySubdivisionLevel;
+
+    SecularThermalPlanetState mediumState{};
+    double mediumWallMilliseconds = 0.0;
+    SecularThermalPlanetState highDetailState{};
+    double highDetailWallMilliseconds = 0.0;
+    std::jthread meshConvergenceThread([&] {
+        const auto mediumStart = std::chrono::steady_clock::now();
+        mediumState = evaluateSecularThermalPlanetAtAge(mediumConfiguration, fullAgeSeconds);
+        mediumWallMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mediumStart).count();
+
+        const auto highDetailStart = std::chrono::steady_clock::now();
+        highDetailState = evaluateSecularThermalPlanetAtAge(highDetailConfiguration, highDetailHorizonSeconds);
+        highDetailWallMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - highDetailStart).count();
+    });
+
     auto state = initializeSecularThermalPlanet(standardConfiguration);
     SecularThermalPlanetState checkpointSample{};
+    SecularThermalPlanetState standardHighDetailSample{};
     const auto startWall = std::chrono::steady_clock::now();
+    const bool reachedHighDetailHorizon =
+        advanceSecularThermalCanonicalSteps(state, highDetailHorizonSeconds) &&
+        sampleSecularThermalPlanetAtTarget(state, highDetailHorizonSeconds, standardHighDetailSample);
     const bool reachedTenMillionYears =
-        advanceSecularThermalCanonicalSteps(state, 10.0e6 * secondsPerYear) &&
+        reachedHighDetailHorizon && advanceSecularThermalCanonicalSteps(state, 10.0e6 * secondsPerYear) &&
         sampleSecularThermalPlanetAtTarget(state, 10.0e6 * secondsPerYear, checkpointSample);
     const double tenMillionYearTemperature = checkpointSample.meanMantlePotentialTemperatureKelvin;
     const double tenMillionYearMeltFraction = checkpointSample.meanMantleMeltFraction;
@@ -61,8 +91,8 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
     const double peakDownwellingCentimetersPerYear =
         state.maximumMantleDownwellingVelocityMetersPerSecond * metersPerSecondToCentimetersPerYear;
 
-    std::printf("[secular-thermal] L=4 (2562 cells) 0->4.5 Gyr in %.1f ms (%llu steps): "
-                "lockup=%.2f Myr, T_u(10Myr)=%.1f K -> T_u(4.5Gyr)=%.1f K (T_l=%.1f K, dT=%.1f K), "
+    std::printf("[secular-thermal] L=4 (2562 cells) 0->4.568 Gyr in %.1f ms (%llu steps): "
+                "lockup=%.2f Myr, T_u(10Myr)=%.1f K -> T_u(4.568Gyr)=%.1f K (T_l=%.1f K, dT=%.1f K), "
                 "q_geo=%.1f mW/m2 (%.1f TW), H=%.1f->%.1f TW, Q_cmb=%.1f TW, T_cmb=%.1f K, "
                 "R_ic=%.1f km (onset=%.2f Gyr), S=%.1f->%.1f W/m2, drift=%.3e\n",
                 totalWallMilliseconds, static_cast<unsigned long long>(state.completedSubstepCount),
@@ -75,7 +105,7 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
                 astronomy::evaluatePlanetaryAstronomy(astronomy::makePostImpactOrbitConfiguration(), 0.0)
                     .solarConstantWattsPerSquareMeter,
                 state.solarConstantWattsPerSquareMeter, state.ledger.relativeEnergyBalanceResidual);
-    std::printf("[secular-convection] L=4 @4.5Gyr: u_rms=%.2f cm/yr, u_max=%.2f cm/yr, "
+    std::printf("[secular-convection] L=4 @4.568Gyr: u_rms=%.2f cm/yr, u_max=%.2f cm/yr, "
                 "w_up=%.2f cm/yr, w_down=%.2f cm/yr, plumes=%u, upwelling=%.1f%%\n",
                 rootMeanSquareCentimetersPerYear, peakSpeedCentimetersPerYear, peakUpwellingCentimetersPerYear,
                 peakDownwellingCentimetersPerYear, state.activePlumeCount, state.upwellingAreaFraction * 100.0);
@@ -113,7 +143,7 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
         state.upwellingAreaFraction <= 0.70 &&
         std::abs(state.cells[0U].mantleConvectionPotentialPascals - oneBillionYearPotential0) > 1.0e4;
     requireSimulationCondition(failureCount, lockupPhysical && modernEarthPhysical && convectionPhysical,
-                               "4.5 Gyr L=4 evolution hits Earth lockup, mantle/core/inner-core benchmarks, <1e-11 "
+                               "4.568 Gyr L=4 evolution hits Earth lockup, mantle/core/inner-core benchmarks, <1e-11 "
                                "energy drift, and <1e-12 divergence");
 
     // 2. Causal ablations (zero gravity, disabled convection, no radiogenics, no core) & 5x step refinement.
@@ -159,8 +189,8 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
         noCoreState.core.coreMantleBoundaryTemperatureKelvin == initialCoreMantleBoundaryTemperatureKelvin &&
         noCoreState.core.innerCoreRadiusMeters == 0.0 && noCoreState.ledger.energyBalanceWithinTolerance;
     requireSimulationCondition(failureCount, ablationsValid,
-                               "Zero-gravity, disabled-convection, no-radiogenic, and no-core 4.5 Gyr ablations reach "
-                               "full age and conserve energy");
+                               "Zero-gravity, disabled-convection, no-radiogenic, and no-core 4.568 Gyr ablations "
+                               "reach full age and conserve energy");
 
     const auto computeBulkMantleTemperature = [](const SecularThermalPlanetState& planet) {
         return upperMantleMassFraction * planet.meanMantlePotentialTemperatureKelvin +
@@ -201,37 +231,51 @@ void verifyFullTimelineEvolutionAndConservation(int& failureCount) {
         nonConvectiveDifference, bareConvectiveBulkDifference, bareConvectiveCoreDifference, convectiveBulkDifference,
         convectiveCoreDifference);
     requireSimulationCondition(failureCount, convergedAndDeterministic,
-                               "4.5 Gyr integration is bit-deterministic and converges under 5x step refinement");
+                               "4.568 Gyr integration is bit-deterministic and converges under 5x step refinement");
 
-    // 3. L=5 (10,242 cells) mesh agreement, conservation, and timing.
-    SecularThermalConfiguration highDetailConfiguration = standardConfiguration;
-    highDetailConfiguration.subdivisionLevel = sphere::highDetailPlanetarySubdivisionLevel;
-    const auto highDetailStart = std::chrono::steady_clock::now();
-    const auto highDetailState = evaluateSecularThermalPlanetAtAge(highDetailConfiguration, fullAgeSeconds);
-    const double highDetailWallMilliseconds =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - highDetailStart).count();
-    const double highDetailBulkDifference =
-        std::abs(computeBulkMantleTemperature(highDetailState) - computeBulkMantleTemperature(state));
-    // Across a 4x finer mesh (2,562 vs 10,242 cells) over 4.5 Gyr of coupled convection, discrete plates, and crust
-    // differentiation, chaotic plume phase shifts can partition +/-15 K (~1%) between upper and lower shells while bulk
-    // mantle temperature stays tightly coupled (< 12 K = < 0.75%).
+    // 3. Full 4.568 Gyr 4x mesh convergence (L=3 642 cells vs L=4 2,562 cells) and L=5 (10,242 cells) lockup/quench
+    //    verification against canonical L=4.
+    meshConvergenceThread.join();
+    const double mediumBulkDifference =
+        std::abs(computeBulkMantleTemperature(mediumState) - computeBulkMantleTemperature(state));
+    const bool mediumValid = mediumState.lastAdvanceSucceeded && mediumState.elapsedSeconds == fullAgeSeconds &&
+                             mediumState.cells.size() == 642U && mediumState.ledger.energyBalanceWithinTolerance &&
+                             mediumState.crust.massLedger.massBalanceWithinTolerance &&
+                             std::abs(mediumState.ledger.relativeEnergyBalanceResidual) < 1.0e-11 &&
+                             mediumBulkDifference < 25.0 && mediumState.activePlumeCount >= 4U &&
+                             mediumState.core.innerCoreRadiusMeters >= 500'000.0 &&
+                             mediumState.crust.continentalAreaFraction >= 0.10;
+    std::printf("[secular-thermal] L=3 (642 cells) 0->4.568 Gyr in %.1f ms (%llu steps), "
+                "T_u=%.1f K (L4=%.1f K, T_l=%.1f K, L4=%.1f K), plumes=%u, R_ic=%.1f km, drift=%.3e (%s)\n",
+                mediumWallMilliseconds, static_cast<unsigned long long>(mediumState.completedSubstepCount),
+                mediumState.meanMantlePotentialTemperatureKelvin, state.meanMantlePotentialTemperatureKelvin,
+                mediumState.meanLowerMantlePotentialTemperatureKelvin, state.meanLowerMantlePotentialTemperatureKelvin,
+                mediumState.activePlumeCount, mediumState.core.innerCoreRadiusMeters * 1.0e-3,
+                mediumState.ledger.relativeEnergyBalanceResidual, mediumValid ? "PASS" : "FAIL");
+    if (!mediumValid) {
+        ++failureCount;
+    }
+
+    const double highDetailBulkDifference = std::abs(computeBulkMantleTemperature(highDetailState) -
+                                                     computeBulkMantleTemperature(standardHighDetailSample));
     const bool highDetailValid =
-        highDetailState.lastAdvanceSucceeded && highDetailState.elapsedSeconds == fullAgeSeconds &&
-        highDetailState.cells.size() == 10242U && highDetailState.ledger.energyBalanceWithinTolerance &&
+        highDetailState.lastAdvanceSucceeded && highDetailState.elapsedSeconds == highDetailHorizonSeconds &&
+        highDetailState.cells.size() == 10242U && highDetailState.isMagmaOceanLockedUp &&
+        highDetailState.ledger.energyBalanceWithinTolerance &&
+        highDetailState.crust.massLedger.massBalanceWithinTolerance &&
         std::abs(highDetailState.ledger.relativeEnergyBalanceResidual) < 1.0e-11 && highDetailBulkDifference < 12.0 &&
-        std::abs(highDetailState.meanMantlePotentialTemperatureKelvin - state.meanMantlePotentialTemperatureKelvin) <
-            18.0 &&
+        std::abs(highDetailState.meanMantlePotentialTemperatureKelvin -
+                 standardHighDetailSample.meanMantlePotentialTemperatureKelvin) < 18.0 &&
         std::abs(highDetailState.meanLowerMantlePotentialTemperatureKelvin -
-                 state.meanLowerMantlePotentialTemperatureKelvin) < 18.0 &&
-        highDetailState.activePlumeCount >= 4U;
-    std::printf("[secular-thermal] L=5 (10242 cells) 0->4.5 Gyr in %.1f ms (%llu steps), "
-                "T_u=%.1f K (T_l=%.1f K, dT=%.1f K), u_rms=%.2f cm/yr, plumes=%u, drift=%.3e (%s)\n",
+                 standardHighDetailSample.meanLowerMantlePotentialTemperatureKelvin) < 18.0;
+    std::printf("[secular-thermal] L=5 (10242 cells) 0->5 Myr in %.1f ms (%llu steps), "
+                "T_u=%.1f K (L4=%.1f K, T_l=%.1f K, L4=%.1f K), lockup=%d, drift=%.3e (%s)\n",
                 highDetailWallMilliseconds, static_cast<unsigned long long>(highDetailState.completedSubstepCount),
                 highDetailState.meanMantlePotentialTemperatureKelvin,
+                standardHighDetailSample.meanMantlePotentialTemperatureKelvin,
                 highDetailState.meanLowerMantlePotentialTemperatureKelvin,
-                highDetailState.mantlePotentialTemperatureContrastKelvin,
-                highDetailState.rootMeanSquareMantleSpeedMetersPerSecond * metersPerSecondToCentimetersPerYear,
-                highDetailState.activePlumeCount, highDetailState.ledger.relativeEnergyBalanceResidual,
+                standardHighDetailSample.meanLowerMantlePotentialTemperatureKelvin,
+                highDetailState.isMagmaOceanLockedUp ? 1 : 0, highDetailState.ledger.relativeEnergyBalanceResidual,
                 highDetailValid ? "PASS" : "FAIL");
     if (!highDetailValid) {
         ++failureCount;

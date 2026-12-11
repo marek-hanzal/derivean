@@ -2,7 +2,7 @@
 
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "math/type/Vector3Double.hpp"
+#include "math/schema/Vector3Double.hpp"
 
 #include <algorithm>
 #include <cmath>

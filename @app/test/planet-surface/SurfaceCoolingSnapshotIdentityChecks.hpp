@@ -85,7 +85,7 @@ evaluateSurfaceCoolingFromFreshSession(SurfaceCoolingRequest request) {
         stopSource.request_stop();
     });
     const auto cancelledFirstSample = sampleSurfaceCooling(
-        cancelledFirstSession, {{4.5e9 * yearSeconds}, baseSeed, standardLevel, 1U}, stopSource.get_token());
+        cancelledFirstSession, {{4.568e9 * yearSeconds}, baseSeed, standardLevel, 1U}, stopSource.get_token());
     canceller.join();
     if (cancelledFirstSample.has_value() || !cancelledFirstSession.canonicalState ||
         !cancelledFirstSession.worldRunIdentifier || *cancelledFirstSession.worldRunIdentifier != 1U) {
@@ -108,7 +108,7 @@ evaluateSurfaceCoolingFromFreshSession(SurfaceCoolingRequest request) {
     }
 
     // Queue a long run-1 step, discard it as on reset/seed switch, and immediately submit run 2 with another seed.
-    worker.request({{4.5e9 * yearSeconds}, baseSeed, coarseLevel, 1U});
+    worker.request({{4.568e9 * yearSeconds}, baseSeed, coarseLevel, 1U});
     std::this_thread::sleep_for(2ms);
     worker.discardPending();
 

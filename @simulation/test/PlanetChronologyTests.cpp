@@ -30,16 +30,16 @@ int runPlanetChronologyTests() {
     const auto oneSecondBefore = [](const time::SimulationClock& boundary) {
         return time::advanceSimulationClock(boundary, -1.0);
     };
-    // Independent absolute ICS 2024 boundary checks (469 / 2,000 / 3,961.2 Myr from 4.500 Gyr horizon).
-    const auto independentArcheanBoundary = clockAtYears(469'000'000.0);
-    const auto independentProterozoicBoundary = clockAtYears(2'000'000'000.0);
-    const auto independentPhanerozoicBoundary = clockAtYears(3'961'200'000.0);
+    // Independent absolute ICS 2024 boundary checks (537 / 2,068 / 4,029.2 Myr from 4.568 Gyr horizon).
+    const auto independentArcheanBoundary = clockAtYears(537'000'000.0);
+    const auto independentProterozoicBoundary = clockAtYears(2'068'000'000.0);
+    const auto independentPhanerozoicBoundary = clockAtYears(4'029'200'000.0);
     const bool eonsValid =
         classifyGeologicalEon(clockAtYears(0.0)) == GeologicalEon::Hadean &&
         geologicalEonName(GeologicalEon::Hadean) == "Hadean" &&
         classifyGeologicalEon(oneSecondBefore(independentArcheanBoundary)) == GeologicalEon::Hadean &&
         classifyGeologicalEon(independentArcheanBoundary) == GeologicalEon::Archean &&
-        classifyGeologicalEon(clockAtYears(480'000'000.0)) == GeologicalEon::Archean &&
+        classifyGeologicalEon(clockAtYears(550'000'000.0)) == GeologicalEon::Archean &&
         geologicalEonName(GeologicalEon::Archean) == "Archean" &&
         classifyGeologicalEon(oneSecondBefore(independentProterozoicBoundary)) == GeologicalEon::Archean &&
         classifyGeologicalEon(independentProterozoicBoundary) == GeologicalEon::Proterozoic &&
@@ -49,13 +49,13 @@ int runPlanetChronologyTests() {
         classifyGeologicalEon(planetGenerationEnd) == GeologicalEon::Phanerozoic &&
         geologicalEonName(GeologicalEon::Phanerozoic) == "Phanerozoic";
     requireCondition(failureCount, eonsValid,
-                     "Geological eon classification matches independent ICS 2024 boundaries (469/2000/3961.2 Myr) to "
+                     "Geological eon classification matches independent ICS 2024 boundaries (537/2068/4029.2 Myr) to "
                      "1-second precision");
 
     const bool progressValid =
         computePlanetGenerationProgressFraction(clockAtYears(-10.0)) == 0.0 &&
         computePlanetGenerationProgressFraction(clockAtYears(0.0)) == 0.0 &&
-        std::abs(computePlanetGenerationProgressFraction(clockAtYears(2'250'000'000.0)) - 0.5) < 1.0e-12 &&
+        std::abs(computePlanetGenerationProgressFraction(clockAtYears(2'284'000'000.0)) - 0.5) < 1.0e-12 &&
         computePlanetGenerationProgressFraction(oneSecondBefore(planetGenerationEnd)) < 1.0 &&
         computePlanetGenerationProgressFraction(planetGenerationEnd) == 1.0 &&
         computePlanetGenerationProgressFraction(clockAtYears(5'000'000'000.0)) == 1.0 &&
@@ -66,8 +66,8 @@ int runPlanetChronologyTests() {
         time::compareSimulationClocks(nextPlanetAdvancePublication(clockAtYears(3'500'000'000.0), planetGenerationEnd),
                                       independentPhanerozoicBoundary) == 0;
     requireCondition(failureCount, progressValid,
-                     "Generation progress stays strictly <1.0 before 4.5 Gyr and publication milestones align exactly "
-                     "with ICS eon boundaries");
+                     "Generation progress stays strictly <1.0 before 4.568 Gyr and publication milestones align "
+                     "exactly with ICS eon boundaries");
 
     return failureCount;
 }

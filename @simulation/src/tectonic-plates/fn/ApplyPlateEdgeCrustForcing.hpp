@@ -1,7 +1,7 @@
 #pragma once
 
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "tectonic-plates/schema/PlateEdgeCrustForcing.hpp"
 
 #include <cmath>

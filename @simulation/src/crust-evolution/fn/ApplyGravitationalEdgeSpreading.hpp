@@ -4,7 +4,7 @@
 #include "crust-evolution/fn/RecordHorizontalCrustThermalExchange.hpp"
 #include "crust-evolution/schema/CrustPlanetState.hpp"
 #include "crust-evolution/schema/CrustThermalExchangeBuffers.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <cmath>

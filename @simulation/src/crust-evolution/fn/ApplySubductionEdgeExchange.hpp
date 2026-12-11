@@ -8,7 +8,7 @@
 #include "crust-evolution/schema/CrustSubcycleRates.hpp"
 #include "crust-evolution/schema/CrustSubcycleWorkspace.hpp"
 #include "crust-evolution/schema/CrustThermalExchangeBuffers.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <cstddef>

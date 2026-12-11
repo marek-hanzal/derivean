@@ -2,12 +2,12 @@
 
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "math/type/Vector3Double.hpp"
+#include "math/schema/Vector3Double.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
-#include "sphere/type/DelaunayBarycentricLocation.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/DelaunayBarycentricLocation.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <chrono>

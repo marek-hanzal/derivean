@@ -1,7 +1,7 @@
 #pragma once
 
 #include "secular-thermal/schema/SecularThermalPlanetState.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include <cstdint>
 #include <optional>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "astronomy/constant/AstronomicalUnit.hpp"
-#include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "astronomy/schema/PlanetaryAstronomyState.hpp"
 #include "lunar-orbit/schema/LunarOrbitState.hpp"
 #include "solar-corona/schema/SolarCoronaState.hpp"
 

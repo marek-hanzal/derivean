@@ -73,7 +73,7 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
             status->SetClass("is-warning", reading.failed);
             const char* message = reading.failed ? "Generation step failed · Click Retry generation or press R"
                                   : reading.computing
-                                      ? "Drag to orbit · Scroll to zoom · Landing unlocks at 4.50 billion years"
+                                      ? "Drag to orbit · Scroll to zoom · Landing unlocks at 4.568 billion years"
                                       : "Generation paused · Click Retry generation or press R";
             if (status->GetInnerRML() != message) {
                 status->SetInnerRML(message);

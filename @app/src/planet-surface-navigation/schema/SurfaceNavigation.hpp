@@ -1,7 +1,7 @@
 #pragma once
 
-#include "camera/type/CameraState.hpp"
-#include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+#include "camera/schema/CameraState.hpp"
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-session/schema/PlanetSessionStage.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 

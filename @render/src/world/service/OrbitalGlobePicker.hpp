@@ -1,7 +1,7 @@
 #pragma once
 
-#include "world/type/OrbitalGlobeDepthFrame.hpp"
-#include "world/type/OrbitalGlobePickResult.hpp"
+#include "world/schema/OrbitalGlobeDepthFrame.hpp"
+#include "world/schema/OrbitalGlobePickResult.hpp"
 
 namespace derivean::render::device {
 class GraphicsDevice;

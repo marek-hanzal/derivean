@@ -1,7 +1,7 @@
 #pragma once
 
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
-#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 
 #include <cmath>

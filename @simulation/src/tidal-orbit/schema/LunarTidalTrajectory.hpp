@@ -1,6 +1,6 @@
 #pragma once
 
-#include "astronomy/type/DoubleDoubleValue.hpp"
+#include "astronomy/schema/DoubleDoubleValue.hpp"
 
 namespace derivean::simulation::astronomy {
 

@@ -1,8 +1,9 @@
 #pragma once
 
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
-#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
-#include "input/type/DesktopViewport.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
+#include "input/schema/DesktopViewport.hpp"
+#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-event/schema/PlanetEvent.hpp"
 #include "planet-session/schema/GenerationBenchmarkMetrics.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
@@ -18,7 +19,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "time/type/SimulationClock.hpp"
+#include "time/schema/SimulationClock.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <SDL3/SDL.h>
@@ -61,6 +62,7 @@ struct PlanetSurfaceSessionState {
     simulation::time::SimulationClock targetClock{};
     simulation::time::SimulationClock requestedClock{};
     simulation::time::SimulationClock astronomyClock{};
+    double liveAdvancePublicationStepSeconds = simulation::chronology::minimumLiveTimelapsePublicationSeconds;
     simulation::astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
     simulation::astronomy::PlanetSkyAstronomyState astronomy{};
 

@@ -9,7 +9,7 @@
 #include "world/CameraDisplayTransform.slang"
 
 [shader("fragment")]
-float4 fsMain(ThermalGlobeVertexOutput input) : SV_Target {
+float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const float exposure = 0.94;
     const float2 pixelSize = max(fwidth(input.clipCoordinates), float2(0.00001));
     const bool regionalMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.x > 0.5;
