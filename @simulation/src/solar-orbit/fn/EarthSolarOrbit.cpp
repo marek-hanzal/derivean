@@ -1,4 +1,5 @@
 #include "solar-orbit/fn/EarthSolarOrbit.hpp"
+#include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "chronology/constant/JulianTime.hpp"
 
 #include <algorithm>
@@ -29,11 +30,16 @@ Sample readSample(int millennium) noexcept {
 }
 } // namespace
 
-SolarOrbitElements earthSolarOrbit(double secondsFromReference) noexcept {
+SolarOrbitElements earthSolarOrbit(DoubleDoubleValue secondsFromReference) noexcept {
     constexpr double intervalSeconds = 1000.0 * chronology::secondsPerJulianYear;
-    const double epoch = secondsFromReference / intervalSeconds;
+    // A single pulse can be shorter than a binary64 second spacing at either edge.
+    // Choose provenance on the split clock before rounding the interpolation coordinate.
+    const bool outside =
+        compareDoubleDouble(secondsFromReference, makeDoubleDouble(earliestMillennium * intervalSeconds)) < 0 ||
+        compareDoubleDouble(secondsFromReference, makeDoubleDouble(latestMillennium * intervalSeconds)) > 0;
+    const double epoch = toDoubleValue(secondsFromReference) / intervalSeconds;
     if (!std::isfinite(epoch)) {
-        return {epoch, epoch, epoch, true};
+        return {epoch, epoch, epoch, SolarOrbitElements::Source::Boundary};
     }
     const double millennium =
         std::clamp(epoch, static_cast<double>(earliestMillennium), static_cast<double>(latestMillennium));
@@ -58,7 +64,8 @@ SolarOrbitElements earthSolarOrbit(double secondsFromReference) noexcept {
         obliquity += weight * tilt;
     }
     return {std::hypot(eccentricityCosine, eccentricitySine), obliquity,
-            std::atan2(eccentricitySine, eccentricityCosine), millennium != epoch};
+            std::atan2(eccentricitySine, eccentricityCosine),
+            outside ? SolarOrbitElements::Source::Boundary : SolarOrbitElements::Source::La2004};
 }
 
 } // namespace derivean::simulation::astronomy

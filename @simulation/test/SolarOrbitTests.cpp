@@ -16,6 +16,7 @@ namespace derivean::simulation::test {
 
 int runSolarOrbitTests() {
     using namespace astronomy;
+    using Source = SolarOrbitElements::Source;
     int failures = 0;
     const auto orbit = makeInitialOrbitConfiguration();
     const auto skyAfterSolstice = [&](double seconds) {
@@ -54,26 +55,44 @@ int runSolarOrbitTests() {
 
     // Original La2004 rows, including a longitude wrapping from 345 to 1 degree.
     constexpr double millennium = 1000.0 * chronology::secondsPerJulianYear;
-    const auto ancient = earthSolarOrbit(-45'000.0 * millennium);
-    const auto limit = earthSolarOrbit(-40'000.0 * millennium);
-    const auto modern = earthSolarOrbit(0.0);
-    const auto future = earthSolarOrbit(20'000.0 * millennium);
-    requireSimulationCondition(
-        failures,
-        ancient.usesBoundaryElements && !limit.usesBoundaryElements && ancient.eccentricity == limit.eccentricity &&
-            ancient.axialObliquityRadians == limit.axialObliquityRadians &&
-            ancient.perihelionLongitudeRadians == limit.perihelionLongitudeRadians && !future.usesBoundaryElements &&
-            earthSolarOrbit(20'001.0 * millennium).usesBoundaryElements,
-        "The nearest supported ellipse continues beyond both table limits");
+    const auto ancient = earthSolarOrbit({-45'000.0 * millennium});
+    const auto limit = earthSolarOrbit({-40'000.0 * millennium});
+    const auto modern = earthSolarOrbit({0.0});
+    const auto future = earthSolarOrbit({20'000.0 * millennium});
+    requireSimulationCondition(failures,
+                               ancient.source == Source::Boundary && limit.source == Source::La2004 &&
+                                   ancient.eccentricity == limit.eccentricity &&
+                                   ancient.axialObliquityRadians == limit.axialObliquityRadians &&
+                                   ancient.perihelionLongitudeRadians == limit.perihelionLongitudeRadians &&
+                                   future.source == Source::La2004 &&
+                                   earthSolarOrbit({20'001.0 * millennium}).source == Source::Boundary,
+                               "The nearest supported ellipse continues beyond both table limits");
     requireSimulationNear(failures, "La2004 eccentricity at minus 40 Myr", limit.eccentricity, 0.02682647819556797,
                           1e-15, "dimensionless");
     requireSimulationNear(failures, "La2004 tilt at J2000", modern.axialObliquityRadians, 0.4090928042223415, 1e-15,
                           "radians");
-    const auto acrossWrap = earthSolarOrbit(-6.5 * millennium);
+    const auto acrossWrap = earthSolarOrbit({-6.5 * millennium});
+    // Independent Neville interpolation on IMCCE rows -10 through -3 kyr.
+    requireSimulationNear(failures, "Interpolated eccentricity at minus 6.5 kyr", acrossWrap.eccentricity,
+                          0.018847555466331687, 2e-15, "dimensionless");
+    requireSimulationNear(failures, "Perihelion across longitude wrap", acrossWrap.perihelionLongitudeRadians,
+                          -0.11952475075759224, 2e-14, "radians");
+    requireSimulationNear(failures, "Interpolated tilt at minus 6.5 kyr", acrossWrap.axialObliquityRadians,
+                          0.42126325931102643, 2e-15, "radians");
+
+    // One 128 Hz pulse is smaller than the spacing between binary64 seconds here.
+    constexpr double pulse = 1.0 / 128.0;
+    const auto outside = [&](double millennia, double offset) {
+        const time::SimulationClock instant{chronology::planetGenerationEnd.epochSeconds + millennia * millennium,
+                                            offset};
+        return evaluatePlanetaryAstronomy(orbit, instant).solarOrbit.source == Source::Boundary;
+    };
     requireSimulationCondition(failures,
-                               acrossWrap.perihelionLongitudeRadians > -0.27 &&
-                                   acrossWrap.perihelionLongitudeRadians < 0.025 && acrossWrap.eccentricity > 0.018,
-                               "Perihelion crosses zero along the short arc between minus 7 and minus 6 kyr");
+                               outside(-40'000.0, -pulse) && !outside(-40'000.0, 0.0) && !outside(-40'000.0, pulse),
+                               "Exact source boundary one pulse around minus 40 Myr");
+    requireSimulationCondition(failures,
+                               !outside(20'000.0, -pulse) && !outside(20'000.0, 0.0) && outside(20'000.0, pulse),
+                               "Exact source boundary one pulse around plus 20 Myr");
 
     // Normal irradiance follows geometric dilution once. The receiver can also be the Moon.
     requireSimulationNear(failures, "Two astronomical units",

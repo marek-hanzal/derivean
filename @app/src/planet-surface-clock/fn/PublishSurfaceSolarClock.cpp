@@ -37,7 +37,7 @@ void DiagnosticHud::publishSurfaceSolarClock(const simulation::time::SimulationC
     using namespace simulation::astronomy;
     const auto& orbit = astronomy.solarOrbit;
     setDocumentElementText(*document_, "surface-orbit-source",
-                           orbit.usesBoundaryElements ? "Fixed estimate" : "La2004");
+                           orbit.source == SolarOrbitElements::Source::La2004 ? "La2004" : "Fixed estimate");
     setDocumentElementText(*document_, "surface-orbit-eccentricity", std::format("{:.5f}", orbit.eccentricity).c_str());
     setDocumentElementText(*document_, "surface-axial-tilt",
                            std::format("{:.3f}°", orbit.axialObliquityRadians * 180.0 / std::numbers::pi).c_str());

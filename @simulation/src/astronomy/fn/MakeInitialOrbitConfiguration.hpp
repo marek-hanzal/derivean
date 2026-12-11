@@ -21,7 +21,7 @@ namespace derivean::simulation::astronomy {
     configuration.solarMainSequenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds;
     configuration.tidalCalibrationHorizonSeconds = chronology::planetGenerationEnd.epochSeconds;
     configuration.orbitalPeriodSeconds = tropicalYearSeconds;
-    static const double meanLongitudeAtSolstice = meanSolarLongitude(decemberSolsticeRadians, earthSolarOrbit(0.0));
+    static const double meanLongitudeAtSolstice = meanSolarLongitude(decemberSolsticeRadians, earthSolarOrbit({}));
     configuration.initialMeanSolarLongitudeRadians =
         meanLongitudeAtSolstice - revolutionRadians * (generationOrbitRemainderSeconds / tropicalYearSeconds);
     return configuration;

@@ -74,7 +74,7 @@ int runAstronomyOrbitalAndTidalSpinTests() {
             "< 1e-13");
     }
 
-    // 2. Gough (1981) Faint Young Sun, Berger (1978) axial obliquity solstices/equinoxes & East-to-West Sun motion.
+    // 2. Gough (1981) Faint Young Sun, rounded J2000 tilt from La2004, solstices/equinoxes & East-to-West Sun motion.
     {
         const auto orbitConfiguration = circularOrbit();
         const auto hadeanState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, 0.0);

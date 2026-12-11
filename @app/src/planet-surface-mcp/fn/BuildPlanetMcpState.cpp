@@ -23,6 +23,10 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const auto calendar = readPlanetCalendarDate(input.confirmedClock);
     const auto& planet = input.astronomy.planet;
     const auto& orbit = planet.solarOrbit;
+    using Source = simulation::astronomy::SolarOrbitElements::Source;
+    const char* orbitSource = orbit.source == Source::La2004     ? "la2004"
+                              : orbit.source == Source::Boundary ? "la2004-boundary"
+                                                                 : "prescribed";
     const auto& moon = input.skyObservation.moon;
     const auto& lunarPosition = input.astronomy.moon.earthCenteredPositionMeters;
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);
@@ -90,7 +94,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"orbitalEccentricity", orbit.eccentricity},
             {"axialObliquityRadians", orbit.axialObliquityRadians},
             {"earthPerihelionLongitudeRadians", orbit.perihelionLongitudeRadians},
-            {"orbitSource", orbit.usesBoundaryElements ? "la2004-boundary" : "la2004"},
+            {"orbitSource", orbitSource},
             {"solarLongitudeRadians", planet.wrappedOrbitalLongitudeRadians},
             {"meanSolarDaySeconds", planet.solarDaySeconds},
             {"directionUnit", {

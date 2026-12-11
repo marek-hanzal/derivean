@@ -3,6 +3,11 @@
 add_rules("mode.release", "mode.debug")
 set_languages("cxx23")
 
+-- Keep the standalone CPU target on the same #embed-capable compiler as the desktop build.
+if is_plat("windows") and is_host("windows") then
+    set_toolchains("clang-cl")
+end
+
 target("derivean-simulation")
     set_kind("static")
     set_warnings("all", "extra")

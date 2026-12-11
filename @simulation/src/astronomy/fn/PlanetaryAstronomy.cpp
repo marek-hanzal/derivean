@@ -81,10 +81,13 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
                         subtractDoubleDouble(divideDoubleDouble(integratedSpinAngleDoubleDouble, kTwoPiDoubleDouble),
                                              orbitRevolutionsDoubleDouble));
 
-    const double secondsFromReference = toDoubleValue(subtractDoubleDouble(
-        geologicalAgeDoubleDouble, makeDoubleDouble(chronology::planetGenerationEnd.epochSeconds)));
-    state.solarOrbit =
-        configuration.fixedSolarOrbit ? *configuration.fixedSolarOrbit : earthSolarOrbit(secondsFromReference);
+    if (configuration.fixedSolarOrbit) {
+        state.solarOrbit = *configuration.fixedSolarOrbit;
+        state.solarOrbit.source = SolarOrbitElements::Source::Prescribed;
+    } else {
+        state.solarOrbit = earthSolarOrbit(subtractDoubleDouble(
+            geologicalAgeDoubleDouble, makeDoubleDouble(chronology::planetGenerationEnd.epochSeconds)));
+    }
     const auto meanOrigin = makeDoubleDouble(configuration.initialMeanSolarLongitudeRadians);
     const auto wrappedMean = wrapAngleToMinusPiPiDoubleDouble(
         addDoubleDouble(meanOrigin, wrapRevolutionsToMinusPiPiDoubleDouble(orbitRevolutionsDoubleDouble)));
