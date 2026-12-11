@@ -184,7 +184,12 @@ bool advancePlanetaryIsostasyPlanetState(const sphere::VoronoiSphereGrid& grid,
     }
 
     if (enablePlanetaryIsostasy) {
-        // Center equilibrium elevation to exact zero area-weighted mean (thin-shell volume datum).
+        // Deliberate thin-shell area-weighted zero-mean datum (sum A_i * h_i = 0):
+        // The planar-column mantle/crust model (H = M / rho, M_m / (4 * pi * R^2)) omits radial spherical-shell
+        // curvature (r^2 / R^2), whose volume-equivalent height offset ((R + h)^3 - R^3) / (3 * R^2) - h =
+        // h^2 / R + h^3 / (3 * R^2) is ~1.41 m for equal-area +/-3 km relief at R = 6,371 km (O(h / R) ~ 4.7e-4).
+        // Using the matching thin-shell datum keeps elevation consistent with column-mass stratigraphy and provides a
+        // dry pre-ocean reference-sphere solid-surface datum prior to Phase 3 oceans and sea level.
         const double meanRawEquilibrium = equilibriumAreaSum * inverseTotalArea;
         if (!std::isfinite(meanRawEquilibrium)) {
             return false;
