@@ -73,7 +73,7 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
                                "Year-0 initialization satisfies Berger (1978) insolation normalization and conducts "
                                "magma-ocean heat into cooler core");
 
-    // 2. Canonical path-independence (direct, split, and cancelled/resumed runs) in early and convective eras.
+    // 2. Canonical path-independence (direct, split, and cancelled/resumed runs) during early cooling.
     const SecularThermalConfiguration coarseConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel};
     const double earlyHorizonSeconds = 4'000.0 * secondsPerYear;
     const auto directEarly = evaluateSecularThermalPlanetAtAge(coarseConfiguration, earlyHorizonSeconds);
@@ -106,6 +106,68 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
                                    areSecularStatesBitIdentical(earlySample, directEarly) &&
                                    areSecularStatesBitIdentical(resumedSample, directEarly);
 
+    requireSimulationCondition(failureCount, earlyBitIdentical,
+                               "Direct, split and cancelled/resumed readouts agree bitwise at 4000 years");
+
+    // 3. Invalid planet radii (< 6,371 km Earth PREM shell), grid-radius mismatch, invalid targets, and
+    // radius-invariant core power.
+    bool invalidGeometriesRejected = true;
+    for (const double invalidRadiusMeters : {3'000'000.0, 3'500'000.0, 4'151'000.0, 6'000'000.0}) {
+        SecularThermalConfiguration invalidRadiusConfiguration = coarseConfiguration;
+        invalidRadiusConfiguration.planetRadiusMeters = invalidRadiusMeters;
+        auto invalidRadiusState = initializeSecularThermalPlanet(invalidRadiusConfiguration);
+        if (invalidRadiusState.lastAdvanceSucceeded || !invalidRadiusState.cells.empty() ||
+            advanceSecularThermalPlanet(invalidRadiusState, 1'000.0 * secondsPerYear)) {
+            invalidGeometriesRejected = false;
+        }
+    }
+    const auto mismatchedGrid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        sphere::coarsePostImpactSubdivisionLevel, 2.0 * planetReferenceRadiusMeters);
+    const auto mismatchedRadiusState = initializeSecularThermalPlanet(coarseConfiguration, mismatchedGrid);
+    if (mismatchedRadiusState.lastAdvanceSucceeded || !mismatchedRadiusState.cells.empty()) {
+        invalidGeometriesRejected = false;
+    }
+
+    SecularThermalConfiguration fineStepConfiguration = coarseConfiguration;
+    fineStepConfiguration.maximumSecularStepYears = 1.0;
+    auto fineStepState = initializeSecularThermalPlanet(fineStepConfiguration);
+    const bool fineStepSucceeded = advanceSecularThermalPlanet(fineStepState, 5.0 * secondsPerYear);
+
+    auto tinyStepState = initializeSecularThermalPlanet(coarseConfiguration);
+    const bool tinyStepSucceeded = advanceSecularThermalPlanet(tinyStepState, 5.0e-10) &&
+                                   tinyStepState.elapsedSeconds == 5.0e-10 &&
+                                   tinyStepState.ledger.energyBalanceWithinTolerance;
+    const bool invalidTargetsRejected =
+        !advanceSecularThermalPlanet(tinyStepState, 0.0) &&
+        !advanceSecularThermalPlanet(tinyStepState, std::numeric_limits<double>::quiet_NaN());
+
+    SecularThermalConfiguration doubleRadiusConfiguration = coarseConfiguration;
+    doubleRadiusConfiguration.planetRadiusMeters = 2.0 * planetReferenceRadiusMeters;
+    const auto singleRadiusPlanet = initializeSecularThermalPlanet(coarseConfiguration);
+    const auto doubleRadiusPlanet = initializeSecularThermalPlanet(doubleRadiusConfiguration);
+    const double corePowerRatio = doubleRadiusPlanet.core.coreMantleBoundaryTotalPowerWatts /
+                                  singleRadiusPlanet.core.coreMantleBoundaryTotalPowerWatts;
+    const bool guardsAndScalingValid = invalidGeometriesRejected && fineStepSucceeded &&
+                                       fineStepState.completedSubstepCount >= 5U && tinyStepSucceeded &&
+                                       invalidTargetsRejected && std::abs(corePowerRatio - 1.0) < 1.0e-9;
+    requireSimulationCondition(failureCount, guardsAndScalingValid,
+                               "Unsupported radii (<6371 km), grid mismatches, invalid targets, sub-nanosecond steps, "
+                               "and radius-invariant core power hold");
+}
+
+} // namespace
+
+int runSecularThermalCanonicalTests() {
+    int failureCount = 0;
+    verifyInitializationPathIndependenceAndGuards(failureCount);
+    return failureCount;
+}
+
+int runSecularThermalCanonicalTimelineTests() {
+    using namespace secularThermal;
+    constexpr double secondsPerYear = chronology::secondsPerJulianYear;
+    const SecularThermalConfiguration coarseConfiguration{.subdivisionLevel = sphere::coarsePostImpactSubdivisionLevel};
+    int failureCount = 0;
     const double convectiveHorizonSeconds = 500.0e6 * secondsPerYear;
     const auto directConvective = evaluateSecularThermalPlanetAtAge(coarseConfiguration, convectiveHorizonSeconds);
     auto splitConvectiveSession = initializeSecularThermalPlanet(coarseConfiguration);
@@ -175,60 +237,9 @@ void verifyInitializationPathIndependenceAndGuards(int& failureCount) {
         areSecularStatesBitIdentical(resumedStandard, directStandard);
 
     requireSimulationCondition(
-        failureCount, earlyBitIdentical && convectiveBitIdentical && midRunResumeBitIdentical,
+        failureCount, convectiveBitIdentical && midRunResumeBitIdentical,
         "Canonical stepping is bit-identical across direct jumps, intermediate stops, and mid-run cancellations");
 
-    // 3. Invalid planet radii (< 6,371 km Earth PREM shell), grid-radius mismatch, invalid targets, and
-    // radius-invariant core power.
-    bool invalidGeometriesRejected = true;
-    for (const double invalidRadiusMeters : {3'000'000.0, 3'500'000.0, 4'151'000.0, 6'000'000.0}) {
-        SecularThermalConfiguration invalidRadiusConfiguration = coarseConfiguration;
-        invalidRadiusConfiguration.planetRadiusMeters = invalidRadiusMeters;
-        auto invalidRadiusState = initializeSecularThermalPlanet(invalidRadiusConfiguration);
-        if (invalidRadiusState.lastAdvanceSucceeded || !invalidRadiusState.cells.empty() ||
-            advanceSecularThermalPlanet(invalidRadiusState, 1'000.0 * secondsPerYear)) {
-            invalidGeometriesRejected = false;
-        }
-    }
-    const auto mismatchedGrid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        sphere::coarsePostImpactSubdivisionLevel, 2.0 * planetReferenceRadiusMeters);
-    const auto mismatchedRadiusState = initializeSecularThermalPlanet(coarseConfiguration, mismatchedGrid);
-    if (mismatchedRadiusState.lastAdvanceSucceeded || !mismatchedRadiusState.cells.empty()) {
-        invalidGeometriesRejected = false;
-    }
-
-    SecularThermalConfiguration fineStepConfiguration = coarseConfiguration;
-    fineStepConfiguration.maximumSecularStepYears = 1.0;
-    auto fineStepState = initializeSecularThermalPlanet(fineStepConfiguration);
-    const bool fineStepSucceeded = advanceSecularThermalPlanet(fineStepState, 5.0 * secondsPerYear);
-
-    auto tinyStepState = initializeSecularThermalPlanet(coarseConfiguration);
-    const bool tinyStepSucceeded = advanceSecularThermalPlanet(tinyStepState, 5.0e-10) &&
-                                   tinyStepState.elapsedSeconds == 5.0e-10 &&
-                                   tinyStepState.ledger.energyBalanceWithinTolerance;
-    const bool invalidTargetsRejected =
-        !advanceSecularThermalPlanet(tinyStepState, 0.0) &&
-        !advanceSecularThermalPlanet(tinyStepState, std::numeric_limits<double>::quiet_NaN());
-
-    SecularThermalConfiguration doubleRadiusConfiguration = coarseConfiguration;
-    doubleRadiusConfiguration.planetRadiusMeters = 2.0 * planetReferenceRadiusMeters;
-    const auto singleRadiusPlanet = initializeSecularThermalPlanet(coarseConfiguration);
-    const auto doubleRadiusPlanet = initializeSecularThermalPlanet(doubleRadiusConfiguration);
-    const double corePowerRatio = doubleRadiusPlanet.core.coreMantleBoundaryTotalPowerWatts /
-                                  singleRadiusPlanet.core.coreMantleBoundaryTotalPowerWatts;
-    const bool guardsAndScalingValid = invalidGeometriesRejected && fineStepSucceeded &&
-                                       fineStepState.completedSubstepCount >= 5U && tinyStepSucceeded &&
-                                       invalidTargetsRejected && std::abs(corePowerRatio - 1.0) < 1.0e-9;
-    requireSimulationCondition(failureCount, guardsAndScalingValid,
-                               "Unsupported radii (<6371 km), grid mismatches, invalid targets, sub-nanosecond steps, "
-                               "and radius-invariant core power hold");
-}
-
-} // namespace
-
-int runSecularThermalCanonicalTests() {
-    int failureCount = 0;
-    verifyInitializationPathIndependenceAndGuards(failureCount);
     return failureCount;
 }
 

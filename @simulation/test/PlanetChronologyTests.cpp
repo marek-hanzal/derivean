@@ -1,25 +1,13 @@
+#include "SimulationTestSupport.hpp"
+
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <cmath>
-#include <cstdio>
 #include <limits>
 
 namespace derivean::simulation::test {
-namespace {
-
-void requireCondition(int& failureCount, bool condition, const char* description) {
-    if (!condition) {
-        std::fprintf(stderr, "[FAIL] %s\n", description);
-        ++failureCount;
-    } else {
-        std::printf("[PASS] %s\n", description);
-    }
-}
-
-} // namespace
-
 int runPlanetChronologyTests() {
     using namespace chronology;
     int failureCount = 0;
@@ -48,9 +36,10 @@ int runPlanetChronologyTests() {
         classifyGeologicalEon(independentPhanerozoicBoundary) == GeologicalEon::Phanerozoic &&
         classifyGeologicalEon(planetGenerationEnd) == GeologicalEon::Phanerozoic &&
         geologicalEonName(GeologicalEon::Phanerozoic) == "Phanerozoic";
-    requireCondition(failureCount, eonsValid,
-                     "Geological eon classification matches independent ICS 2024 boundaries (537/2068/4029.2 Myr) to "
-                     "1-second precision");
+    requireSimulationCondition(
+        failureCount, eonsValid,
+        "Geological eon classification matches independent ICS 2024 boundaries (537/2068/4029.2 Myr) to "
+        "1-second precision");
 
     const bool progressValid =
         computePlanetGenerationProgressFraction(clockAtYears(-10.0)) == 0.0 &&
@@ -65,9 +54,10 @@ int runPlanetChronologyTests() {
                                       independentArcheanBoundary) == 0 &&
         time::compareSimulationClocks(nextPlanetAdvancePublication(clockAtYears(3'500'000'000.0), planetGenerationEnd),
                                       independentPhanerozoicBoundary) == 0;
-    requireCondition(failureCount, progressValid,
-                     "Generation progress stays strictly <1.0 before 4.568 Gyr and publication milestones align "
-                     "exactly with ICS eon boundaries");
+    requireSimulationCondition(
+        failureCount, progressValid,
+        "Generation progress stays strictly <1.0 before 4.568 Gyr and publication milestones align "
+        "exactly with ICS eon boundaries");
 
     return failureCount;
 }

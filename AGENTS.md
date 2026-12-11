@@ -30,4 +30,18 @@ DeRivean is a desktop voxel physics sandbox. The public name is DeRivean and the
 - Apply the same 250-line ownership rule to Slang entry points and headers. Put shared shader rules and buffer layouts in small headers owned by their domains. Preserve entry names, bindings, and C++ layout compatibility.
 - Use module mise tasks and xmake for the native build. Keep generated files under `.out/` except standard package and framework build directories. Put UI verification artifacts under `.out/playwright/`.
 - Credit every source the implementation builds on: papers, datasets, books, standards, documentation and libraries whose method or numbers we use. [Credits](docs/credits.md) lists each one with authors, year, title, where it was published (DOI or URL) and what it informs in the code. Add the entry in the same change that first uses the source; a change that uses an uncredited source is not finished. Cite the entry in the code comment or document that applies it.
-- Preserve unrelated workspace changes. Validate focused behavior before wider checks (`mise run format` / `mise run lint` for `.clang-format`, `jscpd` zero-clone duplication, and `clang-tidy` static analysis, `mise run test` for the unified fast CPU physics & GPU verification suite, `.out/simulation/simulation-tests --only <suite>` / `.out/app/derivean-gpu-tests --only <suite>` for targeted suites, `mise run sanitize` for ASan+UBSan and TSan, and `mise run release` for release single-binary verification) and report unverified platforms or workloads.
+- Preserve unrelated workspace changes and report unverified platforms and workloads.
+
+## Physics verification workflow
+
+- For a defect, write the smallest reproduction first. Run it on the broken revision and record the failing inputs and observed result. Repeat it after the fix, then widen coverage. For a new law, derive the expected result independently of the implementation. Check units, both sides of physical boundaries and conservation. Use controlled perturbations to test causality. Keep planetary appearance and calibration measurements separate from pass criteria.
+- Run these commands from the repository root. Both fast commands rebuild the current CPU tests with xmake. Their time budgets include incremental build, link and execution.
+
+| When | Command | Evidence |
+| --- | --- | --- |
+| After each change to a calculation or its test | `mise run test-core` | Target ≤5 s. Report check count and elapsed time for local laws, small fixtures and balances. |
+| After a related set of physics changes | `mise run test-integration` | Target ≤30 s. Record the control, step sensitivity, deterministic replay, rejection and recovery in coupled CPU scenarios. |
+| Before handoff or closure | `mise run test` | Report the complete CPU and GPU results including long planetary histories, alternative seeds and conservation. Neither short run closes an issue. |
+
+- Register each CPU check once in `@simulation/test/SimulationTestsMain.cpp` under its suite's core, integration or extended entry. Report failing inputs and, for numerical comparisons, actual and expected values, units and justified tolerance. Narrow the fast tasks with `--only <suite>`. After building, `.out/simulation/simulation-tests --only <suite> --verbose` runs every part of that suite and prints measurements. Repeat `--only` to combine suites. Use `.out/app/derivean-gpu-tests --only <suite>` for focused GPU verification.
+- Record failures and timings, including any budget overrun. Preserve the performance and both independent review passes above. Use `mise run format` and `mise run lint` for formatting, zero-clone duplication and static analysis, `mise run sanitize` for ASan+UBSan and TSan, production MCP checks for affected game paths, and `mise run release` for single-binary verification.

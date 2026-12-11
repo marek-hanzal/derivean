@@ -9,9 +9,24 @@ depends = ["configure"]
 env.XMAKE_CONFIGDIR = "{{ config_root }}/../.out/simulation/xmake"
 run = "xmake build --yes derivean-simulation simulation-tests"
 
+[tasks.prepare-tests]
+quiet = true
+hide = true
+run = "mise run --output summary build"
+
+[tasks.test-core]
+quiet = true
+depends = ["prepare-tests"]
+run = "../.out/simulation/simulation-tests --group core"
+
+[tasks.test-integration]
+quiet = true
+depends = ["prepare-tests"]
+run = "../.out/simulation/simulation-tests --group integration"
+
 [tasks.test]
-description = "Run deterministic CPU physics, material, astronomy, and post-impact cooling tests"
-depends = ["build"]
+description = "Run all deterministic CPU tests including long planetary histories"
+depends = ["prepare-tests"]
 run = "../.out/simulation/simulation-tests"
 
 [tasks.test-asan]

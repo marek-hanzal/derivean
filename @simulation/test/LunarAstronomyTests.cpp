@@ -1,3 +1,5 @@
+#include "SimulationTestSupport.hpp"
+
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "chronology/constant/JulianTime.hpp"
@@ -89,13 +91,18 @@ int runLunarAstronomyTests() {
                             computeIlluminatedLunarDiscFraction(0.0, youngSineAngularRadius) == 0.5 &&
                             computeIlluminatedLunarDiscFraction(0.99, 0.2) == 1.0;
     const bool passed = parallax && periods && phases && precision && orientation && projection;
-    std::printf("[lunar-astronomy] %s | young diameter %.2f degrees, modern %.3f, parallax %.2f degrees, "
-                "young orbit %.2f hours, modern %.3f days, phases=%d precision=%d orientation=%d perspective=%d\n",
-                passed ? "PASS" : "FAIL", youngDiameter, modernDiameter,
-                topocentricParallaxRadians * radiansToDiameterDegrees / 2.0, young.moon.siderealPeriodSeconds / 3600.0,
-                modern.moon.siderealPeriodSeconds / chronology::secondsPerJulianDay, phases, precision, orientation,
-                projection);
-    return (passed ? 0 : 1) + runEclipseAstronomyTests();
+    int failureCount = 0;
+    char details[384];
+    std::snprintf(details, sizeof(details),
+                  "[lunar-astronomy] %s | young diameter %.2f degrees, modern %.3f, parallax %.2f degrees, "
+                  "young orbit %.2f hours, modern %.3f days, phases=%d precision=%d orientation=%d perspective=%d",
+                  passed ? "PASS" : "FAIL", youngDiameter, modernDiameter,
+                  topocentricParallaxRadians * radiansToDiameterDegrees / 2.0,
+                  young.moon.siderealPeriodSeconds / 3600.0,
+                  modern.moon.siderealPeriodSeconds / chronology::secondsPerJulianDay, phases, precision, orientation,
+                  projection);
+    requireSimulationCondition(failureCount, passed, details);
+    return failureCount + runEclipseAstronomyTests();
 }
 
 } // namespace derivean::simulation::test

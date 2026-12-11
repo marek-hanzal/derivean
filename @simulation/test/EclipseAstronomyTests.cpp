@@ -1,3 +1,5 @@
+#include "SimulationTestSupport.hpp"
+
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
@@ -146,8 +148,10 @@ bool verifyEventsFromSimulationClock() {
             solarHour = hour;
         }
     }
-    std::printf("[eclipse-astronomy] Solar hour %d, lunar hour %d relative to the generation boundary.\n", solarHour,
-                lunarHour);
+    if (currentTest.verbose || solarHour < 0 || lunarHour < 0) {
+        std::printf("[eclipse-astronomy] Solar hour %d, lunar hour %d relative to the generation boundary.\n",
+                    solarHour, lunarHour);
+    }
     return solarHour >= 0 && lunarHour >= 0;
 }
 
@@ -157,9 +161,11 @@ int runEclipseAstronomyTests() {
     const bool solar = verifySolarGeometry() && verifyEclipseAtHorizon();
     const bool lunar = verifyLunarGeometry();
     const bool simulated = verifyEventsFromSimulationClock();
-    std::printf("[eclipse-astronomy] Solar geometry %s, lunar geometry %s, events from simulation clock %s.\n",
-                solar ? "PASS" : "FAIL", lunar ? "PASS" : "FAIL", simulated ? "PASS" : "FAIL");
-    return solar && lunar && simulated ? 0 : 1;
+    int failureCount = 0;
+    requireSimulationCondition(failureCount, solar, "Solar eclipse geometry and visibility at the horizon");
+    requireSimulationCondition(failureCount, lunar, "Lunar eclipse geometry and obscuration");
+    requireSimulationCondition(failureCount, simulated, "Solar and lunar eclipses within two years of generation");
+    return failureCount;
 }
 
 } // namespace derivean::simulation::test

@@ -1,3 +1,4 @@
+// The grid topology and locator oracle share one exhaustive subdivision sweep (316 lines).
 #include "SimulationTestSupport.hpp"
 
 #include "math/fn/DeterministicHash.hpp"
@@ -270,12 +271,13 @@ void verifyPlanetarySubdivisionLevels(int& failureCount) {
 
         const bool levelPassed = countsMatch && relativeAreaError < 1.0e-12 && pentagonCount == 12U &&
                                  incidentEdgesConsistent && locatorMatchesBruteForce;
-        std::printf("[%s] Subdivision level=%u (%u cells, %u edges, %u triangles, build %.1f ms, areaError=%.2e)\n",
-                    levelPassed ? "PASS" : "FAIL", subdivisionLevel, expectedCells, expectedEdges, expectedTriangles,
-                    buildMilliseconds, relativeAreaError);
-        if (!levelPassed) {
-            ++failureCount;
-        }
+        char details[256];
+        std::snprintf(details, sizeof(details),
+                      "[%s] Subdivision level=%u (%u cells, %u edges, %u triangles, build %.1f ms, areaError=%.2e, "
+                      "expected < 1e-12)",
+                      levelPassed ? "PASS" : "FAIL", subdivisionLevel, expectedCells, expectedEdges, expectedTriangles,
+                      buildMilliseconds, relativeAreaError);
+        requireSimulationCondition(failureCount, levelPassed, details);
     }
 
     // Verify invalid radius/NaN rejection and corrupted-hint fallback to exact brute-force Voronoi cell.

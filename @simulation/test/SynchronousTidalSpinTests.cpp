@@ -1,13 +1,15 @@
+#include "SimulationTestSupport.hpp"
+
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 
 #include <cmath>
-#include <cstdio>
 #include <numbers>
 
 namespace derivean::simulation::test {
 
 int runSynchronousTidalSpinTests() {
+    int failureCount = 0;
     using astronomy::evaluatePlanetaryAstronomy;
     constexpr double gravitationalConstant = 6.67430e-11;
     constexpr double twoPi = 2.0 * std::numbers::pi;
@@ -32,10 +34,8 @@ int runSynchronousTidalSpinTests() {
     const double twoSteps =
         evaluatePlanetaryAstronomy(synchronous, duration / 2.0).integratedSpinAngleRadians +
         evaluatePlanetaryAstronomy(secondHalfConfiguration, duration / 2.0).integratedSpinAngleRadians;
-    const bool synchronousValid =
-        std::abs(oneStep - expected) < expected * 2.0e-14 && std::abs(twoSteps - expected) < expected * 2.0e-14;
-    std::printf("%s: #187 synchronous phase, one step %.10e rad, two steps %.10e rad, analytic %.10e rad\n",
-                synchronousValid ? "PASS" : "FAIL", oneStep, twoSteps, expected);
+    requireSimulationNear(failureCount, "Synchronous phase, one step", oneStep, expected, expected * 2.0e-14, "rad");
+    requireSimulationNear(failureCount, "Synchronous phase, split", twoSteps, expected, expected * 2.0e-14, "rad");
 
     // In root coordinates r = sqrt(a/a_present), choose raw rate n(1)(15 - 14r).
     // It crosses the synchronous rate n(1)/r^3 at r = 1/2 and r = 1. Both ends are synchronous.
@@ -72,14 +72,13 @@ int runSynchronousTidalSpinTests() {
         evaluatePlanetaryAstronomy(transitioning, middleSeconds).integratedSpinAngleRadians +
         evaluatePlanetaryAstronomy(afterMiddleConfiguration, transitionDuration - middleSeconds)
             .integratedSpinAngleRadians;
-    const bool transitionValid =
-        std::abs(transitionState.integratedSpinAngleRadians - transitionExpected) < transitionExpected * 2.0e-14 &&
-        std::abs(transitionComposed - transitionExpected) < transitionExpected * 2.0e-14 &&
-        std::abs(transitionState.wrappedIntegratedSpinAngleRadians - std::remainder(transitionExpected, twoPi)) <
-            1.0e-10;
-    std::printf("%s: #187 two crossings, one step %.10e rad, two steps %.10e rad, analytic %.10e rad\n",
-                transitionValid ? "PASS" : "FAIL", transitionState.integratedSpinAngleRadians, transitionComposed,
-                transitionExpected);
+    requireSimulationNear(failureCount, "Two crossings, one step", transitionState.integratedSpinAngleRadians,
+                          transitionExpected, transitionExpected * 2.0e-14, "rad");
+    requireSimulationNear(failureCount, "Two crossings, split", transitionComposed, transitionExpected,
+                          transitionExpected * 2.0e-14, "rad");
+    requireSimulationNear(failureCount, "Two crossings, wrapped phase",
+                          transitionState.wrappedIntegratedSpinAngleRadians, std::remainder(transitionExpected, twoPi),
+                          1.0e-10, "rad");
 
     // A clamped distance gives a constant synchronous rate, followed by the same lunar primitive.
     auto floorConfiguration = transitioning;
@@ -92,14 +91,14 @@ int runSynchronousTidalSpinTests() {
     const auto unclampedState = evaluatePlanetaryAstronomy(floorConfiguration, ageAtRoot(floorTestEndRoot));
     const double unclampedExpected = floorRate * floorEndAge + synchronousPrimitive(floorTestEndRoot) -
                                      synchronousPrimitive(std::pow(floorPower, 1.0 / 13.0));
-    const bool floorValid =
-        std::abs(floorState.spinAngularVelocityRadiansPerSecond - floorRate) < floorRate * 2.0e-14 &&
-        std::abs(floorState.integratedSpinAngleRadians - floorRate * floorEndAge / 2.0) < unclampedExpected * 2.0e-14 &&
-        std::abs(unclampedState.integratedSpinAngleRadians - unclampedExpected) < unclampedExpected * 2.0e-14;
-    std::printf("%s: #187 synchronous phase through the constant-distance floor, %.10e rad, analytic %.10e rad\n",
-                floorValid ? "PASS" : "FAIL", unclampedState.integratedSpinAngleRadians, unclampedExpected);
+    requireSimulationNear(failureCount, "At the distance floor", floorState.spinAngularVelocityRadiansPerSecond,
+                          floorRate, floorRate * 2.0e-14, "rad/s");
+    requireSimulationNear(failureCount, "Before leaving the distance floor", floorState.integratedSpinAngleRadians,
+                          floorRate * floorEndAge / 2.0, unclampedExpected * 2.0e-14, "rad");
+    requireSimulationNear(failureCount, "After leaving the distance floor", unclampedState.integratedSpinAngleRadians,
+                          unclampedExpected, unclampedExpected * 2.0e-14, "rad");
 
-    return static_cast<int>(!synchronousValid) + static_cast<int>(!transitionValid) + static_cast<int>(!floorValid);
+    return failureCount;
 }
 
 } // namespace derivean::simulation::test

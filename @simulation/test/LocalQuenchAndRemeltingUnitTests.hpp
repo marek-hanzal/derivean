@@ -1,4 +1,4 @@
-// Cohesive local Stefan quench, post-transport donor solidus crossing, and hotspot-locality unit test owner (510
+// Cohesive local Stefan quench, post-transport donor solidus crossing, and hotspot-locality unit test owner (512
 // lines): shares one L=1 SCVT fixture to verify liquid-melt quench laws, phi=0.40 continuity, age preservation,
 // stateless lockup diagnostics, live donor solidus crossings, and local lid-pressure hotspot volcanism.
 #pragma once
@@ -99,7 +99,9 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
                                                              true, productTemperature, enthalpyDrift);
     const double oneMillionYearSingle = evaluateQuenchColumn(coolingMagmaCell, 0.0, 9.80665, 1.0e6 * secondsPerYear, 1,
                                                              true, productTemperature, enthalpyDrift);
-    const double solidProductTemperature = productTemperature;
+    // A linear conductive profile from the surface to the 1820 K solidus has mean 1060 K.
+    requireSimulationNear(failureCount, "Stefan basalt, mantle 1950 K, surface 300 K, gravity 9.80665 m/s^2, 1 Myr",
+                          productTemperature, 1'060.0, 1.0e-6, "K");
     const double solidProductEnthalpyDrift = enthalpyDrift;
     // Constant-bath (uncoupled) Stefan ODE semigroup invariance: 10 x 100 kyr == 1 x 1 Myr to <1e-12.
     const double uncoupledOneMillionYearSingle = evaluateQuenchColumn(
@@ -125,6 +127,8 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
     const double zeroGravityQuenchMeters =
         evaluateQuenchColumn(zeroGravityHotCell, 0.0, 0.0, 100'000.0 * secondsPerYear, 1, true,
                              zeroGravityProductTemperature, zeroGravityDrift);
+    requireSimulationNear(failureCount, "Stefan basalt, mantle 2500 K, surface 1000 K, zero gravity, 100 kyr",
+                          zeroGravityProductTemperature, 1'410.0, 1.0e-6, "K");
     const double expectedZeroGravityQuenchMeters =
         (zeroGravityFlux * 100'000.0 * secondsPerYear) /
         (oceanicBasaltDensityKilogramsPerCubicMeter * (computeMantleColumnEnthalpyJoulesPerSquareMeter(2'500.0, 1.0) -
@@ -172,14 +176,12 @@ inline void verifyLocalStefanQuenchAndRemeltingUnitLaws(int& failureCount) {
         zeroStepThickness == 0.0 && oneSecondThickness > 0.0 && oneSecondThickness < 1.0e-4 &&
             hundredYearThickness > 0.1 && hundredYearThickness < 100.0 && oneMillionYearSingle > 1'000.0 &&
             oneMillionYearSingle <= modernMidOceanRidgeCrustThicknessMeters + 1.0e-6 &&
-            std::abs(solidProductTemperature - 1'060.0) < 1.0e-6 && solidProductEnthalpyDrift < 1.0e-14 &&
-            semigroupRelativeDifference < 1.0e-12 &&
+            solidProductEnthalpyDrift < 1.0e-14 && semigroupRelativeDifference < 1.0e-12 &&
             std::abs(saturatedHugeStepThickness - std::min(modernMidOceanRidgeCrustThicknessMeters,
                                                            (oceanicBasaltThermalConductivityWattsPerMeterKelvin *
                                                             (mantleEffectiveSolidusTemperatureKelvin - 300.0)) /
                                                                partialMeltFlux)) < 1.0 &&
             std::abs(zeroGravityQuenchMeters - expectedZeroGravityQuenchMeters) < 1.0e-6 &&
-            std::abs(zeroGravityProductTemperature - 1'410.0) < 1.0e-6 &&
             computeMantleMeltFraction(zeroGravityProductTemperature) == 0.0 && zeroGravityDrift < 1.0e-14 &&
             solidMantleQuench == 0.0 && incipientMeltQuench > 0.0 && incipientMeltQuench < 20.0 &&
             downwardInterfaceQuench == 0.0 && moltenSurfaceQuench == 0.0,

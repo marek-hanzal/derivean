@@ -1,3 +1,5 @@
+#include "SimulationTestSupport.hpp"
+
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "chronology/constant/JulianTime.hpp"
@@ -7,7 +9,6 @@
 #include "solar-corona/fn/EvaluateSolarCorona.hpp"
 
 #include <cmath>
-#include <cstdio>
 #include <numbers>
 
 namespace derivean::simulation::test {
@@ -74,8 +75,9 @@ bool verifyFrameAndClock() {
 
 int runSolarCoronaTests() {
     const bool frame = verifyFrameAndClock();
-    std::printf("[solar-corona] Frame and clock %s.\n", frame ? "PASS" : "FAIL");
-    return frame ? 0 : 1;
+    int failureCount = 0;
+    requireSimulationCondition(failureCount, frame, "Solar corona frame and clock match the rotation reference");
+    return failureCount;
 }
 
 } // namespace derivean::simulation::test

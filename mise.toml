@@ -10,12 +10,24 @@ run = "mise -C @app run run"
 description = "Build and launch DeRivean desktop application in planet generation inspector mode"
 run = "mise -C @app run inspect"
 
+[tasks.test-core]
+quiet = true
+description = "Check local CPU physics laws and small fixtures"
+run = "mise -C @simulation run test-core"
+
+[tasks.test-integration]
+quiet = true
+description = "Check coupled CPU physics, replay and step sensitivity"
+run = "mise -C @simulation run test-integration"
+
 [tasks.test]
-description = "Run unified fast physics, astronomy, cooling, and GPU verification suite"
-run = [
-  "mise -C @simulation run test",
-  "mise -C @app run test",
-]
+description = "Run all CPU checks, long planetary histories and GPU verification"
+run = """
+result=0
+mise -C @simulation run test || result=$?
+mise -C @app run test || result=$?
+exit "$result"
+"""
 
 [tasks.clangd]
 description = "Generate compile_commands.json databases for clangd and clang-tidy under .out/clangd"
