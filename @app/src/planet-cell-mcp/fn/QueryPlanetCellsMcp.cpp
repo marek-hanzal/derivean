@@ -71,6 +71,7 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     const auto& grid = *state.grid;
     const bool hasTectonicCells = state.tectonicPlates.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
     const bool hasCrustCells = state.crust.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
+    const bool hasIsostasyCells = state.isostasy.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
     std::vector<MatchedPlanetCellSample> matchedSamples;
     matchedSamples.reserve(grid.totalCellCount);
     double matchingAreaSquareMeters = 0.0;
@@ -82,11 +83,12 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         }
         const auto* plateCell = hasTectonicCells ? &state.tectonicPlates.cells[cellIndex] : nullptr;
         const auto* crustCell = hasCrustCells ? &state.crust.cells[cellIndex] : nullptr;
+        const auto* isostasyCell = hasIsostasyCells ? &state.isostasy.cells[cellIndex] : nullptr;
         if (request.field == PlanetCellQueryField::CrustMeanTemperatureKelvin &&
             (crustCell == nullptr || !simulation::crustEvolution::hasSolidCrustTemperatureSample(*crustCell))) {
             continue;
         }
-        const double fieldValue = readPlanetCellFieldValue(cell, plateCell, crustCell, request.field);
+        const double fieldValue = readPlanetCellFieldValue(cell, plateCell, crustCell, isostasyCell, request.field);
         const double areaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
         if (!std::isfinite(fieldValue) || !std::isfinite(areaSquareMeters) || areaSquareMeters <= 0.0) {
             continue;
@@ -175,6 +177,9 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
                                      : simulation::tectonicPlates::TectonicPlateCellState{};
                 const simulation::crustEvolution::CrustCellState crustCell =
                     hasCrustCells ? state.crust.cells[sample.cellIndex] : simulation::crustEvolution::CrustCellState{};
+                const simulation::planetaryIsostasy::PlanetaryIsostasyCellState isostasyCell =
+                    hasIsostasyCells ? state.isostasy.cells[sample.cellIndex]
+                                     : simulation::planetaryIsostasy::PlanetaryIsostasyCellState{};
                 selectedCells.push_back({
                     {"cellIndex", sample.cellIndex},
                     {"value", sample.value},
@@ -197,6 +202,8 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
                     {"crustRadiogenicHeatFluxWattsPerSquareMeter",
                      crustCell.crustRadiogenicHeatFluxWattsPerSquareMeter},
                     {"mantleToCrustHeatFluxWattsPerSquareMeter", cell.mantleToCrustHeatFluxWattsPerSquareMeter},
+                    {"surfaceElevationMeters", isostasyCell.surfaceElevationMeters},
+                    {"mohoDepthMeters", isostasyCell.mohoDepthMeters},
                 });
             }
         }

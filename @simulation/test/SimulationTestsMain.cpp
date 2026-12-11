@@ -23,6 +23,7 @@ int runSecularThermalTimelineTests();
 int runSecularThermalValidationTests();
 int runTectonicPlatesTests();
 int runCrustEvolutionTests();
+int runPlanetaryIsostasyTests();
 int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
 int runTidalRotationIntegralTests();
@@ -59,6 +60,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {"secularThermalValidation", derivean::simulation::test::runSecularThermalValidationTests},
     {"tectonicPlates", derivean::simulation::test::runTectonicPlatesTests},
     {"crustEvolution", derivean::simulation::test::runCrustEvolutionTests},
+    {"planetaryIsostasy", derivean::simulation::test::runPlanetaryIsostasyTests},
     {"astronomyCalendarBoundary", derivean::simulation::test::runAstronomyCalendarAndBoundaryTests},
     {"astronomyOrbitalTidalSpin", derivean::simulation::test::runAstronomyOrbitalAndTidalSpinTests},
     {"tidalRotationIntegral", derivean::simulation::test::runTidalRotationIntegralTests},

@@ -5,6 +5,7 @@
 #include "planet-cell-mcp/schema/PlanetCellQueryField.hpp"
 #include "planet-cell-mcp/schema/PlanetCellQueryOrder.hpp"
 #include "planet-cell-mcp/schema/PlanetCellVerticalFlowFilter.hpp"
+#include "planetary-isostasy/schema/PlanetaryIsostasyCellState.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
 #include "tectonic-plates/schema/TectonicPlateCellState.hpp"
 
@@ -43,7 +44,9 @@ namespace derivean::application {
 [[nodiscard]] inline double readPlanetCellFieldValue(
     const simulation::secularThermal::SecularThermalCellState& cell,
     const simulation::tectonicPlates::TectonicPlateCellState* plateCell,
-    const simulation::crustEvolution::CrustCellState* crustCell, PlanetCellQueryField field) noexcept {
+    const simulation::crustEvolution::CrustCellState* crustCell,
+    const simulation::planetaryIsostasy::PlanetaryIsostasyCellState* isostasyCell,
+    PlanetCellQueryField field) noexcept {
     switch (field) {
     case PlanetCellQueryField::MantlePotentialTemperatureKelvin:
         return cell.mantlePotentialTemperatureKelvin;
@@ -123,6 +126,22 @@ namespace derivean::application {
         return crustCell != nullptr ? crustCell->crustRadiogenicHeatFluxWattsPerSquareMeter : 0.0;
     case PlanetCellQueryField::SlabCoolingHeatFluxWattsPerSquareMeter:
         return crustCell != nullptr ? crustCell->slabCoolingHeatFluxWattsPerSquareMeter : 0.0;
+    case PlanetCellQueryField::SurfaceElevationMeters:
+        return isostasyCell != nullptr ? isostasyCell->surfaceElevationMeters : 0.0;
+    case PlanetCellQueryField::EquilibriumElevationMeters:
+        return isostasyCell != nullptr ? isostasyCell->equilibriumElevationMeters : 0.0;
+    case PlanetCellQueryField::AiryCrustalBuoyancyMeters:
+        return isostasyCell != nullptr ? isostasyCell->airyCrustalBuoyancyMeters : 0.0;
+    case PlanetCellQueryField::ThermalPrattSubsidenceMeters:
+        return isostasyCell != nullptr ? isostasyCell->thermalPrattSubsidenceMeters : 0.0;
+    case PlanetCellQueryField::DynamicTopographyMeters:
+        return isostasyCell != nullptr ? isostasyCell->dynamicTopographyMeters : 0.0;
+    case PlanetCellQueryField::TrenchFlexureMeters:
+        return isostasyCell != nullptr ? isostasyCell->trenchFlexureMeters : 0.0;
+    case PlanetCellQueryField::MohoDepthMeters:
+        return isostasyCell != nullptr ? isostasyCell->mohoDepthMeters : 0.0;
+    case PlanetCellQueryField::IsostaticAdjustmentRateMetersPerSecond:
+        return isostasyCell != nullptr ? isostasyCell->isostaticAdjustmentRateMetersPerSecond : 0.0;
     }
     return cell.mantlePotentialTemperatureKelvin;
 }

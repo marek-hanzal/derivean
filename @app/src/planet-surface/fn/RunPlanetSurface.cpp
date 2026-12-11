@@ -91,7 +91,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.initialSecularThermalState = initialPlanet;
     session.secularThermalState = std::move(initialPlanet);
     session.explorer = buildSurfaceSpawn(session.secularThermalState.grid.get());
-    session.terrain.planetaryCells = buildPlanetarySurfaceRelief(session.secularThermalState.grid);
+    session.terrain.planetaryCells = buildSecularPlanetarySurfaceRelief(session.secularThermalState);
     session.planetEvents =
         engine::planetEvent::readTectonicPlanetEvents(session.secularThermalState, &*session.terrain.planetaryCells);
     session.hasLanded = session.automatedPlayerMcp;

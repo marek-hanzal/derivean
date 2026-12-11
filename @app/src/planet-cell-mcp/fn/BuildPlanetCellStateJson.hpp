@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crust-evolution/schema/CrustCellState.hpp"
+#include "planetary-isostasy/schema/PlanetaryIsostasyCellState.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
 #include "tectonic-plates/schema/TectonicPlateCellState.hpp"
 
@@ -11,9 +12,10 @@ namespace derivean::application {
 [[nodiscard]] inline nlohmann::json buildPlanetCellStateJson(
     const simulation::secularThermal::SecularThermalCellState& cell,
     const simulation::tectonicPlates::TectonicPlateCellState& plateCell,
-    const simulation::crustEvolution::CrustCellState& crustCell, double mantleEastVelocityMetersPerSecond,
-    double mantleNorthVelocityMetersPerSecond, double plateEastVelocityMetersPerSecond,
-    double plateNorthVelocityMetersPerSecond) {
+    const simulation::crustEvolution::CrustCellState& crustCell,
+    const simulation::planetaryIsostasy::PlanetaryIsostasyCellState& isostasyCell,
+    double mantleEastVelocityMetersPerSecond, double mantleNorthVelocityMetersPerSecond,
+    double plateEastVelocityMetersPerSecond, double plateNorthVelocityMetersPerSecond) {
     return nlohmann::json{
         {"mantlePotentialTemperatureKelvin", cell.mantlePotentialTemperatureKelvin},
         {"lowerMantlePotentialTemperatureKelvin", cell.lowerMantlePotentialTemperatureKelvin},
@@ -74,6 +76,14 @@ namespace derivean::application {
         {"crustMeanTemperatureKelvin", crustCell.crustMeanTemperatureKelvin},
         {"crustRadiogenicHeatFluxWattsPerSquareMeter", crustCell.crustRadiogenicHeatFluxWattsPerSquareMeter},
         {"slabCoolingHeatFluxWattsPerSquareMeter", crustCell.slabCoolingHeatFluxWattsPerSquareMeter},
+        {"surfaceElevationMeters", isostasyCell.surfaceElevationMeters},
+        {"equilibriumElevationMeters", isostasyCell.equilibriumElevationMeters},
+        {"airyCrustalBuoyancyMeters", isostasyCell.airyCrustalBuoyancyMeters},
+        {"thermalPrattSubsidenceMeters", isostasyCell.thermalPrattSubsidenceMeters},
+        {"dynamicTopographyMeters", isostasyCell.dynamicTopographyMeters},
+        {"trenchFlexureMeters", isostasyCell.trenchFlexureMeters},
+        {"mohoDepthMeters", isostasyCell.mohoDepthMeters},
+        {"isostaticAdjustmentRateMetersPerSecond", isostasyCell.isostaticAdjustmentRateMetersPerSecond},
     };
 }
 

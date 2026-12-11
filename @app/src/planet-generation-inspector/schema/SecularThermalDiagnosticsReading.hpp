@@ -1,5 +1,8 @@
 #pragma once
 
+#include "planetary-isostasy/constant/PlanetaryIsostasyConstants.hpp"
+
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -90,6 +93,19 @@ struct SecularThermalDiagnosticsReading {
     bool crustMassBalanceWithinTolerance = true;
     std::optional<double> continentalCrustOnsetAgeYears = std::nullopt;
 
+    double minimumElevationMeters = 0.0;
+    double maximumElevationMeters = 0.0;
+    double meanElevationMeters = 0.0;
+    double meanOceanicElevationMeters = 0.0;
+    double meanContinentalElevationMeters = 0.0;
+    double meanMohoDepthMeters = 0.0;
+    double maximumMohoDepthMeters = 0.0;
+    double oceanicModalElevationMeters = 0.0;
+    double continentalModalElevationMeters = 0.0;
+    double hypsometricBimodalitySeparationMeters = 0.0;
+    double maximumIsostaticDisequilibriumMeters = 0.0;
+    std::array<double, simulation::planetaryIsostasy::hypsometricHistogramBinCount> hypsometricAreaFractions{};
+
     // Local values at the currently probed surface direction and their authoritative secular source cell identity.
     std::optional<std::uint32_t> probedSecularCellIndex = std::nullopt;
     std::uint32_t secularTotalCellCount = 0U;
@@ -117,6 +133,14 @@ struct SecularThermalDiagnosticsReading {
     double probedCrustMeanTemperatureKelvin = 0.0;
     double probedCrustRadiogenicHeatFluxWattsPerSquareMeter = 0.0;
     double probedSlabCoolingHeatFluxWattsPerSquareMeter = 0.0;
+    double probedSurfaceElevationMeters = 0.0;
+    double probedEquilibriumElevationMeters = 0.0;
+    double probedAiryCrustalBuoyancyMeters = 0.0;
+    double probedThermalPrattSubsidenceMeters = 0.0;
+    double probedDynamicTopographyMeters = 0.0;
+    double probedTrenchFlexureMeters = 0.0;
+    double probedMohoDepthMeters = 0.0;
+    double probedIsostaticAdjustmentRateMetersPerSecond = 0.0;
 };
 
 } // namespace derivean::application

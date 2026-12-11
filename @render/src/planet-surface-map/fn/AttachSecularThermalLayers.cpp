@@ -4,6 +4,7 @@
 #include "planet-surface-heating/fn/ComputeSurfaceEmissionRadiance.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/PopulateCrustOverlays.hpp"
+#include "planet-surface-map/fn/PopulateIsostasyLayers.hpp"
 #include "planet-surface-map/fn/PopulateMantleFlowOverlays.hpp"
 #include "planet-surface-map/fn/PopulateTectonicPlateOverlays.hpp"
 #include "planet-surface-map/fn/PopulateThermalGradientOverlays.hpp"
@@ -52,7 +53,9 @@ void refreshPlanetSurfaceMapGradientOverlays(engine::camera::OrbitalDiagnosticOv
         (activeOverlayMode == CrustThickness && !surfaceMap.crustThickness.values.empty()) ||
         (activeOverlayMode == CrustAge && !surfaceMap.crustAge.values.empty()) ||
         (activeOverlayMode == CrustTemperature && !surfaceMap.crustTemperature.values.empty()) ||
-        (activeOverlayMode == CrustRadiogenicHeat && !surfaceMap.crustRadiogenicHeat.values.empty())) {
+        (activeOverlayMode == CrustRadiogenicHeat && !surfaceMap.crustRadiogenicHeat.values.empty()) ||
+        (activeOverlayMode == Elevation && !surfaceMap.elevation.values.empty()) ||
+        (activeOverlayMode == MohoDepth && !surfaceMap.mohoDepth.values.empty())) {
         populateCrustOverlays(targetGrid, surfaceMap);
     } else if (activeOverlayMode == TectonicPlates && !surfaceMap.tectonicPlates.values.empty()) {
         populateTectonicPlateOverlays(targetGrid, surfaceMap);
@@ -89,6 +92,7 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
         surfaceMap.mantleHorizontalVelocitiesMetersPerSecond.clear();
         clearTectonicPlateLayers(surfaceMap);
         clearCrustLayers(surfaceMap);
+        clearIsostasyLayers(surfaceMap);
         surfaceMap.secularLayersInterpolated = false;
         surfaceMap.tangentVectorsAndStrengths.clear();
         surfaceMap.edgeOverlayColorsAndWeights.clear();
@@ -172,6 +176,7 @@ void attachSecularThermalLayers(const simulation::secularThermal::SecularThermal
     colorDivergingConvectionLayer(surfaceMap.mantleConvection);
     attachTectonicPlateLayers(secularState, surfaceMap);
     attachCrustLayers(secularState, surfaceMap);
+    attachIsostasyLayers(secularState, surfaceMap);
     refreshPlanetSurfaceMapGradientOverlays(activeOverlayMode, surfaceMap);
 }
 

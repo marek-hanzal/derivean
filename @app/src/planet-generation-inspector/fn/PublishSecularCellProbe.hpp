@@ -32,6 +32,8 @@ inline void clearSecularCellProbe(Rml::ElementDocument& document) {
     setDocumentElementText(document, "probe-cell-crust-age-density", "--");
     setDocumentElementText(document, "probe-cell-crust-thermal", "--");
     setDocumentElementText(document, "probe-cell-mantle-basal-flux", "--");
+    setDocumentElementText(document, "probe-cell-isostasy", "--");
+    setDocumentElementText(document, "probe-cell-moho-depth", "--");
 }
 
 inline void publishSecularCellProbe(Rml::ElementDocument& document, const SecularThermalDiagnosticsReading& secular) {
@@ -102,6 +104,15 @@ inline void publishSecularCellProbe(Rml::ElementDocument& document, const Secula
     const std::string probedBasalFluxText =
         std::abs(slabFlux) > 1.0e-6 ? std::format("{} · slab {}", basalFluxBase, slabFluxText) : basalFluxBase;
     setDocumentElementText(document, "probe-cell-mantle-basal-flux", probedBasalFluxText.c_str());
+    const std::string probedIsostasyText =
+        std::format("{:+.0f}/{:+.0f}/{:+.0f}/{:+.0f} m", secular.probedAiryCrustalBuoyancyMeters,
+                    secular.probedThermalPrattSubsidenceMeters, secular.probedDynamicTopographyMeters,
+                    secular.probedTrenchFlexureMeters);
+    setDocumentElementText(document, "probe-cell-isostasy", probedIsostasyText.c_str());
+    const std::string probedMohoText =
+        std::format("{:.1f} km · target {:+.0f} m", secular.probedMohoDepthMeters * 1.0e-3,
+                    secular.probedEquilibriumElevationMeters);
+    setDocumentElementText(document, "probe-cell-moho-depth", probedMohoText.c_str());
 }
 
 } // namespace derivean::application::ui

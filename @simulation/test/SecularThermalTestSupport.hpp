@@ -145,6 +145,38 @@ template <typename RecordType, typename... MemberPointers>
     return true;
 }
 
+[[nodiscard]] inline bool arePlanetaryIsostasyStatesBitIdentical(
+    const planetaryIsostasy::PlanetaryIsostasyPlanetState& first,
+    const planetaryIsostasy::PlanetaryIsostasyPlanetState& second) noexcept {
+    using State = planetaryIsostasy::PlanetaryIsostasyPlanetState;
+    using Cell = planetaryIsostasy::PlanetaryIsostasyCellState;
+    if (first.cells.size() != second.cells.size() ||
+        !allDoubleFieldsBitIdentical(
+            first, second, &State::minimumElevationMeters, &State::maximumElevationMeters, &State::meanElevationMeters,
+            &State::meanOceanicElevationMeters, &State::meanContinentalElevationMeters, &State::meanMohoDepthMeters,
+            &State::maximumMohoDepthMeters, &State::oceanicModalElevationMeters,
+            &State::continentalModalElevationMeters, &State::hypsometricBimodalitySeparationMeters,
+            &State::maximumIsostaticDisequilibriumMeters)) {
+        return false;
+    }
+    for (std::size_t binIndex = 0U; binIndex < first.hypsometricAreaFractions.size(); ++binIndex) {
+        if (std::bit_cast<std::uint64_t>(first.hypsometricAreaFractions[binIndex]) !=
+            std::bit_cast<std::uint64_t>(second.hypsometricAreaFractions[binIndex])) {
+            return false;
+        }
+    }
+    for (std::size_t cellIndex = 0U; cellIndex < first.cells.size(); ++cellIndex) {
+        if (!allDoubleFieldsBitIdentical(first.cells[cellIndex], second.cells[cellIndex], &Cell::surfaceElevationMeters,
+                                         &Cell::equilibriumElevationMeters, &Cell::airyCrustalBuoyancyMeters,
+                                         &Cell::thermalPrattSubsidenceMeters, &Cell::dynamicTopographyMeters,
+                                         &Cell::trenchFlexureMeters, &Cell::mohoDepthMeters,
+                                         &Cell::isostaticAdjustmentRateMetersPerSecond)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] inline bool areSecularStatesBitIdentical(
     const secularThermal::SecularThermalPlanetState& first,
     const secularThermal::SecularThermalPlanetState& second) noexcept {
@@ -161,7 +193,8 @@ template <typename RecordType, typename... MemberPointers>
         first.magmaOceanLockupAgeYears != second.magmaOceanLockupAgeYears ||
         first.innerCoreNucleationAgeYears != second.innerCoreNucleationAgeYears ||
         !areTectonicPlateStatesBitIdentical(first.tectonicPlates, second.tectonicPlates) ||
-        !areCrustPlanetStatesBitIdentical(first.crust, second.crust)) {
+        !areCrustPlanetStatesBitIdentical(first.crust, second.crust) ||
+        !arePlanetaryIsostasyStatesBitIdentical(first.isostasy, second.isostasy)) {
         return false;
     }
     if (!allDoubleFieldsBitIdentical(

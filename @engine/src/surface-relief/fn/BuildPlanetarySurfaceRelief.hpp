@@ -37,7 +37,7 @@ namespace derivean::engine::surfaceExplorer {
 
 [[nodiscard]] inline PlanetarySurfaceRelief buildPlanetarySurfaceRelief(
     std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> grid,
-    std::span<const double> cellElevationsMeters = {}) {
+    std::span<const double> cellElevationsMeters = {}, std::span<const double> cellSurfaceTemperaturesKelvin = {}) {
     PlanetarySurfaceRelief relief{};
     if (grid == nullptr || grid->totalCellCount == 0U) {
         return relief;
@@ -45,22 +45,43 @@ namespace derivean::engine::surfaceExplorer {
     relief.grid = std::move(grid);
     const std::size_t cellCount = relief.grid->totalCellCount;
     relief.cellColumns.resize(cellCount);
-    if (cellElevationsMeters.size() != cellCount) {
+    if (cellElevationsMeters.size() == cellCount) {
+        relief.cellColumns[0U] = makeSurfaceVoxelColumn(cellElevationsMeters[0U]);
+        relief.minimumTopLayer = relief.cellColumns[0U].topLayer;
+        relief.maximumTopLayer = relief.cellColumns[0U].topLayer;
+        for (std::size_t cellIndex = 1U; cellIndex < cellCount; ++cellIndex) {
+            const SurfaceVoxelColumn column = makeSurfaceVoxelColumn(cellElevationsMeters[cellIndex]);
+            relief.cellColumns[cellIndex] = column;
+            relief.minimumTopLayer = std::min(relief.minimumTopLayer, column.topLayer);
+            relief.maximumTopLayer = std::max(relief.maximumTopLayer, column.topLayer);
+        }
+        relief.isUniformElevation = relief.minimumTopLayer == relief.maximumTopLayer;
+    } else {
         relief.minimumTopLayer = 0;
         relief.maximumTopLayer = 0;
         relief.isUniformElevation = true;
-        return relief;
     }
-    relief.cellColumns[0U] = makeSurfaceVoxelColumn(cellElevationsMeters[0U]);
-    relief.minimumTopLayer = relief.cellColumns[0U].topLayer;
-    relief.maximumTopLayer = relief.cellColumns[0U].topLayer;
-    for (std::size_t cellIndex = 1U; cellIndex < cellCount; ++cellIndex) {
-        const SurfaceVoxelColumn column = makeSurfaceVoxelColumn(cellElevationsMeters[cellIndex]);
-        relief.cellColumns[cellIndex] = column;
-        relief.minimumTopLayer = std::min(relief.minimumTopLayer, column.topLayer);
-        relief.maximumTopLayer = std::max(relief.maximumTopLayer, column.topLayer);
+    if (cellSurfaceTemperaturesKelvin.size() == cellCount) {
+        relief.cellSurfaceTemperaturesKelvin.resize(cellCount, 0.0f);
+        const auto sanitizeTemperature = [](double kelvin) noexcept {
+            if (!std::isfinite(kelvin) || kelvin <= 0.0) {
+                return 0.0f;
+            }
+            const float temperatureFloat = static_cast<float>(kelvin);
+            return std::isfinite(temperatureFloat) ? temperatureFloat : 0.0f;
+        };
+        const float firstTemperature = sanitizeTemperature(cellSurfaceTemperaturesKelvin[0U]);
+        relief.cellSurfaceTemperaturesKelvin[0U] = firstTemperature;
+        bool uniformTemperature = true;
+        for (std::size_t cellIndex = 1U; cellIndex < cellCount; ++cellIndex) {
+            const float temperature = sanitizeTemperature(cellSurfaceTemperaturesKelvin[cellIndex]);
+            relief.cellSurfaceTemperaturesKelvin[cellIndex] = temperature;
+            uniformTemperature = uniformTemperature && temperature == firstTemperature;
+        }
+        relief.isUniformTemperature = uniformTemperature;
+    } else {
+        relief.isUniformTemperature = true;
     }
-    relief.isUniformElevation = relief.minimumTopLayer == relief.maximumTopLayer;
     return relief;
 }
 
@@ -78,6 +99,14 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
         relief.maximumTopLayer = std::max(relief.maximumTopLayer, column.topLayer);
     }
     relief.isUniformElevation = relief.minimumTopLayer == relief.maximumTopLayer;
+    if (relief.cellSurfaceTemperaturesKelvin.empty()) {
+        relief.isUniformTemperature = true;
+    } else {
+        const float firstTemperature = relief.cellSurfaceTemperaturesKelvin.front();
+        relief.isUniformTemperature = std::ranges::all_of(relief.cellSurfaceTemperaturesKelvin, [&](float value) {
+            return value == firstTemperature;
+        });
+    }
 }
 
 [[nodiscard]] inline double readPlanetarySurfaceElevationMeters(const PlanetarySurfaceRelief& relief,

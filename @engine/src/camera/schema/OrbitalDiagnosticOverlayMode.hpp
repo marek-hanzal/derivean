@@ -18,6 +18,8 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     CrustAge = 19U,
     CrustTemperature = 20U,
     CrustRadiogenicHeat = 21U,
+    Elevation = 22U,
+    MohoDepth = 23U,
 };
 
 } // namespace derivean::engine::camera

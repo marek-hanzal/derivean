@@ -42,6 +42,14 @@ enum class PlanetCellQueryField {
     CrustMeanTemperatureKelvin,
     CrustRadiogenicHeatFluxWattsPerSquareMeter,
     SlabCoolingHeatFluxWattsPerSquareMeter,
+    SurfaceElevationMeters,
+    EquilibriumElevationMeters,
+    AiryCrustalBuoyancyMeters,
+    ThermalPrattSubsidenceMeters,
+    DynamicTopographyMeters,
+    TrenchFlexureMeters,
+    MohoDepthMeters,
+    IsostaticAdjustmentRateMetersPerSecond,
 };
 
 } // namespace derivean::application

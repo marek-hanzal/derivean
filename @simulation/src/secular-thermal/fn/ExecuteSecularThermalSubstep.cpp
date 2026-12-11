@@ -6,6 +6,7 @@
 #include "crust-evolution/schema/MantleCrustThermalCoupling.hpp"
 #include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planetary-isostasy/fn/AdvancePlanetaryIsostasy.hpp"
 #include "secular-thermal/constant/SecularThermalConstants.hpp"
 #include "secular-thermal/fn/ApplyMantleConvectiveTransport.hpp"
 #include "secular-thermal/fn/ApplySecularVerticalColumnStep.hpp"
@@ -174,6 +175,24 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
             grid, scratch.candidateCells, scratch.candidateTectonicPlates,
             state.configuration.surfaceGravityMetersPerSecondSquared, true, scratch.candidateCrust);
     }
+    const double inverseTotalArea = 1.0 / grid.totalSurfaceAreaSquareMeters;
+    const double nextMeanMeltFraction = aggregation.stepMeltFractionAreaSum * inverseTotalArea;
+    const double nextMeanMantleTemperature = aggregation.stepUpperMantleTemperatureAreaSum * inverseTotalArea;
+    const double nextMeanCrustTemperature =
+        aggregation.stepSolidCrustAreaSum > 0.0
+            ? (aggregation.stepSolidCrustTemperatureAreaSum / aggregation.stepSolidCrustAreaSum)
+            : 0.0;
+    const bool nextIsMagmaOceanLockedUp =
+        isPlanetarySurfaceLockedUp(nextMeanMeltFraction, state.magmaOceanLockupAgeYears.has_value(),
+                                   scratch.candidateCrust.meanCrustThicknessMeters, nextMeanCrustTemperature);
+    scratch.candidateIsostasy = state.isostasy;
+    if (!planetaryIsostasy::advancePlanetaryIsostasyPlanetState(
+            grid, scratch.candidateCells, scratch.candidateCrust, nextMeanMantleTemperature,
+            state.configuration.surfaceGravityMetersPerSecondSquared, state.configuration.enableMantleConvection,
+            state.configuration.enablePlanetaryIsostasy, stepDeltaSeconds, scratch.candidateIsostasy)) {
+        return false;
+    }
+
     const double stepStoredEnergyChangeJoules =
         aggregation.stepMantleAndSkinEnergyChangeJoules + (nextCoreEnthalpyJoules - state.core.coreEnthalpyJoules);
     const double candidateTotalStoredEnergyJoules =
@@ -187,11 +206,11 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         return false;
     }
 
-    // 7. Non-failing atomic commit of validated thermal, core, ledger, convection, tectonic, and crust state.
-    const double inverseTotalArea = 1.0 / grid.totalSurfaceAreaSquareMeters;
+    // 7. Non-failing atomic commit of validated thermal, core, ledger, convection, tectonic, crust, and isostasy state.
     state.cells.swap(scratch.candidateCells);
     std::swap(state.tectonicPlates, scratch.candidateTectonicPlates);
     std::swap(state.crust, scratch.candidateCrust);
+    std::swap(state.isostasy, scratch.candidateIsostasy);
     state.core.coreEnthalpyJoules = nextCoreEnthalpyJoules;
     state.core.coreMantleBoundaryTemperatureKelvin = nextCoreTemperatureKelvin;
     state.core.innerCoreRadiusMeters = nextInnerCoreRadiusMeters;
@@ -207,15 +226,10 @@ bool executeSecularThermalSubstep(SecularThermalPlanetState& state, double stepD
         state.upwellingAreaFraction = 0.0;
         state.activePlumeCount = 0U;
     }
-    state.meanMantleMeltFraction = aggregation.stepMeltFractionAreaSum * inverseTotalArea;
-    state.meanMantlePotentialTemperatureKelvin = aggregation.stepUpperMantleTemperatureAreaSum * inverseTotalArea;
-    state.meanCrustTemperatureKelvin =
-        aggregation.stepSolidCrustAreaSum > 0.0
-            ? (aggregation.stepSolidCrustTemperatureAreaSum / aggregation.stepSolidCrustAreaSum)
-            : 0.0;
-    state.isMagmaOceanLockedUp =
-        isPlanetarySurfaceLockedUp(state.meanMantleMeltFraction, state.magmaOceanLockupAgeYears.has_value(),
-                                   state.crust.meanCrustThicknessMeters, state.meanCrustTemperatureKelvin);
+    state.meanMantleMeltFraction = nextMeanMeltFraction;
+    state.meanMantlePotentialTemperatureKelvin = nextMeanMantleTemperature;
+    state.meanCrustTemperatureKelvin = nextMeanCrustTemperature;
+    state.isMagmaOceanLockedUp = nextIsMagmaOceanLockedUp;
     if (state.isMagmaOceanLockedUp && !state.magmaOceanLockupAgeYears) {
         state.magmaOceanLockupAgeYears = nextElapsedYears;
     }

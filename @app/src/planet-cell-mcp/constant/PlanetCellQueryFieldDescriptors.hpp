@@ -6,7 +6,7 @@
 
 namespace derivean::application {
 
-inline constexpr std::array<PlanetCellQueryFieldDescriptor, 39> planetCellQueryFieldDescriptors{{
+inline constexpr std::array<PlanetCellQueryFieldDescriptor, 47> planetCellQueryFieldDescriptors{{
     {PlanetCellQueryField::MantlePotentialTemperatureKelvin, "mantlePotentialTemperatureKelvin", "K"},
     {PlanetCellQueryField::LowerMantlePotentialTemperatureKelvin, "lowerMantlePotentialTemperatureKelvin", "K"},
     {PlanetCellQueryField::MantleColumnEnthalpyJoulesPerSquareMeter, "mantleColumnEnthalpyJoulesPerSquareMeter",
@@ -57,6 +57,14 @@ inline constexpr std::array<PlanetCellQueryFieldDescriptor, 39> planetCellQueryF
     {PlanetCellQueryField::CrustRadiogenicHeatFluxWattsPerSquareMeter, "crustRadiogenicHeatFluxWattsPerSquareMeter",
      "W/m^2"},
     {PlanetCellQueryField::SlabCoolingHeatFluxWattsPerSquareMeter, "slabCoolingHeatFluxWattsPerSquareMeter", "W/m^2"},
+    {PlanetCellQueryField::SurfaceElevationMeters, "surfaceElevationMeters", "m"},
+    {PlanetCellQueryField::EquilibriumElevationMeters, "equilibriumElevationMeters", "m"},
+    {PlanetCellQueryField::AiryCrustalBuoyancyMeters, "airyCrustalBuoyancyMeters", "m"},
+    {PlanetCellQueryField::ThermalPrattSubsidenceMeters, "thermalPrattSubsidenceMeters", "m"},
+    {PlanetCellQueryField::DynamicTopographyMeters, "dynamicTopographyMeters", "m"},
+    {PlanetCellQueryField::TrenchFlexureMeters, "trenchFlexureMeters", "m"},
+    {PlanetCellQueryField::MohoDepthMeters, "mohoDepthMeters", "m"},
+    {PlanetCellQueryField::IsostaticAdjustmentRateMetersPerSecond, "isostaticAdjustmentRateMetersPerSecond", "m/s"},
 }};
 
 } // namespace derivean::application

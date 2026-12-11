@@ -1,6 +1,7 @@
 """MCP verification for planet lifecycle, generation boundary, inspector, events, and backpressure."""
 
 import json
+import math
 import queue
 import subprocess
 import threading
@@ -116,6 +117,16 @@ def verify_planet_generation_boundary(binary):
         assert isinstance(secular["probedMantleUpwellingVelocityMetersPerSecond"], (int, float)), secular
         assert 1.0e6 <= secular["innerCoreRadiusMeters"] <= 1.35e6, secular
         assert 1300.0 <= secular["solarConstantWattsPerSquareMeter"] <= 1370.0, secular
+        isostasy = secular["isostasy"]
+        assert isostasy["minimumElevationMeters"] < -2_000.0, isostasy
+        assert isostasy["maximumElevationMeters"] > 2_000.0, isostasy
+        assert abs(isostasy["meanElevationMeters"]) < 1.0e-6, isostasy
+        assert isostasy["meanContinentalElevationMeters"] > isostasy["meanOceanicElevationMeters"] + 2_000.0, isostasy
+        assert isostasy["hypsometricBimodalitySeparationMeters"] >= 2_000.0, isostasy
+        assert isostasy["meanMohoDepthMeters"] > 10_000.0, isostasy
+        assert isostasy["maximumMohoDepthMeters"] > isostasy["meanMohoDepthMeters"], isostasy
+        assert len(isostasy["hypsometricAreaFractions"]) == 16, isostasy
+        assert math.isclose(math.fsum(isostasy["hypsometricAreaFractions"]), 1.0, rel_tol=1e-12), isostasy
         print(f"Planet generation reached 4.568 billion years with secular energy residual {secular['relativeEnergyBalanceResidual']:+.3e}")
 
 
@@ -162,7 +173,7 @@ def verify_planet_events(binary):
         assert origin["observedAtSeconds"] == 0 and not origin["events"], origin
         assert origin["observedClock"] == {"epochSeconds": 0, "localSeconds": 0}, origin
 
-        # Advance 15 Myr so mobile tectonic plates rupture and produce L=4 plate-boundary fracture events.
+        # Advance 15 Myr so mobile tectonic plates rupture and isostasy produces both plate fractures and terrain steps.
         client.call("game_step", {"seconds": 15_000_000 * year})
         state = client.await_step()
         assert state["status"] == "ready" and state["elapsedSeconds"] == 15_000_000 * year
@@ -172,14 +183,20 @@ def verify_planet_events(binary):
         assert result["observedAtSeconds"] == 15_000_000 * year and len(events) >= 3, result
         assert result["observedClock"] == {"epochSeconds": 15_000_000 * year, "localSeconds": 0}, result
         assert len({event["id"] for event in events}) == len(events)
-        for event in events:
+        fractures_only = client.call("game_find_planet_events", {"kind": "crust_fracture"})
+        assert len(fractures_only["events"]) >= 3, fractures_only
+        for event in fractures_only["events"]:
             assert event["id"].startswith("tectonic-edge-") and event["kind"] == "crust_fracture"
             assert event["depthMeters"] > 0.0 and event["displacementMeters"] >= 0.001
             assert event["occurredAtSeconds"] is None
 
         movement_only = client.call("game_find_planet_events", {"kind": "terrain_movement"})
-        assert movement_only["events"] == [], movement_only
-        upper = client.call("game_find_planet_events", {"minimumDisplacementMeters": 100.0})
+        assert len(movement_only["events"]) >= 1, movement_only
+        for event in movement_only["events"]:
+            assert event["id"].startswith("surface-edge-") and event["kind"] == "terrain_movement"
+            assert abs(event["surfaceVoxelStepMeters"]) >= 0.001
+            assert event["occurredAtSeconds"] is None
+        upper = client.call("game_find_planet_events", {"minimumDisplacementMeters": 100_000.0})
         assert upper["events"] == [], upper
 
         client.call("game_reset")

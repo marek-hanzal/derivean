@@ -2,6 +2,7 @@
 
 #include "crust-evolution/schema/CrustPlanetState.hpp"
 #include "crust-evolution/schema/CrustSubcycleWorkspace.hpp"
+#include "planetary-isostasy/schema/PlanetaryIsostasyPlanetState.hpp"
 #include "secular-thermal/schema/ImplicitSurfaceSkinSolution.hpp"
 #include "secular-thermal/schema/MantleConvectionWorkspace.hpp"
 #include "secular-thermal/schema/SecularThermalCellState.hpp"
@@ -37,6 +38,7 @@ struct SecularThermalSubstepWorkspace {
     std::vector<double> cellCrustGravitationalPotentials;
     tectonicPlates::TectonicPlatePlanetState candidateTectonicPlates{};
     crustEvolution::CrustPlanetState candidateCrust{};
+    planetaryIsostasy::PlanetaryIsostasyPlanetState candidateIsostasy{};
     crustEvolution::CrustSubcycleWorkspace crustSubcycleWorkspace{};
     MantleConvectionWorkspace convectionWorkspace{};
 

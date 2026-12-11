@@ -90,4 +90,51 @@ namespace derivean::render::world {
                       0.0, 1.0);
 }
 
+// Zero-datum anchored hypsometric normalization: negative elevations map into [0.0, 0.5) (bathymetry) and
+// non-negative elevations map into [0.5, 1.0] (topography), keeping 0 m fixed at the shoreline break.
+[[nodiscard]] inline double normalizeHypsometricElevationFraction(double elevationMeters, double minimumElevationMeters,
+                                                                  double maximumElevationMeters) noexcept {
+    if (!std::isfinite(elevationMeters)) {
+        return 0.5;
+    }
+    const double negativeExtent = std::isfinite(minimumElevationMeters) ? std::max(0.0, -minimumElevationMeters) : 0.0;
+    const double positiveExtent = std::isfinite(maximumElevationMeters) ? std::max(0.0, maximumElevationMeters) : 0.0;
+    if (elevationMeters < 0.0) {
+        if (negativeExtent <= 1.0e-6) {
+            return 0.5;
+        }
+        const double bathymetryFraction = 0.5 * (1.0 + std::clamp(elevationMeters / negativeExtent, -1.0, 0.0));
+        return std::min(bathymetryFraction, 0.499999);
+    }
+    if (positiveExtent <= 1.0e-6) {
+        return 0.5;
+    }
+    return 0.5 + 0.5 * std::clamp(elevationMeters / positiveExtent, 0.0, 1.0);
+}
+
+// ETOPO1-inspired hypsometric bathymetry/topography ramp (Amante & Eakins 2009):
+// [0.0, 0.5) = deep trench indigo -> abyssal blue -> ridge teal -> shelf cyan;
+// [0.5, 1.0] = coastal sage -> continental ochre -> highland rust-brown -> alpine off-white.
+[[nodiscard]] inline glm::vec3 hypsometricElevationColor(double normalizedFraction) noexcept {
+    if (!std::isfinite(normalizedFraction)) {
+        return glm::vec3{0.46f, 0.60f, 0.44f};
+    }
+    if (normalizedFraction < 0.5) {
+        constexpr std::array bathymetryColors{
+            glm::vec3{0.05f, 0.10f, 0.28f},
+            glm::vec3{0.09f, 0.24f, 0.48f},
+            glm::vec3{0.16f, 0.44f, 0.62f},
+            glm::vec3{0.35f, 0.64f, 0.72f},
+        };
+        return interpolatePaletteStops(bathymetryColors, normalizedFraction * 2.0, 1.0);
+    }
+    constexpr std::array topographyColors{
+        glm::vec3{0.46f, 0.60f, 0.44f},
+        glm::vec3{0.74f, 0.68f, 0.46f},
+        glm::vec3{0.66f, 0.42f, 0.28f},
+        glm::vec3{0.92f, 0.90f, 0.88f},
+    };
+    return interpolatePaletteStops(topographyColors, (normalizedFraction - 0.5) * 2.0, 0.0);
+}
+
 } // namespace derivean::render::world

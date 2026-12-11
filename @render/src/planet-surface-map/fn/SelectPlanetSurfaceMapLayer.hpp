@@ -44,6 +44,12 @@ namespace derivean::render::world {
     if (mode == CrustRadiogenicHeat) {
         return available(map.crustRadiogenicHeat);
     }
+    if (mode == Elevation) {
+        return available(map.elevation);
+    }
+    if (mode == MohoDepth) {
+        return available(map.mohoDepth);
+    }
     return nullptr;
 }
 

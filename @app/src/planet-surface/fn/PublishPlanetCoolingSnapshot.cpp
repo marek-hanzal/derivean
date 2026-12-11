@@ -16,6 +16,7 @@
 #include <cmath>
 #include <numbers>
 #include <utility>
+#include <vector>
 
 namespace derivean::application {
 
@@ -46,6 +47,28 @@ simulation::secularThermal::SecularThermalPlanetState makeInitialPlanetSecularTh
     configuration.impactSeed = impactSeed;
     configuration.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel;
     return simulation::secularThermal::initializeSecularThermalPlanet(configuration);
+}
+
+engine::surfaceExplorer::PlanetarySurfaceRelief buildSecularPlanetarySurfaceRelief(
+    const simulation::secularThermal::SecularThermalPlanetState& secularState) {
+    std::vector<double> cellElevationsMeters;
+    std::vector<double> cellTemperaturesKelvin;
+    if (secularState.grid != nullptr) {
+        const std::size_t cellCount = secularState.grid->totalCellCount;
+        if (secularState.isostasy.cells.size() == cellCount) {
+            cellElevationsMeters.resize(cellCount, 0.0);
+            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                cellElevationsMeters[cellIndex] = secularState.isostasy.cells[cellIndex].surfaceElevationMeters;
+            }
+        }
+        if (secularState.cells.size() == cellCount) {
+            cellTemperaturesKelvin.resize(cellCount, 0.0);
+            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                cellTemperaturesKelvin[cellIndex] = secularState.cells[cellIndex].surfaceTemperatureKelvin;
+            }
+        }
+    }
+    return buildPlanetarySurfaceRelief(secularState.grid, cellElevationsMeters, cellTemperaturesKelvin);
 }
 
 render::world::PlanetSurfaceMap buildActivePlanetSurfaceMap(PlanetSurfaceSessionState& session) {
@@ -79,7 +102,7 @@ void publishPlanetCoolingSnapshot(PlanetSurfaceSessionState& session,
     const double previousGround =
         readSurfaceExplorerGroundElevationMeters(session.explorer, planetSurfaceRadiusMeters, &session.terrain);
     session.secularThermalState = std::move(secularState);
-    auto nextRelief = buildPlanetarySurfaceRelief(session.secularThermalState.grid);
+    auto nextRelief = buildSecularPlanetarySurfaceRelief(session.secularThermalState);
     const bool reliefChanged = planetaryReliefChanged(session.terrain.planetaryCells, nextRelief);
     session.terrain.planetaryCells = std::move(nextRelief);
     if (reliefChanged) {

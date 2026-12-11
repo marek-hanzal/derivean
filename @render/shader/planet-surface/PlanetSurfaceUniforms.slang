@@ -18,6 +18,7 @@ struct PlanetSurfaceVertexOutput {
     float3 radialNormal : TEXCOORD0;
     float3 materialCoordinatesMeters : TEXCOORD1;
     nointerpolation uint materialFaceAxis : TEXCOORD4;
+    nointerpolation float3 emissionRadiance : TEXCOORD5;
     float3 planetCenteredPosition : TEXCOORD7;
 };
 

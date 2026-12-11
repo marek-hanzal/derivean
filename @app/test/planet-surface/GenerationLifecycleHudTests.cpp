@@ -206,8 +206,10 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         element("surface-map-scale")->IsVisible(true) &&
         boxesSeparatedVertically(*element("surface-map-scale"), *element("planet-generation-banner"));
     const bool landHereButtonRemoved = element("confirm-landing-site") == nullptr;
+    const bool playerElevationLayerVisible =
+        element("overlay-elevation")->IsVisible(true) && !element("overlay-moho-depth")->IsVisible(true);
     const bool chooseLandingValid = singleClickStaysOnGlobe && doubleClickConfirmedLanding && bannerSwallowedClick &&
-                                    legendAboveBanner && landHereButtonRemoved &&
+                                    legendAboveBanner && landHereButtonRemoved && playerElevationLayerVisible &&
                                     element("choose-landing-section")->IsVisible(true) &&
                                     !element("generation-loading-section")->IsVisible(true) &&
                                     element("landing-site-solar-time")->GetInnerRML() == "10:00:00";

@@ -1,6 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "planet-map-inspector/fn/PublishCrustMapLegend.hpp"
+#include "planet-map-inspector/fn/PublishIsostasyMapLegend.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
@@ -50,6 +51,11 @@ namespace {
         return hasSolidCrust ? render::world::surfaceMapColor(layer.maximum > 1.0e-12 ? uniformFraction : 0.0)
                              : render::world::moltenCrustPlaceholderColor;
     }
+    if (mode == Elevation) {
+        const double valueMeters = layer.minimum + (layer.maximum - layer.minimum) * uniformFraction;
+        return render::world::hypsometricElevationColor(
+            render::world::normalizeHypsometricElevationFraction(valueMeters, layer.minimum, layer.maximum));
+    }
     return render::world::surfaceMapColor(fraction);
 }
 
@@ -75,7 +81,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     }
     for (const auto& selector : orbitalOverlaySelectors) {
         if (auto* button = document_->GetElementById(selector.elementIdentifier)) {
-            const bool isBaseLayer = selector.overlayMode == NaturalSurface || selector.overlayMode == ThermalState;
+            const bool isBaseLayer = selector.overlayMode == NaturalSurface || selector.overlayMode == ThermalState ||
+                                     selector.overlayMode == Elevation;
             if (!isBaseLayer) {
                 button->SetProperty("display", showSecularThermalLayers ? "block" : "none");
             }
@@ -84,8 +91,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     }
     if (auto* vectorsButton = document_->GetElementById("planet-grid-toggle-vectors")) {
         const bool isCrustOverlay = isCrustDiagnosticOverlayMode(mode);
-        const bool showPlateVelocity =
-            (mode == TectonicPlates && !map.tectonicPlates.values.empty()) || (isCrustOverlay && layer != nullptr);
+        const bool isIsostasyOverlay = isIsostasyDiagnosticOverlayMode(mode);
+        const bool showPlateVelocity = (mode == TectonicPlates && !map.tectonicPlates.values.empty()) ||
+                                       ((isCrustOverlay || isIsostasyOverlay) && layer != nullptr);
         const bool showMantleFlow =
             ((mode == MantleConvection || mode == MantlePotentialTemperature) &&
              !map.mantleHorizontalVelocitiesMetersPerSecond.empty() && !map.mantleConvection.values.empty()) ||
@@ -106,8 +114,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     }
     const double localValue = localCellIndex < layer->values.size() ? layer->values[localCellIndex] : 0.0;
     const char* locationPrefix = map.secularLayersInterpolated ? "Interpolated" : "Here";
-    if (publishCrustMapLegend(*document_, mode, map, *layer, localCellIndex, localValue, locationPrefix)) {
-        // Crust overlay legends are published by the dedicated helper.
+    if (publishCrustMapLegend(*document_, mode, map, *layer, localCellIndex, localValue, locationPrefix) ||
+        publishIsostasyMapLegend(*document_, mode, *layer, localValue, locationPrefix)) {
+        // Crust and isostasy overlay legends are published by dedicated helpers.
     } else if (mode == GeothermalHeatFlux) {
         const bool highFluxWatts = std::abs(layer->maximum) >= 1000.0;
         const double displayScale = highFluxWatts ? 1.0e-3 : 1.0;

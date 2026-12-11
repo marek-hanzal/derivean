@@ -261,6 +261,29 @@ void verifyFullPlanetaryCrustEvolution(int& failureCount) {
         "4.568 Gyr continents concentrate 3-12 TW radiogenic HPE (<1e-12 drift), stay hotter than oceans, and blanket "
         "basal mantle heat flux");
 
+    // Verify full 4.568 Gyr L=4 Airy+Pratt+dynamic+trench isostasy, bimodal hypsometry, and zero-mean volume datum.
+    const auto& finalIsostasy = state.isostasy;
+    double hypsometricFractionSum = 0.0;
+    for (const double fraction : finalIsostasy.hypsometricAreaFractions) {
+        hypsometricFractionSum += fraction;
+    }
+    std::printf("[planetary-isostasy] L=4 @4.568Gyr: min=%+.0f m, oc=%+.0f m (mode=%+.0f m), "
+                "cont=%+.0f m (mode=%+.0f m), max=%+.0f m, moho=%.1f/%.1f km, mean=%.2e m\n",
+                finalIsostasy.minimumElevationMeters, finalIsostasy.meanOceanicElevationMeters,
+                finalIsostasy.oceanicModalElevationMeters, finalIsostasy.meanContinentalElevationMeters,
+                finalIsostasy.continentalModalElevationMeters, finalIsostasy.maximumElevationMeters,
+                finalIsostasy.meanMohoDepthMeters * 1.0e-3, finalIsostasy.maximumMohoDepthMeters * 1.0e-3,
+                finalIsostasy.meanElevationMeters);
+    requireSimulationCondition(
+        failureCount,
+        std::abs(finalIsostasy.meanElevationMeters) < 1.0e-11 && std::abs(hypsometricFractionSum - 1.0) < 1.0e-12 &&
+            finalIsostasy.meanContinentalElevationMeters > finalIsostasy.meanOceanicElevationMeters + 3'500.0 &&
+            finalIsostasy.hypsometricBimodalitySeparationMeters >= 4'000.0 &&
+            finalIsostasy.minimumElevationMeters < -2'500.0 && finalIsostasy.maximumElevationMeters > 3'500.0 &&
+            finalIsostasy.maximumMohoDepthMeters > finalIsostasy.meanMohoDepthMeters + 15'000.0,
+        "4.568 Gyr L=4 isostasy yields Earth-like bimodal ocean/continent hypsometry, trenches, mountains, and exact "
+        "zero-mean volume");
+
     auxiliaryThread.join();
     requireSimulationCondition(failureCount, determinismPassed,
                                "Crustal differentiation and transport are bit-deterministic");

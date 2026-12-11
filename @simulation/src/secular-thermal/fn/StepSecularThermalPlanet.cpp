@@ -37,6 +37,7 @@ namespace {
            state.tectonicPlates.plates.size() == state.tectonicPlates.activePlateCount &&
            state.crust.cells.size() == state.grid->totalCellCount &&
            state.crust.edges.size() == state.grid->edges.size() &&
+           state.isostasy.cells.size() == state.grid->totalCellCount &&
            crustEvolution::areCrustInputColumnsValid(state.crust) &&
            std::isfinite(state.configuration.maximumSecularStepYears) &&
            state.configuration.maximumSecularStepYears > 0.0 && std::isfinite(targetElapsedSeconds) &&

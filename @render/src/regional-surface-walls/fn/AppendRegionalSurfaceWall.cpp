@@ -20,7 +20,8 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 } // namespace
 
 void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
-                               double lowerElevationMeters, double upperElevationMeters) {
+                               double lowerElevationMeters, double upperElevationMeters,
+                               float surfaceTemperatureKelvin) {
     const auto coarseEdges = static_cast<unsigned>(chunk.w);
     const float spacingMeters = chunk.z / static_cast<float>(cellsPerSide);
     const auto startMeters = glm::vec2(chunk.x, chunk.y) + glm::vec2(start) * spacingMeters;
@@ -28,8 +29,8 @@ void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 ch
     destination.emplace_back(startMeters, endMeters);
     destination.emplace_back(readStitchOffset(coarseEdges, start, spacingMeters),
                              readStitchOffset(coarseEdges, end, spacingMeters));
-    destination.emplace_back(static_cast<float>(lowerElevationMeters), static_cast<float>(upperElevationMeters), 0.0f,
-                             0.0f);
+    destination.emplace_back(static_cast<float>(lowerElevationMeters), static_cast<float>(upperElevationMeters),
+                             surfaceTemperatureKelvin, 0.0f);
 }
 
 } // namespace derivean::render::world

@@ -73,11 +73,15 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
     const bool hasTectonicEdges = state.tectonicPlates.edges.size() == grid.edges.size();
     const bool hasCrustCells = state.crust.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
     const bool hasCrustEdges = state.crust.edges.size() == grid.edges.size();
+    const bool hasIsostasyCells = state.isostasy.cells.size() == static_cast<std::size_t>(grid.totalCellCount);
     const simulation::tectonicPlates::TectonicPlateCellState plateCell =
         hasTectonicCells ? state.tectonicPlates.cells[resolvedCellIndex]
                          : simulation::tectonicPlates::TectonicPlateCellState{};
     const simulation::crustEvolution::CrustCellState crustCell =
         hasCrustCells ? state.crust.cells[resolvedCellIndex] : simulation::crustEvolution::CrustCellState{};
+    const simulation::planetaryIsostasy::PlanetaryIsostasyCellState isostasyCell =
+        hasIsostasyCells ? state.isostasy.cells[resolvedCellIndex]
+                         : simulation::planetaryIsostasy::PlanetaryIsostasyCellState{};
     const double plateEastVelocityMetersPerSecond =
         simulation::math::computeDotProduct(plateCell.plateVelocityMetersPerSecond, eastTangent);
     const double plateNorthVelocityMetersPerSecond =
@@ -171,6 +175,10 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
             {"ridgeCrustProductionMeters", crustEdge.ridgeCrustProductionMeters},
             {"subductedBasaltFluxKilogramsPerSecond", crustEdge.subductedBasaltFluxKilogramsPerSecond},
             {"arcFelsicProductionKilogramsPerSecond", crustEdge.arcFelsicProductionKilogramsPerSecond},
+            {"surfaceElevationDifferenceMeters",
+             hasIsostasyCells
+                 ? state.isostasy.cells[neighborCellIndex].surfaceElevationMeters - isostasyCell.surfaceElevationMeters
+                 : 0.0},
         });
     }
 
@@ -192,7 +200,7 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         {"unitDirection", {cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ}},
         {"areaSquareMeters", grid.cellAreasSquareMeters[resolvedCellIndex]},
         {"insolationWeightFactor", insolationWeightFactor},
-        {"state", buildPlanetCellStateJson(cell, plateCell, crustCell, mantleEastVelocityMetersPerSecond,
+        {"state", buildPlanetCellStateJson(cell, plateCell, crustCell, isostasyCell, mantleEastVelocityMetersPerSecond,
                                            mantleNorthVelocityMetersPerSecond, plateEastVelocityMetersPerSecond,
                                            plateNorthVelocityMetersPerSecond)},
         {"neighbors", std::move(neighbors)},

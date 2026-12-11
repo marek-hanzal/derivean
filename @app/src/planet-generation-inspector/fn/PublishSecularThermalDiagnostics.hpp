@@ -107,6 +107,16 @@ inline void publishSecularThermalDiagnostics(Rml::ElementDocument& document,
                     secular.divergentRidgeLengthMeters * 1.0e-6, secular.continentalRiftLengthMeters * 1.0e-6,
                     secular.oceanicSubductionLengthMeters * 1.0e-6, secular.continentalCollisionLengthMeters * 1.0e-6);
     setDocumentElementText(document, "secular-crust-boundaries", crustBoundariesText.c_str());
+    const std::string elevationRangeText =
+        std::format("{:+.0f} .. {:+.0f} m", secular.minimumElevationMeters, secular.maximumElevationMeters);
+    setDocumentElementText(document, "secular-elevation-range", elevationRangeText.c_str());
+    const std::string hypsometryMeansText =
+        std::format("{:+.0f} / {:+.0f} m", secular.meanOceanicElevationMeters, secular.meanContinentalElevationMeters);
+    setDocumentElementText(document, "secular-hypsometry-means", hypsometryMeansText.c_str());
+    const std::string hypsometryMohoText =
+        std::format("Δ{:.0f} m · {:.1f}/{:.1f} km", secular.hypsometricBimodalitySeparationMeters,
+                    secular.meanMohoDepthMeters * 1.0e-3, secular.maximumMohoDepthMeters * 1.0e-3);
+    setDocumentElementText(document, "secular-hypsometry-moho", hypsometryMohoText.c_str());
     const std::string crustMassAndRadiogenicDriftText = std::format(
         "{:+.2e} · {:+.2e}", secular.crustRelativeMassBalanceResidual, secular.radiogenicBalanceRelativeResidual);
     setDocumentElementText(document, "secular-crust-mass-drift", crustMassAndRadiogenicDriftText.c_str());

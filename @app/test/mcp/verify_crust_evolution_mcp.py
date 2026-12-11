@@ -13,11 +13,16 @@ def verify_crust_evolution_mcp(binary):
         # 1. Year-0 magma ocean has zero solid crust, no continental onset, and exact zero mass residual.
         initial_state = client.call("game_get_state")
         initial_crust = initial_state["secularThermal"]["crust"]
+        initial_isostasy = initial_state["secularThermal"]["isostasy"]
         assert initial_crust["continentalAreaFraction"] == 0.0, initial_crust
         assert initial_crust["maximumCrustThicknessMeters"] == 0.0, initial_crust
         assert initial_crust["continentalCrustOnsetAgeYears"] is None, initial_crust
         assert initial_crust["massBalanceWithinTolerance"] is True, initial_crust
         assert abs(initial_crust["relativeMassBalanceResidual"]) <= 1.0e-12, initial_crust
+        assert initial_isostasy["minimumElevationMeters"] == 0.0 and initial_isostasy["maximumElevationMeters"] == 0.0
+        assert initial_isostasy["maximumIsostaticDisequilibriumMeters"] == 0.0
+        assert len(initial_isostasy["hypsometricAreaFractions"]) == 16
+        assert math.isclose(math.fsum(initial_isostasy["hypsometricAreaFractions"]), 1.0, rel_tol=1e-12)
         initial_crust_temperature_query = client.call("game_query_planet_cells", {
             "field": "crustMeanTemperatureKelvin",
             "limit": 4,
@@ -136,6 +141,31 @@ def verify_crust_evolution_mcp(binary):
         })
         assert slab_cooling_query["unit"] == "W/m^2" and slab_cooling_query["statistics"]["minimum"] < -1.0e-4
 
+        isostasy = secular["isostasy"]
+        assert isostasy["maximumElevationMeters"] > 500.0 and isostasy["minimumElevationMeters"] < -500.0, isostasy
+        assert abs(isostasy["meanElevationMeters"]) < 1.0e-6, isostasy
+        assert isostasy["meanContinentalElevationMeters"] > isostasy["meanOceanicElevationMeters"], isostasy
+        assert len(isostasy["hypsometricAreaFractions"]) == 16
+        assert math.isclose(math.fsum(isostasy["hypsometricAreaFractions"]), 1.0, rel_tol=1e-12), isostasy
+        elevation_query = client.call("game_query_planet_cells", {
+            "field": "surfaceElevationMeters",
+            "order": "descending",
+            "limit": 4,
+        })
+        assert elevation_query["unit"] == "m" and elevation_query["matchingCellCount"] == 2562
+        assert math.isclose(elevation_query["statistics"]["maximum"], isostasy["maximumElevationMeters"], rel_tol=1e-12)
+        assert math.isclose(elevation_query["statistics"]["minimum"], isostasy["minimumElevationMeters"], rel_tol=1e-12)
+        assert math.isclose(elevation_query["statistics"]["areaWeightedMean"], isostasy["meanElevationMeters"], abs_tol=1e-6)
+        moho_query = client.call("game_query_planet_cells", {
+            "field": "mohoDepthMeters",
+            "order": "descending",
+            "limit": 4,
+        })
+        assert moho_query["unit"] == "m" and math.isclose(
+            moho_query["statistics"]["areaWeightedMean"], isostasy["meanMohoDepthMeters"], rel_tol=1e-12
+        )
+        assert math.isclose(moho_query["statistics"]["maximum"], isostasy["maximumMohoDepthMeters"], rel_tol=1e-12)
+
         # 4. Inspect individual cells and verify two-sided neighbor crust boundary role & subduction symmetry.
         thick_cell = client.call("game_get_planet_cell", {"cellIndex": thickness_query["cells"][0]["cellIndex"]})
         thick_state = thick_cell["state"]
@@ -152,6 +182,14 @@ def verify_crust_evolution_mcp(binary):
         assert thick_state["lowerMantleRadiogenicMassPerSquareMeter"] > 0.0
         assert thick_state["mantleToCrustHeatFluxWattsPerSquareMeter"] > 0.0
         assert math.isfinite(thick_state["slabCoolingHeatFluxWattsPerSquareMeter"])
+        assert math.isfinite(thick_state["surfaceElevationMeters"])
+        assert math.isfinite(thick_state["equilibriumElevationMeters"])
+        assert math.isfinite(thick_state["airyCrustalBuoyancyMeters"])
+        assert math.isfinite(thick_state["thermalPrattSubsidenceMeters"])
+        assert math.isfinite(thick_state["dynamicTopographyMeters"])
+        assert math.isfinite(thick_state["trenchFlexureMeters"])
+        assert thick_state["mohoDepthMeters"] > 0.0
+        assert math.isfinite(thick_state["isostaticAdjustmentRateMetersPerSecond"])
         # Post-subduction cell must preserve exact mass-weighted divergence with its final post-crust viscosity & mass.
         post_crust_flux_sum = math.fsum(
             neighbor["edgeLengthMeters"] * neighbor["outwardNormalMassWeightedVelocityMetersPerSecond"]
@@ -191,15 +229,22 @@ def verify_crust_evolution_mcp(binary):
                 assert reverse_edge["fluxSubductingCellIndex"] == neighbor["fluxSubductingCellIndex"]
                 assert reverse_edge["slabPullForcePerMeterNewtons"] == neighbor["slabPullForcePerMeterNewtons"]
                 assert reverse_edge["ridgeCrustProductionMeters"] == neighbor["ridgeCrustProductionMeters"]
+                assert math.isclose(
+                    reverse_edge["surfaceElevationDifferenceMeters"],
+                    -neighbor["surfaceElevationDifferenceMeters"],
+                    abs_tol=1e-12,
+                )
                 crust_boundary_verified = True
                 break
             if crust_boundary_verified:
                 break
         assert crust_boundary_verified, "Expected at least one classified crustal boundary edge"
 
-        # 5. Reset clears crust back to zero-thickness magma ocean.
+        # 5. Reset clears crust and isostatic elevation back to zero-thickness flat magma ocean.
         after_reset = client.call("game_reset")
         reset_crust = after_reset["secularThermal"]["crust"]
+        reset_isostasy = after_reset["secularThermal"]["isostasy"]
         assert reset_crust["maximumCrustThicknessMeters"] == 0.0 and reset_crust["continentalCrustOnsetAgeYears"] is None
+        assert reset_isostasy["minimumElevationMeters"] == 0.0 and reset_isostasy["maximumElevationMeters"] == 0.0
 
-        print("Crust evolution MCP state, mass ledger, queries, and boundary symmetry passed")
+        print("Crust evolution and isostasy MCP state, mass ledger, queries, and boundary symmetry passed")

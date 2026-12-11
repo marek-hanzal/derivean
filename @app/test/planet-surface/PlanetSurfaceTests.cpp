@@ -28,6 +28,7 @@
 #include <glm/geometric.hpp>
 #include <numbers>
 #include <optional>
+#include <vector>
 
 namespace derivean::application::test {
 
@@ -307,8 +308,44 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         {0.25 * halfCellMeters, 0.0, halfCellMeters},
         {halfCellMeters, 0.0, halfCellMeters},
     }};
-    return verifyGrid("floor", floorProbe, nullptr) &&
-           verifySurfaceTeleport(graphicsDevice, renderer, readbackTarget.colorTexture(), depth, {width, height});
+    if (!verifyGrid("floor", floorProbe, nullptr)) {
+        return false;
+    }
+
+    // Verify per-cell GPU blackbody emission across a flat Voronoi seam (300 K cold cell vs 1800 K magma cell)
+    // under night lighting, while the fallback uniform temperature remains cold (300 K).
+    std::vector<double> flatElevations(grid->totalCellCount, 0.0);
+    std::vector<double> seamTemperatures(grid->totalCellCount, 300.0);
+    seamTemperatures[boundary.secondCellIndex] = 1'800.0;
+    SurfaceRelief seamEmissionTerrain{
+        .planetaryCells = buildPlanetarySurfaceRelief(grid, flatElevations, seamTemperatures),
+    };
+    explorer = placeSurfaceExplorer(edgeCenter);
+    explorer.east = glm::normalize(towardHigher - glm::dot(towardHigher, explorer.up) * explorer.up);
+    explorer.south = glm::cross(explorer.east, explorer.up);
+    explorer.altitudeMeters = 8.0;
+    explorer.pitchRadians = -0.5 * std::numbers::pi;
+    skyLayout.sunDirectionAndIrradianceScale = glm::vec4(glm::vec3(-explorer.up), 1.0f);
+    SurfaceVoxelGridProbe seamEmissionProbe{{
+        glm::dvec3{-2.0, 0.0, 0.0},
+        glm::dvec3{2.0, 0.0, 0.0},
+        glm::dvec3{-1.0, 0.0, 0.0},
+        glm::dvec3{1.0, 0.0, 0.0},
+    }};
+    const bool renderedSeam = sampleFrame(300.0, true, elapsedMilliseconds, cold, &seamEmissionTerrain, std::nullopt,
+                                          false, &seamEmissionProbe);
+    skyLayout = previewSkyLayout;
+    const bool perCellEmissionDistinct = renderedSeam &&
+                                         seamEmissionProbe.brightness[1] > seamEmissionProbe.brightness[0] + 40 &&
+                                         seamEmissionProbe.brightness[3] > seamEmissionProbe.brightness[2] + 40;
+    std::printf("[planet-surface-cell-emission] 300 K cell %d/%d vs 1800 K neighbor %d/%d (%s)\n",
+                seamEmissionProbe.brightness[0], seamEmissionProbe.brightness[2], seamEmissionProbe.brightness[1],
+                seamEmissionProbe.brightness[3], perCellEmissionDistinct ? "PASS" : "FAIL");
+    if (!perCellEmissionDistinct) {
+        return false;
+    }
+
+    return verifySurfaceTeleport(graphicsDevice, renderer, readbackTarget.colorTexture(), depth, {width, height});
 }
 
 } // namespace derivean::application::test

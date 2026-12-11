@@ -87,6 +87,8 @@
                             <div class="metric-row"><span class="metric-label">Crust age / density</span><span id="probe-cell-crust-age-density" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Crust temp / rad</span><span id="probe-cell-crust-thermal" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Mantle basal flux</span><span id="probe-cell-mantle-basal-flux" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Isostatic balance</span><span id="probe-cell-isostasy" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Moho depth</span><span id="probe-cell-moho-depth" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface elevation</span><span id="probe-cell-elevation" class="metric-value"></span></div>
                         </div>
                         <div id="surface-explorer-readings" class="surface-inspector-section">
@@ -140,6 +142,9 @@
                             <div class="metric-row"><span class="metric-label">Crust age / slab pull</span><span id="secular-crust-ages" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Crust temp / basal</span><span id="secular-crust-temperature" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Crust boundaries</span><span id="secular-crust-boundaries" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Elevation min/max</span><span id="secular-elevation-range" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Ocean / land mean</span><span id="secular-hypsometry-means" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Hypsometry / Moho</span><span id="secular-hypsometry-moho" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Crust mass / HPE drift</span><span id="secular-crust-mass-drift" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Geothermal flux</span><span id="secular-geothermal-flux" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Radiogenic power</span><span id="secular-radiogenic-power" class="metric-value"></span></div>
@@ -161,6 +166,7 @@
                     <div class="panel-heading">Map layers</div>
                     <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Surface</button>
                     <button id="overlay-thermal-state" class="time-jump-button map-layer-button">Surface temperature</button>
+                    <button id="overlay-elevation" class="time-jump-button map-layer-button">Elevation</button>
                     <button id="overlay-geothermal-heat-flux" class="time-jump-button map-layer-button" style="display: none;">Geothermal flux</button>
                     <button id="overlay-mantle-potential-temperature" class="time-jump-button map-layer-button" style="display: none;">Mantle temperature</button>
                     <button id="overlay-mantle-convection" class="time-jump-button map-layer-button" style="display: none;">Mantle convection</button>
@@ -171,6 +177,7 @@
                     <button id="overlay-crust-age" class="time-jump-button map-layer-button" style="display: none;">Crust age</button>
                     <button id="overlay-crust-temperature" class="time-jump-button map-layer-button" style="display: none;">Crust temperature</button>
                     <button id="overlay-crust-radiogenic-heat" class="time-jump-button map-layer-button" style="display: none;">Crust radiogenic heat</button>
+                    <button id="overlay-moho-depth" class="time-jump-button map-layer-button" style="display: none;">Moho depth</button>
                 </div>
                 <div id="planet-grid-panel" class="diagnostic-card surface-map-panel" style="display: none;">
                     <div class="panel-heading">Voronoi mesh</div>

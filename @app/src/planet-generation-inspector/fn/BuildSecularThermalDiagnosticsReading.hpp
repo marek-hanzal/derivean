@@ -109,6 +109,18 @@ namespace derivean::application {
         .crustAccumulatedAbsoluteRelativeMassResidual = state.crust.massLedger.accumulatedAbsoluteRelativeMassResidual,
         .crustMassBalanceWithinTolerance = state.crust.massLedger.massBalanceWithinTolerance,
         .continentalCrustOnsetAgeYears = state.crust.continentalCrustOnsetAgeYears,
+        .minimumElevationMeters = state.isostasy.minimumElevationMeters,
+        .maximumElevationMeters = state.isostasy.maximumElevationMeters,
+        .meanElevationMeters = state.isostasy.meanElevationMeters,
+        .meanOceanicElevationMeters = state.isostasy.meanOceanicElevationMeters,
+        .meanContinentalElevationMeters = state.isostasy.meanContinentalElevationMeters,
+        .meanMohoDepthMeters = state.isostasy.meanMohoDepthMeters,
+        .maximumMohoDepthMeters = state.isostasy.maximumMohoDepthMeters,
+        .oceanicModalElevationMeters = state.isostasy.oceanicModalElevationMeters,
+        .continentalModalElevationMeters = state.isostasy.continentalModalElevationMeters,
+        .hypsometricBimodalitySeparationMeters = state.isostasy.hypsometricBimodalitySeparationMeters,
+        .maximumIsostaticDisequilibriumMeters = state.isostasy.maximumIsostaticDisequilibriumMeters,
+        .hypsometricAreaFractions = state.isostasy.hypsometricAreaFractions,
         .probedSecularCellIndex = std::nullopt,
         .secularTotalCellCount = 0U,
     };
@@ -166,6 +178,18 @@ namespace derivean::application {
                 reading.probedCrustRadiogenicHeatFluxWattsPerSquareMeter =
                     cellCrust.crustRadiogenicHeatFluxWattsPerSquareMeter;
                 reading.probedSlabCoolingHeatFluxWattsPerSquareMeter = cellCrust.slabCoolingHeatFluxWattsPerSquareMeter;
+            }
+            if (cellIndex < state.isostasy.cells.size()) {
+                const auto& cellIsostasy = state.isostasy.cells[cellIndex];
+                reading.probedSurfaceElevationMeters = cellIsostasy.surfaceElevationMeters;
+                reading.probedEquilibriumElevationMeters = cellIsostasy.equilibriumElevationMeters;
+                reading.probedAiryCrustalBuoyancyMeters = cellIsostasy.airyCrustalBuoyancyMeters;
+                reading.probedThermalPrattSubsidenceMeters = cellIsostasy.thermalPrattSubsidenceMeters;
+                reading.probedDynamicTopographyMeters = cellIsostasy.dynamicTopographyMeters;
+                reading.probedTrenchFlexureMeters = cellIsostasy.trenchFlexureMeters;
+                reading.probedMohoDepthMeters = cellIsostasy.mohoDepthMeters;
+                reading.probedIsostaticAdjustmentRateMetersPerSecond =
+                    cellIsostasy.isostaticAdjustmentRateMetersPerSecond;
             }
         }
     }

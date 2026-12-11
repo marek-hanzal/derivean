@@ -210,9 +210,65 @@ constexpr double surfaceGravityMetersPerSecondSquared = simulation::gravity::sta
 [[nodiscard]] bool verifiesRegionalWallStitch() {
     constexpr float spacing = 1.0f / surfaceCellsPerMeter;
     std::vector<glm::vec4> wall;
-    appendRegionalSurfaceWall(wall, {-2.0f, 0.0f, 2.0f, eastCoarseEdge}, {16, 1}, {16, 0}, -2.0, 0.0);
+    appendRegionalSurfaceWall(wall, {-2.0f, 0.0f, 2.0f, eastCoarseEdge}, {16, 1}, {16, 0}, -2.0, 0.0, 1800.0f);
     return wall.size() == surfaceWallDrawWords && wall[0] == glm::vec4(0.0f, spacing, 0.0f, 0.0f) &&
-           wall[1] == glm::vec4(0.0f, spacing, 0.0f, 0.0f);
+           wall[1] == glm::vec4(0.0f, spacing, 0.0f, 0.0f) && wall[2].z == 1800.0f;
+}
+
+[[nodiscard]] bool verifiesMultiKilometerCliffAndPerCellTemperatureRelief() {
+    SurfacePlayerCollision collision;
+    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        simulation::sphere::standardPlanetarySubdivisionLevel, surfaceRadiusMeters);
+    const auto& edge = grid->edges.front();
+    std::vector<double> elevationsMeters(grid->totalCellCount, 1'500.0);
+    std::vector<double> temperaturesKelvin(grid->totalCellCount, 1'800.0);
+    elevationsMeters[edge.firstCellIndex] = -2'500.0;
+    temperaturesKelvin[edge.firstCellIndex] = 300.0;
+    const SurfaceRelief cliffRelief{
+        .planetaryCells = buildPlanetarySurfaceRelief(grid, elevationsMeters, temperaturesKelvin),
+    };
+    const auto& planetary = *cliffRelief.planetaryCells;
+    if (planetary.isUniformElevation || planetary.isUniformTemperature ||
+        planetary.minimumTopLayer != makeSurfaceVoxelColumn(-2'500.0).topLayer ||
+        planetary.maximumTopLayer != makeSurfaceVoxelColumn(1'500.0).topLayer) {
+        return false;
+    }
+
+    const auto edgeMidpoint = glm::normalize(vector(edge.voronoiStartDirection) + vector(edge.voronoiEndDirection));
+    const auto towardHigher = glm::normalize(vector(grid->cellDirections[edge.secondCellIndex]) -
+                                             vector(grid->cellDirections[edge.firstCellIndex]));
+    auto walker = placeSurfaceExplorer(edgeMidpoint - 1.5 * towardHigher / surfaceRadiusMeters);
+    walker.yawRadians = std::atan2(glm::dot(towardHigher, walker.east), -glm::dot(towardHigher, walker.south));
+    for (int step = 0; step < 10; ++step) {
+        advanceSurfaceExplorer(collision, walker, {.forward = 1.0}, surfaceRadiusMeters,
+                               surfaceGravityMetersPerSecondSquared, 1000.0, 0.1, &cliffRelief);
+    }
+    const double groundAfterWalk = readSurfaceExplorerGroundElevationMeters(walker, surfaceRadiusMeters, &cliffRelief);
+    if (groundAfterWalk != -2'500.0 || walker.altitudeMeters != 0.0) {
+        return false;
+    }
+
+    const std::array<glm::vec4, 1> seamChunk{{{-2.0f, -2.0f, 4.0f, 0.0f}}};
+    RegionalSurfaceGeometry geometry;
+    PlanetSurfaceUniforms uniforms{};
+    buildRegionalSurfaceGeometry(geometry, uniforms, seamChunk, placeSurfaceExplorer(edgeMidpoint), surfaceRadiusMeters,
+                                 &cliffRelief);
+    if (geometry.mixedChunkCount != 1U || geometry.wallCount == 0U) {
+        return false;
+    }
+    constexpr std::size_t cellValueWords = cellsPerSurfaceChunkSide * cellsPerSurfaceChunkSide / 4U;
+    const std::size_t temperatureStart = uniforms.regionalGeometry.z + 1U + cellValueWords;
+    bool sawColdRoof = false;
+    bool sawHotRoof = false;
+    for (std::size_t wordOffset = 0U; wordOffset < cellValueWords; ++wordOffset) {
+        const glm::vec4 packed = geometry.drawWords[temperatureStart + wordOffset];
+        for (int component = 0; component < 4; ++component) {
+            sawColdRoof |= packed[component] == 300.0f;
+            sawHotRoof |= packed[component] == 1'800.0f;
+        }
+    }
+    const float wallTemperature = geometry.drawWords[uniforms.regionalGeometry.x + 2U].z;
+    return sawColdRoof && sawHotRoof && wallTemperature == 1'800.0f;
 }
 
 } // namespace
@@ -222,10 +278,11 @@ bool verifyRegionalSurfaceRelief() {
     const bool boundary = verifiesPlanetaryBoundaryCollisionAndGeometry();
     const bool stitch = verifiesRegionalWallStitch();
     const bool emptyAndTies = verifyEmptyGridFallbackAndBoundaryVoxelTieAgreement();
+    const bool multiKilometerCliff = verifiesMultiKilometerCliffAndPerCellTemperatureRelief();
     std::printf("[planetary-relief] L=4 landing, reset and roof sampling=%d right-angle risers match occupied "
-                "columns=%d coarse edge chord=%d empty fallback and boundary ties=%d\n",
-                landing, boundary, stitch, emptyAndTies);
-    return landing && boundary && stitch && emptyAndTies;
+                "columns=%d coarse edge chord=%d empty fallback and boundary ties=%d 4 km cliff & cell emission=%d\n",
+                landing, boundary, stitch, emptyAndTies, multiKilometerCliff);
+    return landing && boundary && stitch && emptyAndTies && multiKilometerCliff;
 }
 
 } // namespace derivean::application::test

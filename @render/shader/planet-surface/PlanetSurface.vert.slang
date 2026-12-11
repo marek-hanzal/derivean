@@ -1,5 +1,6 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceRoofTopology.slang"
+#include "world/PhysicalBlackbodyCommon.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space1);
@@ -15,6 +16,11 @@ float4 loadSurfaceGeometryWord(uint wordIndex) {
 #else
     return surfaceGeometry[wordIndex];
 #endif
+}
+
+float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
+    return surfaceTemperatureKelvin > 0.0 ? computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) :
+        uniforms.emissionRadianceAndSolarIrradianceScale.xyz;
 }
 
 float3 projectChart(float2 chartMeters, float radiusMeters) {
@@ -52,7 +58,8 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     const uint vertexIndex = corner[vertexIdentifier];
     const float4 chartEdge = loadSurfaceGeometryWord(record);
     const float4 stitchOffsets = loadSurfaceGeometryWord(record + 1u);
-    const float2 heights = loadSurfaceGeometryWord(record + 2u).xy;
+    const float4 wallMetadata = loadSurfaceGeometryWord(record + 2u);
+    const float2 heights = wallMetadata.xy;
     const bool useStart = (vertexIndex & 1u) == 0u;
     const float elevation = vertexIndex < 2u ? heights.x : heights.y;
     const float2 chart = useStart ? chartEdge.xy : chartEdge.zw;
@@ -71,11 +78,12 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     output.radialNormal = normalize(cross(tangent, outward));
     output.materialCoordinatesMeters = float3(occupiedCell.x, elevation, occupiedCell.y);
     output.materialFaceAxis = eastFacing ? 0u : 2u;
+    output.emissionRadiance = resolveSurfaceEmissionRadiance(wallMetadata.z);
     return output;
 }
 
 PlanetSurfaceVertexOutput drawSurfaceRoof(float2 grid, float2 coarseChordOffset, int cellsPerChunkSide,
-    float4 chunk, float elevation, float radius) {
+    float4 chunk, float elevation, float surfaceTemperatureKelvin, float radius) {
     const uint coarseEdges = uint(chunk.w);
     const int2 gridCorner = int2(grid);
     const bool regularCorner = all(float2(gridCorner) == grid);
@@ -95,6 +103,7 @@ PlanetSurfaceVertexOutput drawSurfaceRoof(float2 grid, float2 coarseChordOffset,
     output.materialCoordinatesMeters = float3(chart.x,
         elevation - 0.5 / float(uniforms.surfaceGrid.z), chart.y);
     output.materialFaceAxis = 1u;
+    output.emissionRadiance = resolveSurfaceEmissionRadiance(surfaceTemperatureKelvin);
     return output;
 }
 
@@ -105,17 +114,23 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint i
     if (uniforms.surfaceGrid.w == 2u) return drawRegionalWall(vertexIdentifier, instanceIdentifier, radius);
     const bool mixedRoof = uniforms.surfaceGrid.w == 3u;
     if (mixedRoof || uniforms.surfaceGrid.w == 4u) {
-        const uint mixedStride = 1u + uint(cellsPerChunkSide * cellsPerChunkSide) / 4u;
+        const uint cellValueWords = uint(cellsPerChunkSide * cellsPerChunkSide) / 4u;
+        const uint mixedStride = 1u + 2u * cellValueWords;
         const uint record = mixedRoof ? uniforms.regionalGeometry.z + mixedStride * instanceIdentifier :
             uniforms.regionalGeometry.w + 2u * instanceIdentifier;
         const float4 chunk = loadSurfaceGeometryWord(record);
         const SurfaceRoofVertex vertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, uint(chunk.w) >> 4u);
         const uint cellIndex = uint(vertex.cell.y * cellsPerChunkSide + vertex.cell.x);
+        const float4 uniformWord = loadSurfaceGeometryWord(record + 1u);
         const float elevation = mixedRoof ? loadSurfaceGeometryWord(record + 1u + cellIndex / 4u)[cellIndex % 4u] :
-            loadSurfaceGeometryWord(record + 1u).x;
-        return drawSurfaceRoof(vertex.grid, vertex.coarseChordOffset, cellsPerChunkSide, chunk, elevation, radius);
+            uniformWord.x;
+        const float surfaceTemperatureKelvin = mixedRoof ?
+            loadSurfaceGeometryWord(record + 1u + cellValueWords + cellIndex / 4u)[cellIndex % 4u] : uniformWord.y;
+        return drawSurfaceRoof(vertex.grid, vertex.coarseChordOffset, cellsPerChunkSide, chunk, elevation,
+            surfaceTemperatureKelvin, radius);
     }
     const int2 grid = int2(vertexIdentifier % (cellsPerChunkSide + 1), vertexIdentifier / (cellsPerChunkSide + 1));
+    const float4 uniformWord = loadSurfaceGeometryWord(2u * instanceIdentifier + 1u);
     return drawSurfaceRoof(float2(grid), float2(0.0), cellsPerChunkSide, loadSurfaceGeometryWord(2u * instanceIdentifier),
-        loadSurfaceGeometryWord(2u * instanceIdentifier + 1u).x, radius);
+        uniformWord.x, uniformWord.y, radius);
 }
