@@ -3,13 +3,15 @@
 import math
 
 from mcp_client import discover, open_game
+from verify_atomic_tick_mcp import verify_mantle_balance
 from verify_pre_impact_mcp import verify_pre_impact
-from verify_planet_columns_mcp import BUOYANCY_FIELD, CONVECTION_FIELD, verify_column, verify_grid_geometry
+from verify_planet_columns_mcp import (BUOYANCY_FIELD, CONVECTION_FIELD, SPEED_FIELD, verify_column,
+                                       verify_grid_geometry, verify_moving_column)
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
 ENERGY_FIELD = "incidentSolarEnergyJoulesPerSquareMeter"
 MAGMA_FIELDS = {"silicateMassKilograms": "kg", "enthalpyJoules": "J", "potentialTemperatureKelvin": "K",
-                "meltFraction": "1", BUOYANCY_FIELD: "m/s^2", CONVECTION_FIELD: "W/m^2"}
+                "meltFraction": "1", BUOYANCY_FIELD: "m/s^2", CONVECTION_FIELD: "W/m^2", SPEED_FIELD: "m/s"}
 
 
 def verify_materials(state, cell):
@@ -56,6 +58,7 @@ def verify_magma_ocean(observe, state):
         statistics = rankings[field]["statistics"]
         assert statistics["minimum"] * count <= ocean[field] <= statistics["maximum"] * count
     assert rankings["silicateMassKilograms"]["statistics"]["minimum"] > 0
+    assert rankings[SPEED_FIELD]["statistics"]["minimum"] == rankings[SPEED_FIELD]["statistics"]["maximum"] == 0
     melt = rankings["meltFraction"]["statistics"]
     assert 0 <= melt["minimum"] <= melt["maximum"] <= 1
     temperature = rankings["potentialTemperatureKelvin"]["statistics"]
@@ -79,6 +82,7 @@ def verify_interval_energy(client):
     probe = state["probedCell"]
     cell = client.call("game_get_planet_cell", {"cellIndex": probe["gridCellIndex"]})
     assert cell[ENERGY_FIELD] == probe[ENERGY_FIELD] >= 0
+    assert cell[SPEED_FIELD] == probe[SPEED_FIELD]
     neighbor = cell["neighbors"][0]
     adjacent = client.call("game_get_planet_cell", {"cellIndex": neighbor["cellIndex"]})
     assert adjacent[ENERGY_FIELD] == neighbor[ENERGY_FIELD] >= 0
@@ -183,8 +187,9 @@ def verify_planet_cells_and_snapshot_identity(binary):
         assert before[CONVECTION_FIELD] > after[CONVECTION_FIELD] > 0
         assert after["snapshotRevision"] == state["snapshotRevision"]
         assert after["observedClock"] == state["elapsedClock"]
-        for field in ("silicateMassKilograms", "enthalpyJoules"):
-            assert math.isclose(before[field], after[field], rel_tol=1e-11)
+        verify_moving_column(client, state)
+        verify_mantle_balance(state, initial)
+        assert math.isclose(before["silicateMassKilograms"], after["silicateMassKilograms"], rel_tol=1e-11)
         pairs = [(old["portions"][0], new["portions"][0])
                  for old, new in zip(before["interiorLayers"], after["interiorLayers"])]
         assert all(old["impactHeatingJoules"] == new["impactHeatingJoules"] for old, new in pairs)

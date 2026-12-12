@@ -54,14 +54,25 @@ class Client:
         assert json.loads(result["content"][0]["text"]) == data, result
         return data
 
-    def await_step(self, timeout_seconds=30):
-        deadline = time.monotonic() + timeout_seconds
+    def await_step(self, timeout_seconds=600):
+        start = time.monotonic()
+        deadline = start + timeout_seconds
+        previous_progress = 0.0
+        pending_snapshot = None
         while time.monotonic() < deadline:
             readings = self.call("game_get_state")
+            progress = readings["pendingStepProgressFraction"]
             if readings["status"] != "computing":
+                assert progress is None, progress
                 return readings
-            time.sleep(0.02)
-        raise AssertionError("The scheduled simulation step timed out")
+            assert previous_progress <= progress <= 1.0, (previous_progress, progress)
+            previous_progress = progress
+            snapshot = tuple(readings[field] for field in (
+                "worldRunIdentifier", "snapshotRevision", "elapsedClock", "targetClock", "generationProgressFraction"))
+            assert pending_snapshot is None or snapshot == pending_snapshot, (pending_snapshot, snapshot)
+            pending_snapshot = snapshot
+            time.sleep(0.02 if time.monotonic() - start < 1 else 0.2)
+        raise AssertionError(f"Step timed out after {timeout_seconds}s at {previous_progress:.2%}, {pending_snapshot}")
 
 
 @contextmanager

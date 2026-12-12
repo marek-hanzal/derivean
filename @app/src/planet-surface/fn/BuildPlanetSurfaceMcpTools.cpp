@@ -54,8 +54,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "liquidCore is shared by the whole planet. Its temperature and pressure refer to its outer boundary. "
             "Atmospheric partial pressures are in Pa. Equilibration temperature and the "
             "log10 oxygen fugacity offset from iron-wüstite describe the initial partition. "
-            "The mantle mixes vertically. mixingClock includes the latest resolved exchange. "
-            "Each inner face gives the mass rate in each direction and net outward potential enthalpy flux. "
+            "The mantle circulates in 3D. mixingClock marks the last material update. "
+            "Inner faces report signed outward flow separately from the two-way eddy exchange and its enthalpy flux. "
             "impactHeatingJoules remains the original local deposit. Surface cooling, relief evolution and "
             "tectonics have no model yet. "
             "Sun distance and normal irradiance are geocentric. The reference flux is at one astronomical unit. "
@@ -65,6 +65,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "Player elapsedClock measures active play separately from the planet. Player pose may change within "
             "one planet revision. After pausing, wait for ready and player.stopped to observe both at rest. "
             "acceptedTicks includes one pending tick, if any. completedTicks counts atomic publications. "
+            "pendingStepProgressFraction is the solved share of that tick on a logarithmic time scale (0 to 1), "
+            "or null when idle. generationProgressFraction uses committed time only. "
             "Generation stops at generationEndSeconds. Live jumps are limited to one Julian year.",
         .readState =
             [&session] {
@@ -87,6 +89,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .snapshotRevision = session.snapshotRevision,
                     .acceptedTicks = session.timeline.acceptedTicks,
                     .completedTicks = session.timeline.completedTicks,
+                    .pendingStepProgressFraction = session.planetWorker->pendingStepProgressFraction(),
                     .seed = session.planetState.configuration.seed,
                     .playerCellIndex = explorerCellIndex,
                     .playerGroundElevationMeters = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(

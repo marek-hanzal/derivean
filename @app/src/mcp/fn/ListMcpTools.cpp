@@ -70,7 +70,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
             "magma-temperature and melt-fraction show the current magma potential temperature and melt fraction. "
-            "convective-flux shows the strongest internal upward flux per column (W/m²). "
+            "convective-flux shows the peak outward radial eddy flux per column (W/m²). "
+            "mantle-speed shows the peak 3D speed over depth in each column (m/s). "
             "magma-buoyancy shows top mantle radial buoyancy (m/s², positive outward). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
@@ -101,10 +102,14 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Inspect a confirmed Voronoi cell by index or coordinates, including area and shared edges. "
             "The cell and its neighbors report cell-mean solar irradiance (W/m²) and last-step energy (J/m²) "
             "before atmosphere or eclipses. Solar energy is null when solarEnergyIntervalSeconds is null. "
-            "Initial magma readings include elementMassesKilograms, silicate mass (kg), enthalpy (J), "
-            "potential temperature (K) and melt fraction (0 to 1). The selected cell includes atmosphereColumn "
-            "and interiorLayers from the surface to the core boundary. Momentum vectors use planet-fixed Cartesian "
-            "axes (x, y, z) in kg·m/s. See game_get_state.liquidCore for the shared core. The model has no cooling "
+            "Current magma readings include elementMassesKilograms, silicate mass (kg), enthalpy (J), "
+            "potential temperature (K), melt fraction (0 to 1) and peak 3D speed over depth (m/s). "
+            "The selected cell includes atmosphereColumn and interiorLayers from the surface to the core boundary. "
+            "Each layer reports dynamicPressurePascals separately from the reference pressure. Velocity (m/s) and "
+            "momentum (kg·m/s) use planet-fixed Cartesian axes (x, y, z). Positive radialVelocityMetersPerSecond and "
+            "innerFaceOutwardKilogramsPerSecond point toward the surface. lateralToNeighborKilogramsPerSecond "
+            "follows neighbors array order, positive toward each neighbor. "
+            "See game_get_state.liquidCore for the shared core. The model has no cooling "
             "or surface temperature.",
             {{"cellIndex",
               {{"type", "integer"},
@@ -153,7 +158,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                   {"description", "Cell geometry, instantaneous solar irradiance (W/m²), last-step solar energy "
                                   "(J/m²) or current magma properties. Solar fields are cell means before atmosphere "
                                   "or eclipses. Magma fields give each cell's silicate mass (kg), enthalpy (J), "
-                                  "potential temperature (K), melt fraction (0 to 1), peak convective flux (W/m²) and "
+                                  "potential temperature (K), melt fraction (0 to 1), peak radial eddy flux (W/m²), "
+                                  "peak 3D speed over depth (m/s) and "
                                   "upperLayerBuoyancyMetersPerSecondSquared (m/s², positive outward)."}}},
                 {"order",
                  {{"type", "string"},

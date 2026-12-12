@@ -72,7 +72,8 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     return evaluatePlanet(configuration, std::move(grid), std::move(materials), {}, nullptr);
 }
 
-std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::SimulationClock target) {
+std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::SimulationClock target,
+                                         StepProgress* progress) {
     if (!confirmed.grid || !time::isFiniteSimulationClock(confirmed.clock) || !time::isFiniteSimulationClock(target) ||
         time::compareSimulationClocks(target, confirmed.clock) <= 0) {
         return std::nullopt;
@@ -89,13 +90,18 @@ std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::Sim
     }
     // Keep the entire unspent interval on the split clock. No other process
     // forces the sealed mantle during this relaxation.
-    if (duration * previous.maximumNormalizedMixingRatePerSecond < std::numeric_limits<double>::epsilon()) {
+    // Resolve the initial transient at once. Thereafter sample at most
+    // one part per million of local turnover apart, also respecting the
+    // age-based substep limit. See docs/architecture.md, Mantle convection.
+    constexpr double turnoverResolution = 1e-6;
+    const double change = duration * previous.maximumNormalizedMixingRatePerSecond;
+    if (change < std::numeric_limits<double>::epsilon() || (change < turnoverResolution && duration <= age / 8.0)) {
         return evaluatePlanet(confirmed.configuration, confirmed.grid, confirmed.materials, target, &confirmed);
     }
     auto materials = std::make_shared<PlanetMaterials>(*confirmed.materials);
     materials->mixingClock = target;
     auto& ocean = materials->magmaOcean;
-    if (!convection::mixMantle(ocean, *confirmed.grid, age, duration)) {
+    if (!convection::mixMantle(ocean, *confirmed.grid, age, duration, progress)) {
         return {};
     }
     const auto& history = materials->preImpact;

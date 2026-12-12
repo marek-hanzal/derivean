@@ -7,6 +7,7 @@
 #include "planet-session/schema/ProbedPlanetCell.hpp"
 
 #include <cstdint>
+#include <optional>
 
 namespace derivean::application {
 
@@ -16,6 +17,7 @@ struct PlanetGenerationDiagnosticsReading {
     simulation::chronology::GeologicalEon geologicalEon = simulation::chronology::GeologicalEon::Hadean;
     double elapsedYears = 0.0;
     double generationProgressFraction = 0.0;
+    std::optional<double> pendingStepProgressFraction;
     std::uint64_t seed = 0U;
     bool navigationOpen = false;
     bool computing = false;

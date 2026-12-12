@@ -92,14 +92,15 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
         session.navigation.showRegionGrid);
     session.inspector->publishPlanetEvents(showMapInterface, session.navigation.camera, session.planetEvents,
                                            realSeconds);
+    const auto pendingStepProgressFraction = session.planetWorker->pendingStepProgressFraction();
     session.inspector->publishPlanetSurfaceOverlay(
         session.navigation.opened, session.controls.lookCaptured, session.runningClock,
-        session.computing && !session.runningClock, session.failed,
+        session.computing && (session.advancing || !session.runningClock), session.failed,
         isPlanetGenerationComplete(session.timeline.confirmedClock),
         session.advancing && isPlanetGenerationComplete(session.timeline.confirmedClock)
             ? computeSimulationClockDifferenceSeconds(session.timeline.targetClock, session.timeline.confirmedClock)
             : 0.0,
-        sessionStage, session.launchMode);
+        sessionStage, session.launchMode, pendingStepProgressFraction);
 
     GenerationBenchmarkMetrics liveBenchmark = session.benchmark;
     if (session.activeGenerationStepStart && session.computing &&
@@ -115,9 +116,10 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
         .geologicalEon = classifyGeologicalEon(session.timeline.confirmedClock),
         .elapsedYears = toApproximateTotalSeconds(session.timeline.confirmedClock) / secondsPerJulianYear,
         .generationProgressFraction = computePlanetGenerationProgressFraction(session.timeline.confirmedClock),
+        .pendingStepProgressFraction = pendingStepProgressFraction,
         .seed = session.planetState.configuration.seed,
         .navigationOpen = session.navigation.opened,
-        .computing = session.computing && !session.runningClock,
+        .computing = session.computing,
         .failed = session.failed,
         .benchmark = liveBenchmark,
         .probedCell = probedCell,

@@ -6,8 +6,9 @@
 namespace derivean::application::ui {
 
 void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing,
-                                                bool failed, bool livePlay, double fastForwardRemainingSeconds,
-                                                PlanetSessionStage sessionStage, PlanetLaunchMode launchMode) {
+                                                bool failed, bool livePlay, double fastForwardSeconds,
+                                                PlanetSessionStage sessionStage, PlanetLaunchMode launchMode,
+                                                std::optional<double> pendingStepProgressFraction) {
     if (!document_) {
         return;
     }
@@ -56,13 +57,14 @@ void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCa
 
     if (auto* status = document_->GetElementById("surface-clock-state")) {
         status->SetClass("is-warning", failed || computing);
-        const std::string label =
-            failed ? "Step failed"
-            : fastForwardRemainingSeconds > 0.0
-                ? std::format("Simulating · {:.2f} h remaining", fastForwardRemainingSeconds / 3600.0)
-            : computing ? (livePlay ? "Computing" : "Generating")
-            : running   ? "Running"
-                        : "Paused";
+        std::string label = failed                     ? "Step failed"
+                            : fastForwardSeconds > 0.0 ? std::format("Simulating {:.2f} h", fastForwardSeconds / 3600.0)
+                            : computing                ? (livePlay ? "Computing" : "Generating")
+                            : running                  ? "Running"
+                                                       : "Paused";
+        if (computing && !failed && pendingStepProgressFraction) {
+            label += std::format(" · {:.1f}%", *pendingStepProgressFraction * 100.0);
+        }
         if (status->GetInnerRML() != label) {
             status->SetInnerRML(label);
         }

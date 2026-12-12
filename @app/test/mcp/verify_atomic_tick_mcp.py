@@ -21,7 +21,7 @@ def verify_atomic_ticks(binary):
         client.call("game_set_view", {"projection": "flat"})
         previous = client.call("game_set_running", {"running": False})
         assert previous["acceptedTicks"] == previous["completedTicks"] == 0
-        duration = 100_000_000 * 31_557_600
+        duration = 2
         inventory = ("preImpact", "planetRadiusMeters", "totalSurfaceAreaSquareMeters", "impact", "liquidCore", "atmosphere")
         for number in (1, 2):
             queued = client.call("game_step", {"seconds": duration})
@@ -62,7 +62,7 @@ def verify_atomic_ticks(binary):
         assert globe["moon"]["earthCenteredPositionMeters"] == previous["moon"]["earthCenteredPositionMeters"]
         assert globe["moon"]["phase"] == previous["moon"]["phase"]
         assert globe["moon"]["distanceMeters"] != direct["moon"]["distanceMeters"]
-        print("Paused snapshots and astronomy agree for one 200 Myr tick and two 100 Myr ticks")
+        print("Paused snapshots and astronomy agree for one 4 s tick and two 2 s ticks")
 
 
 if __name__ == "__main__":

@@ -34,6 +34,8 @@ namespace derivean::render::world {
         return selected(map.magmaBuoyancy);
     case Mode::ConvectiveFlux:
         return selected(map.convectiveFlux);
+    case Mode::MantleSpeed:
+        return selected(map.mantleSpeed);
     case Mode::MeltFraction:
         return selected(map.meltFraction);
     case Mode::SolarIrradiance:

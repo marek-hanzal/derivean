@@ -3,18 +3,21 @@
 #include "interior/fn/ShellGeometry.hpp"
 #include "magma/fn/MaterialPortions.hpp"
 #include "material-mcp/fn/BuildMaterialReadings.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/schema/PlanetState.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <numeric>
 #include <utility>
 
 namespace derivean::application {
 
-[[nodiscard]] inline nlohmann::json buildMomentumReadings(const simulation::math::Vector3Double& momentum) {
-    return nlohmann::json::array({momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ});
+[[nodiscard]] inline nlohmann::json buildCartesianReadings(const simulation::math::Vector3Double& vector) {
+    return nlohmann::json::array({vector.coordinateX, vector.coordinateY, vector.coordinateZ});
 }
 
 // Only the requested column includes the full profile. Neighbors and rankings
@@ -29,14 +32,22 @@ namespace derivean::application {
     }
     auto layers = nlohmann::json::array();
     for (const auto& layer : materials.magmaOcean.layers) {
-        if (layer.cells.size() != grid.totalCellCount) {
+        if (layer.cells.size() != grid.totalCellCount || layer.lateralKilogramsPerSecond.size() != grid.edges.size()) {
             return "Mantle layer unavailable for the active grid.";
         }
         const auto& shell = layer.shell;
         const auto& cell = layer.cells[cellIndex];
+        const double volume = simulation::interior::cellVolumeCubicMeters(shell, grid, cellIndex);
+        // The flow solver stores momentum using the sector's fixed reference mass.
+        const double referenceMass = volume * shell.referenceDensityKilogramsPerCubicMeter;
+        if (!(referenceMass > 0.0 && std::isfinite(referenceMass))) {
+            return "Invalid mantle reference mass.";
+        }
+        simulation::math::Vector3Double momentum{};
         auto portions = nlohmann::json::array();
         for (const auto& portion : simulation::magma::materialPortions(layer, cellIndex)) {
             const double mass = std::accumulate(portion.elements.begin(), portion.elements.end(), 0.0);
+            momentum = simulation::math::addVectors(momentum, portion.momentumKilogramMetersPerSecond);
             portions.push_back({
                 {"elementMassesKilograms", buildElementMassReadings(portion.elements)},
                 {"massKilograms", mass},
@@ -44,17 +55,31 @@ namespace derivean::application {
                 {"enthalpyJoules", portion.enthalpyJoules},
                 {"potentialTemperatureKelvin", portion.potentialTemperatureKelvin},
                 {"meltFraction", portion.meltFraction},
-                {"momentumKilogramMetersPerSecond", buildMomentumReadings(portion.momentumKilogramMetersPerSecond)},
+                {"momentumKilogramMetersPerSecond", buildCartesianReadings(portion.momentumKilogramMetersPerSecond)},
             });
+        }
+        const auto velocity = simulation::math::scaleVector(momentum, 1.0 / referenceMass);
+        const double radialVelocity = simulation::math::computeDotProduct(velocity, grid.cellDirections[cellIndex]);
+        // Same incident-edge order as neighbors. Positive leaves this volume toward that neighbor.
+        auto lateralTransfers = nlohmann::json::array();
+        for (std::size_t side = 0; side < grid.cellPolygonVertexCounts[cellIndex]; ++side) {
+            const auto edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][side];
+            const auto sign = grid.cellIncidentEdgeSigns[cellIndex][side];
+            lateralTransfers.push_back(sign * layer.lateralKilogramsPerSecond[edgeIndex]);
         }
         layers.push_back({
             {"outerRadiusMeters", shell.outerRadiusMeters},
             {"innerRadiusMeters", shell.innerRadiusMeters},
             {"sampleRadiusMeters", shell.sampleRadiusMeters},
-            {"volumeCubicMeters", simulation::interior::cellVolumeCubicMeters(shell, grid, cellIndex)},
+            {"volumeCubicMeters", volume},
             {"outerPressurePascals", shell.outerPressurePascals},
             {"innerPressurePascals", shell.innerPressurePascals},
             {"samplePressurePascals", shell.samplePressurePascals},
+            {"dynamicPressurePascals", cell.dynamicPressurePascals},
+            {"velocityMetersPerSecond", buildCartesianReadings(velocity)},
+            {"radialVelocityMetersPerSecond", radialVelocity},
+            {"innerFaceOutwardKilogramsPerSecond", cell.innerFaceOutwardKilogramsPerSecond},
+            {"lateralToNeighborKilogramsPerSecond", std::move(lateralTransfers)},
             {"gravityMetersPerSecondSquared", shell.gravityMetersPerSecondSquared},
             {"referenceDensityKilogramsPerCubicMeter", shell.referenceDensityKilogramsPerCubicMeter},
             {"temperatureKelvin", cell.temperatureKelvin},
@@ -68,7 +93,7 @@ namespace derivean::application {
     const auto& gas = materials.atmosphere.columns[cellIndex];
     payload["atmosphereColumn"] = {
         {"gasMoles", buildNamedMaterialReadings(simulation::atmosphere::gasNames, gas.gasMoles)},
-        {"momentumKilogramMetersPerSecond", buildMomentumReadings(gas.momentumKilogramMetersPerSecond)},
+        {"momentumKilogramMetersPerSecond", buildCartesianReadings(gas.momentumKilogramMetersPerSecond)},
     };
     payload["interiorLayers"] = std::move(layers);
     return nullptr;

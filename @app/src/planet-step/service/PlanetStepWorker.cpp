@@ -13,10 +13,11 @@
 namespace derivean::application {
 
 namespace {
-void preparePlanetStep(PlanetStepResult& result, const simulation::planet::PlanetState& confirmed) {
+void preparePlanetStep(PlanetStepResult& result, const simulation::planet::PlanetState& confirmed,
+                       simulation::planet::StepProgress* progress) {
     const auto start = std::chrono::steady_clock::now();
-    auto candidate = simulation::planet::advancePlanet(confirmed, result.target);
-    if (candidate) {
+    auto candidate = simulation::planet::advancePlanet(confirmed, result.target, progress);
+    if (candidate && !(progress && progress->cancelled.load(std::memory_order_relaxed))) {
         result.inputMaterials = confirmed.materials;
         if (candidate->materials != confirmed.materials) {
             result.map = render::world::buildPlanetSurfaceMap(candidate->grid, 0, 0, 0,
@@ -43,10 +44,18 @@ PlanetStepWorker::PlanetStepWorker()
       }) {
 }
 
+PlanetStepWorker::~PlanetStepWorker() {
+    discardPending();
+}
+
 void PlanetStepWorker::request(PlanetStepRequest request) {
+    auto progress = std::make_shared<simulation::planet::StepProgress>();
     {
         const std::scoped_lock lock(mutex_);
-        ++revision_;
+        if (progress_) {
+            progress_->cancelled.store(true, std::memory_order_relaxed);
+        }
+        progress_ = std::move(progress);
         pending_ = std::move(request);
         ready_.reset();
         finishAdmittedOnly_ = false;
@@ -62,9 +71,21 @@ void PlanetStepWorker::finishAdmittedOnly() {
 
 void PlanetStepWorker::discardPending() {
     const std::scoped_lock lock(mutex_);
-    ++revision_;
+    if (progress_) {
+        progress_->cancelled.store(true, std::memory_order_relaxed);
+        progress_.reset();
+    }
     pending_.reset();
     ready_.reset();
+}
+
+std::optional<double> PlanetStepWorker::pendingStepProgressFraction() const noexcept {
+    // The desktop thread alone replaces this handle. The worker keeps its own
+    // copy for the request, even if a reset starts another run immediately.
+    if (!progress_) {
+        return std::nullopt;
+    }
+    return progress_->fraction.load(std::memory_order_relaxed);
 }
 
 std::optional<std::vector<PlanetStepResult>> PlanetStepWorker::takeReady() {
@@ -73,6 +94,7 @@ std::optional<std::vector<PlanetStepResult>> PlanetStepWorker::takeReady() {
         return std::nullopt;
     }
     const bool firstOnly = finishAdmittedOnly_;
+    progress_.reset();
     auto results = std::exchange(ready_, std::nullopt);
     lock.unlock();
     if (firstOnly && results->size() > 1) {
@@ -96,7 +118,7 @@ void PlanetStepWorker::run(std::stop_token stop) {
         }
         auto request = std::move(*pending_);
         pending_.reset();
-        const auto revision = revision_;
+        const auto progress = progress_;
         lock.unlock();
 
         // No planetary work, allocation or destruction under the handoff lock.
@@ -108,15 +130,19 @@ void PlanetStepWorker::run(std::stop_token stop) {
             for (std::size_t index = 0; index < request.tickCount; ++index) {
                 if (index != 0) {
                     const std::scoped_lock check(mutex_);
-                    if (stop.stop_requested() || revision != revision_ || finishAdmittedOnly_) {
+                    if (stop.stop_requested() || progress != progress_ || finishAdmittedOnly_) {
                         break;
                     }
                 }
                 const auto& confirmed = index == 0 ? request.confirmed : *results.back().candidate;
                 auto& result = results.emplace_back();
                 result.target = target;
-                preparePlanetStep(result, confirmed);
-                if (!result.candidate || index + 1 == request.tickCount ||
+                // Only the admitted tick can report progress. Later pulses are speculative.
+                preparePlanetStep(result, confirmed, index == 0 ? progress.get() : nullptr);
+                // Publish a newly solved mantle before speculating any further.
+                // Otherwise a late wake could retain sixteen full 3D inventories.
+                if (!result.candidate || result.candidate->materials != confirmed.materials ||
+                    index + 1 == request.tickCount ||
                     (!isPlanetGenerationComplete(confirmed.clock) && isPlanetGenerationComplete(target))) {
                     break;
                 }
@@ -134,7 +160,7 @@ void PlanetStepWorker::run(std::stop_token stop) {
 
         // Reset or replacement invalidates the entire unpublished batch.
         const std::scoped_lock publish(mutex_);
-        if (revision == revision_ && !stop.stop_requested()) {
+        if (progress == progress_ && !stop.stop_requested()) {
             ready_ = std::move(results);
         }
     }

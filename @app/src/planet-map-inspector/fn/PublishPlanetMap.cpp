@@ -36,6 +36,8 @@ std::string formatCellValue(Mode mode, double value) {
         return std::format("{:+.3g} m/s²", value);
     case Mode::ConvectiveFlux:
         return std::format("{:.3g} W/m²", value);
+    case Mode::MantleSpeed:
+        return std::format("{:.3g} m/s", value);
     case Mode::MeltFraction:
         return std::format("{:.1f}%", value * 100.0);
     case Mode::SolarEnergy:
@@ -75,7 +77,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     for (const auto& selector : orbitalOverlaySelectors) {
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
             if (selector.overlayMode == Mode::MagmaTemperature || selector.overlayMode == Mode::MeltFraction ||
-                selector.overlayMode == Mode::MagmaBuoyancy || selector.overlayMode == Mode::ConvectiveFlux) {
+                selector.overlayMode == Mode::MagmaBuoyancy || selector.overlayMode == Mode::ConvectiveFlux ||
+                selector.overlayMode == Mode::MantleSpeed) {
                 const bool available = render::world::selectPlanetSurfaceMapLayer(map, selector.overlayMode) != nullptr;
                 button->SetProperty("display", available ? "block" : "none");
             }
@@ -101,8 +104,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
                                  temperature ? lowerBound : lowerBound * 100.0);
         setDocumentElementNumber(document, "surface-map-maximum", temperature ? "%.1f K" : "%.0f%%",
                                  temperature ? upperBound : upperBound * 100.0);
-    } else if (mode == Mode::ConvectiveFlux) {
-        setDocumentElementText(document, "surface-map-scale-title", "Convective flux · W/m²");
+    } else if (mode == Mode::ConvectiveFlux || mode == Mode::MantleSpeed) {
+        setDocumentElementText(document, "surface-map-scale-title",
+                               mode == Mode::MantleSpeed ? "Mantle speed · m/s" : "Convective flux · W/m²");
         setDocumentElementText(document, "surface-map-range", "Peak over depth");
         setDocumentElementText(document, "surface-map-minimum", "0");
         setDocumentElementNumber(document, "surface-map-maximum", "%.3g", upperBound);

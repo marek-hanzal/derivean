@@ -20,7 +20,7 @@
 namespace derivean::application::test {
 
 // Neither a capsule supported by an edge nor a player in free fall
-// should integrate a year of motion during a manual planetary jump.
+// should integrate player motion during a manual planetary jump.
 inline bool verifyJumpPreservesPlayer(bool highFall) {
     using namespace engine::surfaceExplorer;
     using namespace simulation::planet;
@@ -52,13 +52,13 @@ inline bool verifyJumpPreservesPlayer(bool highFall) {
     session.explorer.chartMeters.x = -0.10;
     session.explorer.altitudeMeters = highFall ? 10'000.0 : surfaceVoxelHeightMeters;
     const auto initial = session.explorer;
-    constexpr double year = simulation::chronology::secondsPerJulianYear;
+    constexpr double jumpSeconds = 60.0;
     if (readSurfaceExplorerGroundElevationMeters(initial, grid->planetRadiusMeters, session.terrain.get()) != 0.0 ||
-        requestPlanetAdvance(session, year)) {
+        requestPlanetAdvance(session, jumpSeconds)) {
         return false;
     }
     return drainPlanet(session) && session.timeline.completedTicks == 1 && session.snapshotRevision == 2 &&
-           areSimulationClocksEqual(session.timeline.confirmedClock, {year}) &&
+           areSimulationClocksEqual(session.timeline.confirmedClock, {jumpSeconds}) &&
            session.explorer.chartMeters == initial.chartMeters &&
            session.explorer.altitudeMeters == initial.altitudeMeters &&
            session.explorer.radialVelocityMetersPerSecond == initial.radialVelocityMetersPerSecond;

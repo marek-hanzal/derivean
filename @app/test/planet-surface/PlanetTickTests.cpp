@@ -1,4 +1,4 @@
-// 255 lines. The shared session fixture checks publication, rollback and player independence
+// 281 lines. The shared session fixture checks publication, rollback and player independence
 // across both ticking modes in the same window and worker lifecycle.
 #include "GpuContractTests.hpp"
 #include "PlanetTickCollisionChecks.hpp"
@@ -10,6 +10,8 @@
 #include "simulation-tick/fn/SimulationTick.hpp"
 
 #include <cstdio>
+#include <memory>
+#include <utility>
 
 namespace derivean::application::test {
 namespace {
@@ -25,7 +27,8 @@ bool verifyIndependentPlayer() {
     session.planetWorker = &worker;
     session.playerWorker = &playerWorker;
     session.launchMode = PlanetLaunchMode::GenerationInspector;
-    session.planetState = initializePlanet().value();
+    session.planetState =
+        initializePlanet({.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}).value();
     const auto initialMaterials = session.planetState.materials;
     if (!initialMaterials) {
         return false;
@@ -77,11 +80,12 @@ bool verifyIndependentPlayer() {
         session.explorer.chartMeters != beforeCommit.chartMeters ||
         session.surfaceMap.solarIrradiance.values != session.planetState.incidentSolarIrradianceWattsPerSquareMeter ||
         !session.planetState.incidentSolarEnergy || session.surfaceMap.solarEnergy.durationSeconds != 0.25 ||
-        session.surfaceMap.solarEnergy.values != session.planetState.incidentSolarEnergy->joulesPerSquareMeter) {
+        session.surfaceMap.solarEnergy.values != session.planetState.incidentSolarEnergy->joulesPerSquareMeter ||
+        !(session.surfaceMap.mantleSpeed.maximum > 0.0)) {
         return false;
     }
     // Seal a partial player interval, then wait with a key held. Resume at
-    // exactly that position even if the planet jumps millions of years.
+    // exactly that position after jumping beyond the solar energy interval.
     session.runningClock = false;
     pausePlayerClock(session, start + 301'000'000);
     if (!runPlayerStep(session, start + SDL_NS_PER_SECOND)) {
@@ -92,9 +96,9 @@ bool verifyIndependentPlayer() {
     }
     const auto stopped = session.explorer;
     const auto stoppedAt = session.motion.confirmed;
-    if (requestPlanetAdvance(session, 100'000'000.0 * simulation::chronology::secondsPerJulianYear) ||
-        !drainPlanet(session) || session.planetState.incidentSolarEnergy ||
-        session.planetState.materials == initialMaterials ||
+    const auto jumpSeconds = session.planetState.astronomy.planet.solarDaySeconds + 1.0;
+    if (requestPlanetAdvance(session, jumpSeconds) || !drainPlanet(session) ||
+        session.planetState.incidentSolarEnergy || session.planetState.materials == initialMaterials ||
         session.surfaceMap.visualRevision == initialVisualRevision ||
         session.surfaceMap.convectiveFlux.values == initialFlux || !session.surfaceMap.solarEnergy.values.empty() ||
         !session.surfaceMap.solarEnergy.colors.empty()) {
@@ -106,6 +110,7 @@ bool verifyIndependentPlayer() {
         if (session.surfaceMap.magmaTemperature.values[index] != column.potentialTemperatureKelvin ||
             session.surfaceMap.magmaBuoyancy.values[index] != column.upperLayerBuoyancyMetersPerSecondSquared ||
             session.surfaceMap.convectiveFlux.values[index] != column.peakConvectiveFluxWattsPerSquareMeter ||
+            session.surfaceMap.mantleSpeed.values[index] != column.peakSpeedMetersPerSecond ||
             session.surfaceMap.meltFraction.values[index] != column.meltFraction) {
             return false;
         }
@@ -135,7 +140,19 @@ bool verifyPlanetPacingAndRollback() {
     session.teleport = &teleport;
     const auto origin = simulation::chronology::planetGenerationEnd;
     session.timeline.confirmedClock = session.timeline.targetClock = origin;
-    session.planetState = advancePlanet(initializePlanet().value(), origin).value();
+    // Exercise live pacing at the split clock boundary. Start the physical fixture
+    // one generation tick earlier and compute its actual sky and map inputs at origin.
+    auto before = initializePlanet({.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}).value();
+    before.clock = advanceSimulationClock(origin, -0.25);
+    auto materials = std::make_shared<PlanetMaterials>(*before.materials);
+    materials->mixingClock = before.clock;
+    before.materials = std::move(materials);
+    session.planetState = advancePlanet(before, origin).value();
+    // A settled material clock permits a full speculative batch. Isolate
+    // pacing here by giving the fixture a zero turnover rate.
+    auto settled = std::make_shared<PlanetMaterials>(*session.planetState.materials);
+    settled->magmaOcean.maximumNormalizedMixingRatePerSecond = 0;
+    session.planetState.materials = std::move(settled);
     applyPlanetTimeControl(session, {Action::Live});
     constexpr auto period = SDL_NS_PER_SECOND / 128;
     const auto now = session.liveOriginNanoseconds + 20 * period;
@@ -157,9 +174,9 @@ bool verifyPlanetPacingAndRollback() {
     }
     // Reject a result whose world identity no longer matches the reservation.
     ++session.planetState.configuration.seed;
-    if (drainPlanet(session) || !session.failed || session.timeline.completedTicks != 17 ||
-        session.timeline.acceptedTicks != 17 || session.snapshotRevision != 18 ||
-        !areSimulationClocksEqual(session.timeline.targetClock, previous) ||
+    if (drainPlanet(session) || worker.pendingStepProgressFraction() || !session.failed ||
+        session.timeline.completedTicks != 17 || session.timeline.acceptedTicks != 17 ||
+        session.snapshotRevision != 18 || !areSimulationClocksEqual(session.timeline.targetClock, previous) ||
         !areSimulationClocksEqual(session.planetState.clock, previous)) {
         return false;
     }
@@ -167,29 +184,38 @@ bool verifyPlanetPacingAndRollback() {
     startPlayerClock(session, now);
     advancePlayerClock(session, now + period);
     if (!playerWorker.pending() || requestPlanetAdvance(session, 1.0) ||
-        !resetPlanetToOrigin(session, session.planetState.configuration, false) || requestPlanetAdvance(session, 2.0) ||
-        !drainPlanet(session) || !collectPlayerStep(session) || !playerStopped(session)) {
+        !resetPlanetToOrigin(session, session.planetState.configuration, false) ||
+        worker.pendingStepProgressFraction() || requestPlanetAdvance(session, 2.0) || !drainPlanet(session) ||
+        !collectPlayerStep(session) || !playerStopped(session)) {
         return false;
     }
     if (session.timeline.completedTicks != 1 || session.worldRunIdentifier != 2 ||
         session.surfaceMap.grid != session.planetState.grid || !surfaceObserverMatchesGrid(session) ||
         session.surfaceMap.magmaTemperature.values.size() != session.planetState.grid->totalCellCount ||
         session.surfaceMap.magmaBuoyancy.values.size() != session.planetState.grid->totalCellCount ||
+        session.surfaceMap.mantleSpeed.values.size() != session.planetState.grid->totalCellCount ||
+        !(session.surfaceMap.mantleSpeed.maximum > 0.0) ||
         session.surfaceMap.meltFraction.values.size() != session.planetState.grid->totalCellCount ||
         !areSimulationClocksEqual(session.planetState.clock, {2.0})) {
         return false;
     }
     applyPlanetTimeControl(session, {Action::Live});
     advanceLivePlanetClock(session, session.liveOriginNanoseconds + SDL_NS_PER_SECOND);
+    // A hot mantle returns immediately after one solve even with four pulses due.
+    if (!drainPlanet(session) || session.timeline.completedTicks != 2 ||
+        !areSimulationClocksEqual(session.planetState.clock, {2.25})) {
+        return false;
+    }
+    advanceLivePlanetClock(session, session.liveOriginNanoseconds + SDL_NS_PER_SECOND);
     if (!requestPlanetAdvance(session, 3.0) || session.runningClock || !drainPlanet(session) ||
-        session.timeline.completedTicks != 2 || !areSimulationClocksEqual(session.planetState.clock, {2.25})) {
+        session.timeline.completedTicks != 3 || !areSimulationClocksEqual(session.planetState.clock, {2.5})) {
         return false;
     }
     applyPlanetTimeControl(session, {Action::Live});
     advanceLivePlanetClock(session, session.liveOriginNanoseconds + SDL_NS_PER_SECOND);
     applyPlanetTimeControl(session, {Action::Jump, 3.0});
-    return !session.runningClock && drainPlanet(session) && session.timeline.completedTicks == 4 &&
-           areSimulationClocksEqual(session.planetState.clock, {5.5});
+    return !session.runningClock && drainPlanet(session) && session.timeline.completedTicks == 5 &&
+           areSimulationClocksEqual(session.planetState.clock, {5.75});
 }
 
 bool verifyLiveSource(int frequency, SurfaceExplorer& explorer) {

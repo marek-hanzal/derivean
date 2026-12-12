@@ -20,6 +20,7 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer magmaBuoyancy;    // Radial buoyancy in the top mantle layer in m/s², positive outward.
     double upperLayerDepthMeters = 0.0;
     PlanetSurfaceMapLayer convectiveFlux; // Maximum outward internal flux per column in W/m².
+    PlanetSurfaceMapLayer mantleSpeed;    // Maximum three-dimensional speed over depth in m/s.
     PlanetSurfaceMapLayer meltFraction;   // Column molten mass fraction, stored in [0, 1].
 };
 

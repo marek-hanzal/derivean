@@ -2,9 +2,10 @@
 
 #include "planet-step/schema/PlanetStepRequest.hpp"
 #include "planet-step/schema/PlanetStepResult.hpp"
+#include "planet/schema/StepProgress.hpp"
 
 #include <condition_variable>
-#include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -15,16 +16,18 @@ namespace derivean::application {
 class PlanetStepWorker {
   public:
     PlanetStepWorker();
+    ~PlanetStepWorker();
     void request(PlanetStepRequest request);
     void finishAdmittedOnly();
     void discardPending();
+    [[nodiscard]] std::optional<double> pendingStepProgressFraction() const noexcept;
     [[nodiscard]] std::optional<std::vector<PlanetStepResult>> takeReady();
 
   private:
     void run(std::stop_token stop);
     std::mutex mutex_;
     std::condition_variable_any wake_;
-    std::uint64_t revision_ = 0;
+    std::shared_ptr<simulation::planet::StepProgress> progress_;
     bool finishAdmittedOnly_ = false;
     std::optional<PlanetStepRequest> pending_;
     std::optional<std::vector<PlanetStepResult>> ready_;

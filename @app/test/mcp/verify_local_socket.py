@@ -125,7 +125,7 @@ def verify_frames(binary, headless):
             assert "game_screenshot" in tools
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
             assert set(layers) == {"cell-area", "natural-surface", "solar-irradiance", "solar-energy",
-                                   "magma-temperature", "magma-buoyancy", "convective-flux", "melt-fraction"}
+                                   "magma-temperature", "magma-buoyancy", "convective-flux", "mantle-speed", "melt-fraction"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
             assert window_count(process) == int(not headless)
@@ -144,10 +144,11 @@ def verify_frames(binary, headless):
                 client.call("game_set_view", {"hudVisible": True}, expect_error=True)
             variations = [{"projection": "globe", "layer": "cell-area", "voronoi": False,
                            "hudVisible": False},
-                          {"voronoi": True},
-                          {"projection": "flat"}, {"layer": "solar-irradiance"},
+                          {"voronoi": True}, {"layer": "mantle-speed"},
+                          {"projection": "flat", "layer": "cell-area"}, {"layer": "solar-irradiance"},
                           {"layer": "solar-energy"}, {"layer": "magma-temperature"},
                           {"layer": "magma-buoyancy"}, {"layer": "convective-flux"},
+                          {"layer": "mantle-speed"},
                           {"layer": "melt-fraction"}, {"layer": "natural-surface"}]
             if headless:
                 client.call("game_set_view", {"inspectorPage": "planet"}, expect_error=True)

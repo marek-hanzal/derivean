@@ -13,6 +13,7 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     MeltFraction = 5U,
     MagmaBuoyancy = 6U,
     ConvectiveFlux = 7U,
+    MantleSpeed = 8U,
 };
 
 } // namespace derivean::engine::camera

@@ -32,6 +32,7 @@ struct PlanetMcpStateInput {
     std::uint64_t snapshotRevision = 1U;
     std::uint64_t acceptedTicks = 0;
     std::uint64_t completedTicks = 0;
+    std::optional<double> pendingStepProgressFraction;
     std::uint64_t seed = 0U;
     std::size_t playerCellIndex = 0U;
     double playerGroundElevationMeters = 0.0;

@@ -1,234 +1,203 @@
 #include "convection/fn/MixMantle.hpp"
 
-#include "convection/fn/Exchange.hpp"
 #include "convection/fn/FaceTransport.hpp"
-#include "convection/schema/ColumnWorkspace.hpp"
 #include "interior/fn/ShellGeometry.hpp"
-#include "magma/constant/InitialSilicate.hpp"
 #include "magma/fn/RefreshMagmaOcean.hpp"
+#include "mantle-flow/fn/Flow.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
-#include <thread>
 
 namespace derivean::simulation::convection {
 namespace {
 
-bool loadColumn(ColumnWorkspace& work, const magma::MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid,
-                std::size_t column) noexcept {
-    for (std::size_t depth = 0; depth < ocean.layers.size(); ++depth) {
-        const auto& layer = ocean.layers[depth];
-        const auto& cell = layer.cells[column];
-        if (cell.firstPortion != column || cell.portionCount != 1) {
+bool load(mantle::FlowState& state, magma::MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid, bool initial) {
+    const auto depths = ocean.layers.size();
+    const auto columns = grid.totalCellCount;
+    if (depths < 2 || !columns || grid.cellAreasSquareMeters.size() != columns ||
+        (!grid.edges.empty() && (grid.cellDirections.size() != columns || grid.cellNorthTangents.size() != columns ||
+                                 grid.cellEastTangents.size() != columns))) {
+        return false;
+    }
+    // A zero-duration initialization evaluates rates without building the solve levels.
+    if (initial && !std::ranges::all_of(grid.edges, [columns](const auto& edge) {
+            return mantle::validSide(edge, columns);
+        })) {
+        return false;
+    }
+    const auto count = columns * depths;
+    state.mass.resize(count);
+    state.specificEnthalpy.resize(count);
+    state.exchange.resize(count);
+    state.pressure.resize(count);
+    state.damping.resize(count);
+    state.outward.resize(count);
+    state.lateral.resize(grid.edges.size() * depths);
+    chemistry::ElementMasses minimum{}, maximum{};
+    minimum.fill(1);
+    for (std::size_t depth = 0; depth < depths; ++depth) {
+        auto& layer = ocean.layers[depth];
+        if (layer.cells.size() != columns || layer.portions.size() != columns) {
             return false;
         }
-        const auto& portion = layer.portions[column];
-        const auto& momentum = portion.momentumKilogramMetersPerSecond;
-        if (momentum.coordinateX != 0.0 || momentum.coordinateY != 0.0 || momentum.coordinateZ != 0.0) {
+        if (initial && layer.lateralKilogramsPerSecond.empty()) {
+            layer.lateralKilogramsPerSecond.resize(grid.edges.size());
+        }
+        if (layer.lateralKilogramsPerSecond.size() != grid.edges.size()) {
             return false;
+        }
+        for (std::size_t edge = 0; edge < grid.edges.size(); ++edge) {
+            state.lateral[edge * depths + depth] = layer.lateralKilogramsPerSecond[edge];
         }
         const auto& shell = layer.shell;
-        const double mass =
-            interior::cellVolumeCubicMeters(shell, grid, column) * shell.referenceDensityKilogramsPerCubicMeter;
-        const double inventory = std::accumulate(portion.elements.begin(), portion.elements.end(), 0.0);
-        if (!(mass > 0.0 && std::abs(inventory / mass - 1.0) <= 1e-11 && std::isfinite(portion.enthalpyJoules))) {
-            return false;
-        }
-        work.masses[depth] = mass;
-        work.specificEnthalpies[depth] = portion.enthalpyJoules / mass;
-        for (std::size_t element = 0; element < portion.elements.size(); ++element) {
-            if (!(portion.elements[element] >= 0.0)) {
+        if (depth + 1 < depths) {
+            auto face = exchangeFace(shell, ocean.layers[depth + 1].shell, grid.planetRadiusMeters,
+                                     ocean.layers.back().shell.innerRadiusMeters);
+            if (!face) {
                 return false;
             }
-            work.massFractions[depth][element] = portion.elements[element] / mass;
+            state.interfaces.push_back(*face);
         }
-        if (depth < work.areas.size()) {
-            work.areas[depth] = interior::radialFaceAreaSquareMeters(grid, column, shell.innerRadiusMeters);
+        for (std::size_t column = 0; column < columns; ++column) {
+            const auto row = column * depths + depth;
+            const auto& cell = layer.cells[column];
+            const auto& portion = layer.portions[column];
+            const double mass =
+                interior::cellVolumeCubicMeters(shell, grid, column) * shell.referenceDensityKilogramsPerCubicMeter;
+            const double inventory = std::accumulate(portion.elements.begin(), portion.elements.end(), 0.0);
+            if (cell.firstPortion != column || cell.portionCount != 1 ||
+                !(mass > 0 && std::abs(inventory / mass - 1.0) <= 1e-11 && std::isfinite(portion.enthalpyJoules) &&
+                  std::isfinite(math::computeVectorLengthSquared(portion.momentumKilogramMetersPerSecond)))) {
+                return false;
+            }
+            state.mass[row] = mass;
+            state.specificEnthalpy[row] = portion.enthalpyJoules / mass;
+            state.pressure[row] = cell.dynamicPressurePascals / shell.referenceDensityKilogramsPerCubicMeter;
+            state.outward[row] = cell.innerFaceOutwardKilogramsPerSecond;
+            for (std::size_t element = 0; element < maximum.size(); ++element) {
+                const double fraction = portion.elements[element] / mass;
+                if (!(fraction >= 0)) {
+                    return false;
+                }
+                minimum[element] = std::min(minimum[element], fraction);
+                maximum[element] = std::max(maximum[element], fraction);
+            }
+        }
+    }
+    // A uniform specific inventory is an exact null mode of transport.
+    // Allow roundoff from distributing by mass then dividing back out.
+    for (std::size_t element = 0; element < maximum.size(); ++element) {
+        if (maximum[element] - minimum[element] > 8 * std::numeric_limits<double>::epsilon() * maximum[element]) {
+            state.tracers.push_back(element);
         }
     }
     return true;
 }
 
-bool transfer(ColumnWorkspace& work, double seconds, std::span<const ExchangeFace> faces,
-              double potentialReferenceKelvin) noexcept {
-    for (auto& rate : work.transfers) {
-        rate *= seconds;
-        if (!std::isfinite(rate)) {
-            return false;
-        }
-    }
-    const auto blend = [](double& destination, double source, double fraction) {
-        destination += (source - destination) * fraction;
-    };
-    // A neighbouring overturn can destabilize a previously neutral interface
-    // inside this very step. Include newly unstable faces in the same solve.
-    // Always restart from the input. Each face can join at most once.
-    bool added;
-    do {
-        added = false;
-        std::ranges::copy(work.specificEnthalpies, work.predictedEnthalpies.begin());
-        exchange<double>(work.predictedEnthalpies, work.masses, work.transfers, work.fractions, blend);
-        for (std::size_t face = 0; face < faces.size(); ++face) {
-            if (work.transfers[face] > 0.0) {
-                continue;
-            }
-            const double flow =
-                exchangePerSquareMeterPerSecond(faces[face], potentialReferenceKelvin, work.predictedEnthalpies[face],
-                                                work.predictedEnthalpies[face + 1]);
-            const double amount = seconds * work.areas[face] * flow;
-            if (!(amount >= 0.0 && std::isfinite(amount))) {
-                return false;
-            }
-            if (amount > 0.0) {
-                work.transfers[face] = amount;
-                added = true;
-            }
-        }
-    } while (added);
-    work.specificEnthalpies.swap(work.predictedEnthalpies);
-    exchange<chemistry::ElementMasses>(work.massFractions, work.masses, work.transfers, work.fractions,
-                                       [&](auto& destination, const auto& source, double fraction) {
-                                           for (std::size_t element = 0; element < destination.size(); ++element) {
-                                               blend(destination[element], source[element], fraction);
-                                           }
-                                       });
-    return true;
-}
-
-// Each volume has at most two exchanging faces. Bound both contributions
-// to the material change, including tracers even at tiny thermal contrasts.
-double normalizedRateBound(const ColumnWorkspace& work, std::size_t face) noexcept {
-    const auto& upper = work.massFractions[face];
-    const auto& lower = work.massFractions[face + 1];
-    double difference = std::abs(work.specificEnthalpies[face + 1] - work.specificEnthalpies[face]) /
-                        magma::liquidusEnthalpyJoulesPerKilogram;
-    for (std::size_t element = 0; element < upper.size(); ++element) {
-        difference = std::max(difference, std::abs(upper[element] - lower[element]));
-    }
-    return 2.0 * difference * work.transfers[face] / std::min(work.masses[face], work.masses[face + 1]);
-}
-
-bool mixColumn(magma::MagmaOcean& ocean, std::size_t column, ColumnWorkspace& work, std::span<const ExchangeFace> faces,
-               double age, double duration) noexcept {
-    double elapsed = 0.0;
-    while (true) {
-        double fastest = 0.0;
-        for (std::size_t face = 0; face < faces.size(); ++face) {
-            const double upper = work.specificEnthalpies[face];
-            const double lower = work.specificEnthalpies[face + 1];
-            const double flow =
-                exchangePerSquareMeterPerSecond(faces[face], ocean.referencePotentialTemperatureKelvin, upper, lower);
-            const double rate = work.areas[face] * flow;
-            if (!(std::isfinite(rate) && rate >= 0.0)) {
-                return false;
-            }
-            work.transfers[face] = rate;
-            fastest = std::max(fastest, rate / std::min(work.masses[face], work.masses[face + 1]));
-        }
-        if (elapsed >= duration || fastest == 0.0) {
-            break;
-        }
-        // Resolve the initial turnover and grow with the relaxation time.
-        // The implicit mass balance remains positive even for stiff interfaces.
-        const double seconds = std::min(duration - elapsed, (age + elapsed + 1.0 / fastest) / 8.0);
-        if (!(elapsed + seconds > elapsed)) {
-            return false;
-        }
-        if (!transfer(work, seconds, faces, ocean.referencePotentialTemperatureKelvin)) {
-            return false;
-        }
-        elapsed += seconds;
-    }
-    for (std::size_t depth = 0; depth < ocean.layers.size(); ++depth) {
+bool exchanges(mantle::FlowState& state, magma::MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid,
+               double& fastest) {
+    const auto depths = ocean.layers.size();
+    fastest = 0;
+    for (std::size_t depth = 0; depth + 1 < depths; ++depth) {
         auto& layer = ocean.layers[depth];
-        auto& cell = layer.cells[column];
-        if (depth < faces.size()) {
-            if (work.transfers[depth] > 0.0) {
-                work.maximumNormalizedRatePerSecond =
-                    std::max(work.maximumNormalizedRatePerSecond, normalizedRateBound(work, depth));
+        const auto& face = state.interfaces[depth];
+        for (std::size_t column = 0; column < grid.totalCellCount; ++column) {
+            const auto row = column * depths + depth;
+            auto& cell = layer.cells[column];
+            const double area = interior::radialFaceAreaSquareMeters(grid, column, layer.shell.innerRadiusMeters);
+            const double upper = state.specificEnthalpy[row];
+            const double lower = state.specificEnthalpy[row + 1];
+            const double exchange =
+                area * exchangePerSquareMeterPerSecond(face, ocean.referencePotentialTemperatureKelvin, upper, lower);
+            if (!(exchange >= 0 && std::isfinite(exchange))) {
+                return false;
             }
-            cell.innerFaceExchangeKilogramsPerSecond = work.transfers[depth];
-            cell.innerFaceConvectiveFluxWattsPerSquareMeter =
-                work.transfers[depth] / work.areas[depth] *
-                (work.specificEnthalpies[depth + 1] - work.specificEnthalpies[depth]);
-        } else {
-            cell.innerFaceExchangeKilogramsPerSecond = 0.0;
-            cell.innerFaceConvectiveFluxWattsPerSquareMeter = 0.0;
-        }
-        auto& portion = layer.portions[column];
-        if (elapsed > 0.0) {
-            portion.enthalpyJoules = work.specificEnthalpies[depth] * work.masses[depth];
-            for (std::size_t element = 0; element < portion.elements.size(); ++element) {
-                portion.elements[element] = work.massFractions[depth][element] * work.masses[depth];
-            }
+            state.exchange[row] = cell.innerFaceExchangeKilogramsPerSecond = exchange;
+            cell.innerFaceConvectiveFluxWattsPerSquareMeter = exchange / area * (lower - upper);
+            fastest = std::max(fastest, exchange / std::min(state.mass[row], state.mass[row + 1]));
         }
     }
     return true;
+}
+
+// Time resolution for the isolated mantle. Count material leaving through
+// each actual face once, including the unresolved counterstream. Include
+// forcing relative to the local gravitational velocity scale even at rest.
+double mixingRate(const mantle::FlowState& state, const magma::MagmaOcean& ocean,
+                  const sphere::VoronoiSphereGrid& grid) {
+    const auto depths = ocean.layers.size();
+    double maximum = 0;
+    mantle::Field outgoing(grid.totalCellCount);
+    for (std::size_t depth = 0; depth < depths; ++depth) {
+        const auto& layer = ocean.layers[depth];
+        const double speed = std::sqrt(layer.shell.gravityMetersPerSecondSquared * layer.shell.sampleRadiusMeters);
+        std::ranges::fill(outgoing, 0.0);
+        for (std::size_t index = 0; index < grid.edges.size(); ++index) {
+            const auto& edge = grid.edges[index];
+            const double flow = state.lateral[index * depths + depth];
+            outgoing[edge.firstCellIndex] += std::max(0.0, flow);
+            outgoing[edge.secondCellIndex] += std::max(0.0, -flow);
+        }
+        for (std::size_t column = 0; column < grid.totalCellCount; ++column) {
+            const auto row = column * depths + depth;
+            double loss = outgoing[column] + state.exchange[row] + std::max(0.0, -state.outward[row]);
+            if (depth > 0) {
+                loss += state.exchange[row - 1] + std::max(0.0, state.outward[row - 1]);
+            }
+            const double acceleration = std::abs(layer.cells[column].buoyancyMetersPerSecondSquared);
+            maximum = std::max({maximum, loss / state.mass[row], acceleration / speed});
+        }
+    }
+    return maximum;
 }
 
 } // namespace
 
 bool mixMantle(magma::MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid, double startAgeSeconds,
-               double durationSeconds) {
-    const auto count = grid.totalCellCount;
-    const auto layers = ocean.layers.size();
-    if (layers < 2 || !count || grid.cellAreasSquareMeters.size() != count ||
-        !(startAgeSeconds >= 0.0 && durationSeconds >= 0.0 && std::isfinite(startAgeSeconds + durationSeconds))) {
+               double durationSeconds, planet::StepProgress* progress) {
+    mantle::FlowState state;
+    state.progress = progress;
+    const bool initial = durationSeconds == 0;
+    if (!(startAgeSeconds >= 0 && durationSeconds >= 0 && std::isfinite(startAgeSeconds + durationSeconds)) ||
+        !load(state, ocean, grid, initial)) {
         return false;
     }
-    std::vector<ExchangeFace> faces;
-    faces.reserve(layers - 1);
-    for (std::size_t depth = 0; depth < layers; ++depth) {
-        const auto& layer = ocean.layers[depth];
-        if (layer.cells.size() != count || layer.portions.size() != count) {
+    double fastest = 0.0;
+    if (!exchanges(state, ocean, grid, fastest) || !magma::refreshMagmaOcean(ocean, grid)) {
+        return false;
+    }
+    if (!initial) {
+        state.levels = mantle::makeLevels(grid, ocean.layers.size());
+        if (state.levels.empty()) {
             return false;
         }
-        if (depth != 0) {
-            const auto face = exchangeFace(ocean.layers[depth - 1].shell, layer.shell, grid.planetRadiusMeters,
-                                           ocean.layers.back().shell.innerRadiusMeters);
-            if (!face) {
+        const double timeScale =
+            std::sqrt(grid.planetRadiusMeters / ocean.layers.front().shell.gravityMetersPerSecondSquared);
+        double elapsed = 0;
+        while (elapsed < durationSeconds) {
+            const auto age = startAgeSeconds + elapsed;
+            const double seconds = std::min(durationSeconds - elapsed,
+                                            (age + std::min(timeScale, fastest > 0 ? 1.0 / fastest : timeScale)) / 8.0);
+            if ((progress && progress->cancelled.load()) || !(elapsed + seconds > elapsed) ||
+                !mantle::project(state, ocean, grid, seconds) || !mantle::transport(state, ocean, seconds) ||
+                !exchanges(state, ocean, grid, fastest) || !magma::refreshMagmaOcean(ocean, grid)) {
                 return false;
             }
-            faces.push_back(*face);
+            elapsed += seconds;
+            if (progress) {
+                progress->fraction.store(std::log1p(elapsed / (timeScale + startAgeSeconds)) /
+                                         std::log1p(durationSeconds / (timeScale + startAgeSeconds)));
+            }
+        }
+        if (!mantle::storeMotion(state, ocean, grid)) {
+            return false;
         }
     }
-    const auto workers = std::min(count, std::clamp(std::thread::hardware_concurrency(), 1U, 8U));
-    std::vector<ColumnWorkspace> workspaces(workers);
-    for (auto& work : workspaces) {
-        work.masses.resize(layers);
-        work.specificEnthalpies.resize(layers);
-        work.predictedEnthalpies.resize(layers);
-        work.massFractions.resize(layers);
-        work.areas.resize(faces.size());
-        work.transfers.resize(faces.size());
-        work.fractions.resize(faces.size());
-    }
-    std::vector<unsigned> completed(workers);
-    {
-        std::vector<std::jthread> threads;
-        threads.reserve(workers);
-        for (unsigned worker = 0; worker < workers; ++worker) {
-            threads.emplace_back([&, worker] {
-                auto& work = workspaces[worker];
-                for (std::size_t column = count * worker / workers; column < count * (worker + 1) / workers; ++column) {
-                    if (!loadColumn(work, ocean, grid, column) ||
-                        !mixColumn(ocean, column, work, faces, startAgeSeconds, durationSeconds)) {
-                        return;
-                    }
-                }
-                completed[worker] = 1;
-            });
-        }
-    }
-    ocean.maximumNormalizedMixingRatePerSecond =
-        std::ranges::max_element(workspaces, {}, &ColumnWorkspace::maximumNormalizedRatePerSecond)
-            ->maximumNormalizedRatePerSecond;
-    return std::ranges::all_of(completed,
-                               [](unsigned done) {
-                                   return done == 1;
-                               }) &&
-           std::isfinite(ocean.maximumNormalizedMixingRatePerSecond) && magma::refreshMagmaOcean(ocean, grid);
+    ocean.maximumNormalizedMixingRatePerSecond = mixingRate(state, ocean, grid);
+    return std::isfinite(ocean.maximumNormalizedMixingRatePerSecond);
 }
 
 } // namespace derivean::simulation::convection

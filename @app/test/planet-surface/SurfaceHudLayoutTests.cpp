@@ -1,4 +1,4 @@
-// 259 lines keep the ordered visibility, input and layout checks on a single live RmlUi document.
+// 262 lines keep the ordered visibility, input and layout checks on a single live RmlUi document.
 #include "GpuContractTests.hpp"
 
 #include "astronomy/schema/PlanetaryAstronomyState.hpp"
@@ -215,11 +215,14 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
         simulation::sphere::minimumPlanetarySubdivisionLevel, simulation::planet::planetReferenceRadiusMeters);
     const auto map = render::world::buildPlanetSurfaceMap(grid, 1U, 1U, 1U);
     inspector.publishPlanetMap(true, OrbitalDiagnosticOverlayMode::CellArea, map, 0);
-    inspector.publishPlanetSurfaceOverlay(true, false, false, true, false);
+    inspector.publishPlanetSurfaceOverlay(true, false, false, true, false, false, 0.0,
+                                          PlanetSessionStage::GenerationInspector,
+                                          PlanetLaunchMode::GenerationInspector, 0.375);
     context->Update();
-    const bool global =
-        !element("planet-event-panel")->IsVisible(true) && element("surface-map-scale")->IsVisible(true) &&
-        !element("surface-crosshair")->IsVisible(true) && element("surface-clock-state")->GetInnerRML() == "Generating";
+    const bool global = !element("planet-event-panel")->IsVisible(true) &&
+                        element("surface-map-scale")->IsVisible(true) &&
+                        !element("surface-crosshair")->IsVisible(true) &&
+                        element("surface-clock-state")->GetInnerRML() == "Generating · 37.5%";
     const bool planetPressed = click("surface-inspect-planet");
     context->Update();
     const bool planetVisible = element("surface-inspector-planet")->IsVisible(true);

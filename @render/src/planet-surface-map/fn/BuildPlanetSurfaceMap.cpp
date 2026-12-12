@@ -36,6 +36,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere:
         .magmaTemperature = {},
         .magmaBuoyancy = {},
         .convectiveFlux = {},
+        .mantleSpeed = {},
         .meltFraction = {},
     };
     if (surfaceMap.grid) {
@@ -52,17 +53,20 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere:
         surfaceMap.magmaTemperature.values.reserve(magmaOcean->cells.size());
         surfaceMap.magmaBuoyancy.values.reserve(magmaOcean->cells.size());
         surfaceMap.convectiveFlux.values.reserve(magmaOcean->cells.size());
+        surfaceMap.mantleSpeed.values.reserve(magmaOcean->cells.size());
         surfaceMap.meltFraction.values.reserve(magmaOcean->cells.size());
         for (const auto& cell : magmaOcean->cells) {
             surfaceMap.magmaTemperature.values.push_back(cell.potentialTemperatureKelvin);
             surfaceMap.magmaBuoyancy.values.push_back(cell.upperLayerBuoyancyMetersPerSecondSquared);
             surfaceMap.convectiveFlux.values.push_back(cell.peakConvectiveFluxWattsPerSquareMeter);
+            surfaceMap.mantleSpeed.values.push_back(cell.peakSpeedMetersPerSecond);
             surfaceMap.meltFraction.values.push_back(cell.meltFraction);
         }
         using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
         colorPlanetSurfaceMapLayer(surfaceMap.magmaTemperature, Mode::MagmaTemperature);
         colorPlanetSurfaceMapLayer(surfaceMap.magmaBuoyancy, Mode::MagmaBuoyancy);
         colorPlanetSurfaceMapLayer(surfaceMap.convectiveFlux, Mode::ConvectiveFlux);
+        colorPlanetSurfaceMapLayer(surfaceMap.mantleSpeed, Mode::MantleSpeed);
         colorPlanetSurfaceMapLayer(surfaceMap.meltFraction, Mode::MeltFraction);
     }
     return surfaceMap;

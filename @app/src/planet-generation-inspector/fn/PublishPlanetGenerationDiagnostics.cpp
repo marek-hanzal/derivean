@@ -61,11 +61,13 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
 
     const std::string_view eonName = simulation::chronology::geologicalEonName(reading.geologicalEon);
     const std::string formattedAge = formatElapsedGeologicalAge(reading.elapsedYears);
-    const double progressPercent = reading.generationProgressFraction * 100.0;
     if (showGeneratingBanner) {
+        const double progressPercent =
+            reading.pendingStepProgressFraction.value_or(reading.generationProgressFraction) * 100.0;
         setDocumentElementText(document, "generation-banner-eon", std::string(eonName).c_str());
         setDocumentElementText(document, "generation-banner-age", formattedAge.c_str());
-        setDocumentElementNumber(document, "generation-banner-progress", "%.1f%%", progressPercent);
+        setDocumentElementNumber(document, "generation-banner-progress",
+                                 reading.pendingStepProgressFraction ? "Step %.1f%%" : "Age %.1f%%", progressPercent);
         setDocumentElementText(document, "generation-banner-seed", seed.c_str());
         setDocumentElementNumber(document, "generation-banner-wall-time", "%.1f s",
                                  reading.benchmark.cumulativeGenerationWallMilliseconds / 1000.0);

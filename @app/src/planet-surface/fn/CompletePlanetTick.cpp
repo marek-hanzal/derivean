@@ -50,6 +50,7 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
                    !render::world::coversPlanetGrid(result.map.magmaTemperature, *next.grid) ||
                    !render::world::coversPlanetGrid(result.map.magmaBuoyancy, *next.grid) ||
                    !render::world::coversPlanetGrid(result.map.convectiveFlux, *next.grid) ||
+                   !render::world::coversPlanetGrid(result.map.mantleSpeed, *next.grid) ||
                    !render::world::coversPlanetGrid(result.map.meltFraction, *next.grid))) ||
         !render::world::coversPlanetGrid(result.map.solarIrradiance, *next.grid) ||
         !matchesSolarEnergy(next, result.map.solarEnergy, timeline.confirmedClock)) {

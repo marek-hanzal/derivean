@@ -18,6 +18,7 @@ int runMantleProfileTests();
 int runFormationTests();
 int runImpactTests();
 int runConvectionTests();
+int runMantleFlowTests();
 int runConvectionIntegrationTests();
 int runMagmaMaterialTests();
 int runMagmaOceanTests();
@@ -55,6 +56,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "mantleProfile", .core = runMantleProfileTests},
     {.name = "formation", .core = runFormationTests},
     {.name = "impact", .core = runImpactTests},
+    {.name = "mantleFlow", .core = runMantleFlowTests},
     {.name = "convection", .core = runConvectionTests, .integration = runConvectionIntegrationTests},
     {.name = "magmaOcean", .core = runMagmaMaterialTests, .integration = runMagmaOceanTests},
     {.name = "radiogenicHeating", .core = runRadiogenicHeatingTests},

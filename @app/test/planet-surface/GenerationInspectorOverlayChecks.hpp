@@ -42,8 +42,17 @@ template <typename ElementLookup, typename ClickElement>
     if (sample.colors[0] != neutral || selectPlanetSurfaceMapLayer(map, Mode::MagmaBuoyancy) != &map.magmaBuoyancy ||
         map.upperLayerDepthMeters != ocean.upperLayerDepthMeters ||
         selectPlanetSurfaceMapLayer(map, Mode::MagmaTemperature) != &map.magmaTemperature ||
+        selectPlanetSurfaceMapLayer(map, Mode::MantleSpeed) != &map.mantleSpeed ||
         selectPlanetSurfaceMapLayer(map, Mode::MeltFraction) != &map.meltFraction ||
         ocean.cells.size() != map.grid->totalCellCount || selectedCell >= ocean.cells.size()) {
+        return false;
+    }
+    // At rest every cell is at the base of the ramp. Even a moving minimum stays relative to zero.
+    sample.values = {1.0, 4.0};
+    colorPlanetSurfaceMapLayer(sample, Mode::MantleSpeed);
+    if (sample.minimum != 1.0 || sample.maximum != 4.0 ||
+        sample.colors[0] != glm::vec4{surfaceMapColor(0.25, Mode::MantleSpeed), 1.0f} ||
+        sample.colors[1] != glm::vec4{surfaceMapColor(1.0, Mode::MantleSpeed), 1.0f}) {
         return false;
     }
     for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
@@ -51,6 +60,8 @@ template <typename ElementLookup, typename ClickElement>
         if (map.magmaTemperature.values[index] != cell.potentialTemperatureKelvin ||
             map.magmaBuoyancy.values[index] != cell.upperLayerBuoyancyMetersPerSecondSquared ||
             map.convectiveFlux.values[index] != cell.peakConvectiveFluxWattsPerSquareMeter ||
+            map.mantleSpeed.values[index] != cell.peakSpeedMetersPerSecond || cell.peakSpeedMetersPerSecond != 0.0 ||
+            map.mantleSpeed.colors[index] != glm::vec4{surfaceMapColor(0.0, Mode::MantleSpeed), 1.0f} ||
             map.meltFraction.values[index] != cell.meltFraction || cell.meltFraction < 0 || cell.meltFraction > 1 ||
             map.meltFraction.colors[index] != glm::vec4{surfaceMapColor(cell.meltFraction, Mode::MeltFraction), 1.0f}) {
             return false;
@@ -90,6 +101,12 @@ template <typename ElementLookup, typename ClickElement>
            selectLayer("overlay-convective-flux", Mode::ConvectiveFlux) &&
            element("surface-map-scale-title")->GetInnerRML() == "Convective flux · W/m²" &&
            element("surface-map-range")->GetInnerRML() == "Peak over depth" &&
+           selectLayer("overlay-mantle-speed", Mode::MantleSpeed) &&
+           element("surface-map-scale-title")->GetInnerRML() == "Mantle speed · m/s" &&
+           element("surface-map-range")->GetInnerRML() == "Peak over depth" &&
+           element("surface-map-minimum")->GetInnerRML() == "0" &&
+           element("surface-map-maximum")->GetInnerRML() == "0" &&
+           element("surface-map-here")->GetInnerRML() == std::format("Cell {} · 0 m/s", selectedCell) &&
            selectLayer("overlay-melt-fraction", Mode::MeltFraction) &&
            element("surface-map-range")->GetInnerRML().empty() &&
            element("surface-map-scale-title")->GetInnerRML() == "Melt fraction" &&

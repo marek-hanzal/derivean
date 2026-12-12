@@ -38,12 +38,17 @@ inline bool surfaceObserverMatchesGrid(const PlanetSurfaceSessionState& session)
 }
 
 inline bool drainPlanet(PlanetSurfaceSessionState& session) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (session.computing && std::chrono::steady_clock::now() < deadline) {
+        if (!session.planetWorker->pendingStepProgressFraction()) {
+            return false;
+        }
         pollPlanetStep(session);
-        std::this_thread::yield();
+        if (session.computing) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
     }
-    return !session.computing && !session.failed;
+    return !session.computing && !session.failed && !session.planetWorker->pendingStepProgressFraction();
 }
 
 inline bool collectPlayerStep(PlanetSurfaceSessionState& session) {

@@ -1,9 +1,9 @@
 #include "SimulationTestSupport.hpp"
-#include "convection/fn/Exchange.hpp"
 #include "convection/fn/FaceTransport.hpp"
 #include "convection/fn/MixMantle.hpp"
 #include "convection/fn/MixingLength.hpp"
 #include "magma/fn/ReferenceSilicate.hpp"
+#include "mantle-solve/fn/LayeredSystem.hpp"
 
 #include <array>
 #include <cmath>
@@ -41,21 +41,25 @@ int runConvectionTests() {
 
     // Solve the independent three-row balance with boundary masses 1 and
     // middle mass 2. The two faces compete for the same middle reservoir.
-    std::array<double, 3> contents{0, 0, 8};
-    const std::array<double, 3> masses{1, 2, 1};
-    const std::array<double, 2> transfers{1, 1};
-    std::array<double, 2> fractions{};
-    const auto mix = [](double& current, double other, double weight) {
-        current += weight * (other - current);
-    };
-    exchange<double>(contents, masses, transfers, fractions, mix);
-    requireSimulationNear(failures, "Top reservoir", contents[0], 2.0 / 3, 1e-14, "J/kg");
-    requireSimulationNear(failures, "Middle reservoir", contents[1], 4.0 / 3, 1e-14, "J/kg");
-    requireSimulationNear(failures, "Bottom reservoir", contents[2], 14.0 / 3, 1e-14, "J/kg");
-    const std::array<double, 2> stiff{1e24, 1e24};
-    exchange<double>(contents, masses, stiff, fractions, mix);
-    for (double content : contents) {
-        requireSimulationNear(failures, "Many turnovers reach the mass-weighted limit", content, 2, 1e-14, "J/kg");
+    sphere::VoronoiSphereGrid grid;
+    grid.totalCellCount = 1;
+    auto levels = mantle::makeLevels(grid, 3);
+    auto& matrix = levels.front();
+    matrix.storage = {1, 2, 1};
+    const mantle::Field source{0, 0, 8};
+    for (double transfer : {1.0, 1e24}) {
+        matrix.above = {0, transfer, transfer};
+        matrix.below = {transfer, transfer, 0};
+        mantle::Field contents(3);
+        if (!mantle::factor(levels, false) || !mantle::solveTransport(levels, source, contents, nullptr)) {
+            requireSimulationCondition(failures, false, "Vertical line solve");
+            return failures;
+        }
+        const double middle = 4.0 * transfer / (1.0 + 2.0 * transfer);
+        const double upper = middle * transfer / (1.0 + transfer);
+        requireSimulationNear(failures, "Top reservoir", contents[0], upper, 1e-14, "J/kg");
+        requireSimulationNear(failures, "Middle reservoir", contents[1], middle, 1e-14, "J/kg");
+        requireSimulationNear(failures, "Bottom reservoir", contents[2], 8.0 - upper - 2 * middle, 1e-14, "J/kg");
     }
     return failures;
 }
@@ -135,6 +139,14 @@ int runConvectionIntegrationTests() {
                                convection::mixMantle(ocean, grid, 0, 1) &&
                                    ocean.layers.front().portions.front().elements[chemistry::magnesium] > 0.0,
                                "New instability exchanges material in the same substep");
+    grid.cellDirections.resize(1);
+    grid.cellEastTangents.resize(1);
+    grid.cellNorthTangents.resize(1);
+    auto& invalid = grid.edges.emplace_back();
+    invalid.firstCellIndex = 0;
+    invalid.secondCellIndex = grid.totalCellCount;
+    requireSimulationCondition(failures, !convection::mixMantle(ocean, grid, 0, 0),
+                               "Reject a missing neighbour before evaluating initial turnover");
     return failures;
 }
 

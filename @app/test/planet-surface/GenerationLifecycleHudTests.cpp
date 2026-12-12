@@ -1,3 +1,4 @@
+// 253 lines keep the ordered generation, failure recovery and landing checks on one live RmlUi document.
 #include "GenerationInspectorOverlayChecks.hpp"
 #include "GpuContractTests.hpp"
 
@@ -90,6 +91,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     reading.geologicalEon = simulation::chronology::GeologicalEon::Archean;
     reading.elapsedYears = 1.25e9;
     reading.generationProgressFraction = 1.25 / 4.568;
+    reading.pendingStepProgressFraction = 0.625;
     reading.seed = 42U;
     reading.navigationOpen = true;
     reading.computing = true;
@@ -98,6 +100,8 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
                                     PlanetLaunchMode::Player);
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
+    const bool showsStepProgress = element("generation-banner-progress")->GetInnerRML() == "Step 62.5%" &&
+                                   element("generation-banner-age")->GetInnerRML() == "1.250 billion years";
 
     SurfaceNavigation navigation{.sessionStage = PlanetSessionStage::Generating, .opened = true};
     PlanetSurfaceInput controls{};
@@ -123,13 +127,15 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
         handleSurfaceNavigation(centerUp, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
 
     reading.computing = false;
+    reading.pendingStepProgressFraction.reset();
     reading.failed = true;
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
     const bool retryClicked = clickElement("retry-planet-generation");
     const bool retryRequested = hud.takeRetryGenerationRequested();
     const bool generatingAndFailureRecoveryValid =
-        navigation.opened && !navigation.pickedSurfaceDirection.has_value() &&
+        showsStepProgress && element("generation-banner-progress")->GetInnerRML() == "Age 27.4%" && navigation.opened &&
+        !navigation.pickedSurfaceDirection.has_value() &&
         isKeyBlockedByGlobeLock(resetKey, PlanetSessionStage::Generating, true, false) &&
         !isKeyBlockedByGlobeLock(resetKey, PlanetSessionStage::Generating, true, true) &&
         !isKeyBlockedByGlobeLock(escapeKey, PlanetSessionStage::LivePlay, false, false) &&

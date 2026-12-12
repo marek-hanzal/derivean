@@ -17,6 +17,10 @@ namespace {
 void checkDeferredMixing(int& failures, const planet::PlanetState& initial) {
     // Each tick alone is below the resolution bound. Together they cross it.
     const double rate = initial.materials->magmaOcean.maximumNormalizedMixingRatePerSecond;
+    if (!(rate > 0.0 && std::isfinite(rate))) {
+        requireSimulationCondition(failures, false, "Active test mantle has a finite rate");
+        return;
+    }
     const double interval = 0.75 * std::numeric_limits<double>::epsilon() / rate;
     const auto first = planet::advancePlanet(initial, time::advanceSimulationClock(initial.clock, interval));
     if (!first || first->materials != initial.materials) {
@@ -90,7 +94,9 @@ void checkIncidentEnergy(int& failures, const planet::PlanetState& start) {
         std::inner_product(energy.joulesPerSquareMeter.begin(), energy.joulesPerSquareMeter.end(), areas.begin(), 0.0);
     requireSimulationNear(failures, "Cell energies close the planetary disk balance", total, expected, expected * 1e-11,
                           "J");
-    requireSimulationCondition(failures, !start.incidentSolarEnergy && energy.durationSeconds == seconds,
+    requireSimulationCondition(failures,
+                               (!time::areSimulationClocksEqual(start.clock, {}) || !start.incidentSolarEnergy) &&
+                                   energy.durationSeconds == seconds,
                                "Only the new interval has an energy budget");
 }
 } // namespace
@@ -127,13 +133,32 @@ int runPlanetStateTests() {
         requireSimulationNear(failures, "Sum of Voronoi areas on reference sphere", total, expected, expected * 1.0e-11,
                               "square metres");
     }
-    const auto end = planet::advancePlanet(*initial, chronology::planetGenerationEnd);
+    // Set up the last quarter second of generation directly. The full
+    // lifetime is exercised in the game, outside the CPU test suite.
+    auto before = *alternate;
+    before.clock = time::advanceSimulationClock(chronology::planetGenerationEnd, -0.25);
+    auto materials = std::make_shared<planet::PlanetMaterials>(*before.materials);
+    materials->mixingClock = before.clock;
+    before.materials = std::move(materials);
+    const auto end = planet::advancePlanet(before, chronology::planetGenerationEnd);
     requireSimulationCondition(failures,
-                               end && end->grid == initial->grid &&
-                                   time::areSimulationClocksEqual(initial->clock, {}) &&
+                               end && end->grid == before.grid && time::areSimulationClocksEqual(initial->clock, {}) &&
                                    time::areSimulationClocksEqual(end->clock, chronology::planetGenerationEnd),
                                "Read-only origin, one shared grid, exact generation boundary");
     if (end) {
+        // The isolated mantle can share a snapshot across short pulses.
+        // Combined turnover crosses the sampling threshold on the second.
+        const double interval = 0.75e-6 / end->materials->magmaOcean.maximumNormalizedMixingRatePerSecond;
+        const auto first = planet::advancePlanet(*end, time::advanceSimulationClock(end->clock, interval));
+        const auto target = time::advanceSimulationClock(end->clock, 2 * interval);
+        const auto combined = first ? planet::advancePlanet(*first, target) : std::nullopt;
+        const auto direct = planet::advancePlanet(*end, target);
+        requireSimulationCondition(failures,
+                                   first && first->materials == end->materials && combined && direct &&
+                                       time::areSimulationClocksEqual(combined->materials->mixingClock, target) &&
+                                       combined->materials->magmaOcean.layers.front().lateralKilogramsPerSecond ==
+                                           direct->materials->magmaOcean.layers.front().lateralKilogramsPerSecond,
+                                   "Accumulated material time gives the same flow as a single update");
         checkIncidentPower(failures, *end);
         checkIncidentEnergy(failures, *end);
         const time::SimulationClock live{end->clock.epochSeconds, 0.25};

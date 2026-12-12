@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace derivean::simulation::magma {
 namespace {
@@ -16,7 +17,10 @@ namespace {
 bool resolveBuoyancy(MantleLayer& layer, double meanTemperature) noexcept {
     const auto& shell = layer.shell;
     for (auto& cell : layer.cells) {
-        const double anomaly = thermalDensityAnomaly(shell, cell.temperatureKelvin - meanTemperature);
+        // Do not turn phase inversion roundoff in an isothermal shell into a current.
+        const double difference = cell.temperatureKelvin - meanTemperature;
+        const double resolution = 8.0 * std::numeric_limits<double>::epsilon() * meanTemperature;
+        const double anomaly = thermalDensityAnomaly(shell, std::abs(difference) <= resolution ? 0.0 : difference);
         cell.densityAnomalyKilogramsPerCubicMeter = anomaly;
         cell.buoyancyMetersPerSecondSquared = outwardBuoyancy(shell, anomaly);
         if (!std::isfinite(cell.buoyancyMetersPerSecondSquared) ||
@@ -61,7 +65,8 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid)
         if (!interval || layer.cells.size() != grid.totalCellCount || layer.portions.size() != grid.totalCellCount) {
             return false;
         }
-        double weightedTemperature = 0.0;
+        double referenceTemperature = 0;
+        double weightedDifference = 0.0;
         for (std::size_t index = 0; index < grid.totalCellCount; ++index) {
             auto& cell = layer.cells[index];
             if (cell.firstPortion != index || cell.portionCount != 1) {
@@ -84,7 +89,10 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid)
             portion.potentialTemperatureKelvin = reference->potentialTemperatureKelvin;
             portion.meltFraction = local.meltFraction;
             cell.temperatureKelvin = local.temperatureKelvin;
-            weightedTemperature += mass * local.temperatureKelvin;
+            if (index == 0) {
+                referenceTemperature = local.temperatureKelvin;
+            }
+            weightedDifference += mass * (local.temperatureKelvin - referenceTemperature);
             for (std::size_t element = 0; element < portion.elements.size(); ++element) {
                 column.elements[element] += portion.elements[element];
             }
@@ -96,7 +104,7 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid)
                 std::max(column.peakConvectiveFluxWattsPerSquareMeter, cell.innerFaceConvectiveFluxWattsPerSquareMeter);
         }
         const double shellMass = shell.volumeCubicMeters * shell.referenceDensityKilogramsPerCubicMeter;
-        if (!resolveBuoyancy(layer, weightedTemperature / shellMass)) {
+        if (!resolveBuoyancy(layer, referenceTemperature + weightedDifference / shellMass)) {
             return false;
         }
     }

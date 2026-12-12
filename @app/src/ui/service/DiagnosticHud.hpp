@@ -90,9 +90,10 @@ class DiagnosticHud {
     void publishSurfaceMoon(const simulation::astronomy::LunarObservation& moon);
     void publishSurfaceEclipse(const SurfaceSkyObservation& observation, bool observingFromSurface);
     void publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing, bool failed,
-                                     bool livePlay = false, double fastForwardRemainingSeconds = 0.0,
+                                     bool livePlay = false, double fastForwardSeconds = 0.0,
                                      PlanetSessionStage sessionStage = PlanetSessionStage::LivePlay,
-                                     PlanetLaunchMode launchMode = PlanetLaunchMode::Player);
+                                     PlanetLaunchMode launchMode = PlanetLaunchMode::Player,
+                                     std::optional<double> pendingStepProgressFraction = std::nullopt);
     bool initializePlanetLandingControls();
     [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
     bool initializePlanetGridControls();
