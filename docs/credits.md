@@ -24,7 +24,7 @@ The [grid comparison](world-model.md#grid-comparison) also uses the equiangular 
 
 ### Transport check
 
-The [shell transport measurements](world-model.md#transport-evidence) use a prescribed rotation through a panel corner inspired by Putman and Lin (2007), §4.1. The chosen profile, refinement band and two-ring neighbourhood are specific to this check.
+The [shell transport measurements](world-model.md#transport-evidence) use a prescribed rotation through a panel corner inspired by [Putman and Lin (2007)](#planetary-geometry--numerical-methods), §4.1. The chosen profile, refinement band and two-ring neighbourhood are specific to this check.
 
 - **McDonald, S. D., Charest, M. R. J. & Groth, C. P. T. (2011).** [High-Order CENO Finite-Volume Schemes for Multi-Block Unstructured Mesh](https://arrow.utias.utoronto.ca/~groth/publications/AIAA-2011-3854-smcdonald.pdf#page=4). 20th AIAA Computational Fluid Dynamics Conference, paper 2011-3854. Page 4, cell-average constraint and weighted least-squares reconstruction.
 - **Syrakos, A. et al. (2021).** [A unification of least-squares and Green-Gauss gradients under a common projection-based gradient reconstruction framework](https://arxiv.org/abs/2111.02182). arXiv 2111.02182. Comparison of gradient stencils and sensitivity to cell geometry on high-aspect-ratio grids.
