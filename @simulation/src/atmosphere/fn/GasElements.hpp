@@ -1,14 +1,9 @@
 #pragma once
 
+#include "atmosphere/constant/MolarMass.hpp"
 #include "atmosphere/schema/AtmosphereColumn.hpp"
-#include "chemistry/constant/MolarMass.hpp"
 
 namespace derivean::simulation::atmosphere {
-
-inline constexpr double hydrogenMass = chemistry::kilogramsPerMole[chemistry::hydrogen];
-inline constexpr double carbonMass = chemistry::kilogramsPerMole[chemistry::carbon];
-inline constexpr double nitrogenMass = chemistry::kilogramsPerMole[chemistry::nitrogen];
-inline constexpr double oxygenMass = chemistry::kilogramsPerMole[chemistry::oxygen];
 
 // The initial solver uses bars and moles per bar. Stored columns already count moles.
 [[nodiscard]] inline chemistry::ElementMasses gasElements(const std::array<double, gasCount>& amounts,

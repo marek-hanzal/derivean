@@ -14,6 +14,7 @@ namespace derivean::simulation::planet {
     if (!budget) {
         return nullptr;
     }
+    using chemistry::milligramsPerMoleOfOxygenAtoms;
     return {{"withFeO", budget->balanceWithFerrousIronMoles * milligramsPerMoleOfOxygenAtoms},
             {"withFe2O3", budget->balanceWithFerricIronMoles * milligramsPerMoleOfOxygenAtoms}};
 }

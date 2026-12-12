@@ -97,7 +97,7 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
     const auto& composition = map.inventory->compositions.at(portion.composition);
     setDocumentElementText(document, "material-composition", formatMajorElements(composition).c_str());
     if (const auto budget = simulation::planet::portionOxygenPerKilogram(identity, composition)) {
-        constexpr double scale = simulation::planet::milligramsPerMoleOfOxygenAtoms;
+        constexpr double scale = simulation::chemistry::milligramsPerMoleOfOxygenAtoms;
         const auto text =
             std::format("O balance (mg/kg) · FeO {:+.2f} · Fe2O3 {:+.2f}", scale * budget->balanceWithFerrousIronMoles,
                         scale * budget->balanceWithFerricIronMoles);

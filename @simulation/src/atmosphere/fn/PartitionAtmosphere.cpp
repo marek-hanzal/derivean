@@ -1,5 +1,6 @@
 #include "atmosphere/fn/PartitionAtmosphere.hpp"
 
+#include "atmosphere/constant/MolarMass.hpp"
 #include "atmosphere/fn/GasElements.hpp"
 #include "gravity/fn/GravityAt.hpp"
 
@@ -11,8 +12,6 @@
 namespace derivean::simulation::atmosphere {
 namespace {
 
-constexpr double waterMass = 2.0 * hydrogenMass + oxygenMass;
-constexpr double carbonDioxideMass = carbonMass + 2.0 * oxygenMass;
 constexpr double pascalsPerBar = 100000.0;
 constexpr double gasConstantJoulesPerMoleKelvin = 8.31446261815324;
 

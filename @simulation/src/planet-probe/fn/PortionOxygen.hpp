@@ -16,6 +16,4 @@ namespace derivean::simulation::planet {
     return equivalents ? chemistry::oxygenBudget(*equivalents) : std::nullopt;
 }
 
-inline constexpr double milligramsPerMoleOfOxygenAtoms = chemistry::kilogramsPerMole[chemistry::oxygen] * 1.e6;
-
 } // namespace derivean::simulation::planet

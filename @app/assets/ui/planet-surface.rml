@@ -1,5 +1,5 @@
 <rml>
-<!-- 254 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
+<!-- 255 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>

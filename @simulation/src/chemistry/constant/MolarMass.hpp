@@ -11,4 +11,6 @@ inline constexpr std::array kilogramsPerMole{0.001008, 0.012011, 0.014007, 0.015
                                              0.063546, 0.06538,  0.23204,  0.23803};
 static_assert(kilogramsPerMole.size() == elementCount);
 
+inline constexpr double milligramsPerMoleOfOxygenAtoms = kilogramsPerMole[oxygen] * 1.e6;
+
 } // namespace derivean::simulation::chemistry

@@ -11,7 +11,8 @@ namespace {
 void checkOxides(int& failures) {
     using namespace chemistry;
     // The five major oxides in 100 g of Sossi et al. (2020) experimental glass.
-    // Element masses independently expanded from the reported oxide weights.
+    // Expand the reported oxides independently. Oxygen here is a stoichiometric
+    // check of the reporting convention, with no independent measurement of valence.
     ElementMasses glass{};
     glass[silicon] = .021749830234841802;
     glass[aluminium] = .0023128713920028246;
