@@ -234,7 +234,7 @@ bool verifyLiveSource(int frequency, SurfaceExplorer& explorer) {
 bool verifyPlanetTicks() {
     SurfaceExplorer slow, regular, fast;
     const bool independent = verifyIndependentPlayer();
-    const bool atomic = verifyPlanetPacingAndRollback();
+    const bool atomic = verifyPlanetPacingAndRollback() && verifyResetLocation();
     const bool gravity = verifySurfaceFreeFall();
     const bool replay = verifyLiveSource(30, slow) && verifyLiveSource(60, regular) && verifyLiveSource(144, fast) &&
                         slow.chartMeters == regular.chartMeters && slow.chartMeters == fast.chartMeters;

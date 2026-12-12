@@ -123,6 +123,12 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     session.stream = {};
     session.surfaceMap = std::move(map);
     ++session.nextSurfaceMapRevision;
+    // The local chart is in metres. Preserve its angular offset from
+    // the anchor when a new volatile inventory changes the planet radius.
+    const double previousRadius = session.planetState.grid->planetRadiusMeters;
+    if (initial->grid->planetRadiusMeters != previousRadius) {
+        session.explorer.chartMeters *= initial->grid->planetRadiusMeters / previousRadius;
+    }
     session.planetState = std::move(*initial);
     if (session.inspector) {
         session.inspector->publishPlanetSize(session.planetState.grid->planetRadiusMeters);

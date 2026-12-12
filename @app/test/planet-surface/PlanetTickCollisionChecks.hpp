@@ -64,6 +64,33 @@ inline bool verifyJumpPreservesPlayer(bool highFall) {
            session.explorer.radialVelocityMetersPerSecond == initial.radialVelocityMetersPerSecond;
 }
 
+inline bool verifyResetLocation() {
+    using namespace engine::surfaceExplorer;
+    PlanetStepWorker worker;
+    SurfaceTeleport teleport;
+    PlanetSurfaceSessionState session;
+    session.planetWorker = &worker;
+    session.teleport = &teleport;
+    session.planetState = simulation::planet::initializePlanet({.seed = 42, .subdivisionLevel = 4}).value();
+    session.explorer = placeSurfaceExplorer({0.0, 0.0, 1.0});
+    session.explorer.chartMeters = {4000.0, -750.0};
+    const auto offset = session.explorer.chartMeters;
+    const auto direction = surfaceExplorerDirection(session.explorer, session.planetState.grid->planetRadiusMeters);
+    if (!resetPlanetToOrigin(session, session.planetState.configuration, false) ||
+        session.explorer.chartMeters != offset ||
+        !resetPlanetToOrigin(session, {.seed = 43, .subdivisionLevel = 4}, false)) {
+        return false;
+    }
+    const double radius = session.planetState.grid->planetRadiusMeters;
+    const double displacement = radius * glm::length(surfaceExplorerDirection(session.explorer, radius) - direction);
+    if (displacement < 1.0e-7) {
+        return true;
+    }
+    std::fprintf(stderr, "[planet-ticks] Reset 42 to 43 displaced the player by %.9g m, expected < 1e-7 m\n",
+                 displacement);
+    return false;
+}
+
 inline bool verifySurfaceFreeFall() {
     PlayerMotionWorker worker;
     const auto check = [&](double radiusMeters, double expectedMetersPerSecond) {
