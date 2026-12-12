@@ -2,6 +2,7 @@
 
 #include "atmosphere/constant/MolarMass.hpp"
 #include "atmosphere/fn/GasElements.hpp"
+#include "chemistry/constant/StandardState.hpp"
 #include "gravity/fn/GravityAt.hpp"
 
 #include <algorithm>
@@ -13,13 +14,12 @@ namespace derivean::simulation::atmosphere {
 namespace {
 
 constexpr double pascalsPerBar = 100000.0;
-constexpr double gasConstantJoulesPerMoleKelvin = 8.31446261815324;
 
 // Bower et al. (2022), figure 4. Inherited partition at the last
 // interface equilibration, independent of today's potential temperature.
 constexpr double temperatureKelvin = 2700.0;
 constexpr double offsetFromIronWustiteLog10 = 0.5;
-constexpr double thermalEnergyPerMole = gasConstantJoulesPerMoleKelvin * temperatureKelvin;
+constexpr double thermalEnergyPerMole = chemistry::gasConstantJoulesPerMoleKelvin * temperatureKelvin;
 
 double oxygenPressureBars() noexcept {
     // Bower equations 7–8, ideal gases relative to a standard state of one bar.

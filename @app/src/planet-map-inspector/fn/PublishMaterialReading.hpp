@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-map-inspector/fn/PublishSilicateProfile.hpp"
 #include "planet-probe/fn/PortionOxygen.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
@@ -34,6 +35,8 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
                                    std::size_t cellIndex) {
     const auto clearDetails = [&] {
         setDocumentElementText(document, "material-oxygen", "");
+        setDocumentElementText(document, "material-sulfur", "");
+        clearSilicateProfile(document);
         setDocumentElementText(document, "material-composition", "");
         setDocumentElementText(document, "material-origin", "");
         setDocumentElementText(document, "material-resolution", "");
@@ -89,6 +92,7 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
     const auto summary =
         std::format("{} v{} #{} · {:.5g} kg · {:.5g} J", identity.name, identity.version, portion.identifier,
                     world::massKilograms(portion.balance), world::enthalpyJoules(portion.balance));
+    publishSilicateProfile(document, map, view, region.owners.front());
     const auto& origin = portion.origin;
     const auto source =
         std::format("Origin · {} · block {} ({}, {}, {})", map.inventory->events.at(portion.originEvent), origin.block,
@@ -102,8 +106,13 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
             std::format("O balance (mg/kg) · FeO {:+.2f} · Fe2O3 {:+.2f}", scale * budget->balanceWithFerrousIronMoles,
                         scale * budget->balanceWithFerricIronMoles);
         setDocumentElementText(document, "material-oxygen", text.c_str());
+        const auto sulfur = std::format("O with Fe(II) · sulfide {:+.2f} · sulfate {:+.2f} mg/kg",
+                                        scale * budget->balanceWithFerrousIronAndSulfideMoles,
+                                        scale * budget->balanceWithFerrousIronAndSulfateMoles);
+        setDocumentElementText(document, "material-sulfur", sulfur.c_str());
     } else {
         setDocumentElementText(document, "material-oxygen", "");
+        setDocumentElementText(document, "material-sulfur", "");
     }
     setDocumentElementText(document, "material-origin", source.c_str());
     const auto resolution =

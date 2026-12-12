@@ -51,6 +51,8 @@ template <typename ElementLookup>
     if (!element("material-reading")->IsVisible(true) || element("material-unavailable")->IsVisible(true) ||
         element("surface-map-minimum")->GetInnerRML() != std::format("{:.0f} J/kg", map.specificEnthalpy.minimum) ||
         element("surface-map-maximum")->GetInnerRML() != std::format("{:.0f} J/kg", map.specificEnthalpy.maximum) ||
+        !element("material-phase")->GetInnerRML().contains("melt") ||
+        !element("material-density")->GetInnerRML().contains("Stored") ||
         !element("material-resolution")->GetInnerRML().starts_with("Mass step · stored 8.88e-16 kg · double ") ||
         element("material-remainders")->GetInnerRML() != "Pending remainders · 0" ||
         element("surface-map-here")->GetInnerRML() !=
@@ -60,7 +62,8 @@ template <typename ElementLookup>
     }
     hud.publishPlanetMap(true, Mode::SpecificEnthalpy, map, selectedCell);
     context.Update();
-    return element("material-unavailable")->IsVisible(true) &&
+    return element("material-phase")->GetInnerRML().empty() && element("material-density")->GetInnerRML().empty() &&
+           element("material-viscosity")->GetInnerRML().empty() && element("material-unavailable")->IsVisible(true) &&
            element("material-unavailable-message")->GetInnerRML().starts_with("Metal") &&
            render::world::setVolumeDepth(map, 0.);
 }

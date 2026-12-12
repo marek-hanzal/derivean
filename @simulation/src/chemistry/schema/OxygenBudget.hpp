@@ -10,6 +10,8 @@ struct OxygenBudget {
     double ironMoles;
     double balanceWithFerrousIronMoles;
     double balanceWithFerricIronMoles;
+    double balanceWithFerrousIronAndSulfideMoles;
+    double balanceWithFerrousIronAndSulfateMoles;
 };
 
 } // namespace derivean::simulation::chemistry

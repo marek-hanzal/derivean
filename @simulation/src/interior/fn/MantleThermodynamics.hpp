@@ -1,5 +1,6 @@
 #pragma once
 
+#include "interior/schema/MeltIsotherm.hpp"
 #include "interior/schema/MeltProperties.hpp"
 
 #include <cmath>
@@ -26,12 +27,20 @@ inline constexpr double constantVolumeHeatCapacityJoulesPerKilogramKelvin = 1700
 
 // Caracas (2024), table 2, molten pyrolite. Linear thermal pressure at
 // fixed volume is a local approximation, including deep hot extrapolation.
+inline constexpr MeltIsotherm coolerMelt{3500., 2150., 12.01e9, 5.69};
+inline constexpr MeltIsotherm hotterMelt{5000., 1740., 6.52e9, 5.48};
+inline constexpr double meltIntervalKelvin = hotterMelt.temperatureKelvin - coolerMelt.temperatureKelvin;
+
 [[nodiscard]] inline MeltProperties evaluateMelt(double densityKilogramsPerCubicMeter,
                                                  double temperatureKelvin) noexcept {
-    const auto [lowerPressure, lowerModulus] = evaluateIsotherm(densityKilogramsPerCubicMeter / 2150.0, 12.01e9, 5.69);
-    const auto [upperPressure, upperModulus] = evaluateIsotherm(densityKilogramsPerCubicMeter / 1740.0, 6.52e9, 5.48);
-    const double derivative = (upperPressure - lowerPressure) / 1500.0;
-    const double interval = (temperatureKelvin - 3500.0) / 1500.0;
+    const auto [lowerPressure, lowerModulus] =
+        evaluateIsotherm(densityKilogramsPerCubicMeter / coolerMelt.densityKilogramsPerCubicMeter,
+                         coolerMelt.bulkModulusPascals, coolerMelt.pressureSlope);
+    const auto [upperPressure, upperModulus] =
+        evaluateIsotherm(densityKilogramsPerCubicMeter / hotterMelt.densityKilogramsPerCubicMeter,
+                         hotterMelt.bulkModulusPascals, hotterMelt.pressureSlope);
+    const double derivative = (upperPressure - lowerPressure) / meltIntervalKelvin;
+    const double interval = (temperatureKelvin - coolerMelt.temperatureKelvin) / meltIntervalKelvin;
     const double pressure = lowerPressure + interval * (upperPressure - lowerPressure);
     const double modulus = lowerModulus + interval * (upperModulus - lowerModulus);
     const double expansion = derivative / modulus;

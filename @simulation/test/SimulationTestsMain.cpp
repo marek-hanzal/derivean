@@ -29,6 +29,11 @@ int runMaterialPropertiesTests();
 int runFormationChemistryTests();
 int runPlanetChemistryTests();
 int runInitialAtmosphereTests();
+int runEquilibriumTests();
+int runHalogenTests();
+int runPyroliteTests();
+int runRheologyTests();
+int runSuspensionTests();
 int runMantleProfileTests();
 int runFormationTests();
 int runImpactTests();
@@ -61,6 +66,11 @@ struct SimulationTestSuite {
 };
 
 constexpr SimulationTestSuite simulationTestSuites[]{
+    {.name = "equilibrium", .core = runEquilibriumTests},
+    {.name = "halogen", .core = runHalogenTests},
+    {.name = "pyrolite", .core = runPyroliteTests},
+    {.name = "suspension", .core = runSuspensionTests},
+    {.name = "rheology", .core = runRheologyTests},
     {.name = "planetState", .integration = runPlanetStateTests},
     {.name = "worldMaterial", .core = runWorldMaterialTests, .integration = runSilicateInventoryTests},
     {.name = "materialLayout", .core = runMaterialLayoutTests},

@@ -1,9 +1,11 @@
 #pragma once
 
+#include "interior/schema/MantleShell.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
 #include "world-material/schema/MaterialInventory.hpp"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 
 namespace derivean::render::world {
@@ -16,6 +18,8 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer cellArea;   // Square kilometers, indexed by surface cell.
     PlanetSurfaceMapLayer cellVolume; // Cubic meters sampled once per surface direction.
     std::shared_ptr<const ::derivean::world::MaterialInventory> inventory;
+    std::map<std::uint32_t, simulation::interior::MantleShell> silicateShells{};
+    double referencePotentialTemperatureKelvin{};
     PlanetSurfaceMapLayer specificEnthalpy; // Potential enthalpy per kilogram at the selected depth.
     double volumeDepthMeters = 0.0;         // Depth below the reference sphere, negative above it.
     PlanetSurfaceMapLayer solarIrradiance;  // Incident watts per square meter at the same snapshot.

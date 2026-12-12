@@ -83,6 +83,8 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         if (materialsChanged) {
             // The grid is unchanged. Keep the volume slice selected while the worker was running.
             session.surfaceMap.inventory = std::move(result.map.inventory);
+            session.surfaceMap.silicateShells = std::move(result.map.silicateShells);
+            session.surfaceMap.referencePotentialTemperatureKelvin = result.map.referencePotentialTemperatureKelvin;
             session.surfaceMap.cellVolume = std::move(result.map.cellVolume);
             session.surfaceMap.specificEnthalpy = std::move(result.map.specificEnthalpy);
             session.surfaceMap.magmaTemperature = std::move(result.map.magmaTemperature);

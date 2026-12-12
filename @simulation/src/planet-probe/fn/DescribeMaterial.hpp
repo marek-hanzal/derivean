@@ -4,7 +4,8 @@
 #include "planet-probe/fn/DescribeFrame.hpp"
 
 #include "magma/constant/RetainedSilicate.hpp"
-#include "magma/fn/ReadSilicate.hpp"
+#include "planet-probe/fn/DescribeSilicate.hpp"
+#include "planet-probe/fn/SilicateProfile.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
 #include "world-balance/fn/Encoding.hpp"
 #include "world-balance/fn/Resolution.hpp"
@@ -90,18 +91,15 @@ namespace derivean::simulation::planet {
         reading["structure"] = definition.structure;
         if (definition.identity == magma::retainedSilicateIdentity() && shell != ocean.layers.end() &&
             view.owner.block != world::centerBlock) {
-            const auto interval = magma::meltingInterval(shell->shell.samplePressurePascals);
-            if (!interval) {
+            const auto profile =
+                silicateProfile(view, position, shell->shell, ocean.referencePotentialTemperatureKelvin);
+            if (!profile) {
                 return nullptr;
             }
-            const auto phase =
-                magma::readSilicate(mass, enthalpy, shell->shell, ocean.referencePotentialTemperatureKelvin, *interval);
-            if (!phase) {
-                return nullptr;
-            }
-            reading["potentialTemperatureKelvin"] = phase->potentialTemperatureKelvin;
-            reading["temperatureKelvin"] = phase->temperatureKelvin;
-            reading["meltFraction"] = phase->meltFraction;
+            reading["potentialTemperatureKelvin"] = profile->phase.potentialTemperatureKelvin;
+            reading["temperatureKelvin"] = profile->phase.temperatureKelvin;
+            reading["meltFraction"] = profile->phase.meltFraction;
+            reading["silicateProfile"] = describeSilicate(*profile);
             if (materials.inventory->history.empty()) {
                 // Initial inventory only. Deposited heat is already included in potential enthalpy.
                 reading["impactHeatingBasis"] = "initial-enthalpy-excess";

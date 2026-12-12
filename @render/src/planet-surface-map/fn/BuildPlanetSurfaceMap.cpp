@@ -118,6 +118,10 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
     }
     const auto* magmaOcean = materials ? &materials->magmaOcean : nullptr;
     if (surfaceMap.grid && magmaOcean && magmaOcean->cells.size() == surfaceMap.grid->totalCellCount) {
+        surfaceMap.referencePotentialTemperatureKelvin = magmaOcean->referencePotentialTemperatureKelvin;
+        for (const auto& layer : magmaOcean->layers) {
+            surfaceMap.silicateShells.emplace(layer.radialIndex, layer.shell);
+        }
         surfaceMap.upperLayerDepthMeters = magmaOcean->upperLayerDepthMeters;
         surfaceMap.magmaTemperature.values.reserve(magmaOcean->cells.size());
         surfaceMap.magmaBuoyancy.values.reserve(magmaOcean->cells.size());
