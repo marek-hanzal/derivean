@@ -4,6 +4,14 @@ Every physical equation, reference constant, numerical scheme, and library used 
 
 Historical references to retired GPU surface, shadow-cascade, and laboratory-fixture prototypes are archived at [6b3802cc](https://github.com/marek-hanzal/derivean/blob/6b3802ccb8c55d74ac8941bb8be171d5a4da6530/docs/credits.md) and [c7d68a68](https://github.com/marek-hanzal/derivean/tree/c7d68a68) and indexed by [surface-cut-reference.md](surface-cut-reference.md).
 
+## World model design references
+
+These sources inform the [world model reference](world-model.md). The design does not add a runtime dependency.
+
+- **Ahn, H. T. & Shashkov, M. (2007).** [Multi-material interface reconstruction on generalized polyhedral meshes](https://doi.org/10.1016/j.jcp.2007.06.033). Journal of Computational Physics, 226(2), 2096–2132. The three-dimensional moment-of-fluid reconstruction uses material volumes and centroids to constrain interfaces. The symmetric-band counterexample in the design explains why more spatial detail can be necessary.
+- **Apache Arrow contributors (accessed 2026).** [Arrow Columnar Format, Dictionary-encoded Layout](https://arrow.apache.org/docs/format/Columnar.html#dictionary-encoded-layout). Apache Software Foundation. Shared values and compact indices inform local storage. Persistent identities and growth rules are DeRivean choices.
+- **Eastman, P. et al. (2017).** [OpenMM 7: Rapid development of high performance algorithms for molecular dynamics](https://doi.org/10.1371/journal.pcbi.1005659). PLOS Computational Biology, 13(7), e1005659. The precision discussion describes fixed-point force accumulation across floating-point modes. This motivates testing separate arithmetic for accumulation and constitutive calculations. It establishes no planetary units or speedup.
+
 ## Planetary Geometry & Numerical Methods
 
 Historical methods for coupled planetary evolution and their literature are preserved in the local tag `ancient/pre-astra` in this file.

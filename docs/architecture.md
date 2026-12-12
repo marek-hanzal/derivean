@@ -2,6 +2,8 @@
 
 DeRivean is a native desktop voxel physics sandbox. The simulation origin is approximately 4.568 billion Julian years before the calendar boundary. This is a scenario duration. The initial state makes no claim about a particular impact, composition, temperature or terrain.
 
+The [world model reference](world-model.md) defines the target architecture for `@world`. This page describes the running game. Existing mesh and solver layouts may change during the redesign.
+
 On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` so Slang can compile native Metal libraries during the build.
 
 ## MCP control
