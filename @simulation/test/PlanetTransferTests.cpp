@@ -62,6 +62,9 @@ void checkExchange(int& failures, const planet::PlanetState& initial, const plan
     requireSimulationCondition(failures, restored.has_value(),
                                "The same command can exchange the transported cuts again");
     if (restored) {
+        const auto repeated = planet::advancePlanet(*restored, {0., 3.}, nullptr, &request);
+        requireSimulationCondition(failures, repeated.has_value(),
+                                   "Returned fragments on their original wall can travel again");
         const auto& stock = *restored->materials->inventory;
         const auto reading = world::sampleMaterial(stock, {}, source).value();
         for (const auto& share : before.shares) {

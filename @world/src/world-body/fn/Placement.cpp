@@ -21,7 +21,7 @@ bool preparePart(const MaterialInventory& inventory, MovingPart& part) {
         return false;
     }
     for (auto& patch : layout.patches) {
-        if (patch.fill.ordinals.empty()) {
+        if (patch.fill.ordinals.empty() || (!patch.cut && (!patch.other.ordinals.empty() || patch.other.poreHost))) {
             return false;
         }
         patch.occupiedCubicMeters = 1.;

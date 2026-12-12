@@ -8,7 +8,7 @@
 namespace derivean::world::flux {
 namespace {
 
-std::optional<DirectedFace> resolveInterface(const MaterialInventory& inventory, const FaceProposal& request) {
+std::optional<DirectedFace> resolveInterface(const MaterialInventory& inventory, FaceProposal& request) {
     const auto& grid = *inventory.grid;
     if (request.sourceSide >= 6 || request.begin >= request.end || !validAddress(grid, request.sourceCell) ||
         !validAddress(grid, request.recipientCell) || request.withheldBits > 126) {
@@ -45,6 +45,26 @@ std::optional<DirectedFace> resolveInterface(const MaterialInventory& inventory,
     const auto neighbor = acrossFace(grid, surface);
     if (!neighbor || touchingRoot(*neighbor) != recipient.owner) {
         return {};
+    }
+    // A signed contact is one physical exchange, even when both solvers
+    // report it. Recompute the rectangle in a stable frame across panel seams.
+    // Advected constituents in opposing streams remain independent.
+    if (request.channel == FaceChannel::Contact && sourceIdentity > recipientIdentity) {
+        const auto negate = [](QuantityCount& value) {
+            return !__builtin_sub_overflow(QuantityCount{}, value, &value);
+        };
+        if (!negate(request.amount.enthalpy)) {
+            return {};
+        }
+        for (auto& component : request.amount.momentum) {
+            if (!negate(component)) {
+                return {};
+            }
+        }
+        std::swap(request.sourceCell, request.recipientCell);
+        std::swap(request.route.source, request.route.recipient);
+        request.sourceSide = neighbor->side;
+        return resolveInterface(inventory, request);
     }
     const auto reverse = acrossFace(grid, faceRegion(request.recipientCell, neighbor->side));
     if (!reverse || reverse->block != surface.block || reverse->side != surface.side) {
@@ -115,7 +135,7 @@ std::optional<ResolvedFaces> disjointFaces(const MaterialInventory& inventory,
         return {};
     }
     ResolvedFaces ordered;
-    for (const auto& proposal : proposals) {
+    for (auto proposal : proposals) {
         const auto face = resolveInterface(inventory, proposal);
         if (!face) {
             return {};

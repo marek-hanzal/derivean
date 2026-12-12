@@ -45,7 +45,7 @@ bool capturedInterface(const MaterialInventory& inventory, Parcel& parcel, const
     if (geometry.parts.size() == 1) {
         return true;
     }
-    if (geometry.parts.size() != 2 || parcel.cut) {
+    if (geometry.parts.size() != 2) {
         return false;
     }
     const auto& first = geometry.parts.front().address;
@@ -56,7 +56,15 @@ bool capturedInterface(const MaterialInventory& inventory, Parcel& parcel, const
         return false;
     }
     const auto radius = radialCoefficients(*inventory.grid, second.root[2])[1];
-    parcel.cut = sphericalCut(cube, radius, true);
+    const auto wall = sphericalCut(cube, radius, true);
+    // A round trip retains the same polynomial in the same local axes.
+    // Accept that one wall exactly once. A distinct second cut needs
+    // multiple interfaces and cannot be represented by this parcel.
+    if (parcel.cut) {
+        return parcel.cut->inside == wall.inside && parcel.cut->residual == wall.residual &&
+               computeVectorLengthSquared(subtractVectors(parcel.cut->center, wall.center)) == 0.;
+    }
+    parcel.cut = wall;
     return true;
 }
 

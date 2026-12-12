@@ -15,6 +15,8 @@
 #include "world-volume/schema/VolumePartition.hpp"
 #include <map>
 #include <memory>
+#include <optional>
+#include <utility>
 
 namespace derivean::world {
 
@@ -32,6 +34,8 @@ struct MaterialInventory {
     VolumePartition partition{};
     FaceContinuation faceContinuation{};
     std::vector<MaterialTransferEvent> history{};
+    // Even an interval releasing only fractional tails advances the continuation.
+    std::optional<std::pair<double, double>> lastTransferInstant{};
 };
 
 } // namespace derivean::world

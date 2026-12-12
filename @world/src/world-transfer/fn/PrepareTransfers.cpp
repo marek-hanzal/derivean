@@ -157,11 +157,7 @@ std::optional<MaterialInventory> prepareTransfers(const MaterialInventory& confi
         return {};
     }
     auto working = confirmed;
-    std::optional<std::pair<double, double>> previous;
-    if (!confirmed.history.empty()) {
-        const auto& last = confirmed.history.back();
-        previous = exactSum(last.epochSeconds, last.localSeconds);
-    }
+    auto& previous = working.lastTransferInstant;
     for (const auto& interval : intervals) {
         const auto instant = exactSum(interval.epochSeconds, interval.localSeconds);
         if (!std::isfinite(instant.first) || !std::isfinite(instant.second) || (previous && instant <= *previous) ||

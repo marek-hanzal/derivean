@@ -14,6 +14,22 @@ def probe(client, site, **filters):
     return client.call("game_get_planet_cell", arguments)["volume"]
 
 
+def exact_stocks(client, cell):
+    # The tilted source and its return fragment share two actual roots. Sum
+    # their integer stocks directly so a kilogram-scale loss cannot hide in
+    # the rounding error of a 10^17 kg planetary inventory.
+    totals = [0] * 5
+    for depth in (1499.875, 1500.125):
+        profile = probe(client, {"cellIndex": cell, "depthMeters": depth})["materialProfile"]
+        for portion in profile["portions"]:
+            version, balance = portion["exactBalance"].split(":")
+            assert version == "1" and len(balance) == 160
+            for index in range(len(totals)):
+                field = bytes.fromhex(balance[index * 32:(index + 1) * 32])
+                totals[index] += int.from_bytes(field, "big", signed=True)
+    return totals
+
+
 def check_exchange(client, count, cell, tilted):
     state = client.call("game_reset", {"seed": "42", "cellCount": count})
     assert not state["running"] and not state["materialTransfers"]
@@ -29,6 +45,7 @@ def check_exchange(client, count, cell, tilted):
         "durationSeconds": 1,
         "transfer": {"first": first, "second": second},
     }
+    initial_stocks = exact_stocks(client, cell)
     before = [probe(client, site)["voxel"] for site in (first, second)]
     for field in ("snapshotRevision", "worldRunIdentifier", "durationSeconds"):
         client.call("game_transfer_material", dict(command, **{field: 0}), expect_error=True)
@@ -42,6 +59,7 @@ def check_exchange(client, count, cell, tilted):
     assert result["snapshotRevision"] == state["snapshotRevision"] + 1
     assert result["elapsedSeconds"] == result["acceptedTicks"] == result["completedTicks"] == 1
     client.call("game_transfer_material", command, expect_error=True)
+    assert exact_stocks(client, cell) == initial_stocks
     history = result["materialTransfers"]
     assert history and all(event["clock"] == result["elapsedClock"] for event in history)
     for event in history:
@@ -80,6 +98,7 @@ def check_exchange(client, count, cell, tilted):
     for field in ("elapsedClock", "snapshotRevision", "worldRunIdentifier", "materialTransfers"):
         assert rejected[field] == result[field], field
     assert probe(client, second) == confirmed
+    assert exact_stocks(client, cell) == initial_stocks
     client.call("game_step", {"seconds": 1})
     retry = client.await_step()
     assert retry["status"] == "ready" and retry["materialTransfers"] == history

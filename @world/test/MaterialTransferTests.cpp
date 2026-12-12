@@ -128,6 +128,64 @@ void checkRollback(int& failures) {
                                "Retry keeps sub-second order at geological time and leaves the input intact");
 }
 
+void checkPendingInterval(int& failures) {
+    auto original = stock();
+    constexpr VolumeAddress above{centerBlock, {1, 1, 2}};
+    for (const auto& site : {middle, above}) {
+        if (!assignMaterial(original, site, std::array{portion(site)})) {
+            throw std::runtime_error("Missing face endpoint");
+        }
+    }
+    FaceProposal contact{{{middle, 0}, {above, 0}}, middle, above, 5, {0, 3, {-3, 0, 0}}, 2, 0, 1,
+                         FaceChannel::Contact};
+    auto mirrored = contact;
+    std::swap(mirrored.sourceCell, mirrored.recipientCell);
+    std::swap(mirrored.route.source, mirrored.route.recipient);
+    mirrored.sourceSide = 4;
+    mirrored.amount = {0, -3, {3, 0, 0}};
+    requireSimulationCondition(
+        failures, !prepareTransfers(original, std::array{TransferInterval{0., 1., {}, {contact, mirrored}}}, potential),
+        "The same heat and impulse reported from both sides cannot be posted twice");
+    TransferInterval coverage{0., 1., {}, {contact}};
+    mirrored.withheldBits = 0;
+    for (unsigned child = 0; child < 4; ++child) {
+        mirrored.sourceCell = childVolume(above, Division::Horizontal, child);
+        coverage.faces.push_back(mirrored);
+    }
+    const auto fine = prepareTransfers(original, std::array{coverage}, potential);
+    requireSimulationCondition(failures,
+                               fine && fine->history.size() == 4 && fine->faceContinuation.remainders.empty() &&
+                                   portionAt(*fine, {middle, 0}).balance.enthalpy ==
+                                       portionAt(original, {middle, 0}).balance.enthalpy - 12,
+                               "Fine signed contacts from the other side replace the entire coarse estimate");
+    TransferInterval pending{0., 1., {}, {contact}};
+    pending.partition = VolumePartition{{above, Division::Horizontal}};
+    pending.faces.front().recipientCell = childVolume(above, Division::Horizontal, 0);
+    const auto held = prepareTransfers(original, std::array{pending}, potential).value();
+    requireSimulationCondition(failures,
+                               held.history.empty() && held.faceContinuation.remainders.size() == 1 &&
+                                   !prepareTransfers(held, std::array{pending}, potential),
+                               "A sub-quantum interval still consumes its instant exactly once");
+    contact.amount = {0, 1, {-1, 0, 0}};
+    TransferInterval release{0., 2., {}, {contact}, VolumePartition{}};
+    const auto stopped = prepareTransfers(held, std::array{release}, potential, [calls = 0]() mutable {
+        return ++calls == 2;
+    });
+    const auto invalid = prepareTransfers(held, std::array{release, TransferInterval{0., 3., {lift}}}, potential);
+    const auto retry = prepareTransfers(held, std::array{release}, potential).value();
+    requireSimulationCondition(
+        failures,
+        !stopped && !invalid && held.history.empty() && held.partition.size() == 1 &&
+            held.faceContinuation.remainders.size() == 1 && original.partition.empty() &&
+            original.faceContinuation.remainders.empty(),
+        "Cancellation and failure preserve the signed tails and topology of the last accepted snapshot");
+    requireSimulationCondition(failures,
+                               retry.history.size() == 1 &&
+                                   retry.history.front().amount == MaterialBalance{0, 4, {-4, 0, 0}} &&
+                                   retry.faceContinuation.remainders.empty() && retry.partition.empty(),
+                               "A retry coarsens the face and spends the original tail once");
+}
+
 void checkArrest(int& failures) {
     auto inventory = stock();
     if (!assignMaterial(inventory, middle, {})) {
@@ -172,6 +230,7 @@ int runMaterialTransferTests() {
     int failures = 0;
     checkRoundTrip(failures);
     checkRollback(failures);
+    checkPendingInterval(failures);
     checkArrest(failures);
     return failures;
 }
