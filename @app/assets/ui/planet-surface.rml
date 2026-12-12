@@ -22,6 +22,7 @@
             <div id="surface-time-controls" class="diagnostic-card surface-time-controls">
                 <div id="surface-time-jumps" class="surface-time-jumps">
                     <button id="reset-time" class="time-jump-button">Reset</button>
+                    <button id="jump-solar-day" class="time-jump-button">+1 solar day</button>
                     <button id="jump-one-hour" class="time-jump-button">+1 h</button>
                     <button id="jump-one-day" class="time-jump-button">+24 h</button>
                     <button id="jump-ten-days" class="time-jump-button">+240 h</button>
@@ -73,6 +74,7 @@
                             <div class="panel-heading">Cell probe</div>
                             <div class="metric-row"><span class="metric-label">Voronoi cell</span><span id="probe-cell-grid-index" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Solar irradiance</span><span id="probe-solar-irradiance" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Solar energy · last step</span><span id="probe-solar-energy" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Cell area</span><span id="probe-cell-area" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="probe-cell-solar-time" class="metric-value"></span></div>
@@ -138,6 +140,7 @@
                     <div class="panel-heading">Map layers</div>
                     <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Reference sphere</button>
                     <button id="overlay-solar-irradiance" class="time-jump-button map-layer-button">Solar irradiance</button>
+                    <button id="overlay-solar-energy" class="time-jump-button map-layer-button">Solar energy · last step</button>
                     <button id="overlay-cell-area" class="time-jump-button map-layer-button">Cell area</button>
                     <div id="planet-mesh-controls" style="display: none;">
                         <button id="planet-grid-toggle-mesh" class="time-jump-button map-layer-button">Voronoi grid [G]</button>
@@ -153,6 +156,12 @@
         </div>
     </div>
     <div class="bottom-center-overlay-stack">
+        <div id="solar-energy-unavailable" class="diagnostic-card surface-map-scale">
+            <div class="panel-heading simulation-time-heading">
+                <span>Solar energy unavailable</span><span class="metric-warm">Reference sphere shown</span>
+            </div>
+            <div class="metric-label">Advance by one mean solar day or less to see the energy for that step.</div>
+        </div>
         <div id="surface-map-scale" class="diagnostic-card surface-map-scale">
             <div class="panel-heading simulation-time-heading">
                 <span id="surface-map-scale-title"></span><span id="surface-map-range" class="metric-value"></span>

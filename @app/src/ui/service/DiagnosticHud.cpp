@@ -71,6 +71,7 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     attachTimeControlButton("live-time", {TimeAction::Live});
     attachTimeControlButton("pause-time", {TimeAction::Pause});
     attachTimeControlButton("reset-time", {TimeAction::Reset});
+    attachTimeControlButton("jump-solar-day", {TimeAction::SolarDay});
     for (const auto& preset : orbit::desktopTimeJumpPresets) {
         attachTimeControlButton(preset.elementIdentifier, {TimeAction::Jump, preset.durationSeconds});
     }

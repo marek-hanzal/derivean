@@ -128,7 +128,8 @@ std::optional<orbit::DesktopTimeControl> handlePlanetSurfaceInput(const SDL_Even
         break;
     }
     const auto control = inspector.consumePendingTimeControl();
-    if (!navigationOpen && control && (control->action == Action::Jump || control->action == Action::Reset)) {
+    if (!navigationOpen && control &&
+        (control->action == Action::Jump || control->action == Action::SolarDay || control->action == Action::Reset)) {
         return std::nullopt;
     }
     return control;

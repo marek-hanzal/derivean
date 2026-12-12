@@ -10,6 +10,7 @@ struct PlanetSurfaceMapLayer {
     std::vector<glm::vec4> colors;
     double minimum = 0.0;
     double maximum = 0.0;
+    double durationSeconds = 0.0; // Positive only for a field integrated over a confirmed interval.
 };
 
 } // namespace derivean::render::world

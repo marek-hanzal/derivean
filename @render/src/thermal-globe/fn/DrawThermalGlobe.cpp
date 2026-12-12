@@ -59,6 +59,12 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
                       float viewportAspectRatio, const SpaceSkyLayout& spaceSky,
                       std::optional<SurfaceLocationMarker> playerMarker, const PlanetSurfaceMap* regionalMap,
                       engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid) {
+    // Keep an unavailable interval distinct from a measured zero. The inspector
+    // explains the reference sphere, and malformed partial layers still fail upload.
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    if (mapMode == Mode::SolarEnergy && regionalMap && isEmptyPlanetSurfaceMapLayer(regionalMap->solarEnergy)) {
+        mapMode = Mode::NaturalSurface;
+    }
     if (!storageBuffers.prepareForMap(commandBuffer, regionalMap, mapMode)) {
         return false;
     }

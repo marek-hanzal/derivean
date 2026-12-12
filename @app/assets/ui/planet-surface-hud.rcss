@@ -19,6 +19,7 @@
     min-height: 30dp;
 }
 
+.surface-hud.has-inspector-jumps .surface-hud-controls,
 .surface-hud.is-compact .surface-hud-controls {
     flex-wrap: wrap;
 }
@@ -58,6 +59,10 @@
     display: flex;
     justify-content: center;
     pointer-events: none;
+}
+
+.surface-hud.has-inspector-jumps .surface-clock-anchor {
+    position: relative;
 }
 
 .surface-hud.is-compact .surface-clock-anchor {

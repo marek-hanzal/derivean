@@ -19,10 +19,12 @@ inline void colorSequentialPlanetSurfaceMapLayer(PlanetSurfaceMapLayer& layer,
     const auto [minimumValue, maximumValue] = std::ranges::minmax(layer.values);
     layer.minimum = minimumValue;
     layer.maximum = maximumValue;
+    const double lowerBound = surfaceMapScaleMinimum(mode, minimumValue);
     const double upperBound = surfaceMapScaleMaximum(mode, maximumValue);
     for (std::size_t cellIndex = 0U; cellIndex < layer.values.size(); ++cellIndex) {
-        const double fraction =
-            upperBound > minimumValue ? (layer.values[cellIndex] - minimumValue) / (upperBound - minimumValue) : 0.5;
+        const double fraction = upperBound > lowerBound
+                                    ? (layer.values[cellIndex] - lowerBound) / (upperBound - lowerBound)
+                                    : constantSurfaceMapFraction(mode);
         layer.colors[cellIndex] = {surfaceMapColor(fraction, mode), 1.0f};
     }
 }

@@ -1,5 +1,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
@@ -12,6 +13,29 @@
 #include <string>
 
 namespace derivean::application::ui {
+
+namespace {
+
+using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+
+std::string formatStepDuration(double seconds) {
+    if (seconds >= 3600.0) {
+        return std::format("Last step · {:.6g} h", seconds / 3600.0);
+    }
+    if (seconds < 1.0) {
+        return std::format("Last step · {:.6g} ms", seconds * 1000.0);
+    }
+    return std::format("Last step · {:.6g} s", seconds);
+}
+
+std::string formatCellValue(Mode mode, double value) {
+    if (mode == Mode::SolarEnergy) {
+        return formatSolarEnergy(value);
+    }
+    return mode == Mode::SolarIrradiance ? std::format("{:.2f} W/m²", value) : std::format("{:.0f} km²", value);
+}
+
+} // namespace
 
 void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
                                      const render::world::PlanetSurfaceMap& map, std::size_t localCellIndex,
@@ -29,6 +53,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("surface-map-panels", navigationOpen);
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
     setElementVisibility("surface-map-scale", navigationOpen && layer);
+    setElementVisibility("solar-energy-unavailable", navigationOpen && mode == Mode::SolarEnergy && !layer);
     if (!navigationOpen) {
         return;
     }
@@ -41,25 +66,34 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         return;
     }
 
-    const bool solar = mode == engine::camera::OrbitalDiagnosticOverlayMode::SolarIrradiance;
+    const double lowerBound = render::world::surfaceMapScaleMinimum(mode, layer->minimum);
     const double upperBound = render::world::surfaceMapScaleMaximum(mode, layer->maximum);
-    setDocumentElementText(document, "surface-map-scale-title",
-                           solar ? "Unobstructed solar irradiance" : "Voronoi cell area");
-    setDocumentElementNumber(document, "surface-map-minimum", solar ? "%.0f W/m²" : "%.0f km²", layer->minimum);
-    setDocumentElementNumber(document, "surface-map-maximum", solar ? "%.0f W/m²" : "%.0f km²", upperBound);
-    setDocumentElementNumber(document, "surface-map-range", solar ? "Peak %.2f W/m²" : "Δ %.0f km²",
-                             solar ? layer->maximum : layer->maximum - layer->minimum);
-    const auto selectedValue = localCellIndex < layer->values.size()
-                                   ? std::format("Cell {} · {:.{}f} {}", localCellIndex, layer->values[localCellIndex],
-                                                 solar ? 2 : 0, solar ? "W/m²" : "km²")
-                                   : std::string{};
+    if (mode == Mode::SolarEnergy) {
+        setDocumentElementText(document, "surface-map-scale-title", "Unobstructed solar energy");
+        setDocumentElementText(document, "surface-map-range", formatStepDuration(layer->durationSeconds).c_str());
+        setDocumentElementText(document, "surface-map-minimum", formatSolarEnergy(lowerBound).c_str());
+        setDocumentElementText(document, "surface-map-maximum", ("Peak " + formatSolarEnergy(upperBound)).c_str());
+    } else {
+        const bool irradiance = mode == Mode::SolarIrradiance;
+        setDocumentElementText(document, "surface-map-scale-title",
+                               irradiance ? "Unobstructed solar irradiance" : "Voronoi cell area");
+        setDocumentElementNumber(document, "surface-map-minimum", irradiance ? "%.0f W/m²" : "%.0f km²", lowerBound);
+        setDocumentElementNumber(document, "surface-map-maximum", irradiance ? "%.0f W/m²" : "%.0f km²", upperBound);
+        setDocumentElementNumber(document, "surface-map-range", irradiance ? "Peak %.2f W/m²" : "Δ %.0f km²",
+                                 irradiance ? layer->maximum : layer->maximum - layer->minimum);
+    }
+    const auto selectedValue =
+        localCellIndex < layer->values.size()
+            ? std::format("Cell {} · {}", localCellIndex, formatCellValue(mode, layer->values[localCellIndex]))
+            : std::string{};
     setDocumentElementText(document, "surface-map-here", selectedValue.c_str());
 
     if (auto* ramp = document.GetElementById("surface-map-ramp")) {
         const int swatchCount = ramp->GetNumChildren();
         for (int index = 0; index < swatchCount; ++index) {
-            const double fraction =
-                swatchCount > 1 && upperBound > layer->minimum ? static_cast<double>(index) / (swatchCount - 1) : 0.5;
+            const double fraction = swatchCount > 1 && upperBound > lowerBound
+                                        ? static_cast<double>(index) / (swatchCount - 1)
+                                        : render::world::constantSurfaceMapFraction(mode);
             const auto color = render::world::surfaceMapColor(fraction, mode) * 255.0f;
             char background[8];
             std::snprintf(background, sizeof(background), "#%02x%02x%02x", static_cast<unsigned>(std::lround(color.r)),

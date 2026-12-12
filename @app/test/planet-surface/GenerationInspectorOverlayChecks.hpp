@@ -54,6 +54,14 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
 
+    auto* pause = element("pause-time");
+    auto* clock = element("surface-clock");
+    const auto pauseOrigin = pause->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto clockOrigin = clock->GetAbsoluteOffset(Rml::BoxArea::Border);
+    if (pauseOrigin.x + pause->GetBox().GetSize(Rml::BoxArea::Border).x > clockOrigin.x &&
+        !boxesSeparatedVertically(*pause, *clock)) {
+        return false;
+    }
     const bool nativeGridVisible =
         element("planet-grid-panel")->IsVisible(true) && element("simulation-input-seed")->GetInnerRML() == "42" &&
         element("planet-grid-level-high-detail")->IsClassSet("is-active") &&
@@ -105,6 +113,8 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     navigate(centerDown);
     navigate(centerUp);
     const bool pickedInInspector = navigation.pickedSurfaceDirection.has_value();
+    const bool solarDayClicked = clickElement("jump-solar-day");
+    const auto solarDay = hud.consumePendingTimeControl();
     const bool inspectorClickJump = clickElement("jump-ten-million-years");
     const auto inspectorTimeControl = hud.consumePendingTimeControl();
     navigate(tabKey);
@@ -116,7 +126,8 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
                                     PlanetLaunchMode::GenerationInspector);
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
-    return gridPanelSwallowedClick && pickedInInspector && tabClearedStalePick &&
+    return solarDayClicked && solarDay && solarDay->action == orbit::DesktopTimeControl::Action::SolarDay &&
+           gridPanelSwallowedClick && pickedInInspector && tabClearedStalePick &&
            !element("planet-generation-banner")->IsVisible(true) && !element("reset-time")->IsVisible(true) &&
            !element("surface-cell-probe")->IsVisible(true) && element("surface-explorer-readings")->IsVisible(true) &&
            !element("jump-hundred-years")->IsVisible(true) && !element("jump-ten-thousand-years")->IsVisible(true) &&

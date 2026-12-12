@@ -2,6 +2,7 @@
 
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
+#include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
@@ -117,6 +118,8 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     setDocumentElementText(document, "probe-cell-grid-index", gridCellLabel.c_str());
     setDocumentElementNumber(document, "probe-solar-irradiance", "%.2f W/m²",
                              cell.incidentSolarIrradianceWattsPerSquareMeter);
+    const auto energy = cell.incidentSolarEnergyJoulesPerSquareMeter;
+    setDocumentElementText(document, "probe-solar-energy", energy ? formatSolarEnergy(*energy).c_str() : "Unavailable");
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
     setDocumentElementText(document, "probe-cell-solar-time", localSolarClock.c_str());

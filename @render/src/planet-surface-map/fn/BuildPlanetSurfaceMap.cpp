@@ -13,6 +13,14 @@ PlanetSurfaceMapLayer buildSolarIrradianceLayer(std::span<const double> wattsPer
     return layer;
 }
 
+PlanetSurfaceMapLayer buildSolarEnergyLayer(std::span<const double> joulesPerSquareMeter, double durationSeconds) {
+    PlanetSurfaceMapLayer layer;
+    layer.durationSeconds = durationSeconds;
+    layer.values.assign(joulesPerSquareMeter.begin(), joulesPerSquareMeter.end());
+    colorSequentialPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::SolarEnergy);
+    return layer;
+}
+
 PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> grid,
                                        std::uint64_t visualRevision, std::uint64_t worldRunIdentifier,
                                        std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter) {
@@ -23,6 +31,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere:
         .visualRevision = visualRevision,
         .cellArea = {},
         .solarIrradiance = buildSolarIrradianceLayer(wattsPerSquareMeter),
+        .solarEnergy = {},
     };
     if (surfaceMap.grid) {
         constexpr double squareMetersPerSquareKilometer = 1'000'000.0;

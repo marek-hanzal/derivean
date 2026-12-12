@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace derivean::application {
 
@@ -22,6 +23,7 @@ struct PlanetMcpStateInput {
     const GenerationBenchmarkMetrics& benchmark;
     const ProbedPlanetCell& probedCell;
     const simulation::sphere::VoronoiSphereGrid& grid;
+    std::optional<double> solarEnergyIntervalSeconds{};
     PlanetLaunchMode launchMode = PlanetLaunchMode::Player;
     PlanetSessionStage sessionStage = PlanetSessionStage::Generating;
     std::uint64_t worldRunIdentifier = 1U;

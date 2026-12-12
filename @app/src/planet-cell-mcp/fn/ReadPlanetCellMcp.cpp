@@ -1,6 +1,7 @@
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -61,6 +62,7 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
             {"longitudeDegrees", coordinates.longitudeDegrees},
             {"areaSquareMeters", grid.cellAreasSquareMeters[neighbor]},
             {"incidentSolarIrradianceWattsPerSquareMeter", irradiance[neighbor]},
+            {"incidentSolarEnergyJoulesPerSquareMeter", readIncidentSolarEnergyJoulesPerSquareMeter(state, neighbor)},
             {"edgeIndex", edgeIndex},
             {"edgeLengthMeters", edge.edgeLengthMeters},
             {"centerDistanceMeters", edge.centerDistanceMeters},
@@ -79,6 +81,9 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         {"unitDirection", {cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ}},
         {"areaSquareMeters", grid.cellAreasSquareMeters[resolvedCellIndex]},
         {"incidentSolarIrradianceWattsPerSquareMeter", irradiance[resolvedCellIndex]},
+        {"solarEnergyIntervalSeconds", readSolarEnergyIntervalSeconds(state)},
+        {"incidentSolarEnergyJoulesPerSquareMeter",
+         readIncidentSolarEnergyJoulesPerSquareMeter(state, resolvedCellIndex)},
         {"polygonSideCount", polygonSideCount},
         {"neighbors", std::move(neighbors)},
     };

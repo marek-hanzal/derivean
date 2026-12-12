@@ -2,6 +2,7 @@
 
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-cell-mcp/fn/PlanetCellQueryFieldOperations.hpp"
+#include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
@@ -58,6 +59,10 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     if (irradiance.size() != grid.totalCellCount) {
         return {{}, std::string("Cell irradiance unavailable for the active grid.")};
     }
+    const auto solarEnergyIntervalSeconds = readSolarEnergyIntervalSeconds(state);
+    if (request.field == PlanetCellQueryField::IncidentSolarEnergyJoulesPerSquareMeter && !solarEnergyIntervalSeconds) {
+        return {{}, std::string("Solar energy unavailable. Advance by at most one mean solar day and wait for ready.")};
+    }
     std::vector<MatchedPlanetCellSample> matchedSamples;
     matchedSamples.reserve(grid.totalCellCount);
     double matchingAreaSquareMeters = 0.0;
@@ -74,6 +79,9 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             break;
         case PlanetCellQueryField::IncidentSolarIrradianceWattsPerSquareMeter:
             fieldValue = irradiance[cellIndex];
+            break;
+        case PlanetCellQueryField::IncidentSolarEnergyJoulesPerSquareMeter:
+            fieldValue = state.incidentSolarEnergy->joulesPerSquareMeter[cellIndex];
             break;
         default:
             return {{}, std::string("Unsupported cell query field.")};
@@ -167,6 +175,8 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
                     {"areaSquareMeters", sample.areaSquareMeters},
                     {"polygonSideCount", grid.cellPolygonVertexCounts[sample.cellIndex]},
                     {"incidentSolarIrradianceWattsPerSquareMeter", irradiance[sample.cellIndex]},
+                    {"incidentSolarEnergyJoulesPerSquareMeter",
+                     readIncidentSolarEnergyJoulesPerSquareMeter(state, sample.cellIndex)},
                 });
             }
         }
@@ -184,6 +194,7 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
          }},
         {"field", std::string(planetCellQueryFieldName(request.field))},
         {"unit", std::string(planetCellQueryFieldUnit(request.field))},
+        {"solarEnergyIntervalSeconds", solarEnergyIntervalSeconds},
         {"order", std::string(planetCellQueryOrderName(request.order))},
         {"totalCellCount", grid.totalCellCount},
         {"matchingCellCount", matchedSamples.size()},

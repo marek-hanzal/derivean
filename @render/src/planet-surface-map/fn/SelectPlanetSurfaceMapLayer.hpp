@@ -3,19 +3,40 @@
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 
+#include <cmath>
+
 namespace derivean::render::world {
+
+[[nodiscard]] inline bool isEmptyPlanetSurfaceMapLayer(const PlanetSurfaceMapLayer& layer) noexcept {
+    return layer.durationSeconds == 0.0 && layer.values.empty() && layer.colors.empty();
+}
+
+[[nodiscard]] inline bool coversPlanetGrid(const PlanetSurfaceMapLayer& layer,
+                                           const simulation::sphere::VoronoiSphereGrid& grid) noexcept {
+    return grid.totalCellCount != 0U && layer.values.size() == grid.totalCellCount &&
+           layer.colors.size() == grid.totalCellCount;
+}
 
 [[nodiscard]] inline const PlanetSurfaceMapLayer* selectPlanetSurfaceMapLayer(
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    if (!map.grid || map.grid->totalCellCount == 0U || (mode != Mode::CellArea && mode != Mode::SolarIrradiance)) {
+    const auto selected = [&](const PlanetSurfaceMapLayer& layer) {
+        return map.grid && coversPlanetGrid(layer, *map.grid) ? &layer : nullptr;
+    };
+    switch (mode) {
+    case Mode::NaturalSurface:
         return nullptr;
+    case Mode::CellArea:
+        return selected(map.cellArea);
+    case Mode::SolarIrradiance:
+        return selected(map.solarIrradiance);
+    case Mode::SolarEnergy:
+        if (!std::isfinite(map.solarEnergy.durationSeconds) || map.solarEnergy.durationSeconds <= 0.0) {
+            return nullptr;
+        }
+        return selected(map.solarEnergy);
     }
-    const auto& layer = mode == Mode::SolarIrradiance ? map.solarIrradiance : map.cellArea;
-    if (layer.values.size() != map.grid->totalCellCount || layer.colors.size() != map.grid->totalCellCount) {
-        return nullptr;
-    }
-    return &layer;
+    return nullptr;
 }
 
 } // namespace derivean::render::world

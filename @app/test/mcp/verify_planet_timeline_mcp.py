@@ -27,11 +27,13 @@ def verify_planet_generation_boundary(binary):
         assert before["phase"] == "generation" and before["generationProgressFraction"] < 1
         assert before["elapsedClock"] == {"epochSeconds": generation_end - 32, "localSeconds": 31}
         boundary = step(10)
+        assert boundary["solarEnergyIntervalSeconds"] == 1  # Only the remaining second was committed.
         assert boundary["phase"] == "live" and boundary["generationProgressFraction"] == 1
         assert boundary["elapsedClock"] == {"epochSeconds": generation_end, "localSeconds": 0}
         assert boundary["calendar"] == {"year": 0, "month": 12, "day": 21, "secondOfDay": 0}
 
         quarter = step(0.25)
+        assert quarter["solarEnergyIntervalSeconds"] == 0.25
         assert quarter["elapsedClock"] == {"epochSeconds": generation_end, "localSeconds": 0.25}
         assert quarter["sun"]["directionUnit"] != boundary["sun"]["directionUnit"]
         assert quarter["calendar"] == boundary["calendar"]

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <optional>
 
 namespace derivean::application {
 
@@ -13,6 +14,7 @@ struct ProbedPlanetCell {
     std::uint8_t gridPolygonSideCount = 0U;
     double gridCellAreaSquareKilometers = 0.0;
     double incidentSolarIrradianceWattsPerSquareMeter = 0.0;
+    std::optional<double> incidentSolarEnergyJoulesPerSquareMeter{};
     double latitudeDegrees = 0.0;
     double longitudeDegrees = 0.0;
     double localSolarSecondOfDay = 0.0;

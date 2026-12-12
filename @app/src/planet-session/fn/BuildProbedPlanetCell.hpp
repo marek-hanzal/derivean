@@ -3,6 +3,7 @@
 #include "astronomy/schema/PlanetaryAstronomyState.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
+#include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet-session/schema/ProbedPlanetCell.hpp"
 #include "planet/schema/PlanetState.hpp"
 #include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
@@ -41,6 +42,7 @@ namespace derivean::application {
         .gridPolygonSideCount = grid.cellPolygonVertexCounts[gridCellIndex],
         .gridCellAreaSquareKilometers = grid.cellAreasSquareMeters[gridCellIndex] * 1.0e-6,
         .incidentSolarIrradianceWattsPerSquareMeter = planet.incidentSolarIrradianceWattsPerSquareMeter[gridCellIndex],
+        .incidentSolarEnergyJoulesPerSquareMeter = readIncidentSolarEnergyJoulesPerSquareMeter(planet, gridCellIndex),
         .latitudeDegrees = geographicCoordinates.latitudeDegrees,
         .longitudeDegrees = geographicCoordinates.longitudeDegrees,
         .localSolarSecondOfDay = localSolarSecondOfDay,

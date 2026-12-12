@@ -5,6 +5,7 @@
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
 #include "planet-event-mcp/fn/ReadPlanetEventsMcp.hpp"
 #include "planet-session/fn/PlanetInputs.hpp"
+#include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
@@ -38,9 +39,11 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .maximumStepSeconds = std::numeric_limits<double>::max(),
         .readingsDescription =
             "Read the last committed planet snapshot. Seed and cellCount identify the selected inputs. "
-            "The inspector, map and cell queries use that same Voronoi grid. Astronomy, cell geometry and cell-mean "
-            "incident solar irradiance "
-            "are available. Material, temperature, relief evolution and tectonics have no model yet. "
+            "The inspector, map and cell queries use that same Voronoi grid. Each cell reports instantaneous "
+            "incident solar irradiance (W/m²) and energy (J/m²) integrated over the last committed interval "
+            "before atmosphere or eclipses. Energy and solarEnergyIntervalSeconds are null at initialization, "
+            "on reset and after steps longer than one mean solar day measured at the start of the step. "
+            "Material, temperature, relief evolution and tectonics have no model yet. "
             "Sun distance and normal irradiance are geocentric. The reference flux is at one astronomical unit. "
             "Orbit source la2004-boundary holds the nearest supported elements outside the modeled interval. "
             "For comparisons across views, use moon.earthCenteredPositionMeters in planet-fixed axes. "
@@ -62,6 +65,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .benchmark = session.benchmark,
                     .probedCell = probed,
                     .grid = *session.planetState.grid,
+                    .solarEnergyIntervalSeconds = readSolarEnergyIntervalSeconds(session.planetState),
                     .launchMode = session.launchMode,
                     .sessionStage = sessionStage,
                     .worldRunIdentifier = session.worldRunIdentifier,

@@ -35,6 +35,32 @@ void checkIncidentPower(int& failures, const planet::PlanetState& state) {
     requireSimulationNear(failures, "Sum of cell powers equals projected disk power", powerWatts, expectedWatts,
                           expectedWatts * 1.0e-11, "W");
 }
+
+void checkIncidentEnergy(int& failures, const planet::PlanetState& start) {
+    constexpr double seconds = 8.0;
+    const auto end = planet::advancePlanet(start, time::advanceSimulationClock(start.clock, seconds));
+    const auto& areas = start.grid->cellAreasSquareMeters;
+    if (!end || !end->incidentSolarEnergy || end->incidentSolarEnergy->joulesPerSquareMeter.size() != areas.size()) {
+        requireSimulationCondition(failures, false, "Missing interval energy on the native grid");
+        return;
+    }
+    const auto& energy = *end->incidentSolarEnergy;
+    const auto beam = [](const auto& sky) {
+        return astronomy::solarIrradianceAtDistance(sky.referenceSolarIrradianceWattsPerSquareMeter,
+                                                    sky.sunDistanceMeters);
+    };
+    // Orbital curvature of the normal flux over eight seconds is negligible
+    // here. The end-point trapezoid is independent of the cell quadrature.
+    const double radius = start.grid->planetRadiusMeters;
+    const double expected = std::numbers::pi * radius * radius * seconds *
+                            (beam(start.astronomy.planet) + beam(end->astronomy.planet)) / 2.0;
+    const double total =
+        std::inner_product(energy.joulesPerSquareMeter.begin(), energy.joulesPerSquareMeter.end(), areas.begin(), 0.0);
+    requireSimulationNear(failures, "Cell energies close the planetary disk balance", total, expected, expected * 1e-11,
+                          "J");
+    requireSimulationCondition(failures, !start.incidentSolarEnergy && energy.durationSeconds == seconds,
+                               "Only the new interval has an energy budget");
+}
 } // namespace
 
 int runPlanetStateTests() {
@@ -52,6 +78,7 @@ int runPlanetStateTests() {
     }
     for (const auto* state : {&*initial, &*alternate}) {
         checkIncidentPower(failures, *state);
+        checkIncidentEnergy(failures, *state);
         const auto& areas = state->grid->cellAreasSquareMeters;
         const double total = std::accumulate(areas.begin(), areas.end(), 0.0);
         constexpr double expected =
@@ -67,6 +94,7 @@ int runPlanetStateTests() {
                                "Read-only origin, one shared grid, exact generation boundary");
     if (end) {
         checkIncidentPower(failures, *end);
+        checkIncidentEnergy(failures, *end);
         const time::SimulationClock live{end->clock.epochSeconds, 0.25};
         const auto next = planet::advancePlanet(*end, live);
         requireSimulationCondition(

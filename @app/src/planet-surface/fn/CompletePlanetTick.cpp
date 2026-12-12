@@ -1,7 +1,9 @@
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 
+#include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -23,6 +25,17 @@ void finishRequest(PlanetSurfaceSessionState& session) {
     session.computing = session.advancing = false;
 }
 
+bool matchesSolarEnergy(const simulation::planet::PlanetState& planet,
+                        const render::world::PlanetSurfaceMapLayer& layer, const SimulationClock& start) {
+    if (!planet.incidentSolarEnergy) {
+        return render::world::isEmptyPlanetSurfaceMapLayer(layer);
+    }
+    const auto duration = readSolarEnergyIntervalSeconds(planet);
+    return duration && *duration == layer.durationSeconds &&
+           *duration == computeSimulationClockDifferenceSeconds(planet.clock, start) &&
+           render::world::coversPlanetGrid(layer, *planet.grid);
+}
+
 bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& result) {
     const auto& timeline = session.timeline;
     const auto target = timeline.targetClock;
@@ -30,10 +43,10 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         return false;
     }
     auto& next = *result.candidate;
-    if (!areSimulationClocksEqual(next.clock, target) || next.grid != session.planetState.grid ||
+    if (!areSimulationClocksEqual(next.clock, target) || !next.grid || next.grid != session.planetState.grid ||
         next.configuration.seed != session.planetState.configuration.seed ||
-        result.solarIrradiance.values.size() != next.grid->totalCellCount ||
-        result.solarIrradiance.colors.size() != next.grid->totalCellCount) {
+        !render::world::coversPlanetGrid(result.solarIrradiance, *next.grid) ||
+        !matchesSolarEnergy(next, result.solarEnergy, timeline.confirmedClock)) {
         return false;
     }
 
@@ -55,7 +68,9 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         session.navigation = navigation;
         session.planetState = std::move(next);
         session.surfaceMap.solarIrradiance = std::move(result.solarIrradiance);
-        if (navigation.mapMode == engine::camera::OrbitalDiagnosticOverlayMode::SolarIrradiance) {
+        session.surfaceMap.solarEnergy = std::move(result.solarEnergy);
+        using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+        if (navigation.mapMode == Mode::SolarIrradiance || navigation.mapMode == Mode::SolarEnergy) {
             session.surfaceMap.visualRevision = session.nextSurfaceMapRevision++;
         }
         session.surfaceMap.snapshotRevision = ++session.snapshotRevision;

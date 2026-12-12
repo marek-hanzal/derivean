@@ -1,6 +1,7 @@
 #pragma once
 
 #include "input/schema/DesktopViewport.hpp"
+#include "orbit/time/schema/DesktopTimeControl.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-event/schema/PlanetEvent.hpp"
 #include "planet-session/schema/GenerationBenchmarkMetrics.hpp"
@@ -61,7 +62,7 @@ struct PlanetSurfaceSessionState {
     std::uint64_t playerPlacementRevision = 0;
     std::optional<std::uint64_t> playerStartNanoseconds;
     simulation::time::SimulationClock elapsedBeforePlayerRun{};
-    std::optional<double> queuedJumpSeconds;
+    std::optional<orbit::DesktopTimeControl> queuedJump;
     std::uint64_t liveOriginNanoseconds = 0;
     std::uint64_t liveTicksIssued = 0;
     GenerationBenchmarkMetrics benchmark{};

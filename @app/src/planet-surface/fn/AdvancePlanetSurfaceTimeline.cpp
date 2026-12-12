@@ -43,7 +43,7 @@ void startLiveSource(PlanetSurfaceSessionState& session) {
 }
 
 void pauseSources(PlanetSurfaceSessionState& session) {
-    session.queuedJumpSeconds.reset();
+    session.queuedJump.reset();
     // No subsequent pulse has been admitted, even if its computation is ready.
     if (session.computing) {
         session.planetWorker->finishAdmittedOnly();
@@ -134,7 +134,7 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     ++session.worldRunIdentifier;
     ++session.snapshotRevision;
     session.timeline = {};
-    session.queuedJumpSeconds.reset();
+    session.queuedJump.reset();
     resetPlayerClock(session);
     session.controls.heldKeys.reset();
     session.controls.jump = false;
@@ -157,6 +157,7 @@ void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::Des
     case TimeAction::Reset:
         static_cast<void>(resetPlanetToOrigin(session, session.planetState.configuration, true));
         break;
+    case TimeAction::SolarDay:
     case TimeAction::Jump:
         if (session.computing && !session.advancing) {
             // A desktop click can race an automatic tick. Let only the
@@ -164,14 +165,19 @@ void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::Des
             pauseSources(session);
             if (isPlanetGenerationComplete(session.timeline.confirmedClock) ==
                 isPlanetGenerationComplete(session.timeline.targetClock)) {
-                session.queuedJumpSeconds = timeControl.durationSeconds;
+                session.queuedJump = timeControl;
             }
-        } else if (const char* error = requestPlanetAdvance(session, timeControl.durationSeconds)) {
-            std::fprintf(stderr, "[surface] Jump rejected: %s\n", error);
+        } else {
+            const double seconds = timeControl.action == TimeAction::SolarDay
+                                       ? session.planetState.astronomy.planet.solarDaySeconds
+                                       : timeControl.durationSeconds;
+            if (const char* error = requestPlanetAdvance(session, seconds)) {
+                std::fprintf(stderr, "[surface] Jump rejected: %s\n", error);
+            }
         }
         break;
     case TimeAction::Live:
-        session.queuedJumpSeconds.reset();
+        session.queuedJump.reset();
         startLiveSource(session);
         break;
     case TimeAction::Pause:
@@ -184,10 +190,10 @@ void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::Des
 void pollPlanetStep(PlanetSurfaceSessionState& session) {
     if (session.computing) {
         completePlanetTick(session);
-        if (!session.computing && session.queuedJumpSeconds) {
-            const auto durationSeconds = *std::exchange(session.queuedJumpSeconds, std::nullopt);
+        if (!session.computing && session.queuedJump) {
+            const auto jump = *std::exchange(session.queuedJump, std::nullopt);
             if (!session.failed) {
-                applyPlanetTimeControl(session, {TimeAction::Jump, durationSeconds});
+                applyPlanetTimeControl(session, jump);
             }
         }
     }

@@ -15,6 +15,7 @@ struct PlanetSurfaceMap {
     std::uint64_t visualRevision = 0U;
     PlanetSurfaceMapLayer cellArea;        // Square kilometers, indexed by native Voronoi cell.
     PlanetSurfaceMapLayer solarIrradiance; // Incident watts per square meter at the same snapshot.
+    PlanetSurfaceMapLayer solarEnergy;     // Incident joules per square meter over the last step, empty if unavailable.
 };
 
 } // namespace derivean::render::world

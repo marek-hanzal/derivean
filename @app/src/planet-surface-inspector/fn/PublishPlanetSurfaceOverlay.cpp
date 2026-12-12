@@ -28,6 +28,11 @@ void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCa
 
     const bool showMapTimeControls = navigationOpen && !playerGenerating && !choosingLanding;
     setDisplay("surface-time-jumps", showMapTimeControls ? "flex" : "none");
+    const bool showSolarDay = showMapTimeControls && generationInspectorMode;
+    setDisplay("jump-solar-day", showSolarDay ? "inline-block" : "none");
+    if (auto* header = document_->GetElementById("surface-hud")) {
+        header->SetClass("has-inspector-jumps", showSolarDay);
+    }
     const bool showInspectorGeologicalJumps = generationInspectorMode && !livePlay;
     const bool showDefaultGenerationJumps = !generationInspectorMode && !livePlay;
     for (const char* identifier : {"jump-one-hour", "jump-one-day", "jump-ten-days", "jump-hundred-days"}) {

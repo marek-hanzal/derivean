@@ -61,7 +61,9 @@ bool verifyIndependentPlayer() {
     if (!drainPlanet(session) || session.timeline.completedTicks != 1 || session.snapshotRevision != 2 ||
         !areSimulationClocksEqual(session.timeline.confirmedClock, {0.25}) ||
         session.explorer.chartMeters != beforeCommit.chartMeters ||
-        session.surfaceMap.solarIrradiance.values != session.planetState.incidentSolarIrradianceWattsPerSquareMeter) {
+        session.surfaceMap.solarIrradiance.values != session.planetState.incidentSolarIrradianceWattsPerSquareMeter ||
+        !session.planetState.incidentSolarEnergy || session.surfaceMap.solarEnergy.durationSeconds != 0.25 ||
+        session.surfaceMap.solarEnergy.values != session.planetState.incidentSolarEnergy->joulesPerSquareMeter) {
         return false;
     }
     // Seal a partial player interval, then wait with a key held. Resume at
@@ -77,7 +79,8 @@ bool verifyIndependentPlayer() {
     const auto stopped = session.explorer;
     const auto stoppedAt = session.motion.confirmed;
     if (requestPlanetAdvance(session, 100'000'000.0 * simulation::chronology::secondsPerJulianYear) ||
-        !drainPlanet(session)) {
+        !drainPlanet(session) || session.planetState.incidentSolarEnergy ||
+        !session.surfaceMap.solarEnergy.values.empty() || !session.surfaceMap.solarEnergy.colors.empty()) {
         return false;
     }
     session.controls.heldKeys.reset();

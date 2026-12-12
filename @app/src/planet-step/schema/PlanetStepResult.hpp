@@ -11,6 +11,7 @@ struct PlanetStepResult {
     simulation::time::SimulationClock target;
     std::optional<simulation::planet::PlanetState> candidate;
     render::world::PlanetSurfaceMapLayer solarIrradiance;
+    render::world::PlanetSurfaceMapLayer solarEnergy;
     double computeWallMilliseconds = 0.0;
 };
 

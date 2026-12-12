@@ -68,6 +68,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
         definitions.push_back(buildToolDefinition(
             "game_set_view",
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
+            "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
     }
@@ -94,8 +95,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
     if (tools.readPlanetCell) {
         json cellLookupDefinition = buildToolDefinition(
             "game_get_planet_cell",
-            "Inspect a confirmed Voronoi cell by index or coordinates, including area, shared edges and "
-            "incident solar irradiance averaged over the cell (W/m², before atmosphere or eclipses).",
+            "Inspect a confirmed Voronoi cell by index or coordinates, including area and shared edges. "
+            "The cell and its neighbors report cell-mean solar irradiance (W/m²) and last-step energy (J/m²) "
+            "before atmosphere or eclipses. Energy is null when solarEnergyIntervalSeconds is null.",
             {{"cellIndex",
               {{"type", "integer"},
                {"minimum", 0},
@@ -133,13 +135,14 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "game_query_planet_cells",
             "Compute area-weighted statistics (minimum, mean, maximum, standard deviation, and percentiles) and return "
             "up to 32 ranked authoritative Voronoi cells for one cell field on the latest confirmed "
-            "snapshot. Supports optional value bounds, and limit=0 for "
-            "statistics-only queries.",
+            "snapshot. Supports optional value bounds and limit=0 for statistics only. Energy queries fail "
+            "when game_get_state reports null solarEnergyIntervalSeconds.",
             {
                 {"field",
                  {{"type", "string"},
                   {"enum", std::move(fieldNames)},
-                  {"description", "Cell geometry or instantaneous mean irradiance before atmosphere or eclipses."}}},
+                  {"description", "Cell geometry, instantaneous solar irradiance (W/m²) or last-step solar energy "
+                                  "(J/m²). Solar fields are cell means before atmosphere or eclipses."}}},
                 {"order",
                  {{"type", "string"},
                   {"enum", {"descending", "ascending"}},

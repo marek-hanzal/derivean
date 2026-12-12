@@ -3,7 +3,7 @@
 namespace derivean::application::orbit {
 
 struct DesktopTimeControl {
-    enum class Action { Live, Pause, Stop, Jump, Reset };
+    enum class Action { Live, Pause, Stop, Jump, SolarDay, Reset };
 
     Action action;
     double durationSeconds = 0.0;

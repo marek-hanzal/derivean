@@ -19,6 +19,10 @@ void preparePlanetStep(PlanetStepResult& result, const simulation::planet::Plane
     if (candidate) {
         result.solarIrradiance =
             render::world::buildSolarIrradianceLayer(candidate->incidentSolarIrradianceWattsPerSquareMeter);
+        if (const auto& energy = candidate->incidentSolarEnergy) {
+            result.solarEnergy =
+                render::world::buildSolarEnergyLayer(energy->joulesPerSquareMeter, energy->durationSeconds);
+        }
         result.candidate = std::move(candidate);
     }
     result.computeWallMilliseconds =
