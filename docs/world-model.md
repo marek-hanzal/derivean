@@ -1,6 +1,6 @@
 # DeRivean world model
 
-**Design reference · 12 December 2026.** The agreed direction is an independent `@world`, material-first state, headless execution and immediate in-game inspection. The grid subdivision, number formats and storage layout are candidates to verify. This document describes the target. [Architecture](architecture.md) describes the running game. [World authority](world-authority.md) is an archived GPU design.
+**Design reference · 12 December 2026.** The target is an independent `@world` with one [adaptive cubed-sphere grid](#grid-decision), material-first state, headless execution and immediate in-game inspection. Number formats, storage layout and the detailed mapping near the centre remain open. [Architecture](architecture.md) describes the running game. [World authority](world-authority.md) is an archived GPU design.
 
 **For a fresh session.** The design review precedes implementation. Start with one observable spatial operation on the actual planet, described under [First acceptance case](#first-acceptance-case), once implementation is requested. Keep the scope on world data until it works. The user accepts regressions in unrelated features during the transition. Replace incompatible solvers, material partitions and geometry assumptions at their owners. Avoid maintaining a second world for compatibility. Preserve the CPU, [atomic tick](architecture.md#atomic-simulation-ticks), astronomy and inspection contracts.
 
@@ -28,10 +28,6 @@ Keep four choices independent.
 3. **Calculation scale.** Each process may group volumes or request more detail as its error and the local state require. A hot front may need refinement from the first moment. A distant eruption can remain active after the player leaves. If a coarse update cannot be assigned physically to the underlying portions, solve more finely.
 4. **Residency.** Stream blocks and their neighbours where useful. Preserve all independent information needed to reconstruct a block, including edits and active processes. Coupled global solves may require multiple coordinated passes. Memory pressure may slow simulated time. It must not choose physical results.
 
-**Initial geometry candidate.** Evaluate the current 10,242-column Voronoi surface and graded radial cuts, with 2,562 columns as a second input. Neither choice fixes the number of radial samples. Consider radial bisection independent of horizontal refinement. Splitting a polygon into spherical triangles and subdividing their arcs is one candidate. Two independently relaxed meshes do not define nested children. Reject or replace the geometry if it cannot support stable local refinement, efficient transfers or acceptable accuracy. No solver has a veto over this choice.
-
-Explicitly test a pentagon, a seam, a partial face shared with finer neighbours, a changing surface radius, and geometry approaching the centre. Shrinking angular sectors may require coarser angular groups at depth. The centre has no preferred direction and a zero-area point cannot carry a finite face flux. Keep the centre spatially queryable. Verify volumes, oriented face areas, constant fields and linear gradients before relying on any two-point stencil.
-
 **Bottom-up queries.** Derive stocks by summing disjoint contributions or integrating their stored representations. Derive a mass fraction from summed masses and a volume fraction from occupied volumes. Compute temperatures from a stated material law and energy reference. Preserve extrema and conservative bounds for spatial searches so that a small hot pocket can survive pruning. A region can be refined in any location, including an empty one.
 
 For example, one central band and two symmetric outer bands can have exactly the same material fractions and centroids. A probe at the centre encounters different matter. [Volume and centroid reconstruction](credits.md#world-model-design-references) constrains simple interfaces. Retain the additional geometry or finer records that distinguish these cases. Evaluate direct and nested queries from the same authoritative description. A deterministic guess from a mean cannot restore forgotten geometry. Coarsening computation can leave that geometry intact.
@@ -39,6 +35,37 @@ For example, one central band and two symmetric outer bands can have exactly the
 **A gameplay check for detail loss.** Take a one-metre cube of uniform material with 8 × 8 × 8 voxels indexed from zero. Remove the eight voxels at (3, 3, z) for z = 0 through 7. In a second copy, remove only z = 1 through 6 there, plus (3, 2, 3) and (3, 4, 4). Both retain 504 solid voxels, the same mass and the same centres of volume for both solid and void. Only the first has an open path through the cube. A face-neighbour query must still distinguish them after coarsening and reloading. A 64-byte occupancy mask suffices for this binary example. Real mixtures may need additional geometry.
 
 Record significant events by physical time, affected region and material provenance. A query about a place and one about the matter that passed through it follow different histories. A historical state requires a saved state or replay from a checkpoint and the intervening inputs.
+
+## Grid decision
+
+**Use a single adaptive cubed sphere.** Six equiangular gnomonic panels extend through graded radial intervals and transition to a central cube. The cube is a coordinate block. Its boundary has no material significance. The same volume, face and inventory rules apply on both sides. The [full-sphere mesh and tree references](credits.md#world-model-design-references) support the geometry and connectivity separately. This combination, its numerical accuracy and its cost in DeRivean remain unverified.
+
+Start with 42 × 42 cells per panel (10,584 across the surface). The coarser input alongside the seed uses 21 × 21 (2,646). Both use the same parent boundaries. Neither count specifies the number of depth samples. Subdivide a local panel volume into four horizontally, two in depth or both. Preserve the same spatial identity for equivalent cuts in either order. The central block uses local Cartesian directions where radial direction is undefined. A small underground change must not force refinement of an entire column.
+
+Give each shared face or disjoint part of a face a unique identity and orientation. Compute one accepted transfer per part and apply it with opposite signs to its two neighbours. Check all panel seams, the eight three-panel corners, partial faces, the central transition, the origin and a moving material surface. Verify positive volumes, closure of oriented face areas and consistency of local and global queries. Resolve point ties deterministically. Contacts of zero area carry no finite face flux.
+
+Keep the domain fixed in planet coordinates as the material surface moves. A 0.125 m gameplay cube has a metric extent and an orientation. A curved panel cell has a position-dependent shape. Resolve the cube's overlaps across block boundaries, independent of the player's moving tangent frame. The gameplay cube and the tree leaf may differ in size and shape.
+
+**Replacement boundary.** Retire the Voronoi and Delaunay world grid at cutover, including its lookup, fixed neighbour tables, geometry-dependent pressure operator, map picking, overlays and resolution controls. Replace affected consumers directly or withdraw unavailable features until they use `@world`. Keep historical implementations in Git only. Exclude compatibility grids, shadow solvers and transfers between two world models. Preserve geometry-independent physical laws, astronomy, the atomic tick and the inspection contracts.
+
+## Grid comparison
+
+**Horizontal geometry measured on macOS arm64 at `6c66a934`.** Compute solid angles on a unit sphere. For each nested candidate compare the sum of child areas with the parent area. Counts below describe the comparison only.
+
+| Construction | Coarse → fine cells | Largest / smallest fine area | Maximum relative area mismatch per parent (rounded up) |
+|---|---:|---:|---:|
+| Current Voronoi, 16 Lloyd passes per grid | 2,562 → 10,242 | 1.498 | Requires intersections |
+| Freeze each coarse Voronoi polygon, join generator to arc midpoints to form five or six quadrilaterals | 2,562 → 15,360 | 1.319 | 1.41 × 10⁻¹⁴ |
+| Divide each planar icosahedron edge into 11 equal parts, project triangles, bisect spherical edges | 2,420 → 9,680 | 1.805 | 7.22 × 10⁻¹⁵ |
+| Six equiangular panels, 21 → 42 intervals per axis | 2,646 → 10,584 | 1.388 | 1.26 × 10⁻¹⁴ |
+
+Clip each fine Voronoi polygon against the great-circle bisectors of candidate coarse cells. Count overlaps above 10⁻⁹ of the fine area. Exactly 2,562 fine cells meet one coarse cell, 3,780 meet two, 3,000 meet three and 900 meet four. The pieces recover each fine and coarse area within 6 × 10⁻¹⁴ relative error. Assigning each whole fine cell to its largest overlap would misplace 34.03% of the sphere by area, or 37.71% without relaxation. The game currently selects one resolution at initialization. This measures a hypothetical parent lookup. The existing triangle search tree supplies no such ownership.
+
+**Trade-offs.** Fixed Voronoi roots and nested triangles allow geometric subdivision. Six panels give regular block addresses and a direct match to the six faces of the central block. [HEALPix and Yin–Yang](credits.md#world-model-design-references) would require handling non-geodesic cell boundaries or ownership in overlapping regions respectively. A Cartesian octree simplifies metric cube edits. For any grid, a 1.5 km thick shell at outer radius 6,709 km has the volume of about 251 million cubes of side 1.5 km. Independent depth refinement or sparse storage with internal profiles can avoid resolving the entire shell at that isotropic scale.
+
+**Physics checks.** Validate against analytic fields and conservation laws. On the 42-interval panel the maximum departure from orthogonality at interior edges was 28.16° using angular cell midpoints. This angle describes geometry. A pressure operator must reconstruct the normal gradient using the actual face geometry. Even on a flat 2:1 interface normal to x, the field p = y gives a false normal gradient of ±1/3 if centre differences are divided by normal spacing (offset ±h/4, spacing 3h/4 for coarse width h). Check every subface before cancellation. Verify a resting hydrostatic column, a linear field and a transported tracer across refinement boundaries, panel corners and the central transition. Compare CPU time and memory at matched error.
+
+**Voxel precision check.** Centre a 0.125 m tangent square at each of the 10,242 fine generators using the grid's east and north axes at radius 6,709 km. Project the vertices radially and sum two triangles along the northwest–southeast diagonal. For half-width divided by radius a, integrating the solid angle gives 4 atan(a² / √(1 + 2a²)). With Apple Clang 21 at `-O3` the current solid-angle helper reached 11.1% maximum relative error at this hypothetical scale. Replacing the numerator |A · (B × C)| with the equivalent |A · ((B − A) × (C − A))| reduced the maximum to 1.04 × 10⁻⁸. This tests cancellation in projected areas. Volume intersections need their own checks.
 
 ## Player changes from one voxel to a mountain range
 
