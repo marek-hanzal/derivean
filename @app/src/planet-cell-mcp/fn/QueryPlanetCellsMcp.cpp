@@ -91,6 +91,9 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         case PlanetCellQueryField::MeltFraction:
             fieldValue = state.materials->magmaOcean.cells[cellIndex].meltFraction;
             break;
+        case PlanetCellQueryField::UpperLayerBuoyancyMetersPerSecondSquared:
+            fieldValue = state.materials->magmaOcean.cells[cellIndex].upperLayerBuoyancyMetersPerSecondSquared;
+            break;
         default:
             return {{}, std::string("Unsupported cell query field.")};
         }

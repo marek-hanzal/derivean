@@ -11,7 +11,6 @@
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "planet-view/fn/PlanetView.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "surface-eclipse-look/fn/LookTowardEclipse.hpp"
 
 #include <utility>
@@ -21,7 +20,6 @@ namespace derivean::application {
 namespace {
 
 using TimeAction = orbit::DesktopTimeControl::Action;
-constexpr double planetSurfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 
 } // namespace
 
@@ -42,11 +40,12 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
         if (handleHudVisibility(event, *session.inspector)) {
             continue;
         }
+        const double radiusMeters = session.planetState.grid->planetRadiusMeters;
         const bool wasLanded = session.hasLanded;
         auto requestedPose = requestedSurfacePose(session);
         if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_E && !event.key.repeat &&
             !session.navigation.opened) {
-            if (lookTowardEclipse(requestedPose, readPlanetSurfaceSky(session), planetSurfaceRadiusMeters)) {
+            if (lookTowardEclipse(requestedPose, readPlanetSurfaceSky(session), radiusMeters)) {
                 queuePlanetSurfaceMotion(session, event, requestedPose);
                 session.teleport->cancel();
             }
@@ -60,19 +59,16 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             continue;
         }
         if (handleSurfaceNavigation(event, session.window, session.viewport, *session.inspector, session.navigation,
-                                    session.controls, session.explorer, planetSurfaceRadiusMeters,
-                                    !session.advancing)) {
+                                    session.controls, session.explorer, radiusMeters, !session.advancing)) {
             if (session.navigation.opened) {
-                keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon,
-                                           planetSurfaceRadiusMeters);
+                keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon, radiusMeters);
             }
             if (session.navigation.opened || !session.controls.lookCaptured) {
                 session.teleport->cancel();
             }
             if (std::exchange(session.navigation.landingConfirmedByAction, false)) {
                 confirmPlanetLandingAtSite(session.window, *session.inspector, session.navigation, session.controls,
-                                           *session.teleport, session.explorer, planetSurfaceRadiusMeters,
-                                           session.hasLanded);
+                                           *session.teleport, session.explorer, radiusMeters, session.hasLanded);
                 placePlayerAtCurrentTime(session, event.common.timestamp);
                 requestedPose = session.explorer;
             }
@@ -108,7 +104,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             action && (!session.advancing || action->kind == PlanetEventMapAction::Kind::Focus) &&
             applyPlanetEventMapAction(
                 *action, session.planetEvents, session.window, session.navigation, session.controls, session.explorer,
-                planetSurfaceRadiusMeters,
+                radiusMeters,
                 input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight))) {
             placePlayerAtCurrentTime(session, event.common.timestamp);
             requestedPose = session.explorer;
@@ -117,8 +113,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                 closeInspectorQuietly(*session.inspector);
             }
             if (session.navigation.opened) {
-                keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon,
-                                           planetSurfaceRadiusMeters);
+                keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon, radiusMeters);
             }
             session.teleport->cancel();
         }

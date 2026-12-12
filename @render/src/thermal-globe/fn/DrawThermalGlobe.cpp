@@ -5,7 +5,6 @@
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
@@ -56,7 +55,7 @@ SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevic
 bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
                       SDL_GPUGraphicsPipeline* pipeline, const SpaceSkyTextures& skyTextures,
                       ThermalGlobeStorageBuffers& storageBuffers, const engine::camera::CameraState& camera,
-                      float viewportAspectRatio, const SpaceSkyLayout& spaceSky,
+                      float viewportAspectRatio, double planetRadiusMeters, const SpaceSkyLayout& spaceSky,
                       std::optional<SurfaceLocationMarker> playerMarker, const PlanetSurfaceMap* regionalMap,
                       engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid) {
     // Keep an unavailable interval distinct from a measured zero. The inspector
@@ -76,8 +75,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
     const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(camera);
     const auto observer = engine::camera::computeActiveCameraPosition(camera);
     constexpr float globeRadius = engine::globe::orbitalGlobeRenderRadius;
-    constexpr float metersPerOrbitalUnit =
-        static_cast<float>(::derivean::simulation::planet::planetReferenceRadiusMeters / globeRadius);
+    const float metersPerOrbitalUnit = static_cast<float>(planetRadiusMeters / globeRadius);
     ThermalGlobeUniforms uniforms{
         .inverseViewProjection = glm::inverse(viewProjection),
         .cameraPositionAndRadius = {observer, globeRadius},

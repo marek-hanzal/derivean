@@ -50,12 +50,14 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
                                  engine::camera::OrbitalDiagnosticOverlayMode mapMode =
                                      engine::camera::OrbitalDiagnosticOverlayMode::CellArea,
                                  const render::world::SpaceSkyLayout* planetSky = nullptr) {
+        const double radiusMeters =
+            map && map->grid ? map->grid->planetRadiusMeters : simulation::planet::planetReferenceRadiusMeters;
         auto* drawCommands = SDL_AcquireGPUCommandBuffer(device);
         if (drawCommands == nullptr) {
             return false;
         }
         if (!render::world::drawThermalGlobe(drawCommands, readbackTarget.colorTexture(), pipeline, textures,
-                                             storageBuffers, camera, static_cast<float>(width) / height,
+                                             storageBuffers, camera, static_cast<float>(width) / height, radiusMeters,
                                              planetSky ? *planetSky : previewSkyLayout, playerMarker, map, mapMode,
                                              showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);

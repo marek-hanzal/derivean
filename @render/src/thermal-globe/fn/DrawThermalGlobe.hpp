@@ -19,8 +19,9 @@ SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevic
 bool drawThermalGlobe(
     SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget, SDL_GPUGraphicsPipeline* pipeline,
     const SpaceSkyTextures& skyTextures, ThermalGlobeStorageBuffers& storageBuffers,
-    const engine::camera::CameraState& camera, float viewportAspectRatio, const SpaceSkyLayout& spaceSky,
-    std::optional<SurfaceLocationMarker> playerMarker = std::nullopt, const PlanetSurfaceMap* regionalMap = nullptr,
+    const engine::camera::CameraState& camera, float viewportAspectRatio, double planetRadiusMeters,
+    const SpaceSkyLayout& spaceSky, std::optional<SurfaceLocationMarker> playerMarker = std::nullopt,
+    const PlanetSurfaceMap* regionalMap = nullptr,
     engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::CellArea,
     bool showRegionGrid = false);
 

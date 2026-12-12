@@ -16,6 +16,7 @@ def verify_planet_generation_boundary(binary):
             client.call("game_step", {"seconds": seconds})
             state = client.await_step()
             assert state["status"] == "ready" and state["elapsedClock"] == state["targetClock"]
+            assert state["planetRadiusMeters"] == origin["planetRadiusMeters"]
             cell = client.call("game_get_planet_cell", {"cellIndex": 42})
             assert cell["observedClock"] == state["elapsedClock"]
             assert cell["snapshotRevision"] == state["snapshotRevision"]

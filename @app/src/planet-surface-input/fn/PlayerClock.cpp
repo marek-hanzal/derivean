@@ -91,7 +91,8 @@ void advancePlayerClock(PlanetSurfaceSessionState& session, std::uint64_t nowNan
     // A render observation never truncates a collision step. Pause seals the
     // last fractional interval and lets any backlog drain to that exact time.
     const auto boundary = session.playerStartNanoseconds ? MotionBoundary::Observation : MotionBoundary::TickEndpoint;
-    session.playerWorker->request({session.terrain, session.playerPlacementRevision, session.explorer,
+    session.playerWorker->request({session.terrain, session.planetState.grid->planetRadiusMeters,
+                                   session.playerPlacementRevision, session.explorer,
                                    beginSurfaceMotion(session.motion), target, boundary});
 }
 

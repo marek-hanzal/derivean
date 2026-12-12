@@ -46,7 +46,8 @@ bool verifyVoronoiGlobeStorage(const render::device::GraphicsDevice& graphicsDev
             return false;
         }
         if (!render::world::drawThermalGlobe(drawCommands, readbackTarget.colorTexture(), pipeline, textures,
-                                             storageBuffers, camera, aspectRatio, skyLayout, std::nullopt, &map,
+                                             storageBuffers, camera, aspectRatio, map.grid->planetRadiusMeters,
+                                             skyLayout, std::nullopt, &map,
                                              engine::camera::OrbitalDiagnosticOverlayMode::CellArea, showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
             storageBuffers.finishSubmission(false);
@@ -133,7 +134,7 @@ bool verifyVoronoiGlobeStorage(const render::device::GraphicsDevice& graphicsDev
             }
             const bool recorded = render::world::drawThermalGlobe(
                 cancelledCommands, readbackTarget.colorTexture(), pipeline, textures, storageBuffers, sphereCamera,
-                aspectRatio, skyLayout, std::nullopt, &encodedMap,
+                aspectRatio, encodedMap.grid->planetRadiusMeters, skyLayout, std::nullopt, &encodedMap,
                 engine::camera::OrbitalDiagnosticOverlayMode::CellArea, false);
             SDL_CancelGPUCommandBuffer(cancelledCommands);
             storageBuffers.finishSubmission(false);

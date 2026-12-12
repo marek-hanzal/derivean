@@ -102,7 +102,7 @@ class DiagnosticHud {
     void publishPlanetGenerationDiagnostics(const PlanetGenerationDiagnosticsReading& reading);
     bool initializePlanetSeedControls();
     std::optional<PlanetSeedStep> takePlanetSeedStep() noexcept;
-    void publishPlanetSize(double referenceRadiusMeters);
+    void publishPlanetSize(double planetRadiusMeters);
     void publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
                           const render::world::PlanetSurfaceMap& map, std::size_t localCellIndex,
                           bool hasPlanetEvents = false);

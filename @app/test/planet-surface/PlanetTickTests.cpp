@@ -35,6 +35,7 @@ bool verifyIndependentPlayer() {
         &initialMaterials->magmaOcean);
     const auto initialTemperature = session.surfaceMap.magmaTemperature.values;
     const auto initialMelt = session.surfaceMap.meltFraction.values;
+    const auto initialBuoyancy = session.surfaceMap.magmaBuoyancy.values;
     const auto initialVisualRevision = session.surfaceMap.visualRevision;
     session.hasLanded = true;
     session.controls.lookCaptured = true;
@@ -96,6 +97,7 @@ bool verifyIndependentPlayer() {
         session.planetState.materials != initialMaterials ||
         session.surfaceMap.visualRevision != initialVisualRevision ||
         session.surfaceMap.magmaTemperature.values != initialTemperature ||
+        session.surfaceMap.magmaBuoyancy.values != initialBuoyancy ||
         session.surfaceMap.meltFraction.values != initialMelt || !session.surfaceMap.solarEnergy.values.empty() ||
         !session.surfaceMap.solarEnergy.colors.empty()) {
         return false;
@@ -162,7 +164,9 @@ bool verifyPlanetPacingAndRollback() {
         return false;
     }
     if (session.timeline.completedTicks != 1 || session.worldRunIdentifier != 2 ||
+        session.surfaceMap.grid != session.planetState.grid || !surfaceObserverMatchesGrid(session) ||
         session.surfaceMap.magmaTemperature.values.size() != session.planetState.grid->totalCellCount ||
+        session.surfaceMap.magmaBuoyancy.values.size() != session.planetState.grid->totalCellCount ||
         session.surfaceMap.meltFraction.values.size() != session.planetState.grid->totalCellCount ||
         !areSimulationClocksEqual(session.planetState.clock, {2.0})) {
         return false;
@@ -184,6 +188,7 @@ bool verifyLiveSource(int frequency, SurfaceExplorer& explorer) {
     PlanetSurfaceSessionState session;
     PlayerMotionWorker playerWorker;
     session.playerWorker = &playerWorker;
+    session.planetState.grid = playerTestGrid();
     session.hasLanded = true;
     session.controls.lookCaptured = true;
     applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Live});
@@ -230,12 +235,13 @@ bool verifyPlanetTicks() {
     SurfaceExplorer slow, regular, fast;
     const bool independent = verifyIndependentPlayer();
     const bool atomic = verifyPlanetPacingAndRollback();
+    const bool gravity = verifySurfaceFreeFall();
     const bool replay = verifyLiveSource(30, slow) && verifyLiveSource(60, regular) && verifyLiveSource(144, fast) &&
                         slow.chartMeters == regular.chartMeters && slow.chartMeters == fast.chartMeters;
     const bool stationary =
         verifyJumpPreservesPlayer(false) && verifyJumpPreservesPlayer(true) && verifyPlacementDuringMotion();
-    std::printf("[planet-ticks] independent %d, atomic %d, replay %d, jump preserves player %d\n", independent, atomic,
-                replay, stationary);
-    return independent && atomic && replay && stationary;
+    std::printf("[planet-ticks] independent %d, atomic %d, gravity %d, replay %d, jump preserves player %d\n",
+                independent, atomic, gravity, replay, stationary);
+    return independent && atomic && gravity && replay && stationary;
 }
 } // namespace derivean::application::test

@@ -1,7 +1,7 @@
 #include "planet-surface-input/service/PlayerMotionWorker.hpp"
 
-#include "gravity/constant/StandardGravity.hpp"
-#include "planet/constant/PlanetConstants.hpp"
+#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
+#include "gravity/fn/GravityAt.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 
@@ -41,10 +41,9 @@ std::unique_ptr<PlayerMotionStep> PlayerMotionWorker::takeReady() {
 
 void PlayerMotionWorker::run(std::stop_token stop) {
     using namespace engine::surfaceExplorer;
-    constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
+    const double planetMassKilograms = simulation::astronomy::makeInitialOrbitConfiguration().earthMassKilograms;
     constexpr double horizonMeters =
         outerSurfaceChartExtentMeters - reanchorDistanceMeters - surfaceStreamAnchorStepMeters;
-    const double maximumAltitudeMeters = std::hypot(radiusMeters, horizonMeters) - radiusMeters - eyeHeightMeters;
     constexpr std::size_t movementStepsPerWake = 64;
     std::uint64_t terrainRevision = 0;
     for (;;) {
@@ -58,10 +57,15 @@ void PlayerMotionWorker::run(std::stop_token stop) {
             terrainRevision = step.terrain->revision;
         }
         try {
-            step.progress =
-                wakeSurfaceMotion(step.motion.timeline, step.explorer, collision_, {step.target, movementStepsPerWake},
-                                  radiusMeters, simulation::gravity::standardGravityMetersPerSecondSquared,
-                                  maximumAltitudeMeters, step.terrain.get(), step.boundary);
+            const double radiusMeters = step.planetRadiusMeters;
+            const double maximumAltitudeMeters =
+                std::hypot(radiusMeters, horizonMeters) - radiusMeters - eyeHeightMeters;
+            // Use the surface value for local motion, constant over a jump.
+            const double surfaceGravityMetersPerSecondSquared =
+                simulation::gravity::gravityAt(radiusMeters, planetMassKilograms);
+            step.progress = wakeSurfaceMotion(
+                step.motion.timeline, step.explorer, collision_, {step.target, movementStepsPerWake}, radiusMeters,
+                surfaceGravityMetersPerSecondSquared, maximumAltitudeMeters, step.terrain.get(), step.boundary);
         } catch (const std::exception& failure) {
             collision_.invalidateTerrain();
             std::fprintf(stderr, "[surface] Movement failed: %s\n", failure.what());

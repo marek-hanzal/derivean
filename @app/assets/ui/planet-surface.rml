@@ -94,7 +94,7 @@
                     <div id="surface-inspector-planet" class="surface-inspector-page" style="display: none;">
                         <div id="surface-planet-size" class="surface-inspector-section">
                             <div class="panel-heading">Planet size</div>
-                            <div class="metric-row"><span class="metric-label">Reference radius</span><span id="planet-reference-radius" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Planet radius</span><span id="planet-reference-radius" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Circumference</span><span id="planet-circumference" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Surface area</span><span id="planet-surface-area" class="metric-value"></span></div>
                         </div>
@@ -140,6 +140,7 @@
                     <div class="panel-heading">Map layers</div>
                     <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Reference sphere</button>
                     <button id="overlay-magma-temperature" class="time-jump-button map-layer-button">Potential temperature</button>
+                    <button id="overlay-magma-buoyancy" class="time-jump-button map-layer-button">Magma buoyancy</button>
                     <button id="overlay-melt-fraction" class="time-jump-button map-layer-button">Melt fraction</button>
                     <button id="overlay-solar-irradiance" class="time-jump-button map-layer-button">Solar irradiance</button>
                     <button id="overlay-solar-energy" class="time-jump-button map-layer-button">Solar energy · last step</button>

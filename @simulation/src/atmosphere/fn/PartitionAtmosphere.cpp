@@ -1,6 +1,6 @@
 #include "atmosphere/fn/PartitionAtmosphere.hpp"
 
-#include "gravity/constant/NewtonianGravitationalConstant.hpp"
+#include "gravity/fn/GravityAt.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -104,8 +104,7 @@ std::optional<InitialAtmosphere> partitionAtmosphere(const chemistry::ElementMas
         return std::nullopt;
     }
     const double radiusSquared = radiusMeters * radiusMeters;
-    const double acceleration = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
-                                planetMassKilograms / radiusSquared;
+    const double acceleration = gravity::gravityAt(radiusMeters, planetMassKilograms);
     const double kilogramsPerBar = 4.0 * std::numbers::pi * radiusSquared * pascalsPerBar / acceleration;
     if (!std::isfinite(kilogramsPerBar) || !(kilogramsPerBar > 0.0)) {
         return std::nullopt;
@@ -166,7 +165,8 @@ std::optional<InitialAtmosphere> partitionAtmosphere(const chemistry::ElementMas
                                      .surfacePressurePascals = sum * pascalsPerBar,
                                      .meanMolarMassKilogramsPerMole = mean,
                                      .equilibrationTemperatureKelvin = temperatureKelvin,
-                                     .oxygenFugacityOffsetLog10 = offsetFromIronWustiteLog10};
+                                     .oxygenFugacityOffsetLog10 = offsetFromIronWustiteLog10,
+                                     .columns = {}};
         }
         melt = nextMelt;
         mean = nextMean;

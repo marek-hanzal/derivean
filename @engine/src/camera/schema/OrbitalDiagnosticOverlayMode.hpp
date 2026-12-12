@@ -11,6 +11,7 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     SolarEnergy = 3U,
     MagmaTemperature = 4U,
     MeltFraction = 5U,
+    MagmaBuoyancy = 6U,
 };
 
 } // namespace derivean::engine::camera

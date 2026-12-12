@@ -5,7 +5,6 @@
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 
 namespace derivean::application {
 
@@ -38,7 +37,7 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
     if (!view.mapOpen && isGlobeExitLocked(stage)) {
         return "Finish generation and choose a landing site before entering the surface.";
     }
-    constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
+    const double radiusMeters = session.planetState.grid->planetRadiusMeters;
     if (navigation.opened != view.mapOpen) {
         const auto aspectRatio =
             input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight);

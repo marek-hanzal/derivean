@@ -10,7 +10,6 @@
 #include "planet-surface-astronomy/fn/ComputePlanetSkyObserverPosition.hpp"
 #include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
 #include "planet-surface-inspector/schema/PlanetSurfaceInspectorReading.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -26,7 +25,6 @@ namespace {
 using namespace engine::surfaceExplorer;
 using namespace simulation::time;
 using namespace simulation::chronology;
-constexpr double planetSurfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 
 } // namespace
 
@@ -34,15 +32,16 @@ std::size_t resolveExplorerCellIndex(const PlanetSurfaceSessionState& session) {
     if (!session.planetState.grid || session.planetState.grid->totalCellCount == 0U) {
         return 0U;
     }
-    const auto direction = surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters);
+    const auto direction = surfaceExplorerDirection(session.explorer, session.planetState.grid->planetRadiusMeters);
     return simulation::sphere::locateVoronoiCell(*session.planetState.grid, {direction.x, direction.y, direction.z});
 }
 
 SurfaceSkyObservation readPlanetSurfaceSky(const PlanetSurfaceSessionState& session) {
-    return observeSurfaceSky(session.planetState.astronomy,
-                             computePlanetSkyObserverPosition(session.explorer, *session.terrain, session.navigation,
-                                                              planetSurfaceRadiusMeters),
-                             planetSurfaceRadiusMeters);
+    const double radiusMeters = session.planetState.grid->planetRadiusMeters;
+    return observeSurfaceSky(
+        session.planetState.astronomy,
+        computePlanetSkyObserverPosition(session.explorer, *session.terrain, session.navigation, radiusMeters),
+        radiusMeters);
 }
 
 PlanetSessionStage resolveCurrentPlanetSessionStage(const PlanetSurfaceSessionState& session) {
@@ -53,17 +52,18 @@ PlanetSessionStage resolveCurrentPlanetSessionStage(const PlanetSurfaceSessionSt
 ProbedPlanetCell resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState& session,
                                                 PlanetSessionStage sessionStage) {
     const bool usesGlobePick = session.navigation.opened && sessionStage != PlanetSessionStage::Generating;
-    const glm::dvec3 probeDirection = usesGlobePick
-                                          ? session.navigation.pickedSurfaceDirection.value_or(
-                                                surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters))
-                                          : surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters);
+    const auto playerDirection =
+        surfaceExplorerDirection(session.explorer, session.planetState.grid->planetRadiusMeters);
+    const auto probeDirection =
+        usesGlobePick ? session.navigation.pickedSurfaceDirection.value_or(playerDirection) : playerDirection;
     return buildProbedPlanetCell(probeDirection, session.planetState);
 }
 
 render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionState& session, double realSeconds) {
+    const double radiusMeters = session.planetState.grid->planetRadiusMeters;
     const auto sky = readPlanetSurfaceSky(session);
-    const auto skyLayout = render::world::buildPlanetSpaceSkyLayout(
-        session.planetState.astronomy, sky.moon, sky.solarEclipse, sky.lunarEclipse, planetSurfaceRadiusMeters);
+    const auto skyLayout = render::world::buildPlanetSpaceSkyLayout(session.planetState.astronomy, sky.moon,
+                                                                    sky.solarEclipse, sky.lunarEclipse, radiusMeters);
     if (!session.inspector->visible()) {
         return skyLayout;
     }
@@ -72,7 +72,7 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
         .isSimulationPaused = !session.runningClock,
         .worldElapsedSimulationClock = session.timeline.confirmedClock,
     });
-    const auto playerDirection = surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters);
+    const auto playerDirection = surfaceExplorerDirection(session.explorer, radiusMeters);
     const auto playerCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(
         {playerDirection.x, playerDirection.y, playerDirection.z});
     const auto probedCell = resolveCurrentProbedPlanetCell(session, sessionStage);
@@ -126,8 +126,8 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
         session.inspector->publishPlanetSurfaceReadings({
             .playerDirection = playerDirection,
             .cellIndex = resolveExplorerCellIndex(session),
-            .groundElevationMeters = readSurfaceExplorerGroundElevationMeters(
-                session.explorer, planetSurfaceRadiusMeters, session.terrain.get()),
+            .groundElevationMeters =
+                readSurfaceExplorerGroundElevationMeters(session.explorer, radiusMeters, session.terrain.get()),
             .altitudeMeters = session.explorer.altitudeMeters,
             .verticalMetersPerSecond = session.explorer.radialVelocityMetersPerSecond,
             .cruiseMetersPerSecond = session.controls.cruiseMetersPerSecond,

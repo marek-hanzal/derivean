@@ -125,7 +125,7 @@ def verify_frames(binary, headless):
             assert "game_screenshot" in tools
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
             assert set(layers) == {"cell-area", "natural-surface", "solar-irradiance", "solar-energy",
-                                   "magma-temperature", "melt-fraction"}
+                                   "magma-temperature", "magma-buoyancy", "melt-fraction"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
             assert window_count(process) == int(not headless)
@@ -147,7 +147,7 @@ def verify_frames(binary, headless):
                           {"voronoi": True},
                           {"projection": "flat"}, {"layer": "solar-irradiance"},
                           {"layer": "solar-energy"}, {"layer": "magma-temperature"},
-                          {"layer": "melt-fraction"}, {"layer": "natural-surface"}]
+                          {"layer": "magma-buoyancy"}, {"layer": "melt-fraction"}, {"layer": "natural-surface"}]
             if headless:
                 client.call("game_set_view", {"inspectorPage": "planet"}, expect_error=True)
             else:

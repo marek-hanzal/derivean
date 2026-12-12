@@ -18,7 +18,6 @@
 #include "planet-surface/fn/ProcessPlanetSurfaceEvents.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "planet-surface/schema/PlanetSurfaceSessionState.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
@@ -41,7 +40,6 @@ namespace derivean::application {
 namespace {
 
 using namespace engine::surfaceExplorer;
-constexpr double planetSurfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 
 std::atomic_bool stopRequested = false;
 static_assert(std::atomic_bool::is_always_lock_free);
@@ -119,19 +117,18 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
         session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
         &session.planetState.materials->magmaOcean);
-    if (inspector.visible()) {
-        inspector.publishPlanetSize(planetSurfaceRadiusMeters);
-    }
+    inspector.publishPlanetSize(session.planetState.grid->planetRadiusMeters);
     if (launchMode == PlanetLaunchMode::GenerationInspector) {
         const float aspectRatio =
             input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight);
         session.navigation.opened = true;
         session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::MagmaTemperature;
         session.navigation.showRegionGrid = false;
-        centerSurfaceNavigationOn(session.navigation.camera,
-                                  surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters), aspectRatio);
+        centerSurfaceNavigationOn(
+            session.navigation.camera,
+            surfaceExplorerDirection(session.explorer, session.planetState.grid->planetRadiusMeters), aspectRatio);
         keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon,
-                                   planetSurfaceRadiusMeters);
+                                   session.planetState.grid->planetRadiusMeters);
         if (inspector.visible() && !inspector.planetSurfaceInspectorVisible()) {
             inspector.togglePlanetSurfaceInspector();
         }
@@ -198,8 +195,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         advanceLivePlanetClock(session, now);
         if (window) {
             auto destination = surfaceCameraPose(session);
-            if (teleport.applyCompleted(destination, planetSurfaceRadiusMeters, session.worldRunIdentifier,
-                                        session.terrain->revision)) {
+            if (teleport.applyCompleted(destination, session.planetState.grid->planetRadiusMeters,
+                                        session.worldRunIdentifier, session.terrain->revision)) {
                 session.explorer = destination;
                 placePlayerAtCurrentTime(session, now);
             }

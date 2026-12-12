@@ -30,6 +30,8 @@ namespace derivean::render::world {
         return selected(map.cellArea);
     case Mode::MagmaTemperature:
         return selected(map.magmaTemperature);
+    case Mode::MagmaBuoyancy:
+        return selected(map.magmaBuoyancy);
     case Mode::MeltFraction:
         return selected(map.meltFraction);
     case Mode::SolarIrradiance:

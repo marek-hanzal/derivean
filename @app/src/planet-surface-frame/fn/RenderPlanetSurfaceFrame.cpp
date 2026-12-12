@@ -3,10 +3,10 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
+#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
 #include "planet-surface-teleport/service/SurfaceTeleport.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -40,7 +40,10 @@ bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdenti
                         const SurfaceNavigation& navigation, const SurfaceRelief& relief,
                         const render::world::PlanetSurfaceMap& surfaceMap, const PlanetSurfaceInput& controls,
                         SurfaceTeleport& teleport, const render::world::SpaceSkyLayout& skyLayout) {
-    constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
+    if (!surfaceMap.grid) {
+        return SDL_SetError("The surface frame requires a planet grid");
+    }
+    const double radiusMeters = surfaceMap.grid->planetRadiusMeters;
     auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (commands == nullptr) {
         return false;

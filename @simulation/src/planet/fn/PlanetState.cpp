@@ -3,8 +3,8 @@
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "insolation/fn/IncidentSunlight.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/InitializePlanetMaterials.hpp"
+#include "planet/fn/SolvePlanetInterior.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -17,15 +17,14 @@ namespace {
 
 std::optional<PlanetState> evaluatePlanet(PlanetConfiguration configuration,
                                           std::shared_ptr<const sphere::VoronoiSphereGrid> grid,
+                                          std::shared_ptr<const PlanetMaterials> materials,
                                           time::SimulationClock target, const PlanetState* confirmed) {
     auto orbit = astronomy::makeInitialOrbitConfiguration();
     orbit.modernSolarCoronaDensityModel = astronomy::SolarCoronaDensityModel::PredictiveScienceEclipse2020;
     PlanetState candidate{};
     candidate.configuration = configuration;
     candidate.grid = std::move(grid);
-    candidate.materials =
-        confirmed ? confirmed->materials
-                  : initializePlanetMaterials(*candidate.grid, configuration.seed, orbit.earthMassKilograms);
+    candidate.materials = std::move(materials);
     if (!candidate.materials || candidate.materials->magmaOcean.cells.size() != candidate.grid->totalCellCount) {
         return std::nullopt;
     }
@@ -52,11 +51,17 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     if (level != sphere::standardPlanetarySubdivisionLevel && level != sphere::highDetailPlanetarySubdivisionLevel) {
         return std::nullopt;
     }
-    auto grid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(level, planetReferenceRadiusMeters);
+    auto solution =
+        solvePlanetInterior(configuration.seed, astronomy::makeInitialOrbitConfiguration().earthMassKilograms);
+    if (!solution) {
+        return std::nullopt;
+    }
+    auto grid = sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(level, solution->radiusMeters);
     if (!grid || grid->totalCellCount != sphere::computeIcosahedralCellCount(level)) {
         return std::nullopt;
     }
-    return evaluatePlanet(configuration, std::move(grid), {}, nullptr);
+    auto materials = initializePlanetMaterials(*grid, configuration.seed, std::move(*solution));
+    return evaluatePlanet(configuration, std::move(grid), std::move(materials), {}, nullptr);
 }
 
 std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::SimulationClock target) {
@@ -64,7 +69,7 @@ std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::Sim
         time::compareSimulationClocks(target, confirmed.clock) <= 0) {
         return std::nullopt;
     }
-    return evaluatePlanet(confirmed.configuration, confirmed.grid, target, &confirmed);
+    return evaluatePlanet(confirmed.configuration, confirmed.grid, confirmed.materials, target, &confirmed);
 }
 
 } // namespace derivean::simulation::planet

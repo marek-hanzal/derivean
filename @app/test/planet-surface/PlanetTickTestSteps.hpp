@@ -2,10 +2,40 @@
 
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
+#include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <thread>
 
 namespace derivean::application::test {
+
+inline auto playerTestGrid(double radiusMeters = 6'828'000.0) {
+    return simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+        simulation::sphere::coarsePlanetarySubdivisionLevel, radiusMeters);
+}
+
+inline bool surfaceObserverMatchesGrid(const PlanetSurfaceSessionState& session) {
+    // Reconstruct the camera from the geocentric and apparent Moon at a flat landing site.
+    const auto& center = session.planetState.astronomy.moon.earthCenteredPositionMeters;
+    const auto moon = readPlanetSurfaceSky(session).moon;
+    const double observedMeters = std::hypot(center.coordinateX - moon.distanceMeters * moon.directionUnit.coordinateX,
+                                             center.coordinateY - moon.distanceMeters * moon.directionUnit.coordinateY,
+                                             center.coordinateZ - moon.distanceMeters * moon.directionUnit.coordinateZ);
+    const double expectedMeters =
+        session.planetState.grid->planetRadiusMeters + engine::surfaceExplorer::eyeHeightMeters;
+    // Allow roundoff from subtracting lunar distances in double precision.
+    constexpr double toleranceMeters = 1.0e-6;
+    if (std::abs(observedMeters - expectedMeters) <= toleranceMeters) {
+        return true;
+    }
+    std::fprintf(stderr, "[planet-ticks] Observer %.12f m, expected %.12f m within %.1e m\n", observedMeters,
+                 expectedMeters, toleranceMeters);
+    return false;
+}
 
 inline bool drainPlanet(PlanetSurfaceSessionState& session) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);

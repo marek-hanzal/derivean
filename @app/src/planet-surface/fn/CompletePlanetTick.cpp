@@ -4,7 +4,6 @@
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -60,8 +59,7 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
                                    session.planetState.astronomy.planet.wrappedSpinPhaseRadians,
                                2.0 * std::numbers::pi);
         }
-        keepGlobeCameraOutsideMoon(navigation.camera, next.astronomy.moon,
-                                   simulation::planet::planetReferenceRadiusMeters);
+        keepGlobeCameraOutsideMoon(navigation.camera, next.astronomy.moon, next.grid->planetRadiusMeters);
     }
     const bool generating = !isPlanetGenerationComplete(timeline.confirmedClock);
     const bool enteringLivePlay = generating && isPlanetGenerationComplete(target);

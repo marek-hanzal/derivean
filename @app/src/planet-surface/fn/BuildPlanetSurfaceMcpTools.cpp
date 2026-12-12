@@ -10,7 +10,6 @@
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
@@ -21,7 +20,6 @@ namespace derivean::application {
 namespace {
 
 using TimeAction = orbit::DesktopTimeControl::Action;
-constexpr double planetSurfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 
 [[nodiscard]] PlanetCellMcpContext makePlanetCellMcpContext(const PlanetSurfaceSessionState& session) noexcept {
     return PlanetCellMcpContext{
@@ -45,7 +43,11 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "on reset and after steps longer than one mean solar day measured at the start of the step. "
             "liquidCore, magmaOcean and atmosphere report initial elementMassesKilograms. The probe reports local "
             "magma composition. magmaOcean includes silicate mass, enthalpy and mass-weighted mean potential "
-            "temperature. Atmospheric partial pressures are in Pa. Equilibration temperature and the "
+            "temperature. upperLayerBuoyancyMetersPerSecondSquared is positive outward at "
+            "magmaOcean.upperLayerDepthMeters. "
+            "game_get_planet_cell returns interiorLayers and atmosphereColumn for the selected column. "
+            "liquidCore is shared by the whole planet. Its temperature and pressure refer to its outer boundary. "
+            "Atmospheric partial pressures are in Pa. Equilibration temperature and the "
             "log10 oxygen fugacity offset from iron-wüstite describe the initial partition. "
             "These initial conditions persist without cooling. Surface temperature, relief evolution and "
             "tectonics have no model yet. "
@@ -81,7 +83,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .seed = session.planetState.configuration.seed,
                     .playerCellIndex = explorerCellIndex,
                     .playerGroundElevationMeters = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
-                        session.explorer, planetSurfaceRadiusMeters, session.terrain.get()),
+                        session.explorer, session.planetState.grid->planetRadiusMeters, session.terrain.get()),
                     .playerAltitudeMeters = session.explorer.altitudeMeters,
                     .runningClock = session.runningClock,
                     .computing = session.computing || session.advancing,

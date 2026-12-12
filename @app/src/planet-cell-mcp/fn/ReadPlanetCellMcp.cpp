@@ -1,6 +1,7 @@
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "planet-cell-mcp/fn/BuildPlanetColumnReadings.hpp"
 #include "planet-cell-mcp/fn/PlanetCellMcpReadings.hpp"
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
@@ -58,6 +59,9 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         neighbors.push_back(std::move(readings));
     }
     auto payload = buildPlanetCellMcpReadings(state, resolvedCellIndex);
+    if (const char* error = appendPlanetColumnReadings(payload, state, resolvedCellIndex)) {
+        return {{}, std::string(error)};
+    }
     payload["worldRunIdentifier"] = context.worldRunIdentifier;
     payload["snapshotRevision"] = context.snapshotRevision;
     payload["seed"] = std::to_string(state.configuration.seed);

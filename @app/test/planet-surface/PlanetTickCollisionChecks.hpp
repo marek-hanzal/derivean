@@ -4,7 +4,6 @@
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -14,6 +13,8 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
+#include <cmath>
+#include <cstdio>
 #include <glm/geometric.hpp>
 
 namespace derivean::application::test {
@@ -52,7 +53,7 @@ inline bool verifyJumpPreservesPlayer(bool highFall) {
     session.explorer.altitudeMeters = highFall ? 10'000.0 : surfaceVoxelHeightMeters;
     const auto initial = session.explorer;
     constexpr double year = simulation::chronology::secondsPerJulianYear;
-    if (readSurfaceExplorerGroundElevationMeters(initial, planetReferenceRadiusMeters, session.terrain.get()) != 0.0 ||
+    if (readSurfaceExplorerGroundElevationMeters(initial, grid->planetRadiusMeters, session.terrain.get()) != 0.0 ||
         requestPlanetAdvance(session, year)) {
         return false;
     }
@@ -63,10 +64,38 @@ inline bool verifyJumpPreservesPlayer(bool highFall) {
            session.explorer.radialVelocityMetersPerSecond == initial.radialVelocityMetersPerSecond;
 }
 
+inline bool verifySurfaceFreeFall() {
+    PlayerMotionWorker worker;
+    const auto check = [&](double radiusMeters, double expectedMetersPerSecond) {
+        PlanetSurfaceSessionState session;
+        session.playerWorker = &worker;
+        session.planetState.grid = playerTestGrid(radiusMeters);
+        session.explorer.altitudeMeters = 5.0;
+        session.hasLanded = true;
+        startPlayerClock(session, 0);
+        if (!runPlayerStep(session, SDL_NS_PER_SECOND / 4)) {
+            return false;
+        }
+        // The worker integrates vertical velocity as doubles across 32 steps, without ground contact.
+        constexpr double toleranceMetersPerSecond = 1.0e-12;
+        const double actualMetersPerSecond = session.explorer.radialVelocityMetersPerSecond;
+        if (std::abs(actualMetersPerSecond - expectedMetersPerSecond) <= toleranceMetersPerSecond) {
+            return true;
+        }
+        std::fprintf(stderr,
+                     "[planet-ticks] Fall at radius %.0f m gave %.15g m/s, expected %.15g m/s within %.1e m/s\n",
+                     radiusMeters, actualMetersPerSecond, expectedMetersPerSecond, toleranceMetersPerSecond);
+        return false;
+    };
+    // Decimal reference for -G M (0.25 s) / R², CODATA 2018 and the orbit's 5.9722e24 kg.
+    return check(6'400'000.0, -2.432876859130859375) && check(6'828'000.0, -2.1374356596292395385);
+}
+
 inline bool verifyPlacementDuringMotion() {
     PlayerMotionWorker worker;
     PlanetSurfaceSessionState session;
     session.playerWorker = &worker;
+    session.planetState.grid = playerTestGrid();
     session.hasLanded = true;
     session.controls.lookCaptured = true;
     session.runningClock = true;

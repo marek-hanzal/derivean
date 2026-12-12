@@ -7,7 +7,6 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 #include "planet-view/fn/PlanetView.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -25,7 +24,6 @@ namespace {
 using namespace simulation::time;
 using namespace simulation::chronology;
 using TimeAction = orbit::DesktopTimeControl::Action;
-constexpr double planetSurfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 // Only the desktop pacer reads wall time. Both rates have integral nanosecond
 // periods. A stalled frame leaves unsent pulses due on subsequent calls.
 constexpr std::uint64_t livePlanetTickNanoseconds = SDL_NS_PER_SECOND / 128;
@@ -100,7 +98,8 @@ void startPlayerGenerationSession(PlanetSurfaceSessionState& session, bool advan
     setPlanetLayer(session, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface);
     preparePlayerGenerationGlobe(session.window, session.viewport, *session.inspector, session.navigation,
                                  session.controls, *session.teleport, session.explorer,
-                                 session.planetState.astronomy.moon, planetSurfaceRadiusMeters, session.hasLanded);
+                                 session.planetState.astronomy.moon, session.planetState.grid->planetRadiusMeters,
+                                 session.hasLanded);
     if (advance) {
         static_cast<void>(requestPlanetAdvance(session, planetGenerationEnd.epochSeconds));
     }
@@ -125,6 +124,9 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     session.surfaceMap = std::move(map);
     ++session.nextSurfaceMapRevision;
     session.planetState = std::move(*initial);
+    if (session.inspector) {
+        session.inspector->publishPlanetSize(session.planetState.grid->planetRadiusMeters);
+    }
     session.teleport->cancel();
     session.benchmark = {};
     session.activeGenerationStepStart.reset();
@@ -140,7 +142,7 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     session.controls.jump = false;
     if (session.navigation.opened) {
         keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon,
-                                   planetSurfaceRadiusMeters);
+                                   session.planetState.grid->planetRadiusMeters);
     }
     session.runningClock = session.computing = session.failed = session.advancing = false;
     if (session.launchMode == PlanetLaunchMode::Player && session.window) {

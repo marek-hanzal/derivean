@@ -70,6 +70,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
             "magma-temperature and melt-fraction show the initial magma potential temperature and melt fraction. "
+            "magma-buoyancy shows top mantle radial buoyancy (m/s², positive outward). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
     }
@@ -100,7 +101,10 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "The cell and its neighbors report cell-mean solar irradiance (W/m²) and last-step energy (J/m²) "
             "before atmosphere or eclipses. Solar energy is null when solarEnergyIntervalSeconds is null. "
             "Initial magma readings include elementMassesKilograms, silicate mass (kg), enthalpy (J), "
-            "potential temperature (K) and melt fraction (0 to 1). The model has no cooling or surface temperature.",
+            "potential temperature (K) and melt fraction (0 to 1). The selected cell includes atmosphereColumn "
+            "and interiorLayers from the surface to the core boundary. Momentum vectors use planet-fixed Cartesian "
+            "axes (x, y, z) in kg·m/s. See game_get_state.liquidCore for the shared core. The model has no cooling "
+            "or surface temperature.",
             {{"cellIndex",
               {{"type", "integer"},
                {"minimum", 0},
@@ -148,7 +152,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                   {"description", "Cell geometry, instantaneous solar irradiance (W/m²), last-step solar energy "
                                   "(J/m²) or initial magma properties. Solar fields are cell means before atmosphere "
                                   "or eclipses. Magma fields give each cell's silicate mass (kg), enthalpy (J), "
-                                  "potential temperature (K) and melt fraction (0 to 1), held without cooling."}}},
+                                  "potential temperature (K), melt fraction (0 to 1) and "
+                                  "upperLayerBuoyancyMetersPerSecondSquared (m/s², positive outward)."}}},
                 {"order",
                  {{"type", "string"},
                   {"enum", {"descending", "ascending"}},

@@ -6,19 +6,18 @@
 
 namespace derivean::application::ui {
 
-void DiagnosticHud::publishPlanetSize(double referenceRadiusMeters) {
+void DiagnosticHud::publishPlanetSize(double planetRadiusMeters) {
     if (document_ == nullptr) {
         return;
     }
     constexpr double circumferencePerRadius = 2.0 * std::numbers::pi;
     constexpr double metersPerKilometer = 1000.0;
     constexpr double squareMetersPerMillionSquareKilometers = 1.0e12;
-    const double surfaceAreaSquareMeters = 4.0 * std::numbers::pi * referenceRadiusMeters * referenceRadiusMeters;
+    const double surfaceAreaSquareMeters = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
 
-    setDocumentElementNumber(*document_, "planet-reference-radius", "%.0f km",
-                             referenceRadiusMeters / metersPerKilometer);
+    setDocumentElementNumber(*document_, "planet-reference-radius", "%.0f km", planetRadiusMeters / metersPerKilometer);
     setDocumentElementNumber(*document_, "planet-circumference", "%.3f km",
-                             circumferencePerRadius * referenceRadiusMeters / metersPerKilometer);
+                             circumferencePerRadius * planetRadiusMeters / metersPerKilometer);
     setDocumentElementNumber(*document_, "planet-surface-area", "%.2f M km²",
                              surfaceAreaSquareMeters / squareMetersPerMillionSquareKilometers);
 }

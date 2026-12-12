@@ -129,7 +129,8 @@ target("derivean-gpu-tests")
         "src/planet-view/**.cpp", "src/planet-event-map/**.cpp", "src/planet-event-cluster/**.cpp",
         "src/planet-map-inspector/**.cpp", "src/planet-seed-controls/**.cpp",
         "src/planet-surface/fn/AdvancePlanetSurfaceTimeline.cpp",
-        "src/planet-surface/fn/CompletePlanetTick.cpp")
+        "src/planet-surface/fn/CompletePlanetTick.cpp",
+        "src/planet-surface/fn/PublishPlanetSurfaceFrame.cpp")
     add_includedirs("src", "test")
     add_deps("derivean-engine", "derivean-render")
     add_packages("libsdl3", "rmlui")

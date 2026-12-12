@@ -1,25 +1,11 @@
 #pragma once
 
+#include "atmosphere/schema/AtmosphereColumn.hpp"
 #include "chemistry/schema/ElementMasses.hpp"
 
-#include <array>
-#include <cstddef>
+#include <vector>
 
 namespace derivean::simulation::atmosphere {
-
-enum Gas : std::size_t {
-    molecularHydrogen,
-    water,
-    carbonMonoxide,
-    carbonDioxide,
-    molecularNitrogen,
-    molecularOxygen,
-    gasCount
-};
-
-inline constexpr std::array gasNames{"molecularHydrogen", "water",          "carbonMonoxide", "carbonDioxide",
-                                     "molecularNitrogen", "molecularOxygen"};
-static_assert(gasNames.size() == gasCount);
 
 struct InitialAtmosphere {
     chemistry::ElementMasses elements{};
@@ -29,6 +15,7 @@ struct InitialAtmosphere {
     // Conditions of the inherited chemical partition. No live surface temperature.
     double equilibrationTemperatureKelvin = 0.0;
     double oxygenFugacityOffsetLog10 = 0.0;
+    std::vector<AtmosphereColumn> columns; // One vertically integrated gas inventory per polygon.
 };
 
 } // namespace derivean::simulation::atmosphere

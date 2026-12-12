@@ -19,4 +19,11 @@ inline constexpr double referenceLiquidusKelvin = 2014.497;
 inline constexpr double specificHeatJoulesPerKilogramKelvin = 1000.0;
 inline constexpr double latentHeatJoulesPerKilogram = 400000.0;
 
+// Linearize liquid reference enthalpy at the mean potential temperature.
+// See MantleThermodynamics.hpp and docs/architecture.md, Mantle reference state.
+inline constexpr double liquidHeatCapacityJoulesPerKilogramKelvin = 2070.0;
+inline constexpr double liquidusEnthalpyJoulesPerKilogram =
+    specificHeatJoulesPerKilogramKelvin * (referenceLiquidusKelvin - referenceSolidusKelvin) +
+    latentHeatJoulesPerKilogram;
+
 } // namespace derivean::simulation::magma

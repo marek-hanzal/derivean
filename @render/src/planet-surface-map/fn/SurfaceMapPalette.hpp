@@ -6,30 +6,37 @@
 #include <array>
 #include <cmath>
 #include <glm/vec3.hpp>
+#include <utility>
 
 namespace derivean::render::world {
 
-// A whole solar day may illuminate every cell. Zero still denotes darkness.
-[[nodiscard]] inline double surfaceMapScaleMinimum(engine::camera::OrbitalDiagnosticOverlayMode mode,
-                                                   double minimum) noexcept {
+// Keep observed extrema intact. The legend and the cells share these display bounds.
+[[nodiscard]] inline std::pair<double, double> surfaceMapScaleBounds(engine::camera::OrbitalDiagnosticOverlayMode mode,
+                                                                     double minimum, double maximum) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    return mode == Mode::SolarEnergy || mode == Mode::MeltFraction ? 0.0 : minimum;
+    switch (mode) {
+    case Mode::MagmaBuoyancy: {
+        // Equal magnitudes in either direction must be equally far from neutral.
+        const double magnitude = std::max(std::abs(minimum), std::abs(maximum));
+        return {-magnitude, magnitude};
+    }
+    case Mode::MeltFraction:
+        return {0.0, 1.0};
+    case Mode::SolarIrradiance:
+        return {minimum, std::max(1600.0, maximum)};
+    case Mode::SolarEnergy:
+        // A whole solar day may illuminate every cell. Zero still denotes darkness.
+        return {0.0, maximum};
+    case Mode::NaturalSurface:
+    case Mode::CellArea:
+    case Mode::MagmaTemperature:
+        return {minimum, maximum};
+    }
+    return {minimum, maximum};
 }
 
 [[nodiscard]] inline double constantSurfaceMapFraction(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     return mode == engine::camera::OrbitalDiagnosticOverlayMode::SolarEnergy ? 0.0 : 0.5;
-}
-
-// Keep equal irradiance the same color across epochs. Expand only if a brighter
-// scenario exceeds the display range. This scale never limits the physical input.
-// Energy instead spans the actual peak of the displayed interval.
-[[nodiscard]] inline double surfaceMapScaleMaximum(engine::camera::OrbitalDiagnosticOverlayMode mode,
-                                                   double maximum) noexcept {
-    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    if (mode == Mode::MeltFraction) {
-        return 1.0;
-    }
-    return mode == Mode::SolarIrradiance ? std::max(1600.0, maximum) : maximum;
 }
 
 // Diagnostic display colors shared by the grid and legend. Magma uses the
@@ -52,6 +59,10 @@ namespace derivean::render::world {
         glm::vec3{104, 8, 34},   glm::vec3{193, 34, 23},   glm::vec3{252, 98, 16},
         glm::vec3{255, 187, 53}, glm::vec3{255, 249, 208},
     };
+    static constexpr std::array buoyancyColors{
+        glm::vec3{48, 86, 155},   glm::vec3{126, 179, 209}, glm::vec3{239, 239, 232},
+        glm::vec3{236, 164, 111}, glm::vec3{184, 67, 45},
+    };
     static constexpr std::array meltColors{
         glm::vec3{45, 48, 81},   glm::vec3{116, 49, 99},  glm::vec3{203, 61, 70},
         glm::vec3{244, 115, 40}, glm::vec3{255, 207, 82},
@@ -60,6 +71,8 @@ namespace derivean::render::world {
     switch (mode) {
     case Mode::MagmaTemperature:
         return magmaColors;
+    case Mode::MagmaBuoyancy:
+        return buoyancyColors;
     case Mode::MeltFraction:
         return meltColors;
     case Mode::SolarIrradiance:

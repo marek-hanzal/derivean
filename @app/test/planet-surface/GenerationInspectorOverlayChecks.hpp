@@ -5,10 +5,10 @@
 #include "planet-session/fn/BuildProbedPlanetCell.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -27,7 +27,21 @@ template <typename ElementLookup, typename ClickElement>
                                                    const ElementLookup& element, const ClickElement& clickElement) {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     using namespace render::world;
-    if (selectPlanetSurfaceMapLayer(map, Mode::MagmaTemperature) != &map.magmaTemperature ||
+    // Zero stays neutral for both uneven extrema and a uniformly neutral layer.
+    PlanetSurfaceMapLayer sample;
+    sample.values = {-2.0, 0.0, 1.0};
+    colorPlanetSurfaceMapLayer(sample, Mode::MagmaBuoyancy);
+    const auto neutral = glm::vec4{surfaceMapColor(0.5, Mode::MagmaBuoyancy), 1.0f};
+    if (sample.minimum != -2.0 || sample.maximum != 1.0 || sample.colors[1] != neutral ||
+        sample.colors[0] != glm::vec4{surfaceMapColor(0.0, Mode::MagmaBuoyancy), 1.0f} ||
+        sample.colors[2] != glm::vec4{surfaceMapColor(0.75, Mode::MagmaBuoyancy), 1.0f}) {
+        return false;
+    }
+    sample.values = {0.0};
+    colorPlanetSurfaceMapLayer(sample, Mode::MagmaBuoyancy);
+    if (sample.colors[0] != neutral || selectPlanetSurfaceMapLayer(map, Mode::MagmaBuoyancy) != &map.magmaBuoyancy ||
+        map.upperLayerDepthMeters != ocean.upperLayerDepthMeters ||
+        selectPlanetSurfaceMapLayer(map, Mode::MagmaTemperature) != &map.magmaTemperature ||
         selectPlanetSurfaceMapLayer(map, Mode::MeltFraction) != &map.meltFraction ||
         ocean.cells.size() != map.grid->totalCellCount || selectedCell >= ocean.cells.size()) {
         return false;
@@ -36,6 +50,7 @@ template <typename ElementLookup, typename ClickElement>
     for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
         const auto& cell = ocean.cells[index];
         if (map.magmaTemperature.values[index] != cell.potentialTemperatureKelvin ||
+            map.magmaBuoyancy.values[index] != cell.upperLayerBuoyancyMetersPerSecondSquared ||
             map.meltFraction.values[index] != cell.meltFraction || cell.meltFraction != 1.0 ||
             map.meltFraction.colors[index] != molten) {
             return false;
@@ -57,17 +72,23 @@ template <typename ElementLookup, typename ClickElement>
         hud.publishPlanetMap(true, mode, map, selectedCell);
         context.Update();
         return element(identifier)->IsClassSet("is-active") && element("surface-map-scale")->IsVisible(true) &&
-               element(identifier)->GetParentNode() == element("surface-map-layers") &&
-               element("surface-map-range")->GetInnerRML().empty();
+               element(identifier)->GetParentNode() == element("surface-map-layers");
     };
     const auto& cell = ocean.cells[selectedCell];
     return selectLayer("overlay-magma-temperature", Mode::MagmaTemperature) &&
+           element("surface-map-range")->GetInnerRML().empty() &&
            element("surface-map-scale-title")->GetInnerRML() == "Potential temperature" &&
            element("surface-map-minimum")->GetInnerRML() == std::format("{:.1f} K", *coldest) &&
            element("surface-map-maximum")->GetInnerRML() == std::format("{:.1f} K", *hottest) &&
            element("surface-map-here")->GetInnerRML() ==
                std::format("Cell {} · {:.1f} K", selectedCell, cell.potentialTemperatureKelvin) &&
+           selectLayer("overlay-magma-buoyancy", Mode::MagmaBuoyancy) &&
+           element("surface-map-scale-title")->GetInnerRML() == "Magma buoyancy · m/s²" &&
+           element("surface-map-range")->GetInnerRML() == std::format("Depth {:.0f} m", ocean.upperLayerDepthMeters) &&
+           element("surface-map-here")->GetInnerRML() ==
+               std::format("Cell {} · {:+.3g} m/s²", selectedCell, cell.upperLayerBuoyancyMetersPerSecondSquared) &&
            selectLayer("overlay-melt-fraction", Mode::MeltFraction) &&
+           element("surface-map-range")->GetInnerRML().empty() &&
            element("surface-map-scale-title")->GetInnerRML() == "Melt fraction" &&
            element("surface-map-minimum")->GetInnerRML() == "0%" &&
            element("surface-map-maximum")->GetInnerRML() == "100%" &&
@@ -81,13 +102,13 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     engine::surfaceExplorer::SurfaceExplorer& explorer, const SDL_Event& tabKey, const SDL_Event& centerDown,
     const SDL_Event& centerUp, ElementLookup&& element, ClickElement&& clickElement, ElementCenter&& elementCenter,
     BoxesSeparated&& boxesSeparatedVertically) {
-    constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
     const auto planet = simulation::planet::initializePlanet({.seed = reading.seed});
     if (!planet || !planet->grid || !planet->materials || planet->grid->totalCellCount != 10'242U) {
         return false;
     }
 
     const auto& grid = *planet->grid;
+    const double radiusMeters = grid.planetRadiusMeters;
     constexpr std::size_t selectedCell = 718U;
     const auto& direction = grid.cellDirections[selectedCell];
     reading.launchMode = PlanetLaunchMode::GenerationInspector;

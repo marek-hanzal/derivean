@@ -10,6 +10,7 @@ namespace derivean::application {
 
 struct PlayerMotionStep {
     std::shared_ptr<const engine::surfaceExplorer::SurfaceRelief> terrain;
+    double planetRadiusMeters;
     std::uint64_t placementRevision;
     engine::surfaceExplorer::SurfaceExplorer explorer;
     engine::surfaceExplorer::SurfaceMotionDraft motion;

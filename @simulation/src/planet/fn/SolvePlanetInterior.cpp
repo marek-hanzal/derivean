@@ -1,0 +1,79 @@
+#include "planet/fn/SolvePlanetInterior.hpp"
+
+#include "atmosphere/fn/PartitionAtmosphere.hpp"
+#include "chemistry/fn/InitialComposition.hpp"
+#include "interior/fn/MantleHydrostatics.hpp"
+#include "interior/fn/MantleThermodynamics.hpp"
+#include "magma/constant/InitialSilicate.hpp"
+#include "planet/constant/PlanetConstants.hpp"
+
+#include <cmath>
+#include <numbers>
+#include <numeric>
+#include <utility>
+
+namespace derivean::simulation::planet {
+
+std::optional<PlanetInterior> solvePlanetInterior(std::uint64_t seed, double planetMassKilograms) {
+    if (!(planetMassKilograms > magma::bulkSilicateMassKilograms && std::isfinite(planetMassKilograms))) {
+        return {};
+    }
+    const auto mantle = chemistry::initialPrimitiveMantle(magma::bulkSilicateMassKilograms, seed);
+    const auto metal = chemistry::initialLiquidCore(planetMassKilograms - magma::bulkSilicateMassKilograms);
+    const double coreMass = std::accumulate(metal.begin(), metal.end(), 0.0);
+    // Initial bracket only. The mean mantle density is bracketed broadly
+    // around that of a compressed liquid column. Verify both signs below.
+    const auto radiusForMeanDensity = [](double density) {
+        return std::cbrt(liquidCoreRadiusMeters * liquidCoreRadiusMeters * liquidCoreRadiusMeters +
+                         3.0 * magma::bulkSilicateMassKilograms / (4.0 * std::numbers::pi * density));
+    };
+    double lower = radiusForMeanDensity(5000.0);
+    double upper = radiusForMeanDensity(3000.0);
+    double lowerResidual = 0.0;
+    double upperResidual = 0.0;
+    double radius = lower;
+    for (unsigned iteration = 0; iteration < 56; ++iteration) {
+        auto gas = atmosphere::partitionAtmosphere(mantle, planetMassKilograms, radius);
+        if (!gas) {
+            return {};
+        }
+        chemistry::ElementMasses retained{};
+        for (std::size_t element = 0; element < mantle.size(); ++element) {
+            retained[element] = mantle[element] - gas->elements[element];
+        }
+        const double retainedMass = std::accumulate(retained.begin(), retained.end(), 0.0);
+        const auto surface = interior::surfaceState(coreMass + retainedMass, gas->surfacePressurePascals,
+                                                    magma::initialMeanPotentialTemperatureKelvin);
+        const auto base = interior::descend(surface, radius, liquidCoreRadiusMeters);
+        const double residual = base.enclosedMassKilograms - coreMass;
+        if (!(base.enclosedMassKilograms > 0.0 && std::isfinite(residual))) {
+            return {};
+        }
+        if (std::abs(residual) <= 1.0e-14 * retainedMass) {
+            const double pressure =
+                interior::evaluateMelt(base.densityKilogramsPerCubicMeter, base.temperatureKelvin).pressurePascals;
+            if (!(pressure > gas->surfacePressurePascals && pressure <= 140.0e9)) {
+                return {};
+            }
+            const interior::LiquidCore core{metal, liquidCoreRadiusMeters, pressure,
+                                            initialCoreBoundaryTemperatureKelvin};
+            return PlanetInterior{radius, core, retained, std::move(*gas)};
+        }
+        if ((iteration == 0 && residual < 0.0) || (iteration == 1 && residual > 0.0)) {
+            return {};
+        }
+        if (residual > 0.0) {
+            lower = radius;
+            lowerResidual = residual;
+        } else {
+            upper = radius;
+            upperResidual = residual;
+        }
+        // Regula falsi. Each trial recomputes gas pressure and retained melt
+        // together. No trial geometry is published or cached.
+        radius = iteration == 0 ? upper : lower + (upper - lower) * lowerResidual / (lowerResidual - upperResidual);
+    }
+    return {};
+}
+
+} // namespace derivean::simulation::planet

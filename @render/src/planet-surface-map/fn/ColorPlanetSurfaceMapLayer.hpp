@@ -8,8 +8,8 @@
 
 namespace derivean::render::world {
 
-inline void colorSequentialPlanetSurfaceMapLayer(PlanetSurfaceMapLayer& layer,
-                                                 engine::camera::OrbitalDiagnosticOverlayMode mode) {
+inline void colorPlanetSurfaceMapLayer(PlanetSurfaceMapLayer& layer,
+                                       engine::camera::OrbitalDiagnosticOverlayMode mode) {
     layer.colors.resize(layer.values.size());
     if (layer.values.empty()) {
         layer.minimum = 0.0;
@@ -19,8 +19,7 @@ inline void colorSequentialPlanetSurfaceMapLayer(PlanetSurfaceMapLayer& layer,
     const auto [minimumValue, maximumValue] = std::ranges::minmax(layer.values);
     layer.minimum = minimumValue;
     layer.maximum = maximumValue;
-    const double lowerBound = surfaceMapScaleMinimum(mode, minimumValue);
-    const double upperBound = surfaceMapScaleMaximum(mode, maximumValue);
+    const auto [lowerBound, upperBound] = surfaceMapScaleBounds(mode, minimumValue, maximumValue);
     for (std::size_t cellIndex = 0U; cellIndex < layer.values.size(); ++cellIndex) {
         const double fraction = upperBound > lowerBound
                                     ? (layer.values[cellIndex] - lowerBound) / (upperBound - lowerBound)

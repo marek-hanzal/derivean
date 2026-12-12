@@ -1,7 +1,6 @@
 #include "SimulationTestSupport.hpp"
 #include "insolation/fn/ProjectedSunlitSolidAngle.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -46,7 +45,7 @@ void checkIncidentPower(int& failures, const planet::PlanetState& state) {
                           normalFlux * 1.0e-11, "W/m²");
     const double powerWatts = std::inner_product(flux.begin(), flux.end(), areas.begin(), 0.0);
     const double expectedWatts =
-        normalFlux * std::numbers::pi * planet::planetReferenceRadiusMeters * planet::planetReferenceRadiusMeters;
+        normalFlux * std::numbers::pi * state.grid->planetRadiusMeters * state.grid->planetRadiusMeters;
     requireSimulationNear(failures, "Sum of cell powers equals projected disk power", powerWatts, expectedWatts,
                           expectedWatts * 1.0e-11, "W");
 }
@@ -92,12 +91,20 @@ int runPlanetStateTests() {
         return failures;
     }
     for (const auto* state : {&*initial, &*alternate}) {
+        const auto afterTick = planet::advancePlanet(*state, {1.0});
+        requireSimulationCondition(failures,
+                                   afterTick && state->materials && afterTick->materials == state->materials &&
+                                       !state->materials->magmaOcean.layers.empty() &&
+                                       state->materials->magmaOcean.layers.front().cells.size() ==
+                                           state->grid->totalCellCount &&
+                                       state->materials->atmosphere.columns.size() == state->grid->totalCellCount,
+                                   "A time step shares the immutable inventory on the selected grid");
         checkIncidentPower(failures, *state);
         checkIncidentEnergy(failures, *state);
         const auto& areas = state->grid->cellAreasSquareMeters;
         const double total = std::accumulate(areas.begin(), areas.end(), 0.0);
-        constexpr double expected =
-            4.0 * std::numbers::pi * planet::planetReferenceRadiusMeters * planet::planetReferenceRadiusMeters;
+        const double expected =
+            4.0 * std::numbers::pi * state->grid->planetRadiusMeters * state->grid->planetRadiusMeters;
         requireSimulationNear(failures, "Sum of Voronoi areas on reference sphere", total, expected, expected * 1.0e-11,
                               "square metres");
     }

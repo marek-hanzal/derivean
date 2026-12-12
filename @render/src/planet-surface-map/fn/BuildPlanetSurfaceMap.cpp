@@ -9,7 +9,7 @@ namespace derivean::render::world {
 PlanetSurfaceMapLayer buildSolarIrradianceLayer(std::span<const double> wattsPerSquareMeter) {
     PlanetSurfaceMapLayer layer;
     layer.values.assign(wattsPerSquareMeter.begin(), wattsPerSquareMeter.end());
-    colorSequentialPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::SolarIrradiance);
+    colorPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::SolarIrradiance);
     return layer;
 }
 
@@ -17,7 +17,7 @@ PlanetSurfaceMapLayer buildSolarEnergyLayer(std::span<const double> joulesPerSqu
     PlanetSurfaceMapLayer layer;
     layer.durationSeconds = durationSeconds;
     layer.values.assign(joulesPerSquareMeter.begin(), joulesPerSquareMeter.end());
-    colorSequentialPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::SolarEnergy);
+    colorPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::SolarEnergy);
     return layer;
 }
 
@@ -34,6 +34,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere:
         .solarIrradiance = buildSolarIrradianceLayer(wattsPerSquareMeter),
         .solarEnergy = {},
         .magmaTemperature = {},
+        .magmaBuoyancy = {},
         .meltFraction = {},
     };
     if (surfaceMap.grid) {
@@ -43,18 +44,22 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere:
         for (const double areaSquareMeters : surfaceMap.grid->cellAreasSquareMeters) {
             layer.values.push_back(areaSquareMeters / squareMetersPerSquareKilometer);
         }
-        colorSequentialPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::CellArea);
+        colorPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::CellArea);
     }
     if (surfaceMap.grid && magmaOcean && magmaOcean->cells.size() == surfaceMap.grid->totalCellCount) {
+        surfaceMap.upperLayerDepthMeters = magmaOcean->upperLayerDepthMeters;
         surfaceMap.magmaTemperature.values.reserve(magmaOcean->cells.size());
+        surfaceMap.magmaBuoyancy.values.reserve(magmaOcean->cells.size());
         surfaceMap.meltFraction.values.reserve(magmaOcean->cells.size());
         for (const auto& cell : magmaOcean->cells) {
             surfaceMap.magmaTemperature.values.push_back(cell.potentialTemperatureKelvin);
+            surfaceMap.magmaBuoyancy.values.push_back(cell.upperLayerBuoyancyMetersPerSecondSquared);
             surfaceMap.meltFraction.values.push_back(cell.meltFraction);
         }
         using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-        colorSequentialPlanetSurfaceMapLayer(surfaceMap.magmaTemperature, Mode::MagmaTemperature);
-        colorSequentialPlanetSurfaceMapLayer(surfaceMap.meltFraction, Mode::MeltFraction);
+        colorPlanetSurfaceMapLayer(surfaceMap.magmaTemperature, Mode::MagmaTemperature);
+        colorPlanetSurfaceMapLayer(surfaceMap.magmaBuoyancy, Mode::MagmaBuoyancy);
+        colorPlanetSurfaceMapLayer(surfaceMap.meltFraction, Mode::MeltFraction);
     }
     return surfaceMap;
 }

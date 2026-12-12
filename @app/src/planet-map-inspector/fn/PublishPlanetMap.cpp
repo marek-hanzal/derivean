@@ -32,6 +32,8 @@ std::string formatCellValue(Mode mode, double value) {
     switch (mode) {
     case Mode::MagmaTemperature:
         return std::format("{:.1f} K", value);
+    case Mode::MagmaBuoyancy:
+        return std::format("{:+.3g} m/s²", value);
     case Mode::MeltFraction:
         return std::format("{:.1f}%", value * 100.0);
     case Mode::SolarEnergy:
@@ -70,7 +72,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     }
     for (const auto& selector : orbitalOverlaySelectors) {
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
-            if (selector.overlayMode == Mode::MagmaTemperature || selector.overlayMode == Mode::MeltFraction) {
+            if (selector.overlayMode == Mode::MagmaTemperature || selector.overlayMode == Mode::MeltFraction ||
+                selector.overlayMode == Mode::MagmaBuoyancy) {
                 const bool available = render::world::selectPlanetSurfaceMapLayer(map, selector.overlayMode) != nullptr;
                 button->SetProperty("display", available ? "block" : "none");
             }
@@ -81,9 +84,13 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         return;
     }
 
-    const double lowerBound = render::world::surfaceMapScaleMinimum(mode, layer->minimum);
-    const double upperBound = render::world::surfaceMapScaleMaximum(mode, layer->maximum);
-    if (mode == Mode::MagmaTemperature || mode == Mode::MeltFraction) {
+    const auto [lowerBound, upperBound] = render::world::surfaceMapScaleBounds(mode, layer->minimum, layer->maximum);
+    if (mode == Mode::MagmaBuoyancy) {
+        setDocumentElementText(document, "surface-map-scale-title", "Magma buoyancy · m/s²");
+        setDocumentElementNumber(document, "surface-map-range", "Depth %.0f m", map.upperLayerDepthMeters);
+        setDocumentElementNumber(document, "surface-map-minimum", "Inward %+.3g", lowerBound);
+        setDocumentElementNumber(document, "surface-map-maximum", "Outward %+.3g", upperBound);
+    } else if (mode == Mode::MagmaTemperature || mode == Mode::MeltFraction) {
         const bool temperature = mode == Mode::MagmaTemperature;
         setDocumentElementText(document, "surface-map-scale-title",
                                temperature ? "Potential temperature" : "Melt fraction");
