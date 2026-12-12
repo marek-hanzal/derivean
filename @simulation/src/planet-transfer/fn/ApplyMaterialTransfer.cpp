@@ -90,7 +90,7 @@ std::shared_ptr<const PlanetMaterials> applyMaterialTransfer(const PlanetMateria
     }
     auto updated = std::make_shared<PlanetMaterials>(materials);
     updated->inventory = std::make_shared<const world::MaterialInventory>(std::move(*candidate));
-    if (!magma::refreshMagmaOcean(updated->magmaOcean, *updated->inventory) || !chemicalBalance(*updated)) {
+    if (!magma::refreshMagmaOcean(updated->magmaOcean, *updated->inventory) || !chemicalBalanceAfterRefresh(*updated)) {
         return {};
     }
     return updated;

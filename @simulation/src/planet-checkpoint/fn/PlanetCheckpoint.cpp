@@ -79,7 +79,7 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     state.materials = materials;
     validate(state, checkpoint.revision, checkpoint.completedTicks);
     require(magma::refreshMagmaOcean(materials->magmaOcean, *materials->inventory), "Cannot rebuild silicate readings");
-    require(chemicalBalance(*materials).has_value(), "Inconsistent planetary chemistry");
+    require(chemicalBalanceAfterRefresh(*materials).has_value(), "Inconsistent planetary chemistry");
     auto restored = evaluatePlanet(state.configuration, state.grid, state.materials, state.clock, nullptr);
     require(restored.has_value(), "Cannot rebuild checkpoint sky");
     restored->incidentSolarEnergy = std::move(state.incidentSolarEnergy);

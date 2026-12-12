@@ -43,7 +43,7 @@ bool readPrecursor(const formation::PrecursorBody& body, ChemicalBalance::AtomMo
 // Inspect the whole directory independently of the radial reduction. The current
 // thermal law only accounts for stationary silicate in the declared pressure layers.
 // An additional owner must never disappear into the tolerance of a global sum.
-bool matchesInventory(const world::MaterialInventory& inventory, const magma::MagmaOcean& ocean) {
+bool coversAllOwners(const world::MaterialInventory& inventory, const magma::MagmaOcean& ocean) {
     for (const auto& entry : inventory.movingParts) {
         if (!entry.second.portions.empty()) {
             return false;
@@ -58,21 +58,31 @@ bool matchesInventory(const world::MaterialInventory& inventory, const magma::Ma
         }
         covered[layer.radialIndex] = true;
     }
-    // Reduce by recipe within each plane. A planetary sum can overflow the
-    // fixed-point range of one portion. Project before summing, as in the map.
-    std::vector<double> masses(inventory.compositions.size());
-    chemistry::ElementMasses elements{};
+
     for (std::uint32_t block = 0; block <= world::centerBlock; ++block) {
         for (std::uint32_t plane = 0; plane < world::intervalCount(grid, block, 2); ++plane) {
-            const auto stored = world::readBlock(inventory, block, plane);
-            const bool expected = block != world::centerBlock && covered[plane];
-            if (!stored || stored->portions.empty()) {
-                if (expected) {
-                    return false;
-                }
+            if (block != world::centerBlock && covered[plane]) {
                 continue;
             }
-            if (!expected) {
+            if (const auto stored = world::readBlock(inventory, block, plane); stored && !stored->portions.empty()) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// The save boundary takes a snapshot without rebuilding its pressure layers.
+// Independently verify its stored recipes before replacing the destination.
+bool matchesReducedElements(const world::MaterialInventory& inventory, const magma::MagmaOcean& ocean) {
+    // A planetary sum can overflow the fixed-point range of one portion.
+    // Project before summing, as in the map, and group by recipe within each plane.
+    std::vector<double> masses(inventory.compositions.size());
+    chemistry::ElementMasses elements{};
+    for (const auto& layer : ocean.layers) {
+        for (std::uint32_t block = 0; block < world::centerBlock; ++block) {
+            const auto stored = world::readBlock(inventory, block, layer.radialIndex);
+            if (!stored || stored->portions.empty()) {
                 return false;
             }
             for (const auto& portion : stored->portions) {
@@ -102,8 +112,16 @@ bool matchesInventory(const world::MaterialInventory& inventory, const magma::Ma
 } // namespace
 
 std::optional<ChemicalBalance> chemicalBalance(const PlanetMaterials& materials) {
+    auto result = chemicalBalanceAfterRefresh(materials);
+    if (!result || !matchesReducedElements(*materials.inventory, materials.magmaOcean)) {
+        return {};
+    }
+    return result;
+}
+
+std::optional<ChemicalBalance> chemicalBalanceAfterRefresh(const PlanetMaterials& materials) {
     auto result = chemistryFromReadings(materials);
-    if (!result || !matchesInventory(*materials.inventory, materials.magmaOcean)) {
+    if (!result || !coversAllOwners(*materials.inventory, materials.magmaOcean)) {
         return {};
     }
     return result;

@@ -25,6 +25,7 @@ void checkCoverage(int& failures, const planet::PlanetMaterials& original) {
         candidate.inventory = stock;
         requireSimulationCondition(failures,
                                    world::assignMaterial(*stock, address, std::span(&extra, 1)) &&
+                                       !planet::chemicalBalanceAfterRefresh(candidate) &&
                                        !planet::chemicalBalance(candidate),
                                    "A portion outside the pressure layers cannot escape the inventory balance");
     }
@@ -33,6 +34,7 @@ void checkCoverage(int& failures, const planet::PlanetMaterials& original) {
     world::MovingPart moving{{extra}, {{}, {}, {}, {{{}, 1., {{0}}}}}, {1., {}}, {}};
     requireSimulationCondition(failures,
                                world::assignMaterial(*stock, center, {}) && world::assignPart(*stock, {8, 2}, moving) &&
+                                   !planet::chemicalBalanceAfterRefresh(candidate) &&
                                    !planet::chemicalBalance(candidate),
                                "A moving owner cannot escape the inventory balance");
     stock = std::make_shared<world::MaterialInventory>(*original.inventory);
