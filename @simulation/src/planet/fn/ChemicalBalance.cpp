@@ -4,6 +4,9 @@
 #include "atmosphere/fn/GasColumnMoles.hpp"
 #include "atmosphere/fn/GasElements.hpp"
 #include "chemistry/fn/OxideAmounts.hpp"
+#include "magma/fn/SilicateInventory.hpp"
+#include "world-balance/fn/Quantities.hpp"
+#include "world-volume/fn/Coordinates.hpp"
 
 #include <cmath>
 #include <numeric>
@@ -37,9 +40,76 @@ bool readPrecursor(const formation::PrecursorBody& body, ChemicalBalance::AtomMo
     return true;
 }
 
+// Inspect the whole directory independently of the radial reduction. The current
+// thermal law only accounts for stationary silicate in the declared pressure layers.
+// An additional owner must never disappear into the tolerance of a global sum.
+bool matchesInventory(const world::MaterialInventory& inventory, const magma::MagmaOcean& ocean) {
+    for (const auto& entry : inventory.movingParts) {
+        if (!entry.second.portions.empty()) {
+            return false;
+        }
+    }
+    const auto& grid = *inventory.grid;
+    const auto count = world::intervalCount(grid, 0, 2);
+    std::vector<bool> covered(count);
+    for (const auto& layer : ocean.layers) {
+        if (layer.radialIndex >= count || covered[layer.radialIndex]) {
+            return false;
+        }
+        covered[layer.radialIndex] = true;
+    }
+    // Reduce by recipe within each plane. A planetary sum can overflow the
+    // fixed-point range of one portion. Project before summing, as in the map.
+    std::vector<double> masses(inventory.compositions.size());
+    chemistry::ElementMasses elements{};
+    for (std::uint32_t block = 0; block <= world::centerBlock; ++block) {
+        for (std::uint32_t plane = 0; plane < world::intervalCount(grid, block, 2); ++plane) {
+            const auto stored = world::readBlock(inventory, block, plane);
+            const bool expected = block != world::centerBlock && covered[plane];
+            if (!stored || stored->portions.empty()) {
+                if (expected) {
+                    return false;
+                }
+                continue;
+            }
+            if (!expected) {
+                return false;
+            }
+            for (const auto& portion : stored->portions) {
+                if (portion.composition >= masses.size() || portion.balance.mass <= 0) {
+                    return false;
+                }
+                masses[portion.composition] += world::massKilograms(portion.balance);
+            }
+            for (std::size_t recipe = 0; recipe < masses.size(); ++recipe) {
+                if (masses[recipe] == 0.) {
+                    continue;
+                }
+                const auto fractions = magma::silicateFractions(inventory.compositions[recipe]);
+                if (!fractions) {
+                    return false;
+                }
+                for (std::size_t index = 0; index < elements.size(); ++index) {
+                    elements[index] += masses[recipe] * (*fractions)[index];
+                }
+                masses[recipe] = 0.;
+            }
+        }
+    }
+    return std::equal(elements.begin(), elements.end(), ocean.elements.begin(), closes);
+}
+
 } // namespace
 
-std::optional<ChemicalBalance> chemicalBalance(const PlanetMaterials& materials) noexcept {
+std::optional<ChemicalBalance> chemicalBalance(const PlanetMaterials& materials) {
+    auto result = chemistryFromReadings(materials);
+    if (!result || !matchesInventory(*materials.inventory, materials.magmaOcean)) {
+        return {};
+    }
+    return result;
+}
+
+std::optional<ChemicalBalance> chemistryFromReadings(const PlanetMaterials& materials) noexcept {
     const auto& target = materials.preImpact.target;
     const auto& impactor = materials.preImpact.impactor;
     const auto& rock = materials.magmaOcean;

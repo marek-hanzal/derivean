@@ -20,7 +20,7 @@ namespace derivean::simulation::planet {
 }
 
 [[nodiscard]] inline nlohmann::json describeChemistry(const PlanetMaterials& materials) {
-    const auto balance = chemicalBalance(materials);
+    const auto balance = chemistryFromReadings(materials);
     if (!balance) {
         return nullptr;
     }

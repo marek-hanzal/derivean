@@ -4,8 +4,45 @@
 #include "planet/fn/AssemblePlanet.hpp"
 #include "planet/fn/ChemicalBalance.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
+#include "world-body/fn/Placement.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 namespace derivean::simulation::test {
+
+namespace {
+
+void checkCoverage(int& failures, const planet::PlanetMaterials& original) {
+    auto candidate = original;
+    const auto& grid = *original.inventory->grid;
+    const auto source = world::columnAddress(grid, original.magmaOcean.layers.front().radialIndex, 0);
+    const auto view = world::materialAt(*original.inventory, source);
+    world::MaterialContribution extra{world::definitionAt(view, 0).identity, view.portions.front()};
+    extra.portion.identifier = 0;
+    const world::VolumeAddress center{world::centerBlock, {1, 1, 1}};
+    const auto outside = world::columnAddress(grid, source.root[2] + 1, 0);
+    for (const auto& address : {outside, center}) {
+        auto stock = std::make_shared<world::MaterialInventory>(*original.inventory);
+        candidate.inventory = stock;
+        requireSimulationCondition(failures,
+                                   world::assignMaterial(*stock, address, std::span(&extra, 1)) &&
+                                       !planet::chemicalBalance(candidate),
+                                   "A portion outside the pressure layers cannot escape the inventory balance");
+    }
+    auto stock = std::make_shared<world::MaterialInventory>(*original.inventory);
+    candidate.inventory = stock;
+    world::MovingPart moving{{extra}, {{}, {}, {}, {{{}, 1., {{0}}}}}, {1., {}}, {}};
+    requireSimulationCondition(failures,
+                               world::assignMaterial(*stock, center, {}) && world::assignPart(*stock, {8, 2}, moving) &&
+                                   !planet::chemicalBalance(candidate),
+                               "A moving owner cannot escape the inventory balance");
+    stock = std::make_shared<world::MaterialInventory>(*original.inventory);
+    candidate.inventory = stock;
+    stock->compositions.front().massFractions = {{"iron", 1.}};
+    requireSimulationCondition(failures, !planet::chemicalBalance(candidate),
+                               "Stale readings cannot authorize saving a changed recipe");
+}
+
+} // namespace
 
 int runPlanetChemistryTests() {
     int failures = 0;
@@ -13,6 +50,7 @@ int runPlanetChemistryTests() {
     auto solution = planet::solvePlanetInterior(history).value();
     const auto assembly = planet::assemblePlanet(solution, 3).value();
     const auto& original = *assembly.materials;
+    checkCoverage(failures, original);
     const auto balance = planet::chemicalBalance(original).value();
     const auto& recipe = original.inventory->compositions.front();
     const auto local = planet::portionOxygenPerKilogram(magma::retainedSilicateIdentity(), recipe).value();
