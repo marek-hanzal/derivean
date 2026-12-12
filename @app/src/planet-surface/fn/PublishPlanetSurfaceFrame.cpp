@@ -40,7 +40,7 @@ std::size_t resolveExplorerCellIndex(const PlanetSurfaceSessionState& session) {
 
 SurfaceSkyObservation readPlanetSurfaceSky(const PlanetSurfaceSessionState& session) {
     return observeSurfaceSky(session.planetState.astronomy,
-                             computePlanetSkyObserverPosition(session.explorer, session.terrain, session.navigation,
+                             computePlanetSkyObserverPosition(session.explorer, *session.terrain, session.navigation,
                                                               planetSurfaceRadiusMeters),
                              planetSurfaceRadiusMeters);
 }
@@ -94,12 +94,12 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
                                            realSeconds);
     session.inspector->publishPlanetSurfaceOverlay(
         session.navigation.opened, session.controls.lookCaptured, session.runningClock,
-        session.computing || session.advancing, session.failed,
+        session.computing && !session.runningClock, session.failed,
         isPlanetGenerationComplete(session.timeline.confirmedClock),
         session.advancing && isPlanetGenerationComplete(session.timeline.confirmedClock)
             ? computeSimulationClockDifferenceSeconds(session.timeline.targetClock, session.timeline.confirmedClock)
             : 0.0,
-        sessionStage, session.launchMode, session.controls.movementBlocksAdvance);
+        sessionStage, session.launchMode);
 
     GenerationBenchmarkMetrics liveBenchmark = session.benchmark;
     if (session.activeGenerationStepStart && session.computing &&
@@ -117,7 +117,7 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
         .generationProgressFraction = computePlanetGenerationProgressFraction(session.timeline.confirmedClock),
         .seed = session.planetState.configuration.seed,
         .navigationOpen = session.navigation.opened,
-        .computing = session.computing || session.advancing,
+        .computing = session.computing && !session.runningClock,
         .failed = session.failed,
         .benchmark = liveBenchmark,
         .probedCell = probedCell,
@@ -126,8 +126,8 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
         session.inspector->publishPlanetSurfaceReadings({
             .playerDirection = playerDirection,
             .cellIndex = resolveExplorerCellIndex(session),
-            .groundElevationMeters =
-                readSurfaceExplorerGroundElevationMeters(session.explorer, planetSurfaceRadiusMeters, &session.terrain),
+            .groundElevationMeters = readSurfaceExplorerGroundElevationMeters(
+                session.explorer, planetSurfaceRadiusMeters, session.terrain.get()),
             .altitudeMeters = session.explorer.altitudeMeters,
             .verticalMetersPerSecond = session.explorer.radialVelocityMetersPerSecond,
             .cruiseMetersPerSecond = session.controls.cruiseMetersPerSecond,

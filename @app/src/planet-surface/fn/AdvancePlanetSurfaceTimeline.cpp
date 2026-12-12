@@ -3,16 +3,17 @@
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
+#include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
-#include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <exception>
 #include <utility>
@@ -27,38 +28,31 @@ using TimeAction = orbit::DesktopTimeControl::Action;
 constexpr double planetSurfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 // Only the desktop pacer reads wall time. Both rates have integral nanosecond
 // periods. A stalled frame leaves unsent pulses due on subsequent calls.
-constexpr std::uint64_t playerTickNanoseconds = SDL_NS_PER_SECOND / 128;
+constexpr std::uint64_t livePlanetTickNanoseconds = SDL_NS_PER_SECOND / 128;
 constexpr std::uint64_t generationTickNanoseconds = SDL_NS_PER_SECOND / 4;
 
 void startLiveSource(PlanetSurfaceSessionState& session) {
-    session.liveOriginNanoseconds = SDL_GetTicksNS();
-    session.liveOriginClock = session.timeline.targetClock;
-    session.liveTicksIssued = 0;
-    session.runningClock = true;
+    const auto now = SDL_GetTicksNS();
+    if (!session.runningClock) {
+        session.liveOriginNanoseconds = now;
+        session.liveTicksIssued = 0;
+        session.runningClock = true;
+    }
+    // Landing may start the player while the planet is already running.
+    startPlayerClock(session, now);
 }
 
-bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& target, bool manual) try {
+bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& target, double intervalSeconds,
+                     std::size_t tickCount) try {
     if (!engine::acceptSimulationTick(session.timeline, target)) {
         return false;
     }
-    session.pendingMotion.emplace(engine::surfaceExplorer::beginSurfaceMotion(session.motion));
-    session.pendingExplorer = session.explorer;
     session.computing = true;
     session.failed = false;
     if (!isPlanetGenerationComplete(session.timeline.confirmedClock)) {
         session.activeGenerationStepStart = std::chrono::steady_clock::now();
     }
-    if (manual) {
-        session.planetWorker->request({session.planetState, target});
-    } else {
-        // A live wake can drain several due ticks. Keep the same candidate and commit boundary
-        // without waiting for another display frame between successive short steps.
-        const auto start = std::chrono::steady_clock::now();
-        auto planet = simulation::planet::advancePlanet(session.planetState, target);
-        const auto elapsed = std::chrono::steady_clock::now() - start;
-        session.pendingPublication =
-            PlanetStepResult{std::move(planet), std::chrono::duration<double, std::milli>(elapsed).count()};
-    }
+    session.planetWorker->request({session.planetState, target, intervalSeconds, tickCount});
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[surface] Tick admission failed: %s\n", failure.what());
@@ -79,20 +73,11 @@ const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double dura
     if (!next) {
         return "The requested duration cannot advance this clock.";
     }
-    // A held direction cannot be released inside a sealed tick. Budget at
-    // most 128 batches of 16 driven intervals at 128 Hz for a manual jump.
-    // Stationary time and already scheduled key releases are inexpensive.
-    constexpr double maximumDrivenSeconds = 16.0;
-    if (session.hasLanded && engine::surfaceExplorer::drivenSurfaceMotionSeconds(
-                                 session.motion, session.explorer.flying, *next) > maximumDrivenSeconds) {
-        session.controls.movementBlocksAdvance = true;
-        return "Release movement before fast-forwarding or request at most 16 seconds of driven movement.";
-    }
-    if (!beginPlanetTick(session, *next, true)) {
+    if (!beginPlanetTick(session, *next, durationSeconds, 1)) {
         return "Could not admit the requested simulation tick.";
     }
-    session.controls.movementBlocksAdvance = false;
     session.runningClock = false;
+    pausePlayerClock(session, SDL_GetTicksNS());
     session.advancing = true;
     return nullptr;
 }
@@ -117,10 +102,11 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
                                                     session.worldRunIdentifier + 1U, session.snapshotRevision + 1U,
                                                     initial->incidentSolarIrradianceWattsPerSquareMeter);
     auto relief = engine::surfaceExplorer::buildPlanetarySurfaceRelief(initial->grid);
+    using engine::surfaceExplorer::SurfaceRelief;
+    auto terrain = std::make_shared<const SurfaceRelief>(
+        SurfaceRelief{.planetaryCells = std::move(relief), .revision = session.terrain->revision + 1});
     session.planetWorker->discardPending();
-    session.collision->invalidateTerrain();
-    session.terrain.planetaryCells = std::move(relief);
-    ++session.terrain.revision;
+    session.terrain = std::move(terrain);
     session.stream = {};
     session.surfaceMap = std::move(map);
     ++session.nextSurfaceMapRevision;
@@ -134,11 +120,8 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     ++session.worldRunIdentifier;
     ++session.snapshotRevision;
     session.timeline = {};
-    session.motion = {};
-    session.pendingMotion = {};
-    session.pendingPublication.reset();
+    resetPlayerClock(session);
     session.controls.heldKeys.reset();
-    session.controls.movementBlocksAdvance = false;
     session.controls.jump = false;
     if (session.navigation.opened) {
         keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon,
@@ -163,14 +146,16 @@ void applyPlanetTimeControl(PlanetSurfaceSessionState& session, const orbit::Des
         static_cast<void>(requestPlanetAdvance(session, timeControl.durationSeconds));
         break;
     case TimeAction::Live:
-        if (!session.runningClock) {
-            startLiveSource(session);
-        }
+        startLiveSource(session);
         break;
     case TimeAction::Pause:
     case TimeAction::Stop:
-        // An admitted tick still owns its full endpoint.
+        // No subsequent pulse has been admitted, even if its computation is ready.
+        if (session.computing) {
+            session.planetWorker->finishAdmittedOnly();
+        }
         session.runningClock = false;
+        pausePlayerClock(session, SDL_GetTicksNS());
         break;
     }
 }
@@ -182,26 +167,26 @@ void pollPlanetStep(PlanetSurfaceSessionState& session) {
 }
 
 void advanceLivePlanetClock(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
-    if (!session.runningClock || nowNanoseconds < session.liveOriginNanoseconds) {
+    if (!session.runningClock || nowNanoseconds < session.liveOriginNanoseconds ||
+        engine::hasUnfinishedTick(session.timeline)) {
         return;
     }
-    const auto period =
-        isPlanetGenerationComplete(session.timeline.confirmedClock) ? playerTickNanoseconds : generationTickNanoseconds;
+    const auto period = isPlanetGenerationComplete(session.timeline.confirmedClock) ? livePlanetTickNanoseconds
+                                                                                    : generationTickNanoseconds;
     const auto dueTicks = (nowNanoseconds - session.liveOriginNanoseconds) / period;
-    constexpr int maximumAdmissionsPerWake = 16;
-    for (int count = 0; count < maximumAdmissionsPerWake && session.liveTicksIssued < dueTicks; ++count) {
-        if (engine::hasUnfinishedTick(session.timeline) || !session.runningClock) {
-            return;
-        }
-        const double seconds = static_cast<double>(period) / static_cast<double>(SDL_NS_PER_SECOND);
-        const auto next = planPlanetAdvance(session.timeline.confirmedClock, seconds);
-        if (!next || !beginPlanetTick(session, *next, false)) {
-            session.runningClock = false;
-            return;
-        }
-        ++session.liveTicksIssued;
-        completePlanetTick(session);
+    if (dueTicks <= session.liveTicksIssued) {
+        return;
     }
+    constexpr std::uint64_t maximumAdmissionsPerWake = 16;
+    const auto tickCount = std::min(maximumAdmissionsPerWake, dueTicks - session.liveTicksIssued);
+    const double seconds = static_cast<double>(period) / static_cast<double>(SDL_NS_PER_SECOND);
+    const auto next = planPlanetAdvance(session.timeline.confirmedClock, seconds);
+    if (!next || !beginPlanetTick(session, *next, seconds, tickCount)) {
+        session.runningClock = false;
+        pausePlayerClock(session, SDL_GetTicksNS());
+        return;
+    }
+    ++session.liveTicksIssued;
 }
 
 } // namespace derivean::application

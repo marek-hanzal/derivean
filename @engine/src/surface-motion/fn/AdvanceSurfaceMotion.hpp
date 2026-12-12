@@ -2,6 +2,7 @@
 
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-motion/schema/SurfaceMotionDraft.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 #include "time/schema/SimulationAdvance.hpp"
 
 namespace derivean::engine::surfaceExplorer {
@@ -17,16 +18,19 @@ inline void commitSurfaceMotion(SurfaceMotionTimeline& motion, const SurfaceMoti
     for (std::size_t index = 0; index < consumed; ++index) {
         motion.inputs.pop_front();
     }
+    // A transition can arrive after dispatch with an older SDL timestamp.
+    // Preserve queue order and start it at the first unsealed instant.
+    for (auto& command : motion.inputs) {
+        if (simulation::time::compareSimulationClocks(command.clock, motion.confirmed) >= 0) {
+            break;
+        }
+        command.clock = motion.confirmed;
+    }
 }
 
-// Only continuous player commands impose a minimum collision workload.
-// Jumps and falls can settle naturally and then skip the resting interval.
 [[nodiscard]] inline bool drivesSurfaceMotion(const SurfaceMotion& held, bool flying) noexcept {
     return held.forward != 0.0 || held.lateral != 0.0 || (flying && held.vertical != 0.0);
 }
-
-[[nodiscard]] double drivenSurfaceMotionSeconds(const SurfaceMotionTimeline& timeline, bool flying,
-                                                simulation::time::SimulationClock target) noexcept;
 
 enum class MotionBoundary { Observation, TickEndpoint };
 

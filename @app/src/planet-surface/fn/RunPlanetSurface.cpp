@@ -8,6 +8,8 @@
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
+#include "planet-surface-input/fn/PlayerClock.hpp"
+#include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
@@ -97,7 +99,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         return 1;
     }
 
-    SurfacePlayerCollision collision;
+    PlayerMotionWorker playerWorker;
     PlanetStepWorker planetWorker;
     PlanetSurfaceSessionState session{};
     session.window = window;
@@ -106,11 +108,12 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.renderer = renderer ? &*renderer : nullptr;
     session.inspector = &inspector;
     session.teleport = &teleport;
-    session.collision = &collision;
+    session.playerWorker = &playerWorker;
     session.planetWorker = &planetWorker;
     session.planetState = std::move(*initialPlanet);
     session.explorer = buildSurfaceSpawn(session.planetState.grid.get());
-    session.terrain.planetaryCells = buildPlanetarySurfaceRelief(session.planetState.grid);
+    session.terrain = std::make_shared<const SurfaceRelief>(
+        SurfaceRelief{.planetaryCells = buildPlanetarySurfaceRelief(session.planetState.grid)});
     session.hasLanded = !window && launchMode == PlanetLaunchMode::Player;
     session.surfaceMap = render::world::buildPlanetSurfaceMap(
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
@@ -146,9 +149,9 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         const FrameIdentity identity{session.worldRunIdentifier, session.snapshotRevision,
                                      session.timeline.confirmedClock, readPlanetView(session)};
         return renderSurfaceFrame(window, mcp ? &frame : nullptr, identity, session.viewport.pixelWidth,
-                                  session.viewport.pixelHeight, *graphicsDevice, *renderer, inspector, session.explorer,
-                                  session.stream, session.navigation, session.terrain, session.surfaceMap,
-                                  session.controls, teleport, skyLayout);
+                                  session.viewport.pixelHeight, *graphicsDevice, *renderer, inspector,
+                                  surfaceCameraPose(session), session.stream, session.navigation, *session.terrain,
+                                  session.surfaceMap, session.controls, teleport, skyLayout);
     };
     auto mcpTools = buildPlanetSurfaceMcpTools(session);
     mcpTools.screenshot = [&]() -> nlohmann::json {
@@ -171,6 +174,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         const double realSeconds = static_cast<double>(now - previousFrame) / static_cast<double>(SDL_NS_PER_SECOND);
         previousFrame = now;
 
+        pollPlayerMotion(session);
+        pollPlanetStep(session);
         if (window) {
             processPlanetSurfaceEvents(session, events);
         } else if (SDL_WasInit(SDL_INIT_VIDEO)) {
@@ -186,19 +191,17 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             break;
         }
 
-        pollPlanetStep(session);
         if (mcp) {
             mcp->poll(mcpTools);
         }
         advanceLivePlanetClock(session, now);
+        advancePlayerClock(session, now);
         if (!window) {
             SDL_Delay(session.computing || session.runningClock ? 1U : 5U);
             continue;
         }
-        if (!session.computing) {
-            teleport.applyCompleted(session.explorer, planetSurfaceRadiusMeters, session.worldRunIdentifier,
-                                    session.terrain.revision);
-        }
+        teleport.applyCompleted(session.explorer, planetSurfaceRadiusMeters, session.worldRunIdentifier,
+                                session.terrain->revision);
         if (!draw(realSeconds)) {
             std::fprintf(stderr, "[surface] Could not draw the frame: %s\n", SDL_GetError());
             return 1;

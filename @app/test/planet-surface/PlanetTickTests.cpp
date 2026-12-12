@@ -1,194 +1,177 @@
 #include "GpuContractTests.hpp"
 #include "PlanetTickCollisionChecks.hpp"
-#include "gravity/constant/StandardGravity.hpp"
-
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
-#include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
-#include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 namespace derivean::application::test {
-
 namespace {
 using namespace engine::surfaceExplorer;
 using namespace simulation::time;
 using namespace simulation::planet;
+using Action = orbit::DesktopTimeControl::Action;
 
-bool verifyAtomicPublication() {
-    SurfacePlayerCollision collision;
+bool drainPlanet(PlanetSurfaceSessionState& session) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (session.computing && std::chrono::steady_clock::now() < deadline) {
+        pollPlanetStep(session);
+        std::this_thread::yield();
+    }
+    return !session.computing && !session.failed;
+}
+
+bool collectPlayerStep(PlanetSurfaceSessionState& session) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (session.playerWorker->pending() && std::chrono::steady_clock::now() < deadline) {
+        pollPlayerMotion(session);
+        std::this_thread::yield();
+    }
+    return !session.playerWorker->pending();
+}
+
+bool runPlayerStep(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
+    advancePlayerClock(session, nowNanoseconds);
+    return collectPlayerStep(session);
+}
+
+bool verifyIndependentPlayer() {
     PlanetStepWorker worker;
-    SurfaceTeleport teleport;
+    PlayerMotionWorker playerWorker;
     PlanetSurfaceSessionState session;
     session.planetWorker = &worker;
-    session.collision = &collision;
-    session.teleport = &teleport;
-    session.hasLanded = true;
+    session.playerWorker = &playerWorker;
+    session.launchMode = PlanetLaunchMode::GenerationInspector;
     session.planetState = initializePlanet().value();
-    const auto initialSpin = session.planetState.astronomy.planet.wrappedSpinPhaseRadians;
-    constexpr SimulationClock endpoint{0.375};
-    const auto candidate = advancePlanet(session.planetState, endpoint);
-    if (!candidate || !queueSurfaceMotion(session.motion, {{}, {.forward = 1.0, .jump = true}})) {
-        return false;
-    }
-    const auto begin = [&]() {
-        session.pendingMotion = beginSurfaceMotion(session.motion);
-        session.pendingExplorer = session.explorer;
-        session.pendingPublication = PlanetStepResult{candidate, 0.0};
-        session.failed = false;
-        session.computing = true;
-        return engine::acceptSimulationTick(session.timeline, endpoint);
-    };
-    if (!begin()) {
-        return false;
-    }
-    completePlanetTick(session);
-    if (!session.computing || session.pendingExplorer.altitudeMeters <= 0.0 ||
-        !session.pendingMotion->timeline.inputs.empty() ||
-        session.pendingMotion->timeline.confirmed.epochSeconds >= endpoint.epochSeconds) {
-        return false;
-    }
-    // A bad worker result discovered after a whole batch of successful
-    // collision steps invalidates both candidates and the attempted tick.
-    session.pendingPublication->candidate.reset();
-    completePlanetTick(session);
-    if (!session.failed || session.computing || session.pendingPublication ||
-        !areSimulationClocksEqual(session.timeline.confirmedClock, {}) ||
-        !areSimulationClocksEqual(session.timeline.targetClock, {}) || session.snapshotRevision != 1 ||
-        session.timeline.acceptedTicks != 0 || session.timeline.completedTicks != 0 ||
-        session.planetState.clock.epochSeconds != 0.0 ||
-        session.planetState.astronomy.planet.wrappedSpinPhaseRadians != initialSpin ||
-        session.explorer.altitudeMeters != 0.0 || session.explorer.chartMeters != glm::dvec2{} ||
-        session.motion.inputs.size() != 1 || !session.motion.inputs.front().motion.jump) {
-        return false;
-    }
-
-    auto control = session.explorer;
-    auto controlInputs = session.motion;
-    SurfacePlayerCollision controlCollision;
-    if (wakeSurfaceMotion(controlInputs, control, controlCollision, {endpoint}, planetReferenceRadiusMeters,
-                          simulation::gravity::standardGravityMetersPerSecondSquared, 100000.0,
-                          &session.terrain) != SimulationProgress::CaughtUp ||
-        !begin()) {
-        return false;
-    }
-    for (int attempt = 0; attempt < 5 && session.pendingPublication; ++attempt) {
-        completePlanetTick(session);
-    }
-    return !session.failed && !session.computing && session.snapshotRevision == 2 &&
-           session.timeline.completedTicks == 1 && session.motion.inputs.empty() &&
-           areSimulationClocksEqual(session.timeline.confirmedClock, endpoint) &&
-           session.explorer.chartMeters == control.chartMeters &&
-           session.explorer.radialVelocityMetersPerSecond == control.radialVelocityMetersPerSecond &&
-           session.planetState.astronomy.planet.wrappedSpinPhaseRadians ==
-               candidate->astronomy.planet.wrappedSpinPhaseRadians;
-}
-
-void prepareLiveWorld(PlanetSurfaceSessionState& session, SurfacePlayerCollision& collision) {
-    session.collision = &collision;
     session.hasLanded = true;
-    const auto origin = simulation::chronology::planetGenerationEnd;
-    session.timeline.confirmedClock = session.timeline.targetClock = session.motion.confirmed = origin;
-    session.planetState = advancePlanet(initializePlanet().value(), origin).value();
-}
-
-bool verifyResetLocation() {
-    PlanetSurfaceSessionState session;
-    SurfacePlayerCollision collision;
-    SurfaceTeleport teleport;
-    PlanetStepWorker worker;
-    prepareLiveWorld(session, collision);
-    session.teleport = &teleport;
-    session.planetWorker = &worker;
-    session.explorer.chartMeters = {9.0, -4.0};
-    const auto location = session.explorer;
-    return resetPlanetToOrigin(session, session.planetState.configuration, false) &&
-           areSimulationClocksEqual(session.timeline.confirmedClock, {}) &&
-           session.explorer.chartMeters == location.chartMeters && session.explorer.up == location.up;
-}
-
-bool verifyFastForwardAdmission() {
-    PlanetSurfaceSessionState session;
-    SurfacePlayerCollision collision;
-    PlanetStepWorker worker;
-    prepareLiveWorld(session, collision);
-    session.planetWorker = &worker;
-    session.runningClock = true;
-    const auto origin = session.timeline.confirmedClock;
-    const auto year = simulation::chronology::secondsPerJulianYear;
-    session.motion.held.forward = 1.0;
-    const auto target = advanceSimulationClock(origin, year);
-    if (!requestPlanetAdvance(session, year) || !session.runningClock || session.computing ||
-        session.motion.held.forward != 1.0 || !session.controls.movementBlocksAdvance ||
-        !areSimulationClocksEqual(session.timeline.targetClock, origin) || session.timeline.acceptedTicks != 0 ||
-        session.snapshotRevision != 1 || drivenSurfaceMotionSeconds(session.motion, false, target) != year) {
-        return false;
-    }
-    ui::DiagnosticHud inspector;
-    session.navigation.sessionStage = PlanetSessionStage::LivePlay;
     session.controls.lookCaptured = true;
+    applyPlanetTimeControl(session, {Action::Live});
+    const auto start = session.liveOriginNanoseconds;
+    constexpr auto quarter = SDL_NS_PER_SECOND / 4;
+    advanceLivePlanetClock(session, start + quarter - 1);
+    if (session.timeline.acceptedTicks != 0) {
+        return false;
+    }
+    advanceLivePlanetClock(session, start + quarter);
+    // Withhold publication for several frames. Even an already finished
+    // worker must never change the visible planet by itself.
+    const auto initial = session.explorer;
     session.controls.heldKeys.set(SDL_SCANCODE_W);
-    session.liveOriginClock = origin;
-    SDL_Event openGlobe{};
-    openGlobe.key.type = SDL_EVENT_KEY_DOWN;
-    openGlobe.key.key = SDLK_TAB;
-    openGlobe.key.timestamp = SDL_NS_PER_SECOND / 2;
-    if (!handleSurfaceNavigation(openGlobe, nullptr, {1280, 720, 1280, 720}, inspector, session.navigation,
-                                 session.controls, session.explorer, planetReferenceRadiusMeters) ||
-        !session.navigation.opened) {
+    auto pose = initial;
+    pose.yawRadians += 0.25;
+    // A turn arrives while the player worker is also busy. The camera must
+    // show it immediately and the late command must survive the handoff.
+    advancePlayerClock(session, start + quarter);
+    queuePlanetSurfaceMotion(session, start + quarter - 1, pose);
+    if (!playerWorker.pending() || surfaceCameraPose(session).yawRadians != pose.yawRadians ||
+        session.explorer.yawRadians != initial.yawRadians || !collectPlayerStep(session)) {
         return false;
     }
-    queuePlanetSurfaceMotion(session, openGlobe, session.explorer);
-    if (session.controls.heldKeys.any() || drivenSurfaceMotionSeconds(session.motion, false, target) != 0.5 ||
-        requestPlanetAdvance(session, year)) {
-        return false;
-    }
-    worker.discardPending();
-    return session.timeline.acceptedTicks == 1 && session.timeline.completedTicks == 0 &&
-           areSimulationClocksEqual(session.timeline.targetClock, target) && !session.controls.movementBlocksAdvance &&
-           session.motion.inputs.size() == 1 && !session.runningClock;
-}
-
-bool verifyInputDuringTick(unsigned inputCount, double samplesPerSecond) {
-    PlanetSurfaceSessionState session;
-    SurfacePlayerCollision collision;
-    prepareLiveWorld(session, collision);
-    const auto origin = session.timeline.confirmedClock;
-    for (unsigned index = 1; index <= inputCount; ++index) {
-        if (!queueSurfaceMotion(session.motion,
-                                {advanceSimulationClock(origin, index / samplesPerSecond), {}, index / 32.0})) {
+    for (unsigned index = 1; index <= 6; ++index) {
+        if (!runPlayerStep(session, start + quarter + index * SDL_NS_PER_SECOND / 128)) {
             return false;
         }
     }
-    applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Live});
-    const auto period = SDL_NS_PER_SECOND / 128;
-    advanceLivePlanetClock(session, session.liveOriginNanoseconds + period);
-    if (!session.computing || session.timeline.completedTicks != 0 ||
-        session.explorer.yawRadians != SurfaceExplorer{}.yawRadians || session.motion.inputs.size() != inputCount ||
-        !session.pendingPublication) {
+    if (!session.computing || session.timeline.acceptedTicks != 1 || session.timeline.completedTicks != 0 ||
+        session.snapshotRevision != 1 || session.explorer.yawRadians != pose.yawRadians ||
+        session.explorer.chartMeters == initial.chartMeters) {
         return false;
     }
-    SDL_Event event{};
-    auto pose = requestedSurfacePose(session);
-    pose.yawRadians = 1.0;
-    queuePlanetSurfaceMotion(session, event, pose);
-    pollPlanetStep(session);
-    if (session.computing || session.timeline.completedTicks != 1 || session.explorer.yawRadians != inputCount / 32.0 ||
-        session.motion.inputs.size() != 1) {
+    const auto beforeCommit = session.explorer;
+    if (!drainPlanet(session) || session.timeline.completedTicks != 1 || session.snapshotRevision != 2 ||
+        !areSimulationClocksEqual(session.timeline.confirmedClock, {0.25}) ||
+        session.explorer.chartMeters != beforeCommit.chartMeters ||
+        session.surfaceMap.solarIrradiance.values != session.planetState.incidentSolarIrradianceWattsPerSquareMeter) {
         return false;
     }
-    advanceLivePlanetClock(session, session.liveOriginNanoseconds + period * 2);
-    return session.timeline.completedTicks == 2 && session.explorer.yawRadians == 1.0 && session.motion.inputs.empty();
+    // Seal a partial player interval, then wait with a key held. Resume at
+    // exactly that position even if the planet jumps millions of years.
+    session.runningClock = false;
+    pausePlayerClock(session, start + 301'000'000);
+    if (!runPlayerStep(session, start + SDL_NS_PER_SECOND)) {
+        return false;
+    }
+    if (!playerStopped(session)) {
+        return false;
+    }
+    const auto stopped = session.explorer;
+    const auto stoppedAt = session.motion.confirmed;
+    if (requestPlanetAdvance(session, 100'000'000.0 * simulation::chronology::secondsPerJulianYear) ||
+        !drainPlanet(session)) {
+        return false;
+    }
+    session.controls.heldKeys.reset();
+    pose.yawRadians += 0.75;
+    queuePlanetSurfaceMotion(session, start + 2 * SDL_NS_PER_SECOND, pose);
+    if (!runPlayerStep(session, start + 30 * SDL_NS_PER_SECOND)) {
+        return false;
+    }
+    startPlayerClock(session, start + 60 * SDL_NS_PER_SECOND);
+    if (!runPlayerStep(session, start + 60 * SDL_NS_PER_SECOND)) {
+        return false;
+    }
+    return session.explorer.chartMeters == stopped.chartMeters && session.explorer.yawRadians == stopped.yawRadians &&
+           areSimulationClocksEqual(session.motion.confirmed, stoppedAt) && session.motion.held.forward == 0.0 &&
+           session.timeline.completedTicks == 2;
+}
+
+bool verifyPlanetPacingAndRollback() {
+    PlanetStepWorker worker;
+    PlayerMotionWorker playerWorker;
+    SurfaceTeleport teleport;
+    PlanetSurfaceSessionState session;
+    session.planetWorker = &worker;
+    session.playerWorker = &playerWorker;
+    session.teleport = &teleport;
+    const auto origin = simulation::chronology::planetGenerationEnd;
+    session.timeline.confirmedClock = session.timeline.targetClock = origin;
+    session.planetState = advancePlanet(initializePlanet().value(), origin).value();
+    applyPlanetTimeControl(session, {Action::Live});
+    constexpr auto period = SDL_NS_PER_SECOND / 128;
+    const auto now = session.liveOriginNanoseconds + 20 * period;
+    advanceLivePlanetClock(session, now);
+    if (!session.computing || session.timeline.acceptedTicks != 1 || !drainPlanet(session) ||
+        session.timeline.completedTicks != 16) {
+        return false;
+    }
+    advanceLivePlanetClock(session, now);
+    applyPlanetTimeControl(session, {Action::Pause});
+    applyPlanetTimeControl(session, {Action::Live});
+    if (!drainPlanet(session) || session.timeline.completedTicks != 17 ||
+        !areSimulationClocksEqual(session.timeline.confirmedClock, advanceSimulationClock(origin, 17.0 / 128))) {
+        return false;
+    }
+    const auto previous = session.planetState.clock;
+    if (requestPlanetAdvance(session, 1.0)) {
+        return false;
+    }
+    // Reject a result whose world identity no longer matches the reservation.
+    ++session.planetState.configuration.seed;
+    if (drainPlanet(session) || !session.failed || session.timeline.completedTicks != 17 ||
+        session.timeline.acceptedTicks != 17 || session.snapshotRevision != 18 ||
+        !areSimulationClocksEqual(session.timeline.targetClock, previous) ||
+        !areSimulationClocksEqual(session.planetState.clock, previous)) {
+        return false;
+    }
+    if (requestPlanetAdvance(session, 1.0) || !resetPlanetToOrigin(session, session.planetState.configuration, false) ||
+        requestPlanetAdvance(session, 2.0) || !drainPlanet(session) || !collectPlayerStep(session) ||
+        !playerStopped(session)) {
+        return false;
+    }
+    return session.timeline.completedTicks == 1 && session.worldRunIdentifier == 2 &&
+           areSimulationClocksEqual(session.planetState.clock, {2.0});
 }
 
 bool verifyLiveSource(int frequency, SurfaceExplorer& explorer) {
     PlanetSurfaceSessionState session;
-    SurfacePlayerCollision collision;
-    prepareLiveWorld(session, collision);
+    PlayerMotionWorker playerWorker;
+    session.playerWorker = &playerWorker;
+    session.hasLanded = true;
     session.controls.lookCaptured = true;
     applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Live});
     const auto start = session.liveOriginNanoseconds;
@@ -218,32 +201,27 @@ bool verifyLiveSource(int frequency, SurfaceExplorer& explorer) {
             key(SDL_EVENT_KEY_UP, 617'000'000);
             released = true;
         }
-        advanceLivePlanetClock(session, start + elapsed);
+        if (!runPlayerStep(session, start + elapsed)) {
+            return false;
+        }
     }
-    for (int attempt = 0; attempt < 10; ++attempt) {
-        advanceLivePlanetClock(session, start + SDL_NS_PER_SECOND);
+    if (!runPlayerStep(session, start + SDL_NS_PER_SECOND)) {
+        return false;
     }
-    applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Pause});
-    advanceLivePlanetClock(session, start + 600 * SDL_NS_PER_SECOND);
     explorer = session.explorer;
-    return session.timeline.completedTicks == 128 && session.timeline.acceptedTicks == 128 &&
-           session.snapshotRevision == 129 && glm::length(explorer.chartMeters) > 1.0 &&
-           areSimulationClocksEqual(session.timeline.confirmedClock,
-                                    advanceSimulationClock(simulation::chronology::planetGenerationEnd, 1.0));
+    return session.timeline.completedTicks == 0 && glm::length(explorer.chartMeters) > 1.0;
 }
 } // namespace
 
 bool verifyPlanetTicks() {
-    const bool atomic = verifyAtomicPublication();
-    // The sixteenth motion interval may reach the endpoint with its final input still pending.
-    const bool sealed = verifyInputDuringTick(24, 4096.0) && verifyInputDuringTick(16, 2048.0);
-    const bool fastForward = verifyFastForwardAdmission();
     SurfaceExplorer slow, regular, fast;
+    const bool independent = verifyIndependentPlayer();
+    const bool atomic = verifyPlanetPacingAndRollback();
     const bool replay = verifyLiveSource(30, slow) && verifyLiveSource(60, regular) && verifyLiveSource(144, fast) &&
-                        slow.chartMeters == regular.chartMeters && regular.chartMeters == fast.chartMeters;
-    std::printf("[planet-ticks] rollback and retry=%d paced replay=%d sealed inputs=%d fast forward=%d\n", atomic,
-                replay, sealed, fastForward);
-    return atomic && sealed && replay && fastForward && verifyResetLocation() && verifyBoundedPlanetTick(false) &&
-           verifyBoundedPlanetTick(true);
+                        slow.chartMeters == regular.chartMeters && slow.chartMeters == fast.chartMeters;
+    const bool stationary = verifyJumpPreservesPlayer(false) && verifyJumpPreservesPlayer(true);
+    std::printf("[planet-ticks] independent %d, atomic %d, replay %d, jump preserves player %d\n", independent, atomic,
+                replay, stationary);
+    return independent && atomic && replay && stationary;
 }
 } // namespace derivean::application::test

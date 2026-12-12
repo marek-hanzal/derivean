@@ -16,6 +16,8 @@ struct SurfaceExplorer {
     double altitudeMeters = 0.0;
     double radialVelocityMetersPerSecond = 0.0;
     bool flying = false;
+
+    bool operator==(const SurfaceExplorer&) const = default;
 };
 
 } // namespace derivean::engine::surfaceExplorer

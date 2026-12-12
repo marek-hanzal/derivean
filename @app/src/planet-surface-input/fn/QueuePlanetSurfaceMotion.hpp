@@ -1,17 +1,17 @@
 #pragma once
 
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
-#include "planet-surface/schema/PlanetSurfaceSessionState.hpp"
+#include "planet-surface-input/fn/PlayerClock.hpp"
 #include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
-#include <algorithm>
 #include <cstdio>
+#include <limits>
 
 namespace derivean::application {
 
-// Build the next desired orientation from the latest input. The explorer
-// exposed to render, HUD and MCP stays at the last committed pose.
+// A turn is visible immediately. Translation and flight physics still use
+// the ordered commands at their original timestamps.
 [[nodiscard]] inline engine::surfaceExplorer::SurfaceExplorer requestedSurfacePose(
     const PlanetSurfaceSessionState& session) {
     auto pose = session.explorer;
@@ -24,6 +24,13 @@ namespace derivean::application {
     return pose;
 }
 
+[[nodiscard]] inline engine::surfaceExplorer::SurfaceExplorer surfaceCameraPose(
+    const PlanetSurfaceSessionState& session) {
+    auto camera = requestedSurfacePose(session);
+    camera.flying = session.explorer.flying;
+    return camera;
+}
+
 inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, std::uint64_t timestampNanoseconds,
                                      const engine::surfaceExplorer::SurfaceExplorer& pose) {
     using namespace simulation::time;
@@ -32,10 +39,8 @@ inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, std::ui
         session.controls.heldKeys.reset();
     }
     const auto motion = readPlanetSurfaceMotion(session.controls);
-    if (!drivesSurfaceMotion(motion, pose.flying)) {
-        session.controls.movementBlocksAdvance = false;
-    }
-    if (!session.hasLanded) {
+    if (!session.hasLanded || !session.playerStartNanoseconds) {
+        session.controls.lastSpaceAtNanoseconds = std::numeric_limits<std::uint64_t>::max();
         return;
     }
     const auto& inputs = session.motion.inputs;
@@ -47,17 +52,11 @@ inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, std::ui
         pose.pitchRadians == priorPose.pitchRadians && pose.flying == priorPose.flying) {
         return;
     }
-    auto clock = session.timeline.targetClock;
-    if (session.runningClock && timestampNanoseconds > session.liveOriginNanoseconds) {
-        const double elapsedSeconds = static_cast<double>(timestampNanoseconds - session.liveOriginNanoseconds) /
-                                      static_cast<double>(SDL_NS_PER_SECOND);
-        const auto mapped = advanceSimulationClock(session.liveOriginClock, elapsedSeconds);
-        if (compareSimulationClocks(mapped, clock) > 0) {
-            clock = mapped;
-        }
+    auto clock = playerTimeAt(session, timestampNanoseconds);
+    if (compareSimulationClocks(clock, session.motion.confirmed) < 0) {
+        clock = session.motion.confirmed;
     }
-    // SDL is an ordered stream. A late transition takes effect at the next
-    // unsealed instant, never retroactively inside an admitted tick.
+    // SDL is an ordered stream. A late transition follows earlier commands.
     if (!inputs.empty() && compareSimulationClocks(clock, inputs.back().clock) < 0) {
         clock = inputs.back().clock;
     }

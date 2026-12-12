@@ -24,23 +24,6 @@ bool atRest(const SurfaceExplorer& explorer, const SurfaceMotion& held) noexcept
 
 } // namespace
 
-double drivenSurfaceMotionSeconds(const SurfaceMotionTimeline& timeline, bool flying, SimulationClock target) noexcept {
-    auto cursor = timeline.confirmed;
-    bool driven = drivesSurfaceMotion(timeline.held, flying);
-    double seconds = 0.0;
-    for (const auto& input : timeline.inputs) {
-        if (compareSimulationClocks(input.clock, target) >= 0) {
-            break;
-        }
-        if (driven) {
-            seconds += computeSimulationClockDifferenceSeconds(input.clock, cursor);
-        }
-        cursor = input.clock;
-        driven = drivesSurfaceMotion(input.motion, input.flying);
-    }
-    return seconds + (driven ? computeSimulationClockDifferenceSeconds(target, cursor) : 0.0);
-}
-
 bool queueSurfaceMotion(SurfaceMotionTimeline& timeline, const TimedSurfaceMotion& input) {
     const auto& motion = input.motion;
     if (!isFiniteSimulationClock(input.clock) || compareSimulationClocks(input.clock, timeline.confirmed) < 0 ||

@@ -5,6 +5,7 @@
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
 #include "planet-event-mcp/fn/ReadPlanetEventsMcp.hpp"
 #include "planet-session/fn/PlanetInputs.hpp"
+#include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
@@ -44,6 +45,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "Orbit source la2004-boundary holds the nearest supported elements outside the modeled interval. "
             "For comparisons across views, use moon.earthCenteredPositionMeters in planet-fixed axes. "
             "The phase name is geocentric. The other moon readings use the current observer. "
+            "Player elapsedClock measures active play separately from the planet. Player pose may change within "
+            "one planet revision. After pausing, wait for ready and player.stopped to observe both at rest. "
             "acceptedTicks includes one pending tick, if any. completedTicks counts atomic publications. "
             "Generation stops at generationEndSeconds. Live jumps are limited to one Julian year.",
         .readState =
@@ -68,12 +71,20 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .seed = session.planetState.configuration.seed,
                     .playerCellIndex = explorerCellIndex,
                     .playerGroundElevationMeters = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
-                        session.explorer, planetSurfaceRadiusMeters, &session.terrain),
+                        session.explorer, planetSurfaceRadiusMeters, session.terrain.get()),
                     .playerAltitudeMeters = session.explorer.altitudeMeters,
                     .runningClock = session.runningClock,
                     .computing = session.computing || session.advancing,
                     .failed = session.failed,
                 });
+                auto& player = state["player"];
+                player["elapsedClock"] = {{"epochSeconds", session.motion.confirmed.epochSeconds},
+                                          {"localSeconds", session.motion.confirmed.localSeconds}};
+                const auto camera = surfaceCameraPose(session);
+                player["stopped"] = playerStopped(session);
+                player["yawRadians"] = camera.yawRadians;
+                player["pitchRadians"] = camera.pitchRadians;
+                player["chartMeters"] = {session.explorer.chartMeters.x, session.explorer.chartMeters.y};
                 state["view"] = describePlanetView(readPlanetView(session));
                 return state;
             },

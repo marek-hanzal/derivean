@@ -7,8 +7,7 @@ namespace derivean::application::ui {
 
 void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCaptured, bool running, bool computing,
                                                 bool failed, bool livePlay, double fastForwardRemainingSeconds,
-                                                PlanetSessionStage sessionStage, PlanetLaunchMode launchMode,
-                                                bool movementBlocksAdvance) {
+                                                PlanetSessionStage sessionStage, PlanetLaunchMode launchMode) {
     if (!document_) {
         return;
     }
@@ -51,10 +50,9 @@ void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCa
     setDisplay("jump-one-year", livePlay ? "inline-block" : "none");
 
     if (auto* status = document_->GetElementById("surface-clock-state")) {
-        status->SetClass("is-warning", failed || computing || movementBlocksAdvance);
+        status->SetClass("is-warning", failed || computing);
         const std::string label =
-            movementBlocksAdvance ? "Release movement to skip time"
-            : failed              ? "Step failed"
+            failed ? "Step failed"
             : fastForwardRemainingSeconds > 0.0
                 ? std::format("Simulating · {:.2f} h remaining", fastForwardRemainingSeconds / 3600.0)
             : computing ? (livePlay ? "Computing" : "Generating")

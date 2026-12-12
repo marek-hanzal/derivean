@@ -18,18 +18,16 @@
 
 namespace derivean::application::test {
 
-// A capsule can be supported above the center column. Also exercise a
-// non-settling interval independently of Jolt's particular edge response.
-inline bool verifyBoundedPlanetTick(bool highFall) {
+// Neither a capsule supported by an edge nor a player in free fall
+// should integrate a year of motion during a manual planetary jump.
+inline bool verifyJumpPreservesPlayer(bool highFall) {
     using namespace engine::surfaceExplorer;
     using namespace simulation::planet;
     using namespace simulation::time;
-    SurfacePlayerCollision collision;
     PlanetStepWorker worker;
     SurfaceTeleport teleport;
     PlanetSurfaceSessionState session;
     session.planetWorker = &worker;
-    session.collision = &collision;
     session.teleport = &teleport;
     session.hasLanded = true;
     session.planetState = initializePlanet().value();
@@ -41,10 +39,12 @@ inline bool verifyBoundedPlanetTick(bool highFall) {
     const auto midpoint = glm::normalize(direction(edge.voronoiStartDirection) + direction(edge.voronoiEndDirection));
     const auto east = glm::normalize(direction(grid->cellDirections[edge.secondCellIndex]) -
                                      direction(grid->cellDirections[edge.firstCellIndex]));
-    session.terrain.planetaryCells = buildPlanetarySurfaceRelief(grid);
-    auto& relief = *session.terrain.planetaryCells;
+    auto terrain = std::make_shared<SurfaceRelief>();
+    terrain->planetaryCells = buildPlanetarySurfaceRelief(grid);
+    auto& relief = *terrain->planetaryCells;
     relief.cellColumns[edge.secondCellIndex] = makeSurfaceVoxelColumn(surfaceVoxelHeightMeters);
     refreshPlanetarySurfaceReliefBounds(relief);
+    session.terrain = std::move(terrain);
     session.explorer = placeSurfaceExplorer(midpoint);
     session.explorer.east = east;
     session.explorer.south = glm::cross(east, session.explorer.up);
@@ -52,35 +52,19 @@ inline bool verifyBoundedPlanetTick(bool highFall) {
     session.explorer.altitudeMeters = highFall ? 10'000.0 : surfaceVoxelHeightMeters;
     const auto initial = session.explorer;
     constexpr double year = simulation::chronology::secondsPerJulianYear;
-    if (readSurfaceExplorerGroundElevationMeters(initial, planetReferenceRadiusMeters, &session.terrain) != 0.0 ||
+    if (readSurfaceExplorerGroundElevationMeters(initial, planetReferenceRadiusMeters, session.terrain.get()) != 0.0 ||
         requestPlanetAdvance(session, year)) {
         return false;
     }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    int movementWakes = 0;
-    while (session.computing && movementWakes < 257 && std::chrono::steady_clock::now() < deadline) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (session.computing && std::chrono::steady_clock::now() < deadline) {
         pollPlanetStep(session);
-        if (!session.pendingMotion || session.pendingMotion->completedIntervals > 0) {
-            ++movementWakes;
-        } else {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
+        std::this_thread::yield();
     }
-    std::printf("[planet-ticks] altitude %.3f m, wakes %d, committed %llu, rejected %d\n", initial.altitudeMeters,
-                movementWakes, static_cast<unsigned long long>(session.timeline.completedTicks), session.failed);
-    if (session.computing || movementWakes > 256 || session.pendingMotion || session.pendingPublication) {
-        return false;
-    }
-    if (!session.failed) {
-        return !highFall && session.timeline.completedTicks == 1 && session.snapshotRevision == 2 &&
-               areSimulationClocksEqual(session.timeline.confirmedClock, {year});
-    }
-    return movementWakes == 256 && session.timeline.acceptedTicks == 0 && session.timeline.completedTicks == 0 &&
-           session.snapshotRevision == 1 && areSimulationClocksEqual(session.timeline.targetClock, {}) &&
-           areSimulationClocksEqual(session.timeline.confirmedClock, {}) &&
+    return !session.computing && !session.failed && session.timeline.completedTicks == 1 &&
+           session.snapshotRevision == 2 && areSimulationClocksEqual(session.timeline.confirmedClock, {year}) &&
            session.explorer.chartMeters == initial.chartMeters &&
            session.explorer.altitudeMeters == initial.altitudeMeters &&
-           session.explorer.radialVelocityMetersPerSecond == 0.0 && session.planetState.clock.epochSeconds == 0.0;
+           session.explorer.radialVelocityMetersPerSecond == initial.radialVelocityMetersPerSecond;
 }
-
 } // namespace derivean::application::test

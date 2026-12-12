@@ -61,7 +61,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
         }
         if (handleSurfaceNavigation(event, session.window, session.viewport, *session.inspector, session.navigation,
                                     session.controls, session.explorer, planetSurfaceRadiusMeters,
-                                    !session.computing)) {
+                                    !session.advancing)) {
             if (session.navigation.opened) {
                 keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon,
                                            planetSurfaceRadiusMeters);
@@ -105,7 +105,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             }
         }
         if (const auto action = session.inspector->takePlanetEventMapAction();
-            action && (!session.computing || action->kind == PlanetEventMapAction::Kind::Focus) &&
+            action && (!session.advancing || action->kind == PlanetEventMapAction::Kind::Focus) &&
             applyPlanetEventMapAction(
                 *action, session.planetEvents, session.window, session.navigation, session.controls, session.explorer,
                 planetSurfaceRadiusMeters,
