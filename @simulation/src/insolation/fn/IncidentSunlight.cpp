@@ -2,6 +2,7 @@
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "insolation/fn/ProjectedSunlitSolidAngle.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -14,10 +15,30 @@
 namespace derivean::simulation::insolation {
 namespace {
 
+double projectedCell(std::span<const math::Vector3Double> polygon, const math::Vector3Double& normalIntegral,
+                     const math::Vector3Double& sun) noexcept {
+    // A convex geodesic cell lies in a hemisphere if all its vertices
+    // do. Only a crossing requires fresh intersections and arc angles.
+    bool illuminated = false;
+    bool dark = false;
+    for (const auto& corner : polygon) {
+        const double height = math::computeDotProduct(corner, sun);
+        illuminated |= height > 0.0;
+        dark |= height < 0.0;
+        if (illuminated && dark) {
+            return projectedSunlitSolidAngle(polygon, sun);
+        }
+    }
+    return illuminated ? math::computeDotProduct(normalIntegral, sun) : 0.0;
+}
+
 // One sky for all polygons at a common physical instant. A unit weight
 // yields W/m². A quadrature weight in seconds contributes J/m².
 bool accumulateSunlight(const sphere::VoronoiSphereGrid& grid, const astronomy::PlanetaryAstronomyState& planet,
                         double weight, std::span<double> values) {
+    if (grid.cellNormalIntegrals.size() != values.size()) {
+        return false;
+    }
     const auto& sun = planet.sunDirectionUnit;
     const double normalFlux = astronomy::solarIrradianceAtDistance(planet.referenceSolarIrradianceWattsPerSquareMeter,
                                                                    planet.sunDistanceMeters);
@@ -30,7 +51,7 @@ bool accumulateSunlight(const sphere::VoronoiSphereGrid& grid, const astronomy::
     for (std::size_t cell = 0; cell < values.size(); ++cell) {
         const auto polygon =
             std::span(grid.cellPolygonCornerDirections[cell]).first(grid.cellPolygonVertexCounts[cell]);
-        const double projectedArea = radiusSquared * projectedSunlitSolidAngle(polygon, sun);
+        const double projectedArea = radiusSquared * projectedCell(polygon, grid.cellNormalIntegrals[cell], sun);
         const double flux = normalFlux * projectedArea / grid.cellAreasSquareMeters[cell];
         if (!std::isfinite(flux) || flux < 0.0 || flux > normalFlux) {
             return false;

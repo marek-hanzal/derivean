@@ -7,6 +7,20 @@
 
 namespace derivean::simulation::sphere {
 
+// Wang & Ramamoorthi (2018), equation 25. Summing these oriented edge
+// contributions gives the integral of the outward normal over a unit-sphere
+// polygon. The chord preserves precision on short arcs near the terminator.
+[[nodiscard]] inline math::Vector3Double sphericalArcMoment(const math::Vector3Double& first,
+                                                            const math::Vector3Double& second) noexcept {
+    const auto normal = math::computeCrossProduct(first, math::subtractVectors(second, first));
+    const double sine = math::computeVectorLength(normal);
+    if (sine == 0.0) {
+        return {};
+    }
+    const double angle = std::atan2(sine, math::computeDotProduct(first, second));
+    return math::scaleVector(normal, 0.5 * angle / sine);
+}
+
 // Exact spherical triangle solid angle via Van Oosterom & Strackee (1983) / Girard spherical excess.
 inline double computeSphericalTriangleSolidAngle(const math::Vector3Double& vertexA, const math::Vector3Double& vertexB,
                                                  const math::Vector3Double& vertexC) noexcept {

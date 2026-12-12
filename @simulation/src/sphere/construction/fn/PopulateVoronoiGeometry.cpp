@@ -18,6 +18,7 @@ void populateVoronoiGeometry(VoronoiSphereGrid& grid,
     grid.cellEastTangents.resize(grid.totalCellCount);
     grid.cellNorthTangents.resize(grid.totalCellCount);
     grid.cellAreasSquareMeters.resize(grid.totalCellCount);
+    grid.cellNormalIntegrals.resize(grid.totalCellCount);
     grid.cellInverseAreasPerSquareMeter.resize(grid.totalCellCount);
     grid.cellPolygonCornerDirections.resize(grid.totalCellCount);
     grid.cellNeighborIndices.assign(grid.totalCellCount, std::array<std::uint32_t, 6>{0U, 0U, 0U, 0U, 0U, 0U});
@@ -34,6 +35,7 @@ void populateVoronoiGeometry(VoronoiSphereGrid& grid,
 
         const std::uint8_t vertexCount = grid.cellPolygonVertexCounts[cellIndex];
         double polygonSolidAngle = 0.0;
+        math::Vector3Double normalIntegral{};
         math::Vector3Double weightedCentroidSum{0.0, 0.0, 0.0};
         for (std::uint8_t cornerIndex = 0; cornerIndex < vertexCount; ++cornerIndex) {
             const std::uint8_t nextCornerIndex = static_cast<std::uint8_t>((cornerIndex + 1U) % vertexCount);
@@ -42,6 +44,7 @@ void populateVoronoiGeometry(VoronoiSphereGrid& grid,
             const math::Vector3Double& cornerB =
                 grid.triangles[orderedIncidentTriangles[cellIndex][nextCornerIndex]].circumcenterDirection;
             grid.cellPolygonCornerDirections[cellIndex][cornerIndex] = cornerA;
+            normalIntegral = math::addVectors(normalIntegral, sphericalArcMoment(cornerA, cornerB));
             const double subSolidAngle = computeSphericalTriangleSolidAngle(centerDirection, cornerA, cornerB);
             polygonSolidAngle += subSolidAngle;
             const math::Vector3Double subCentroid =
@@ -55,6 +58,7 @@ void populateVoronoiGeometry(VoronoiSphereGrid& grid,
         maximumCentroidOffsetMeters = std::max(maximumCentroidOffsetMeters, centroidOffsetMeters);
 
         const double cellArea = polygonSolidAngle * planetRadiusSquared;
+        grid.cellNormalIntegrals[cellIndex] = normalIntegral;
         grid.cellAreasSquareMeters[cellIndex] = cellArea;
         grid.cellInverseAreasPerSquareMeter[cellIndex] = 1.0 / cellArea;
         grid.totalSurfaceAreaSquareMeters += cellArea;

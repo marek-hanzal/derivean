@@ -28,6 +28,7 @@ struct VoronoiSphereGrid {
     std::vector<math::Vector3Double> cellEastTangents;
     std::vector<math::Vector3Double> cellNorthTangents;
     std::vector<double> cellAreasSquareMeters;
+    std::vector<math::Vector3Double> cellNormalIntegrals; // First moments over the unit sphere.
     std::vector<double> cellInverseAreasPerSquareMeter;
 
     // Each Voronoi polygon has 5 vertices (the 12 icosahedral pentagons) or 6 vertices (hexagons), ordered CCW outward.

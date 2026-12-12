@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "insolation/fn/ProjectedSunlitSolidAngle.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
@@ -9,6 +10,7 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <span>
 
 namespace derivean::simulation::test {
 
@@ -29,6 +31,19 @@ void checkIncidentPower(int& failures, const planet::PlanetState& state) {
                                                        return value >= 0.0 && value <= normalFlux;
                                                    }),
                                "Night and day stay within the physical beam limits");
+    // Check the whole-polygon fast path against the original clipped arc
+    // integral at every cell, including the two sides of the terminator.
+    double maximumDifference = 0.0;
+    for (std::size_t cell = 0; cell < areas.size(); ++cell) {
+        const auto polygon =
+            std::span(state.grid->cellPolygonCornerDirections[cell]).first(state.grid->cellPolygonVertexCounts[cell]);
+        const double projection = insolation::projectedSunlitSolidAngle(polygon, sky.sunDirectionUnit);
+        const double radius = state.grid->planetRadiusMeters;
+        const double reference = normalFlux * radius * radius * projection / areas[cell];
+        maximumDifference = std::max(maximumDifference, std::abs(flux[cell] - reference));
+    }
+    requireSimulationNear(failures, "Full-cell normal integral matches clipped geometry", maximumDifference, 0.0,
+                          normalFlux * 1.0e-11, "W/m²");
     const double powerWatts = std::inner_product(flux.begin(), flux.end(), areas.begin(), 0.0);
     const double expectedWatts =
         normalFlux * std::numbers::pi * planet::planetReferenceRadiusMeters * planet::planetReferenceRadiusMeters;

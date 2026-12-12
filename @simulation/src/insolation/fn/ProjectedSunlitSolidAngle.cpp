@@ -1,26 +1,12 @@
 #include "insolation/fn/ProjectedSunlitSolidAngle.hpp"
 
-#include "math/fn/Vector3DoubleOperations.hpp"
+#include "geometry/fn/SphericalGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::simulation::insolation {
-namespace {
 using namespace math;
-
-// Wang & Ramamoorthi (2018), equation 25. Cross with the chord to retain
-// precision for very short edges left by a grazing terminator.
-double projectedArc(const Vector3Double& first, const Vector3Double& second, const Vector3Double& sun) noexcept {
-    const auto normal = computeCrossProduct(first, subtractVectors(second, first));
-    const double sine = computeVectorLength(normal);
-    if (sine == 0.0) {
-        return 0.0;
-    }
-    const double angle = std::atan2(sine, computeDotProduct(first, second));
-    return computeDotProduct(normal, sun) * (angle / sine);
-}
-} // namespace
 
 double projectedSunlitSolidAngle(std::span<const Vector3Double> corners,
                                  const Vector3Double& sunDirectionUnit) noexcept {
@@ -37,7 +23,7 @@ double projectedSunlitSolidAngle(std::span<const Vector3Double> corners,
         if (count == 0) {
             first = corner;
         } else {
-            sum += projectedArc(last, corner, sunDirectionUnit);
+            sum += computeDotProduct(sphere::sphericalArcMoment(last, corner), sunDirectionUnit);
         }
         last = corner;
         ++count;
@@ -61,7 +47,7 @@ double projectedSunlitSolidAngle(std::span<const Vector3Double> corners,
         return 0.0;
     }
     // Roundoff can change the sign of a vanishingly thin crescent.
-    return std::max(0.5 * (sum + projectedArc(last, first, sunDirectionUnit)), 0.0);
+    return std::max(sum + computeDotProduct(sphere::sphericalArcMoment(last, first), sunDirectionUnit), 0.0);
 }
 
 } // namespace derivean::simulation::insolation

@@ -25,6 +25,8 @@ void checkRotatingOctant(int& failures) {
     grid.planetRadiusMeters = 1.0;
     grid.totalCellCount = 1;
     grid.cellAreasSquareMeters = {std::numbers::pi / 2.0};
+    constexpr double component = std::numbers::pi / 4.0;
+    grid.cellNormalIntegrals = {{component, component, component}};
     grid.cellPolygonVertexCounts = {3};
     grid.cellPolygonCornerDirections.push_back({{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
     std::optional<insolation::IncidentSolarEnergy> energy;
