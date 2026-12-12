@@ -35,10 +35,16 @@ inline void publishSilicateProfile(Rml::ElementDocument& document, const render:
     if (profile->storedDensityKilogramsPerCubicMeter) {
         density = std::format("Stored {:.1f} kg/m³", *profile->storedDensityKilogramsPerCubicMeter);
     }
-    if (profile->homogeneousLiquid) {
-        density +=
-            std::format(" · Liquid model {:.1f} kg/m³{}", profile->homogeneousLiquid->densityKilogramsPerCubicMeter,
-                        profile->homogeneousLiquid->extrapolatedThermalPressure ? " (extrapolated)" : "");
+    if (profile->horizontalAggregate) {
+        density += " · Cell average";
+    } else if (profile->dryDensityKilogramsPerCubicMeter) {
+        density += std::format(" · Dry {:.1f} kg/m³", *profile->dryDensityKilogramsPerCubicMeter);
+        if (profile->fixedCrystalAssemblage) {
+            density += " · Fixed minerals";
+        }
+        if (profile->extrapolatedLiquidPressure) {
+            density += " · Melt extrapolated";
+        }
     }
     setDocumentElementText(document, "material-density", density.c_str());
     std::string viscosity = "Viscosity unavailable";

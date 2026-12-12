@@ -126,6 +126,12 @@ int runPlanetStateTests() {
     if (!initial || !alternate) {
         return failures;
     }
+    // The first five candidate paths for 73 cross the dry temperature
+    // limits. Preserve the supported first draw on the default history.
+    requireSimulationCondition(failures,
+                               initial->materials->preImpact.collisionCandidate == 0 &&
+                                   alternate->materials->preImpact.collisionCandidate == 5,
+                               "First covered collision for the default seed and seed 73");
     for (const auto* state : {&*initial, &*alternate}) {
         checkAssembly(failures, *state);
         checkTick(failures, *state);

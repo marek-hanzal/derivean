@@ -2,6 +2,7 @@
 
 #include "formation/schema/PrecursorBody.hpp"
 #include "math/schema/Vector3Double.hpp"
+#include <cstdint>
 
 namespace derivean::simulation::formation {
 
@@ -17,6 +18,7 @@ struct PreImpactState {
     double orbitalAngularMomentumKilogramMetersSquaredPerSecond;
     double mechanicalEnergyJoules;
     math::Vector3Double contactNormal;
+    std::uint32_t collisionCandidate{};
 };
 
 } // namespace derivean::simulation::formation

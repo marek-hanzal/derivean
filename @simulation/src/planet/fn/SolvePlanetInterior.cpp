@@ -1,6 +1,8 @@
 #include "planet/fn/SolvePlanetInterior.hpp"
+#include "planet/fn/SettleSilicates.hpp"
 
 #include "atmosphere/fn/PartitionAtmosphere.hpp"
+#include "formation/fn/BuildPreImpactState.hpp"
 #include "impact/fn/MergerEnergy.hpp"
 #include "interior/fn/MantleHydrostatics.hpp"
 #include "interior/fn/MantleThermodynamics.hpp"
@@ -14,7 +16,8 @@
 
 namespace derivean::simulation::planet {
 
-std::optional<PlanetInterior> solvePlanetInterior(const formation::PreImpactState& preImpact) {
+namespace {
+std::optional<PlanetInterior> referenceInterior(const formation::PreImpactState& preImpact) {
     const double planetMassKilograms = preImpact.target.massKilograms + preImpact.impactor.massKilograms;
     if (!(planetMassKilograms > magma::bulkSilicateMassKilograms && std::isfinite(planetMassKilograms))) {
         return {};
@@ -74,8 +77,9 @@ std::optional<PlanetInterior> solvePlanetInterior(const formation::PreImpactStat
             }
             const interior::LiquidCore core{metal, liquidCoreRadiusMeters, pressure,
                                             initialCoreBoundaryTemperatureKelvin};
-            return PlanetInterior{preImpact, *budget,        reference->potentialTemperatureKelvin, radius, core,
-                                  retained,  std::move(*gas)};
+            PlanetInterior candidate{preImpact, *budget, radius, core, retained, std::move(*gas)};
+            candidate.silicates.profile.referencePotentialTemperatureKelvin = reference->potentialTemperatureKelvin;
+            return candidate;
         }
         if ((iteration == 0 && residual < 0.0) || (iteration == 1 && residual > 0.0)) {
             return {};
@@ -90,6 +94,42 @@ std::optional<PlanetInterior> solvePlanetInterior(const formation::PreImpactStat
         // Regula falsi. Each trial recomputes gas pressure and retained melt
         // together. No trial geometry is published or cached.
         radius = iteration == 0 ? upper : lower + (upper - lower) * lowerResidual / (lowerResidual - upperResidual);
+    }
+    return {};
+}
+
+} // namespace
+
+std::optional<PlanetInterior> solvePlanetInterior(const formation::PreImpactState& preImpact,
+                                                  std::uint32_t panelWidth) {
+    auto solution = referenceInterior(preImpact);
+    if (!solution || settleSilicates(*solution, panelWidth) != Settlement::Converged) {
+        return {};
+    }
+    return solution;
+}
+
+std::optional<PlanetInterior> selectPlanetInterior(std::uint64_t seed, double planetMassKilograms) {
+    // One deterministic sequence in step -1. Reject histories only for a documented
+    // material domain limit. A solver or inventory failure must remain observable.
+    constexpr std::uint32_t maximumCandidates = 128;
+    for (std::uint32_t index = 0; index < maximumCandidates; ++index) {
+        const auto history = formation::buildPreImpactState(seed, planetMassKilograms, index);
+        if (!history) {
+            return {};
+        }
+        auto solution = referenceInterior(*history);
+        if (!solution) {
+            return {};
+        }
+        switch (settleSilicates(*solution, world::detailedPanelWidth)) {
+        case Settlement::Converged:
+            return solution;
+        case Settlement::OutsideThermalDomain:
+            break;
+        case Settlement::Invalid:
+            return {};
+        }
     }
     return {};
 }

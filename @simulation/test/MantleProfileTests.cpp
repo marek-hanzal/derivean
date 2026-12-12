@@ -98,14 +98,12 @@ int runMantleProfileTests() {
         "Reject empty mantle, absent columns and nonfinite pressure");
     interior::MantleShell shell{};
     shell.referenceDensityKilogramsPerCubicMeter = 4000;
-    shell.thermalExpansionPerKelvin = 3.0e-5;
-    shell.gravityMetersPerSecondSquared = 10.0;
-    for (double perturbation : {-100.0, 0.0, 100.0}) {
-        const double anomaly = magma::thermalDensityAnomaly(shell, perturbation);
-        requireSimulationNear(failures, "Isobaric density perturbation", anomaly, -0.12 * perturbation, 1.0e-12,
-                              "kg/m³");
-        requireSimulationNear(failures, "Signed buoyancy", magma::outwardBuoyancy(shell, anomaly),
-                              0.0003 * perturbation, 1.0e-14, "m/s²");
+    shell.gravityMetersPerSecondSquared = 10.;
+    for (double density : {3200., 4000., 4800.}) {
+        requireSimulationNear(failures, "Buoyant force on one cubic metre under the reference pressure gradient",
+                              density *
+                                  magma::outwardBuoyancy(shell, density, shell.referenceDensityKilogramsPerCubicMeter),
+                              40000. - density * 10., 1.e-10, "N");
     }
     return failures;
 }

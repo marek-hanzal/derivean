@@ -57,6 +57,7 @@ nlohmann::json describeSnapshot(const planet::PlanetState& state, const PlanetQu
         {"observedClock", {{"epochSeconds", state.clock.epochSeconds}, {"localSeconds", state.clock.localSeconds}}},
         {"totalCellCount", grid.totalCellCount},
         {"panelWidth", grid.panelWidth},
+        {"collisionCandidate", state.materials->preImpact.collisionCandidate},
         {"planetRadiusMeters", grid.planetRadiusMeters},
         {"outerRadiusMeters", grid.outerRadiusMeters},
         {"cellIndex", cell},

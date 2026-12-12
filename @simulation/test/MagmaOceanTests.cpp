@@ -1,4 +1,5 @@
 #include "MaterialTransferChecks.hpp"
+#include "SettledProfileChecks.hpp"
 #include "SimulationTestSupport.hpp"
 #include "formation/fn/BuildPreImpactState.hpp"
 #include "magma/fn/LocalSilicate.hpp"
@@ -66,6 +67,7 @@ void checkHorizontalSplit(int& failures, const planet::PlanetInterior& solution,
         requireSimulationCondition(failures, false, "Horizontal refinement preserves every radial interval");
         return;
     }
+    checkSettledProfile(failures, *fine);
     const auto count = coarse.grid->totalCellCount;
     std::vector<std::vector<std::size_t>> children(count);
     for (std::size_t cell = 0; cell < fine->grid->totalCellCount; ++cell) {
@@ -137,7 +139,7 @@ int runMagmaMaterialTests() {
 int runMagmaOceanTests() {
     int failures = 0;
     const auto history = formation::buildPreImpactState(42, 5.9722e24);
-    const auto solution = history ? planet::solvePlanetInterior(*history) : std::nullopt;
+    const auto solution = history ? planet::solvePlanetInterior(*history, 6) : std::nullopt;
     if (!solution) {
         requireSimulationCondition(failures, false, "Solve the coupled planet radius and gas partition");
         return failures;
@@ -170,22 +172,29 @@ int runMagmaOceanTests() {
     double netForce = 0.0;
     double absoluteForce = 0.0;
     double totalMass = 0.0;
+    const auto& firstLayer = ocean.layers.front();
+    double maximumDensityChange = 0.;
     double totalEnthalpy = 0.0;
     for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
         const auto& cell = ocean.cells[index];
         totalMass += cell.silicateMassKilograms;
         totalEnthalpy += cell.enthalpyJoules;
-        const double force = cell.upperLayerBuoyancyMetersPerSecondSquared * cell.silicateMassKilograms;
+        const auto& upper = firstLayer.cells[index];
+        const auto address = world::columnAddress(grid, firstLayer.radialIndex, index);
+        const auto topMass =
+            world::massKilograms(world::materialAt(*materials->inventory, address).portions.front().balance);
+        const double force = cell.upperLayerBuoyancyMetersPerSecondSquared * topMass;
+        maximumDensityChange = std::max(maximumDensityChange, std::abs(upper.densityAnomalyKilogramsPerCubicMeter));
         netForce += force;
         absoluteForce += std::abs(force);
         valid &=
             std::abs(std::accumulate(cell.elements.begin(), cell.elements.end(), 0.0) / cell.silicateMassKilograms -
                      1.0) < 1e-13 &&
-            std::abs(cell.silicateMassKilograms / ocean.silicateMassKilograms -
-                     grid.cellAreasSquareMeters[index] / grid.totalSurfaceAreaSquareMeters) < 1.0e-15;
+            std::abs(topMass / world::volumeCubicMeters(grid, address) / upper.bulkDensityKilogramsPerCubicMeter - 1.) <
+                1.e-12;
     }
-    requireSimulationCondition(failures, valid,
-                               "Projected shell mass carries the inherited inventory on the native grid");
+    requireSimulationCondition(failures, valid && maximumDensityChange > 0.,
+                               "Local volume and composition close under nonuniform impact heating");
     requireSimulationNear(failures, "Silicate mass", totalMass / retainedMass, 1.0, 1.0e-11, "relative");
     requireSimulationNear(failures, "Liquid core", coreMass / 1.9421e24, 1.0, 1.0e-12, "relative");
     requireSimulationNear(failures, "Planet mass", (coreMass + totalMass + gasMass) / 5.9722e24, 1.0, 1.0e-11,
@@ -199,9 +208,10 @@ int runMagmaOceanTests() {
 
     // Reverse the contact normal without changing any other input. The first
     // moment of heating reverses, while the global energy is invariant.
-    auto reversed = *solution;
-    reversed.preImpact.contactNormal = math::scaleVector(history->contactNormal, -1.0);
-    const auto opposite = planet::assemblePlanet(reversed, panelWidth);
+    auto reversed = *history;
+    reversed.contactNormal = math::scaleVector(history->contactNormal, -1.0);
+    const auto rotated = planet::solvePlanetInterior(reversed, 6);
+    const auto opposite = rotated ? planet::assemblePlanet(*rotated, panelWidth) : std::nullopt;
     if (!opposite) {
         requireSimulationCondition(failures, false, "Reversed impact direction");
         return failures;

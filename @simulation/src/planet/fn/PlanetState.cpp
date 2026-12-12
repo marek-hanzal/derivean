@@ -3,7 +3,6 @@
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "formation/fn/BuildPreImpactState.hpp"
 #include "insolation/fn/IncidentSunlight.hpp"
 #include "planet-transfer/fn/ApplyMaterialTransfer.hpp"
 #include "planet/fn/AssemblePlanet.hpp"
@@ -52,12 +51,8 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     if (panelWidth != world::standardPanelWidth && panelWidth != world::detailedPanelWidth) {
         return std::nullopt;
     }
-    const auto history = formation::buildPreImpactState(configuration.seed,
-                                                        astronomy::makeInitialOrbitConfiguration().earthMassKilograms);
-    if (!history) {
-        return {};
-    }
-    auto solution = solvePlanetInterior(*history);
+    auto solution =
+        selectPlanetInterior(configuration.seed, astronomy::makeInitialOrbitConfiguration().earthMassKilograms);
     if (!solution) {
         return std::nullopt;
     }

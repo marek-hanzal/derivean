@@ -127,7 +127,7 @@ void checkCoverage(int& failures, const planet::PlanetMaterials& original) {
 int runPlanetChemistryTests() {
     int failures = 0;
     const auto history = formation::buildPreImpactState(42, 5.9722e24).value();
-    auto solution = planet::solvePlanetInterior(history).value();
+    auto solution = planet::solvePlanetInterior(history, 3).value();
     const auto assembly = planet::assemblePlanet(solution, 3).value();
     const auto& original = *assembly.materials;
     checkCoverage(failures, original);

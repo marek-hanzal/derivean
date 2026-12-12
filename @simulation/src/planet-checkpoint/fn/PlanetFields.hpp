@@ -17,7 +17,7 @@ template <class Stream, class Materials> void history(Stream& stream, Materials&
     precursor(stream, impact.impactor);
     stream(impact.angleRadians, impact.relativeSpeedMetersPerSecond, impact.kineticEnergyJoules,
            impact.mutualPotentialEnergyJoules, impact.orbitalAngularMomentumKilogramMetersSquaredPerSecond,
-           impact.mechanicalEnergyJoules, impact.contactNormal);
+           impact.mechanicalEnergyJoules, impact.contactNormal, impact.collisionCandidate);
     auto& budget = materials.impactBudget;
     stream(budget.releasedEnergyJoules, budget.mantleEnergyGainJoules, budget.coreEnergyGainJoules,
            budget.unassignedEnergyJoules, budget.mantleCompressionJoules, budget.mantleHeatingJoules,

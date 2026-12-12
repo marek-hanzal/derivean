@@ -28,6 +28,7 @@ namespace derivean::application {
     return {
         {"target", buildPrecursorReadings(history.target)},
         {"impactor", buildPrecursorReadings(history.impactor)},
+        {"collisionCandidate", history.collisionCandidate},
         {"angleRadians", history.angleRadians},
         {"contactNormal",
          {history.contactNormal.coordinateX, history.contactNormal.coordinateY, history.contactNormal.coordinateZ}},

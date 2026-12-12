@@ -12,25 +12,6 @@
 namespace derivean::simulation::magma {
 namespace {
 
-// Only lateral contrasts contribute to buoyancy. The spherically symmetric
-// part of the radial force belongs to the pressure reference.
-bool resolveBuoyancy(MantleLayer& layer, double meanTemperature) noexcept {
-    const auto& shell = layer.shell;
-    for (auto& cell : layer.cells) {
-        // Do not turn phase inversion roundoff in an isothermal shell into a current.
-        const double difference = cell.temperatureKelvin - meanTemperature;
-        const double resolution = 8.0 * std::numeric_limits<double>::epsilon() * meanTemperature;
-        const double anomaly = thermalDensityAnomaly(shell, std::abs(difference) <= resolution ? 0.0 : difference);
-        cell.densityAnomalyKilogramsPerCubicMeter = anomaly;
-        cell.buoyancyMetersPerSecondSquared = outwardBuoyancy(shell, anomaly);
-        if (!std::isfinite(cell.buoyancyMetersPerSecondSquared) ||
-            !(shell.referenceDensityKilogramsPerCubicMeter + anomaly > 0.0)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 void summarizeColumns(MagmaOcean& ocean) noexcept {
     ocean.elements = {};
     ocean.silicateMassKilograms = 0.0;
@@ -72,9 +53,9 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& invent
             return false;
         }
         layer.cells.assign(grid.totalCellCount, {});
-        double referenceTemperature = 0.;
+        double referenceDensity = 0.;
         double weightedDifference = 0.;
-        double shellMass = 0.;
+        double shellVolume = 0.;
         world::MaterialView view{};
         for (std::uint32_t index = 0; index < grid.totalCellCount; ++index) {
             world::readMaterialRange(inventory, world::columnAddress(grid, layer.radialIndex, index), view);
@@ -110,16 +91,28 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& invent
             if (!(cellMass > 0.)) {
                 return false;
             }
-            const double temperature = weightedTemperature / cellMass;
-            layer.cells[index].temperatureKelvin = temperature;
-            if (index == 0) {
-                referenceTemperature = temperature;
+            const double volume = world::volumeCubicMeters(grid, view.owner);
+            if (!(volume > 0.)) {
+                return false;
             }
-            weightedDifference += cellMass * (temperature - referenceTemperature);
-            shellMass += cellMass;
+            const double density = cellMass / volume;
+            auto& cell = layer.cells[index];
+            cell.temperatureKelvin = weightedTemperature / cellMass;
+            cell.bulkDensityKilogramsPerCubicMeter = density;
+            if (index == 0) {
+                referenceDensity = density;
+            }
+            weightedDifference += volume * (density - referenceDensity);
+            shellVolume += volume;
         }
-        if (!resolveBuoyancy(layer, referenceTemperature + weightedDifference / shellMass)) {
-            return false;
+        const double mean = referenceDensity + weightedDifference / shellVolume;
+        for (auto& cell : layer.cells) {
+            const double density = cell.bulkDensityKilogramsPerCubicMeter;
+            cell.densityAnomalyKilogramsPerCubicMeter = density - mean;
+            cell.buoyancyMetersPerSecondSquared = outwardBuoyancy(layer.shell, density, mean);
+            if (!std::isfinite(cell.buoyancyMetersPerSecondSquared)) {
+                return false;
+            }
         }
     }
     summarizeColumns(ocean);

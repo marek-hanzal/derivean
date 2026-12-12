@@ -53,6 +53,7 @@ namespace derivean::application {
             {"gravityMetersPerSecondSquared", shell.gravityMetersPerSecondSquared},
             {"referenceDensityKilogramsPerCubicMeter", shell.referenceDensityKilogramsPerCubicMeter},
             {"temperatureKelvin", cell.temperatureKelvin},
+            {"bulkDensityKilogramsPerCubicMeter", cell.bulkDensityKilogramsPerCubicMeter},
             {"densityAnomalyKilogramsPerCubicMeter", cell.densityAnomalyKilogramsPerCubicMeter},
             {"buoyancyMetersPerSecondSquared", cell.buoyancyMetersPerSecondSquared},
             {"portions", std::move(portions)},

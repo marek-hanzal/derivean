@@ -1,10 +1,12 @@
 #include "planet-probe/fn/SilicateProfile.hpp"
 
 #include "magma/fn/ReadSilicate.hpp"
+#include "magma/fn/SilicateDensity.hpp"
 #include "magma/fn/SilicateInventory.hpp"
 #include "pyrolite/fn/LiquidState.hpp"
 #include "rheology/fn/SilicateResponse.hpp"
 #include "world-balance/fn/Quantities.hpp"
+#include "world-grid/constant/Resolution.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 namespace derivean::simulation::planet {
@@ -29,6 +31,13 @@ std::optional<SilicateProfile> silicateProfile(const world::MaterialView& view, 
     }
     SilicateProfile result{*phase, shell.samplePressurePascals, shell.referenceDensityKilogramsPerCubicMeter};
     const auto& inventory = *view.inventory;
+    result.horizontalAggregate = inventory.grid->panelWidth == world::standardPanelWidth;
+    result.dryDensityKilogramsPerCubicMeter =
+        magma::silicateDensityKilogramsPerCubicMeter(shell.samplePressurePascals, *phase);
+    result.extrapolatedLiquidPressure =
+        phase->meltFraction > 0. && pyrolite::extrapolatedThermalPressure(phase->temperatureKelvin);
+    result.fixedCrystalAssemblage =
+        phase->meltFraction < 1. && phase->temperatureKelvin > pyrolite::maximumSolidTableTemperatureKelvin;
     // A cut or moving part need not occupy the entire cell. Do not assign it the enclosing volume.
     if (view.state == world::MaterialState::Single && view.portions.size() == 1 &&
         !inventory.layouts.contains(view.owner) && !inventory.partIndex.contains(view.owner)) {

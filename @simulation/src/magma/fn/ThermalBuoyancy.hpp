@@ -4,16 +4,11 @@
 
 namespace derivean::simulation::magma {
 
-// Linear thermal perturbation about the common isobaric state. The reference
-// density alone carries mass in the anelastic approximation (Davies et al., A1).
-[[nodiscard]] inline double thermalDensityAnomaly(const interior::MantleShell& shell,
-                                                  double temperatureDifferenceKelvin) noexcept {
-    return -shell.referenceDensityKilogramsPerCubicMeter * shell.thermalExpansionPerKelvin *
-           temperatureDifferenceKelvin;
+// The reference pressure gradient supports the volume mean. The local
+// material accelerates according to its own mass. Density already includes
+// thermal expansion and melting, so no additional temperature correction applies.
+[[nodiscard]] inline double outwardBuoyancy(const interior::MantleShell& shell, double localDensity,
+                                            double meanDensity) noexcept {
+    return shell.gravityMetersPerSecondSquared * (meanDensity - localDensity) / localDensity;
 }
-
-[[nodiscard]] inline double outwardBuoyancy(const interior::MantleShell& shell, double densityAnomaly) noexcept {
-    return -shell.gravityMetersPerSecondSquared * densityAnomaly / shell.referenceDensityKilogramsPerCubicMeter;
-}
-
 } // namespace derivean::simulation::magma

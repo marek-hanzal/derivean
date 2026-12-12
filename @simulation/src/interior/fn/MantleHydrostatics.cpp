@@ -47,6 +47,20 @@ HydrostaticState radialIncrement(HydrostaticState state, double radius, double s
 
 } // namespace
 
+HydrostaticState compressReference(HydrostaticState state, double pressureChangePascals) noexcept {
+    constexpr double maximumIncrementPascals = 1.e8;
+    if (!(pressureChangePascals > 0. && pressureChangePascals <= 140.e9)) {
+        return {};
+    }
+    const auto count = static_cast<unsigned>(std::ceil(pressureChangePascals / maximumIncrementPascals));
+    for (unsigned index = 0; index < count; ++index) {
+        state = advance(state, 0., pressureChangePascals / count, [](HydrostaticState input, double, double change) {
+            return compressedBy(input, change);
+        });
+    }
+    return state;
+}
+
 HydrostaticState surfaceState(double enclosedMassKilograms, double pressurePascals,
                               double potentialTemperatureKelvin) noexcept {
     // The reference density root moves towards higher densities for cold precursors.

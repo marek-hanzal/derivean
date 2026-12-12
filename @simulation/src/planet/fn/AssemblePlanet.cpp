@@ -41,19 +41,13 @@ std::optional<PlanetAssembly> assemblePlanet(PlanetInterior solution, std::uint3
     auto& gas = solution.atmosphere;
     const auto& core = solution.liquidCore;
     const auto& retained = solution.retainedSilicate;
-    const double coreMass = std::accumulate(core.elements.begin(), core.elements.end(), 0.0);
-    const double retainedMass = std::accumulate(retained.begin(), retained.end(), 0.0);
-    // A horizontal split must leave every parent interval intact. Both
-    // resolutions use the radial spacing of the detailed surface grid.
-    constexpr auto referenceColumns = world::surfaceCellCount(world::detailedPanelWidth);
-    const auto profile = interior::buildMantleProfile(solution.radiusMeters, core.radiusMeters, coreMass, retainedMass,
-                                                      gas.surfacePressurePascals,
-                                                      solution.referencePotentialTemperatureKelvin, referenceColumns);
-    if (!profile || profile->shells.empty() ||
-        !(std::abs(profile->shells.back().innerPressurePascals / core.boundaryPressurePascals - 1.0) <= 1.0e-11)) {
+    const auto& profile = solution.silicates.profile;
+    if (profile.shells.empty() || profile.shells.back().innerPressurePascals != core.boundaryPressurePascals ||
+        profile.shells.front().outerRadiusMeters != solution.radiusMeters ||
+        profile.shells.back().innerRadiusMeters != core.radiusMeters) {
         return {};
     }
-    const auto radii = sphericalRadii(*profile, solution.radiusMeters);
+    const auto radii = sphericalRadii(profile, solution.radiusMeters);
     auto grid = world::buildWorldGrid(panelWidth, radii, solution.radiusMeters);
     if (!grid || !atmosphere::initializeGasColumns(gas, *grid)) {
         return {};
@@ -62,7 +56,7 @@ std::optional<PlanetAssembly> assemblePlanet(PlanetInterior solution, std::uint3
     if (!inventory) {
         return {};
     }
-    auto ocean = magma::initializeMagmaOcean(*inventory, retained, *profile, solution.preImpact, solution.impactBudget);
+    auto ocean = magma::initializeMagmaOcean(*inventory, retained, solution.silicates, solution.impactBudget);
     const double gasMass = std::accumulate(gas.elements.begin(), gas.elements.end(), 0.0);
     if (!ocean ||
         !(std::abs((gasMass + ocean->silicateMassKilograms) / magma::bulkSilicateMassKilograms - 1.0) <= 1.0e-11)) {

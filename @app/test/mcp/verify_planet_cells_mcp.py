@@ -61,8 +61,8 @@ def verify_magma_ocean(observe, state):
     assert 0 <= melt["minimum"] <= melt["maximum"] <= 1
     temperature = rankings["potentialTemperatureKelvin"]["statistics"]
     assert 0 < temperature["minimum"] < temperature["maximum"]
-    # Initial mass is proportional to area. Allow roundoff from different sums over up to 10,584 cells.
-    actual, expected = temperature["areaWeightedMean"], ocean["meanPotentialTemperatureKelvin"]
+    # Hot and cold columns have different masses even at equal area.
+    actual, expected = temperature["massWeightedMean"], ocean["meanPotentialTemperatureKelvin"]
     assert math.isclose(actual, expected, rel_tol=1e-11), f"Got {actual} K, expected {expected} K within 1e-11 relative"
 
 
@@ -213,6 +213,8 @@ def verify_planet_cells_and_snapshot_identity(binary):
                                 for index in (0, 1, width, width + 1)]
                     area = math.fsum(child["areaSquareMeters"] for child in children)
                     volume = math.fsum(child["volume"]["volumeCubicMeters"] for child in children)
+                    for field in ("silicateMassKilograms", "enthalpyJoules"):
+                        assert math.isclose(previous_cell[field], math.fsum(child[field] for child in children), rel_tol=1e-11)
                     assert math.isclose(previous_cell["areaSquareMeters"], area, rel_tol=1e-11)
                     assert math.isclose(previous_cell["volume"]["volumeCubicMeters"], volume, rel_tol=1e-11)
                 assert reset["atmosphere"] == state["atmosphere"]

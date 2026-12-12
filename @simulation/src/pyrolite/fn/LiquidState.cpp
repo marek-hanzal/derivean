@@ -16,14 +16,13 @@ using namespace interior;
 // The endpoints are numerical search bounds, never assigned to out-of-domain states.
 constexpr double lowerDensity = 1550.;
 constexpr double upperDensity = 6000.;
-constexpr double minimumTemperatureKelvin = 2000.;
-constexpr double maximumTemperatureKelvin = 5500.;
+
 constexpr double maximumPressurePascals = 140.e9;
 constexpr double referenceDensity = coolerMelt.densityKilogramsPerCubicMeter;
 constexpr double referenceTemperature = coolerMelt.temperatureKelvin;
 
 bool supportedTemperature(double temperature) noexcept {
-    return temperature >= minimumTemperatureKelvin && temperature <= maximumTemperatureKelvin;
+    return temperature >= minimumLiquidTemperatureKelvin && temperature <= maximumLiquidTemperatureKelvin;
 }
 
 // Integral of P d(density)/density² for a single BM3 isotherm, relative to its unloaded liquid.
@@ -64,35 +63,60 @@ std::optional<LiquidState> stateAt(double density, double temperature, std::pair
                        entropy,
                        energy + properties.pressurePascals / density,
                        properties,
-                       temperature < coolerMelt.temperatureKelvin || temperature > hotterMelt.temperatureKelvin};
+                       extrapolatedThermalPressure(temperature)};
 }
 
 } // namespace
 
-std::optional<LiquidState> liquidAtPressureTemperature(double pressurePascals, double temperatureKelvin) noexcept {
+bool extrapolatedThermalPressure(double temperatureKelvin) noexcept {
+    return temperatureKelvin < coolerMelt.temperatureKelvin || temperatureKelvin > hotterMelt.temperatureKelvin;
+}
+
+std::optional<double> meltDensityKilogramsPerCubicMeter(double pressurePascals, double temperatureKelvin,
+                                                        double previousDensity) noexcept {
     if (!(pressurePascals >= 0. && pressurePascals <= maximumPressurePascals &&
           supportedTemperature(temperatureKelvin))) {
         return {};
     }
     double lower = lowerDensity;
     double upper = upperDensity;
-    double density = std::midpoint(lower, upper);
+    double density =
+        previousDensity >= lower && previousDensity <= upper ? previousDensity : std::midpoint(lower, upper);
     for (unsigned iteration = 0; iteration < 64; ++iteration) {
         auto properties = evaluateMelt(density, temperatureKelvin);
         const double residual = properties.pressurePascals - pressurePascals;
-        if (std::abs(residual) <= .25 * pressureRoundoff(properties)) {
-            properties.pressurePascals = pressurePascals;
-            return stateAt(density, temperatureKelvin, compressionTerms(density), properties);
+        const double modulus = properties.isothermalBulkModulusPascals;
+        if (!(std::isfinite(modulus) && std::isfinite(residual))) {
+            return {};
+        }
+        if (modulus > 0. && std::abs(residual) <= .25 * pressureRoundoff(properties)) {
+            return density;
         }
         if (residual < 0.) {
             lower = density;
         } else {
             upper = density;
         }
-        const double candidate = density - density * residual / properties.isothermalBulkModulusPascals;
+        // A trial on the dilute, unstable side has pressure below the
+        // target. Bisect back toward compression before taking Newton steps.
+        if (modulus <= 0.) {
+            density = std::midpoint(lower, upper);
+            continue;
+        }
+        const double candidate = density - density * residual / modulus;
         density = candidate > lower && candidate < upper ? candidate : std::midpoint(lower, upper);
     }
     return {};
+}
+
+std::optional<LiquidState> liquidAtPressureTemperature(double pressurePascals, double temperatureKelvin) noexcept {
+    const auto density = meltDensityKilogramsPerCubicMeter(pressurePascals, temperatureKelvin);
+    if (!density) {
+        return {};
+    }
+    auto properties = evaluateMelt(*density, temperatureKelvin);
+    properties.pressurePascals = pressurePascals;
+    return stateAt(*density, temperatureKelvin, compressionTerms(*density), properties);
 }
 
 std::optional<LiquidState> liquidAtVolumeEnergy(double massKilograms, double volumeCubicMeters,
@@ -107,12 +131,12 @@ std::optional<LiquidState> liquidAtVolumeEnergy(double massKilograms, double vol
     const auto compression = compressionTerms(density);
     double temperature = referenceTemperature + (relativeInternalEnergyJoules / massKilograms - compression.first) /
                                                     constantVolumeHeatCapacityJoulesPerKilogramKelvin;
-    constexpr double roundoffKelvin = 32. * std::numeric_limits<double>::epsilon() * maximumTemperatureKelvin;
-    if (!(temperature >= minimumTemperatureKelvin - roundoffKelvin &&
-          temperature <= maximumTemperatureKelvin + roundoffKelvin)) {
+    constexpr double roundoffKelvin = 32. * std::numeric_limits<double>::epsilon() * maximumLiquidTemperatureKelvin;
+    if (!(temperature >= minimumLiquidTemperatureKelvin - roundoffKelvin &&
+          temperature <= maximumLiquidTemperatureKelvin + roundoffKelvin)) {
         return {};
     }
-    temperature = std::clamp(temperature, minimumTemperatureKelvin, maximumTemperatureKelvin);
+    temperature = std::clamp(temperature, minimumLiquidTemperatureKelvin, maximumLiquidTemperatureKelvin);
     auto properties = evaluateMelt(density, temperature);
     const double roundoffPascals = pressureRoundoff(properties);
     if (!(properties.pressurePascals >= -roundoffPascals &&

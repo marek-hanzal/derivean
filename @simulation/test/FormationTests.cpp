@@ -2,6 +2,7 @@
 #include "formation/fn/BuildPreImpactState.hpp"
 #include "formation/fn/PrecursorMantle.hpp"
 
+#include <algorithm>
 #include <limits>
 
 namespace derivean::simulation::test {
@@ -31,6 +32,29 @@ int runFormationTests() {
         return failures;
     }
     // Compute kinetic energy from the two individual barycentric velocities.
+    const auto nextGeometry = formation::buildPreImpactState(42, 5.9722e24, 1);
+    requireSimulationCondition(failures,
+                               nextGeometry && nextGeometry->collisionCandidate == 1 &&
+                                   nextGeometry->angleRadians != contact->angleRadians &&
+                                   nextGeometry->target.massKilograms != contact->target.massKilograms &&
+                                   nextGeometry->contactNormal.coordinateX == contact->contactNormal.coordinateX &&
+                                   nextGeometry->contactNormal.coordinateY == contact->contactNormal.coordinateY &&
+                                   nextGeometry->contactNormal.coordinateZ == contact->contactNormal.coordinateZ &&
+                                   nextGeometry->target.mantleEntropyJoulesPerKilogramKelvin ==
+                                       contact->target.mantleEntropyJoulesPerKilogramKelvin &&
+                                   nextGeometry->impactor.mantleEntropyJoulesPerKilogramKelvin ==
+                                       contact->impactor.mantleEntropyJoulesPerKilogramKelvin,
+                               "Seed 42, collision 1 changes only the collision geometry and mass split");
+    if (nextGeometry) {
+        for (std::size_t element = 0; element < chemistry::elementCount; ++element) {
+            const double supplied =
+                contact->target.silicateElements[element] + contact->impactor.silicateElements[element];
+            const double alternative =
+                nextGeometry->target.silicateElements[element] + nextGeometry->impactor.silicateElements[element];
+            requireSimulationNear(failures, "Seed 42, same element across collision candidates", alternative, supplied,
+                                  std::max(1., supplied) * 1.e-15, "kg");
+        }
+    }
     const auto& target = contact->target;
     const auto& impactor = contact->impactor;
     const double speed = contact->relativeSpeedMetersPerSecond;

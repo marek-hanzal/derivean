@@ -158,6 +158,19 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
              }},
         };
 
+        if (request.field == PlanetCellQueryField::PotentialTemperatureKelvin) {
+            double totalMass = 0., weightedTemperature = 0.;
+            for (const auto& sample : matchedSamples) {
+                const double mass = state.materials->magmaOcean.cells[sample.cellIndex].silicateMassKilograms;
+                totalMass += mass;
+                weightedTemperature += mass * (sample.value - minimumMatchedValue);
+            }
+            if (!(totalMass > 0.)) {
+                return {{}, std::string("Missing silicate mass for temperature average.")};
+            }
+            statistics["massWeightedMean"] = minimumMatchedValue + weightedTemperature / totalMass;
+        }
+
         const std::size_t resultCount = std::min(request.limit, matchedSamples.size());
         if (resultCount > 0U) {
             if (request.order == PlanetCellQueryOrder::Descending) {

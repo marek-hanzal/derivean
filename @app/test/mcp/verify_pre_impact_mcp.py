@@ -7,6 +7,7 @@ from verify_planet_columns_mcp import require_match
 
 def verify_pre_impact(state):
     history = state["preImpact"]
+    assert isinstance(history["collisionCandidate"], int) and history["collisionCandidate"] >= 0
     bodies = history["target"], history["impactor"]
     assert state["magmaOcean"]["thermalBasis"] == "impact-heating"
     require_match("contact direction", math.hypot(*history["contactNormal"]), 1.0)

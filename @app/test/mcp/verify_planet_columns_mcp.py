@@ -180,8 +180,12 @@ def verify_column(state, cell):
         volume = angle * (outer**3 - inner**3) / 3
         require_match("sector volume", layer["volumeCubicMeters"], volume)
         mass = math.fsum(portion["massKilograms"] for portion in layer["portions"])
-        density = layer["referenceDensityKilogramsPerCubicMeter"]
-        require_match("reference density", density, mass / volume)
+        density = layer["bulkDensityKilogramsPerCubicMeter"]
+        require_match("bulk density", density, mass / volume)
+        assert layer["referenceDensityKilogramsPerCubicMeter"] > 0
+        if at_origin:
+            require_match("shell density", layer["referenceDensityKilogramsPerCubicMeter"],
+                          density - layer["densityAnomalyKilogramsPerCubicMeter"])
         gravity = layer["gravityMetersPerSecondSquared"]
         assert gravity > 0 and density > 0 and layer["temperatureKelvin"] > 0
         require_match("radial buoyancy", layer["buoyancyMetersPerSecondSquared"],
