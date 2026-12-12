@@ -1,4 +1,5 @@
 #pragma once
+#include "world-time/fn/ExactSum.hpp"
 
 #include "time/schema/SimulationClock.hpp"
 
@@ -16,10 +17,7 @@ inline constexpr double kLocalClockRolloverThresholdSeconds =
 // non-overlapping pair (epochSeconds, localSeconds) where epochSeconds + localSeconds equals
 // firstValue + secondValue exactly in real arithmetic.
 inline SimulationClock computeErrorFreeSum(double firstValue, double secondValue) noexcept {
-    const double roundedSum = firstValue + secondValue;
-    const double virtualSecondValue = roundedSum - firstValue;
-    const double roundingResidual =
-        (firstValue - (roundedSum - virtualSecondValue)) + (secondValue - virtualSecondValue);
+    const auto [roundedSum, roundingResidual] = world::exactSum(firstValue, secondValue);
     return SimulationClock{roundedSum, roundingResidual};
 }
 

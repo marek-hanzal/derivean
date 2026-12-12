@@ -53,8 +53,9 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
 
     const auto& cellDirection = grid.cellDirections[resolvedCellIndex];
     const double depth = lookup.depthMeters.value_or(context.depthMeters);
-    auto volume = simulation::planet::describeVolume(
-        *state.materials, queryDirection, depth, lookup.horizontalRefinements, lookup.depthRefinements, lookup.voxel);
+    auto volume =
+        simulation::planet::describeVolume(*state.materials, queryDirection, depth, lookup.horizontalRefinements,
+                                           lookup.depthRefinements, lookup.voxel, lookup.historyPortionIdentifier);
     if (volume.is_null()) {
         return {{}, std::string("Cannot resolve depth, refinement or voxel geometry on this grid.")};
     }
@@ -74,6 +75,7 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
     payload["totalCellCount"] = grid.totalCellCount;
     payload["unitDirection"] = {cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ};
     payload["solarEnergyIntervalSeconds"] = readSolarEnergyIntervalSeconds(state);
+    payload["materialTransfers"] = simulation::planet::describeLatestTransfers(*state.materials->inventory);
     payload["volume"] = std::move(volume);
     payload["neighbors"] = std::move(neighbors);
     return {std::move(payload), std::nullopt};

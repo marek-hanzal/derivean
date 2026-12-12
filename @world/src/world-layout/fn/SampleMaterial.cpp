@@ -37,7 +37,7 @@ bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const M
              std::vector<SpatialPiece>& pieces) {
     const auto view = materialAt(inventory, root.address);
     auto local = piecesIn(inventory, root.address, cube);
-    if (!includeParts(local, inventory, view, cube)) {
+    if (!includeInserts(local, inventory, view, cube) || !includeParts(local, inventory, view, cube)) {
         return false;
     }
     const double volume = cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
@@ -61,7 +61,9 @@ bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const M
             continue;
         }
         auto region =
-            piece.moving
+            piece.replacement
+                ? regionOf(view, piece.replacement, piece.moving ? std::optional{piece.moving->part} : std::nullopt)
+            : piece.moving
                 ? regionOf(view,
                            &inventory.movingParts.at(piece.moving->part).layout.patches.at(piece.moving->patch).fill,
                            piece.moving->part)

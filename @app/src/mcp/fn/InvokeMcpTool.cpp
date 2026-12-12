@@ -7,6 +7,7 @@
 #include "planet-event/fn/QueryPlanetEvents.hpp"
 #include "world-volume/fn/Volume.hpp"
 
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -68,6 +69,14 @@ json invokeReadPlanetCell(const json& arguments, const McpTools& tools) {
                 return buildToolError("cellIndex must be a non-negative 32-bit integer.");
             }
             lookup.cellIndex = static_cast<std::uint32_t>(parsedIndex);
+        } else if (key == "historyPortionIdentifier" && value.is_string()) {
+            const auto& text = value.get_ref<const std::string&>();
+            std::uint64_t identifier{};
+            const auto result = std::from_chars(text.data(), text.data() + text.size(), identifier);
+            if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !identifier) {
+                return buildToolError("Expected a positive portion identifier as a decimal string.");
+            }
+            lookup.historyPortionIdentifier = identifier;
         } else if (key == "depthMeters" && value.is_number()) {
             lookup.depthMeters = value.get<double>();
         } else if (key == "voxelEdgeMeters" && value.is_number()) {
@@ -206,6 +215,10 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
             return buildToolError("seconds is outside the range advertised by tools/list.");
         }
         if (const char* error = tools.step(seconds)) {
+            return buildToolError(error);
+        }
+    } else if (name == "game_transfer_material" && tools.transferMaterial) {
+        if (const auto* error = tools.transferMaterial(arguments)) {
             return buildToolError(error);
         }
     } else if (name == "game_set_running") {

@@ -22,6 +22,8 @@ inline void checkMaterialTransfer(int& failures, const planet::PlanetAssembly& a
     const auto recipient = columnAddress(grid, radialIndex, (surfaceCell + 1) % grid.totalCellCount);
     const TransferRoute route{{source, 0}, {recipient, 0}};
     auto inventory = *assembly.materials->inventory;
+    writableBlock(inventory, source);
+    writableBlock(inventory, recipient);
     const auto& donor = materialAt(inventory, source).portions.front();
     const auto& receiver = materialAt(inventory, recipient).portions.front();
     const auto recipe = donor.composition;

@@ -26,7 +26,8 @@ inline std::string describeFill(const world::MaterialInventory& inventory, const
     }
     std::string text = region.poreHost ? "Pore · " : "";
     for (const auto& owner : region.owners) {
-        const auto& balance = world::portionAt(inventory, owner).balance;
+        const auto& portion = world::portionAt(inventory, owner);
+        const auto& balance = portion.balance;
         std::string location;
         if (const auto* root = std::get_if<world::VolumeAddress>(&owner.owner)) {
             const auto& [first, second, third] = root->root;
@@ -40,7 +41,7 @@ inline std::string describeFill(const world::MaterialInventory& inventory, const
         }
         text += std::format("{} · {} #{} · {:.6g} MJ/kg",
                             Rml::StringUtilities::EncodeRml(world::identityAt(inventory, owner).name), location,
-                            owner.ordinal, world::enthalpyJoules(balance) / world::massKilograms(balance) * 1.e-6);
+                            portion.identifier, world::enthalpyJoules(balance) / world::massKilograms(balance) * 1.e-6);
     }
     return text;
 }
@@ -58,7 +59,7 @@ inline void publishVoxelReading(Rml::ElementDocument& document, const render::wo
         return unavailable();
     }
     const auto cube = world::probeCube(*map.grid, map.grid->cellDirections[cellIndex], map.volumeDepthMeters);
-    const auto sample = world::sampleMaterial(*map.inventory, {}, cube);
+    const auto sample = world::sampleMaterial(*map.inventory, map.inventory->partition, cube);
     if (!sample) {
         return unavailable();
     }

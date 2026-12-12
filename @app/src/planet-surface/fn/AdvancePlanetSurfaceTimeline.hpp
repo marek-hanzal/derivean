@@ -5,7 +5,8 @@
 
 namespace derivean::application {
 
-[[nodiscard]] const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds);
+[[nodiscard]] const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds,
+                                               std::optional<simulation::planet::MaterialTransfer> transfer = {});
 void startPlayerGenerationSession(PlanetSurfaceSessionState& session, bool advance = true);
 [[nodiscard]] bool resetPlanetToOrigin(PlanetSurfaceSessionState& session,
                                        simulation::planet::PlanetConfiguration configuration, bool resumeGeneration);

@@ -2,6 +2,7 @@
 
 #include "world-voxel/schema/VoxelProbe.hpp"
 
+#include "planet/schema/MaterialTransfer.hpp"
 #include "planet/schema/PlanetConfiguration.hpp"
 #include "time/schema/SimulationClock.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
@@ -20,6 +21,8 @@ struct PlanetQuery {
     unsigned horizontalRefinements = 0;
     unsigned depthRefinements = 0;
     world::VoxelProbe voxel{};
+    std::optional<planet::MaterialTransfer> transfer;
+    std::optional<std::uint64_t> historyPortionIdentifier;
 };
 
 } // namespace derivean::simulation::query

@@ -21,7 +21,7 @@ bool settle(QuantityCount& source, QuantityCount& recipient, QuantityCount reque
 }
 
 MaterialBalance& writableBalance(MaterialInventory& inventory, const MaterialView& view, std::size_t ordinal) {
-    auto& block = inventory.blocks[view.owner.block][view.owner.root[2]];
+    auto& block = writableBlock(inventory, view.owner);
     return block.portions[view.first + ordinal].balance;
 }
 

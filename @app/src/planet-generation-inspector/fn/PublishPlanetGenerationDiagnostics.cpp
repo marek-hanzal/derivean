@@ -122,7 +122,7 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     const auto energy = cell.incidentSolarEnergyJoulesPerSquareMeter;
     setDocumentElementText(document, "probe-solar-energy", energy ? formatSolarEnergy(*energy).c_str() : "Unavailable");
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
-    setDocumentElementNumber(document, "probe-cell-depth", "%.0f m", cell.volumeDepthMeters);
+    setDocumentElementNumber(document, "probe-cell-depth", "%.3f m", cell.volumeDepthMeters);
     setDocumentElementNumber(document, "probe-cell-volume", "%.5g km³", cell.gridCellVolumeCubicMeters * 1.0e-9);
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
     setDocumentElementText(document, "probe-cell-solar-time", localSolarClock.c_str());

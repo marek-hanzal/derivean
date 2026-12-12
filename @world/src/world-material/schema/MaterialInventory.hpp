@@ -10,6 +10,9 @@
 
 #include "world-body/schema/MovingPart.hpp"
 #include "world-body/schema/PartPatchAddress.hpp"
+#include "world-flux/schema/FaceContinuation.hpp"
+#include "world-transfer/schema/MaterialTransferEvent.hpp"
+#include "world-volume/schema/VolumePartition.hpp"
 #include <map>
 #include <memory>
 
@@ -20,11 +23,15 @@ struct MaterialInventory {
     std::vector<MaterialDefinition> definitions;
     std::vector<MaterialComposition> compositions;
     std::vector<std::string> events;
-    std::array<std::vector<MaterialBlock>, centerBlock + 1> blocks;
+    std::array<std::vector<std::shared_ptr<const MaterialBlock>>, centerBlock + 1> blocks;
     std::map<TransferRoute, MaterialBalance> remainders{};
     std::map<VolumeAddress, MaterialLayout> layouts{};
     std::map<PartIdentity, MovingPart> movingParts{};
     std::map<VolumeAddress, std::vector<PartPatchAddress>> partIndex{};
+    std::uint64_t nextIdentifier{1};
+    VolumePartition partition{};
+    FaceContinuation faceContinuation{};
+    std::vector<MaterialTransferEvent> history{};
 };
 
 } // namespace derivean::world

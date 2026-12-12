@@ -1,8 +1,10 @@
 #pragma once
 
+#include "planet/schema/MaterialTransfer.hpp"
 #include "planet/schema/PlanetState.hpp"
 
 #include <cstddef>
+#include <optional>
 
 namespace derivean::application {
 
@@ -13,6 +15,7 @@ struct PlanetStepRequest {
     // live pulses already due, in order, until the generation boundary.
     double intervalSeconds = 0.0;
     std::size_t tickCount = 1;
+    std::optional<simulation::planet::MaterialTransfer> transfer{};
 };
 
 } // namespace derivean::application

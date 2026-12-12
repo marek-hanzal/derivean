@@ -15,6 +15,7 @@ struct PlanetCellLookupRequest {
     unsigned horizontalRefinements{};
     unsigned depthRefinements{};
     world::VoxelProbe voxel{};
+    std::optional<std::uint64_t> historyPortionIdentifier{};
 };
 
 } // namespace derivean::application

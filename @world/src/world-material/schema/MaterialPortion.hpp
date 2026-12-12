@@ -12,6 +12,7 @@ struct MaterialPortion {
     std::size_t composition{};
     std::size_t originEvent{};
     VolumeAddress origin{};
+    std::uint64_t identifier{};
 };
 
 } // namespace derivean::world

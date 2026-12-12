@@ -83,6 +83,7 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         if (materialsChanged) {
             // The grid is unchanged. Keep the volume slice selected while the worker was running.
             session.surfaceMap.inventory = std::move(result.map.inventory);
+            session.surfaceMap.cellVolume = std::move(result.map.cellVolume);
             session.surfaceMap.specificEnthalpy = std::move(result.map.specificEnthalpy);
             session.surfaceMap.magmaTemperature = std::move(result.map.magmaTemperature);
             session.surfaceMap.magmaBuoyancy = std::move(result.map.magmaBuoyancy);
@@ -93,8 +94,7 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         session.surfaceMap.solarEnergy = std::move(result.map.solarEnergy);
         using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
         if (navigation.mapMode == Mode::SolarIrradiance || navigation.mapMode == Mode::SolarEnergy ||
-            (materialsChanged && navigation.mapMode != Mode::CellArea && navigation.mapMode != Mode::CellVolume &&
-             navigation.mapMode != Mode::NaturalSurface)) {
+            (materialsChanged && navigation.mapMode != Mode::CellArea && navigation.mapMode != Mode::NaturalSurface)) {
             session.surfaceMap.visualRevision = session.nextSurfaceMapRevision++;
         }
         session.surfaceMap.snapshotRevision = ++session.snapshotRevision;

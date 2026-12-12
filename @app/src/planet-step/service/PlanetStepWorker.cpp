@@ -14,9 +14,10 @@ namespace derivean::application {
 
 namespace {
 void preparePlanetStep(PlanetStepResult& result, const simulation::planet::PlanetState& confirmed,
-                       simulation::planet::StepProgress* progress) {
+                       simulation::planet::StepProgress* progress,
+                       const simulation::planet::MaterialTransfer* transfer) {
     const auto start = std::chrono::steady_clock::now();
-    auto candidate = simulation::planet::advancePlanet(confirmed, result.target, progress);
+    auto candidate = simulation::planet::advancePlanet(confirmed, result.target, progress, transfer);
     if (candidate && !(progress && progress->cancelled.load(std::memory_order_relaxed))) {
         result.inputMaterials = confirmed.materials;
         if (candidate->materials != confirmed.materials) {
@@ -138,7 +139,8 @@ void PlanetStepWorker::run(std::stop_token stop) {
                 auto& result = results.emplace_back();
                 result.target = target;
                 // Only the admitted tick can report progress. Later pulses are speculative.
-                preparePlanetStep(result, confirmed, index == 0 ? progress.get() : nullptr);
+                preparePlanetStep(result, confirmed, index == 0 ? progress.get() : nullptr,
+                                  index == 0 && request.transfer ? &*request.transfer : nullptr);
                 // Publish any material changes before speculating further.
                 // Otherwise a late wake could retain sixteen full 3D inventories.
                 if (!result.candidate || result.candidate->materials != confirmed.materials ||

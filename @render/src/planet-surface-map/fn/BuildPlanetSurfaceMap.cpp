@@ -1,8 +1,9 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
-#include "world-material/fn/Inventory.hpp"
+#include "world-layout/fn/Layout.hpp"
 #include "world-volume/fn/Volume.hpp"
+#include "world-voxel/fn/ProbeVoxel.hpp"
 
 #include <utility>
 
@@ -25,9 +26,11 @@ PlanetSurfaceMapLayer buildSolarEnergyLayer(std::span<const double> joulesPerSqu
 
 namespace {
 
-[[nodiscard]] PlanetSurfaceMapLayer buildCellVolumeLayer(const ::derivean::world::WorldGrid& grid, double depthMeters) {
+[[nodiscard]] PlanetSurfaceMapLayer buildCellVolumeLayer(const PlanetSurfaceMap& map, double depthMeters) {
     PlanetSurfaceMapLayer layer;
-    layer.values = ::derivean::world::sampleVolumeSlice(grid, depthMeters);
+    layer.values = map.inventory
+                       ? ::derivean::world::sampleVolumeSlice(*map.grid, depthMeters, map.inventory->partition)
+                       : ::derivean::world::sampleVolumeSlice(*map.grid, depthMeters);
     colorPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::CellVolume);
     return layer;
 }
@@ -44,8 +47,13 @@ PlanetSurfaceMapLayer buildEnthalpyLayer(const PlanetSurfaceMap& map, double dep
         if (!sample) {
             return {};
         }
-        const auto reading = ::derivean::world::specificEnthalpyJoulesPerKilogram(
-            ::derivean::world::materialAt(*map.inventory, sample->address));
+        const bool local =
+            map.inventory->layouts.contains(sample->address) || map.inventory->partIndex.contains(sample->address);
+        const auto reading =
+            local ? ::derivean::world::specificEnthalpyAtPoint(
+                        *map.inventory, ::derivean::world::probeCube(grid, direction, depthMeters).centerMeters)
+                  : ::derivean::world::specificEnthalpyJoulesPerKilogram(
+                        ::derivean::world::materialAt(*map.inventory, sample->address));
         if (!reading) {
             // Assembly supplies complete spherical slices only. No zero-filled missing profiles.
             return {};
@@ -65,7 +73,7 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     if (depthMeters == map.volumeDepthMeters && map.cellVolume.values.size() == map.grid->totalCellCount) {
         return true;
     }
-    auto layer = buildCellVolumeLayer(*map.grid, depthMeters);
+    auto layer = buildCellVolumeLayer(map, depthMeters);
     if (layer.values.size() != map.grid->totalCellCount) {
         return false;
     }
@@ -98,7 +106,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
         .meltFraction = {},
     };
     if (surfaceMap.grid) {
-        surfaceMap.cellVolume = buildCellVolumeLayer(*surfaceMap.grid, surfaceMap.volumeDepthMeters);
+        surfaceMap.cellVolume = buildCellVolumeLayer(surfaceMap, surfaceMap.volumeDepthMeters);
         surfaceMap.specificEnthalpy = buildEnthalpyLayer(surfaceMap, surfaceMap.volumeDepthMeters);
         constexpr double squareMetersPerSquareKilometer = 1'000'000.0;
         auto& layer = surfaceMap.cellArea;

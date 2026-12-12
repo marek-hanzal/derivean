@@ -3,8 +3,10 @@
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 #include "world-balance/fn/Resolution.hpp"
-#include "world-material/fn/Inventory.hpp"
+#include "world-body/fn/Ownership.hpp"
+#include "world-layout/fn/Layout.hpp"
 #include "world-volume/fn/Volume.hpp"
+#include "world-voxel/fn/ProbeVoxel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -29,7 +31,7 @@ inline std::string formatMajorElements(const world::MaterialComposition& composi
 inline void publishMaterialReading(Rml::ElementDocument& document, const render::world::PlanetSurfaceMap& map,
                                    std::size_t cellIndex) {
     const auto unavailable = [&](const char* reason) {
-        const auto depth = std::format("{} {:.0f} m", map.volumeDepthMeters < 0. ? "Height" : "Depth",
+        const auto depth = std::format("{} {:.3f} m", map.volumeDepthMeters < 0. ? "Height" : "Depth",
                                        std::abs(map.volumeDepthMeters));
         setDocumentElementText(document, "material-unavailable-depth", depth.c_str());
         setDocumentElementText(document, "material-unavailable-message", reason);
@@ -43,14 +45,12 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
         cellIndex >= map.grid->cellDirections.size()) {
         return unavailable("Material profile unavailable");
     }
-    const auto sample = world::sampleVolume(*map.grid, {}, map.grid->cellDirections[cellIndex], map.volumeDepthMeters);
+    const auto sample = world::sampleVolume(*map.grid, map.inventory->partition, map.grid->cellDirections[cellIndex],
+                                            map.volumeDepthMeters);
     if (!sample) {
         return unavailable("Sample outside grid");
     }
     const auto view = world::materialAt(*map.inventory, sample->address);
-    if (view.state == world::MaterialState::Empty) {
-        return unavailable("Empty volume");
-    }
     if (view.state == world::MaterialState::Unavailable) {
         if (sample->outerRadiusOnRayMeters <= map.grid->sphericalRadiiMeters.front()) {
             return unavailable("Metal is known only as a total. Move outward to sample silicates.");
@@ -60,14 +60,20 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
         }
         return unavailable("Material profile unavailable");
     }
+    const auto position =
+        world::probeCube(*map.grid, map.grid->cellDirections[cellIndex], map.volumeDepthMeters).centerMeters;
+    const auto region = world::materialAtPoint(*map.inventory, position);
+    if (region.state == world::MaterialState::Empty) {
+        return unavailable("Empty volume");
+    }
     if (map.specificEnthalpy.values.empty()) {
         return unavailable("Incomplete material coverage at this depth");
     }
-    if (view.state != world::MaterialState::Single) {
+    if (region.owners.size() != 1) {
         setDocumentElementText(document, "material-summary",
                                std::format("{} · {} portions",
-                                           view.state == world::MaterialState::Mixture ? "Mixture" : "Separate",
-                                           view.portions.size())
+                                           region.state == world::MaterialState::Mixture ? "Mixture" : "Unresolved",
+                                           region.owners.size())
                                    .c_str());
         setDocumentElementText(document, "material-composition", "");
         setDocumentElementText(document, "material-origin", "");
@@ -75,10 +81,11 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
         setDocumentElementText(document, "material-remainders", "");
         return;
     }
-    const auto& portion = view.portions.front();
-    const auto& identity = world::definitionAt(view, 0).identity;
-    const auto summary = std::format("{} v{} · {:.5g} kg · {:.5g} J", identity.name, identity.version,
-                                     world::massKilograms(portion.balance), world::enthalpyJoules(portion.balance));
+    const auto& portion = world::portionAt(*map.inventory, region.owners.front());
+    const auto& identity = world::identityAt(*map.inventory, region.owners.front());
+    const auto summary =
+        std::format("{} v{} #{} · {:.5g} kg · {:.5g} J", identity.name, identity.version, portion.identifier,
+                    world::massKilograms(portion.balance), world::enthalpyJoules(portion.balance));
     const auto& origin = portion.origin;
     const auto source =
         std::format("Origin · {} · block {} ({}, {}, {})", map.inventory->events.at(portion.originEvent), origin.block,

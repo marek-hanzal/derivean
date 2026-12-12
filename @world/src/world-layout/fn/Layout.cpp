@@ -1,5 +1,8 @@
 #include "world-layout/fn/Layout.hpp"
+#include "world-balance/fn/Quantities.hpp"
+#include "world-body/fn/Ownership.hpp"
 #include "world-contact/fn/Window.hpp"
+#include "world-cut/fn/CarriedCut.hpp"
 #include "world-grid/fn/Panel.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include "world-voxel/fn/IntersectCube.hpp"
@@ -27,13 +30,17 @@ double containedVolume(const WorldGrid& grid, const VolumeAddress& root, const M
 
 bool assignLayout(MaterialInventory& inventory, VolumeAddress root, MaterialLayout layout) {
     const auto view = materialAt(inventory, root);
-    if (view.state == MaterialState::Unavailable || root != view.owner || layout.patches.empty() ||
-        !validFill(layout.background, view.portions.size(), view.state) || inventory.layouts.contains(root) ||
-        inventory.partIndex.contains(root) || !preparePatches(layout, view.portions.size(), view.state)) {
+    if (view.state == MaterialState::Unavailable || root != view.owner || !layout.inserts.empty() ||
+        layout.patches.empty() || !validFill(layout.background, view.portions.size(), view.state) ||
+        inventory.layouts.contains(root) || inventory.partIndex.contains(root) ||
+        !preparePatches(layout, view.portions.size(), view.state)) {
         return false;
     }
     double total = 0., correction = 0.;
     for (auto& patch : layout.patches) {
+        if (patch.cut || !patch.other.ordinals.empty() || patch.other.poreHost) {
+            return false;
+        }
         const double volume = containedVolume(*inventory.grid, root, layout, patch);
         if (!(volume > 0.)) {
             return false;
@@ -90,6 +97,17 @@ MaterialRegion regionOf(const MaterialView& view, const MaterialFill* fill, std:
     return region;
 }
 
+std::optional<Vector3Double> localPointInCube(const MetricCube& cube, Vector3Double positionMeters) {
+    const auto offset = localPosition({cube.centerMeters, cube.axes}, positionMeters);
+    for (int axis = 1; axis <= 3; ++axis) {
+        const double value = projectAxis(offset, axis) * (dominantPanel(cube.axes[axis - 1]) % 2 ? -1. : 1.);
+        if (!(value >= -.5 * cube.edgeMeters && value < .5 * cube.edgeMeters)) {
+            return {};
+        }
+    }
+    return offset;
+}
+
 MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters) {
     if (!inventory.grid) {
         return {};
@@ -109,7 +127,10 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
             const auto& layout = inventory.movingParts.at(entry.part).layout;
             const auto& patch = layout.patches.at(entry.patch);
             if (containsPoint(layout, patch, positionMeters)) {
-                return regionOf(view, &patch.fill, entry.part);
+                const auto offset = subtractVectors(localPosition({layout.originMeters, layout.axes}, positionMeters),
+                                                    patch.centerInFrameMeters);
+                return regionOf(view, patch.cut && !acceptsPoint(*patch.cut, offset) ? &patch.other : &patch.fill,
+                                entry.part);
             }
         }
     }
@@ -118,6 +139,11 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
         return regionOf(view, nullptr);
     }
     const auto& layout = found->second;
+    for (const auto& insert : layout.inserts) {
+        if (const auto offset = localPointInCube(insert.cube, positionMeters)) {
+            return regionOf(view, insert.cut && !acceptsPoint(*insert.cut, *offset) ? &insert.other : &insert.fill);
+        }
+    }
     for (const auto& patch : layout.patches) {
         if (containsPoint(layout, patch, positionMeters)) {
             return regionOf(view, &patch.fill);
@@ -126,4 +152,17 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
     return regionOf(view, &layout.background);
 }
 
+std::optional<double> specificEnthalpyAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters) {
+    const auto region = materialAtPoint(inventory, positionMeters);
+    double mass = 0., enthalpy = 0.;
+    for (const auto& owner : region.owners) {
+        const auto& balance = portionAt(inventory, owner).balance;
+        mass += massKilograms(balance);
+        enthalpy += enthalpyJoules(balance);
+    }
+    if (!(mass > 0.) || !std::isfinite(enthalpy / mass)) {
+        return {};
+    }
+    return enthalpy / mass;
+}
 } // namespace derivean::world

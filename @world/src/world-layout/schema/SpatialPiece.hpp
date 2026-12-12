@@ -2,6 +2,7 @@
 
 #include "world-body/schema/PartPatchAddress.hpp"
 #include "world-contact/schema/CutPlane.hpp"
+#include "world-cut/schema/CarriedCut.hpp"
 #include "world-layout/schema/MaterialFill.hpp"
 #include "world-volume/schema/VolumeAddress.hpp"
 #include "world-volume/schema/VolumeBounds.hpp"
@@ -18,6 +19,9 @@ struct SpatialPiece {
     std::vector<CutPlane> separators{};
     std::vector<CutPlane> boundaries{};
     std::optional<PartPatchAddress> moving{};
+    const MaterialFill* replacement{};
+    std::optional<CarriedCut> cut{};
+    const CarriedCut* interface{};
 };
 
 } // namespace derivean::world

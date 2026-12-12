@@ -1,5 +1,7 @@
 #include "world-body/fn/ReadFrame.hpp"
 #include "world-body/fn/Ownership.hpp"
+#include "world-contact/fn/Window.hpp"
+#include "world-cut/fn/CarriedCut.hpp"
 #include "world-layout/fn/Layout.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
 #include "world-voxel/fn/Measure.hpp"
@@ -22,6 +24,31 @@ FrameReading readFrame(const MaterialInventory& inventory, const MaterialRegion&
         double amount = 0.;
         bool containsCenter = false;
         for (const auto& patch : layout.patches) {
+            if (patch.cut) {
+                auto cut = *patch.cut;
+                for (const auto* fill : {&patch.fill, &patch.other}) {
+                    if (regionOf({}, fill, *key) == region) {
+                        ContactWindow window;
+                        auto basis = bodyFrame(patch.centerInFrameMeters, {});
+                        for (unsigned axis = 0; axis < 3; ++axis) {
+                            for (double sign : {-1., 1.}) {
+                                intersection::restrictWindow(window, {scaleVector(local.axes[axis], sign), edge * .5});
+                                const auto delta = subtractVectors(basis.originMeters, local.centerMeters);
+                                intersection::restrictWindow(
+                                    window,
+                                    {scaleVector(basis.axes[axis], sign),
+                                     patch.edgeMeters * .5 + sign * computeDotProduct(basis.axes[axis], delta)});
+                            }
+                        }
+                        window.cuts.push_back(positionedCut(cut, basis, local.centerMeters));
+                        amount += intersection::windowVolume(window, local);
+                        containsCenter |= containsLocalPoint(layout, patch, local.centerMeters) &&
+                                          acceptsPoint(window.cuts.front(), {});
+                    }
+                    cut.inside = !cut.inside;
+                }
+                continue;
+            }
             if (regionOf({}, &patch.fill, *key) != region) {
                 continue;
             }

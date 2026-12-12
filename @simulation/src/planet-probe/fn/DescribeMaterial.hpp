@@ -7,6 +7,7 @@
 #include "planet/schema/PlanetMaterials.hpp"
 #include "world-balance/fn/Encoding.hpp"
 #include "world-balance/fn/Resolution.hpp"
+#include "world-layout/fn/Layout.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
 
@@ -66,6 +67,7 @@ namespace derivean::simulation::planet {
             masses[name] = fraction * mass;
         }
         nlohmann::json reading{
+            {"identifier", std::to_string(portion.identifier)},
             {"material", definition.identity.name},
             {"version", definition.identity.version},
             {"structure", definition.structure},
@@ -91,10 +93,12 @@ namespace derivean::simulation::planet {
             reading["potentialTemperatureKelvin"] = phase->potentialTemperatureKelvin;
             reading["temperatureKelvin"] = phase->temperatureKelvin;
             reading["meltFraction"] = phase->meltFraction;
-            // Initial inventory only. Deposited heat is already included in potential enthalpy.
-            reading["impactHeatingBasis"] = "initial-enthalpy-excess";
-            reading["impactHeatingJoules"] =
-                enthalpy - mass * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram;
+            if (materials.inventory->history.empty()) {
+                // Initial inventory only. Deposited heat is already included in potential enthalpy.
+                reading["impactHeatingBasis"] = "initial-enthalpy-excess";
+                reading["impactHeatingJoules"] =
+                    enthalpy - mass * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram;
+            }
         }
         portions.push_back(std::move(reading));
     }
@@ -102,7 +106,8 @@ namespace derivean::simulation::planet {
 }
 
 [[nodiscard]] inline nlohmann::json describeMaterial(const PlanetMaterials& materials,
-                                                     const world::VolumeAddress& address) {
+                                                     const world::VolumeAddress& address,
+                                                     world::Vector3Double position) {
     const auto& inventory = *materials.inventory;
     const auto view = world::materialAt(inventory, address);
     nlohmann::json profile{{"state", materialStateName(view.state)}};
@@ -118,7 +123,12 @@ namespace derivean::simulation::planet {
     }
     profile["portions"] = std::move(portions);
     profile["accounting"] = describeBalanceResolution(view);
-    if (const auto specific = world::specificEnthalpyJoulesPerKilogram(view)) {
+    if (const auto ownerSpecific = world::specificEnthalpyJoulesPerKilogram(view)) {
+        profile["ownerSpecificEnthalpyJoulesPerKilogram"] = *ownerSpecific;
+    }
+    // A sub-voxel edit changes the material at the probe without necessarily
+    // changing the rounded mean of its much larger containing volume.
+    if (const auto specific = world::specificEnthalpyAtPoint(inventory, position)) {
         profile["specificEnthalpyJoulesPerKilogram"] = *specific;
     }
     return profile;

@@ -27,7 +27,7 @@ nlohmann::json describeBalances(const planet::PlanetMaterials& materials) {
     }
     return {
         {"silicateElementMassesKilograms", std::move(elements)},
-        {"initialStateOnly", true},
+        {"initialStateOnly", materials.inventory->history.empty()},
         {"massKilograms", totalMass},
         {"massResidualKilograms", totalMass - originalMass},
         {"metalMassKilograms", metalMass},
@@ -45,7 +45,7 @@ nlohmann::json describeSnapshot(const planet::PlanetState& state, const PlanetQu
     const auto direction = query.direction.value_or(grid.cellDirections.at(query.surfaceCellIndex));
     const auto cell = query.direction ? world::locateSurfaceCell(grid, direction) : query.surfaceCellIndex;
     auto volume = planet::describeVolume(*state.materials, direction, query.depthMeters, query.horizontalRefinements,
-                                         query.depthRefinements, query.voxel);
+                                         query.depthRefinements, query.voxel, query.historyPortionIdentifier);
     if (volume.is_null() || cell >= grid.totalCellCount) {
         throw std::invalid_argument("Cannot resolve depth, refinement or voxel geometry on this grid");
     }
@@ -65,6 +65,7 @@ nlohmann::json describeSnapshot(const planet::PlanetState& state, const PlanetQu
          interval ? nlohmann::json(interval->joulesPerSquareMeter.at(cell)) : nullptr},
         {"solarEnergyIntervalSeconds", interval ? nlohmann::json(interval->durationSeconds) : nullptr},
         {"balances", describeBalances(*state.materials)},
+        {"materialTransfers", planet::describeLatestTransfers(*state.materials->inventory)},
         {"volume", std::move(volume)},
     };
 }

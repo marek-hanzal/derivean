@@ -1,5 +1,6 @@
 #pragma once
 
+#include "world-layout/schema/MaterialInsert.hpp"
 #include "world-layout/schema/MaterialPatch.hpp"
 #include <array>
 
@@ -12,6 +13,7 @@ struct MaterialLayout {
     MaterialFill background;
     std::vector<MaterialPatch> patches;
     std::vector<double> supportCubicMeters{};
+    std::vector<MaterialInsert> inserts{};
 };
 
 } // namespace derivean::world

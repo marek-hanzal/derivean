@@ -1,5 +1,6 @@
 #pragma once
 #include "world-contact/fn/Window.hpp"
+#include "world-cut/fn/SpherePolynomial.hpp"
 #include "world-volume/fn/Quadrature.hpp"
 #include "world-voxel/fn/CapIntegral.hpp"
 
@@ -23,23 +24,7 @@ inline Vector3Double along(Vector3Double first, Vector3Double last, double fract
 // loses the small circular section. Sum |center + offset|² - R² with product
 // and addition residuals (Ogita, Rump & Oishi, 2005). Normalize to 1 - R/r.
 inline double sphereResidual(const RadialCut& cut, Vector3Double offset) {
-    double sum = 0., error = 0.;
-    const auto product = [&](double first, double second) {
-        const double value = first * second;
-        const double next = sum + value;
-        error += std::fma(first, second, -value);
-        error += std::abs(sum) >= std::abs(value) ? (sum - next) + value : (value - next) + sum;
-        sum = next;
-    };
-    product(-cut.sphereMeters, cut.sphereMeters);
-    for (int axis = 1; axis <= 3; ++axis) {
-        const double center = projectAxis(cut.center, axis);
-        const double change = projectAxis(offset, axis);
-        product(center, center);
-        product(2. * center, change);
-        product(change, change);
-    }
-    return sum + error;
+    return evaluateSphere(cut.center, cut.sphereMeters, offset, cut.transportedConstant);
 }
 
 inline double levelValue(const RadialCut& cut, Vector3Double offset) {
@@ -82,10 +67,42 @@ inline double crossing(const RadialCut& cut, Vector3Double first, Vector3Double 
     return std::midpoint(lower, upper);
 }
 
+// The transported quadratic has half Hessian equal to the identity.
+// Bound its contour directly even for a strongly curved cap, retaining the
+// normalized level only for the radial primitive.
+inline double contourValue(const RadialCut& cut, Vector3Double offset) {
+    return cut.transportedConstant ? sphereResidual(cut, offset) : levelValue(cut, offset);
+}
+
 // Bound the deviation from the secant on each edge. Equal endpoint signs do not exclude two roots.
 inline void edgeBreaks(std::vector<double>& breaks, const RadialCut& cut, Vector3Double first, Vector3Double last,
                        double lower, double upper) {
-    const double start = levelValue(cut, first), end = levelValue(cut, last);
+    const double start = contourValue(cut, first), end = contourValue(cut, last);
+    if (cut.transportedConstant) {
+        // Split the exact quadratic at its minimum. Even a tangent can
+        // require at most two bracketed crossings.
+        const auto direction = subtractVectors(last, first);
+        const double squared = computeVectorLengthSquared(direction);
+        if (!squared) {
+            return;
+        }
+        const double minimum =
+            -(computeDotProduct(direction, cut.center) + computeDotProduct(direction, first)) / squared;
+        if (minimum > 0. && minimum < 1.) {
+            const auto middle = along(first, last, minimum);
+            const double level = contourValue(cut, middle);
+            const double halfway = std::lerp(lower, upper, minimum);
+            if ((start > 0.) != (level > 0.)) {
+                breaks.push_back(std::lerp(lower, halfway, crossing(cut, first, middle)));
+            }
+            if ((level > 0.) != (end > 0.)) {
+                breaks.push_back(std::lerp(halfway, upper, crossing(cut, middle, last)));
+            }
+        } else if ((start > 0.) != (end > 0.)) {
+            breaks.push_back(std::lerp(lower, upper, crossing(cut, first, last)));
+        }
+        return;
+    }
     const double bound = cut.halfCurvatureBound * computeVectorLengthSquared(subtractVectors(last, first));
     if (std::min(start, end) > bound || std::max(start, end) < -bound) {
         return;
@@ -140,15 +157,25 @@ inline SurfaceMeasure stripIntegral(const RadialCut& cut, Vector3Double first, V
     const auto strip = [&](double height) {
         const auto start = along(first, top, height);
         const auto end = along(last, top, height);
-        if (!complete && side * levelValue(cut, end) <= 0.) {
+        if (!complete && side * contourValue(cut, end) <= 0.) {
             return SurfaceMeasure{};
         }
-        const double lower = complete || side * levelValue(cut, start) >= 0. ? 0. : crossing(cut, start, end);
-        const auto chord = integrateStrip(
-            [&](double position) {
-                return integrand(along(start, end, position));
-            },
-            lower, 1.);
+        const double lower = complete || side * contourValue(cut, start) >= 0. ? 0. : crossing(cut, start, end);
+        const auto alongChord = [&](double position) {
+            return integrand(along(start, end, position));
+        };
+        auto chord = integrateStrip(alongChord, lower, 1.);
+        if (cut.transportedConstant) {
+            // Order-six Gauss integrates degree eleven. Compare subdivisions
+            // when the twelfth power of the relative span reaches roundoff.
+            const double squaredSpan = computeVectorLengthSquared(subtractVectors(start, end));
+            const double squaredRadius = computeVectorLengthSquared(addVectors(cut.center, start));
+            const double ratio = squaredSpan / squaredRadius;
+            const double sixth = ratio * ratio * ratio;
+            if (sixth * sixth > std::numeric_limits<double>::epsilon()) {
+                chord = adaptiveStrip(alongChord, lower, 1., chord, tolerance, 12);
+            }
+        }
         return weighted(chord, 1. - height);
     };
     SurfaceMeasure sum;
@@ -168,7 +195,7 @@ inline SurfaceMeasure integrateTriangle(const RadialCut& cut, std::array<Vector3
         return {};
     }
     std::ranges::sort(points, {}, [&](Vector3Double point) {
-        return side * levelValue(cut, point);
+        return side * contourValue(cut, point);
     });
     const auto& [first, top, last] = points;
     const auto squared = [](auto left, auto right) {
@@ -176,7 +203,7 @@ inline SurfaceMeasure integrateTriangle(const RadialCut& cut, std::array<Vector3
     };
     const double bound =
         cut.halfCurvatureBound * std::max({squared(first, top), squared(top, last), squared(last, first)});
-    const double low = side * levelValue(cut, first), high = side * levelValue(cut, last);
+    const double low = side * contourValue(cut, first), high = side * contourValue(cut, last);
     if (high < -bound || (side > 0. && cut.planeMeters == 0. && high <= 0.)) {
         return {};
     }

@@ -4,6 +4,7 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "formation/fn/BuildPreImpactState.hpp"
 #include "insolation/fn/IncidentSunlight.hpp"
+#include "planet-transfer/fn/ApplyMaterialTransfer.hpp"
 #include "planet/fn/AssemblePlanet.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -70,13 +71,20 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
 }
 
 std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::SimulationClock target,
-                                         StepProgress* progress) {
+                                         StepProgress* progress, const MaterialTransfer* transfer) {
     if (!confirmed.grid || !confirmed.materials || !time::isFiniteSimulationClock(confirmed.clock) ||
         !time::isFiniteSimulationClock(target) || time::compareSimulationClocks(target, confirmed.clock) <= 0 ||
         (progress && progress->cancelled.load(std::memory_order_relaxed))) {
         return std::nullopt;
     }
-    auto candidate = evaluatePlanet(confirmed.configuration, confirmed.grid, confirmed.materials, target, &confirmed);
+    auto materials = confirmed.materials;
+    if (transfer) {
+        materials = applyMaterialTransfer(*materials, *transfer, target, progress);
+        if (!materials) {
+            return {};
+        }
+    }
+    auto candidate = evaluatePlanet(confirmed.configuration, confirmed.grid, std::move(materials), target, &confirmed);
     if (progress && candidate) {
         if (progress->cancelled.load(std::memory_order_relaxed)) {
             return std::nullopt;

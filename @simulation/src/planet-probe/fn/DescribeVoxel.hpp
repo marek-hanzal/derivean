@@ -13,6 +13,7 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
         const auto& identity = world::identityAt(inventory, owner);
         const auto& balance = world::portionAt(inventory, owner).balance;
         auto record = describePortionAddress(owner);
+        record["identifier"] = std::to_string(world::portionAt(inventory, owner).identifier);
         record["name"] = identity.name;
         record["version"] = identity.version;
         record["specificEnthalpyJoulesPerKilogram"] = world::enthalpyJoules(balance) / world::massKilograms(balance);
@@ -68,7 +69,9 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
     for (const auto& component : sample->components) {
         components.push_back({{"share", component.share}, {"boundarySquareMeters", component.boundarySquareMeters}});
     }
+    const auto enthalpy = world::specificEnthalpyAtPoint(inventory, cube.centerMeters);
     return {{"centerMeters", describeCoordinates(cube.centerMeters)},
+            {"centerSpecificEnthalpyJoulesPerKilogram", enthalpy ? nlohmann::json(*enthalpy) : nullptr},
             {"axes", describeColumns(cube.axes)},
             {"edgeMeters", cube.edgeMeters},
             {"volumeCubicMeters", volume},

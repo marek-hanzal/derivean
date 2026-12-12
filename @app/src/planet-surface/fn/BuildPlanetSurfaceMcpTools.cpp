@@ -9,6 +9,7 @@
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
+#include "planet-surface-mcp/fn/TransferMaterialMcp.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -36,8 +37,9 @@ using TimeAction = orbit::DesktopTimeControl::Action;
 } // namespace
 
 McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
+    constexpr double minimumStepSeconds = 1.0e-6;
     return McpTools{
-        .minimumStepSeconds = 1.0e-6,
+        .minimumStepSeconds = minimumStepSeconds,
         .maximumStepSeconds = std::numeric_limits<double>::max(),
         .readingsDescription =
             "Read the last committed planet snapshot. Seed and cellCount identify the selected inputs. "
@@ -59,8 +61,9 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "liquidCore is shared by the whole planet. Its temperature and pressure refer to its outer boundary. "
             "Atmospheric partial pressures are in Pa. Equilibration temperature and the "
             "log10 oxygen fugacity offset from iron-wüstite describe the initial partition. "
-            "Columns report initial material inventories. No flow is resolved. "
-            "impactHeatingJoules is derived from the initial enthalpy above the inherited value. "
+            "Columns report confirmed material inventories. materialTransfers lists external exchanges. No flow is "
+            "resolved. "
+            "impactHeatingJoules is available before material transfer only. "
             "Surface cooling, relief evolution and "
             "tectonics have no model yet. "
             "Sun distance and normal irradiance are geocentric. The reference flux is at one astronomical unit. "
@@ -114,7 +117,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                 });
                 auto& player = state["player"];
                 player["footVoxel"] = simulation::planet::describeVoxel(
-                    *session.planetState.materials->inventory, {},
+                    *session.planetState.materials->inventory, session.planetState.materials->inventory->partition,
                     engine::surfaceExplorer::captureFootVoxel(session.explorer, grid, ground));
                 player["elapsedClock"] = {{"epochSeconds", session.motion.confirmed.epochSeconds},
                                           {"localSeconds", session.motion.confirmed.localSeconds}};
@@ -136,6 +139,10 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .step =
             [&session](double durationSeconds) {
                 return requestPlanetAdvance(session, durationSeconds);
+            },
+        .transferMaterial =
+            [&session](const nlohmann::json& arguments) {
+                return transferMaterialMcp(session, arguments, minimumStepSeconds);
             },
         .setRunning = [&session](bool running) -> const char* {
             applyPlanetTimeControl(session, {running ? TimeAction::Live : TimeAction::Pause});

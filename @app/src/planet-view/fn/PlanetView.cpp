@@ -1,6 +1,7 @@
 #include "planet-view/fn/PlanetView.hpp"
 
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-probe/fn/TransferHistory.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
@@ -67,6 +68,14 @@ bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAc
             consider(grid.planetRadiusMeters - radius);
         }
         return setDepth(session, next);
+    }
+    // Ordinary layer midpoints skip a voxel-sized edit. Let Inward and
+    // Outward stop at both endpoints of the latest exchange.
+    for (const auto& event : simulation::planet::latestMaterialTransfers(*session.planetState.materials->inventory)) {
+        if (event.source.edgeMeters > 0.) {
+            consider(grid.planetRadiusMeters - world::computeVectorLength(event.source.centerMeters));
+            consider(grid.planetRadiusMeters - world::computeVectorLength(event.recipient.centerMeters));
+        }
     }
     for (std::size_t index = 1; index < radii.size(); ++index) {
         consider(grid.planetRadiusMeters - std::midpoint(radii[index - 1], radii[index]));

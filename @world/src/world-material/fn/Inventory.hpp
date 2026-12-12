@@ -14,6 +14,11 @@ namespace derivean::world {
 
 [[nodiscard]] bool validPortion(const MaterialInventory& inventory, const MaterialPortion& portion);
 
+// Only private working inventories can have their ranges reorganized.
+[[nodiscard]] bool replaceMaterial(MaterialInventory& inventory, const VolumeAddress& address,
+                                   std::span<const MaterialContribution> contributions, bool mixed = false);
+MaterialBlock& writableBlock(MaterialInventory& inventory, const VolumeAddress& address);
+
 // Assembly only. An explicit empty range is distinct from a missing profile.
 [[nodiscard]] bool assignMaterial(MaterialInventory& inventory, const VolumeAddress& address,
                                   std::span<const MaterialContribution> contributions, bool mixed = false);

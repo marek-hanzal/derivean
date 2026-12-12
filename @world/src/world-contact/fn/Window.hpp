@@ -15,4 +15,6 @@ double windowVolume(const ContactWindow& window, const MetricCube& cube);
 SurfaceMeasure planeArea(const ContactWindow& window, const MetricCube& cube, CutPlane wall);
 SurfaceMeasure capArea(const ContactWindow& window, const MetricCube& cube, const RadialCut& cut);
 
+SurfaceMeasure carriedArea(const ContactWindow& window, const MetricCube& cube, const CarriedCut& cut);
+
 } // namespace derivean::world::intersection

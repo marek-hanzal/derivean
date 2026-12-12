@@ -1,4 +1,5 @@
 #include "world-body/fn/Placement.hpp"
+#include "world-body/fn/PatchMoments.hpp"
 #include "world-layout/fn/OccupiedSpace.hpp"
 #include "world-voxel/fn/IntersectCube.hpp"
 #include <algorithm>
@@ -15,7 +16,7 @@ bool preparePart(const MaterialInventory& inventory, MovingPart& part) {
         }
     }
     auto& layout = part.layout;
-    if (!layout.background.ordinals.empty() || layout.background.poreHost ||
+    if (!layout.inserts.empty() || !layout.background.ordinals.empty() || layout.background.poreHost ||
         !preparePatches(layout, part.portions.size(), MaterialState::Separate)) {
         return false;
     }
@@ -30,8 +31,16 @@ bool preparePart(const MaterialInventory& inventory, MovingPart& part) {
         if (!std::isnormal(patch.occupiedCubicMeters)) {
             return false;
         }
-        for (auto ordinal : patch.fill.ordinals) {
-            layout.supportCubicMeters[ordinal] += patch.occupiedCubicMeters;
+        if (patch.cut &&
+            (patch.other.ordinals.empty() || !validFill(patch.other, part.portions.size(), MaterialState::Separate))) {
+            return false;
+        }
+        if (!visitPatchMoments(patch, [&](const MaterialFill& fill, Vector3Double, const CutMoments& moments) {
+                for (auto ordinal : fill.ordinals) {
+                    layout.supportCubicMeters[ordinal] += moments.volumeCubicMeters;
+                }
+            })) {
+            return false;
         }
     }
     return std::ranges::all_of(layout.supportCubicMeters, [](double volume) {
@@ -55,8 +64,12 @@ bool available(const MaterialInventory& inventory, PartIdentity identity, Volume
         return volume == 0.;
     };
     if (view.state != MaterialState::Empty) {
-        for (const auto& piece : piecesIn(inventory, root, cube)) {
-            if (regionOf(view, piece.fill).state == MaterialState::Empty) {
+        auto pieces = piecesIn(inventory, root, cube);
+        if (!includeInserts(pieces, inventory, view, cube)) {
+            return false;
+        }
+        for (const auto& piece : pieces) {
+            if (regionOf(view, piece.replacement ? piece.replacement : piece.fill).state == MaterialState::Empty) {
                 continue;
             }
             auto overlap = window;
@@ -163,9 +176,29 @@ bool publish(MaterialInventory& inventory, PartIdentity identity, MovingPart par
 }
 } // namespace
 
+bool transfer::attachPart(MaterialInventory& inventory, PartIdentity identity, MovingPart part) {
+    if (!inventory.grid || inventory.movingParts.contains(identity) || !preparePart(inventory, part)) {
+        return false;
+    }
+    return publish(inventory, identity, std::move(part));
+}
+
 bool assignPart(MaterialInventory& inventory, PartIdentity identity, MovingPart part) {
-    return inventory.grid && !inventory.movingParts.contains(identity) && preparePart(inventory, part) &&
-           publish(inventory, identity, std::move(part));
+    if (!inventory.grid || inventory.movingParts.contains(identity) || !preparePart(inventory, part)) {
+        return false;
+    }
+    auto next = inventory.nextIdentifier;
+    for (auto& contribution : part.portions) {
+        if (contribution.portion.identifier || next == std::numeric_limits<std::uint64_t>::max()) {
+            return false;
+        }
+        contribution.portion.identifier = next++;
+    }
+    if (!publish(inventory, identity, std::move(part))) {
+        return false;
+    }
+    inventory.nextIdentifier = next;
+    return true;
 }
 
 bool placePart(MaterialInventory& inventory, PartIdentity identity, Vector3Double originMeters,

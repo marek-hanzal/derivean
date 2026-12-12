@@ -100,6 +100,9 @@ std::vector<SpatialPiece> piecesIn(const MaterialInventory& inventory, VolumeAdd
 
 void clipPiece(ContactWindow& window, const MaterialInventory& inventory, const MetricCube& cube,
                const SpatialPiece& piece) {
+    if (piece.cut) {
+        window.cuts.push_back(*piece.cut);
+    }
     for (const auto& plane : piece.boundaries) {
         intersection::restrictWindow(window, plane);
     }

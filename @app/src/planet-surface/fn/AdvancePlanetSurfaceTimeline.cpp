@@ -48,7 +48,7 @@ void pauseSources(PlanetSurfaceSessionState& session) {
 }
 
 bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& target, double intervalSeconds,
-                     std::size_t tickCount) try {
+                     std::size_t tickCount, std::optional<simulation::planet::MaterialTransfer> transfer = {}) try {
     if (!engine::acceptSimulationTick(session.timeline, target)) {
         return false;
     }
@@ -57,7 +57,7 @@ bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& 
     if (!isPlanetGenerationComplete(session.timeline.confirmedClock)) {
         session.activeGenerationStepStart = std::chrono::steady_clock::now();
     }
-    session.planetWorker->request({session.planetState, target, intervalSeconds, tickCount});
+    session.planetWorker->request({session.planetState, target, intervalSeconds, tickCount, transfer});
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[surface] Tick admission failed: %s\n", failure.what());
@@ -67,7 +67,8 @@ bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& 
 
 } // namespace
 
-const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds) {
+const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds,
+                                 std::optional<simulation::planet::MaterialTransfer> transfer) {
     if (isPlanetGenerationComplete(session.timeline.confirmedClock) && durationSeconds > maximumLiveAdvanceSeconds) {
         return "Live fast-forward is limited to one Julian year per request.";
     }
@@ -82,7 +83,7 @@ const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double dura
         }
         return "A step is already computing. Poll game_get_state.";
     }
-    if (!beginPlanetTick(session, *next, durationSeconds, 1)) {
+    if (!beginPlanetTick(session, *next, durationSeconds, 1, transfer)) {
         return "Could not admit the requested simulation tick.";
     }
     session.runningClock = false;

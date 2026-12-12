@@ -2,6 +2,7 @@
 
 #include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
 #include "planet-map-inspector/fn/PublishMaterialReading.hpp"
+#include "planet-map-inspector/fn/PublishTransferReading.hpp"
 #include "planet-map-inspector/fn/PublishVoxelReading.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
@@ -77,11 +78,16 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
                          showsMaterial || (navigationOpen && mode == Mode::CellVolume && layer));
     const bool showsVoxel = navigationOpen && mode == Mode::CellVolume && layer;
     setElementVisibility("voxel-reading", showsVoxel);
+    const bool showsTransfers = showsVoxel && map.inventory && !map.inventory->history.empty();
+    setElementVisibility("voxel-transfers", showsTransfers);
     // The document keeps its labels while hidden. A new immutable inventory invalidates
     // them even when the run, depth and probe cell are otherwise indistinguishable.
     if (showsVoxel && (!map.inventory || displayedInventory_.lock() != map.inventory ||
                        displayedVoxelCell_ != localCellIndex || displayedVoxelDepthMeters_ != map.volumeDepthMeters)) {
         publishVoxelReading(document, map, localCellIndex);
+        if (showsTransfers) {
+            publishTransferReading(document, map, localCellIndex);
+        }
         displayedInventory_ = map.inventory;
         displayedVoxelCell_ = localCellIndex;
         displayedVoxelDepthMeters_ = map.volumeDepthMeters;
@@ -127,8 +133,11 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     } else if (mode == Mode::CellVolume || mode == Mode::SpecificEnthalpy) {
         setDocumentElementText(document, "surface-map-scale-title",
                                showsMaterial ? "Specific enthalpy" : "Grid cell volume");
+        const bool fractional = std::round(map.volumeDepthMeters) != map.volumeDepthMeters;
+        const auto depthFormat = fractional ? "Depth %.3f m" : "Depth %.0f m";
+        const auto heightFormat = fractional ? "Height %.3f m" : "Height %.0f m";
         setDocumentElementNumber(document, "surface-map-range",
-                                 map.volumeDepthMeters < 0.0 ? "Height %.0f m" : "Depth %.0f m",
+                                 map.volumeDepthMeters < 0.0 ? heightFormat : depthFormat,
                                  std::abs(map.volumeDepthMeters));
         setDocumentElementText(document, "surface-map-minimum", formatCellValue(mode, lowerBound).c_str());
         setDocumentElementText(document, "surface-map-maximum", formatCellValue(mode, upperBound).c_str());

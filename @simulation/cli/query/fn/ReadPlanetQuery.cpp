@@ -2,6 +2,7 @@
 
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
+#include "planet-probe/fn/ReadMaterialTransfer.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-grid/constant/Resolution.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -79,6 +80,7 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
     PlanetQuery query{};
     std::optional<double> latitude;
     std::optional<double> longitude;
+    std::optional<std::string_view> transfer;
     std::set<std::string_view> supplied;
     while (!arguments.empty()) {
         const std::string_view option = arguments.front();
@@ -98,6 +100,13 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
                 throw std::invalid_argument("Use --cells 2646 or --cells 10584");
             }
             query.configuration.panelWidth = *width;
+        } else if (option == "--history-portion") {
+            query.historyPortionIdentifier = readNumber<std::uint64_t>(value, option);
+            if (!*query.historyPortionIdentifier) {
+                throw std::invalid_argument("Expected a positive portion identifier");
+            }
+        } else if (option == "--transfer") {
+            transfer = value;
         } else if (option == "--at") {
             appendTarget(query, value);
         } else if (option == "--cell") {
@@ -145,6 +154,22 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
     }
     if (query.targets.empty()) {
         query.targets.emplace_back();
+    }
+    if (transfer) {
+        const auto transferArguments = nlohmann::json::parse(*transfer, nullptr, false);
+        query.transfer =
+            planet::readMaterialTransfer(transferArguments, world::surfaceCellCount(query.configuration.panelWidth));
+        if (!query.transfer) {
+            throw std::invalid_argument(
+                "Use --transfer with first and second sites including cellIndex and depthMeters");
+        }
+        const auto firstStep = std::ranges::find_if(query.targets, [](const auto& target) {
+            return time::compareSimulationClocks(target, {}) > 0;
+        });
+        if (firstStep == query.targets.end() ||
+            time::compareSimulationClocks(*firstStep, chronology::planetGenerationEnd) > 0) {
+            throw std::invalid_argument("--transfer requires a positive --at target within generation");
+        }
     }
     return query;
 }

@@ -14,11 +14,15 @@ namespace derivean::simulation::query {
 namespace {
 constexpr std::string_view usage = R"(derivean-simulation [--seed 42] [--cells 2646|10584] [--at 2s --at 4.125s ...]
   [--cell INDEX | --latitude DEGREES --longitude DEGREES] [--depth METRES]
-  [--horizontal-refinements COUNT] [--depth-refinements COUNT] [--format jsonl]
+  [--transfer JSON] [--history-portion NUMBER] [--horizontal-refinements COUNT] [--depth-refinements COUNT] [--format jsonl]
 
 Defaults to seed 42, 10584 cells, cell 0 at the surface and time zero.
 Depth is positive inward and negative above the surface.
 Supply increasing absolute times in decimal seconds. Each produces one JSON line.
+--transfer exchanges two 0.125 m voxels once at the first positive target.
+Supply {"first":{"cellIndex":2681,"depthMeters":1499.875},"second":{"cellIndex":2681,"depthMeters":1500.125}}
+Each site accepts optional yawDegrees, pitchDegrees and rollDegrees.
+volume.transferHistory follows the probe centre or --history-portion and its descendants.
 )";
 
 void run(const PlanetQuery& query) {
@@ -28,12 +32,14 @@ void run(const PlanetQuery& query) {
         throw std::runtime_error("Initialization failed before any confirmed state");
     }
     std::uint64_t revision = 1;
+    auto transfer = query.transfer;
     const auto advance = [&](time::SimulationClock target) {
-        auto candidate = planet::advancePlanet(*confirmed, target);
+        auto candidate = planet::advancePlanet(*confirmed, target, nullptr, transfer ? &*transfer : nullptr);
         if (!candidate) {
             throw std::runtime_error("Planet rejected target");
         }
         confirmed = std::move(candidate);
+        transfer.reset();
         ++revision;
     };
     try {

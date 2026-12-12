@@ -154,11 +154,11 @@ std::optional<VolumeSample> sampleVolume(const WorldGrid& grid, const VolumePart
     return VolumeSample{address, volumeCubicMeters(grid, address), inner, outer};
 }
 
-std::vector<double> sampleVolumeSlice(const WorldGrid& grid, double depthMeters) {
+std::vector<double> sampleVolumeSlice(const WorldGrid& grid, double depthMeters, const VolumePartition& partition) {
     std::vector<double> values;
     values.reserve(grid.totalCellCount);
     for (const auto direction : grid.cellDirections) {
-        const auto sample = sampleVolume(grid, {}, direction, depthMeters);
+        const auto sample = sampleVolume(grid, partition, direction, depthMeters);
         if (!sample) {
             return {};
         }

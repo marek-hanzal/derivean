@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-probe/fn/DescribeTransfers.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 
 #include "planet-probe/fn/DescribeMaterial.hpp"
@@ -10,16 +11,17 @@
 
 namespace derivean::simulation::planet {
 
-// Refinements are private to the query. Adjacent leaves remain at their original resolution.
+// Extra cuts are private to the query and start at the confirmed leaves.
 [[nodiscard]] inline nlohmann::json describeVolume(const PlanetMaterials& materials,
                                                    const world::Vector3Double& direction, double depthMeters,
                                                    unsigned horizontalRefinements = 0, unsigned depthRefinements = 0,
-                                                   const world::VoxelProbe& probe = {}) {
+                                                   const world::VoxelProbe& probe = {},
+                                                   std::optional<std::uint64_t> historyPortionIdentifier = {}) {
     const auto& grid = *materials.inventory->grid;
     if (horizontalRefinements > world::maximumRefinements || depthRefinements > world::maximumRefinements) {
         return nullptr;
     }
-    world::VolumePartition partition;
+    auto partition = materials.inventory->partition;
     auto sample = world::sampleVolume(grid, partition, direction, depthMeters);
     if (!sample) {
         return nullptr;
@@ -35,7 +37,8 @@ namespace derivean::simulation::planet {
         }
     }
 
-    auto voxel = describeVoxel(*materials.inventory, partition, world::probeCube(grid, direction, depthMeters, probe));
+    const auto cube = world::probeCube(grid, direction, depthMeters, probe);
+    auto voxel = describeVoxel(*materials.inventory, partition, cube);
     if (voxel.is_null()) {
         return nullptr;
     }
@@ -54,17 +57,19 @@ namespace derivean::simulation::planet {
              {"outwardAreaVectorSquareMeters", {vector.coordinateX, vector.coordinateY, vector.coordinateZ}},
              {"neighbor", std::move(neighbor)}});
     }
-    return {{"address", describeAddress(sample->address)},
-            {"volumeCubicMeters", sample->volumeCubicMeters},
-            {"depthMeters", depthMeters},
-            {"innerRadiusOnRayMeters", sample->innerRadiusOnRayMeters},
-            {"outerRadiusOnRayMeters", sample->outerRadiusOnRayMeters},
-            {"planetRadiusMeters", grid.planetRadiusMeters},
-            {"outerBoundaryRadiusMeters", grid.outerRadiusMeters},
-            {"panelWidth", grid.panelWidth},
-            {"voxel", std::move(voxel)},
-            {"faceParts", std::move(faces)},
-            {"materialProfile", describeMaterial(materials, sample->address)}};
+    return {
+        {"address", describeAddress(sample->address)},
+        {"volumeCubicMeters", sample->volumeCubicMeters},
+        {"depthMeters", depthMeters},
+        {"innerRadiusOnRayMeters", sample->innerRadiusOnRayMeters},
+        {"outerRadiusOnRayMeters", sample->outerRadiusOnRayMeters},
+        {"planetRadiusMeters", grid.planetRadiusMeters},
+        {"outerBoundaryRadiusMeters", grid.outerRadiusMeters},
+        {"panelWidth", grid.panelWidth},
+        {"voxel", std::move(voxel)},
+        {"transferHistory", describeTransferHistory(*materials.inventory, cube.centerMeters, historyPortionIdentifier)},
+        {"faceParts", std::move(faces)},
+        {"materialProfile", describeMaterial(materials, sample->address, cube.centerMeters)}};
 }
 
 } // namespace derivean::simulation::planet

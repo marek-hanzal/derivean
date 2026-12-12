@@ -1,4 +1,5 @@
 #include "world-contact/fn/SurfaceIntegral.hpp"
+#include "world-cut/fn/SphericalWindow.hpp"
 #include "world-volume/fn/Coordinates.hpp"
 #include "world-voxel/fn/CapIntegral.hpp"
 
@@ -122,6 +123,9 @@ double windowVolume(const ContactWindow& window, const MetricCube& cube) {
                 return 0.;
             }
         }
+    }
+    if (!window.cuts.empty()) {
+        return clippedMeasure(window, cube, nullptr);
     }
     double volume = 0.;
     const double tolerance = 1.e-13 * cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;

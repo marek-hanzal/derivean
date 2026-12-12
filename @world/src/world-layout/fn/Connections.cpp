@@ -27,6 +27,13 @@ SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCub
     using namespace intersection;
     const auto& grid = *inventory.grid;
     if (first.root == second.root) {
+        if (first.interface && first.interface == second.interface && first.cut->inside != second.cut->inside) {
+            auto window = cellWindow(grid, cube, first.root);
+            clipPiece(window, inventory, cube, first);
+            clipPiece(window, inventory, cube, second);
+            window.cuts.clear();
+            return carriedArea(window, cube, *first.cut);
+        }
         // Siblings from a curved cut may still meet across part of a helper plane.
         std::optional<CutPlane> plane;
         if (first.bounds.lower == second.bounds.lower && first.bounds.upper == second.bounds.upper) {

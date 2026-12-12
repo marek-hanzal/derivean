@@ -1,4 +1,4 @@
-#include "world-material/fn/Inventory.hpp"
+#include "world-material/fn/StoreRange.hpp"
 
 #include "world-balance/fn/Quantities.hpp"
 #include "world-volume/fn/Partition.hpp"
@@ -77,8 +77,36 @@ std::optional<MaterialInventory> makeInventory(std::shared_ptr<const WorldGrid> 
     return MaterialInventory{std::move(grid), std::move(definitions), std::move(compositions), std::move(events), {}};
 }
 
+// Only blocks allocated as mutable MaterialBlock instances enter the directory.
+// A shared block is immutable until a writer detaches it.
+MaterialBlock& writableBlock(MaterialInventory& inventory, const VolumeAddress& address) {
+    auto& planes = inventory.blocks.at(address.block);
+    auto plane = address.root[2];
+    if (planes.size() <= plane) {
+        planes.resize(plane + 1);
+    }
+    auto& entry = planes[plane];
+    if (!entry) {
+        entry = std::make_shared<MaterialBlock>();
+    }
+    if (entry.use_count() > 1) {
+        entry = std::make_shared<MaterialBlock>(*entry);
+    }
+    return *std::const_pointer_cast<MaterialBlock>(entry);
+}
+
 bool assignMaterial(MaterialInventory& inventory, const VolumeAddress& address,
                     std::span<const MaterialContribution> contributions, bool mixed) {
+    if (std::ranges::any_of(contributions, [](const auto& entry) {
+            return entry.portion.identifier != 0;
+        })) {
+        return false;
+    }
+    return storage::storeRange(inventory, address, contributions, mixed);
+}
+
+bool storage::storeRange(MaterialInventory& inventory, const VolumeAddress& address,
+                         std::span<const MaterialContribution> contributions, bool mixed) {
     if (!inventory.grid || !validAddress(*inventory.grid, address) || address.horizontalLevel || address.depthLevel ||
         (mixed && contributions.size() < 2)) {
         return false;
@@ -91,12 +119,13 @@ bool assignMaterial(MaterialInventory& inventory, const VolumeAddress& address,
             return false;
         }
     }
-    auto& planes = inventory.blocks[address.block];
-    const auto plane = address.root[2];
-    if (planes.size() <= plane) {
-        planes.resize(plane + 1);
+    const auto required = std::ranges::count_if(contributions, [](const auto& entry) {
+        return !entry.portion.identifier;
+    });
+    if (static_cast<std::uint64_t>(required) > std::numeric_limits<std::uint64_t>::max() - inventory.nextIdentifier) {
+        return false;
     }
-    auto& block = planes[plane];
+    auto& block = writableBlock(inventory, address);
     if (block.ranges.empty()) {
         const auto width = static_cast<std::size_t>(inventory.grid->panelWidth);
         block.ranges.resize(width * width);
@@ -111,6 +140,9 @@ bool assignMaterial(MaterialInventory& inventory, const VolumeAddress& address,
     for (const auto& contribution : contributions) {
         appendCode(block, resolve(contribution) - inventory.definitions.begin());
         block.portions.push_back(contribution.portion);
+        if (!block.portions.back().identifier) {
+            block.portions.back().identifier = inventory.nextIdentifier++;
+        }
     }
     const auto state = contributions.empty()       ? MaterialState::Empty
                        : contributions.size() == 1 ? MaterialState::Single
@@ -129,10 +161,10 @@ MaterialView materialAt(const MaterialInventory& inventory, const VolumeAddress&
     view.inventory = &inventory;
     const auto& planes = inventory.blocks[address.block];
     const auto plane = address.root[2];
-    if (plane >= planes.size() || planes[plane].ranges.empty()) {
+    if (plane >= planes.size() || !planes[plane] || planes[plane]->ranges.empty()) {
         return view;
     }
-    const auto& block = planes[plane];
+    const auto& block = *planes[plane];
     const auto& range = block.ranges[planeIndex(inventory, address)];
     view.state = range.state;
     view.block = &block;

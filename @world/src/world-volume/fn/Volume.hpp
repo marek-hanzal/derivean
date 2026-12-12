@@ -26,6 +26,7 @@ namespace derivean::world {
                                                        Vector3Double direction, double depthMeters);
 [[nodiscard]] double volumeCubicMeters(const WorldGrid& grid, const VolumeAddress& address);
 
-[[nodiscard]] std::vector<double> sampleVolumeSlice(const WorldGrid& grid, double depthMeters);
+[[nodiscard]] std::vector<double> sampleVolumeSlice(const WorldGrid& grid, double depthMeters,
+                                                    const VolumePartition& partition = {});
 
 } // namespace derivean::world

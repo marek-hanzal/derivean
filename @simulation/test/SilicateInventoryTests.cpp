@@ -57,7 +57,7 @@ int runSilicateInventoryTests() {
     requireSimulationCondition(
         failures, magma::refreshMagmaOcean(projection, *stock) && projection.silicateMassKilograms == expectedMass,
         "An unrelated recipe cannot invalidate or change silicate stock");
-    stock->blocks[0][layer.radialIndex].portions.front().composition = 1;
+    world::writableBlock(*stock, world::columnAddress(*grid, layer.radialIndex, 0)).portions.front().composition = 1;
     requireSimulationCondition(failures, !magma::refreshMagmaOcean(projection, *stock),
                                "An unsupported recipe in a silicate portion must be rejected");
     return failures;

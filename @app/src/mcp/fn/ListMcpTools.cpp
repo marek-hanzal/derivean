@@ -70,6 +70,36 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 {world::surfaceCellCount(world::standardPanelWidth),
                  world::surfaceCellCount(world::detailedPanelWidth)}}}}}),
     });
+    if (tools.transferMaterial) {
+        const json site{
+            {"type", "object"},
+            {"properties",
+             {
+                 {"cellIndex", {{"type", "integer"}, {"minimum", 0}}},
+                 {"depthMeters", {{"type", "number"}, {"description", "Positive toward the centre."}}},
+                 {"yawDegrees", {{"type", "number"}}},
+                 {"pitchDegrees", {{"type", "number"}}},
+                 {"rollDegrees", {{"type", "number"}}},
+             }},
+            {"required", {"cellIndex", "depthMeters"}},
+            {"additionalProperties", false},
+        };
+        definitions.push_back(buildToolDefinition(
+            "game_transfer_material",
+            "Exchange two 0.125 m voxels in one manual tick while paused. Use the confirmed run and revision. "
+            "Angles are intrinsic yaw, pitch and roll at each cell centre. The second site's calculation is refined. "
+            "Poll game_get_state until ready or failed. Rejection preserves the confirmed snapshot.",
+            {{"worldRunIdentifier", {{"type", "integer"}, {"minimum", 1}}},
+             {"snapshotRevision", {{"type", "integer"}, {"minimum", 1}}},
+             {"durationSeconds",
+              {{"type", "number"}, {"minimum", tools.minimumStepSeconds}, {"maximum", tools.maximumStepSeconds}}},
+             {"transfer",
+              {{"type", "object"},
+               {"properties", {{"first", site}, {"second", site}}},
+               {"required", {"first", "second"}},
+               {"additionalProperties", false}}}},
+            {"worldRunIdentifier", "snapshotRevision", "durationSeconds", "transfer"}));
+    }
     if (tools.setView) {
         definitions.push_back(buildToolDefinition(
             "game_set_view",
@@ -113,18 +143,23 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Contacts reference shares and connected "
             "components by zero-based index. Each area in m² is clipped to the voxel with the vector pointing "
             "out of the first share. The centerMaterial field samples a point. "
-            "volume.materialProfile reports local portions, kg, J and J/kg. A refined query "
+            "volume.materialProfile reports local portions, kg, J and J/kg. specificEnthalpyJoulesPerKilogram samples "
+            "the centre. ownerSpecificEnthalpyJoulesPerKilogram covers all stock in ownerAddress. A refined query "
             "returns the containing volume's stock and ownerAddress. An unavailable profile is distinct from empty "
             "space. accounting gives storage quanta and pendingRemainders outside stock. exactBalance v1 encodes "
             "mass, enthalpy and three momentum counts in that order as signed 128-bit big-endian hex words. "
             "Gas inventory is column-integrated. "
             "Solar irradiance (W/m²) and last-step energy (J/m²) precede atmosphere and eclipses. "
             "Solar energy is null when solarEnergyIntervalSeconds is null. "
-            "The column includes initial inventories in atmosphereColumn and interiorLayers to the core boundary. "
+            "The column includes atmosphereColumn and interiorLayers. materialTransfers reports confirmed exchanges. "
             "See game_get_state.liquidCore for the shared core.",
             {{"depthMeters",
               {{"type", "number"},
                {"description", "Defaults to map depth. Negative above the surface, positive toward the center."}}},
+             {"historyPortionIdentifier",
+              {{"type", "string"},
+               {"pattern", "^[0-9]{1,20}$"},
+               {"description", "Filter volume.transferHistory by portion and descendants instead of probe centre."}}},
              {"voxelEdgeMeters",
               {{"type", "number"},
                {"exclusiveMinimum", 0},

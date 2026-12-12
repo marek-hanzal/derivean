@@ -90,6 +90,7 @@
     pointer-events: auto;
 }
 
+#voxel-transfers,
 #voxel-reading,
 #material-reading {
     margin-top: 5dp;
@@ -97,6 +98,7 @@
     padding-top: 3dp;
 }
 
+#voxel-transfers,
 #voxel-reading {
     max-height: 160dp;
     overflow-y: auto;

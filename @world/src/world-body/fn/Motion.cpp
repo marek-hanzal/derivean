@@ -1,7 +1,7 @@
 #include "world-body/fn/Motion.hpp"
 #include "world-balance/fn/Quantities.hpp"
+#include "world-body/fn/PatchMoments.hpp"
 #include "world-grid/fn/Panel.hpp"
-#include <numeric>
 
 namespace derivean::world {
 namespace {
@@ -12,42 +12,20 @@ bool finite(Vector3Double value) {
     return std::isfinite(value.coordinateX) && std::isfinite(value.coordinateY) && std::isfinite(value.coordinateZ);
 }
 
-double patchMass(const MovingPart& body, const MaterialPatch& patch) {
-    double mass = 0.;
-    for (auto ordinal : patch.fill.ordinals) {
-        mass += massKilograms(body.portions[ordinal].portion.balance) *
-                (patch.occupiedCubicMeters / body.layout.supportCubicMeters[ordinal]);
-    }
-    return mass;
-}
-
-Vector3Double patchCenter(const MaterialPatch& patch) {
-    const auto& bounds = patch.boundsMeters;
-    return {std::midpoint(bounds.lower[0], bounds.upper[0]), std::midpoint(bounds.lower[1], bounds.upper[1]),
-            std::midpoint(bounds.lower[2], bounds.upper[2])};
-}
-
-// Integrate each box about the common centroid. Use transverse squares directly,
-// avoiding subtraction of two large, nearly equal axial moments (Baraff §2.10, §5.1).
-Tensor inertia(const MovingPart& body, Vector3Double center) {
-    Tensor tensor{};
+// Rotate each local inertia only after the sum, using Baraff §2.10.
+bool visitMasses(const MovingPart& body, const auto& visitor) {
     for (const auto& patch : body.layout.patches) {
-        const auto displacement = subtractVectors(patchCenter(patch), center);
-        const auto mass = patchMass(body, patch);
-        std::array<double, 3> second{};
-        for (int axis = 0; axis < 3; ++axis) {
-            const auto length = patch.boundsMeters.upper[axis] - patch.boundsMeters.lower[axis];
-            const auto offset = projectAxis(displacement, axis + 1);
-            second[axis] = mass * (length * length / 12. + offset * offset);
+        if (!visitPatchMoments(patch, [&](const MaterialFill& fill, Vector3Double center, const CutMoments& moments) {
+                for (auto ordinal : fill.ordinals) {
+                    const double fraction = moments.volumeCubicMeters / body.layout.supportCubicMeters.at(ordinal);
+                    const double mass = massKilograms(body.portions.at(ordinal).portion.balance) * fraction;
+                    visitor(ordinal, center, moments.inertiaPerKilogram, mass);
+                }
+            })) {
+            return false;
         }
-        const auto product = [&](int first, int last) {
-            return -mass * projectAxis(displacement, first) * projectAxis(displacement, last);
-        };
-        tensor[0] = addVectors(tensor[0], {second[1] + second[2], product(1, 2), product(1, 3)});
-        tensor[1] = addVectors(tensor[1], {product(1, 2), second[0] + second[2], product(2, 3)});
-        tensor[2] = addVectors(tensor[2], {product(1, 3), product(2, 3), second[0] + second[1]});
     }
-    return tensor;
+    return true;
 }
 
 // Solve in the local frame with a scaled positive definite factorization.
@@ -113,9 +91,11 @@ std::optional<PartMotion> partMotion(const MovingPart& body) {
         if (patch.fill.ordinals.empty() || !(patch.occupiedCubicMeters > 0.)) {
             return {};
         }
-        for (auto ordinal : patch.fill.ordinals) {
-            if (ordinal >= body.portions.size() || !(body.layout.supportCubicMeters[ordinal] > 0.)) {
-                return {};
+        for (const auto* fill : {&patch.fill, &patch.other}) {
+            for (auto ordinal : fill->ordinals) {
+                if (ordinal >= body.portions.size() || !(body.layout.supportCubicMeters[ordinal] > 0.)) {
+                    return {};
+                }
             }
         }
     }
@@ -135,15 +115,26 @@ std::optional<PartMotion> partMotion(const MovingPart& body) {
         return {};
     }
     const auto mass = massKilograms(total);
-    const auto anchor = patchCenter(body.layout.patches.front());
+    const auto anchor = body.layout.patches.front().centerInFrameMeters;
     Vector3Double center{};
-    for (const auto& patch : body.layout.patches) {
-        center =
-            addVectors(center, scaleVector(subtractVectors(patchCenter(patch), anchor), patchMass(body, patch) / mass));
+    if (!visitMasses(body, [&](std::size_t, Vector3Double point, const Tensor&, double weight) {
+            center = addVectors(center, scaleVector(subtractVectors(point, anchor), weight / mass));
+        })) {
+        return {};
     }
     center = addVectors(center, anchor);
     const MaterialFrame frame{body.layout.originMeters, body.layout.axes};
-    const auto tensor = inertia(body, center);
+    Tensor tensor{};
+    const auto basis = bodyFrame({}, {}).axes;
+    if (!visitMasses(body, [&](std::size_t, Vector3Double point, const Tensor& local, double weight) {
+            const auto displacement = subtractVectors(point, center);
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                const auto term = computeCrossProduct(displacement, computeCrossProduct(basis[axis], displacement));
+                tensor[axis] = addVectors(tensor[axis], scaleVector(addVectors(local[axis], term), weight));
+            }
+        })) {
+        return {};
+    }
     const auto speed =
         solve(tensor, localVector(frame, angularMomentumKilogramSquareMetersPerSecond(body.angularMomentum)));
     if (!speed) {
@@ -151,7 +142,7 @@ std::optional<PartMotion> partMotion(const MovingPart& body) {
     }
     const MaterialFrame columns{{}, tensor};
     Tensor rotated{};
-    const auto basis = bodyFrame({}, {}).axes;
+
     for (unsigned index = 0; index < 3; ++index) {
         rotated[index] = planetVector(frame, planetVector(columns, localVector(frame, basis[index])));
         if (!finite(rotated[index])) {
@@ -167,18 +158,16 @@ std::optional<PartMotion> partMotion(const MovingPart& body) {
     // common centre in local coordinates to retain short planetary lever arms.
     auto& momenta = result.portionMomentaKilogramMetersPerSecond;
     momenta.resize(body.portions.size());
-    for (const auto& patch : body.layout.patches) {
-        const auto offset = planetVector(frame, subtractVectors(patchCenter(patch), center));
-        const auto spin = computeCrossProduct(result.angularVelocityRadiansPerSecond, offset);
-        for (auto ordinal : patch.fill.ordinals) {
-            const auto weight = patch.occupiedCubicMeters / body.layout.supportCubicMeters[ordinal];
+    if (!visitMasses(body, [&](std::size_t ordinal, Vector3Double point, const Tensor&, double weight) {
+            const auto offset = planetVector(frame, subtractVectors(point, center));
+            const auto spin = computeCrossProduct(result.angularVelocityRadiansPerSecond, offset);
             momenta[ordinal] = addVectors(momenta[ordinal], scaleVector(spin, weight));
-        }
+        })) {
+        return {};
     }
     for (std::size_t ordinal = 0; ordinal < momenta.size(); ++ordinal) {
         const auto& balance = body.portions[ordinal].portion.balance;
-        momenta[ordinal] =
-            addVectors(momentumKilogramMetersPerSecond(balance), scaleVector(momenta[ordinal], massKilograms(balance)));
+        momenta[ordinal] = addVectors(momentumKilogramMetersPerSecond(balance), momenta[ordinal]);
         if (!finite(momenta[ordinal])) {
             return {};
         }

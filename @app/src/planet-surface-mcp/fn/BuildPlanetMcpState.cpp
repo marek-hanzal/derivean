@@ -1,4 +1,5 @@
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
+#include "planet-probe/fn/DescribeTransfers.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 
 #include "eclipse-hud/constant/EclipseNames.hpp"
@@ -36,11 +37,14 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const auto& liquidCore = input.materials.liquidCore;
     const auto& atmosphere = input.materials.atmosphere;
     const auto& magmaOcean = input.materials.magmaOcean;
-    const auto volumeSample =
-        world::sampleVolume(input.grid, {}, input.grid.cellDirections.at(input.probedCell.gridCellIndex),
-                            input.probedCell.volumeDepthMeters);
-    auto materialProfile = volumeSample ? simulation::planet::describeMaterial(input.materials, volumeSample->address)
-                                        : nlohmann::json(nullptr);
+    const auto volumeSample = world::sampleVolume(input.grid, input.materials.inventory->partition,
+                                                  input.grid.cellDirections.at(input.probedCell.gridCellIndex),
+                                                  input.probedCell.volumeDepthMeters);
+    const auto probe = world::probeCube(input.grid, input.grid.cellDirections.at(input.probedCell.gridCellIndex),
+                                        input.probedCell.volumeDepthMeters);
+    auto materialProfile =
+        volumeSample ? simulation::planet::describeMaterial(input.materials, volumeSample->address, probe.centerMeters)
+                     : nlohmann::json(nullptr);
     const auto& probedMagma = magmaOcean.cells[input.probedCell.gridCellIndex];
     const auto& moon = input.skyObservation.moon;
     const auto& lunarPosition = input.astronomy.moon.earthCenteredPositionMeters;
@@ -54,6 +58,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"snapshotRevision", input.snapshotRevision},
         {"acceptedTicks", input.acceptedTicks},
         {"completedTicks", input.completedTicks},
+        {"materialTransfers", simulation::planet::describeLatestTransfers(*input.materials.inventory)},
         {"pendingStepProgressFraction", input.pendingStepProgressFraction},
         {"seed", std::to_string(input.seed)},
         {"cellCount", input.grid.totalCellCount},
@@ -85,7 +90,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         }},
         {"magmaOcean", {
             {"thermalBasis", "impact-heating"},
-            {"initialStateOnly", true},
+            {"initialStateOnly", input.materials.inventory->history.empty()},
             {"layerCount", magmaOcean.layers.size()},
             {"upperLayerDepthMeters", magmaOcean.upperLayerDepthMeters},
             {"elementMassesKilograms", buildElementMassReadings(magmaOcean.elements)},
@@ -128,8 +133,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"altitudeMeters", input.playerAltitudeMeters},
         }},
         {"probedCell", {
-            {"voxel", simulation::planet::describeVoxel(*input.materials.inventory, {}, world::probeCube(
-                input.grid, input.grid.cellDirections.at(input.probedCell.gridCellIndex), input.probedCell.volumeDepthMeters))},
+            {"voxel", simulation::planet::describeVoxel(*input.materials.inventory, input.materials.inventory->partition, probe)},
             {"gridCellIndex", input.probedCell.gridCellIndex},
             {"gridTotalCellCount", input.probedCell.gridTotalCellCount},
             {"gridCellAreaSquareKilometers", input.probedCell.gridCellAreaSquareKilometers},
