@@ -112,9 +112,9 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     if (!initial) {
         return false;
     }
-    auto map = render::world::buildPlanetSurfaceMap(initial->grid, session.nextSurfaceMapRevision,
-                                                    session.worldRunIdentifier + 1U, session.snapshotRevision + 1U,
-                                                    initial->incidentSolarIrradianceWattsPerSquareMeter);
+    auto map = render::world::buildPlanetSurfaceMap(
+        initial->grid, session.nextSurfaceMapRevision, session.worldRunIdentifier + 1U, session.snapshotRevision + 1U,
+        initial->incidentSolarIrradianceWattsPerSquareMeter, initial->magmaOcean.get());
     auto relief = engine::surfaceExplorer::buildPlanetarySurfaceRelief(initial->grid);
     using engine::surfaceExplorer::SurfaceRelief;
     auto terrain = std::make_shared<const SurfaceRelief>(

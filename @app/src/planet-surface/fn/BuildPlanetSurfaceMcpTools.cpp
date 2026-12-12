@@ -43,7 +43,9 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "incident solar irradiance (W/m²) and energy (J/m²) integrated over the last committed interval "
             "before atmosphere or eclipses. Energy and solarEnergyIntervalSeconds are null at initialization, "
             "on reset and after steps longer than one mean solar day measured at the start of the step. "
-            "Material, temperature, relief evolution and tectonics have no model yet. "
+            "magmaOcean reports initial silicate mass, enthalpy and mass-weighted mean potential temperature. "
+            "These initial conditions persist without cooling. Surface temperature, relief evolution and "
+            "tectonics have no model yet. "
             "Sun distance and normal irradiance are geocentric. The reference flux is at one astronomical unit. "
             "Orbit source la2004-boundary holds the nearest supported elements outside the modeled interval. "
             "For comparisons across views, use moon.earthCenteredPositionMeters in planet-fixed axes. "
@@ -65,6 +67,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .benchmark = session.benchmark,
                     .probedCell = probed,
                     .grid = *session.planetState.grid,
+                    .magmaOcean = *session.planetState.magmaOcean,
                     .solarEnergyIntervalSeconds = readSolarEnergyIntervalSeconds(session.planetState),
                     .launchMode = session.launchMode,
                     .sessionStage = sessionStage,

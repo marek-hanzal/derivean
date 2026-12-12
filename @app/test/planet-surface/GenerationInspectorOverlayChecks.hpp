@@ -5,6 +5,8 @@
 #include "planet-session/fn/BuildProbedPlanetCell.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
+#include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
@@ -12,10 +14,67 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Core.h>
+#include <algorithm>
 #include <cmath>
 #include <format>
 
 namespace derivean::application::test {
+
+template <typename ElementLookup, typename ClickElement>
+[[nodiscard]] inline bool verifyInitialMagmaLayers(ui::DiagnosticHud& hud, Rml::Context& context,
+                                                   const render::world::PlanetSurfaceMap& map,
+                                                   const simulation::magma::MagmaOcean& ocean, std::size_t selectedCell,
+                                                   const ElementLookup& element, const ClickElement& clickElement) {
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    using namespace render::world;
+    if (selectPlanetSurfaceMapLayer(map, Mode::MagmaTemperature) != &map.magmaTemperature ||
+        selectPlanetSurfaceMapLayer(map, Mode::MeltFraction) != &map.meltFraction ||
+        ocean.cells.size() != map.grid->totalCellCount || selectedCell >= ocean.cells.size()) {
+        return false;
+    }
+    const glm::vec4 molten{surfaceMapColor(1.0, Mode::MeltFraction), 1.0f};
+    for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
+        const auto& cell = ocean.cells[index];
+        if (map.magmaTemperature.values[index] != cell.potentialTemperatureKelvin ||
+            map.meltFraction.values[index] != cell.meltFraction || cell.meltFraction != 1.0 ||
+            map.meltFraction.colors[index] != molten) {
+            return false;
+        }
+    }
+    const auto& temperatures = map.magmaTemperature.values;
+    const auto [coldest, hottest] = std::ranges::minmax_element(temperatures);
+    if (*coldest >= *hottest ||
+        map.magmaTemperature.colors[static_cast<std::size_t>(coldest - temperatures.begin())] !=
+            glm::vec4{surfaceMapColor(0.0, Mode::MagmaTemperature), 1.0f} ||
+        map.magmaTemperature.colors[static_cast<std::size_t>(hottest - temperatures.begin())] !=
+            glm::vec4{surfaceMapColor(1.0, Mode::MagmaTemperature), 1.0f}) {
+        return false;
+    }
+    const auto selectLayer = [&](const char* identifier, Mode mode) {
+        if (!clickElement(identifier) || hud.consumePendingOrbitalDiagnosticOverlayMode() != mode) {
+            return false;
+        }
+        hud.publishPlanetMap(true, mode, map, selectedCell);
+        context.Update();
+        return element(identifier)->IsClassSet("is-active") && element("surface-map-scale")->IsVisible(true) &&
+               element("surface-map-range")->GetInnerRML() == "Initial magma ocean";
+    };
+    const auto& cell = ocean.cells[selectedCell];
+    return selectLayer("overlay-magma-temperature", Mode::MagmaTemperature) &&
+           element("surface-map-scale-title")->GetInnerRML() == "Potential temperature" &&
+           element("surface-map-minimum")->GetInnerRML() == std::format("{:.1f} K", *coldest) &&
+           element("surface-map-maximum")->GetInnerRML() == std::format("{:.1f} K", *hottest) &&
+           element("probe-magma-temperature")->GetInnerRML() ==
+               std::format("{:.1f} K", cell.potentialTemperatureKelvin) &&
+           element("probe-silicate-mass")->GetInnerRML() == std::format("{:.4e} kg", cell.silicateMassKilograms) &&
+           element("probe-enthalpy")->GetInnerRML() == std::format("{:.4e} J", cell.enthalpyJoules) &&
+           selectLayer("overlay-melt-fraction", Mode::MeltFraction) &&
+           element("surface-map-scale-title")->GetInnerRML() == "Melt fraction" &&
+           element("surface-map-minimum")->GetInnerRML() == "0%" &&
+           element("surface-map-maximum")->GetInnerRML() == "100%" &&
+           element("surface-map-here")->GetInnerRML() == std::format("Cell {} · 100.0%", selectedCell) &&
+           element("probe-melt-fraction")->GetInnerRML() == "100.0%";
+}
 
 template <typename ElementLookup, typename ClickElement, typename ElementCenter, typename BoxesSeparated>
 [[nodiscard]] inline bool verifyGenerationInspectorOverlayAndDiagnostics(
@@ -26,7 +85,7 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     BoxesSeparated&& boxesSeparatedVertically) {
     constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
     const auto planet = simulation::planet::initializePlanet({.seed = reading.seed});
-    if (!planet || !planet->grid || planet->grid->totalCellCount != 10'242U) {
+    if (!planet || !planet->grid || !planet->magmaOcean || planet->grid->totalCellCount != 10'242U) {
         return false;
     }
 
@@ -38,7 +97,8 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     reading.navigationOpen = true;
     reading.probedCell =
         buildProbedPlanetCell({direction.coordinateX, direction.coordinateY, direction.coordinateZ}, *planet);
-    const auto map = render::world::buildPlanetSurfaceMap(planet->grid, 1U, 1U, 1U);
+    const auto map = render::world::buildPlanetSurfaceMap(
+        planet->grid, 1U, 1U, 1U, planet->incidentSolarIrradianceWattsPerSquareMeter, planet->magmaOcean.get());
     if (map.grid != planet->grid || map.cellArea.values.size() != grid.totalCellCount ||
         reading.probedCell.gridCellIndex != selectedCell ||
         std::abs(map.cellArea.values[selectedCell] - reading.probedCell.gridCellAreaSquareKilometers) > 1.0e-9) {
@@ -71,9 +131,10 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         !element("planet-event-panel")->IsVisible(true);
     const bool resolutionSeparated =
         boxesSeparatedVertically(*element("next-planet-seed"), *element("planet-grid-level-high-detail"));
-    if (!nativeGridVisible || !resolutionSeparated || !clickElement("previous-planet-seed") ||
-        hud.takePlanetSeedStep() != PlanetSeedStep::Previous || !clickElement("next-planet-seed") ||
-        hud.takePlanetSeedStep() != PlanetSeedStep::Next) {
+    if (!nativeGridVisible || !resolutionSeparated ||
+        !verifyInitialMagmaLayers(hud, *context, map, *planet->magmaOcean, selectedCell, element, clickElement) ||
+        !clickElement("previous-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Previous ||
+        !clickElement("next-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Next) {
         return false;
     }
     const auto requestedResolution = [&](const char* identifier, std::uint32_t subdivisionLevel) {

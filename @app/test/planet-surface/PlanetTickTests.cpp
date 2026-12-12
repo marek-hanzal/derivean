@@ -1,6 +1,7 @@
 #include "GpuContractTests.hpp"
 #include "PlanetTickCollisionChecks.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 #include "planet/fn/PlanetState.hpp"
@@ -23,6 +24,14 @@ bool verifyIndependentPlayer() {
     session.playerWorker = &playerWorker;
     session.launchMode = PlanetLaunchMode::GenerationInspector;
     session.planetState = initializePlanet().value();
+    const auto initialOcean = session.planetState.magmaOcean;
+    session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::MagmaTemperature;
+    session.surfaceMap = render::world::buildPlanetSurfaceMap(
+        session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
+        session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter, initialOcean.get());
+    const auto initialTemperature = session.surfaceMap.magmaTemperature.values;
+    const auto initialMelt = session.surfaceMap.meltFraction.values;
+    const auto initialVisualRevision = session.surfaceMap.visualRevision;
     session.hasLanded = true;
     session.controls.lookCaptured = true;
     applyPlanetTimeControl(session, {Action::Live});
@@ -79,8 +88,11 @@ bool verifyIndependentPlayer() {
     const auto stopped = session.explorer;
     const auto stoppedAt = session.motion.confirmed;
     if (requestPlanetAdvance(session, 100'000'000.0 * simulation::chronology::secondsPerJulianYear) ||
-        !drainPlanet(session) || session.planetState.incidentSolarEnergy ||
-        !session.surfaceMap.solarEnergy.values.empty() || !session.surfaceMap.solarEnergy.colors.empty()) {
+        !drainPlanet(session) || session.planetState.incidentSolarEnergy || !initialOcean ||
+        session.planetState.magmaOcean != initialOcean || session.surfaceMap.visualRevision != initialVisualRevision ||
+        session.surfaceMap.magmaTemperature.values != initialTemperature ||
+        session.surfaceMap.meltFraction.values != initialMelt || !session.surfaceMap.solarEnergy.values.empty() ||
+        !session.surfaceMap.solarEnergy.colors.empty()) {
         return false;
     }
     session.controls.heldKeys.reset();
@@ -145,6 +157,8 @@ bool verifyPlanetPacingAndRollback() {
         return false;
     }
     if (session.timeline.completedTicks != 1 || session.worldRunIdentifier != 2 ||
+        session.surfaceMap.magmaTemperature.values.size() != session.planetState.grid->totalCellCount ||
+        session.surfaceMap.meltFraction.values.size() != session.planetState.grid->totalCellCount ||
         !areSimulationClocksEqual(session.planetState.clock, {2.0})) {
         return false;
     }

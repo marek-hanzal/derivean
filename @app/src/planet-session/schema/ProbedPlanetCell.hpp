@@ -15,6 +15,10 @@ struct ProbedPlanetCell {
     double gridCellAreaSquareKilometers = 0.0;
     double incidentSolarIrradianceWattsPerSquareMeter = 0.0;
     std::optional<double> incidentSolarEnergyJoulesPerSquareMeter{};
+    double silicateMassKilograms = 0.0;
+    double enthalpyJoules = 0.0;
+    double potentialTemperatureKelvin = 0.0;
+    double meltFraction = 0.0;
     double latitudeDegrees = 0.0;
     double longitudeDegrees = 0.0;
     double localSolarSecondOfDay = 0.0;

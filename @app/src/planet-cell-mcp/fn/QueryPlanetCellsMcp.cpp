@@ -1,6 +1,6 @@
 #include "planet-cell-mcp/fn/QueryPlanetCellsMcp.hpp"
 
-#include "geography/fn/GeographicCoordinates.hpp"
+#include "planet-cell-mcp/fn/PlanetCellMcpReadings.hpp"
 #include "planet-cell-mcp/fn/PlanetCellQueryFieldOperations.hpp"
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -40,8 +40,8 @@ struct MatchedPlanetCellSample {
 
 McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, const PlanetCellQueryRequest& request) {
     const auto& state = context.planet;
-    if (!state.grid || !state.grid->totalCellCount) {
-        return {{}, std::string("Planet grid unavailable.")};
+    if (const char* error = validatePlanetCellMcpReadings(state)) {
+        return {{}, std::string(error)};
     }
     if (request.limit > maximumPlanetCellQueryLimit) {
         return {{}, std::string("limit exceeds the maximum supported cell count.")};
@@ -55,10 +55,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     }
 
     const auto& grid = *state.grid;
-    const auto& irradiance = state.incidentSolarIrradianceWattsPerSquareMeter;
-    if (irradiance.size() != grid.totalCellCount) {
-        return {{}, std::string("Cell irradiance unavailable for the active grid.")};
-    }
     const auto solarEnergyIntervalSeconds = readSolarEnergyIntervalSeconds(state);
     if (request.field == PlanetCellQueryField::IncidentSolarEnergyJoulesPerSquareMeter && !solarEnergyIntervalSeconds) {
         return {{}, std::string("Solar energy unavailable. Advance by at most one mean solar day and wait for ready.")};
@@ -78,10 +74,22 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             fieldValue = grid.cellPolygonVertexCounts[cellIndex];
             break;
         case PlanetCellQueryField::IncidentSolarIrradianceWattsPerSquareMeter:
-            fieldValue = irradiance[cellIndex];
+            fieldValue = state.incidentSolarIrradianceWattsPerSquareMeter[cellIndex];
             break;
         case PlanetCellQueryField::IncidentSolarEnergyJoulesPerSquareMeter:
             fieldValue = state.incidentSolarEnergy->joulesPerSquareMeter[cellIndex];
+            break;
+        case PlanetCellQueryField::SilicateMassKilograms:
+            fieldValue = state.magmaOcean->cells[cellIndex].silicateMassKilograms;
+            break;
+        case PlanetCellQueryField::EnthalpyJoules:
+            fieldValue = state.magmaOcean->cells[cellIndex].enthalpyJoules;
+            break;
+        case PlanetCellQueryField::PotentialTemperatureKelvin:
+            fieldValue = state.magmaOcean->cells[cellIndex].potentialTemperatureKelvin;
+            break;
+        case PlanetCellQueryField::MeltFraction:
+            fieldValue = state.magmaOcean->cells[cellIndex].meltFraction;
             break;
         default:
             return {{}, std::string("Unsupported cell query field.")};
@@ -165,19 +173,10 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             }
             for (std::size_t rank = 0U; rank < resultCount; ++rank) {
                 const auto& sample = matchedSamples[rank];
-                const auto coordinates =
-                    simulation::sphere::computeGeographicCoordinatesDegrees(grid.cellDirections[sample.cellIndex]);
-                selectedCells.push_back({
-                    {"cellIndex", sample.cellIndex},
-                    {"value", sample.value},
-                    {"latitudeDegrees", coordinates.latitudeDegrees},
-                    {"longitudeDegrees", coordinates.longitudeDegrees},
-                    {"areaSquareMeters", sample.areaSquareMeters},
-                    {"polygonSideCount", grid.cellPolygonVertexCounts[sample.cellIndex]},
-                    {"incidentSolarIrradianceWattsPerSquareMeter", irradiance[sample.cellIndex]},
-                    {"incidentSolarEnergyJoulesPerSquareMeter",
-                     readIncidentSolarEnergyJoulesPerSquareMeter(state, sample.cellIndex)},
-                });
+                auto cell = buildPlanetCellMcpReadings(state, sample.cellIndex);
+                cell["value"] = sample.value;
+                cell["polygonSideCount"] = grid.cellPolygonVertexCounts[sample.cellIndex];
+                selectedCells.push_back(std::move(cell));
             }
         }
     }

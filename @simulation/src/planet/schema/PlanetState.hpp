@@ -2,6 +2,7 @@
 
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "insolation/schema/IncidentSolarEnergy.hpp"
+#include "magma/schema/MagmaOcean.hpp"
 #include "planet/schema/PlanetConfiguration.hpp"
 #include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "time/schema/SimulationClock.hpp"
@@ -15,6 +16,7 @@ namespace derivean::simulation::planet {
 struct PlanetState {
     PlanetConfiguration configuration;
     std::shared_ptr<const sphere::VoronoiSphereGrid> grid;
+    std::shared_ptr<const magma::MagmaOcean> magmaOcean;
     time::SimulationClock clock{};
     astronomy::PlanetSkyAstronomyState astronomy;
     std::vector<double> incidentSolarIrradianceWattsPerSquareMeter; // Whole-cell means at clock, before attenuation.

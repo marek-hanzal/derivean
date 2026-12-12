@@ -44,7 +44,8 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     }
     auto& next = *result.candidate;
     if (!areSimulationClocksEqual(next.clock, target) || !next.grid || next.grid != session.planetState.grid ||
-        next.configuration.seed != session.planetState.configuration.seed ||
+        next.configuration.seed != session.planetState.configuration.seed || !next.magmaOcean ||
+        next.magmaOcean != session.planetState.magmaOcean ||
         !render::world::coversPlanetGrid(result.solarIrradiance, *next.grid) ||
         !matchesSolarEnergy(next, result.solarEnergy, timeline.confirmedClock)) {
         return false;

@@ -78,6 +78,11 @@
                             <div class="metric-row"><span class="metric-label">Cell area</span><span id="probe-cell-area" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="probe-cell-solar-time" class="metric-value"></span></div>
+                            <div class="panel-heading magma-heading">Initial magma ocean</div>
+                            <div class="metric-row"><span class="metric-label">Potential temperature</span><span id="probe-magma-temperature" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Melt fraction</span><span id="probe-melt-fraction" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Silicate mass</span><span id="probe-silicate-mass" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Enthalpy</span><span id="probe-enthalpy" class="metric-value"></span></div>
                         </div>
                         <div id="surface-explorer-readings" class="surface-inspector-section">
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
@@ -135,6 +140,12 @@
                         <button id="planet-grid-level-high-detail" class="time-jump-button">10 242</button>
                     </div>
                     <div class="surface-clock-status">Changing either restarts at year 0.</div>
+                </div>
+                <div id="magma-map-layers" class="diagnostic-card surface-map-panel" style="display: none;">
+                    <div class="panel-heading magma-heading">Initial magma ocean</div>
+                    <div class="surface-clock-status">Year 0 · unchanged by time steps</div>
+                    <button id="overlay-magma-temperature" class="time-jump-button map-layer-button">Potential temperature</button>
+                    <button id="overlay-melt-fraction" class="time-jump-button map-layer-button">Melt fraction</button>
                 </div>
                 <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
                     <div class="panel-heading">Map layers</div>

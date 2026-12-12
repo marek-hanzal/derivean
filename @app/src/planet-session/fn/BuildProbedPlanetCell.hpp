@@ -26,6 +26,7 @@ namespace derivean::application {
 
     const auto& grid = *planet.grid;
     const auto gridCellIndex = simulation::sphere::locateVoronoiCell(grid, sphereDirection);
+    const auto& magma = planet.magmaOcean->cells[gridCellIndex];
     const auto geographicCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(sphereDirection);
     const bool hasCalendar = simulation::chronology::isPlanetGenerationComplete(planet.clock);
     const double localSolarSecondOfDay =
@@ -43,6 +44,10 @@ namespace derivean::application {
         .gridCellAreaSquareKilometers = grid.cellAreasSquareMeters[gridCellIndex] * 1.0e-6,
         .incidentSolarIrradianceWattsPerSquareMeter = planet.incidentSolarIrradianceWattsPerSquareMeter[gridCellIndex],
         .incidentSolarEnergyJoulesPerSquareMeter = readIncidentSolarEnergyJoulesPerSquareMeter(planet, gridCellIndex),
+        .silicateMassKilograms = magma.silicateMassKilograms,
+        .enthalpyJoules = magma.enthalpyJoules,
+        .potentialTemperatureKelvin = magma.potentialTemperatureKelvin,
+        .meltFraction = magma.meltFraction,
         .latitudeDegrees = geographicCoordinates.latitudeDegrees,
         .longitudeDegrees = geographicCoordinates.longitudeDegrees,
         .localSolarSecondOfDay = localSolarSecondOfDay,

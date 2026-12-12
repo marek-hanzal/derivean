@@ -3,6 +3,7 @@
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "insolation/fn/IncidentSunlight.hpp"
+#include "magma/fn/InitializeMagmaOcean.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -22,6 +23,11 @@ std::optional<PlanetState> evaluatePlanet(PlanetConfiguration configuration,
     PlanetState candidate{};
     candidate.configuration = configuration;
     candidate.grid = std::move(grid);
+    candidate.magmaOcean =
+        confirmed ? confirmed->magmaOcean : magma::initializeMagmaOcean(*candidate.grid, configuration.seed);
+    if (!candidate.magmaOcean || candidate.magmaOcean->cells.size() != candidate.grid->totalCellCount) {
+        return std::nullopt;
+    }
     candidate.clock = target;
     candidate.astronomy = astronomy::evaluatePlanetSkyAstronomy(orbit, target);
     const auto& planet = candidate.astronomy.planet;

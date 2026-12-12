@@ -50,6 +50,15 @@ Historical methods for coupled planetary evolution and their literature are pres
 - **CIE (2019).** [CIE 1931 colour-matching functions, 2 degree observer](https://doi.org/10.25039/CIE.DS.xvudnb9b), CIE 018:2019 Table 6.
   - Independent Planck color check in `MaterialPropertiesTests.cpp` at 5,772 K using tabulated 1 nm observer samples from 380 through 780 nm. The display approximation below is tested separately from radiated power.
 
+## Initial magma ocean
+
+- **Lichtenberg, T. et al. (2026).** [Coupled atmospHere Interior modeL Intercomparison (CHILI)—Protocol Version 1.0: A CUISINES Intercomparison Project of Magma Ocean Models](https://doi.org/10.3847/PSJ/ae593b), The Planetary Science Journal 7, 108. [§4.4.1](https://arxiv.org/pdf/2511.16142#page=14) gives the GOOEY run's starting mantle temperature. The use of that scale for a mean potential temperature and the 220 K dipole are DeRivean's scenario choices in `InitialSilicate.hpp`.
+- **Lebrun, T., Massol, H., Chassefière, E., Davaille, A., Marcq, E., Sarda, P., Leblanc, F. and Brandeis, G. (2013).** [Thermal evolution of an early magma ocean in interaction with the atmosphere](https://doi.org/10.1002/jgre.20068), Journal of Geophysical Research: Planets 118, 1155–1176. Paragraph 8 provides a hotter comparison scenario. Equations 2–3 and Table 1 inform the constant heat capacity and latent term in `ReferenceSilicate.hpp`.
+- **Nikolaou, A., Katyal, N., Tosi, N., Godolt, M., Grenfell, J. L. and Rauer, H. (2019).** [What Factors Affect the Duration and Outgassing of the Terrestrial Magma Ocean?](https://doi.org/10.3847/1538-4357/ab08ed), The Astrophysical Journal 875, 11. [Preprint](https://arxiv.org/pdf/1903.07436) equations 1–3, A1, A4–A5 and Table 7 give the equilibrium relation, peridotite phase boundaries and liquid parameters used for the [initial phase check](architecture.md#check-at-depth).
+- **Fiquet, G. et al. (2010).** [Melting of Peridotite to 140 Gigapascals](https://doi.org/10.1126/science.1192448), Science 329, 1516–1518. Upper pressure for the phase check and experimental basis of the lower mantle fit in Nikolaou et al.
+- **Šrámek, O., McDonough, W. F., Kite, E. S., Lekić, V., Dye, S. T. and Zhong, S. (2013).** [Geophysical and geochemical constraints on geoneutrino fluxes from Earth's mantle](https://doi.org/10.1016/j.epsl.2012.11.001), Earth and Planetary Science Letters 361, 356–366. [Table 3a](https://arxiv.org/pdf/1207.0853#page=22) provides the bulk silicate mass used by `InitializeMagmaOcean.cpp`.
+- **Steele, G. L. Jr., Lea, D. and Flood, C. H. (2014).** [Fast Splittable Pseudorandom Number Generators](https://doi.org/10.1145/2660193.2660195), OOPSLA 2014, 453–472. The SplitMix64 mixer in `DeterministicHash.hpp` supplies the two samples for the orientation of the initial dipole.
+
 ## Thermal Optics, Radiative Transfer & GPU-Driven Rendering
 
 - **Prša, A., et al. (2016).** *Nominal Values for Selected Solar and Planetary Quantities: IAU 2015 Resolution B3.* The Astronomical Journal, 152(2), 41. https://doi.org/10.3847/0004-6256/152/2/41

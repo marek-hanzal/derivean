@@ -13,6 +13,8 @@ namespace derivean::simulation::test {
 int runVoronoiSphereGridTests();
 int runGeographicCoordinatesTests();
 int runMaterialPropertiesTests();
+int runMagmaMaterialTests();
+int runMagmaOceanTests();
 int runRadiogenicHeatingTests();
 int runPlanetChronologyTests();
 int runPlanetStateTests();
@@ -43,6 +45,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "voronoiSphereGrid", .core = runVoronoiSphereGridTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
+    {.name = "magmaOcean", .core = runMagmaMaterialTests, .integration = runMagmaOceanTests},
     {.name = "radiogenicHeating", .core = runRadiogenicHeatingTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "astronomyCalendarBoundary", .core = runAstronomyCalendarAndBoundaryTests},

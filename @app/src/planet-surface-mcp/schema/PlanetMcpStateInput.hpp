@@ -1,6 +1,7 @@
 #pragma once
 
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
+#include "magma/schema/MagmaOcean.hpp"
 #include "planet-session/schema/GenerationBenchmarkMetrics.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
 #include "planet-session/schema/PlanetSessionStage.hpp"
@@ -23,6 +24,7 @@ struct PlanetMcpStateInput {
     const GenerationBenchmarkMetrics& benchmark;
     const ProbedPlanetCell& probedCell;
     const simulation::sphere::VoronoiSphereGrid& grid;
+    const simulation::magma::MagmaOcean& magmaOcean;
     std::optional<double> solarEnergyIntervalSeconds{};
     PlanetLaunchMode launchMode = PlanetLaunchMode::Player;
     PlanetSessionStage sessionStage = PlanetSessionStage::Generating;

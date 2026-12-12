@@ -117,7 +117,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.hasLanded = !window && launchMode == PlanetLaunchMode::Player;
     session.surfaceMap = render::world::buildPlanetSurfaceMap(
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
-        session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter);
+        session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
+        session.planetState.magmaOcean.get());
     if (inspector.visible()) {
         inspector.publishPlanetSize(planetSurfaceRadiusMeters);
     }
@@ -125,8 +126,8 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         const float aspectRatio =
             input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight);
         session.navigation.opened = true;
-        session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::CellArea;
-        session.navigation.showRegionGrid = true;
+        session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::MagmaTemperature;
+        session.navigation.showRegionGrid = false;
         centerSurfaceNavigationOn(session.navigation.camera,
                                   surfaceExplorerDirection(session.explorer, planetSurfaceRadiusMeters), aspectRatio);
         keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon,

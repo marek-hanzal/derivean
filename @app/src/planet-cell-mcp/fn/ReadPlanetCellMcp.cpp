@@ -1,6 +1,7 @@
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "planet-cell-mcp/fn/PlanetCellMcpReadings.hpp"
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -14,14 +15,10 @@ namespace derivean::application {
 
 McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const PlanetCellLookupRequest& lookup) {
     const auto& state = context.planet;
-    if (!state.grid || !state.grid->totalCellCount) {
-        return {{}, std::string("Planet grid unavailable.")};
+    if (const char* error = validatePlanetCellMcpReadings(state)) {
+        return {{}, std::string(error)};
     }
     const auto& grid = *state.grid;
-    const auto& irradiance = state.incidentSolarIrradianceWattsPerSquareMeter;
-    if (irradiance.size() != grid.totalCellCount) {
-        return {{}, std::string("Cell irradiance unavailable for the active grid.")};
-    }
     const bool hasCellIndex = lookup.cellIndex.has_value();
     const bool hasLatitude = lookup.latitudeDegrees.has_value();
     const bool hasLongitude = lookup.longitudeDegrees.has_value();
@@ -48,45 +45,29 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
     }
 
     const auto& cellDirection = grid.cellDirections[resolvedCellIndex];
-    auto cellCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(cellDirection);
     const std::uint8_t polygonSideCount = grid.cellPolygonVertexCounts[resolvedCellIndex];
     auto neighbors = nlohmann::json::array();
     for (std::size_t side = 0; side < polygonSideCount; ++side) {
         const auto edgeIndex = grid.cellIncidentEdgeIndices[resolvedCellIndex][side];
         const auto& edge = grid.edges[edgeIndex];
         const auto neighbor = edge.firstCellIndex == resolvedCellIndex ? edge.secondCellIndex : edge.firstCellIndex;
-        const auto coordinates = simulation::sphere::computeGeographicCoordinatesDegrees(grid.cellDirections[neighbor]);
-        neighbors.push_back({
-            {"cellIndex", neighbor},
-            {"latitudeDegrees", coordinates.latitudeDegrees},
-            {"longitudeDegrees", coordinates.longitudeDegrees},
-            {"areaSquareMeters", grid.cellAreasSquareMeters[neighbor]},
-            {"incidentSolarIrradianceWattsPerSquareMeter", irradiance[neighbor]},
-            {"incidentSolarEnergyJoulesPerSquareMeter", readIncidentSolarEnergyJoulesPerSquareMeter(state, neighbor)},
-            {"edgeIndex", edgeIndex},
-            {"edgeLengthMeters", edge.edgeLengthMeters},
-            {"centerDistanceMeters", edge.centerDistanceMeters},
-        });
+        auto readings = buildPlanetCellMcpReadings(state, neighbor);
+        readings["edgeIndex"] = edgeIndex;
+        readings["edgeLengthMeters"] = edge.edgeLengthMeters;
+        readings["centerDistanceMeters"] = edge.centerDistanceMeters;
+        neighbors.push_back(std::move(readings));
     }
-    nlohmann::json payload{
-        {"worldRunIdentifier", context.worldRunIdentifier},
-        {"snapshotRevision", context.snapshotRevision},
-        {"seed", std::to_string(state.configuration.seed)},
-        {"observedAtSeconds", simulation::time::toApproximateTotalSeconds(state.clock)},
-        {"observedClock", {{"epochSeconds", state.clock.epochSeconds}, {"localSeconds", state.clock.localSeconds}}},
-        {"totalCellCount", grid.totalCellCount},
-        {"cellIndex", resolvedCellIndex},
-        {"latitudeDegrees", cellCoordinates.latitudeDegrees},
-        {"longitudeDegrees", cellCoordinates.longitudeDegrees},
-        {"unitDirection", {cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ}},
-        {"areaSquareMeters", grid.cellAreasSquareMeters[resolvedCellIndex]},
-        {"incidentSolarIrradianceWattsPerSquareMeter", irradiance[resolvedCellIndex]},
-        {"solarEnergyIntervalSeconds", readSolarEnergyIntervalSeconds(state)},
-        {"incidentSolarEnergyJoulesPerSquareMeter",
-         readIncidentSolarEnergyJoulesPerSquareMeter(state, resolvedCellIndex)},
-        {"polygonSideCount", polygonSideCount},
-        {"neighbors", std::move(neighbors)},
-    };
+    auto payload = buildPlanetCellMcpReadings(state, resolvedCellIndex);
+    payload["worldRunIdentifier"] = context.worldRunIdentifier;
+    payload["snapshotRevision"] = context.snapshotRevision;
+    payload["seed"] = std::to_string(state.configuration.seed);
+    payload["observedAtSeconds"] = simulation::time::toApproximateTotalSeconds(state.clock);
+    payload["observedClock"] = {{"epochSeconds", state.clock.epochSeconds}, {"localSeconds", state.clock.localSeconds}};
+    payload["totalCellCount"] = grid.totalCellCount;
+    payload["unitDirection"] = {cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ};
+    payload["solarEnergyIntervalSeconds"] = readSolarEnergyIntervalSeconds(state);
+    payload["polygonSideCount"] = polygonSideCount;
+    payload["neighbors"] = std::move(neighbors);
     return {std::move(payload), std::nullopt};
 }
 

@@ -7,6 +7,10 @@ enum class PlanetCellQueryField {
     PolygonSideCount,
     IncidentSolarIrradianceWattsPerSquareMeter,
     IncidentSolarEnergyJoulesPerSquareMeter,
+    SilicateMassKilograms,
+    EnthalpyJoules,
+    PotentialTemperatureKelvin,
+    MeltFraction,
 };
 
 } // namespace derivean::application

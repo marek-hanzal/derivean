@@ -23,7 +23,8 @@ PlanetSurfaceMapLayer buildSolarEnergyLayer(std::span<const double> joulesPerSqu
 
 PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> grid,
                                        std::uint64_t visualRevision, std::uint64_t worldRunIdentifier,
-                                       std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter) {
+                                       std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter,
+                                       const simulation::magma::MagmaOcean* magmaOcean) {
     PlanetSurfaceMap surfaceMap{
         .grid = std::move(grid),
         .worldRunIdentifier = worldRunIdentifier,
@@ -32,6 +33,8 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere:
         .cellArea = {},
         .solarIrradiance = buildSolarIrradianceLayer(wattsPerSquareMeter),
         .solarEnergy = {},
+        .magmaTemperature = {},
+        .meltFraction = {},
     };
     if (surfaceMap.grid) {
         constexpr double squareMetersPerSquareKilometer = 1'000'000.0;
@@ -41,6 +44,17 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere:
             layer.values.push_back(areaSquareMeters / squareMetersPerSquareKilometer);
         }
         colorSequentialPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::CellArea);
+    }
+    if (surfaceMap.grid && magmaOcean && magmaOcean->cells.size() == surfaceMap.grid->totalCellCount) {
+        surfaceMap.magmaTemperature.values.reserve(magmaOcean->cells.size());
+        surfaceMap.meltFraction.values.reserve(magmaOcean->cells.size());
+        for (const auto& cell : magmaOcean->cells) {
+            surfaceMap.magmaTemperature.values.push_back(cell.potentialTemperatureKelvin);
+            surfaceMap.meltFraction.values.push_back(cell.meltFraction);
+        }
+        using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+        colorSequentialPlanetSurfaceMapLayer(surfaceMap.magmaTemperature, Mode::MagmaTemperature);
+        colorSequentialPlanetSurfaceMapLayer(surfaceMap.meltFraction, Mode::MeltFraction);
     }
     return surfaceMap;
 }

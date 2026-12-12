@@ -29,10 +29,21 @@ std::string formatStepDuration(double seconds) {
 }
 
 std::string formatCellValue(Mode mode, double value) {
-    if (mode == Mode::SolarEnergy) {
+    switch (mode) {
+    case Mode::MagmaTemperature:
+        return std::format("{:.1f} K", value);
+    case Mode::MeltFraction:
+        return std::format("{:.1f}%", value * 100.0);
+    case Mode::SolarEnergy:
         return formatSolarEnergy(value);
+    case Mode::SolarIrradiance:
+        return std::format("{:.2f} W/m²", value);
+    case Mode::CellArea:
+        return std::format("{:.0f} km²", value);
+    case Mode::NaturalSurface:
+        return {};
     }
-    return mode == Mode::SolarIrradiance ? std::format("{:.2f} W/m²", value) : std::format("{:.0f} km²", value);
+    return {};
 }
 
 } // namespace
@@ -57,6 +68,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     if (!navigationOpen) {
         return;
     }
+    setElementVisibility("magma-map-layers", render::world::selectPlanetSurfaceMapLayer(map, Mode::MagmaTemperature) &&
+                                                 render::world::selectPlanetSurfaceMapLayer(map, Mode::MeltFraction));
     for (const auto& selector : orbitalOverlaySelectors) {
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
             button->SetClass("is-active", mode == selector.overlayMode);
@@ -68,7 +81,16 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
 
     const double lowerBound = render::world::surfaceMapScaleMinimum(mode, layer->minimum);
     const double upperBound = render::world::surfaceMapScaleMaximum(mode, layer->maximum);
-    if (mode == Mode::SolarEnergy) {
+    if (mode == Mode::MagmaTemperature || mode == Mode::MeltFraction) {
+        const bool temperature = mode == Mode::MagmaTemperature;
+        setDocumentElementText(document, "surface-map-scale-title",
+                               temperature ? "Potential temperature" : "Melt fraction");
+        setDocumentElementText(document, "surface-map-range", "Initial magma ocean");
+        setDocumentElementNumber(document, "surface-map-minimum", temperature ? "%.1f K" : "%.0f%%",
+                                 temperature ? lowerBound : lowerBound * 100.0);
+        setDocumentElementNumber(document, "surface-map-maximum", temperature ? "%.1f K" : "%.0f%%",
+                                 temperature ? upperBound : upperBound * 100.0);
+    } else if (mode == Mode::SolarEnergy) {
         setDocumentElementText(document, "surface-map-scale-title", "Unobstructed solar energy");
         setDocumentElementText(document, "surface-map-range", formatStepDuration(layer->durationSeconds).c_str());
         setDocumentElementText(document, "surface-map-minimum", formatSolarEnergy(lowerBound).c_str());

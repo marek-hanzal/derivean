@@ -16,6 +16,8 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer cellArea;        // Square kilometers, indexed by native Voronoi cell.
     PlanetSurfaceMapLayer solarIrradiance; // Incident watts per square meter at the same snapshot.
     PlanetSurfaceMapLayer solarEnergy;     // Incident joules per square meter over the last step, empty if unavailable.
+    PlanetSurfaceMapLayer magmaTemperature; // Initial magma ocean potential temperature in kelvin.
+    PlanetSurfaceMapLayer meltFraction;     // Initial molten mass fraction, stored in [0, 1].
 };
 
 } // namespace derivean::render::world

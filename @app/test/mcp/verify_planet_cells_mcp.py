@@ -6,6 +6,33 @@ from mcp_client import discover, open_game
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
 ENERGY_FIELD = "incidentSolarEnergyJoulesPerSquareMeter"
+MAGMA_FIELDS = {"silicateMassKilograms": "kg", "enthalpyJoules": "J", "potentialTemperatureKelvin": "K",
+                "meltFraction": "1"}
+
+
+def verify_magma_ocean(observe, state):
+    ocean = state["magmaOcean"]
+    assert ocean["initialStateOnly"] is True
+    count = state["cellCount"]
+    rankings = {field: observe("game_query_planet_cells", field=field, limit=1) for field in MAGMA_FIELDS}
+    for field, unit in MAGMA_FIELDS.items():
+        result = rankings[field]
+        assert result["matchingCellCount"] == count and result["unit"] == unit
+        top = result["cells"][0]
+        detail = observe("game_get_planet_cell", cellIndex=top["cellIndex"])
+        assert top["value"] == result["statistics"]["maximum"] == top[field]
+        assert all(top[name] == detail[name] for name in MAGMA_FIELDS)
+    for field in ("silicateMassKilograms", "enthalpyJoules"):
+        statistics = rankings[field]["statistics"]
+        assert statistics["minimum"] * count <= ocean[field] <= statistics["maximum"] * count
+    assert rankings["silicateMassKilograms"]["statistics"]["minimum"] > 0
+    melt = rankings["meltFraction"]["statistics"]
+    assert 0 <= melt["minimum"] <= melt["maximum"] <= 1
+    temperature = rankings["potentialTemperatureKelvin"]["statistics"]
+    assert 0 < temperature["minimum"] < temperature["maximum"]
+    # Initial mass is proportional to area. Allow roundoff from different sums over up to 10,242 cells.
+    actual, expected = temperature["areaWeightedMean"], ocean["meanPotentialTemperatureKelvin"]
+    assert math.isclose(actual, expected, rel_tol=1e-11), f"Got {actual} K, expected {expected} K within 1e-11 relative"
 
 
 def verify_unavailable_energy(client, state, cell):
@@ -69,7 +96,7 @@ def verify_grid(client, state, seed, count):
                    longitudeDegrees=cell["longitudeDegrees"]) == cell
     shared = cell["neighbors"][0]
     neighbor = observe("game_get_planet_cell", cellIndex=shared["cellIndex"])
-    assert neighbor[IRRADIANCE_FIELD] == shared[IRRADIANCE_FIELD]
+    assert all(neighbor[field] == shared[field] for field in (IRRADIANCE_FIELD, *MAGMA_FIELDS))
     reverse = next(edge for edge in neighbor["neighbors"] if edge["cellIndex"] == cell["cellIndex"])
     for field in ("edgeIndex", "edgeLengthMeters", "centerDistanceMeters"):
         assert reverse[field] == shared[field]
@@ -83,7 +110,9 @@ def verify_grid(client, state, seed, count):
     pentagons = observe("game_query_planet_cells", field="polygonSideCount", maximumValue=5, limit=0)
     assert pentagons["matchingCellCount"] == 12 and not pentagons["cells"]
     probe = state["probedCell"]
-    assert observe("game_get_planet_cell", cellIndex=probe["gridCellIndex"])[IRRADIANCE_FIELD] == probe[IRRADIANCE_FIELD]
+    probed = observe("game_get_planet_cell", cellIndex=probe["gridCellIndex"])
+    assert all(probed[field] == probe[field] for field in (IRRADIANCE_FIELD, *MAGMA_FIELDS))
+    verify_magma_ocean(observe, state)
     incident = observe("game_query_planet_cells", field=IRRADIANCE_FIELD, limit=1)
     assert incident["matchingCellCount"] == count and incident["unit"] == "W/m^2"
     brightest = incident["cells"][0]
@@ -96,14 +125,17 @@ def verify_planet_cells_and_snapshot_identity(binary):
     with open_game(binary, "--generation-inspector") as client:
         tools = discover(client)
         fields = tools["game_query_planet_cells"]["properties"]["field"]["enum"]
-        assert {IRRADIANCE_FIELD, ENERGY_FIELD}.issubset(fields)
+        assert {IRRADIANCE_FIELD, ENERGY_FIELD, *MAGMA_FIELDS}.issubset(fields)
         assert set(tools["game_reset"]["properties"]["cellCount"]["enum"]) == {2562, 10242}
         state = client.call("game_get_state")
         verify_grid(client, state, "42", 10242)
         for arguments in ({"seed": 73}, {"seed": "18446744073709551616"}, {"seed": "73", "cellCount": 1024}):
             client.call("game_reset", arguments, expect_error=True)
         assert client.call("game_get_state") == state
+        initial = state
         state = verify_interval_energy(client)
+        assert state["magmaOcean"] == initial["magmaOcean"]
+        assert all(state["probedCell"][field] == initial["probedCell"][field] for field in MAGMA_FIELDS)
         queued = client.call("game_step", {"seconds": state["sun"]["meanSolarDaySeconds"] + 1})
         if queued["status"] == "computing":
             assert queued["snapshotRevision"] == state["snapshotRevision"] and queued["solarEnergyIntervalSeconds"] == 2
@@ -122,4 +154,11 @@ def verify_planet_cells_and_snapshot_identity(binary):
             reset = client.call("game_reset", arguments)
             assert reset["worldRunIdentifier"] != state["worldRunIdentifier"]
             verify_grid(client, reset, seed, count)
+            if count == state["cellCount"]:
+                before, after = state["probedCell"], reset["probedCell"]
+                assert before["gridCellIndex"] == after["gridCellIndex"]
+                if seed == state["seed"]:
+                    assert all(before[field] == after[field] for field in MAGMA_FIELDS)
+                else:
+                    assert before["potentialTemperatureKelvin"] != after["potentialTemperatureKelvin"]
             state = reset
