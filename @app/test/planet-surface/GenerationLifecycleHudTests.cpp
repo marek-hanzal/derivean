@@ -5,6 +5,7 @@
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-session/fn/PlanetSessionInputGuard.hpp"
 #include "planet-session/fn/PlanetSessionStageName.hpp"
+#include "planet-session/fn/PlanetSessionTransitions.hpp"
 #include "planet-session/fn/ResolvePlanetSessionStage.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
@@ -221,8 +222,14 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
                                               explorer, radiusMeters));
     static_cast<void>(handleSurfaceNavigation(doubleClickUp, nullptr, viewport, hud, worldMapNavigation, controls,
                                               explorer, radiusMeters));
+    bool landed = false;
+    SurfaceTeleport teleport;
+    if (worldMapNavigation.landingConfirmedByAction) {
+        confirmPlanetLandingAtSite(nullptr, hud, worldMapNavigation, controls, teleport, explorer, radiusMeters,
+                                   landed);
+    }
     const bool worldMapDoubleClickTeleports =
-        !worldMapNavigation.opened && !worldMapNavigation.pickedSurfaceDirection.has_value();
+        landed && !worldMapNavigation.opened && !worldMapNavigation.pickedSurfaceDirection.has_value();
 
     // 4. GenerationInspector inputs, cell selection and navigation.
     const bool inspectorValid = verifyGenerationInspectorOverlayAndDiagnostics(
