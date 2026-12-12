@@ -1,4 +1,5 @@
 #include "planet-surface/fn/BuildPlanetSurfaceMcpTools.hpp"
+#include "world-archive/schema/BlockReadError.hpp"
 
 #include "orbit/time/schema/DesktopTimeControl.hpp"
 #include "planet-cell-mcp/fn/QueryPlanetCellsMcp.hpp"
@@ -44,6 +45,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .maximumStepSeconds = std::numeric_limits<double>::max(),
         .readingsDescription =
             "Read the last committed planet snapshot. Seed and cellCount identify the selected inputs. "
+            "On checkpoint read failure, probeError accompanies only the confirmed clocks, counters and view. "
             "The inspector, map and cell queries use that same cubed sphere. Each cell reports instantaneous "
             "incident solar irradiance (W/m²) and energy (J/m²) integrated over the last committed interval "
             "before atmosphere or eclipses. Energy and solarEnergyIntervalSeconds are null at initialization, "
@@ -82,57 +84,77 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "Generation stops at generationEndSeconds. Live jumps are limited to one Julian year.",
         .readState =
             [&session] {
-                const PlanetSessionStage sessionStage = resolveCurrentPlanetSessionStage(session);
-                const auto probed = resolveCurrentProbedPlanetCell(session, sessionStage);
-                const auto explorerCellIndex = resolveExplorerCellIndex(session);
-                if (!probed || !explorerCellIndex) {
-                    return nlohmann::json(nullptr);
+                try {
+                    const PlanetSessionStage sessionStage = resolveCurrentPlanetSessionStage(session);
+                    const auto probed = resolveCurrentProbedPlanetCell(session, sessionStage);
+                    const auto explorerCellIndex = resolveExplorerCellIndex(session);
+                    if (!probed || !explorerCellIndex) {
+                        return nlohmann::json(nullptr);
+                    }
+                    const auto& grid = *session.planetState.grid;
+                    const double ground = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
+                        session.explorer, grid.planetRadiusMeters, session.terrain.get());
+                    auto state = buildPlanetMcpState({
+                        .astronomy = session.planetState.astronomy,
+                        .skyObservation = readPlanetSurfaceSky(session),
+                        .confirmedClock = session.timeline.confirmedClock,
+                        .reportedTargetClock = session.timeline.targetClock,
+                        .benchmark = session.benchmark,
+                        .probedCell = *probed,
+                        .grid = *session.planetState.grid,
+                        .materials = *session.planetState.materials,
+                        .solarEnergyIntervalSeconds = readSolarEnergyIntervalSeconds(session.planetState),
+                        .launchMode = session.launchMode,
+                        .sessionStage = sessionStage,
+                        .worldRunIdentifier = session.worldRunIdentifier,
+                        .snapshotRevision = session.snapshotRevision,
+                        .acceptedTicks = session.timeline.acceptedTicks,
+                        .completedTicks = session.timeline.completedTicks,
+                        .pendingStepProgressFraction = session.planetWorker->pendingStepProgressFraction(),
+                        .seed = session.planetState.configuration.seed,
+                        .playerCellIndex = *explorerCellIndex,
+                        .playerGroundElevationMeters = ground,
+                        .playerAltitudeMeters = session.explorer.altitudeMeters,
+                        .runningClock = session.runningClock,
+                        .computing = session.computing || session.advancing,
+                        .failed = session.failed,
+                    });
+                    auto& player = state["player"];
+                    player["footVoxel"] = simulation::planet::describeVoxel(
+                        *session.planetState.materials->inventory, session.planetState.materials->inventory->partition,
+                        engine::surfaceExplorer::captureFootVoxel(session.explorer, grid, ground));
+                    player["elapsedClock"] = {{"epochSeconds", session.motion.confirmed.epochSeconds},
+                                              {"localSeconds", session.motion.confirmed.localSeconds}};
+                    player["targetClock"] = {{"epochSeconds", session.playerTargetClock.epochSeconds},
+                                             {"localSeconds", session.playerTargetClock.localSeconds}};
+                    const auto camera = surfaceCameraPose(session);
+                    player["stopped"] = playerStopped(session);
+                    player["failed"] = session.playerMotionFailed;
+                    player["yawRadians"] = camera.yawRadians;
+                    player["pitchRadians"] = camera.pitchRadians;
+                    player["chartMeters"] = {session.explorer.chartMeters.x, session.explorer.chartMeters.y};
+                    state["view"] = describePlanetView(readPlanetView(session));
+                    state["checkpoint"] = checkpointStatus(session);
+                    return state;
+                } catch (const world::BlockReadError& failure) {
+                    const auto& timeline = session.timeline;
+                    return nlohmann::json{
+                        {"probeError", failure.what()},
+                        {"worldRunIdentifier", session.worldRunIdentifier},
+                        {"snapshotRevision", session.snapshotRevision},
+                        {"elapsedClock",
+                         {{"epochSeconds", timeline.confirmedClock.epochSeconds},
+                          {"localSeconds", timeline.confirmedClock.localSeconds}}},
+                        {"acceptedTicks", timeline.acceptedTicks},
+                        {"completedTicks", timeline.completedTicks},
+                        {"running", session.runningClock},
+                        {"status", session.failed                           ? "failed"
+                                   : session.computing || session.advancing ? "computing"
+                                                                            : "ready"},
+                        {"pendingStepProgressFraction", session.planetWorker->pendingStepProgressFraction()},
+                        {"view", describePlanetView(readPlanetView(session))},
+                        {"checkpoint", checkpointStatus(session)}};
                 }
-                const auto& grid = *session.planetState.grid;
-                const double ground = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
-                    session.explorer, grid.planetRadiusMeters, session.terrain.get());
-                auto state = buildPlanetMcpState({
-                    .astronomy = session.planetState.astronomy,
-                    .skyObservation = readPlanetSurfaceSky(session),
-                    .confirmedClock = session.timeline.confirmedClock,
-                    .reportedTargetClock = session.timeline.targetClock,
-                    .benchmark = session.benchmark,
-                    .probedCell = *probed,
-                    .grid = *session.planetState.grid,
-                    .materials = *session.planetState.materials,
-                    .solarEnergyIntervalSeconds = readSolarEnergyIntervalSeconds(session.planetState),
-                    .launchMode = session.launchMode,
-                    .sessionStage = sessionStage,
-                    .worldRunIdentifier = session.worldRunIdentifier,
-                    .snapshotRevision = session.snapshotRevision,
-                    .acceptedTicks = session.timeline.acceptedTicks,
-                    .completedTicks = session.timeline.completedTicks,
-                    .pendingStepProgressFraction = session.planetWorker->pendingStepProgressFraction(),
-                    .seed = session.planetState.configuration.seed,
-                    .playerCellIndex = *explorerCellIndex,
-                    .playerGroundElevationMeters = ground,
-                    .playerAltitudeMeters = session.explorer.altitudeMeters,
-                    .runningClock = session.runningClock,
-                    .computing = session.computing || session.advancing,
-                    .failed = session.failed,
-                });
-                auto& player = state["player"];
-                player["footVoxel"] = simulation::planet::describeVoxel(
-                    *session.planetState.materials->inventory, session.planetState.materials->inventory->partition,
-                    engine::surfaceExplorer::captureFootVoxel(session.explorer, grid, ground));
-                player["elapsedClock"] = {{"epochSeconds", session.motion.confirmed.epochSeconds},
-                                          {"localSeconds", session.motion.confirmed.localSeconds}};
-                player["targetClock"] = {{"epochSeconds", session.playerTargetClock.epochSeconds},
-                                         {"localSeconds", session.playerTargetClock.localSeconds}};
-                const auto camera = surfaceCameraPose(session);
-                player["stopped"] = playerStopped(session);
-                player["failed"] = session.playerMotionFailed;
-                player["yawRadians"] = camera.yawRadians;
-                player["pitchRadians"] = camera.pitchRadians;
-                player["chartMeters"] = {session.explorer.chartMeters.x, session.explorer.chartMeters.y};
-                state["view"] = describePlanetView(readPlanetView(session));
-                state["checkpoint"] = checkpointStatus(session);
-                return state;
             },
         .setView =
             [&session](const nlohmann::json& arguments) {

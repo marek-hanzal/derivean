@@ -41,6 +41,25 @@ def save(client, state):
     compare(state, result)
 
 
+def verify_read_failure(client, path, state, sites):
+    changed = exchange(client, state, sites)
+    assert changed["checkpoint"]["memoryOnlyBlocks"] > 0
+    original = path.read_bytes()
+    try:
+        # Force an uncached read to fail after successful startup and an unsaved edit.
+        path.write_bytes(original[:1024])
+        client.call("game_get_planet_cell", {"cellIndex": 0, "depthMeters": 750}, expect_error=True)
+        client.call("game_set_view", {"layer": "specific-enthalpy", "depthMeters": 750}, expect_error=True)
+        current = client.call("game_get_state")
+        assert identify(current) == identify(changed) and current["elapsedClock"] == changed["elapsedClock"]
+        assert current["view"] == changed["view"]
+        assert current["checkpoint"]["memoryOnlyBlocks"] == changed["checkpoint"]["memoryOnlyBlocks"]
+    finally:
+        path.write_bytes(original)
+    compare(changed, client.call("game_get_state"))
+    assert probe(client, {"cellIndex": 0, "depthMeters": 750})["materialProfile"]
+
+
 def verify_checkpoints(binary):
     parent = Path(binary).resolve().parent
     with tempfile.TemporaryDirectory(dir=parent) as directory:
@@ -76,10 +95,15 @@ def verify_checkpoints(binary):
                 for site in sites:
                     assert probe(restored, site) == probe(control, site)
                 save(restored, actual)
+                save(restored, restored.call("game_get_state"))
 
-            with open_game(binary, "--load-checkpoint", path, "--generation-inspector") as reopened:
+            with open_game(binary, "--load-checkpoint", path, "--generation-inspector",
+                           "--resident-blocks", "1") as reopened:
                 discover(reopened)
-                compare(expected, reopened.call("game_get_state"))
+                state = reopened.call("game_get_state")
+                compare(expected, state)
+                if sys.platform != "win32":  # Windows denies external writes to the open generation.
+                    verify_read_failure(reopened, Path(path), state, sites)
             print(f"{cells} cells: paused save, cold restart, reversed probes and later transfer agree")
 
 

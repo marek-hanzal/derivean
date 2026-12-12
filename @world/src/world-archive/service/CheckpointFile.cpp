@@ -3,6 +3,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <system_error>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -17,7 +19,7 @@
 namespace derivean::world::archive {
 namespace {
 
-// Detect accidental damage and swapped chunks. This is not an authenticity check.
+// Offset-bound damage check. Only the multiplier comes from RFC 9923 (credits, Checkpoint storage).
 std::uint64_t checksum(std::span<const std::byte> bytes, std::uint64_t position) {
     auto result = position ^ static_cast<std::uint64_t>(bytes.size());
     const auto mix = [&](std::uint64_t word) {
@@ -36,6 +38,32 @@ std::uint64_t checksum(std::span<const std::byte> bytes, std::uint64_t position)
     }
     return result;
 }
+
+#ifdef _WIN32
+// The target may be the source of the current inventory. POSIX rename keeps existing
+// readers on their original generation (Microsoft FILE_RENAME_INFO, see credits).
+void replaceGeneration(const std::filesystem::path& staged, const std::filesystem::path& destination) {
+    const auto name = std::filesystem::absolute(destination).native();
+    require(name.size() <= (std::numeric_limits<DWORD>::max() - sizeof(FILE_RENAME_INFO)) / sizeof(wchar_t),
+            "Checkpoint path too long");
+    const auto length = static_cast<DWORD>(name.size() * sizeof(wchar_t));
+    const auto size = static_cast<DWORD>(sizeof(FILE_RENAME_INFO) + length);
+    auto storage = std::make_unique<std::byte[]>(size);
+    auto* information = reinterpret_cast<FILE_RENAME_INFO*>(storage.get());
+    information->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+    information->RootDirectory = nullptr;
+    information->FileNameLength = length;
+    std::memcpy(storage.get() + offsetof(FILE_RENAME_INFO, FileName), name.c_str(), length + sizeof(wchar_t));
+
+    HANDLE file = CreateFileW(staged.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    require(file != INVALID_HANDLE_VALUE, "Cannot open sealed checkpoint for replacement");
+    const std::unique_ptr<void, decltype(&CloseHandle)> handle(file, CloseHandle);
+    if (!SetFileInformationByHandle(handle.get(), FileRenameInfoEx, information, size)) {
+        throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Checkpoint replacement");
+    }
+}
+#endif
 
 std::FILE* openGeneration(const std::filesystem::path& path) {
 #ifdef _WIN32
@@ -104,9 +132,7 @@ void PendingFile::publish() {
     require(!handle && !temporary.empty(), "Pending checkpoint is not sealed");
     // Same-directory replacement, never unlink the previous checkpoint first.
 #ifdef _WIN32
-    require(MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) !=
-                0,
-            "Checkpoint replacement failed");
+    replaceGeneration(temporary, destination);
 #else
     std::filesystem::rename(temporary, destination);
 #endif

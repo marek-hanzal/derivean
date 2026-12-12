@@ -1,4 +1,5 @@
 #include "planet-view/fn/PlanetView.hpp"
+#include "world-archive/schema/BlockReadError.hpp"
 
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-probe/fn/TransferHistory.hpp"
@@ -39,7 +40,7 @@ bool setDepth(PlanetSurfaceSessionState& session, double depthMeters) {
 }
 } // namespace
 
-bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAction::Depth action) {
+bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAction::Depth action) try {
     using Depth = ui::PlanetGridControlAction::Depth;
     const auto& grid = *session.planetState.grid;
     if (action == Depth::Top) {
@@ -85,6 +86,9 @@ bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAc
         consider(grid.planetRadiusMeters - radii.front() * index / grid.panelWidth);
     }
     return setDepth(session, next);
+} catch (const world::BlockReadError& failure) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", failure.what());
+    return false;
 }
 
 void setPlanetLayer(PlanetSurfaceSessionState& session, engine::camera::OrbitalDiagnosticOverlayMode mode) {

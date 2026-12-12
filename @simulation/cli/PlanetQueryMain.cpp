@@ -51,9 +51,6 @@ void run(const PlanetQuery& query) {
     if (!confirmed) {
         throw std::runtime_error("Initialization failed before any confirmed state");
     }
-    if (query.surfaceCellIndex >= confirmed->grid->totalCellCount) {
-        throw std::invalid_argument("Cell index exceeds the loaded grid");
-    }
     auto targets = query.targets;
     if (targets.empty()) {
         targets.push_back(confirmed->clock);
@@ -70,6 +67,9 @@ void run(const PlanetQuery& query) {
         ++ticks;
     };
     try {
+        if (query.surfaceCellIndex >= confirmed->grid->totalCellCount) {
+            throw std::invalid_argument("Cell index exceeds the loaded grid");
+        }
         for (const auto& target : targets) {
             if (time::compareSimulationClocks(target, confirmed->clock) < 0) {
                 throw std::invalid_argument("Target precedes the checkpoint");

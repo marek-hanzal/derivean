@@ -24,6 +24,17 @@ template <class Type>
 inline constexpr bool plainNumber = std::is_same_v<Type, QuantityCount> || std::is_same_v<Type, double> ||
                                     (std::is_unsigned_v<Type> && !std::is_same_v<Type, bool>);
 
+template <class Type> constexpr unsigned maximumTag() {
+    if constexpr (std::is_same_v<Type, MaterialState>) {
+        return static_cast<unsigned>(MaterialState::Mixture);
+    } else if constexpr (std::is_same_v<Type, Division>) {
+        return static_cast<unsigned>(Division::Depth);
+    } else {
+        static_assert(std::is_same_v<Type, bool>, "Declare the serialized tag range");
+        return 1;
+    }
+}
+
 struct Encoder {
     std::vector<std::byte> bytes;
 
@@ -40,6 +51,8 @@ struct Encoder {
             bytes.resize(offset + sizeof(Type));
             std::memcpy(bytes.data() + offset, &value, sizeof(Type));
         } else if constexpr (std::is_enum_v<Type> || std::is_same_v<Type, bool>) {
+            static_assert(maximumTag<Type>() <= std::numeric_limits<std::uint8_t>::max());
+            require(static_cast<unsigned>(value) <= maximumTag<Type>(), "Invalid checkpoint tag");
             encode(static_cast<std::uint8_t>(value));
         } else {
             inventoryFields(*this, value);
@@ -115,9 +128,7 @@ struct Decoder {
         } else if constexpr (std::is_enum_v<Type> || std::is_same_v<Type, bool>) {
             std::uint8_t code{};
             decode(code);
-            constexpr auto maximum =
-                std::is_same_v<Type, MaterialState> ? static_cast<unsigned>(MaterialState::Mixture) : 1U;
-            require(code <= maximum, "Invalid checkpoint tag");
+            require(code <= maximumTag<Type>(), "Invalid checkpoint tag");
             value = static_cast<Type>(code);
         } else {
             inventoryFields(*this, value);
@@ -137,14 +148,37 @@ struct Decoder {
         remaining = remaining.subspan(size);
     }
 
+    template <class Type> void decodeNumbers(std::span<Type> values) {
+        static_assert(plainNumber<Type>);
+        require(values.size_bytes() <= remaining.size(), "Incomplete checkpoint record");
+        if (!values.empty()) {
+            std::memcpy(values.data(), remaining.data(), values.size_bytes());
+            remaining = remaining.subspan(values.size_bytes());
+        }
+        if constexpr (std::is_same_v<Type, double>) {
+            for (double value : values) {
+                require(std::isfinite(value), "Nonfinite checkpoint number");
+            }
+        }
+    }
+
     template <class Type, std::size_t length> void decode(std::array<Type, length>& values) {
-        for (auto& item : values) {
-            decode(item);
+        if constexpr (plainNumber<Type>) {
+            decodeNumbers<Type>(values);
+        } else {
+            for (auto& item : values) {
+                decode(item);
+            }
         }
     }
 
     template <class Type> void decode(std::vector<Type>& values) {
         const auto length = count();
+        if constexpr (plainNumber<Type>) {
+            require(length <= remaining.size() / sizeof(Type), "Incomplete checkpoint record");
+            values.resize(length);
+            return decodeNumbers<Type>(values);
+        }
         values.clear();
         // Serialized records omit alignment padding. Reserve once even when the final
         // packed array would be slightly too short for its native representation.

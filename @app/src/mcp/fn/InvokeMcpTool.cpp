@@ -1,5 +1,6 @@
 #include "mcp/fn/InvokeMcpTool.hpp"
 #include "mcp/fn/ParseNonNegativeIntegerArgument.hpp"
+#include "world-archive/schema/BlockReadError.hpp"
 
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
 #include "planet-cell-mcp/fn/PlanetCellQueryFieldOperations.hpp"
@@ -171,7 +172,7 @@ json invokeQueryPlanetCells(const json& arguments, const McpTools& tools) {
 
 } // namespace
 
-nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& tools) {
+nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& tools) try {
     const auto& name = parameters.at("name");
     const auto arguments = parameters.value("arguments", json::object());
 
@@ -237,6 +238,8 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
     }
     auto state = tools.readState();
     return state.is_null() ? buildToolError("Planet probe unavailable.") : buildToolReply(std::move(state));
+} catch (const world::BlockReadError& failure) {
+    return buildToolError(failure.what());
 }
 
 } // namespace derivean::application

@@ -107,6 +107,7 @@ std::pair<MaterialInventory, std::vector<std::byte>> loadInventory(const std::fi
     std::vector<std::byte> continuation(decoder.remaining.begin(), decoder.remaining.end());
     auto mapping = resolveCatalog(inventory, catalog);
     std::map<BlockKey, std::uint64_t> positions;
+    MaterialBlock block;
     for (;;) {
         const auto start = position;
         const auto bytes = file.read(position);
@@ -121,7 +122,6 @@ std::pair<MaterialInventory, std::vector<std::byte>> loadInventory(const std::fi
         require(key.first <= centerBlock && key.second < intervalCount(*inventory.grid, key.first, 2) &&
                     positions.emplace(key, start).second,
                 "Invalid checkpoint block key");
-        MaterialBlock block;
         section(block);
         section.finish();
         validateBlock(inventory, block);

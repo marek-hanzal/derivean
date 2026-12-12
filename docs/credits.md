@@ -34,7 +34,8 @@ The [spatial grid](architecture.md#cubed-sphere-and-central-block) and the [grid
 ### Checkpoint storage
 
 - **IEEE and The Open Group (2024).** POSIX.1-2024, Issue 8, [fsync](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fsync.html) and [rename](https://pubs.opengroup.org/onlinepubs/9799919799/functions/rename.html). Synchronizing a staged file, replacing its name and retaining open readers of the old generation on macOS.
-- **Microsoft (accessed 2026).** Microsoft Learn, Windows API, [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew) and [MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw). Sharing delete access for immutable readers and replacing the checkpoint on the same volume.
+- **Microsoft (accessed 2026).** Microsoft Learn, Windows API, [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew) and [SetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle). The [FILE_RENAME_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info) extended flags request [POSIX replacement semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information) so existing readers can continue using the previous checkpoint.
+- **L. Noll, K. Vo, D. Eastlake 3rd and T. Hansen (2026).** [The FNV Non-Cryptographic Hash Algorithm](https://www.rfc-editor.org/rfc/rfc9923.html#section-5), RFC 9923. The checkpoint damage check uses the 64-bit FNV prime as its multiplier. The offset, rotation and word mixing are local choices.
 
 ### Transport check
 

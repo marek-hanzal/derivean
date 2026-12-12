@@ -1,5 +1,6 @@
 #include "world-archive/service/BlockStore.hpp"
 #include "world-archive/fn/Encoding.hpp"
+#include "world-archive/schema/BlockReadError.hpp"
 
 #include <algorithm>
 
@@ -10,7 +11,7 @@ BlockStore::BlockStore(archive::CheckpointFile file, std::map<BlockKey, std::uin
       statistics{capacity, this->positions.size()} {
 }
 
-std::shared_ptr<const MaterialBlock> BlockStore::read(BlockKey key) {
+std::shared_ptr<const MaterialBlock> BlockStore::read(BlockKey key) try {
     std::unique_lock lock(guard);
     const auto cached = [&]() -> std::shared_ptr<const MaterialBlock> {
         auto found = std::ranges::find(recent, key, &decltype(recent)::value_type::first);
@@ -56,6 +57,8 @@ std::shared_ptr<const MaterialBlock> BlockStore::read(BlockKey key) {
         ++statistics.evictions;
     }
     return block;
+} catch (const std::runtime_error& failure) {
+    throw BlockReadError(failure.what());
 }
 
 void BlockStore::evict() {

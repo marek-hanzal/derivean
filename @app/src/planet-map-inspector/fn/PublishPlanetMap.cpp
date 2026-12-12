@@ -1,4 +1,5 @@
 #include "ui/service/DiagnosticHud.hpp"
+#include "world-archive/schema/BlockReadError.hpp"
 
 #include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
 #include "planet-map-inspector/fn/PublishMaterialReading.hpp"
@@ -82,20 +83,31 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("voxel-transfers", showsTransfers);
     // The document keeps its labels while hidden. A new immutable inventory invalidates
     // them even when the run, depth and probe cell are otherwise indistinguishable.
-    if (showsVoxel && (!map.inventory || displayedInventory_.lock() != map.inventory ||
-                       displayedVoxelCell_ != localCellIndex || displayedVoxelDepthMeters_ != map.volumeDepthMeters)) {
-        publishVoxelReading(document, map, localCellIndex);
-        if (showsTransfers) {
-            publishTransferReading(document, map, localCellIndex);
+    try {
+        if (showsVoxel &&
+            (!map.inventory || displayedInventory_.lock() != map.inventory || displayedVoxelCell_ != localCellIndex ||
+             displayedVoxelDepthMeters_ != map.volumeDepthMeters)) {
+            publishVoxelReading(document, map, localCellIndex);
+            if (showsTransfers) {
+                publishTransferReading(document, map, localCellIndex);
+            }
+            displayedInventory_ = map.inventory;
+            displayedVoxelCell_ = localCellIndex;
+            displayedVoxelDepthMeters_ = map.volumeDepthMeters;
         }
-        displayedInventory_ = map.inventory;
-        displayedVoxelCell_ = localCellIndex;
-        displayedVoxelDepthMeters_ = map.volumeDepthMeters;
-    }
-    setElementVisibility("material-reading", showsMaterial && layer);
-    setElementVisibility("material-unavailable", showsMaterial && !layer);
-    if (showsMaterial) {
-        publishMaterialReading(document, map, localCellIndex);
+        setElementVisibility("material-reading", showsMaterial && layer);
+        setElementVisibility("material-unavailable", showsMaterial && !layer);
+        if (showsMaterial) {
+            publishMaterialReading(document, map, localCellIndex);
+        }
+    } catch (const world::BlockReadError& failure) {
+        displayedInventory_.reset();
+        setElementVisibility("voxel-reading", false);
+        setElementVisibility("voxel-transfers", false);
+        setElementVisibility("material-reading", false);
+        setElementVisibility("material-unavailable", true);
+        setDocumentElementText(document, "material-unavailable-depth", "Checkpoint read failed");
+        setDocumentElementText(document, "material-unavailable-message", failure.what());
     }
     setElementVisibility("solar-energy-unavailable", navigationOpen && mode == Mode::SolarEnergy && !layer);
     if (!navigationOpen) {
