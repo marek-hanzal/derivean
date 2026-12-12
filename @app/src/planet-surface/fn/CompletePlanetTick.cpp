@@ -2,6 +2,7 @@
 
 #include "gravity/constant/StandardGravity.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -117,11 +118,17 @@ void completePlanetTick(PlanetSurfaceSessionState& session) try {
     }
     const bool generating = !isPlanetGenerationComplete(timeline.confirmedClock);
     const bool enteringLivePlay = generating && isPlanetGenerationComplete(target);
+    // Allocate before the no-throw publication. A failed layer must leave both snapshots intact.
+    auto solarLayer = render::world::buildSolarIrradianceLayer(next.incidentSolarIrradianceWattsPerSquareMeter);
     const bool committed = engine::commitSimulationTick(session.timeline, target, [&]() noexcept {
         session.explorer = session.pendingExplorer;
         commitSurfaceMotion(session.motion, *session.pendingMotion);
         session.navigation = navigation;
         session.planetState = std::move(next);
+        session.surfaceMap.solarIrradiance = std::move(solarLayer);
+        if (navigation.mapMode == engine::camera::OrbitalDiagnosticOverlayMode::SolarIrradiance) {
+            session.surfaceMap.visualRevision = session.nextSurfaceMapRevision++;
+        }
         session.surfaceMap.snapshotRevision = ++session.snapshotRevision;
         session.benchmark.lastStepWallMilliseconds = session.pendingPublication->computeWallMilliseconds;
         if (generating) {

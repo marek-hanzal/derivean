@@ -37,7 +37,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .maximumStepSeconds = std::numeric_limits<double>::max(),
         .readingsDescription =
             "Read the last committed planet snapshot. Seed and cellCount identify the selected inputs. "
-            "The inspector, map and cell queries use that same Voronoi grid. Astronomy and cell geometry "
+            "The inspector, map and cell queries use that same Voronoi grid. Astronomy, cell geometry and cell-mean "
+            "incident solar irradiance "
             "are available. Material, temperature, relief evolution and tectonics have no model yet. "
             "Sun distance and normal irradiance are geocentric. The reference flux is at one astronomical unit. "
             "Orbit source la2004-boundary holds the nearest supported elements outside the modeled interval. "

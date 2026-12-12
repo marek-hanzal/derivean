@@ -6,6 +6,7 @@
 #include "time/schema/SimulationClock.hpp"
 
 #include <memory>
+#include <vector>
 
 namespace derivean::simulation::planet {
 
@@ -14,6 +15,7 @@ struct PlanetState {
     std::shared_ptr<const sphere::VoronoiSphereGrid> grid;
     time::SimulationClock clock{};
     astronomy::PlanetSkyAstronomyState astronomy;
+    std::vector<double> incidentSolarIrradianceWattsPerSquareMeter; // Whole-cell means at clock, before attenuation.
 };
 
 } // namespace derivean::simulation::planet

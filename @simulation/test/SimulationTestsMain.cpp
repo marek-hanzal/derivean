@@ -27,6 +27,7 @@ int runSignedClockOffsetContinuityTests();
 int runLunarAstronomyTests();
 int runSolarCoronaTests();
 int runSolarOrbitTests();
+int runInsolationTests();
 int runSynchronousTidalSpinTests();
 
 using TestFunction = int (*)();
@@ -54,6 +55,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},
     {.name = "lunarAstronomy", .core = runLunarAstronomyTests},
     {.name = "solarOrbit", .core = runSolarOrbitTests},
+    {.name = "insolation", .core = runInsolationTests},
     {.name = "solarCorona", .core = runSolarCoronaTests},
     {.name = "synchronousTidalSpin", .core = runSynchronousTidalSpinTests},
 };

@@ -54,15 +54,30 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     }
 
     const auto& grid = *state.grid;
+    const auto& irradiance = state.incidentSolarIrradianceWattsPerSquareMeter;
+    if (irradiance.size() != grid.totalCellCount) {
+        return {{}, std::string("Cell irradiance unavailable for the active grid.")};
+    }
     std::vector<MatchedPlanetCellSample> matchedSamples;
     matchedSamples.reserve(grid.totalCellCount);
     double matchingAreaSquareMeters = 0.0;
 
     for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
-        const double fieldValue = request.field == PlanetCellQueryField::AreaSquareMeters
-                                      ? grid.cellAreasSquareMeters[cellIndex]
-                                      : grid.cellPolygonVertexCounts[cellIndex];
         const double areaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
+        double fieldValue = 0.0;
+        switch (request.field) {
+        case PlanetCellQueryField::AreaSquareMeters:
+            fieldValue = areaSquareMeters;
+            break;
+        case PlanetCellQueryField::PolygonSideCount:
+            fieldValue = grid.cellPolygonVertexCounts[cellIndex];
+            break;
+        case PlanetCellQueryField::IncidentSolarIrradianceWattsPerSquareMeter:
+            fieldValue = irradiance[cellIndex];
+            break;
+        default:
+            return {{}, std::string("Unsupported cell query field.")};
+        }
         if (!std::isfinite(fieldValue) || !std::isfinite(areaSquareMeters) || areaSquareMeters <= 0.0) {
             continue;
         }
@@ -151,6 +166,7 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
                     {"longitudeDegrees", coordinates.longitudeDegrees},
                     {"areaSquareMeters", sample.areaSquareMeters},
                     {"polygonSideCount", grid.cellPolygonVertexCounts[sample.cellIndex]},
+                    {"incidentSolarIrradianceWattsPerSquareMeter", irradiance[sample.cellIndex]},
                 });
             }
         }

@@ -17,6 +17,10 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         return {{}, std::string("Planet grid unavailable.")};
     }
     const auto& grid = *state.grid;
+    const auto& irradiance = state.incidentSolarIrradianceWattsPerSquareMeter;
+    if (irradiance.size() != grid.totalCellCount) {
+        return {{}, std::string("Cell irradiance unavailable for the active grid.")};
+    }
     const bool hasCellIndex = lookup.cellIndex.has_value();
     const bool hasLatitude = lookup.latitudeDegrees.has_value();
     const bool hasLongitude = lookup.longitudeDegrees.has_value();
@@ -56,6 +60,7 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
             {"latitudeDegrees", coordinates.latitudeDegrees},
             {"longitudeDegrees", coordinates.longitudeDegrees},
             {"areaSquareMeters", grid.cellAreasSquareMeters[neighbor]},
+            {"incidentSolarIrradianceWattsPerSquareMeter", irradiance[neighbor]},
             {"edgeIndex", edgeIndex},
             {"edgeLengthMeters", edge.edgeLengthMeters},
             {"centerDistanceMeters", edge.centerDistanceMeters},
@@ -73,6 +78,7 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         {"longitudeDegrees", cellCoordinates.longitudeDegrees},
         {"unitDirection", {cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ}},
         {"areaSquareMeters", grid.cellAreasSquareMeters[resolvedCellIndex]},
+        {"incidentSolarIrradianceWattsPerSquareMeter", irradiance[resolvedCellIndex]},
         {"polygonSideCount", polygonSideCount},
         {"neighbors", std::move(neighbors)},
     };

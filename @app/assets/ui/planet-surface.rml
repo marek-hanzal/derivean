@@ -72,6 +72,7 @@
                         <div id="surface-cell-probe" class="surface-inspector-section" style="display: none;">
                             <div class="panel-heading">Cell probe</div>
                             <div class="metric-row"><span class="metric-label">Voronoi cell</span><span id="probe-cell-grid-index" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Solar irradiance</span><span id="probe-solar-irradiance" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Cell area</span><span id="probe-cell-area" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="probe-cell-solar-time" class="metric-value"></span></div>
@@ -136,6 +137,7 @@
                 <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
                     <div class="panel-heading">Map layers</div>
                     <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Reference sphere</button>
+                    <button id="overlay-solar-irradiance" class="time-jump-button map-layer-button">Solar irradiance</button>
                     <button id="overlay-cell-area" class="time-jump-button map-layer-button">Cell area</button>
                     <div id="planet-mesh-controls" style="display: none;">
                         <button id="planet-grid-toggle-mesh" class="time-jump-button map-layer-button">Voronoi grid [G]</button>

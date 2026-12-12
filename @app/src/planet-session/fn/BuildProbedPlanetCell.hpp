@@ -40,6 +40,7 @@ namespace derivean::application {
         .gridTotalCellCount = grid.totalCellCount,
         .gridPolygonSideCount = grid.cellPolygonVertexCounts[gridCellIndex],
         .gridCellAreaSquareKilometers = grid.cellAreasSquareMeters[gridCellIndex] * 1.0e-6,
+        .incidentSolarIrradianceWattsPerSquareMeter = planet.incidentSolarIrradianceWattsPerSquareMeter[gridCellIndex],
         .latitudeDegrees = geographicCoordinates.latitudeDegrees,
         .longitudeDegrees = geographicCoordinates.longitudeDegrees,
         .localSolarSecondOfDay = localSolarSecondOfDay,

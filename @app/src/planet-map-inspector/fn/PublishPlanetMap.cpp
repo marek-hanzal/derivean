@@ -41,22 +41,26 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         return;
     }
 
-    setDocumentElementText(document, "surface-map-scale-title", "Voronoi cell area");
-    setDocumentElementNumber(document, "surface-map-minimum", "%.0f km²", layer->minimum);
-    setDocumentElementNumber(document, "surface-map-maximum", "%.0f km²", layer->maximum);
-    setDocumentElementNumber(document, "surface-map-range", "Δ %.0f km²", layer->maximum - layer->minimum);
-    const auto selectedArea = localCellIndex < layer->values.size()
-                                  ? std::format("Cell {} · {:.0f} km²", localCellIndex, layer->values[localCellIndex])
-                                  : std::string{};
-    setDocumentElementText(document, "surface-map-here", selectedArea.c_str());
+    const bool solar = mode == engine::camera::OrbitalDiagnosticOverlayMode::SolarIrradiance;
+    const double upperBound = render::world::surfaceMapScaleMaximum(mode, layer->maximum);
+    setDocumentElementText(document, "surface-map-scale-title",
+                           solar ? "Unobstructed solar irradiance" : "Voronoi cell area");
+    setDocumentElementNumber(document, "surface-map-minimum", solar ? "%.0f W/m²" : "%.0f km²", layer->minimum);
+    setDocumentElementNumber(document, "surface-map-maximum", solar ? "%.0f W/m²" : "%.0f km²", upperBound);
+    setDocumentElementNumber(document, "surface-map-range", solar ? "Peak %.2f W/m²" : "Δ %.0f km²",
+                             solar ? layer->maximum : layer->maximum - layer->minimum);
+    const auto selectedValue = localCellIndex < layer->values.size()
+                                   ? std::format("Cell {} · {:.{}f} {}", localCellIndex, layer->values[localCellIndex],
+                                                 solar ? 2 : 0, solar ? "W/m²" : "km²")
+                                   : std::string{};
+    setDocumentElementText(document, "surface-map-here", selectedValue.c_str());
 
     if (auto* ramp = document.GetElementById("surface-map-ramp")) {
         const int swatchCount = ramp->GetNumChildren();
         for (int index = 0; index < swatchCount; ++index) {
-            const double fraction = swatchCount > 1 && layer->maximum > layer->minimum
-                                        ? static_cast<double>(index) / (swatchCount - 1)
-                                        : 0.5;
-            const auto color = render::world::surfaceMapColor(fraction) * 255.0f;
+            const double fraction =
+                swatchCount > 1 && upperBound > layer->minimum ? static_cast<double>(index) / (swatchCount - 1) : 0.5;
+            const auto color = render::world::surfaceMapColor(fraction, mode) * 255.0f;
             char background[8];
             std::snprintf(background, sizeof(background), "#%02x%02x%02x", static_cast<unsigned>(std::lround(color.r)),
                           static_cast<unsigned>(std::lround(color.g)), static_cast<unsigned>(std::lround(color.b)));

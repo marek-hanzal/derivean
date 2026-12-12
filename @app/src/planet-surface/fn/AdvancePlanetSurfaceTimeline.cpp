@@ -114,7 +114,8 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
         return false;
     }
     auto map = render::world::buildPlanetSurfaceMap(initial->grid, session.nextSurfaceMapRevision,
-                                                    session.worldRunIdentifier + 1U, session.snapshotRevision + 1U);
+                                                    session.worldRunIdentifier + 1U, session.snapshotRevision + 1U,
+                                                    initial->incidentSolarIrradianceWattsPerSquareMeter);
     auto relief = engine::surfaceExplorer::buildPlanetarySurfaceRelief(initial->grid);
     session.planetWorker->discardPending();
     session.collision->invalidateTerrain();

@@ -12,6 +12,7 @@ struct ProbedPlanetCell {
     std::size_t gridTotalCellCount = 0U;
     std::uint8_t gridPolygonSideCount = 0U;
     double gridCellAreaSquareKilometers = 0.0;
+    double incidentSolarIrradianceWattsPerSquareMeter = 0.0;
     double latitudeDegrees = 0.0;
     double longitudeDegrees = 0.0;
     double localSolarSecondOfDay = 0.0;

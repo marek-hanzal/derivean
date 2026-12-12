@@ -112,9 +112,9 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.explorer = buildSurfaceSpawn(session.planetState.grid.get());
     session.terrain.planetaryCells = buildPlanetarySurfaceRelief(session.planetState.grid);
     session.hasLanded = !window && launchMode == PlanetLaunchMode::Player;
-    session.surfaceMap =
-        render::world::buildPlanetSurfaceMap(session.planetState.grid, session.nextSurfaceMapRevision++,
-                                             session.worldRunIdentifier, session.snapshotRevision);
+    session.surfaceMap = render::world::buildPlanetSurfaceMap(
+        session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
+        session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter);
     if (inspector.visible()) {
         inspector.publishPlanetSize(planetSurfaceRadiusMeters);
     }

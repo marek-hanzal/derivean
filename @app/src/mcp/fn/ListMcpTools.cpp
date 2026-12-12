@@ -93,7 +93,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
     if (tools.readPlanetCell) {
         json cellLookupDefinition = buildToolDefinition(
             "game_get_planet_cell",
-            "Inspect a confirmed Voronoi cell by index or coordinates, including its area and shared edges.",
+            "Inspect a confirmed Voronoi cell by index or coordinates, including area, shared edges and "
+            "incident solar irradiance averaged over the cell (W/m², before atmosphere or eclipses).",
             {{"cellIndex",
               {{"type", "integer"},
                {"minimum", 0},
@@ -130,14 +131,14 @@ nlohmann::json listMcpTools(const McpTools& tools) {
         definitions.push_back(buildToolDefinition(
             "game_query_planet_cells",
             "Compute area-weighted statistics (minimum, mean, maximum, standard deviation, and percentiles) and return "
-            "up to 32 ranked authoritative Voronoi cells for one geometric field on the latest confirmed "
+            "up to 32 ranked authoritative Voronoi cells for one cell field on the latest confirmed "
             "snapshot. Supports optional value bounds, and limit=0 for "
             "statistics-only queries.",
             {
                 {"field",
                  {{"type", "string"},
                   {"enum", std::move(fieldNames)},
-                  {"description", "Geometric field of the active cells."}}},
+                  {"description", "Cell geometry or instantaneous mean irradiance before atmosphere or eclipses."}}},
                 {"order",
                  {{"type", "string"},
                   {"enum", {"descending", "ascending"}},

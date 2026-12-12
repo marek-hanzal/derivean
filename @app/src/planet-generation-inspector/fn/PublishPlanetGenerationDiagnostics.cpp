@@ -115,6 +115,8 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     const auto gridCellLabel =
         std::format("{} / {} ({}-gon)", cell.gridCellIndex, cell.gridTotalCellCount, cell.gridPolygonSideCount);
     setDocumentElementText(document, "probe-cell-grid-index", gridCellLabel.c_str());
+    setDocumentElementNumber(document, "probe-solar-irradiance", "%.2f W/m²",
+                             cell.incidentSolarIrradianceWattsPerSquareMeter);
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
     setDocumentElementText(document, "probe-cell-solar-time", localSolarClock.c_str());

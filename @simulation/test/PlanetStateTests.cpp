@@ -2,13 +2,40 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
+#include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
+#include <algorithm>
 #include <limits>
 #include <numbers>
 #include <numeric>
 
 namespace derivean::simulation::test {
+
+namespace {
+void checkIncidentPower(int& failures, const planet::PlanetState& state) {
+    const auto& flux = state.incidentSolarIrradianceWattsPerSquareMeter;
+    const auto& areas = state.grid->cellAreasSquareMeters;
+    requireSimulationCondition(failures, flux.size() == areas.size(), "One irradiance for each native cell");
+    if (flux.size() != areas.size()) {
+        return;
+    }
+    const auto& sky = state.astronomy.planet;
+    const double normalFlux =
+        astronomy::solarIrradianceAtDistance(sky.referenceSolarIrradianceWattsPerSquareMeter, sky.sunDistanceMeters);
+    requireSimulationCondition(failures,
+                               std::ranges::all_of(flux,
+                                                   [normalFlux](double value) {
+                                                       return value >= 0.0 && value <= normalFlux;
+                                                   }),
+                               "Night and day stay within the physical beam limits");
+    const double powerWatts = std::inner_product(flux.begin(), flux.end(), areas.begin(), 0.0);
+    const double expectedWatts =
+        normalFlux * std::numbers::pi * planet::planetReferenceRadiusMeters * planet::planetReferenceRadiusMeters;
+    requireSimulationNear(failures, "Sum of cell powers equals projected disk power", powerWatts, expectedWatts,
+                          expectedWatts * 1.0e-11, "W");
+}
+} // namespace
 
 int runPlanetStateTests() {
     int failures = 0;
@@ -24,6 +51,7 @@ int runPlanetStateTests() {
         return failures;
     }
     for (const auto* state : {&*initial, &*alternate}) {
+        checkIncidentPower(failures, *state);
         const auto& areas = state->grid->cellAreasSquareMeters;
         const double total = std::accumulate(areas.begin(), areas.end(), 0.0);
         constexpr double expected =
@@ -38,6 +66,7 @@ int runPlanetStateTests() {
                                    time::areSimulationClocksEqual(end->clock, chronology::planetGenerationEnd),
                                "Read-only origin, one shared grid, exact generation boundary");
     if (end) {
+        checkIncidentPower(failures, *end);
         const time::SimulationClock live{end->clock.epochSeconds, 0.25};
         const auto next = planet::advancePlanet(*end, live);
         requireSimulationCondition(
