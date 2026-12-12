@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 #include "magma/fn/RefreshMagmaOcean.hpp"
 #include "magma/fn/SilicateInventory.hpp"
+#include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-volume/fn/Volume.hpp"
 
@@ -31,8 +32,10 @@ int runSilicateInventoryTests() {
         const auto address = world::columnAddress(*grid, layer.radialIndex, index);
         const double mass = index == 0 ? 2. : 3.;
         const std::array parts{
-            world::MaterialContribution{magma::retainedSilicateIdentity(), {mass, -100000. * mass, {}, 0, 0, address}},
-            world::MaterialContribution{magma::retainedSilicateIdentity(), {3., 3. * 4302677.21, {}, 0, 0, address}}};
+            world::MaterialContribution{magma::retainedSilicateIdentity(),
+                                        {world::makeBalance(mass, -100000. * mass).value(), 0, 0, address}},
+            world::MaterialContribution{magma::retainedSilicateIdentity(),
+                                        {world::makeBalance(3., 3. * 4302677.21).value(), 0, 0, address}}};
         if (!world::assignMaterial(*stock, address, parts)) {
             requireSimulationCondition(failures, false, "Assign two independent portions");
             return failures;

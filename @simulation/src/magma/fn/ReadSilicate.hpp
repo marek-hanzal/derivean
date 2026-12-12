@@ -4,18 +4,17 @@
 #include "magma/fn/CompressedSilicate.hpp"
 #include "magma/fn/ReferenceSilicate.hpp"
 #include "magma/schema/SilicateReading.hpp"
-#include "world-material/schema/MaterialPortion.hpp"
 
 #include <cmath>
 #include <optional>
 
 namespace derivean::simulation::magma {
 
-[[nodiscard]] inline std::optional<SilicateReading> readSilicate(const world::MaterialPortion& portion,
+[[nodiscard]] inline std::optional<SilicateReading> readSilicate(double massKilograms, double enthalpyJoules,
                                                                  const interior::MantleShell& shell,
                                                                  double referenceTemperature,
                                                                  MeltingInterval interval) {
-    const auto reference = evaluateReferenceSilicate(portion.massKilograms, portion.enthalpyJoules);
+    const auto reference = evaluateReferenceSilicate(massKilograms, enthalpyJoules);
     if (!reference) {
         return {};
     }

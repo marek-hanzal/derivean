@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Partition.hpp"
@@ -19,7 +20,7 @@ void checkPalette(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
     for (unsigned index = 0; index < 256; ++index) {
         MaterialIdentity identity{"material-" + std::to_string(index), 1};
         definitions.push_back({identity, index % 2 ? "ordered" : "disordered"});
-        contributions.push_back({identity, {2., static_cast<double>(index), {}, 0, 0, source}});
+        contributions.push_back({identity, {makeBalance(2., static_cast<double>(index)).value(), 0, 0, source}});
     }
     const MaterialComposition composition{{{"carbon", 1.}}};
     for (int pass = 0; pass < 2; ++pass) {
@@ -42,7 +43,7 @@ void checkPalette(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
                          definitionAt(otherView, 0).identity == definitionAt(materialAt(*stock, last), 0).identity;
         for (std::size_t index = 0; index < firstView.portions.size(); ++index) {
             preserved &= definitionAt(firstView, index).identity == contributions[index].identity &&
-                         firstView.portions[index].enthalpyJoules == static_cast<double>(index);
+                         enthalpyJoules(firstView.portions[index].balance) == static_cast<double>(index);
         }
         requireSimulationCondition(failures, preserved, "Local widening preserves both palettes and quantities");
         requireSimulationCondition(failures,
@@ -63,8 +64,9 @@ void checkRanges(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
     }
     const VolumeAddress source{centerBlock, {0, 0, 0}};
     const VolumeAddress empty{0, {1, 0, 1}};
-    std::array parts{MaterialContribution{definition.identity, {2., -10., {1., 0., 0.}, 0, 0, source}},
-                     MaterialContribution{definition.identity, {3., 25., {-1., 0., 0.}, 0, 0, source}}};
+    std::array parts{
+        MaterialContribution{definition.identity, {makeBalance(2., -10., {1., 0., 0.}).value(), 0, 0, source}},
+        MaterialContribution{definition.identity, {makeBalance(3., 25., {-1., 0., 0.}).value(), 0, 0, source}}};
     auto invalid = parts;
     invalid[1].identity.version = 2;
     requireSimulationCondition(failures,
@@ -72,13 +74,13 @@ void checkRanges(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
                                    materialAt(*stock, source).state == MaterialState::Unavailable,
                                "Unknown version rejects whole assignment without inventing vacuum");
     invalid = parts;
-    invalid[1].portion.massKilograms = std::numeric_limits<double>::quiet_NaN();
+    invalid[1].portion.balance.mass = 0;
     requireSimulationCondition(
         failures,
         !assignMaterial(*stock, source, invalid) &&
             !makeInventory(grid, {definition, definition}, {recipe}, {"assembly"}) &&
             !makeInventory(grid, {definition}, {MaterialComposition{{{"iron", .4}}}}, {"assembly"}),
-        "Reject non-finite stock, duplicate definition and incomplete composition");
+        "Reject zero stock, duplicate definition and incomplete composition");
     requireSimulationCondition(failures,
                                assignMaterial(*stock, empty, {}) &&
                                    materialAt(*stock, empty).state == MaterialState::Empty &&
@@ -101,8 +103,8 @@ void checkRanges(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
                                view.state == MaterialState::Separate && view.portions.size() == 2 &&
                                    view.owner == source &&
                                    view.portions.data() == materialAt(*stock, source).portions.data() &&
-                                   view.portions[0].momentumKilogramMetersPerSecond.coordinateX == 1. &&
-                                   view.portions[1].momentumKilogramMetersPerSecond.coordinateX == -1. &&
+                                   momentumKilogramMetersPerSecond(view.portions[0].balance).coordinateX == 1. &&
+                                   momentumKilogramMetersPerSecond(view.portions[1].balance).coordinateX == -1. &&
                                    specificEnthalpyJoulesPerKilogram(view) == 3.,
                                "Separate budgets and signed energy at the original extent");
 }

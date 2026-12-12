@@ -43,6 +43,19 @@ def verify_volume_slices(client, state):
             assert profile["portions"] == cell["interiorLayers"][0]["portions"]
             portion = profile["portions"][0]
             assert portion["originAddress"] == profile["ownerAddress"]
+            accounting = profile["accounting"]
+            assert accounting["pendingRemainders"] == []
+            assert accounting["massQuantumKilograms"] == 2.0**-50
+            assert accounting["enthalpyQuantumJoules"] == 2.0**-32
+            assert accounting["momentumQuantumKilogramMetersPerSecond"] == 2.0**-44
+            mass = portion["massKilograms"]
+            assert portion["binary64MassStepKilograms"] == mass - math.nextafter(mass, 0)
+            version, encoded = portion["exactBalance"].split(":")
+            assert version == "1" and len(encoded) == 160
+            raw = bytes.fromhex(encoded)
+            counts = [int.from_bytes(raw[i:i + 16], "big", signed=True) for i in range(0, 80, 16)]
+            assert counts[0] * 2.0**-50 == mass and counts[1] * 2.0**-32 == portion["enthalpyJoules"]
+            assert [value * 2.0**-44 for value in counts[2:]] == portion["momentumKilogramMetersPerSecond"]
             assert portion["material"] == "silicate" and portion["version"] == 1
             require_match("specific enthalpy", profile["specificEnthalpyJoulesPerKilogram"],
                           portion["enthalpyJoules"] / portion["massKilograms"])

@@ -48,7 +48,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "use the dunite reference. impact records the merger budget. Core energy gain is known only as "
             "an increment. Each portion receives inherited specific enthalpy plus its own impact heating. "
             "liquidCore, magmaOcean and atmosphere report current elementMassesKilograms. probedCell.materialProfile "
-            "reports the depth sample. "
+            "reports the depth sample, exact balances and pending remainders outside stock. "
             "Column temperature and melt fraction are mass-weighted over depth. "
             "magmaOcean includes silicate mass, enthalpy and mass-weighted mean potential "
             "temperature. upperLayerBuoyancyMetersPerSecondSquared is positive outward at "

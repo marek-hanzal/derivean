@@ -3,6 +3,8 @@
 #include "magma/constant/RetainedSilicate.hpp"
 #include "magma/fn/ReadSilicate.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
+#include "world-balance/fn/Encoding.hpp"
+#include "world-balance/fn/Resolution.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
 
@@ -16,6 +18,27 @@ namespace derivean::simulation::planet {
             {"offset", address.offset},
             {"horizontalLevel", address.horizontalLevel},
             {"depthLevel", address.depthLevel}};
+}
+
+[[nodiscard]] inline nlohmann::json describeBalanceResolution(const world::MaterialView& view) {
+    const auto endpoint = [](const world::PortionAddress& address) {
+        return nlohmann::json{{"volume", describeAddress(address.volume)}, {"ordinal", address.ordinal}};
+    };
+    auto remainders = nlohmann::json::array();
+    for (const auto& [route, pending] : world::localRemainders(view)) {
+        const auto momentum = world::momentumKilogramMetersPerSecond(pending);
+        remainders.push_back(
+            {{"source", endpoint(route.source)},
+             {"recipient", endpoint(route.recipient)},
+             {"exactBalance", world::encodeBalance(pending)},
+             {"massKilograms", world::massKilograms(pending)},
+             {"enthalpyJoules", world::enthalpyJoules(pending)},
+             {"momentumKilogramMetersPerSecond", {momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ}}});
+    }
+    return {{"massQuantumKilograms", std::ldexp(1., -world::massFractionBits)},
+            {"enthalpyQuantumJoules", std::ldexp(1., -world::enthalpyFractionBits)},
+            {"momentumQuantumKilogramMetersPerSecond", std::ldexp(1., -world::momentumFractionBits)},
+            {"pendingRemainders", std::move(remainders)}};
 }
 
 [[nodiscard]] inline const char* materialStateName(world::MaterialState state) {
@@ -43,11 +66,13 @@ namespace derivean::simulation::planet {
     for (std::size_t position = 0; position < view.portions.size(); ++position) {
         const auto& definition = world::definitionAt(view, position);
         const auto& portion = view.portions[position];
-        const auto& momentum = portion.momentumKilogramMetersPerSecond;
+        const double mass = world::massKilograms(portion.balance);
+        const double enthalpy = world::enthalpyJoules(portion.balance);
+        const auto momentum = world::momentumKilogramMetersPerSecond(portion.balance);
         const auto& composition = view.inventory->compositions.at(portion.composition);
         auto masses = nlohmann::json::object();
         for (const auto& [name, fraction] : composition.massFractions) {
-            masses[name] = fraction * portion.massKilograms;
+            masses[name] = fraction * mass;
         }
         nlohmann::json reading{
             {"material", definition.identity.name},
@@ -56,8 +81,10 @@ namespace derivean::simulation::planet {
             {"originEvent", view.inventory->events.at(portion.originEvent)},
             {"originAddress", describeAddress(portion.origin)},
             {"elementMassesKilograms", std::move(masses)},
-            {"massKilograms", portion.massKilograms},
-            {"enthalpyJoules", portion.enthalpyJoules},
+            {"exactBalance", world::encodeBalance(portion.balance)},
+            {"binary64MassStepKilograms", world::massProjectionStepKilograms(portion.balance)},
+            {"massKilograms", mass},
+            {"enthalpyJoules", enthalpy},
             {"momentumKilogramMetersPerSecond", {momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ}}};
         if (definition.identity == magma::retainedSilicateIdentity() && shell != ocean.layers.end() &&
             view.owner.block != world::centerBlock) {
@@ -66,7 +93,7 @@ namespace derivean::simulation::planet {
                 return nullptr;
             }
             const auto phase =
-                magma::readSilicate(portion, shell->shell, ocean.referencePotentialTemperatureKelvin, *interval);
+                magma::readSilicate(mass, enthalpy, shell->shell, ocean.referencePotentialTemperatureKelvin, *interval);
             if (!phase) {
                 return nullptr;
             }
@@ -76,8 +103,7 @@ namespace derivean::simulation::planet {
             // Initial inventory only. Deposited heat is already included in potential enthalpy.
             reading["impactHeatingBasis"] = "initial-enthalpy-excess";
             reading["impactHeatingJoules"] =
-                portion.enthalpyJoules -
-                portion.massKilograms * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram;
+                enthalpy - mass * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram;
         }
         portions.push_back(std::move(reading));
     }
@@ -100,6 +126,7 @@ namespace derivean::simulation::planet {
         return {{"state", "unavailable"}, {"error", "Silicate phase calculation failed"}};
     }
     profile["portions"] = std::move(portions);
+    profile["accounting"] = describeBalanceResolution(view);
     if (const auto specific = world::specificEnthalpyJoulesPerKilogram(view)) {
         profile["specificEnthalpyJoulesPerKilogram"] = *specific;
     }

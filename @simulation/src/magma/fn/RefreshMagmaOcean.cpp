@@ -3,6 +3,7 @@
 #include "magma/fn/ReadSilicate.hpp"
 #include "magma/fn/SilicateInventory.hpp"
 #include "magma/fn/ThermalBuoyancy.hpp"
+#include "world-balance/fn/Quantities.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 #include <cmath>
@@ -84,12 +85,13 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& invent
                     return false;
                 }
                 const auto& portion = view.portions[position];
+                const double mass = world::massKilograms(portion.balance);
+                const double enthalpy = world::enthalpyJoules(portion.balance);
                 const auto reading =
-                    readSilicate(portion, layer.shell, ocean.referencePotentialTemperatureKelvin, *interval);
+                    readSilicate(mass, enthalpy, layer.shell, ocean.referencePotentialTemperatureKelvin, *interval);
                 if (!reading) {
                     return false;
                 }
-                const double mass = portion.massKilograms;
                 cellMass += mass;
                 weightedTemperature += mass * reading->temperatureKelvin;
                 const auto& fractions = recipes.at(portion.composition);
@@ -100,7 +102,7 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& invent
                     column.elements[element] += mass * (*fractions)[element];
                 }
                 column.silicateMassKilograms += mass;
-                column.enthalpyJoules += portion.enthalpyJoules;
+                column.enthalpyJoules += enthalpy;
                 column.potentialTemperatureKelvin += mass * reading->potentialTemperatureKelvin;
                 column.meltFraction += mass * reading->meltFraction;
             }

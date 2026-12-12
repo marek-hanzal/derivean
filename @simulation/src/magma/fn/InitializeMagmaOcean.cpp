@@ -4,6 +4,7 @@
 #include "magma/fn/ConservesMantleInventory.hpp"
 #include "magma/fn/RefreshMagmaOcean.hpp"
 #include "magma/fn/SilicateInventory.hpp"
+#include "world-balance/fn/Quantities.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 #include <algorithm>
@@ -98,11 +99,11 @@ std::optional<MagmaOcean> initializeMagmaOcean(world::MaterialInventory& invento
             const double mass = world::volumeCubicMeters(grid, address) * shell.referenceDensityKilogramsPerCubicMeter;
             const double gain = heatingScale * impact::heatingWeight(radial[depth], (*polygons)[index]);
             const double enthalpy = mass * (budget.inheritedEnthalpyJoulesPerKilogram + gain);
-            if (!(gain >= 0.0)) {
+            const auto balance = world::makeBalance(mass, enthalpy);
+            if (!(gain >= 0.0) || !balance) {
                 return {};
             }
-            const world::MaterialContribution contribution{retainedSilicateIdentity(),
-                                                           {mass, enthalpy, {}, 0, 0, address}};
+            const world::MaterialContribution contribution{retainedSilicateIdentity(), {*balance, 0, 0, address}};
             if (!world::assignMaterial(inventory, address, std::span(&contribution, 1))) {
                 return {};
             }

@@ -1,10 +1,12 @@
 #pragma once
 
+#include "world-balance/schema/TransferRoute.hpp"
 #include "world-grid/schema/WorldGrid.hpp"
 #include "world-material/schema/MaterialBlock.hpp"
 #include "world-material/schema/MaterialComposition.hpp"
 #include "world-material/schema/MaterialDefinition.hpp"
 
+#include <map>
 #include <memory>
 
 namespace derivean::world {
@@ -15,6 +17,7 @@ struct MaterialInventory {
     std::vector<MaterialComposition> compositions;
     std::vector<std::string> events;
     std::array<std::vector<MaterialBlock>, centerBlock + 1> blocks;
+    std::map<TransferRoute, MaterialBalance> remainders{};
 };
 
 } // namespace derivean::world

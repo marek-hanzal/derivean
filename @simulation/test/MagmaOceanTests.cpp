@@ -1,3 +1,4 @@
+#include "MaterialTransferChecks.hpp"
 #include "SimulationTestSupport.hpp"
 #include "formation/fn/BuildPreImpactState.hpp"
 #include "magma/fn/LocalSilicate.hpp"
@@ -5,6 +6,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/AssemblePlanet.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
+#include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -94,16 +96,16 @@ void checkHorizontalSplit(int& failures, const planet::PlanetInterior& solution,
         areaError = std::max(areaError, std::abs(area / coarse.grid->cellAreasSquareMeters[parent] - 1.0));
         for (std::size_t depth = 0; depth < coarse.materials->magmaOcean.layers.size(); ++depth) {
             const auto& original = portionAt(coarse, depth, parent);
-            const double originalMass = original.massKilograms;
+            const double originalMass = world::massKilograms(original.balance);
             double mass = 0.0;
             double heat = 0.0;
             for (auto child : children[parent]) {
                 const auto& portion = portionAt(*fine, depth, child);
-                mass += portion.massKilograms;
-                heat += portion.enthalpyJoules;
+                mass += world::massKilograms(portion.balance);
+                heat += world::enthalpyJoules(portion.balance);
             }
             massError = std::max(massError, std::abs(mass / originalMass - 1.0));
-            heatError = std::max(heatError, std::abs(heat / original.enthalpyJoules - 1.0));
+            heatError = std::max(heatError, std::abs(heat / world::enthalpyJoules(original.balance) - 1.0));
         }
     }
     // The independently integrated moments and element sums accumulate roundoff.
@@ -147,6 +149,8 @@ int runMagmaOceanTests() {
         return failures;
     }
     checkHorizontalSplit(failures, *solution, *assembly);
+    checkMaterialTransfer(failures, *assembly, solution->retainedSilicate, 0,
+                          assembly->materials->magmaOcean.layers.front().radialIndex);
     const auto& grid = *assembly->grid;
     const auto& materials = assembly->materials;
     const auto& ocean = materials->magmaOcean;

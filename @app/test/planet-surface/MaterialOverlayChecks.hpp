@@ -27,6 +27,8 @@ template <typename ElementLookup>
     if (!element("material-reading")->IsVisible(true) || element("material-unavailable")->IsVisible(true) ||
         element("surface-map-minimum")->GetInnerRML() != std::format("{:.0f} J/kg", map.specificEnthalpy.minimum) ||
         element("surface-map-maximum")->GetInnerRML() != std::format("{:.0f} J/kg", map.specificEnthalpy.maximum) ||
+        !element("material-resolution")->GetInnerRML().starts_with("Mass step · stored 8.88e-16 kg · double ") ||
+        element("material-remainders")->GetInnerRML() != "Pending remainders · 0" ||
         element("surface-map-here")->GetInnerRML() !=
             std::format("Cell {} · {:.0f} J/kg", selectedCell, map.specificEnthalpy.values[selectedCell]) ||
         !render::world::setVolumeDepth(map, map.grid->planetRadiusMeters)) {

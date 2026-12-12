@@ -2,6 +2,7 @@
 
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
+#include "world-balance/fn/Resolution.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
 
@@ -35,6 +36,8 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
         setDocumentElementText(document, "material-summary", reason);
         setDocumentElementText(document, "material-composition", "");
         setDocumentElementText(document, "material-origin", "");
+        setDocumentElementText(document, "material-resolution", "");
+        setDocumentElementText(document, "material-remainders", "");
     };
     if (!map.grid || !map.inventory || map.inventory->grid != map.grid ||
         cellIndex >= map.grid->cellDirections.size()) {
@@ -68,12 +71,14 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
                                    .c_str());
         setDocumentElementText(document, "material-composition", "");
         setDocumentElementText(document, "material-origin", "");
+        setDocumentElementText(document, "material-resolution", "");
+        setDocumentElementText(document, "material-remainders", "");
         return;
     }
     const auto& portion = view.portions.front();
     const auto& identity = world::definitionAt(view, 0).identity;
     const auto summary = std::format("{} v{} · {:.5g} kg · {:.5g} J", identity.name, identity.version,
-                                     portion.massKilograms, portion.enthalpyJoules);
+                                     world::massKilograms(portion.balance), world::enthalpyJoules(portion.balance));
     const auto& origin = portion.origin;
     const auto source =
         std::format("Origin · {} · block {} ({}, {}, {})", map.inventory->events.at(portion.originEvent), origin.block,
@@ -82,6 +87,12 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
     setDocumentElementText(document, "material-composition",
                            formatMajorElements(map.inventory->compositions.at(portion.composition)).c_str());
     setDocumentElementText(document, "material-origin", source.c_str());
+    const auto resolution =
+        std::format("Mass step · stored {:.3g} kg · double {:.4g} kg", std::ldexp(1., -world::massFractionBits),
+                    world::massProjectionStepKilograms(portion.balance));
+    const auto pending = std::format("Pending remainders · {}", std::ranges::distance(world::localRemainders(view)));
+    setDocumentElementText(document, "material-resolution", resolution.c_str());
+    setDocumentElementText(document, "material-remainders", pending.c_str());
 }
 
 } // namespace derivean::application::ui

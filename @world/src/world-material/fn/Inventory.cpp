@@ -1,5 +1,6 @@
 #include "world-material/fn/Inventory.hpp"
 
+#include "world-balance/fn/Quantities.hpp"
 #include "world-volume/fn/Partition.hpp"
 
 #include <algorithm>
@@ -27,12 +28,8 @@ bool validComposition(const MaterialComposition& composition) {
 }
 
 bool validPortion(const MaterialInventory& inventory, const MaterialPortion& portion) {
-    const auto& momentum = portion.momentumKilogramMetersPerSecond;
     return portion.composition < inventory.compositions.size() && portion.originEvent < inventory.events.size() &&
-           validAddress(*inventory.grid, portion.origin) && portion.massKilograms > 0. &&
-           std::isfinite(portion.massKilograms) && std::isfinite(portion.enthalpyJoules) &&
-           std::isfinite(momentum.coordinateX) && std::isfinite(momentum.coordinateY) &&
-           std::isfinite(momentum.coordinateZ);
+           validAddress(*inventory.grid, portion.origin) && portion.balance.mass > 0;
 }
 
 std::size_t planeIndex(const MaterialInventory& inventory, const VolumeAddress& address) {
@@ -157,8 +154,8 @@ std::optional<double> specificEnthalpyJoulesPerKilogram(const MaterialView& view
     double mass = 0.;
     double enthalpy = 0.;
     for (const auto& portion : view.portions) {
-        mass += portion.massKilograms;
-        enthalpy += portion.enthalpyJoules;
+        mass += massKilograms(portion.balance);
+        enthalpy += enthalpyJoules(portion.balance);
     }
     if (!(mass > 0. && std::isfinite(mass) && std::isfinite(enthalpy / mass))) {
         return {};
