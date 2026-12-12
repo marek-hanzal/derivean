@@ -10,19 +10,6 @@
 
 namespace derivean::simulation::sphere {
 
-void computeGeographicEastNorthTangents(const math::Vector3Double& unitNormal, math::Vector3Double& eastTangent,
-                                        math::Vector3Double& northTangent) noexcept {
-    const double horizontalLength = std::hypot(unitNormal.coordinateX, unitNormal.coordinateZ);
-    if (horizontalLength == 0.0) {
-        // Canonical prime-meridian (0 deg, +X) pole basis: east points along -Z (+90E) at both poles.
-        eastTangent = {0.0, 0.0, -1.0};
-        northTangent = math::normalizeVector(math::computeCrossProduct(unitNormal, eastTangent));
-        return;
-    }
-    eastTangent = {unitNormal.coordinateZ / horizontalLength, 0.0, -unitNormal.coordinateX / horizontalLength};
-    northTangent = math::normalizeVector(math::computeCrossProduct(unitNormal, eastTangent));
-}
-
 GeographicCoordinatesDegrees computeGeographicCoordinatesDegrees(const math::Vector3Double& unitDirection) noexcept {
     constexpr double radiansToDegrees = 180.0 / std::numbers::pi;
     const double clampedY = std::clamp(unitDirection.coordinateY, -1.0, 1.0);

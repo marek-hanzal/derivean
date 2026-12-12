@@ -1,4 +1,5 @@
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
+#include "planet-probe/fn/DescribeVoxel.hpp"
 
 #include "eclipse-hud/constant/EclipseNames.hpp"
 #include "lunar-hud/constant/LunarPhaseNames.hpp"
@@ -127,6 +128,8 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"altitudeMeters", input.playerAltitudeMeters},
         }},
         {"probedCell", {
+            {"voxel", simulation::planet::describeVoxel(input.grid, {}, world::probeCube(
+                input.grid, input.grid.cellDirections.at(input.probedCell.gridCellIndex), input.probedCell.volumeDepthMeters))},
             {"gridCellIndex", input.probedCell.gridCellIndex},
             {"gridTotalCellCount", input.probedCell.gridTotalCellCount},
             {"gridCellAreaSquareKilometers", input.probedCell.gridCellAreaSquareKilometers},

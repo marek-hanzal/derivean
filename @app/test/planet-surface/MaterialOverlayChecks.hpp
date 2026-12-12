@@ -14,9 +14,15 @@ template <typename ElementLookup>
                                                 render::world::PlanetSurfaceMap& map, std::size_t selectedCell,
                                                 const ElementLookup& element) {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    hud.publishPlanetMap(true, Mode::CellVolume, map, selectedCell);
+    context.Update();
+    if (!element("voxel-reading")->IsVisible(true) || !element("voxel-summary")->GetInnerRML().ends_with("2 cells") ||
+        !element("voxel-parts")->GetInnerRML().ends_with("50%")) {
+        return false;
+    }
     hud.publishPlanetMap(true, Mode::SpecificEnthalpy, map, selectedCell);
     context.Update();
-    if (!element("material-unavailable")->IsVisible(true) ||
+    if (element("voxel-reading")->IsVisible(true) || !element("material-unavailable")->IsVisible(true) ||
         !element("material-unavailable-message")->GetInnerRML().starts_with("Gas") ||
         !element("volume-depth-controls")->IsVisible(true) || !render::world::setVolumeDepth(map, 750.) ||
         !render::world::coversPlanetGrid(map.specificEnthalpy, *map.grid)) {

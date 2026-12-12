@@ -5,7 +5,8 @@ import math
 from mcp_client import discover, open_game
 from verify_atomic_tick_mcp import verify_mantle_balance
 from verify_pre_impact_mcp import verify_pre_impact
-from verify_planet_columns_mcp import BUOYANCY_FIELD, verify_column, verify_grid_geometry, verify_volume_slices
+from verify_planet_columns_mcp import (BUOYANCY_FIELD, verify_column, verify_grid_geometry,
+                                       verify_volume_round_trip, verify_volume_slices)
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
 ENERGY_FIELD = "incidentSolarEnergyJoulesPerSquareMeter"
@@ -126,7 +127,8 @@ def verify_grid(client, state, seed, count):
     assert cell["areaSquareMeters"] > 0 and len(cell["neighbors"]) == 4
     located = observe("game_get_planet_cell", latitudeDegrees=cell["latitudeDegrees"],
                       longitudeDegrees=cell["longitudeDegrees"])
-    assert located["cellIndex"] == cell["cellIndex"] and located["volume"] == cell["volume"]
+    assert located["cellIndex"] == cell["cellIndex"]
+    verify_volume_round_trip(located["volume"], cell["volume"])
     shared = cell["neighbors"][0]
     assert "interiorLayers" not in shared and "atmosphereColumn" not in shared
     neighbor = observe("game_get_planet_cell", cellIndex=shared["cellIndex"])

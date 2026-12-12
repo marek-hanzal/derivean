@@ -1,5 +1,7 @@
 #pragma once
 
+#include "planet-probe/fn/DescribeAddress.hpp"
+
 #include "magma/constant/RetainedSilicate.hpp"
 #include "magma/fn/ReadSilicate.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
@@ -11,14 +13,6 @@
 #include <nlohmann/json.hpp>
 
 namespace derivean::simulation::planet {
-
-[[nodiscard]] inline nlohmann::json describeAddress(const world::VolumeAddress& address) {
-    return {{"block", address.block},
-            {"root", address.root},
-            {"offset", address.offset},
-            {"horizontalLevel", address.horizontalLevel},
-            {"depthLevel", address.depthLevel}};
-}
 
 [[nodiscard]] inline nlohmann::json describeBalanceResolution(const world::MaterialView& view) {
     const auto endpoint = [](const world::PortionAddress& address) {

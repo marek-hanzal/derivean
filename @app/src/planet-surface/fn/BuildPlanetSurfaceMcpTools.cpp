@@ -4,6 +4,7 @@
 #include "planet-cell-mcp/fn/QueryPlanetCellsMcp.hpp"
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
 #include "planet-event-mcp/fn/ReadPlanetEventsMcp.hpp"
+#include "planet-probe/fn/DescribeVoxel.hpp"
 #include "planet-session/fn/PlanetInputs.hpp"
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
@@ -11,6 +12,7 @@
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-explorer/fn/SurfaceVoxel.hpp"
 #include "world-grid/constant/Resolution.hpp"
 
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
@@ -65,6 +67,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "Orbit source la2004-boundary holds the nearest supported elements outside the modeled interval. "
             "For comparisons across views, use moon.earthCenteredPositionMeters in planet-fixed axes. "
             "The phase name is geocentric. The other moon readings use the current observer. "
+            "player.footVoxel is a geometric probe centered at the player’s feet in the geographic frame. "
             "player.targetClock sums committed automatic intervals since landing, excluding manual jumps. "
             "player.elapsedClock reports completed movement up to that limit. Player pose may change within "
             "one planet revision. After pausing, wait for ready and player.stopped to observe both at rest. "
@@ -81,6 +84,9 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                 if (!probed || !explorerCellIndex) {
                     return nlohmann::json(nullptr);
                 }
+                const auto& grid = *session.planetState.grid;
+                const double ground = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
+                    session.explorer, grid.planetRadiusMeters, session.terrain.get());
                 auto state = buildPlanetMcpState({
                     .astronomy = session.planetState.astronomy,
                     .skyObservation = readPlanetSurfaceSky(session),
@@ -100,14 +106,15 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .pendingStepProgressFraction = session.planetWorker->pendingStepProgressFraction(),
                     .seed = session.planetState.configuration.seed,
                     .playerCellIndex = *explorerCellIndex,
-                    .playerGroundElevationMeters = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
-                        session.explorer, session.planetState.grid->planetRadiusMeters, session.terrain.get()),
+                    .playerGroundElevationMeters = ground,
                     .playerAltitudeMeters = session.explorer.altitudeMeters,
                     .runningClock = session.runningClock,
                     .computing = session.computing || session.advancing,
                     .failed = session.failed,
                 });
                 auto& player = state["player"];
+                player["footVoxel"] = simulation::planet::describeVoxel(
+                    grid, {}, engine::surfaceExplorer::captureFootVoxel(session.explorer, grid, ground));
                 player["elapsedClock"] = {{"epochSeconds", session.motion.confirmed.epochSeconds},
                                           {"localSeconds", session.motion.confirmed.localSeconds}};
                 player["targetClock"] = {{"epochSeconds", session.playerTargetClock.epochSeconds},

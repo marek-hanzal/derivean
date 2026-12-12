@@ -108,6 +108,14 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
             longitude = readNumber<double>(value, option);
         } else if (option == "--depth") {
             query.depthMeters = readNumber<double>(value, option);
+        } else if (option == "--voxel-edge") {
+            query.voxel.edgeMeters = readNumber<double>(value, option);
+        } else if (option == "--voxel-yaw") {
+            query.voxel.yawDegrees = readNumber<double>(value, option);
+        } else if (option == "--voxel-pitch") {
+            query.voxel.pitchDegrees = readNumber<double>(value, option);
+        } else if (option == "--voxel-roll") {
+            query.voxel.rollDegrees = readNumber<double>(value, option);
         } else if (option == "--horizontal-refinements") {
             query.horizontalRefinements = readNumber<unsigned>(value, option);
         } else if (option == "--depth-refinements") {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world-voxel/schema/VoxelProbe.hpp"
+
 #include <cstdint>
 #include <optional>
 
@@ -12,6 +14,7 @@ struct PlanetCellLookupRequest {
     std::optional<double> depthMeters{};
     unsigned horizontalRefinements{};
     unsigned depthRefinements{};
+    world::VoxelProbe voxel{};
 };
 
 } // namespace derivean::application

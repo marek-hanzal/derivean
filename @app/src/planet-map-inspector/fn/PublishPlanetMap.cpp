@@ -2,6 +2,7 @@
 
 #include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
 #include "planet-map-inspector/fn/PublishMaterialReading.hpp"
+#include "planet-map-inspector/fn/PublishVoxelReading.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
@@ -74,6 +75,11 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const bool showsMaterial = navigationOpen && mode == Mode::SpecificEnthalpy;
     setElementVisibility("volume-depth-controls",
                          showsMaterial || (navigationOpen && mode == Mode::CellVolume && layer));
+    const bool showsVoxel = navigationOpen && mode == Mode::CellVolume && layer;
+    setElementVisibility("voxel-reading", showsVoxel);
+    if (showsVoxel) {
+        publishVoxelReading(document, map, localCellIndex);
+    }
     setElementVisibility("material-reading", showsMaterial && layer);
     setElementVisibility("material-unavailable", showsMaterial && !layer);
     if (showsMaterial) {

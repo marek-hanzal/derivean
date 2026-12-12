@@ -53,10 +53,10 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
 
     const auto& cellDirection = grid.cellDirections[resolvedCellIndex];
     const double depth = lookup.depthMeters.value_or(context.depthMeters);
-    auto volume = simulation::planet::describeVolume(*state.materials, queryDirection, depth,
-                                                     lookup.horizontalRefinements, lookup.depthRefinements);
+    auto volume = simulation::planet::describeVolume(
+        *state.materials, queryDirection, depth, lookup.horizontalRefinements, lookup.depthRefinements, lookup.voxel);
     if (volume.is_null()) {
-        return {{}, std::string("Invalid depth or refinement count for this grid.")};
+        return {{}, std::string("Cannot resolve depth, refinement or voxel geometry on this grid.")};
     }
     auto neighbors = nlohmann::json::array();
     for (const auto neighbor : world::surfaceNeighbors(grid, resolvedCellIndex)) {

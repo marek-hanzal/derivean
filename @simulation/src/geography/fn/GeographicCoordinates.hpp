@@ -12,8 +12,4 @@ GeographicCoordinatesDegrees computeGeographicCoordinatesDegrees(const math::Vec
 
 math::Vector3Double computeDirectionFromGeographicDegrees(double latitudeDegrees, double longitudeDegrees) noexcept;
 
-// Geographic tangents at the query direction, with a fixed basis only at the poles.
-void computeGeographicEastNorthTangents(const math::Vector3Double& unitNormal, math::Vector3Double& eastTangent,
-                                        math::Vector3Double& northTangent) noexcept;
-
 } // namespace derivean::simulation::sphere

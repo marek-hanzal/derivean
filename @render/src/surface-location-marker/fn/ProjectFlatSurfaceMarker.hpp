@@ -4,6 +4,7 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "globe/fn/ProjectOrbitalMapPoint.hpp"
 #include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
+#include "world-vector/fn/GeographicTangents.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +25,7 @@ namespace derivean::render::world {
     const auto location = engine::globe::projectFlatMapPoint(camera, mapScale, marker.surfaceDirection);
 
     simulation::math::Vector3Double east, north;
-    simulation::sphere::computeGeographicEastNorthTangents(normal, east, north);
+    ::derivean::world::computeGeographicEastNorthTangents(normal, east, north);
     const double eastHeading =
         glm::dot(marker.tangentHeading, glm::dvec3{east.coordinateX, east.coordinateY, east.coordinateZ});
     const double northHeading =

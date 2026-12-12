@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world-voxel/schema/VoxelProbe.hpp"
+
 #include "planet/schema/PlanetConfiguration.hpp"
 #include "time/schema/SimulationClock.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
@@ -17,6 +19,7 @@ struct PlanetQuery {
     double depthMeters = 0.0;
     unsigned horizontalRefinements = 0;
     unsigned depthRefinements = 0;
+    world::VoxelProbe voxel{};
 };
 
 } // namespace derivean::simulation::query

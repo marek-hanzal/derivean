@@ -1,5 +1,7 @@
 #pragma once
 
+#include "planet-probe/fn/DescribeVoxel.hpp"
+
 #include "planet-probe/fn/DescribeMaterial.hpp"
 #include "world-face/fn/FaceParts.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
@@ -11,7 +13,8 @@ namespace derivean::simulation::planet {
 // Refinements are private to the query. Adjacent leaves remain at their original resolution.
 [[nodiscard]] inline nlohmann::json describeVolume(const PlanetMaterials& materials,
                                                    const world::Vector3Double& direction, double depthMeters,
-                                                   unsigned horizontalRefinements = 0, unsigned depthRefinements = 0) {
+                                                   unsigned horizontalRefinements = 0, unsigned depthRefinements = 0,
+                                                   const world::VoxelProbe& probe = {}) {
     const auto& grid = *materials.inventory->grid;
     if (horizontalRefinements > world::maximumRefinements || depthRefinements > world::maximumRefinements) {
         return nullptr;
@@ -32,6 +35,10 @@ namespace derivean::simulation::planet {
         }
     }
 
+    auto voxel = describeVoxel(grid, partition, world::probeCube(grid, direction, depthMeters, probe));
+    if (voxel.is_null()) {
+        return nullptr;
+    }
     auto faces = nlohmann::json::array();
     for (const auto& part : world::faceParts(grid, partition, sample->address)) {
         const auto& vector = part.outwardAreaVectorSquareMeters;
@@ -55,6 +62,7 @@ namespace derivean::simulation::planet {
             {"planetRadiusMeters", grid.planetRadiusMeters},
             {"outerBoundaryRadiusMeters", grid.outerRadiusMeters},
             {"panelWidth", grid.panelWidth},
+            {"voxel", std::move(voxel)},
             {"faceParts", std::move(faces)},
             {"materialProfile", describeMaterial(materials, sample->address)}};
 }

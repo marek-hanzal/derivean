@@ -45,9 +45,9 @@ nlohmann::json describeSnapshot(const planet::PlanetState& state, const PlanetQu
     const auto direction = query.direction.value_or(grid.cellDirections.at(query.surfaceCellIndex));
     const auto cell = query.direction ? world::locateSurfaceCell(grid, direction) : query.surfaceCellIndex;
     auto volume = planet::describeVolume(*state.materials, direction, query.depthMeters, query.horizontalRefinements,
-                                         query.depthRefinements);
+                                         query.depthRefinements, query.voxel);
     if (volume.is_null() || cell >= grid.totalCellCount) {
-        throw std::invalid_argument("The requested depth or refinement lies outside the active grid");
+        throw std::invalid_argument("Cannot resolve depth, refinement or voxel geometry on this grid");
     }
     const auto& interval = state.incidentSolarEnergy;
     return {

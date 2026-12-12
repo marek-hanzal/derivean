@@ -1,10 +1,10 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
-#include "geography/fn/GeographicCoordinates.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "world-vector/fn/GeographicTangents.hpp"
 
 #include <cmath>
 #include <glm/geometric.hpp>
@@ -14,8 +14,8 @@ namespace derivean::engine::surfaceExplorer {
 SurfaceExplorer placeSurfaceExplorer(glm::dvec3 unitDirection) noexcept {
     SurfaceExplorer explorer;
     explorer.up = glm::normalize(unitDirection);
-    simulation::math::Vector3Double east, north;
-    simulation::sphere::computeGeographicEastNorthTangents({explorer.up.x, explorer.up.y, explorer.up.z}, east, north);
+    world::Vector3Double east, north;
+    world::computeGeographicEastNorthTangents({explorer.up.x, explorer.up.y, explorer.up.z}, east, north);
     explorer.east = {east.coordinateX, east.coordinateY, east.coordinateZ};
     explorer.south = {-north.coordinateX, -north.coordinateY, -north.coordinateZ};
     return explorer;

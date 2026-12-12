@@ -107,7 +107,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "game_get_planet_cell",
             "Inspect a surface cell and four neighbors. Volume geometry, faces and adjacent cells appear under "
             "volume at the selected depth. Coordinates sample the exact ray. An index samples the cell center "
-            "as on the map. volume.materialProfile reports local portions, kg, J and J/kg. A refined query "
+            "as on the map. volume.voxel reports cube geometry, leaf intersections and exterior in cubic meters. "
+            "volume.materialProfile reports local portions, kg, J and J/kg. A refined query "
             "returns the containing volume's stock and ownerAddress. An unavailable profile is distinct from empty "
             "space. accounting gives storage quanta and pendingRemainders outside stock. exactBalance v1 encodes "
             "mass, enthalpy and three momentum counts in that order as signed 128-bit big-endian hex words. "
@@ -119,6 +120,18 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             {{"depthMeters",
               {{"type", "number"},
                {"description", "Defaults to map depth. Negative above the surface, positive toward the center."}}},
+             {"voxelEdgeMeters",
+              {{"type", "number"},
+               {"exclusiveMinimum", 0},
+               {"description",
+                "Edge in meters, default 0.125. The diagonal must be shorter than the central half-width."}}},
+             {"voxelYawDegrees",
+              {{"type", "number"}, {"description", "Intrinsic rotation around local up in yaw, pitch, roll order."}}},
+             {"voxelPitchDegrees",
+              {{"type", "number"},
+               {"description", "Intrinsic rotation around local north in yaw, pitch, roll order."}}},
+             {"voxelRollDegrees",
+              {{"type", "number"}, {"description", "Intrinsic rotation around local east in yaw, pitch, roll order."}}},
              {"horizontalRefinements", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::maximumRefinements}}},
              {"depthRefinements", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::maximumRefinements}}},
              {"cellIndex",

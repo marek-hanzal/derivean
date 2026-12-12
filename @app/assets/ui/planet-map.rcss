@@ -90,12 +90,14 @@
     pointer-events: auto;
 }
 
+#voxel-reading,
 #material-reading {
     margin-top: 5dp;
     border-top: 1dp #243044a8;
     padding-top: 3dp;
 }
 
+#voxel-reading div,
 #material-reading div {
     display: block;
     margin-top: 2dp;

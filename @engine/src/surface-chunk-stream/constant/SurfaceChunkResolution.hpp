@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world-voxel/constant/VoxelSize.hpp"
+
 #include <cstdint>
 
 namespace derivean::engine::surfaceExplorer {
@@ -7,7 +9,8 @@ namespace derivean::engine::surfaceExplorer {
 inline constexpr std::uint32_t cellsPerSurfaceChunkSide = 16U;
 inline constexpr int smallestSurfaceChunkMeters = 2;
 static_assert(cellsPerSurfaceChunkSide % smallestSurfaceChunkMeters == 0U);
-inline constexpr int surfaceCellsPerMeter = cellsPerSurfaceChunkSide / smallestSurfaceChunkMeters;
+inline constexpr int surfaceCellsPerMeter = world::voxelsPerMeter;
+static_assert(surfaceCellsPerMeter * smallestSurfaceChunkMeters == cellsPerSurfaceChunkSide);
 inline constexpr int surfaceStreamAnchorStepMeters = 8;
 inline constexpr int outerSurfaceChartExtentMeters = static_cast<int>(1U << 21U);
 inline constexpr int surfaceRefinementRangeInChunks = 4;

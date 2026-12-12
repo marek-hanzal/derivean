@@ -1,3 +1,4 @@
+#include "SurfaceVoxelChecks.hpp"
 #include "gravity/constant/StandardGravity.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet/constant/PlanetConstants.hpp"
@@ -127,6 +128,10 @@ bool rejectedInputIsRetryable() {
 } // namespace
 
 int main() {
+    if (!verifyFootVoxelReanchor(radiusMeters, gravity)) {
+        std::fputs("Foot voxel changed after chart reanchor\n", stderr);
+        return 1;
+    }
     SurfaceExplorer direct;
     SurfaceExplorer control;
     if (!verifyTickAdmission() || !rejectedInputIsRetryable() || !replay(0, true, direct) ||

@@ -1,0 +1,67 @@
+#pragma once
+
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "world-voxel/schema/FacePolygon.hpp"
+#include "world-voxel/schema/MetricCube.hpp"
+
+#include <stdexcept>
+
+namespace derivean::world::intersection {
+
+inline FacePolygon cubeFace(const MetricCube& cube, unsigned axis, double sign) {
+    const double half = cube.edgeMeters * 0.5;
+    const auto center = scaleVector(cube.axes[axis], sign * half);
+    const auto across = scaleVector(cube.axes[(axis + 1) % 3], half);
+    const auto up = scaleVector(cube.axes[(axis + 2) % 3], half);
+    const auto left = subtractVectors(center, across);
+    const auto right = addVectors(center, across);
+    return {{{subtractVectors(left, up), subtractVectors(right, up), addVectors(right, up), addVectors(left, up)}}, 4};
+}
+
+// Sutherland–Hodgman, one plane per pass. Intersections on a shared edge are computed
+// from the positive endpoint in either traversal direction.
+inline void clip(FacePolygon& face, const auto& distance) {
+    if (!face.count) {
+        return;
+    }
+    FacePolygon result;
+    const auto append = [&](Vector3Double point) {
+        if (result.count == result.vertices.size()) {
+            throw std::logic_error("Too many clipping planes");
+        }
+        result.vertices[result.count++] = point;
+    };
+    auto previous = face.vertices[face.count - 1];
+    double before = distance(previous);
+    for (std::size_t index = 0; index < face.count; ++index) {
+        const auto current = face.vertices[index];
+        const double after = distance(current);
+        if ((before > 0. && after < 0.) || (before < 0. && after > 0.)) {
+            const auto inside = before > 0. ? previous : current;
+            const auto outside = before > 0. ? current : previous;
+            const double fraction = (before > 0. ? before : after) / std::abs(before - after);
+            append(addVectors(inside, scaleVector(subtractVectors(outside, inside), fraction)));
+        }
+        if (after >= 0.) {
+            append(current);
+        }
+        previous = current;
+        before = after;
+    }
+    face = result;
+}
+
+inline double triangleArea(Vector3Double first, Vector3Double second, Vector3Double third) {
+    return 0.5 *
+           computeVectorLength(computeCrossProduct(subtractVectors(second, first), subtractVectors(third, first)));
+}
+
+inline double integrateFace(const FacePolygon& face, const auto& integral) {
+    double sum = 0.;
+    for (std::size_t index = 2; index < face.count; ++index) {
+        sum += integral(face.vertices[0], face.vertices[index - 1], face.vertices[index]);
+    }
+    return sum;
+}
+
+} // namespace derivean::world::intersection
