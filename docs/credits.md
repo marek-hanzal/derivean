@@ -22,6 +22,26 @@ The [grid comparison](world-model.md#grid-comparison) also uses the equiangular 
 - **Górski, K. M., Wandelt, B. D., Hivon, E., Hansen, F. K. & Banday, A. J. (2024).** [The HEALPix Primer, version 3.83](https://healpix.sourceforge.io/html/intro_Geometric_Algebraic_Propert.htm). HEALPix project. The geometry section describes equal-area cells, nested indexing and non-geodesic boundaries.
 - **Kageyama, A. & Sato, T. (2004).** [The “Yin-Yang Grid”: An Overset Grid in Spherical Geometry](https://arxiv.org/abs/physics/0403123). arXiv physics/0403123. The two overlapping components inform the comparison of spatial ownership.
 
+### Transport check
+
+The [shell transport measurements](world-model.md#transport-evidence) use a prescribed rotation through a panel corner inspired by Putman and Lin (2007), §4.1. The chosen profile, refinement band and two-ring neighbourhood are specific to this check.
+
+- **McDonald, S. D., Charest, M. R. J. & Groth, C. P. T. (2011).** [High-Order CENO Finite-Volume Schemes for Multi-Block Unstructured Mesh](https://arrow.utias.utoronto.ca/~groth/publications/AIAA-2011-3854-smcdonald.pdf#page=4). 20th AIAA Computational Fluid Dynamics Conference, paper 2011-3854. Page 4, cell-average constraint and weighted least-squares reconstruction.
+- **Syrakos, A. et al. (2021).** [A unification of least-squares and Green-Gauss gradients under a common projection-based gradient reconstruction framework](https://arxiv.org/abs/2111.02182). arXiv 2111.02182. Comparison of gradient stencils and sensitivity to cell geometry on high-aspect-ratio grids.
+- **Gottlieb, S. & Shu, C.-W. (1998).** [Total Variation Diminishing Runge-Kutta Schemes](https://www.cfm.brown.edu/people/sg/SSP1.pdf#page=6). Mathematics of Computation 67, 73–85. Equation 3.3 gives the three-stage time update. This supplies no monotonicity guarantee for the spatial reconstruction.
+- **Temme, N. M. (2010, accessed 2026).** [Numerical Methods, §3.5(v)](https://dlmf.nist.gov/3.5#v). NIST Digital Library of Mathematical Functions. Gauss–Legendre formula applied with six nodes per angular integration variable.
+
+### Coupled calculations
+
+These references inform the [coupling contract](world-model.md#coupled-calculations). Its ownership, trial, retry and publication rules are DeRivean design decisions.
+
+- **ASPECT developers (version 3.1.0, accessed 2026).** ASPECT manual, [Basic equations](https://aspect-documentation.readthedocs.io/en/stable/user/methods/basic-equations/), equations 1–4, and [Global parameters](https://aspect-documentation.readthedocs.io/en/stable/parameters/global.html), “Nonlinear solver scheme”. The highly viscous flow model illustrates feedback between pressure, motion, temperature and composition and the option of iterating their solutions over one interval.
+- **MITgcm developers (accessed 2026).** MITgcm documentation, [C grid staggering of variables](https://mitgcm.readthedocs.io/en/latest/algorithm/c-grid.html), figure 2.7. Face velocities and volume quantities can share a grid while sampling different locations.
+- **Puckett, E. G. et al. (2018).** [New numerical approaches for modeling thermochemical convection in a compositionally stratified fluid](https://doi.org/10.1016/j.pepi.2017.10.004). Physics of the Earth and Planetary Interiors 276, 10–35. Section 6 compares four approaches to composition transport in two dimensions. Artificial mixing motivates separate checks for interface shape and inventory.
+- **Ferguson, J. O. et al. (2016).** [Analyzing the Adaptive Mesh Refinement (AMR) Characteristics of a High-Order 2D Cubed-Sphere Shallow-Water Model](https://doi.org/10.1175/MWR-D-16-0197.1). Monthly Weather Review 144, 4641–4666. Section 4 describes error carried forward from coarse initial conditions and the importance of early refinement in the tracer problem.
+
+The distinction between algebraic solver levels and physical volumes draws on [Notay (2010)](#mantle-convection). The shared transfer across resolutions follows the conservation principle of [Berger and Colella (1989)](#planetary-geometry--numerical-methods).
+
 ## Planetary Geometry & Numerical Methods
 
 Historical methods for coupled planetary evolution and their literature are preserved in the local tag `ancient/pre-astra` in this file.

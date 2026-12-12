@@ -1,6 +1,6 @@
 # DeRivean world model
 
-**Design reference · 12 December 2026.** The target is an independent `@world` with one [adaptive cubed-sphere grid](#grid-decision), material-first state, headless execution and immediate in-game inspection. Number formats, storage layout and the detailed mapping near the centre remain open. [Architecture](architecture.md) describes the running game. [World authority](world-authority.md) is an archived GPU design.
+**Design reference · 12 December 2026.** The target is an independent `@world` with one [adaptive cubed-sphere grid](#grid-decision), material-first state, [coupled calculations at different resolutions](#coupled-calculations), headless execution and immediate in-game inspection. Number formats, storage layout, the detailed mapping near the centre and the numerical methods for each process remain open. [Architecture](architecture.md) describes the running game. [World authority](world-authority.md) is an archived GPU design.
 
 **For a fresh session.** The design review precedes implementation. Start with one observable spatial operation on the actual planet, described under [First acceptance case](#first-acceptance-case), once implementation is requested. Keep the scope on world data until it works. The user accepts regressions in unrelated features during the transition. Replace incompatible solvers, material partitions and geometry assumptions at their owners. Avoid maintaining a second world for compatibility. Preserve the CPU, [atomic tick](architecture.md#atomic-simulation-ticks), astronomy and inspection contracts.
 
@@ -38,7 +38,7 @@ Record significant events by physical time, affected region and material provena
 
 ## Grid decision
 
-**Use a single adaptive cubed sphere.** Six equiangular gnomonic panels extend through graded radial intervals and transition to a central cube. The cube is a coordinate block. Its boundary has no material significance. The same volume, face and inventory rules apply on both sides. The [full-sphere mesh and tree references](credits.md#world-model-design-references) support the geometry and connectivity separately. This combination, its numerical accuracy and its cost in DeRivean remain unverified.
+**Use a single adaptive cubed sphere.** Six equiangular gnomonic panels extend through graded radial intervals and transition to a central cube. The cube is a coordinate block. Its boundary has no material significance. The same volume, face and inventory rules apply on both sides. The [full-sphere mesh and tree references](credits.md#world-model-design-references) support the geometry and connectivity separately. The [transport check](#transport-evidence) tested feasibility. Production accuracy and cost remain open.
 
 Start with 42 × 42 cells per panel (10,584 across the surface). The coarser input alongside the seed uses 21 × 21 (2,646). Both use the same parent boundaries. Neither count specifies the number of depth samples. Subdivide a local panel volume into four horizontally, two in depth or both. Preserve the same spatial identity for equivalent cuts in either order. The central block uses local Cartesian directions where radial direction is undefined. A small underground change must not force refinement of an entire column.
 
@@ -66,6 +66,61 @@ Clip each fine Voronoi polygon against the great-circle bisectors of candidate c
 **Physics checks.** Validate against analytic fields and conservation laws. On the 42-interval panel the maximum departure from orthogonality at interior edges was 28.16° using angular cell midpoints. This angle describes geometry. A pressure operator must reconstruct the normal gradient using the actual face geometry. Even on a flat 2:1 interface normal to x, the field p = y gives a false normal gradient of ±1/3 if centre differences are divided by normal spacing (offset ±h/4, spacing 3h/4 for coarse width h). Check every subface before cancellation. Verify a resting hydrostatic column, a linear field and a transported tracer across refinement boundaries, panel corners and the central transition. Compare CPU time and memory at matched error.
 
 **Voxel precision check.** Centre a 0.125 m tangent square at each of the 10,242 fine generators using the grid's east and north axes at radius 6,709 km. Project the vertices radially and sum two triangles along the northwest–southeast diagonal. For half-width divided by radius a, integrating the solid angle gives 4 atan(a² / √(1 + 2a²)). With Apple Clang 21 at `-O3` the current solid-angle helper reached 11.1% maximum relative error at this hypothetical scale. Replacing the numerator |A · (B × C)| with the equivalent |A · ((B − A) × (C − A))| reduced the maximum to 1.04 × 10⁻⁸. This tests cancellation in projected areas. Volume intersections need their own checks.
+
+### Transport evidence
+
+Using the initial radius for seed 42 (6,708,910 m, rounded), a passive Gaussian profile made one prescribed revolution in a 1.5 km shell through two opposite panel corners. The profile was exp(−d²/(2σ²)) with d the chord distance between unit directions and σ = 0.15. The exact solution preserves its shape. The [numerical method](credits.md#transport-check) used quadratic weighted least squares on two rings of neighbours, six-point Gauss–Legendre quadrature and a three-stage third-order Runge–Kutta update.
+
+| Cells in the shell | Time steps per revolution | Final relative volume-weighted L₂ error in the profile |
+|---|---:|---:|
+| 10,584 | 608 | 11.79% |
+| 10,584 | 1,216 | 11.75% |
+| 20,052 with a fixed band refined along the known path | 1,224 | 2.33% |
+| 42,336 | 1,224 | 2.08% |
+
+The absolute relative change in total stock stayed below 10⁻¹³ at all eight sampled phases in each run. These are measurements of one smooth transport problem on macOS arm64. They give no error bound for deforming rock, dynamic refinement or geological time.
+
+The separate 604,317-volume geometry check with horizontal and vertical refinement found 196 shared face parts where the projection of the displacement between volume centroids onto the oriented normal was zero or negative (minimum −3,217 m). Use actual face geometry and verify the reconstructed normal response. Taking the absolute value of the projected spacing cannot repair a two-point gradient.
+
+Local evidence at revision `e520ad8c` lives under `.out/world-design/sphere-check/` outside Git. The driver was `bash run.sh` with the stored radii. The input digest from `LC_ALL=C shasum -a 256 *.cpp *.hpp radii.txt *.sh | shasum -a 256` was `cf91464c8ab5923fe4f73e3d4d6ac1520abcc88bfb0ac52663ccf7bdeb7ab773`. A fresh checkout contains only this summary.
+
+## Coupled calculations
+
+**Parallel physics means a common physical interval and a consistent result.** An estimate of motion can precede expensive calculations. Independent work may run concurrently. Dependencies determine which calculations must wait or repeat. Thread scheduling, tick frequency and the order in which jobs finish have no physical meaning.
+
+### One space, several numerical views
+
+`@world` records where matter is, its extent, composition, energy, momentum and any history needed for subsequent motion or reactions. A portion can move inside a cell. Crossing a cell boundary alone cannot mix it with its neighbours. Keep a coherent piece's internal geometry as it moves. For deforming interfaces, require enough detail to distinguish transport from physical mixing. The choice of geometric records, moving samples or a combination needs verification for each use.
+
+`@simulation` may select different partitions of that same spatial hierarchy for each calculation. Start with a shared partition wherever possible. A calculation can group cells or subdivide them locally without changing ownership. Each view identifies its input version, physical interval, trial, geometry and units. Working arrays may be discarded when their inputs suffice to reproduce them. Retain anything that affects continuation.
+
+| Calculation | Example of what it reads and returns |
+|---|---|
+| Material laws and chemistry | Use the actual interacting portions. Derive temperature, density and phase from their physical state. Return local reaction and energy changes. |
+| Heat transport | Resolve gradients and contacts. Return energy exchanged across each contact, including heat transfer when matter is stationary. |
+| Flow | Couple pressure and velocity. Evaluate normal mass transport through shared face parts. |
+| Mechanics | Resolve stresses and contact geometry where needed. Return impulses, work, deformation and changes to contacts. |
+
+Use actual overlaps to sum extensive quantities. Preserve separate portions when averaging would change their response, for example when only one is melting. Resolve vectors in a common planet-fixed frame. For every proposed change identify its affected portions and the physical rule that distributes it. If that rule needs missing detail, refine before applying it. Reading or rebuilding a view alone must leave every portion unchanged.
+
+### Motion estimate and correction
+
+For convection, moving material carries its composition, momentum and energy. Temperature and composition affect density and buoyancy. Pressure and the surrounding material influence where the displaced mass can go. The [numerical references](credits.md#coupled-calculations) motivate the following contract. They do not prescribe a flow law for molten rock.
+
+1. **Start from one immutable physical boundary.** Gather forcing and external inputs for the interval. Use local properties, unresolved variation, contacts and sources as well as previous motion to identify where detail is needed. A cold start, zero mean flow or a coarse average can hide opposing currents or an instability.
+2. **Estimate motion cheaply.** A coarse solve over the coupled domain may predict velocities, pressure and likely motion paths. Preserve the influence of connected surroundings and boundary conditions. The estimate can prioritize work and supply an initial guess. It cannot disable physics, spend inventory or advance time. Determine refinement from physical state, inputs and reproducible error estimates. Resource budgets can change task order and completion time only.
+3. **Resolve the coupled response.** Evaluate dependent processes against the same trial state at matching physical times. Include effects beyond the initially predicted region. Recompute affected estimates if pressure, heating, phase, contact or composition changes the motion. Where feedback matters, correct the same interval until the coupled equations and transfer balances satisfy the process's documented accuracy criteria. Each trial replaces earlier proposals from that interval's starting state. Zero velocity alone cannot rule out conduction, reaction, loading or new motion.
+4. **Account once.** Reconcile each [physical transfer](#numbers-and-physical-transfers) across all participating views. A moving portion and the face flux describing its passage count once. Carry its energy with it once, separately from conduction and mechanical work. When several fine faces or internal time intervals cover a coarse transfer, their disjoint contributions replace the coarse estimate. Feed corrections back into any affected balance before accepting the interval.
+5. **Validate and advance privately.** Check local and global balances, nonnegative stocks, interface consistency and the effect of spatial and temporal error on the relevant observables. A small pressure residual alone says nothing about transport accuracy. On inadequate resolution or failed convergence, discard the trial and retry from the same boundary with more detail or a shorter internal interval as appropriate. Bound retries deterministically. On exhaustion reject the entire tick. Only a successful physical interval may feed the next internal interval.
+
+Adaptive refinement chooses where to resolve physical detail. Refine early enough to capture an approaching front and retain evidence of small features when grouping. Multigrid can accelerate a pressure solve by correcting errors on coarser levels. Those levels own no matter or time. Either technique can be used independently. Compare cost at matched error before adding either optimization.
+
+### Checks for a coupled calculation
+
+- **Surroundings affect motion.** Use a closed loop with a prescribed pressure rise Δp (Pa) and four identical links of linear resistance R (Pa·s/kg). Continuity gives one steady mass flow through every link. Balancing the pressure rise against all four drops gives Δp/(4R) kg/s. Doubling a remote link's resistance changes the flow everywhere to Δp/(5R) kg/s. This checks coupling only.
+- **Motion can be hidden.** Start from rest with unequal temperatures across a conducting contact. Also prescribe equal opposing streams with different compositions across distinct face parts. Verify heat transfer at rest and constituent exchange at zero net mass flow. Repeat with coarse and fine views interchanged. A second correction must never move the material twice.
+- **Accuracy has several observables.** Check equilibrium without spurious flow, then a controlled perturbation. Compare direct and staged solutions at matched resolution against an independent reference. Track profile shape, peak, position, interface width and mixing alongside local stocks. Check refinement before and during passage through a panel seam. Keep long evolution checks outside the fast tests.
+- **Scheduling has no authority.** Repeat with different worker orders, an intermediate observation and a restart. Require the same later physical state and continuation on the same backend. Force failure after an internal interval and verify the previous published world, including pending transfers and history.
 
 ## Player changes from one voxel to a mountain range
 
@@ -113,7 +168,9 @@ Quantize only the accepted change. Debit and credit the same amount. Where stora
 
 ## Publication and observation
 
-One admitted tick publishes the complete target or leaves the previous version intact. Include topology, inventories, pending transfers, event records, time and the associated solver continuation in this transaction. Numeric failure, cancellation, an unavailable dependency or a stale write cannot leak partial changes. Internal refinement decisions follow physical state at solver boundaries. Resume from the same boundary when an observation falls inside an interval. Keep reduction order reproducible across worker schedules.
+One admitted tick publishes the complete target or leaves the previous version intact. Include topology, inventories, pending transfers, event records, time and the associated solver continuation in this transaction. Numeric failure, cancellation, an unavailable dependency or a stale write cannot leak partial changes. Internal refinement decisions follow physical state at solver boundaries. An observation inside an interval publishes a consistent state and retains the continuation from the same physical boundary. Keep reduction order reproducible across worker schedules.
+
+For a physical input such as digging, `@engine` records the targeted world version and assigns an exact planetary split time at admission to the next open tick. Never backdate a live input into a published or already reserved interval. Validate the target before applying the action. Synchronize affected processes at that instant and invalidate incompatible predictions. A [manual jump](architecture.md#player-motion-and-pause) can leave the player's motion clock unchanged. Verify that a stale pre-jump edit is rejected and a fresh edit uses the new planetary instant.
 
 **Every slice reaches the real planet in both interfaces.** A separate CPU command-line target calls the same production functions without starting SDL, rendering, MCP, a player or the game loop. Support a seed and initial resolution or a compatible checkpoint, exact absolute target times, regional probes and machine-readable balances. Report progress separately and identify the last confirmed state on failure. Long histories stay outside the fast tests. The existing game's `--mcp --headless` remains a separate integration path.
 
