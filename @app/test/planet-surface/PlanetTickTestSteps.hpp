@@ -60,8 +60,8 @@ inline bool collectPlayerStep(PlanetSurfaceSessionState& session) {
     return !session.playerWorker->pending();
 }
 
-inline bool runPlayerStep(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
-    advancePlayerClock(session, nowNanoseconds);
+inline bool runPlayerStep(PlanetSurfaceSessionState& session) {
+    advancePlayerClock(session);
     return collectPlayerStep(session);
 }
 

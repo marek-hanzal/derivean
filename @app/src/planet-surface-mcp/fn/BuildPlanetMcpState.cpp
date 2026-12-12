@@ -33,6 +33,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const auto& liquidCore = input.materials.liquidCore;
     const auto& atmosphere = input.materials.atmosphere;
     const auto& magmaOcean = input.materials.magmaOcean;
+    const auto mantleStepStart = input.materials.mantleStep ? input.materials.mantleStep->clock : SimulationClock{};
     const auto& probedMagma = magmaOcean.cells[input.probedCell.gridCellIndex];
     const auto& moon = input.skyObservation.moon;
     const auto& lunarPosition = input.astronomy.moon.earthCenteredPositionMeters;
@@ -78,8 +79,12 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"thermalBasis", "impact-heating"},
             {"initialStateOnly", false},
             {"mixingClock", {
-                {"epochSeconds", input.materials.mixingClock.epochSeconds},
-                {"localSeconds", input.materials.mixingClock.localSeconds},
+                {"epochSeconds", input.confirmedClock.epochSeconds},
+                {"localSeconds", input.confirmedClock.localSeconds},
+            }},
+            {"mantleStepStartClock", {
+                {"epochSeconds", mantleStepStart.epochSeconds},
+                {"localSeconds", mantleStepStart.localSeconds},
             }},
             {"maximumNormalizedMixingRatePerSecond", magmaOcean.maximumNormalizedMixingRatePerSecond},
             {"layerCount", magmaOcean.layers.size()},

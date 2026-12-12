@@ -35,6 +35,8 @@ def verify_atomic_ticks(binary):
             assert current["snapshotRevision"] == previous["snapshotRevision"] + 1
             assert current["acceptedTicks"] == current["completedTicks"] == number
             assert current["elapsedSeconds"] == current["targetSeconds"] == number * duration
+            assert current["player"]["targetClock"] == current["player"]["elapsedClock"] == previous["player"]["elapsedClock"]
+            assert current["magmaOcean"]["mixingClock"] == current["elapsedClock"]
             assert current["sun"]["directionUnit"] != previous["sun"]["directionUnit"]
             for field in inventory:
                 assert current[field] == previous[field]
@@ -44,6 +46,7 @@ def verify_atomic_ticks(binary):
                 assert again[field] == current[field]
             previous = current
 
+        split_column = client.call("game_get_planet_cell", {"cellIndex": 42})["interiorLayers"]
         reset = client.call("game_reset")
         assert reset["acceptedTicks"] == reset["completedTicks"] == 0
         assert reset["worldRunIdentifier"] != previous["worldRunIdentifier"]
@@ -54,8 +57,10 @@ def verify_atomic_ticks(binary):
         for field in ("elapsedClock", "sun", "moon", "eclipse", *inventory):
             assert direct[field] == previous[field]
         verify_mantle_balance(direct, previous)
-        assert math.isclose(direct["magmaOcean"]["meanPotentialTemperatureKelvin"],
-                            previous["magmaOcean"]["meanPotentialTemperatureKelvin"], abs_tol=1e-6, rel_tol=0)
+        # These are instantaneous fields. Incident solar energy intentionally
+        # covers only the last requested interval and differs across the runs.
+        assert direct["magmaOcean"] == previous["magmaOcean"]
+        assert client.call("game_get_planet_cell", {"cellIndex": 42})["interiorLayers"] == split_column
         client.call("game_set_view", {"projection": "globe"})
         globe = client.call("game_get_state")
         assert globe["snapshotRevision"] == direct["snapshotRevision"]

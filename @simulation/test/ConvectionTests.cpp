@@ -94,10 +94,11 @@ int runConvectionIntegrationTests() {
     };
     const double upperMass = addLayer(4000, 3000, 3200, 3000, chemistry::silicon);
     const double lowerMass = addLayer(3000, 1000, 3700, 3100, chemistry::magnesium);
+    convection::MantleContinuation step;
     auto stable = ocean;
     stable.layers.back().portions.front().enthalpyJoules = lowerMass * magma::referenceEnthalpyJoulesPerKilogram(2900);
     requireSimulationCondition(failures,
-                               convection::mixMantle(stable, grid, 0.0, 1000.0) &&
+                               convection::mixMantle(stable, grid, {}, {1000.0}, step) &&
                                    stable.layers.back().cells.front().temperatureKelvin >
                                        stable.layers.front().cells.front().temperatureKelvin &&
                                    stable.cells.front().peakConvectiveFluxWattsPerSquareMeter == 0.0,
@@ -109,10 +110,21 @@ int runConvectionIntegrationTests() {
     const double speed = 250.0 * std::sqrt(0.01 / 1500);
     const double rate = 4.0 * std::numbers::pi * 3000 * 3000 * 3000 * speed * 1000 / 1500;
     const double seconds = 0.01 / (rate * (1.0 / upperMass + 1.0 / lowerMass));
-    if (!convection::mixMantle(ocean, grid, 0, seconds)) {
+    auto split = ocean;
+    step.reset();
+    if (!convection::mixMantle(ocean, grid, {}, {seconds}, step)) {
         requireSimulationCondition(failures, false, "Two unequal shells exchange simultaneously");
         return failures;
     }
+    const time::SimulationClock cut{0, seconds / 3};
+    convection::MantleContinuation partial;
+    requireSimulationCondition(
+        failures,
+        convection::mixMantle(split, grid, {}, cut, partial) &&
+            convection::mixMantle(split, grid, cut, {seconds}, partial) &&
+            split.layers.front().portions.front().elements == ocean.layers.front().portions.front().elements &&
+            split.layers.back().portions.front().enthalpyJoules == ocean.layers.back().portions.front().enthalpyJoules,
+        "An intermediate sample cannot remix the two distinct tracers");
     const auto& upper = ocean.layers.front().portions.front();
     const auto& lower = ocean.layers.back().portions.front();
     const double contrast = lower.potentialTemperatureKelvin - upper.potentialTemperatureKelvin;
@@ -127,25 +139,27 @@ int runConvectionIntegrationTests() {
     requireSimulationCondition(failures, ocean.layers.back().cells.front().innerFaceExchangeKilogramsPerSecond == 0.0,
                                "No core exchange");
     ocean.layers.front().cells.front().portionCount = 2;
-    requireSimulationCondition(failures, !convection::mixMantle(ocean, grid, 0, 1),
+    requireSimulationCondition(failures, !convection::mixMantle(ocean, grid, {}, {1.0}, step),
                                "Reject unsupported inventories instead of erasing a portion");
     // A lower overturn warms the neutral middle reservoir. Its upper
     // interface must participate before the candidate can be published.
+    step.reset();
     ocean.layers.clear();
     addLayer(4000, 3000, 3200, 3000, chemistry::silicon);
     addLayer(3000, 2000, 3400, 3000, chemistry::silicon);
     addLayer(2000, 1000, 3700, 3100, chemistry::magnesium);
     requireSimulationCondition(failures,
-                               convection::mixMantle(ocean, grid, 0, 1) &&
+                               convection::mixMantle(ocean, grid, {}, {1.0}, step) &&
                                    ocean.layers.front().portions.front().elements[chemistry::magnesium] > 0.0,
                                "New instability exchanges material in the same substep");
+    step.reset();
     grid.cellDirections.resize(1);
     grid.cellEastTangents.resize(1);
     grid.cellNorthTangents.resize(1);
     auto& invalid = grid.edges.emplace_back();
     invalid.firstCellIndex = 0;
     invalid.secondCellIndex = grid.totalCellCount;
-    requireSimulationCondition(failures, !convection::mixMantle(ocean, grid, 0, 0),
+    requireSimulationCondition(failures, !convection::mixMantle(ocean, grid, {}, {}, step),
                                "Reject a missing neighbour before evaluating initial turnover");
     return failures;
 }

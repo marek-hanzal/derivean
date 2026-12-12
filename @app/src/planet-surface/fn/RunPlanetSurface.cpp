@@ -198,10 +198,10 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             if (teleport.applyCompleted(destination, session.planetState.grid->planetRadiusMeters,
                                         session.worldRunIdentifier, session.terrain->revision)) {
                 session.explorer = destination;
-                placePlayerAtCurrentTime(session, now);
+                placePlayerAtCurrentTime(session);
             }
         }
-        advancePlayerClock(session, now);
+        advancePlayerClock(session);
         if (!window) {
             SDL_Delay(session.computing || session.runningClock ? 1U : 5U);
             continue;

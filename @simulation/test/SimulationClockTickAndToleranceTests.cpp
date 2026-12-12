@@ -27,6 +27,22 @@ int runSimulationClockTickAndToleranceTests() {
         orbitConfiguration.tidalCalibrationHorizonSeconds,
     };
 
+    // Equal power-of-two subdivisions add to exactly the original
+    // duration, including when a subtotal needs more than 53 bits.
+    const double day = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, {}).solarDaySeconds;
+    const auto sameEndpoint = [](time::SimulationClock start, double seconds, unsigned count) {
+        auto partitioned = start;
+        for (unsigned pulse = 0; pulse < count; ++pulse) {
+            partitioned = chronology::planPlanetAdvance(partitioned, seconds / count).value();
+        }
+        return time::areSimulationClocksEqual(partitioned, chronology::planPlanetAdvance(start, seconds).value());
+    };
+    requireSimulationCondition(failureCount,
+                               sameEndpoint({}, day, 8) && sameEndpoint({testFullDaySeconds}, 19999.9, 8) &&
+                                   sameEndpoint({}, 239999.9, 8) && sameEndpoint({}, 239999.9, 16) &&
+                                   sameEndpoint({0, 1.0e-6}, 2147483648.000002, 16),
+                               "Fractional pulses preserve exact endpoints before, across and after daily rollover");
+
     bool allEpochsTickAndAzimuthValid = true;
     for (const double epochSeconds : probeEpochSeconds) {
         const time::SimulationClock startClock = time::makeSimulationClock(epochSeconds, 0.0);

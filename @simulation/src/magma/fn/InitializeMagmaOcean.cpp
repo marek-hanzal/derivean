@@ -104,7 +104,8 @@ std::optional<MagmaOcean> initializeMagmaOcean(const sphere::VoronoiSphereGrid& 
             layer.cells.push_back({index, 1, 0.0, 0.0, 0.0, mass * gain});
         }
     }
-    if (!convection::mixMantle(ocean, grid, 0.0, 0.0) || !conservesMantleInventory(ocean, elements, budget)) {
+    convection::MantleContinuation step;
+    if (!convection::mixMantle(ocean, grid, {}, {}, step) || !conservesMantleInventory(ocean, elements, budget)) {
         return {};
     }
     return ocean;

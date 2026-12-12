@@ -54,7 +54,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "liquidCore is shared by the whole planet. Its temperature and pressure refer to its outer boundary. "
             "Atmospheric partial pressures are in Pa. Equilibration temperature and the "
             "log10 oxygen fugacity offset from iron-wüstite describe the initial partition. "
-            "The mantle circulates in 3D. mixingClock marks the last material update. "
+            "The mantle circulates in 3D. mixingClock is the committed sample time. "
+            "mantleStepStartClock marks the start of the current physical substep. "
             "Inner faces report signed outward flow separately from the two-way eddy exchange and its enthalpy flux. "
             "impactHeatingJoules remains the original local deposit. Surface cooling, relief evolution and "
             "tectonics have no model yet. "
@@ -62,8 +63,10 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "Orbit source la2004-boundary holds the nearest supported elements outside the modeled interval. "
             "For comparisons across views, use moon.earthCenteredPositionMeters in planet-fixed axes. "
             "The phase name is geocentric. The other moon readings use the current observer. "
-            "Player elapsedClock measures active play separately from the planet. Player pose may change within "
+            "player.targetClock sums committed automatic intervals since landing, excluding manual jumps. "
+            "player.elapsedClock reports completed movement up to that limit. Player pose may change within "
             "one planet revision. After pausing, wait for ready and player.stopped to observe both at rest. "
+            "player.failed indicates a rejected movement awaiting resume, placement or reset. "
             "acceptedTicks includes one pending tick, if any. completedTicks counts atomic publications. "
             "pendingStepProgressFraction is the solved share of that tick on a logarithmic time scale (0 to 1), "
             "or null when idle. generationProgressFraction uses committed time only. "
@@ -102,8 +105,11 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                 auto& player = state["player"];
                 player["elapsedClock"] = {{"epochSeconds", session.motion.confirmed.epochSeconds},
                                           {"localSeconds", session.motion.confirmed.localSeconds}};
+                player["targetClock"] = {{"epochSeconds", session.playerTargetClock.epochSeconds},
+                                         {"localSeconds", session.playerTargetClock.localSeconds}};
                 const auto camera = surfaceCameraPose(session);
                 player["stopped"] = playerStopped(session);
+                player["failed"] = session.playerMotionFailed;
                 player["yawRadians"] = camera.yawRadians;
                 player["pitchRadians"] = camera.pitchRadians;
                 player["chartMeters"] = {session.explorer.chartMeters.x, session.explorer.chartMeters.y};

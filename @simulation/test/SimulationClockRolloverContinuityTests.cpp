@@ -21,10 +21,15 @@ int runSimulationClockRolloverContinuityTests() {
     time::SimulationClock liveClock = time::makeSimulationClock(horizonEpochSeconds, 0.0);
     time::SimulationClock preRolloverClock = liveClock;
     time::SimulationClock postRolloverClock = liveClock;
+    // Rounding can renormalize an epoch earlier. Locate the day by
+    // physical elapsed time and check the exact live rollover separately.
+    const time::SimulationClock nextDay{horizonEpochSeconds, testFullDaySeconds};
+    const auto finalLivePulse =
+        time::advanceSimulationClock({horizonEpochSeconds, testFullDaySeconds - 1.0 / 128}, 1.0 / 128);
     int rolloverTickIndex = -1;
     for (int tickIndex = 1; tickIndex <= 5184005; ++tickIndex) {
         const time::SimulationClock nextClock = time::advanceSimulationClock(liveClock, testCanonicalMicroStepSeconds);
-        if (nextClock.epochSeconds != liveClock.epochSeconds) {
+        if (time::compareSimulationClocks(nextClock, nextDay) >= 0) {
             preRolloverClock = liveClock;
             postRolloverClock = nextClock;
             rolloverTickIndex = tickIndex;
@@ -88,7 +93,8 @@ int runSimulationClockRolloverContinuityTests() {
 
     requireSimulationCondition(
         failureCount,
-        rolloverTickIndex >= 5183999 && rolloverTickIndex <= 5184002 &&
+        time::areSimulationClocksEqual(finalLivePulse, nextDay) && finalLivePulse.localSeconds == 0.0 &&
+            rolloverTickIndex >= 5183999 && rolloverTickIndex <= 5184002 &&
             std::abs(postRolloverClock.localSeconds) < 1.0 && rolledVersusUnrolledPhaseDifferenceRadians < 1.0e-12 &&
             std::abs(rolloverSubsolarIncrementRadians - 1.212308e-6) < 1.0e-9 &&
             rolloverTickJumpErrorRadians < 1.0e-12 && maximumDecompositionPhaseDifferenceRadians < 1.0e-12,

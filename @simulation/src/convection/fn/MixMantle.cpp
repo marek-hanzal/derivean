@@ -1,5 +1,6 @@
 #include "convection/fn/MixMantle.hpp"
 
+#include "convection/fn/ContinueMantle.hpp"
 #include "convection/fn/FaceTransport.hpp"
 #include "interior/fn/ShellGeometry.hpp"
 #include "magma/fn/RefreshMagmaOcean.hpp"
@@ -123,7 +124,7 @@ bool exchanges(mantle::FlowState& state, magma::MagmaOcean& ocean, const sphere:
     return true;
 }
 
-// Time resolution for the isolated mantle. Count material leaving through
+// Activity of the isolated mantle. Count material leaving through
 // each actual face once, including the unresolved counterstream. Include
 // forcing relative to the local gravitational velocity scale even at rest.
 double mixingRate(const mantle::FlowState& state, const magma::MagmaOcean& ocean,
@@ -156,14 +157,34 @@ double mixingRate(const mantle::FlowState& state, const magma::MagmaOcean& ocean
 
 } // namespace
 
-bool mixMantle(magma::MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid, double startAgeSeconds,
-               double durationSeconds, planet::StepProgress* progress) {
+bool mixMantle(magma::MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid, time::SimulationClock confirmed,
+               time::SimulationClock target, MantleContinuation& step, planet::StepProgress* progress) {
+    using namespace time;
+    if (!isFiniteSimulationClock(confirmed) || !isFiniteSimulationClock(target) ||
+        compareSimulationClocks(confirmed, {}) < 0 || compareSimulationClocks(target, confirmed) < 0) {
+        return false;
+    }
+    const bool initial = areSimulationClocksEqual(confirmed, target);
+    if (initial && (step || !areSimulationClocksEqual(confirmed, {}))) {
+        return false;
+    }
     mantle::FlowState state;
     state.progress = progress;
-    const bool initial = durationSeconds == 0;
-    if (!(startAgeSeconds >= 0 && durationSeconds >= 0 && std::isfinite(startAgeSeconds + durationSeconds)) ||
-        !load(state, ocean, grid, initial)) {
+    if (!load(state, ocean, grid, initial)) {
         return false;
+    }
+    if (step) {
+        if (!restoreMantleStep(*step, state, ocean)) {
+            return false;
+        }
+    } else if (!initial) {
+        // Use the same conversion from the solver's specific energy to
+        // extensive energy on first entry and when resuming the first step.
+        const auto depths = ocean.layers.size();
+        for (std::size_t row = 0; row < state.mass.size(); ++row) {
+            ocean.layers[row % depths].portions[row / depths].enthalpyJoules =
+                state.specificEnthalpy[row] * state.mass[row];
+        }
     }
     double fastest = 0.0;
     if (!exchanges(state, ocean, grid, fastest) || !magma::refreshMagmaOcean(ocean, grid)) {
@@ -176,21 +197,41 @@ bool mixMantle(magma::MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid, 
         }
         const double timeScale =
             std::sqrt(grid.planetRadiusMeters / ocean.layers.front().shell.gravityMetersPerSecondSquared);
-        double elapsed = 0;
-        while (elapsed < durationSeconds) {
-            const auto age = startAgeSeconds + elapsed;
-            const double seconds = std::min(durationSeconds - elapsed,
-                                            (age + std::min(timeScale, fastest > 0 ? 1.0 / fastest : timeScale)) / 8.0);
-            if ((progress && progress->cancelled.load()) || !(elapsed + seconds > elapsed) ||
-                !mantle::project(state, ocean, grid, seconds) || !mantle::transport(state, ocean, seconds) ||
-                !exchanges(state, ocean, grid, fastest) || !magma::refreshMagmaOcean(ocean, grid)) {
+        const double scale = timeScale + computeSimulationClockDifferenceSeconds(confirmed, {});
+        const double span = std::log1p(computeSimulationClockDifferenceSeconds(target, confirmed) / scale);
+        auto clock = step ? step->clock : confirmed;
+        while (true) {
+            const double age = computeSimulationClockDifferenceSeconds(clock, {});
+            const double seconds = (age + std::min(timeScale, fastest > 0 ? 1.0 / fastest : timeScale)) / 8.0;
+            const auto next = advanceSimulationClock(clock, seconds);
+            if (!(seconds > 0 && std::isfinite(seconds)) || compareSimulationClocks(next, clock) <= 0 ||
+                (progress && progress->cancelled.load(std::memory_order_relaxed))) {
                 return false;
             }
-            elapsed += seconds;
-            if (progress) {
-                progress->fraction.store(std::log1p(elapsed / (timeScale + startAgeSeconds)) /
-                                         std::log1p(durationSeconds / (timeScale + startAgeSeconds)));
+            // Only a complete physical step can change the next interval.
+            // A request between boundaries samples the same implicit update
+            // from its left endpoint, without committing that sample as a new origin.
+            const bool inside = compareSimulationClocks(target, next) < 0;
+            if (inside && (!step || !areSimulationClocksEqual(clock, step->clock))) {
+                step = retainMantleStep(state, ocean, clock, next);
             }
+            if (areSimulationClocksEqual(clock, target)) {
+                break;
+            }
+            const double interval = inside ? mantleSampleSeconds(target, clock) : seconds;
+            if (!(interval > 0) || !mantle::project(state, ocean, grid, interval) ||
+                !mantle::transport(state, ocean, interval) || !exchanges(state, ocean, grid, fastest) ||
+                !magma::refreshMagmaOcean(ocean, grid)) {
+                return false;
+            }
+            if (progress) {
+                const double elapsed = computeSimulationClockDifferenceSeconds(next, confirmed);
+                progress->fraction.store(inside || span == 0 ? 1.0 : std::min(1.0, std::log1p(elapsed / scale) / span));
+            }
+            if (inside) {
+                break;
+            }
+            clock = next;
         }
         if (!mantle::storeMotion(state, ocean, grid)) {
             return false;

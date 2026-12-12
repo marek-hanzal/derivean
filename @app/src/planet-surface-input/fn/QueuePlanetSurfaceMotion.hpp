@@ -10,8 +10,7 @@
 
 namespace derivean::application {
 
-// A turn is visible immediately. Translation and flight physics still use
-// the ordered commands at their original timestamps.
+// A turn is visible immediately. Physics consumes commands in player time.
 [[nodiscard]] inline engine::surfaceExplorer::SurfaceExplorer requestedSurfacePose(
     const PlanetSurfaceSessionState& session) {
     auto pose = session.explorer;
@@ -39,7 +38,7 @@ inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, std::ui
         session.controls.heldKeys.reset();
     }
     const auto motion = readPlanetSurfaceMotion(session.controls);
-    if (!session.hasLanded || !session.playerStartNanoseconds) {
+    if (!session.hasLanded || !session.runningClock) {
         session.controls.lastSpaceAtNanoseconds = std::numeric_limits<std::uint64_t>::max();
         return;
     }
@@ -52,9 +51,12 @@ inline void queuePlanetSurfaceMotion(PlanetSurfaceSessionState& session, std::ui
         pose.pitchRadians == priorPose.pitchRadians && pose.flying == priorPose.flying) {
         return;
     }
-    auto clock = playerTimeAt(session, timestampNanoseconds);
-    if (compareSimulationClocks(clock, session.motion.confirmed) < 0) {
-        clock = session.motion.confirmed;
+    // Keep sub-tick timing between ordinary frames. This timestamp can
+    // schedule a future input but never authorize the worker to travel there.
+    auto clock = reservedPlayerClock(session);
+    if (!session.advancing && timestampNanoseconds > session.liveOriginNanoseconds) {
+        const auto elapsed = timestampNanoseconds - session.liveOriginNanoseconds;
+        clock = advanceSimulationClock(clock, static_cast<double>(elapsed) / static_cast<double>(SDL_NS_PER_SECOND));
     }
     // SDL is an ordered stream. A late transition follows earlier commands.
     if (!inputs.empty() && compareSimulationClocks(clock, inputs.back().clock) < 0) {

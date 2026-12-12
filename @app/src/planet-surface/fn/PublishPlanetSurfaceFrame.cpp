@@ -95,7 +95,7 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
     const auto pendingStepProgressFraction = session.planetWorker->pendingStepProgressFraction();
     session.inspector->publishPlanetSurfaceOverlay(
         session.navigation.opened, session.controls.lookCaptured, session.runningClock,
-        session.computing && (session.advancing || !session.runningClock), session.failed,
+        session.computing && (session.advancing || !session.runningClock), session.failed || session.playerMotionFailed,
         isPlanetGenerationComplete(session.timeline.confirmedClock),
         session.advancing && isPlanetGenerationComplete(session.timeline.confirmedClock)
             ? computeSimulationClockDifferenceSeconds(session.timeline.targetClock, session.timeline.confirmedClock)

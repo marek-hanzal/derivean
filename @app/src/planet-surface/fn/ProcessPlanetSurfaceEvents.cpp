@@ -69,7 +69,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             if (std::exchange(session.navigation.landingConfirmedByAction, false)) {
                 confirmPlanetLandingAtSite(session.window, *session.inspector, session.navigation, session.controls,
                                            *session.teleport, session.explorer, radiusMeters, session.hasLanded);
-                placePlayerAtCurrentTime(session, event.common.timestamp);
+                placePlayerAtCurrentTime(session);
                 requestedPose = session.explorer;
             }
             if (!wasLanded && session.hasLanded) {
@@ -106,7 +106,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                 *action, session.planetEvents, session.window, session.navigation, session.controls, session.explorer,
                 radiusMeters,
                 input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight))) {
-            placePlayerAtCurrentTime(session, event.common.timestamp);
+            placePlayerAtCurrentTime(session);
             requestedPose = session.explorer;
             if (!session.navigation.opened && session.navigation.sessionStage == PlanetSessionStage::ChooseLanding) {
                 session.hasLanded = true;

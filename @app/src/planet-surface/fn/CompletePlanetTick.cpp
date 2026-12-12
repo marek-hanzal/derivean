@@ -4,6 +4,7 @@
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
+#include "planet-surface/fn/PlanetPacing.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -21,6 +22,7 @@ using namespace simulation::chronology;
 
 void finishRequest(PlanetSurfaceSessionState& session) {
     session.activeGenerationStepStart.reset();
+    session.playerTickPending = false;
     session.computing = session.advancing = false;
 }
 
@@ -46,12 +48,12 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     if (!areSimulationClocksEqual(next.clock, target) || !next.grid || next.grid != session.planetState.grid ||
         next.configuration.seed != session.planetState.configuration.seed || !next.materials ||
         result.inputMaterials != session.planetState.materials ||
-        (mixed && (result.map.grid != next.grid || !areSimulationClocksEqual(next.materials->mixingClock, target) ||
-                   !render::world::coversPlanetGrid(result.map.magmaTemperature, *next.grid) ||
-                   !render::world::coversPlanetGrid(result.map.magmaBuoyancy, *next.grid) ||
-                   !render::world::coversPlanetGrid(result.map.convectiveFlux, *next.grid) ||
-                   !render::world::coversPlanetGrid(result.map.mantleSpeed, *next.grid) ||
-                   !render::world::coversPlanetGrid(result.map.meltFraction, *next.grid))) ||
+        (mixed &&
+         (result.map.grid != next.grid || !render::world::coversPlanetGrid(result.map.magmaTemperature, *next.grid) ||
+          !render::world::coversPlanetGrid(result.map.magmaBuoyancy, *next.grid) ||
+          !render::world::coversPlanetGrid(result.map.convectiveFlux, *next.grid) ||
+          !render::world::coversPlanetGrid(result.map.mantleSpeed, *next.grid) ||
+          !render::world::coversPlanetGrid(result.map.meltFraction, *next.grid))) ||
         !render::world::coversPlanetGrid(result.map.solarIrradiance, *next.grid) ||
         !matchesSolarEnergy(next, result.map.solarEnergy, timeline.confirmedClock)) {
         return false;
@@ -71,6 +73,7 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     const bool generating = !isPlanetGenerationComplete(timeline.confirmedClock);
     const bool enteringLivePlay = generating && isPlanetGenerationComplete(target);
     const bool committed = engine::commitSimulationTick(session.timeline, target, [&]() noexcept {
+        session.playerTargetClock = reservedPlayerClock(session);
         session.navigation = navigation;
         session.planetState = std::move(next);
         if (mixed) {
@@ -95,7 +98,7 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     });
     if (committed && enteringLivePlay) {
         session.runningClock = false;
-        pausePlayerClock(session, SDL_GetTicksNS());
+        pausePlayerClock(session);
     }
     return committed;
 }
@@ -110,7 +113,7 @@ void rejectPlanetTick(PlanetSurfaceSessionState& session) {
     finishRequest(session);
     session.failed = true;
     session.runningClock = false;
-    pausePlayerClock(session, SDL_GetTicksNS());
+    pausePlayerClock(session);
 }
 
 void completePlanetTick(PlanetSurfaceSessionState& session) try {
@@ -127,11 +130,14 @@ void completePlanetTick(PlanetSurfaceSessionState& session) try {
     // Admit it only after that predecessor has actually committed.
     for (std::size_t index = 1; index < results->size() && session.runningClock; ++index) {
         auto& step = (*results)[index];
+        const auto period = planetTickPeriodNanoseconds(session.timeline.confirmedClock);
+        // Landing may have happened since the first reservation.
+        session.playerTickPending = session.hasLanded;
         if (!engine::acceptSimulationTick(session.timeline, step.target) || !publishPlanetTick(session, step)) {
             rejectPlanetTick(session);
             return;
         }
-        ++session.liveTicksIssued;
+        session.liveOriginNanoseconds += period;
     }
     finishRequest(session);
 } catch (const std::exception& failure) {

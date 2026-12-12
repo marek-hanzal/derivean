@@ -12,7 +12,6 @@
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <cmath>
-#include <limits>
 #include <utility>
 
 namespace derivean::simulation::planet {
@@ -81,27 +80,26 @@ std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::Sim
     if (!confirmed.materials) {
         return {};
     }
-    const auto& previous = confirmed.materials->magmaOcean;
-    const auto start = confirmed.materials->mixingClock;
-    const double duration = time::computeSimulationClockDifferenceSeconds(target, start);
-    const double age = time::computeSimulationClockDifferenceSeconds(start, {});
-    if (!std::isfinite(duration) || duration <= 0.0 || time::compareSimulationClocks(start, confirmed.clock) > 0) {
+    const auto& step = confirmed.materials->mantleStep;
+    if (progress && progress->cancelled.load(std::memory_order_relaxed)) {
         return {};
     }
-    // Keep the entire unspent interval on the split clock. No other process
-    // forces the sealed mantle during this relaxation.
-    // Resolve the initial transient at once. Thereafter sample at most
-    // one part per million of local turnover apart, also respecting the
-    // age-based substep limit. See docs/architecture.md, Mantle convection.
-    constexpr double turnoverResolution = 1e-6;
-    const double change = duration * previous.maximumNormalizedMixingRatePerSecond;
-    if (change < std::numeric_limits<double>::epsilon() || (change < turnoverResolution && duration <= age / 8.0)) {
+    if (step && (!time::isFiniteSimulationClock(step->clock) || !time::isFiniteSimulationClock(step->end) ||
+                 time::compareSimulationClocks(step->clock, confirmed.clock) > 0 ||
+                 time::compareSimulationClocks(step->end, confirmed.clock) <= 0)) {
+        return {};
+    }
+    // Sharing is exact. The split clock still advances on every pulse, even
+    // when the binary64 solver would see the identical interval and inputs.
+    const bool sameSample = step && time::compareSimulationClocks(target, step->end) < 0 &&
+                            convection::mantleSampleSeconds(target, step->clock) ==
+                                convection::mantleSampleSeconds(confirmed.clock, step->clock);
+    if (sameSample || (!step && confirmed.materials->magmaOcean.maximumNormalizedMixingRatePerSecond == 0.0)) {
         return evaluatePlanet(confirmed.configuration, confirmed.grid, confirmed.materials, target, &confirmed);
     }
     auto materials = std::make_shared<PlanetMaterials>(*confirmed.materials);
-    materials->mixingClock = target;
     auto& ocean = materials->magmaOcean;
-    if (!convection::mixMantle(ocean, *confirmed.grid, age, duration, progress)) {
+    if (!convection::mixMantle(ocean, *confirmed.grid, confirmed.clock, target, materials->mantleStep, progress)) {
         return {};
     }
     const auto& history = materials->preImpact;

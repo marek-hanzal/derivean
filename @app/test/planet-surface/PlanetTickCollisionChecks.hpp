@@ -113,8 +113,8 @@ inline bool verifySurfaceFreeFall() {
         session.planetState.grid = playerTestGrid(radiusMeters);
         session.explorer.altitudeMeters = 5.0;
         session.hasLanded = true;
-        startPlayerClock(session, 0);
-        if (!runPlayerStep(session, SDL_NS_PER_SECOND / 4)) {
+        session.playerTargetClock = {0.25};
+        if (!runPlayerStep(session)) {
             return false;
         }
         // The worker integrates vertical velocity as doubles across 32 steps, without ground contact.
@@ -140,7 +140,6 @@ inline bool verifyPlacementDuringMotion() {
     session.hasLanded = true;
     session.controls.lookCaptured = true;
     session.runningClock = true;
-    startPlayerClock(session, 0);
     constexpr auto interval = SDL_NS_PER_SECOND / 10;
     for (unsigned index = 0; index < 2; ++index) {
         const auto start = index * interval;
@@ -148,18 +147,20 @@ inline bool verifyPlacementDuringMotion() {
         queuePlanetSurfaceMotion(session, start, session.explorer);
         session.controls.heldKeys.reset();
         queuePlanetSurfaceMotion(session, start + interval, session.explorer);
-        advancePlayerClock(session, start + interval);
+        session.playerTargetClock = {static_cast<double>(start + interval) / SDL_NS_PER_SECOND};
+        session.liveOriginNanoseconds = start + interval;
+        advancePlayerClock(session);
         // The first placement is at the same coordinates. A comparison of
         // positions alone must not allow the old flight or walk to commit.
         session.explorer.chartMeters.x = 50.0 * index;
         const auto destination = session.explorer.chartMeters;
-        placePlayerAtCurrentTime(session, start + interval);
+        placePlayerAtCurrentTime(session);
         if (!collectPlayerStep(session)) {
             return false;
         }
-        advancePlayerClock(session, start + interval - 1);
-        if (worker.pending() || !runPlayerStep(session, start + interval) ||
-            session.explorer.chartMeters != destination || !session.motion.inputs.empty()) {
+        advancePlayerClock(session);
+        if (worker.pending() || session.explorer.chartMeters != destination || !session.motion.inputs.empty() ||
+            !simulation::time::areSimulationClocksEqual(session.motion.confirmed, session.playerTargetClock)) {
             return false;
         }
     }

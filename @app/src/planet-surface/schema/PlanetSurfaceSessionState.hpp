@@ -60,11 +60,11 @@ struct PlanetSurfaceSessionState {
     engine::SimulationTimeline timeline{};
     engine::surfaceExplorer::SurfaceMotionTimeline motion{};
     std::uint64_t playerPlacementRevision = 0;
-    std::optional<std::uint64_t> playerStartNanoseconds;
-    simulation::time::SimulationClock elapsedBeforePlayerRun{};
+    simulation::time::SimulationClock playerTargetClock{};
+    bool playerTickPending = false;
+    bool playerMotionFailed = false;
     std::optional<orbit::DesktopTimeControl> queuedJump;
     std::uint64_t liveOriginNanoseconds = 0;
-    std::uint64_t liveTicksIssued = 0;
     GenerationBenchmarkMetrics benchmark{};
     std::optional<std::chrono::steady_clock::time_point> activeGenerationStepStart{};
 

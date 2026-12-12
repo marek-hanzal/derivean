@@ -11,37 +11,36 @@ namespace derivean::application {
 
 void resetPlayerClock(PlanetSurfaceSessionState& session) {
     session.motion = {};
-    session.playerStartNanoseconds.reset();
-    session.elapsedBeforePlayerRun = {};
+    session.playerTargetClock = {};
+    session.playerTickPending = false;
+    session.playerMotionFailed = false;
 }
 
-void startPlayerClock(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
-    if (!session.hasLanded || session.playerStartNanoseconds) {
-        return;
-    }
-    session.playerStartNanoseconds = nowNanoseconds;
-    // Reconcile keys released during pause at the frozen player time.
-    queuePlanetSurfaceMotion(session, nowNanoseconds, requestedSurfacePose(session));
-}
-
-void pausePlayerClock(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) noexcept {
-    if (session.playerStartNanoseconds) {
-        session.elapsedBeforePlayerRun = playerTimeAt(session, nowNanoseconds);
-        session.playerStartNanoseconds.reset();
-        session.controls.lastSpaceAtNanoseconds = std::numeric_limits<std::uint64_t>::max();
+void discardUnissuedPlayerTime(PlanetSurfaceSessionState& session) noexcept {
+    // When the pacer drops time, keep all transitions in SDL order at the
+    // last reachable instant. A worker can only have read through the paid prefix.
+    const auto limit = reservedPlayerClock(session);
+    auto& inputs = session.motion.inputs;
+    for (auto command = inputs.rbegin(); command != inputs.rend(); ++command) {
+        if (simulation::time::compareSimulationClocks(command->clock, limit) <= 0) {
+            break;
+        }
+        command->clock = limit;
     }
 }
 
-void placePlayerAtCurrentTime(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
-    using namespace simulation::time;
-    // The destination supersedes all travel through the placement event,
-    // even if the new position happens to equal the old one.
+void pausePlayerClock(PlanetSurfaceSessionState& session) noexcept {
+    discardUnissuedPlayerTime(session);
+    session.controls.lastSpaceAtNanoseconds = std::numeric_limits<std::uint64_t>::max();
+}
+
+void placePlayerAtCurrentTime(PlanetSurfaceSessionState& session) {
+    // Placement retires already granted travel only. A pending planet can
+    // still fail, so its reserved endpoint cannot become a confirmed pose.
     ++session.playerPlacementRevision;
+    session.playerMotionFailed = false;
     auto& motion = session.motion;
-    const auto placement = playerTimeAt(session, nowNanoseconds);
-    if (compareSimulationClocks(placement, motion.confirmed) > 0) {
-        motion.confirmed = placement;
-    }
+    motion.confirmed = session.playerTargetClock;
     motion.inputs.clear();
     session.controls.jump = false;
     motion.held = readPlanetSurfaceMotion(session.controls);
@@ -55,10 +54,9 @@ void pollPlayerMotion(PlanetSurfaceSessionState& session) {
     }
     if (result->progress == simulation::time::SimulationProgress::Rejected) {
         std::fprintf(stderr, "[surface] Rejected movement. Pausing at the last confirmed player pose.\n");
-        session.elapsedBeforePlayerRun = session.motion.confirmed;
-        session.playerStartNanoseconds.reset();
-        session.motion.inputs.clear();
-        session.motion.held = {};
+        // Keep the entire uncommitted command queue and its granted target.
+        // Only an explicit resume, placement or reset may retry a failed solve.
+        session.playerMotionFailed = true;
         applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Pause});
         return;
     }
@@ -66,34 +64,27 @@ void pollPlayerMotion(PlanetSurfaceSessionState& session) {
     session.explorer = result->explorer;
 }
 
-void advancePlayerClock(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
+void advancePlayerClock(PlanetSurfaceSessionState& session) {
     using namespace engine::surfaceExplorer;
+    using namespace simulation::time;
     if (!session.hasLanded && session.launchMode == PlanetLaunchMode::GenerationInspector &&
         !session.navigation.opened && session.window) {
         // Tab and MCP can enter the inspector's surface at the existing spawn.
         session.hasLanded = true;
+        queuePlanetSurfaceMotion(session, session.liveOriginNanoseconds, requestedSurfacePose(session));
     }
-    if (!session.hasLanded) {
+    if (!session.hasLanded || session.playerMotionFailed || session.playerWorker->pending()) {
         return;
     }
-    if (session.runningClock && !session.playerStartNanoseconds) {
-        startPlayerClock(session, nowNanoseconds);
-    }
-    if (session.playerWorker->pending() || playerStopped(session)) {
+    const auto target = session.playerTargetClock;
+    const auto& inputs = session.motion.inputs;
+    if (areSimulationClocksEqual(target, session.motion.confirmed) &&
+        (inputs.empty() || compareSimulationClocks(inputs.front().clock, target) > 0)) {
         return;
     }
-    // SDL can timestamp a placement after the frame started. Wait for the
-    // next observation instead of submitting a backwards interval.
-    const auto target = playerTimeAt(session, nowNanoseconds);
-    if (simulation::time::compareSimulationClocks(target, session.motion.confirmed) < 0) {
-        return;
-    }
-    // A render observation never truncates a collision step. Pause seals the
-    // last fractional interval and lets any backlog drain to that exact time.
-    const auto boundary = session.playerStartNanoseconds ? MotionBoundary::Observation : MotionBoundary::TickEndpoint;
     session.playerWorker->request({session.terrain, session.planetState.grid->planetRadiusMeters,
                                    session.playerPlacementRevision, session.explorer,
-                                   beginSurfaceMotion(session.motion), target, boundary});
+                                   beginSurfaceMotion(session.motion), target, MotionBoundary::TickEndpoint});
 }
 
 } // namespace derivean::application

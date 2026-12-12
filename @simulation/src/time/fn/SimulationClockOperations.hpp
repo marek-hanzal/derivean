@@ -65,29 +65,33 @@ inline SimulationClock advanceSimulationClock(const SimulationClock& clock, doub
     if (!isFiniteSimulationClock(clock) || !std::isfinite(deltaSeconds) || deltaSeconds == 0.0) {
         return clock;
     }
-    SimulationClock updatedClock = clock;
+    auto base = clock;
+    double increment = deltaSeconds;
     if (std::abs(deltaSeconds) >= kMacroEpochAdvanceThresholdSeconds) {
-        const SimulationClock foldedEpoch = computeErrorFreeSum(updatedClock.epochSeconds, deltaSeconds);
-        if (std::isfinite(foldedEpoch.epochSeconds) && std::isfinite(foldedEpoch.localSeconds)) {
-            updatedClock.epochSeconds = foldedEpoch.epochSeconds;
-            updatedClock.localSeconds += foldedEpoch.localSeconds;
-        } else {
-            // If epochSeconds + deltaSeconds would overflow before opposite-sign localSeconds cancels it,
-            // fold through localSeconds first so representable sums like {DBL_MAX, -2^971} + 2^971 stay finite.
-            updatedClock.localSeconds += deltaSeconds;
+        const auto folded = computeErrorFreeSum(clock.epochSeconds, deltaSeconds);
+        if (std::isfinite(folded.epochSeconds) && std::isfinite(folded.localSeconds)) {
+            base.epochSeconds = folded.epochSeconds;
+            increment = folded.localSeconds;
         }
-    } else {
-        if (std::abs(updatedClock.localSeconds) >= kLocalClockRolloverThresholdSeconds) {
-            updatedClock = computeErrorFreeSum(updatedClock.epochSeconds, updatedClock.localSeconds);
-        }
-        updatedClock.localSeconds += deltaSeconds;
+        // On epoch overflow, add through the offset first so a cancelling
+        // term such as {DBL_MAX, -2^971} + 2^971 still gives a finite sum.
+    } else if (std::abs(clock.localSeconds) >= kLocalClockRolloverThresholdSeconds) {
+        base = normalizeSimulationClock(clock);
     }
-    if (std::abs(updatedClock.localSeconds) >= kLocalClockRolloverThresholdSeconds) {
-        const SimulationClock rolledClock = computeErrorFreeSum(updatedClock.epochSeconds, updatedClock.localSeconds);
-        updatedClock.epochSeconds = rolledClock.epochSeconds;
-        updatedClock.localSeconds = rolledClock.localSeconds;
+
+    // A partition may need more than 53 bits even when its final endpoint
+    // is exact. Keep the rounding error of both short and geological pulses.
+    const auto local = computeErrorFreeSum(base.localSeconds, increment);
+    if (local.localSeconds == 0.0 && std::abs(local.epochSeconds) < kLocalClockRolloverThresholdSeconds &&
+        std::abs(base.epochSeconds) >= std::abs(local.epochSeconds)) {
+        return {base.epochSeconds, local.epochSeconds};
     }
-    return updatedClock;
+    const auto total = computeErrorFreeSum(base.epochSeconds, local.epochSeconds);
+    const auto corrected = computeErrorFreeSum(total.epochSeconds, total.localSeconds + local.localSeconds);
+    // Keep the first day's elapsed seconds in the local lane.
+    return std::abs(corrected.epochSeconds) < kLocalClockRolloverThresholdSeconds
+               ? SimulationClock{corrected.localSeconds, corrected.epochSeconds}
+               : corrected;
 }
 
 // Returns the signed elapsed duration (endClock - startClock) [s] with full local precision even

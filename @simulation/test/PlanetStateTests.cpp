@@ -14,26 +14,65 @@
 namespace derivean::simulation::test {
 
 namespace {
-void checkDeferredMixing(int& failures, const planet::PlanetState& initial) {
-    // Each tick alone is below the resolution bound. Together they cross it.
-    const double rate = initial.materials->magmaOcean.maximumNormalizedMixingRatePerSecond;
-    if (!(rate > 0.0 && std::isfinite(rate))) {
-        requireSimulationCondition(failures, false, "Active test mantle has a finite rate");
+bool sameMantle(const planet::PlanetState& first, const planet::PlanetState& second) {
+    const auto& left = first.materials->magmaOcean;
+    const auto& right = second.materials->magmaOcean;
+    if (left.layers.size() != right.layers.size() || left.elements != right.elements ||
+        left.enthalpyJoules != right.enthalpyJoules || !time::areSimulationClocksEqual(first.clock, second.clock)) {
+        return false;
+    }
+    for (std::size_t depth = 0; depth < left.layers.size(); ++depth) {
+        const auto& former = left.layers[depth];
+        const auto& latter = right.layers[depth];
+        if (former.lateralKilogramsPerSecond != latter.lateralKilogramsPerSecond ||
+            former.cells.size() != latter.cells.size() || former.portions.size() != latter.portions.size()) {
+            return false;
+        }
+        for (std::size_t column = 0; column < former.cells.size(); ++column) {
+            const auto& original = former.cells[column];
+            const auto& other = latter.cells[column];
+            if (original.innerFaceOutwardKilogramsPerSecond != other.innerFaceOutwardKilogramsPerSecond ||
+                original.dynamicPressurePascals != other.dynamicPressurePascals ||
+                original.temperatureKelvin != other.temperatureKelvin ||
+                former.portions[column].elements != latter.portions[column].elements ||
+                former.portions[column].enthalpyJoules != latter.portions[column].enthalpyJoules ||
+                former.portions[column].meltFraction != latter.portions[column].meltFraction) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void checkContinuation(int& failures, const planet::PlanetState& initial) {
+    const auto first = planet::advancePlanet(initial, {0, 0.125});
+    if (!first || !first->materials->mantleStep) {
+        requireSimulationCondition(failures, false, "Active mantle keeps its physical step at a partial pulse");
         return;
     }
-    const double interval = 0.75 * std::numeric_limits<double>::epsilon() / rate;
-    const auto first = planet::advancePlanet(initial, time::advanceSimulationClock(initial.clock, interval));
-    if (!first || first->materials != initial.materials) {
-        requireSimulationCondition(failures, false, "A sub-resolution tick retains the unspent interval");
-        return;
-    }
-    const auto target = time::advanceSimulationClock(first->clock, interval);
-    const auto second = planet::advancePlanet(*first, target);
+    const auto step = first->materials->mantleStep;
+    const auto middle = planet::advancePlanet(*first, {0, 0.5});
     requireSimulationCondition(failures,
-                               second && second->materials != first->materials &&
-                                   time::areSimulationClocksEqual(second->materials->mixingClock, target) &&
-                                   time::areSimulationClocksEqual(first->materials->mixingClock, initial.clock),
-                               "Mixing consumes the accumulated simulation interval once");
+                               middle && middle->materials->mantleStep == step &&
+                                   middle->materials->magmaOcean.layers.front().lateralKilogramsPerSecond !=
+                                       first->materials->magmaOcean.layers.front().lateralKilogramsPerSecond,
+                               "Two instants sample distinct streams on the same step");
+    const auto boundary = planet::advancePlanet(*first, step->end);
+    const auto target = time::advanceSimulationClock(step->end, 0.5);
+    const auto direct = planet::advancePlanet(initial, target);
+    const auto crossed = middle ? planet::advancePlanet(*middle, target) : std::nullopt;
+    const auto resumed = boundary ? planet::advancePlanet(*boundary, target) : std::nullopt;
+    requireSimulationCondition(failures,
+                               direct && crossed && resumed && sameMantle(*direct, *crossed) &&
+                                   sameMantle(*direct, *resumed) && direct->materials->mantleStep &&
+                                   time::areSimulationClocksEqual(direct->materials->mantleStep->clock, step->end),
+                               "A cut inside or exactly on a solver step preserves the whole mantle");
+    planet::StepProgress cancelled;
+    cancelled.cancelled.store(true);
+    requireSimulationCondition(failures,
+                               !planet::advancePlanet(*first, target, &cancelled) &&
+                                   first->materials->mantleStep == step && !initial.materials->mantleStep,
+                               "Cancellation cannot mutate the published continuation");
 }
 
 void checkIncidentPower(int& failures, const planet::PlanetState& state) {
@@ -114,7 +153,7 @@ int runPlanetStateTests() {
     if (!initial || !alternate) {
         return failures;
     }
-    checkDeferredMixing(failures, *alternate);
+    checkContinuation(failures, *alternate);
     for (const auto* state : {&*initial, &*alternate}) {
         const auto afterTick = planet::advancePlanet(*state, {1.0});
         requireSimulationCondition(
@@ -137,28 +176,18 @@ int runPlanetStateTests() {
     // lifetime is exercised in the game, outside the CPU test suite.
     auto before = *alternate;
     before.clock = time::advanceSimulationClock(chronology::planetGenerationEnd, -0.25);
-    auto materials = std::make_shared<planet::PlanetMaterials>(*before.materials);
-    materials->mixingClock = before.clock;
-    before.materials = std::move(materials);
     const auto end = planet::advancePlanet(before, chronology::planetGenerationEnd);
     requireSimulationCondition(failures,
                                end && end->grid == before.grid && time::areSimulationClocksEqual(initial->clock, {}) &&
                                    time::areSimulationClocksEqual(end->clock, chronology::planetGenerationEnd),
                                "Read-only origin, one shared grid, exact generation boundary");
     if (end) {
-        // The isolated mantle can share a snapshot across short pulses.
-        // Combined turnover crosses the sampling threshold on the second.
-        const double interval = 0.75e-6 / end->materials->magmaOcean.maximumNormalizedMixingRatePerSecond;
-        const auto first = planet::advancePlanet(*end, time::advanceSimulationClock(end->clock, interval));
-        const auto target = time::advanceSimulationClock(end->clock, 2 * interval);
+        const auto first = planet::advancePlanet(*end, time::advanceSimulationClock(end->clock, 1.0 / 128));
+        const auto target = time::advanceSimulationClock(end->clock, 0.125);
         const auto combined = first ? planet::advancePlanet(*first, target) : std::nullopt;
-        const auto direct = planet::advancePlanet(*end, target);
-        requireSimulationCondition(failures,
-                                   first && first->materials == end->materials && combined && direct &&
-                                       time::areSimulationClocksEqual(combined->materials->mixingClock, target) &&
-                                       combined->materials->magmaOcean.layers.front().lateralKilogramsPerSecond ==
-                                           direct->materials->magmaOcean.layers.front().lateralKilogramsPerSecond,
-                                   "Accumulated material time gives the same flow as a single update");
+        const auto direct = planet::advancePlanet(before, target);
+        requireSimulationCondition(failures, combined && direct && sameMantle(*combined, *direct),
+                                   "Subsecond observations preserve the same mantle at a geological epoch");
         checkIncidentPower(failures, *end);
         checkIncidentEnergy(failures, *end);
         const time::SimulationClock live{end->clock.epochSeconds, 0.25};
