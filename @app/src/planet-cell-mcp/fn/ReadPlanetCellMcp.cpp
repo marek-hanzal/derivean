@@ -53,8 +53,8 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
 
     const auto& cellDirection = grid.cellDirections[resolvedCellIndex];
     const double depth = lookup.depthMeters.value_or(context.depthMeters);
-    auto volume = simulation::planet::describeVolume(grid, queryDirection, depth, lookup.horizontalRefinements,
-                                                     lookup.depthRefinements);
+    auto volume = simulation::planet::describeVolume(*state.materials, queryDirection, depth,
+                                                     lookup.horizontalRefinements, lookup.depthRefinements);
     if (volume.is_null()) {
         return {{}, std::string("Invalid depth or refinement count for this grid.")};
     }

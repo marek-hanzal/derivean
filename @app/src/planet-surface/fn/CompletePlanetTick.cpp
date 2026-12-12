@@ -3,6 +3,7 @@
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface/fn/PlanetPacing.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
@@ -57,6 +58,11 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         return false;
     }
 
+    if (materialsChanged && (result.map.inventory != next.materials->inventory ||
+                             !render::world::setVolumeDepth(result.map, session.surfaceMap.volumeDepthMeters))) {
+        return false;
+    }
+
     // Use the camera as it is now, including input received during the computation.
     auto navigation = session.navigation;
     if (navigation.opened) {
@@ -76,6 +82,8 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         session.planetState = std::move(next);
         if (materialsChanged) {
             // The grid is unchanged. Keep the volume slice selected while the worker was running.
+            session.surfaceMap.inventory = std::move(result.map.inventory);
+            session.surfaceMap.specificEnthalpy = std::move(result.map.specificEnthalpy);
             session.surfaceMap.magmaTemperature = std::move(result.map.magmaTemperature);
             session.surfaceMap.magmaBuoyancy = std::move(result.map.magmaBuoyancy);
             session.surfaceMap.meltFraction = std::move(result.map.meltFraction);

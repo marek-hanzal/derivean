@@ -1,0 +1,42 @@
+#pragma once
+
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+
+#include <RmlUi/Core/Core.h>
+#include <format>
+
+namespace derivean::application::test {
+
+template <typename ElementLookup>
+[[nodiscard]] inline bool verifyMaterialOverlay(ui::DiagnosticHud& hud, Rml::Context& context,
+                                                render::world::PlanetSurfaceMap& map, std::size_t selectedCell,
+                                                const ElementLookup& element) {
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    hud.publishPlanetMap(true, Mode::SpecificEnthalpy, map, selectedCell);
+    context.Update();
+    if (!element("material-unavailable")->IsVisible(true) ||
+        !element("material-unavailable-message")->GetInnerRML().starts_with("Gas") ||
+        !element("volume-depth-controls")->IsVisible(true) || !render::world::setVolumeDepth(map, 750.) ||
+        !render::world::coversPlanetGrid(map.specificEnthalpy, *map.grid)) {
+        return false;
+    }
+    hud.publishPlanetMap(true, Mode::SpecificEnthalpy, map, selectedCell);
+    context.Update();
+    if (!element("material-reading")->IsVisible(true) || element("material-unavailable")->IsVisible(true) ||
+        element("surface-map-minimum")->GetInnerRML() != std::format("{:.0f} J/kg", map.specificEnthalpy.minimum) ||
+        element("surface-map-maximum")->GetInnerRML() != std::format("{:.0f} J/kg", map.specificEnthalpy.maximum) ||
+        element("surface-map-here")->GetInnerRML() !=
+            std::format("Cell {} · {:.0f} J/kg", selectedCell, map.specificEnthalpy.values[selectedCell]) ||
+        !render::world::setVolumeDepth(map, map.grid->planetRadiusMeters)) {
+        return false;
+    }
+    hud.publishPlanetMap(true, Mode::SpecificEnthalpy, map, selectedCell);
+    context.Update();
+    return element("material-unavailable")->IsVisible(true) &&
+           element("material-unavailable-message")->GetInnerRML().starts_with("Metal") &&
+           render::world::setVolumeDepth(map, 0.);
+}
+
+} // namespace derivean::application::test

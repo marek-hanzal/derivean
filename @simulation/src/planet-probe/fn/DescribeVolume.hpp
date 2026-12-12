@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-probe/fn/DescribeMaterial.hpp"
 #include "world-face/fn/FaceParts.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 
@@ -7,18 +8,11 @@
 
 namespace derivean::simulation::planet {
 
-[[nodiscard]] inline nlohmann::json describeAddress(const world::VolumeAddress& address) {
-    return {{"block", address.block},
-            {"root", address.root},
-            {"offset", address.offset},
-            {"horizontalLevel", address.horizontalLevel},
-            {"depthLevel", address.depthLevel}};
-}
-
 // Refinements are private to the query. Adjacent leaves remain at their original resolution.
-[[nodiscard]] inline nlohmann::json describeVolume(const world::WorldGrid& grid, const world::Vector3Double& direction,
-                                                   double depthMeters, unsigned horizontalRefinements = 0,
-                                                   unsigned depthRefinements = 0) {
+[[nodiscard]] inline nlohmann::json describeVolume(const PlanetMaterials& materials,
+                                                   const world::Vector3Double& direction, double depthMeters,
+                                                   unsigned horizontalRefinements = 0, unsigned depthRefinements = 0) {
+    const auto& grid = *materials.inventory->grid;
     if (horizontalRefinements > world::maximumRefinements || depthRefinements > world::maximumRefinements) {
         return nullptr;
     }
@@ -62,17 +56,7 @@ namespace derivean::simulation::planet {
             {"outerBoundaryRadiusMeters", grid.outerRadiusMeters},
             {"panelWidth", grid.panelWidth},
             {"faceParts", std::move(faces)},
-            {"materialProfile", nullptr}};
-}
-
-[[nodiscard]] inline nlohmann::json describeVolume(const world::WorldGrid& grid, std::uint32_t surfaceCellIndex,
-                                                   double depthMeters, unsigned horizontalRefinements = 0,
-                                                   unsigned depthRefinements = 0) {
-    if (surfaceCellIndex >= grid.totalCellCount) {
-        return nullptr;
-    }
-    return describeVolume(grid, grid.cellDirections[surfaceCellIndex], depthMeters, horizontalRefinements,
-                          depthRefinements);
+            {"materialProfile", describeMaterial(materials, sample->address)}};
 }
 
 } // namespace derivean::simulation::planet

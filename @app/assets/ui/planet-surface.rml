@@ -147,6 +147,7 @@
                     <button id="overlay-solar-irradiance" class="time-jump-button map-layer-button">Solar irradiance</button>
                     <button id="overlay-solar-energy" class="time-jump-button map-layer-button">Solar energy · last step</button>
                     <button id="overlay-cell-area" class="time-jump-button map-layer-button">Cell area</button>
+                    <button id="overlay-specific-enthalpy" class="time-jump-button map-layer-button">Specific enthalpy</button>
                     <button id="overlay-cell-volume" class="time-jump-button map-layer-button">Cell volume</button>
                     <div id="volume-depth-controls" style="display: none;">
                         <div class="planet-input-options">
@@ -179,6 +180,12 @@
             </div>
             <div class="metric-label">Advance by one mean solar day or less to see the energy for that step.</div>
         </div>
+        <div id="material-unavailable" class="diagnostic-card surface-map-scale">
+            <div class="panel-heading simulation-time-heading">
+                <span>Specific enthalpy</span><span id="material-unavailable-depth" class="metric-value"></span>
+            </div>
+            <div id="material-unavailable-message" class="metric-label"></div>
+        </div>
         <div id="surface-map-scale" class="diagnostic-card surface-map-scale">
             <div class="panel-heading simulation-time-heading">
                 <span id="surface-map-scale-title"></span><span id="surface-map-range" class="metric-value"></span>
@@ -190,6 +197,11 @@
                 <span id="surface-map-minimum" class="metric-value"></span>
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
+            </div>
+            <div id="material-reading" style="display: none;">
+                <div id="material-summary" class="metric-value"></div>
+                <div id="material-composition" class="metric-label"></div>
+                <div id="material-origin" class="metric-label"></div>
             </div>
         </div>
         <div id="planet-generation-banner" class="diagnostic-card planet-generation-banner" style="display: none;">

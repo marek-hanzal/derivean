@@ -117,7 +117,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.surfaceMap = render::world::buildPlanetSurfaceMap(
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
         session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
-        &session.planetState.materials->magmaOcean);
+        session.planetState.materials.get());
     if (!render::world::coversPlanetGrid(session.surfaceMap.cellVolume, *session.planetState.grid)) {
         std::fprintf(stderr, "[surface] Could not sample the world volume grid.\n");
         return 1;

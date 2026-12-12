@@ -1,6 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
+#include "planet-map-inspector/fn/PublishMaterialReading.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
@@ -34,6 +35,8 @@ std::string formatCellValue(Mode mode, double value) {
         return std::format("{:.1f} K", value);
     case Mode::MagmaBuoyancy:
         return std::format("{:+.3g} m/s²", value);
+    case Mode::SpecificEnthalpy:
+        return std::format("{:.0f} J/kg", value);
     case Mode::CellVolume:
         return std::format("{:.5g} km³", value * 1.0e-9);
     case Mode::MeltFraction:
@@ -68,7 +71,14 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("surface-map-panels", navigationOpen);
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
     setElementVisibility("surface-map-scale", navigationOpen && layer);
-    setElementVisibility("volume-depth-controls", navigationOpen && mode == Mode::CellVolume && layer);
+    const bool showsMaterial = navigationOpen && mode == Mode::SpecificEnthalpy;
+    setElementVisibility("volume-depth-controls",
+                         showsMaterial || (navigationOpen && mode == Mode::CellVolume && layer));
+    setElementVisibility("material-reading", showsMaterial && layer);
+    setElementVisibility("material-unavailable", showsMaterial && !layer);
+    if (showsMaterial) {
+        publishMaterialReading(document, map, localCellIndex);
+    }
     setElementVisibility("solar-energy-unavailable", navigationOpen && mode == Mode::SolarEnergy && !layer);
     if (!navigationOpen) {
         return;
@@ -102,8 +112,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
                                  temperature ? lowerBound : lowerBound * 100.0);
         setDocumentElementNumber(document, "surface-map-maximum", temperature ? "%.1f K" : "%.0f%%",
                                  temperature ? upperBound : upperBound * 100.0);
-    } else if (mode == Mode::CellVolume) {
-        setDocumentElementText(document, "surface-map-scale-title", "Grid cell volume");
+    } else if (mode == Mode::CellVolume || mode == Mode::SpecificEnthalpy) {
+        setDocumentElementText(document, "surface-map-scale-title",
+                               showsMaterial ? "Specific enthalpy" : "Grid cell volume");
         setDocumentElementNumber(document, "surface-map-range",
                                  map.volumeDepthMeters < 0.0 ? "Height %.0f m" : "Depth %.0f m",
                                  std::abs(map.volumeDepthMeters));

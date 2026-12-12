@@ -5,6 +5,7 @@
 #include "impact/schema/ImpactBudget.hpp"
 #include "interior/schema/LiquidCore.hpp"
 #include "magma/schema/MagmaOcean.hpp"
+#include "world-material/schema/MaterialInventory.hpp"
 
 namespace derivean::simulation::planet {
 
@@ -14,6 +15,7 @@ struct PlanetMaterials {
     impact::ImpactBudget impactBudget;
     interior::LiquidCore liquidCore{};
     atmosphere::InitialAtmosphere atmosphere;
+    std::shared_ptr<const world::MaterialInventory> inventory;
     magma::MagmaOcean magmaOcean;
 };
 

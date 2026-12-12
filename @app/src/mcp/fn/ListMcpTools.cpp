@@ -76,6 +76,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
             "magma-temperature and melt-fraction show the current magma potential temperature and melt fraction. "
+            "specific-enthalpy samples local silicate potential enthalpy in J/kg at depthMeters. "
             "cell-volume samples the world grid at depthMeters along each surface cell center ray (km³). "
             "magma-buoyancy shows top mantle radial buoyancy (m/s², positive outward). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
@@ -106,7 +107,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "game_get_planet_cell",
             "Inspect a surface cell and four neighbors. Volume geometry, faces and adjacent cells appear under "
             "volume at the selected depth. Coordinates sample the exact ray. An index samples the cell center "
-            "as on the map. Refinements affect only the volume query. Gas inventory is column-integrated. "
+            "as on the map. volume.materialProfile reports local portions, kg, J and J/kg. A refined query "
+            "returns the containing volume's stock and ownerAddress. An unavailable profile is distinct from empty "
+            "space. Gas inventory is column-integrated. "
             "Solar irradiance (W/m²) and last-step energy (J/m²) precede atmosphere and eclipses. "
             "Solar energy is null when solarEnergyIntervalSeconds is null. "
             "The column includes initial inventories in atmosphereColumn and interiorLayers to the core boundary. "

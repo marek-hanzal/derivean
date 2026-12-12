@@ -6,6 +6,8 @@
 #include "planet/fn/AssemblePlanet.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
+#include "world-material/fn/Inventory.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -72,6 +74,11 @@ void checkHorizontalSplit(int& failures, const planet::PlanetInterior& solution,
         }
         children[parent].push_back(cell);
     }
+    const auto portionAt = [](const planet::PlanetAssembly& assembly, std::size_t depth, std::uint32_t cell) {
+        const auto radial = assembly.materials->magmaOcean.layers[depth].radialIndex;
+        const auto address = world::columnAddress(*assembly.grid, radial, cell);
+        return world::materialAt(*assembly.materials->inventory, address).portions.front();
+    };
     double areaError = 0.0;
     double massError = 0.0;
     double heatError = 0.0;
@@ -86,13 +93,13 @@ void checkHorizontalSplit(int& failures, const planet::PlanetInterior& solution,
         }
         areaError = std::max(areaError, std::abs(area / coarse.grid->cellAreasSquareMeters[parent] - 1.0));
         for (std::size_t depth = 0; depth < coarse.materials->magmaOcean.layers.size(); ++depth) {
-            const auto& original = coarse.materials->magmaOcean.layers[depth].portions[parent];
-            const double originalMass = std::accumulate(original.elements.begin(), original.elements.end(), 0.0);
+            const auto& original = portionAt(coarse, depth, parent);
+            const double originalMass = original.massKilograms;
             double mass = 0.0;
             double heat = 0.0;
             for (auto child : children[parent]) {
-                const auto& portion = fine->materials->magmaOcean.layers[depth].portions[child];
-                mass += std::accumulate(portion.elements.begin(), portion.elements.end(), 0.0);
+                const auto& portion = portionAt(*fine, depth, child);
+                mass += portion.massKilograms;
                 heat += portion.enthalpyJoules;
             }
             massError = std::max(massError, std::abs(mass / originalMass - 1.0));

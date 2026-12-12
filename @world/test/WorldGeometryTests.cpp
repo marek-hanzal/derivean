@@ -90,6 +90,15 @@ void checkSubdivision(int& failures, const WorldGrid& grid, const VolumeAddress&
         }
     }
     const double original = volumeCubicMeters(grid, parent);
+    for (unsigned half = 0; half < 2; ++half) {
+        const auto slice = childVolume(parent, Division::Depth, half);
+        double integrated = 0.;
+        for (unsigned quadrant = 0; quadrant < 4; ++quadrant) {
+            integrated += volumeCubicMeters(grid, childVolume(slice, Division::Horizontal, quadrant));
+        }
+        requireSimulationNear(failures, "Depth slice agrees with four horizontal cuts", volumeCubicMeters(grid, slice),
+                              integrated, original * 2.e-13, "m³");
+    }
     requireSimulationNear(failures, "Children partition parent", total, original, original * 2.e-13, "m³");
     for (const auto& face : faceParts(grid, {}, parent)) {
         if (!face.neighbor) {
@@ -206,6 +215,7 @@ int runWorldGeometryTests() {
     checkSubdivision(failures, *grid, {centerBlock, {2, 0, 2}});
     checkSubdivision(failures, *grid, {3, {0, 2, 0}});
     checkSubdivision(failures, *grid, {5, {2, 0, 3}});
+    checkSubdivision(failures, *grid, columnAddress(*grid, grid->transitionIntervals, grid->totalCellCount - 1));
     checkPointQueries(failures, *grid);
     return failures;
 }

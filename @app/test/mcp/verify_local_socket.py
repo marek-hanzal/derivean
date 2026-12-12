@@ -125,7 +125,7 @@ def verify_frames(binary, headless):
             assert "game_screenshot" in tools
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
             assert set(layers) == {"cell-area", "natural-surface", "solar-irradiance", "solar-energy",
-                                   "magma-temperature", "magma-buoyancy", "cell-volume", "melt-fraction"}
+                                   "magma-temperature", "magma-buoyancy", "cell-volume", "specific-enthalpy", "melt-fraction"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
             assert window_count(process) == int(not headless)

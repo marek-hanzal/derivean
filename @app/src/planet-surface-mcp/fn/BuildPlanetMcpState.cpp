@@ -7,6 +7,7 @@
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
+#include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet-session/fn/PlanetSessionStageName.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -16,6 +17,7 @@
 #include <limits>
 #include <numeric>
 #include <string>
+#include <utility>
 
 namespace derivean::application {
 
@@ -33,6 +35,11 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const auto& liquidCore = input.materials.liquidCore;
     const auto& atmosphere = input.materials.atmosphere;
     const auto& magmaOcean = input.materials.magmaOcean;
+    const auto volumeSample =
+        world::sampleVolume(input.grid, {}, input.grid.cellDirections.at(input.probedCell.gridCellIndex),
+                            input.probedCell.volumeDepthMeters);
+    auto materialProfile = volumeSample ? simulation::planet::describeMaterial(input.materials, volumeSample->address)
+                                        : nlohmann::json(nullptr);
     const auto& probedMagma = magmaOcean.cells[input.probedCell.gridCellIndex];
     const auto& moon = input.skyObservation.moon;
     const auto& lunarPosition = input.astronomy.moon.earthCenteredPositionMeters;
@@ -125,6 +132,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"gridCellAreaSquareKilometers", input.probedCell.gridCellAreaSquareKilometers},
             {"gridCellVolumeCubicMeters", input.probedCell.gridCellVolumeCubicMeters},
             {"volumeDepthMeters", input.probedCell.volumeDepthMeters},
+            {"materialProfile", std::move(materialProfile)},
             {"incidentSolarIrradianceWattsPerSquareMeter", input.probedCell.incidentSolarIrradianceWattsPerSquareMeter},
             {"incidentSolarEnergyJoulesPerSquareMeter", input.probedCell.incidentSolarEnergyJoulesPerSquareMeter},
             {"silicateMassKilograms", input.probedCell.silicateMassKilograms},

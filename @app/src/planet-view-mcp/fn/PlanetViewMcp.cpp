@@ -35,8 +35,8 @@ json planetViewProperties() {
             {"grid", {{"type", "boolean"}}},
             {"depthMeters",
              {{"type", "number"},
-              {"description",
-               "Cell volume sample depth from the reference surface. Negative above it, positive toward the center."}}},
+              {"description", "Volume and specific enthalpy sample depth from the reference surface. Negative above "
+                              "it, positive toward the center."}}},
             {"hudVisible", {{"type", "boolean"}}}};
 }
 

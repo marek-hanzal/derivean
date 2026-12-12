@@ -80,7 +80,8 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     }
     if (uploadedGrid_ == regionalMap->grid && regionalMap->visualRevision != 0U &&
         uploadedVisualRevision_ == regionalMap->visualRevision && uploadedMapMode_ == mapMode &&
-        (mapMode != Mode::CellVolume || uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters)) {
+        ((mapMode != Mode::CellVolume && mapMode != Mode::SpecificEnthalpy) ||
+         uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters)) {
         return true;
     }
 

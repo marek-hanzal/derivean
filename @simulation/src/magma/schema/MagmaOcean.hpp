@@ -7,10 +7,9 @@
 
 namespace derivean::simulation::magma {
 
-// One confirmed or private candidate inventory. Summaries are
-// computed from the actual cells and use silicate mass as the weight.
+// Derived observations. Material stocks are owned by the world snapshot.
 struct MagmaOcean {
-    std::vector<MantleLayer> layers;   // Material owners, surface to core.
+    std::vector<MantleLayer> layers;   // Pressure and thermal readings, surface to core.
     std::vector<MagmaOceanCell> cells; // Column reductions for the map and MCP.
     double referencePotentialTemperatureKelvin = 0.0;
     double upperLayerDepthMeters = 0.0;

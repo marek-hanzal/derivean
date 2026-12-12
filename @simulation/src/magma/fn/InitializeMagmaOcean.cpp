@@ -1,9 +1,10 @@
 #include "magma/fn/InitializeMagmaOcean.hpp"
 
 #include "impact/fn/ProjectHeating.hpp"
-#include "interior/fn/ShellGeometry.hpp"
 #include "magma/fn/ConservesMantleInventory.hpp"
 #include "magma/fn/RefreshMagmaOcean.hpp"
+#include "magma/fn/SilicateInventory.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -39,10 +40,12 @@ std::optional<Moments> angularProjection(const world::WorldGrid& grid, const mat
 
 } // namespace
 
-std::optional<MagmaOcean> initializeMagmaOcean(const world::WorldGrid& grid, const chemistry::ElementMasses& elements,
+std::optional<MagmaOcean> initializeMagmaOcean(world::MaterialInventory& inventory,
+                                               const chemistry::ElementMasses& elements,
                                                const interior::MantleProfile& profile,
                                                const formation::PreImpactState& contact,
                                                const impact::ImpactBudget& budget) {
+    const auto& grid = *inventory.grid;
     const auto polygons = angularProjection(grid, contact.contactNormal);
     const double mantleMass = std::accumulate(elements.begin(), elements.end(), 0.0);
     if (!polygons || profile.shells.empty() || !(profile.shells.back().innerPressurePascals <= 140.0e9) ||
@@ -58,7 +61,16 @@ std::optional<MagmaOcean> initializeMagmaOcean(const world::WorldGrid& grid, con
     Moments radial;
     radial.reserve(profile.shells.size());
     double weightedMass = 0.0;
+    if (profile.shells.size() >= grid.sphericalRadiiMeters.size()) {
+        return {};
+    }
     for (const auto& shell : profile.shells) {
+        // Assembly copies these radii directly. Every material volume must match its pressure interval.
+        const auto outer = profile.shells.size() - radial.size();
+        if (grid.sphericalRadiiMeters[outer] != shell.outerRadiusMeters ||
+            grid.sphericalRadiiMeters[outer - 1] != shell.innerRadiusMeters) {
+            return {};
+        }
         const auto moments =
             impact::shellHeating(contact.angleRadians, shell.innerRadiusMeters / grid.planetRadiusMeters,
                                  shell.outerRadiusMeters / grid.planetRadiusMeters);
@@ -80,26 +92,23 @@ std::optional<MagmaOcean> initializeMagmaOcean(const world::WorldGrid& grid, con
         auto& layer = ocean.layers.emplace_back();
         const auto& shell = profile.shells[depth];
         layer.shell = shell;
-        layer.cells.reserve(grid.totalCellCount);
-        layer.portions.reserve(grid.totalCellCount);
-        for (std::size_t index = 0; index < grid.totalCellCount; ++index) {
-            const double mass =
-                interior::cellVolumeCubicMeters(shell, grid, index) * shell.referenceDensityKilogramsPerCubicMeter;
+        layer.radialIndex = grid.transitionIntervals + static_cast<std::uint32_t>(profile.shells.size() - 1 - depth);
+        for (std::uint32_t index = 0; index < grid.totalCellCount; ++index) {
+            const auto address = world::columnAddress(grid, layer.radialIndex, index);
+            const double mass = world::volumeCubicMeters(grid, address) * shell.referenceDensityKilogramsPerCubicMeter;
             const double gain = heatingScale * impact::heatingWeight(radial[depth], (*polygons)[index]);
             const double enthalpy = mass * (budget.inheritedEnthalpyJoulesPerKilogram + gain);
             if (!(gain >= 0.0)) {
                 return {};
             }
-            auto& portion = layer.portions.emplace_back();
-            const double share = mass / mantleMass;
-            for (std::size_t element = 0; element < elements.size(); ++element) {
-                portion.elements[element] = elements[element] * share;
+            const world::MaterialContribution contribution{retainedSilicateIdentity(),
+                                                           {mass, enthalpy, {}, 0, 0, address}};
+            if (!world::assignMaterial(inventory, address, std::span(&contribution, 1))) {
+                return {};
             }
-            portion.enthalpyJoules = enthalpy;
-            layer.cells.push_back({index, 1, 0.0, 0.0, 0.0, mass * gain});
         }
     }
-    if (!refreshMagmaOcean(ocean, grid) || !conservesMantleInventory(ocean, elements, budget)) {
+    if (!refreshMagmaOcean(ocean, inventory) || !conservesMantleInventory(ocean, elements, budget)) {
         return {};
     }
     return ocean;

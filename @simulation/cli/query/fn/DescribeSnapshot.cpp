@@ -21,7 +21,12 @@ nlohmann::json describeBalances(const planet::PlanetMaterials& materials) {
     const double totalMass = metalMass + gasMass + silicate.silicateMassKilograms;
     const double originalMass = history.target.massKilograms + history.impactor.massKilograms;
     const double inherited = silicate.silicateMassKilograms * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram;
+    auto elements = nlohmann::json::object();
+    for (std::size_t index = 0; index < silicate.elements.size(); ++index) {
+        elements[chemistry::elementNames[index]] = silicate.elements[index];
+    }
     return {
+        {"silicateElementMassesKilograms", std::move(elements)},
         {"initialStateOnly", true},
         {"massKilograms", totalMass},
         {"massResidualKilograms", totalMass - originalMass},
@@ -39,8 +44,8 @@ nlohmann::json describeSnapshot(const planet::PlanetState& state, const PlanetQu
     const auto& grid = *state.grid;
     const auto direction = query.direction.value_or(grid.cellDirections.at(query.surfaceCellIndex));
     const auto cell = query.direction ? world::locateSurfaceCell(grid, direction) : query.surfaceCellIndex;
-    auto volume =
-        planet::describeVolume(grid, direction, query.depthMeters, query.horizontalRefinements, query.depthRefinements);
+    auto volume = planet::describeVolume(*state.materials, direction, query.depthMeters, query.horizontalRefinements,
+                                         query.depthRefinements);
     if (volume.is_null() || cell >= grid.totalCellCount) {
         throw std::invalid_argument("The requested depth or refinement lies outside the active grid");
     }

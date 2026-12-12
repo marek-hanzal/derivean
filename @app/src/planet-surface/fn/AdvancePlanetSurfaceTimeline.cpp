@@ -110,7 +110,7 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     }
     auto map = render::world::buildPlanetSurfaceMap(
         initial->grid, session.nextSurfaceMapRevision, session.worldRunIdentifier + 1U, session.snapshotRevision + 1U,
-        initial->incidentSolarIrradianceWattsPerSquareMeter, &initial->materials->magmaOcean);
+        initial->incidentSolarIrradianceWattsPerSquareMeter, initial->materials.get());
     if (!render::world::coversPlanetGrid(map.cellVolume, *initial->grid)) {
         return false;
     }

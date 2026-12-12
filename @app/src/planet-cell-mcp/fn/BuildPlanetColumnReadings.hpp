@@ -1,9 +1,9 @@
 #pragma once
 
-#include "interior/fn/ShellGeometry.hpp"
-#include "magma/fn/MaterialPortions.hpp"
 #include "material-mcp/fn/BuildMaterialReadings.hpp"
+#include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet/schema/PlanetState.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -35,19 +35,12 @@ namespace derivean::application {
         }
         const auto& shell = layer.shell;
         const auto& cell = layer.cells[cellIndex];
-        const double volume = simulation::interior::cellVolumeCubicMeters(shell, grid, cellIndex);
-        auto portions = nlohmann::json::array();
-        for (const auto& portion : simulation::magma::materialPortions(layer, cellIndex)) {
-            const double mass = std::accumulate(portion.elements.begin(), portion.elements.end(), 0.0);
-            portions.push_back({
-                {"elementMassesKilograms", buildElementMassReadings(portion.elements)},
-                {"massKilograms", mass},
-                {"impactHeatingJoules", cell.impactHeatingJoules},
-                {"enthalpyJoules", portion.enthalpyJoules},
-                {"potentialTemperatureKelvin", portion.potentialTemperatureKelvin},
-                {"meltFraction", portion.meltFraction},
-                {"momentumKilogramMetersPerSecond", buildCartesianReadings(portion.momentumKilogramMetersPerSecond)},
-            });
+        const auto address = world::columnAddress(grid, layer.radialIndex, cellIndex);
+        const double volume = world::volumeCubicMeters(grid, address);
+        const auto view = world::materialAt(*materials.inventory, address);
+        auto portions = simulation::planet::describePortions(materials, view);
+        if (portions.is_null() || portions.empty()) {
+            return "Missing silicate reading for this volume.";
         }
         layers.push_back({
             {"outerRadiusMeters", shell.outerRadiusMeters},

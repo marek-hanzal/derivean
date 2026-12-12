@@ -35,7 +35,21 @@ def verify_volume_slices(client, state):
         volume = cell["volume"]
         assert probe["volumeDepthMeters"] == volume["depthMeters"] == depth
         assert probe["gridCellVolumeCubicMeters"] == volume["volumeCubicMeters"] > 0
-        assert volume["materialProfile"] is None
+        profile = volume["materialProfile"]
+        assert probe["materialProfile"] == profile
+        if depth == 100.0:
+            assert profile["state"] == "single" and profile["scope"] == "volume"
+            assert profile["ownerAddress"] == volume["address"]
+            assert profile["portions"] == cell["interiorLayers"][0]["portions"]
+            portion = profile["portions"][0]
+            assert portion["originAddress"] == profile["ownerAddress"]
+            assert portion["material"] == "silicate" and portion["version"] == 1
+            require_match("specific enthalpy", profile["specificEnthalpyJoulesPerKilogram"],
+                          portion["enthalpyJoules"] / portion["massKilograms"])
+            client.call("game_set_view", {"layer": "specific-enthalpy"})
+            assert client.call("game_get_state")["probedCell"]["materialProfile"] == profile
+        else:
+            assert profile == {"state": "unavailable"}
         faces = volume["faceParts"]
         assert len(faces) == len({face["side"] for face in faces}) == 6
         assert all(face["areaSquareMeters"] > 0 for face in faces)
@@ -49,6 +63,9 @@ def verify_volume_slices(client, state):
     refined = dict(location, horizontalRefinements=3, depthRefinements=2)
     detail = client.call("game_get_planet_cell", refined)["volume"]
     assert detail["address"]["horizontalLevel"] == 3 and detail["address"]["depthLevel"] == 2
+    assert detail["materialProfile"]["scope"] == "containing-volume"
+    assert detail["materialProfile"]["ownerAddress"] == original["address"]
+    assert detail["materialProfile"]["portions"] == original["materialProfile"]["portions"]
     assert 0 < detail["volumeCubicMeters"] < original["volumeCubicMeters"]
     assert client.call("game_get_planet_cell", location)["volume"] == original
     assert client.call("game_get_planet_cell", refined)["volume"] == detail
@@ -100,6 +117,7 @@ def verify_column(state, cell):
         if at_origin:
             assert portion["momentumKilogramMetersPerSecond"] == [0, 0, 0]
         assert portion["potentialTemperatureKelvin"] > 0 and 0 <= portion["meltFraction"] <= 1
+        assert portion["impactHeatingBasis"] == "initial-enthalpy-excess"
         assert portion["impactHeatingJoules"] > 0
     for field in ("meltFraction", "potentialTemperatureKelvin"):
         weighted = math.fsum(part[field] * part["massKilograms"] for part in portions)

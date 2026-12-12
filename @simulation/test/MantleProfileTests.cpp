@@ -2,7 +2,6 @@
 #include "interior/fn/BuildMantleProfile.hpp"
 #include "interior/fn/MantleHydrostatics.hpp"
 #include "interior/fn/MantleThermodynamics.hpp"
-#include "magma/fn/MaterialPortions.hpp"
 #include "magma/fn/ThermalBuoyancy.hpp"
 #include "world-grid/constant/Resolution.hpp"
 
@@ -84,22 +83,6 @@ void checkShells(int& failures, std::uint32_t columnCount) {
     requireSimulationNear(failures, "Shell volume", volume / expectedVolume, 1.0, 1.0e-13, "relative");
 }
 
-void checkPortions(int& failures) {
-    magma::MantleLayer layer{};
-    layer.cells = {{0, 2, 0, 0, 0}, {2, 1, 0, 0, 0}};
-    layer.portions.resize(3);
-    layer.portions[0].elements[0] = 2.0;
-    layer.portions[1].elements[1] = 3.0;
-    layer.portions[2].enthalpyJoules = 11.0;
-    const auto first = magma::materialPortions(layer, 0);
-    const auto second = magma::materialPortions(layer, 1);
-    requireSimulationCondition(failures,
-                               first.size() == 2 && second.size() == 1 && first[0].elements[0] == 2.0 &&
-                                   first[1].elements[0] == 0.0 && first[1].elements[1] == 3.0 &&
-                                   second.front().enthalpyJoules == 11.0,
-                               "Coexisting portions keep disjoint budgets");
-}
-
 } // namespace
 
 int runMantleProfileTests() {
@@ -124,7 +107,6 @@ int runMantleProfileTests() {
         requireSimulationNear(failures, "Signed buoyancy", magma::outwardBuoyancy(shell, anomaly),
                               0.0003 * perturbation, 1.0e-14, "m/s²");
     }
-    checkPortions(failures);
     return failures;
 }
 

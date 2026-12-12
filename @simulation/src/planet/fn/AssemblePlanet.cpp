@@ -4,6 +4,7 @@
 #include "interior/fn/BuildMantleProfile.hpp"
 #include "magma/constant/InitialSilicate.hpp"
 #include "magma/fn/InitializeMagmaOcean.hpp"
+#include "magma/fn/SilicateInventory.hpp"
 #include "world-grid/constant/Resolution.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 
@@ -56,14 +57,19 @@ std::optional<PlanetAssembly> assemblePlanet(PlanetInterior solution, std::uint3
     if (!grid || !atmosphere::initializeGasColumns(gas, *grid)) {
         return {};
     }
-    auto ocean = magma::initializeMagmaOcean(*grid, retained, *profile, solution.preImpact, solution.impactBudget);
+    auto inventory = magma::silicateInventory(grid, retained);
+    if (!inventory) {
+        return {};
+    }
+    auto ocean = magma::initializeMagmaOcean(*inventory, retained, *profile, solution.preImpact, solution.impactBudget);
     const double gasMass = std::accumulate(gas.elements.begin(), gas.elements.end(), 0.0);
     if (!ocean ||
         !(std::abs((gasMass + ocean->silicateMassKilograms) / magma::bulkSilicateMassKilograms - 1.0) <= 1.0e-11)) {
         return {};
     }
     auto materials = std::make_shared<const PlanetMaterials>(
-        PlanetMaterials{solution.preImpact, solution.impactBudget, core, std::move(gas), std::move(*ocean)});
+        PlanetMaterials{solution.preImpact, solution.impactBudget, core, std::move(gas),
+                        std::make_shared<const world::MaterialInventory>(std::move(*inventory)), std::move(*ocean)});
     return PlanetAssembly{std::move(grid), std::move(materials)};
 }
 

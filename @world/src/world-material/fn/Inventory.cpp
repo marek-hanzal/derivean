@@ -1,0 +1,169 @@
+#include "world-material/fn/Inventory.hpp"
+
+#include "world-volume/fn/Partition.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <set>
+#include <stdexcept>
+
+namespace derivean::world {
+namespace {
+
+bool validComposition(const MaterialComposition& composition) {
+    double total = 0.;
+    std::set<std::string> names;
+    for (const auto& [name, fraction] : composition.massFractions) {
+        if (name.empty() || !names.insert(name).second || !(fraction >= 0. && fraction <= 1.)) {
+            return false;
+        }
+        total += fraction;
+    }
+    // With nonnegative masses, the two sums each incur at most (n - 1) first-order
+    // rounding errors and the normalized sum one division error, each at most epsilon/2.
+    // Two extra epsilon cover higher orders at the supported recipe sizes.
+    return std::abs(total - 1.) <= (composition.massFractions.size() + 1) * std::numeric_limits<double>::epsilon();
+}
+
+bool validPortion(const MaterialInventory& inventory, const MaterialPortion& portion) {
+    const auto& momentum = portion.momentumKilogramMetersPerSecond;
+    return portion.composition < inventory.compositions.size() && portion.originEvent < inventory.events.size() &&
+           validAddress(*inventory.grid, portion.origin) && portion.massKilograms > 0. &&
+           std::isfinite(portion.massKilograms) && std::isfinite(portion.enthalpyJoules) &&
+           std::isfinite(momentum.coordinateX) && std::isfinite(momentum.coordinateY) &&
+           std::isfinite(momentum.coordinateZ);
+}
+
+std::size_t planeIndex(const MaterialInventory& inventory, const VolumeAddress& address) {
+    return static_cast<std::size_t>(address.root[1]) * inventory.grid->panelWidth + address.root[0];
+}
+
+void appendCode(MaterialBlock& block, std::size_t definition) {
+    const auto entry = std::ranges::find(block.palette, definition);
+    const auto code = static_cast<std::size_t>(entry - block.palette.begin()) + 1;
+    if (entry == block.palette.end()) {
+        block.palette.push_back(definition);
+    }
+    if (auto* small = std::get_if<std::vector<std::uint8_t>>(&block.codes)) {
+        if (code <= std::numeric_limits<std::uint8_t>::max()) {
+            small->push_back(static_cast<std::uint8_t>(code));
+            return;
+        }
+        block.codes = std::vector<std::size_t>(small->begin(), small->end());
+    }
+    std::get<std::vector<std::size_t>>(block.codes).push_back(code);
+}
+
+} // namespace
+
+std::optional<MaterialInventory> makeInventory(std::shared_ptr<const WorldGrid> grid,
+                                               std::vector<MaterialDefinition> definitions,
+                                               std::vector<MaterialComposition> compositions,
+                                               std::vector<std::string> events) {
+    std::set<MaterialIdentity> identities;
+    for (const auto& definition : definitions) {
+        if (definition.identity.name.empty() || !definition.identity.version || definition.structure.empty() ||
+            !identities.insert(definition.identity).second) {
+            return {};
+        }
+    }
+    if (!grid || !std::ranges::all_of(compositions, validComposition) ||
+        std::ranges::any_of(events, [](const auto& event) {
+            return event.empty();
+        })) {
+        return {};
+    }
+    return MaterialInventory{std::move(grid), std::move(definitions), std::move(compositions), std::move(events), {}};
+}
+
+bool assignMaterial(MaterialInventory& inventory, const VolumeAddress& address,
+                    std::span<const MaterialContribution> contributions, bool mixed) {
+    if (!inventory.grid || !validAddress(*inventory.grid, address) || address.horizontalLevel || address.depthLevel ||
+        (mixed && contributions.size() < 2)) {
+        return false;
+    }
+    const auto resolve = [&](const auto& contribution) {
+        return std::ranges::find(inventory.definitions, contribution.identity, &MaterialDefinition::identity);
+    };
+    for (const auto& contribution : contributions) {
+        if (!validPortion(inventory, contribution.portion) || resolve(contribution) == inventory.definitions.end()) {
+            return false;
+        }
+    }
+    auto& planes = inventory.blocks[address.block];
+    const auto plane = address.root[2];
+    if (planes.size() <= plane) {
+        planes.resize(plane + 1);
+    }
+    auto& block = planes[plane];
+    if (block.ranges.empty()) {
+        const auto width = static_cast<std::size_t>(inventory.grid->panelWidth);
+        block.ranges.resize(width * width);
+        block.portions.reserve(width * width);
+        std::get<std::vector<std::uint8_t>>(block.codes).reserve(width * width);
+    }
+    auto& range = block.ranges[planeIndex(inventory, address)];
+    if (range.state != MaterialState::Unavailable) {
+        return false;
+    }
+    const auto first = block.portions.size();
+    for (const auto& contribution : contributions) {
+        appendCode(block, resolve(contribution) - inventory.definitions.begin());
+        block.portions.push_back(contribution.portion);
+    }
+    const auto state = contributions.empty()       ? MaterialState::Empty
+                       : contributions.size() == 1 ? MaterialState::Single
+                       : mixed                     ? MaterialState::Mixture
+                                                   : MaterialState::Separate;
+    range = {first, contributions.size(), state};
+    return true;
+}
+
+MaterialView materialAt(const MaterialInventory& inventory, const VolumeAddress& address) {
+    if (!inventory.grid || !validAddress(*inventory.grid, address)) {
+        return {};
+    }
+    MaterialView view{};
+    view.owner = baseVolume(address);
+    view.inventory = &inventory;
+    const auto& planes = inventory.blocks[address.block];
+    const auto plane = address.root[2];
+    if (plane >= planes.size() || planes[plane].ranges.empty()) {
+        return view;
+    }
+    const auto& block = planes[plane];
+    const auto& range = block.ranges[planeIndex(inventory, address)];
+    view.state = range.state;
+    view.block = &block;
+    view.first = range.first;
+    view.portions = std::span(block.portions).subspan(range.first, range.count);
+    return view;
+}
+
+const MaterialDefinition& definitionAt(const MaterialView& view, std::size_t index) {
+    if (index >= view.portions.size()) {
+        throw std::out_of_range("Unknown material contribution");
+    }
+    const auto code = std::visit(
+        [&](const auto& codes) -> std::size_t {
+            return codes.at(view.first + index);
+        },
+        view.block->codes);
+    return view.inventory->definitions.at(view.block->palette.at(code - 1));
+}
+
+std::optional<double> specificEnthalpyJoulesPerKilogram(const MaterialView& view) {
+    double mass = 0.;
+    double enthalpy = 0.;
+    for (const auto& portion : view.portions) {
+        mass += portion.massKilograms;
+        enthalpy += portion.enthalpyJoules;
+    }
+    if (!(mass > 0. && std::isfinite(mass) && std::isfinite(enthalpy / mass))) {
+        return {};
+    }
+    return enthalpy / mass;
+}
+
+} // namespace derivean::world

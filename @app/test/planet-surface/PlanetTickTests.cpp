@@ -34,7 +34,7 @@ bool verifySlowPlanetTick() {
     session.surfaceMap = render::world::buildPlanetSurfaceMap(
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
         session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
-        &initialMaterials->magmaOcean);
+        initialMaterials.get());
     session.hasLanded = true;
     session.controls.lookCaptured = true;
     applyPlanetTimeControl(session, {Action::Live});

@@ -22,7 +22,7 @@ void preparePlanetStep(PlanetStepResult& result, const simulation::planet::Plane
         if (candidate->materials != confirmed.materials) {
             result.map = render::world::buildPlanetSurfaceMap(candidate->grid, 0, 0, 0,
                                                               candidate->incidentSolarIrradianceWattsPerSquareMeter,
-                                                              &candidate->materials->magmaOcean);
+                                                              candidate->materials.get());
         } else {
             result.map.solarIrradiance =
                 render::world::buildSolarIrradianceLayer(candidate->incidentSolarIrradianceWattsPerSquareMeter);

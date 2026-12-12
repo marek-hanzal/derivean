@@ -30,6 +30,7 @@ namespace derivean::render::world {
     case Mode::NaturalSurface:
     case Mode::CellArea:
     case Mode::CellVolume:
+    case Mode::SpecificEnthalpy:
     case Mode::MagmaTemperature:
         return {minimum, maximum};
     }
@@ -75,6 +76,7 @@ namespace derivean::render::world {
     };
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::SpecificEnthalpy:
     case Mode::MagmaTemperature:
         return magmaColors;
     case Mode::MagmaBuoyancy:

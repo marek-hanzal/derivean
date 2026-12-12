@@ -124,6 +124,12 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             session.teleport->request();
         }
         if (const auto mode = session.inspector->consumePendingOrbitalDiagnosticOverlayMode()) {
+            // Depth zero owns the first clearance interval. A button click opens the first interior slice.
+            if (*mode == engine::camera::OrbitalDiagnosticOverlayMode::SpecificEnthalpy &&
+                session.surfaceMap.volumeDepthMeters == 0. &&
+                !moveVolumeSlice(session, ui::PlanetGridControlAction::Depth::Inward)) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not select the first interior volume.");
+            }
             setPlanetLayer(session, *mode);
         }
         const auto gridAction = session.inspector->takePlanetGridControlAction();

@@ -5,8 +5,19 @@
 #include "world-volume/schema/VolumeSample.hpp"
 
 #include <optional>
+#include <stdexcept>
 
 namespace derivean::world {
+
+// Inverse of surfaceIndex at a given panel interval. A column never addresses the central block.
+[[nodiscard]] inline VolumeAddress columnAddress(const WorldGrid& grid, std::uint32_t radialIndex,
+                                                 std::uint32_t surfaceCell) {
+    if (surfaceCell >= grid.totalCellCount) {
+        throw std::out_of_range("Unknown surface cell");
+    }
+    const auto width = grid.panelWidth;
+    return {surfaceCell / (width * width), {surfaceCell % width, surfaceCell / width % width, radialIndex}};
+}
 
 [[nodiscard]] bool validAddress(const WorldGrid& grid, const VolumeAddress& address) noexcept;
 [[nodiscard]] bool splitVolume(const WorldGrid& grid, VolumePartition& partition, const VolumeAddress& address,

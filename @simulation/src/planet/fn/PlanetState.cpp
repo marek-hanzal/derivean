@@ -25,7 +25,9 @@ std::optional<PlanetState> evaluatePlanet(PlanetConfiguration configuration,
     candidate.configuration = configuration;
     candidate.grid = std::move(grid);
     candidate.materials = std::move(materials);
-    if (!candidate.materials || candidate.materials->magmaOcean.cells.size() != candidate.grid->totalCellCount) {
+    if (!candidate.materials || !candidate.materials->inventory ||
+        candidate.materials->inventory->grid != candidate.grid ||
+        candidate.materials->magmaOcean.cells.size() != candidate.grid->totalCellCount) {
         return std::nullopt;
     }
     candidate.clock = target;

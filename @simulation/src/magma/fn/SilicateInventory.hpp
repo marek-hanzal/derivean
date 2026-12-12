@@ -1,0 +1,37 @@
+#pragma once
+
+#include "chemistry/schema/ElementMasses.hpp"
+#include "magma/constant/RetainedSilicate.hpp"
+#include "world-material/fn/Inventory.hpp"
+
+#include <algorithm>
+#include <numeric>
+
+namespace derivean::simulation::magma {
+
+[[nodiscard]] inline std::optional<world::MaterialInventory> silicateInventory(
+    std::shared_ptr<const world::WorldGrid> grid, const chemistry::ElementMasses& elements) {
+    const double mass = std::accumulate(elements.begin(), elements.end(), 0.);
+    world::MaterialComposition composition;
+    for (std::size_t index = 0; index < elements.size(); ++index) {
+        composition.massFractions.emplace_back(chemistry::elementNames[index], elements[index] / mass);
+    }
+    return world::makeInventory(std::move(grid), {{retainedSilicateIdentity(), "homogeneous"}},
+                                {std::move(composition)}, {"post-impact assembly"});
+}
+
+// Resolve names once per recipe. The current silicate law only supports this chemical basis.
+[[nodiscard]] inline std::optional<chemistry::ElementMasses> silicateFractions(
+    const world::MaterialComposition& composition) {
+    chemistry::ElementMasses fractions{};
+    for (const auto& [name, fraction] : composition.massFractions) {
+        const auto iterator = std::ranges::find(chemistry::elementNames, name);
+        if (iterator == chemistry::elementNames.end()) {
+            return {};
+        }
+        fractions[iterator - chemistry::elementNames.begin()] = fraction;
+    }
+    return fractions;
+}
+
+} // namespace derivean::simulation::magma

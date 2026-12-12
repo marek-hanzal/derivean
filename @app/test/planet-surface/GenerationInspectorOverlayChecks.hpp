@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MaterialOverlayChecks.hpp"
 #include "input/schema/DesktopViewport.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-session/fn/BuildProbedPlanetCell.hpp"
@@ -129,8 +130,8 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         return false;
     }
     reading.probedCell = *probe;
-    const auto map = render::world::buildPlanetSurfaceMap(
-        planet->grid, 1U, 1U, 1U, planet->incidentSolarIrradianceWattsPerSquareMeter, &planet->materials->magmaOcean);
+    auto map = render::world::buildPlanetSurfaceMap(
+        planet->grid, 1U, 1U, 1U, planet->incidentSolarIrradianceWattsPerSquareMeter, planet->materials.get());
     if (map.grid != planet->grid || map.cellArea.values.size() != grid.totalCellCount ||
         reading.probedCell.gridCellIndex != selectedCell ||
         std::abs(map.cellArea.values[selectedCell] - reading.probedCell.gridCellAreaSquareKilometers) > 1.0e-9) {
@@ -170,6 +171,9 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
                                   clickElement) ||
         !clickElement("previous-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Previous ||
         !clickElement("next-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Next) {
+        return false;
+    }
+    if (!verifyMaterialOverlay(hud, *context, map, selectedCell, element)) {
         return false;
     }
     const auto requestedResolution = [&](const char* identifier, std::uint32_t panelWidth) {

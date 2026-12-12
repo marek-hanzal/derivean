@@ -1,0 +1,87 @@
+#pragma once
+
+#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "ui/binding/fn/SetDocumentElementText.hpp"
+#include "world-material/fn/Inventory.hpp"
+#include "world-volume/fn/Volume.hpp"
+
+#include <algorithm>
+#include <array>
+#include <format>
+
+namespace derivean::application::ui {
+
+inline std::string formatMajorElements(const world::MaterialComposition& composition) {
+    using Fraction = std::pair<std::string, double>;
+    std::array<Fraction, 3> largest;
+    const auto end = std::partial_sort_copy(composition.massFractions.begin(), composition.massFractions.end(),
+                                            largest.begin(), largest.end(), [](const auto& left, const auto& right) {
+                                                return left.second > right.second;
+                                            });
+    std::string text = "Top 3 by mass";
+    for (auto entry = largest.begin(); entry != end; ++entry) {
+        text += std::format(" · {} {:.1f}%", entry->first, 100. * entry->second);
+    }
+    return text;
+}
+
+inline void publishMaterialReading(Rml::ElementDocument& document, const render::world::PlanetSurfaceMap& map,
+                                   std::size_t cellIndex) {
+    const auto unavailable = [&](const char* reason) {
+        const auto depth = std::format("{} {:.0f} m", map.volumeDepthMeters < 0. ? "Height" : "Depth",
+                                       std::abs(map.volumeDepthMeters));
+        setDocumentElementText(document, "material-unavailable-depth", depth.c_str());
+        setDocumentElementText(document, "material-unavailable-message", reason);
+        setDocumentElementText(document, "material-summary", reason);
+        setDocumentElementText(document, "material-composition", "");
+        setDocumentElementText(document, "material-origin", "");
+    };
+    if (!map.grid || !map.inventory || map.inventory->grid != map.grid ||
+        cellIndex >= map.grid->cellDirections.size()) {
+        return unavailable("Material profile unavailable");
+    }
+    const auto sample = world::sampleVolume(*map.grid, {}, map.grid->cellDirections[cellIndex], map.volumeDepthMeters);
+    if (!sample) {
+        return unavailable("Sample outside grid");
+    }
+    const auto view = world::materialAt(*map.inventory, sample->address);
+    if (view.state == world::MaterialState::Empty) {
+        return unavailable("Empty volume");
+    }
+    if (view.state == world::MaterialState::Unavailable) {
+        if (sample->outerRadiusOnRayMeters <= map.grid->sphericalRadiiMeters.front()) {
+            return unavailable("Metal is known only as a total. Move outward to sample silicates.");
+        }
+        if (sample->innerRadiusOnRayMeters >= map.grid->planetRadiusMeters) {
+            return unavailable("Gas is known per column only. Move inward to sample silicates.");
+        }
+        return unavailable("Material profile unavailable");
+    }
+    if (map.specificEnthalpy.values.empty()) {
+        return unavailable("Incomplete material coverage at this depth");
+    }
+    if (view.state != world::MaterialState::Single) {
+        setDocumentElementText(document, "material-summary",
+                               std::format("{} · {} portions",
+                                           view.state == world::MaterialState::Mixture ? "Mixture" : "Separate",
+                                           view.portions.size())
+                                   .c_str());
+        setDocumentElementText(document, "material-composition", "");
+        setDocumentElementText(document, "material-origin", "");
+        return;
+    }
+    const auto& portion = view.portions.front();
+    const auto& identity = world::definitionAt(view, 0).identity;
+    const auto summary = std::format("{} v{} · {:.5g} kg · {:.5g} J", identity.name, identity.version,
+                                     portion.massKilograms, portion.enthalpyJoules);
+    const auto& origin = portion.origin;
+    const auto source =
+        std::format("Origin · {} · block {} ({}, {}, {})", map.inventory->events.at(portion.originEvent), origin.block,
+                    origin.root[0], origin.root[1], origin.root[2]);
+    setDocumentElementText(document, "material-summary", summary.c_str());
+    setDocumentElementText(document, "material-composition",
+                           formatMajorElements(map.inventory->compositions.at(portion.composition)).c_str());
+    setDocumentElementText(document, "material-origin", source.c_str());
+}
+
+} // namespace derivean::application::ui

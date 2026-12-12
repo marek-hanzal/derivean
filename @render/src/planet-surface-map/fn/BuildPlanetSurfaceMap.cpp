@@ -1,6 +1,7 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
+#include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 #include <utility>
@@ -31,6 +32,30 @@ namespace {
     return layer;
 }
 
+PlanetSurfaceMapLayer buildEnthalpyLayer(const PlanetSurfaceMap& map, double depthMeters) {
+    PlanetSurfaceMapLayer layer;
+    if (!map.inventory || map.inventory->grid != map.grid) {
+        return layer;
+    }
+    const auto& grid = *map.grid;
+    layer.values.reserve(grid.totalCellCount);
+    for (const auto& direction : grid.cellDirections) {
+        const auto sample = ::derivean::world::sampleVolume(grid, {}, direction, depthMeters);
+        if (!sample) {
+            return {};
+        }
+        const auto reading = ::derivean::world::specificEnthalpyJoulesPerKilogram(
+            ::derivean::world::materialAt(*map.inventory, sample->address));
+        if (!reading) {
+            // Assembly supplies complete spherical slices only. No zero-filled missing profiles.
+            return {};
+        }
+        layer.values.push_back(*reading);
+    }
+    colorPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::SpecificEnthalpy);
+    return layer;
+}
+
 } // namespace
 
 bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
@@ -44,6 +69,7 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     if (layer.values.size() != map.grid->totalCellCount) {
         return false;
     }
+    map.specificEnthalpy = buildEnthalpyLayer(map, depthMeters);
     map.cellVolume = std::move(layer);
     map.volumeDepthMeters = depthMeters;
     if (map.visualRevision != 0U) {
@@ -55,7 +81,7 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
 PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::WorldGrid> grid,
                                        std::uint64_t visualRevision, std::uint64_t worldRunIdentifier,
                                        std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter,
-                                       const simulation::magma::MagmaOcean* magmaOcean) {
+                                       const simulation::planet::PlanetMaterials* materials) {
     PlanetSurfaceMap surfaceMap{
         .grid = std::move(grid),
         .worldRunIdentifier = worldRunIdentifier,
@@ -63,6 +89,8 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
         .visualRevision = visualRevision,
         .cellArea = {},
         .cellVolume = {},
+        .inventory = materials ? materials->inventory : nullptr,
+        .specificEnthalpy = {},
         .solarIrradiance = buildSolarIrradianceLayer(wattsPerSquareMeter),
         .solarEnergy = {},
         .magmaTemperature = {},
@@ -71,6 +99,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
     };
     if (surfaceMap.grid) {
         surfaceMap.cellVolume = buildCellVolumeLayer(*surfaceMap.grid, surfaceMap.volumeDepthMeters);
+        surfaceMap.specificEnthalpy = buildEnthalpyLayer(surfaceMap, surfaceMap.volumeDepthMeters);
         constexpr double squareMetersPerSquareKilometer = 1'000'000.0;
         auto& layer = surfaceMap.cellArea;
         layer.values.reserve(surfaceMap.grid->totalCellCount);
@@ -79,6 +108,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
         }
         colorPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::CellArea);
     }
+    const auto* magmaOcean = materials ? &materials->magmaOcean : nullptr;
     if (surfaceMap.grid && magmaOcean && magmaOcean->cells.size() == surfaceMap.grid->totalCellCount) {
         surfaceMap.upperLayerDepthMeters = magmaOcean->upperLayerDepthMeters;
         surfaceMap.magmaTemperature.values.reserve(magmaOcean->cells.size());

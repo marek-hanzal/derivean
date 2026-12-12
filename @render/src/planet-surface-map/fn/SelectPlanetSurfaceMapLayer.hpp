@@ -28,6 +28,8 @@ namespace derivean::render::world {
         return nullptr;
     case Mode::CellArea:
         return selected(map.cellArea);
+    case Mode::SpecificEnthalpy:
+        return selected(map.specificEnthalpy);
     case Mode::CellVolume:
         return selected(map.cellVolume);
     case Mode::MagmaTemperature:

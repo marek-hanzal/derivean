@@ -1,9 +1,9 @@
 #include "magma/fn/RefreshMagmaOcean.hpp"
 
-#include "interior/fn/ShellGeometry.hpp"
-#include "magma/fn/CompressedSilicate.hpp"
-#include "magma/fn/ReferenceSilicate.hpp"
+#include "magma/fn/ReadSilicate.hpp"
+#include "magma/fn/SilicateInventory.hpp"
 #include "magma/fn/ThermalBuoyancy.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <cmath>
 #include <limits>
@@ -53,54 +53,68 @@ void summarizeColumns(MagmaOcean& ocean) noexcept {
 
 } // namespace
 
-bool refreshMagmaOcean(MagmaOcean& ocean, const world::WorldGrid& grid) {
-    if (ocean.layers.empty() || !grid.totalCellCount || grid.cellAreasSquareMeters.size() != grid.totalCellCount) {
+bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& inventory) {
+    const auto& grid = *inventory.grid;
+    if (ocean.layers.empty() || !grid.totalCellCount) {
         return false;
+    }
+    // Other parts of the world may use constituents outside the silicate law.
+    std::vector<std::optional<chemistry::ElementMasses>> recipes;
+    recipes.reserve(inventory.compositions.size());
+    for (const auto& composition : inventory.compositions) {
+        recipes.push_back(silicateFractions(composition));
     }
     ocean.cells.assign(grid.totalCellCount, {});
     for (auto& layer : ocean.layers) {
-        const auto& shell = layer.shell;
-        const auto interval = meltingInterval(shell.samplePressurePascals);
-        if (!interval || layer.cells.size() != grid.totalCellCount || layer.portions.size() != grid.totalCellCount) {
+        const auto interval = meltingInterval(layer.shell.samplePressurePascals);
+        if (!interval) {
             return false;
         }
-        double referenceTemperature = 0;
-        double weightedDifference = 0.0;
-        for (std::size_t index = 0; index < grid.totalCellCount; ++index) {
-            auto& cell = layer.cells[index];
-            if (cell.firstPortion != index || cell.portionCount != 1) {
-                return false;
-            }
-            auto& portion = layer.portions[index];
+        layer.cells.assign(grid.totalCellCount, {});
+        double referenceTemperature = 0.;
+        double weightedDifference = 0.;
+        double shellMass = 0.;
+        for (std::uint32_t index = 0; index < grid.totalCellCount; ++index) {
+            const auto view = world::materialAt(inventory, world::columnAddress(grid, layer.radialIndex, index));
             auto& column = ocean.cells[index];
-            const double mass =
-                interior::cellVolumeCubicMeters(shell, grid, index) * shell.referenceDensityKilogramsPerCubicMeter;
-            const auto reference = evaluateReferenceSilicate(mass, portion.enthalpyJoules);
-            if (!reference) {
+            double cellMass = 0.;
+            double weightedTemperature = 0.;
+            for (std::size_t position = 0; position < view.portions.size(); ++position) {
+                if (world::definitionAt(view, position).identity != retainedSilicateIdentity()) {
+                    return false;
+                }
+                const auto& portion = view.portions[position];
+                const auto reading =
+                    readSilicate(portion, layer.shell, ocean.referencePotentialTemperatureKelvin, *interval);
+                if (!reading) {
+                    return false;
+                }
+                const double mass = portion.massKilograms;
+                cellMass += mass;
+                weightedTemperature += mass * reading->temperatureKelvin;
+                const auto& fractions = recipes.at(portion.composition);
+                if (!fractions) {
+                    return false;
+                }
+                for (std::size_t element = 0; element < fractions->size(); ++element) {
+                    column.elements[element] += mass * (*fractions)[element];
+                }
+                column.silicateMassKilograms += mass;
+                column.enthalpyJoules += portion.enthalpyJoules;
+                column.potentialTemperatureKelvin += mass * reading->potentialTemperatureKelvin;
+                column.meltFraction += mass * reading->meltFraction;
+            }
+            if (!(cellMass > 0.)) {
                 return false;
             }
-            const auto local = compressedSilicate(*reference, ocean.referencePotentialTemperatureKelvin,
-                                                  shell.referenceTemperatureKelvin,
-                                                  shell.temperatureResponseToPotentialTemperature, *interval);
-            if (!(local.temperatureKelvin > 0.0 && std::isfinite(local.temperatureKelvin))) {
-                return false;
-            }
-            portion.potentialTemperatureKelvin = reference->potentialTemperatureKelvin;
-            portion.meltFraction = local.meltFraction;
-            cell.temperatureKelvin = local.temperatureKelvin;
+            const double temperature = weightedTemperature / cellMass;
+            layer.cells[index].temperatureKelvin = temperature;
             if (index == 0) {
-                referenceTemperature = local.temperatureKelvin;
+                referenceTemperature = temperature;
             }
-            weightedDifference += mass * (local.temperatureKelvin - referenceTemperature);
-            for (std::size_t element = 0; element < portion.elements.size(); ++element) {
-                column.elements[element] += portion.elements[element];
-            }
-            column.silicateMassKilograms += mass;
-            column.enthalpyJoules += portion.enthalpyJoules;
-            column.potentialTemperatureKelvin += mass * portion.potentialTemperatureKelvin;
-            column.meltFraction += mass * portion.meltFraction;
+            weightedDifference += cellMass * (temperature - referenceTemperature);
+            shellMass += cellMass;
         }
-        const double shellMass = shell.volumeCubicMeters * shell.referenceDensityKilogramsPerCubicMeter;
         if (!resolveBuoyancy(layer, referenceTemperature + weightedDifference / shellMass)) {
             return false;
         }

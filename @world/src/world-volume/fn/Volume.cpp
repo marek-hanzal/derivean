@@ -32,6 +32,21 @@ double volumeCubicMeters(const WorldGrid& grid, const VolumeAddress& address) {
     if (!validAddress(grid, address)) {
         return 0.;
     }
+    // With no horizontal cuts, a spherical sector already has its exact angular area.
+    // Avoid projecting the same four panel edges again at every depth.
+    if (address.block != centerBlock && address.horizontalLevel == 0 && address.root[2] >= grid.transitionIntervals) {
+        const auto index = surfaceIndex(grid.panelWidth, address.block, address.root[0], address.root[1]);
+        const double solidAngle =
+            grid.cellAreasSquareMeters[index] / (grid.planetRadiusMeters * grid.planetRadiusMeters);
+        const auto radial = address.root[2] - grid.transitionIntervals;
+        if (address.depthLevel == 0) {
+            return sectorVolumeCubicMeters(solidAngle, grid.sphericalRadiiMeters[radial],
+                                           grid.sphericalRadiiMeters[radial + 1]);
+        }
+        const auto cuts = volumeBounds(address);
+        return integratedVolumeCubicMeters(solidAngle, radialCoefficients(grid, cuts.lower[2])[1],
+                                           radialCoefficients(grid, cuts.upper[2])[1], scaleThickness(grid, cuts, 1.));
+    }
     const auto bounds = metricBounds(grid, address.block, volumeBounds(address));
     if (address.block == centerBlock) {
         double volume = 1.;
@@ -42,12 +57,6 @@ double volumeCubicMeters(const WorldGrid& grid, const VolumeAddress& address) {
     }
     const auto [innerPlane, innerSphere] = radialCoefficients(grid, bounds.lower[2]);
     const auto [outerPlane, outerSphere] = radialCoefficients(grid, bounds.upper[2]);
-    if (innerPlane == 0. && address.horizontalLevel == 0) {
-        const auto index = surfaceIndex(grid.panelWidth, address.block, address.root[0], address.root[1]);
-        const double solidAngle =
-            grid.cellAreasSquareMeters[index] / (grid.planetRadiusMeters * grid.planetRadiusMeters);
-        return integratedVolumeCubicMeters(solidAngle, innerSphere, outerSphere, scaleThickness(grid, bounds, 1.));
-    }
     // The Jacobian of (across,up,scale) -> scale*(across,up,1) is scale squared.
     double volume = 0.;
     integratePanel(bounds, [&](double across, double up, double weight) {
