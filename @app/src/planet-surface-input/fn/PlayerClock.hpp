@@ -22,6 +22,7 @@ namespace derivean::application {
            simulation::time::areSimulationClocksEqual(session.motion.confirmed, session.elapsedBeforePlayerRun);
 }
 
+void placePlayerAtCurrentTime(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds);
 void pollPlayerMotion(PlanetSurfaceSessionState& session);
 void resetPlayerClock(PlanetSurfaceSessionState& session);
 void startPlayerClock(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds);

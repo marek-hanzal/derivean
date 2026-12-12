@@ -150,21 +150,8 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
                     navigation.lastClickTimestampNanoseconds = clickTimestampNanoseconds;
                 } else {
                     navigation.lastClickPositionPixels.reset();
-                    if (navigation.sessionStage == PlanetSessionStage::ChooseLanding ||
-                        navigation.sessionStage == PlanetSessionStage::GenerationInspector) {
-                        navigation.pickedSurfaceDirection = *destination;
-                        navigation.landingConfirmedByAction = true;
-                    } else {
-                        explorer = relocateSurfaceExplorer(explorer, *destination, radiusMeters);
-                        navigation.opened = false;
-                        navigation.pickedSurfaceDirection.reset();
-                        if (inspector.planetSurfaceInspectorVisible()) {
-                            inspector.togglePlanetSurfaceInspector();
-                            static_cast<void>(inspector.takePlanetSurfaceInspectorVisibilityChange());
-                        }
-                        controls.recaptureAfterInspection = false;
-                        controls.lookCaptured = SDL_SetWindowRelativeMouseMode(window, true);
-                    }
+                    navigation.pickedSurfaceDirection = *destination;
+                    navigation.landingConfirmedByAction = true;
                 }
             } else {
                 navigation.lastClickPositionPixels.reset();

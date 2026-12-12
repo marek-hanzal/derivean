@@ -195,13 +195,19 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             mcp->poll(mcpTools);
         }
         advanceLivePlanetClock(session, now);
+        if (window) {
+            auto destination = surfaceCameraPose(session);
+            if (teleport.applyCompleted(destination, planetSurfaceRadiusMeters, session.worldRunIdentifier,
+                                        session.terrain->revision)) {
+                session.explorer = destination;
+                placePlayerAtCurrentTime(session, now);
+            }
+        }
         advancePlayerClock(session, now);
         if (!window) {
             SDL_Delay(session.computing || session.runningClock ? 1U : 5U);
             continue;
         }
-        teleport.applyCompleted(session.explorer, planetSurfaceRadiusMeters, session.worldRunIdentifier,
-                                session.terrain->revision);
         if (!draw(realSeconds)) {
             std::fprintf(stderr, "[surface] Could not draw the frame: %s\n", SDL_GetError());
             return 1;

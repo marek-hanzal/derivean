@@ -45,6 +45,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
         buildToolDefinition(
             "game_step",
             "Pause live time and request one atomic tick. Returns the confirmed state and pending target. "
+            "If a live tick is in flight, time pauses and the request returns a retry error. "
             "Poll game_get_state until complete before sending another step.",
             {{"seconds",
               {{"type", "number"},

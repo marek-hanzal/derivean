@@ -21,8 +21,9 @@ class SurfaceTeleport {
                                 std::uint64_t worldRunIdentifier = 0U, std::uint64_t reliefRevision = 0U) noexcept;
     void request();
     void cancel() noexcept;
-    void applyCompleted(engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                        std::uint64_t currentWorldRunIdentifier = 0U, std::uint64_t currentReliefRevision = 0U);
+    [[nodiscard]] bool applyCompleted(engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                      std::uint64_t currentWorldRunIdentifier = 0U,
+                                      std::uint64_t currentReliefRevision = 0U);
 
   private:
     render::world::OrbitalGlobePicker picker_;

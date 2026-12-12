@@ -6,9 +6,7 @@
 #include "planet/fn/PlanetState.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 
-#include <chrono>
 #include <cstdio>
-#include <thread>
 
 namespace derivean::application::test {
 namespace {
@@ -16,29 +14,6 @@ using namespace engine::surfaceExplorer;
 using namespace simulation::time;
 using namespace simulation::planet;
 using Action = orbit::DesktopTimeControl::Action;
-
-bool drainPlanet(PlanetSurfaceSessionState& session) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while (session.computing && std::chrono::steady_clock::now() < deadline) {
-        pollPlanetStep(session);
-        std::this_thread::yield();
-    }
-    return !session.computing && !session.failed;
-}
-
-bool collectPlayerStep(PlanetSurfaceSessionState& session) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while (session.playerWorker->pending() && std::chrono::steady_clock::now() < deadline) {
-        pollPlayerMotion(session);
-        std::this_thread::yield();
-    }
-    return !session.playerWorker->pending();
-}
-
-bool runPlayerStep(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
-    advancePlayerClock(session, nowNanoseconds);
-    return collectPlayerStep(session);
-}
 
 bool verifyIndependentPlayer() {
     PlanetStepWorker worker;
@@ -158,13 +133,29 @@ bool verifyPlanetPacingAndRollback() {
         !areSimulationClocksEqual(session.planetState.clock, previous)) {
         return false;
     }
-    if (requestPlanetAdvance(session, 1.0) || !resetPlanetToOrigin(session, session.planetState.configuration, false) ||
-        requestPlanetAdvance(session, 2.0) || !drainPlanet(session) || !collectPlayerStep(session) ||
-        !playerStopped(session)) {
+    session.hasLanded = true;
+    startPlayerClock(session, now);
+    advancePlayerClock(session, now + period);
+    if (!playerWorker.pending() || requestPlanetAdvance(session, 1.0) ||
+        !resetPlanetToOrigin(session, session.planetState.configuration, false) || requestPlanetAdvance(session, 2.0) ||
+        !drainPlanet(session) || !collectPlayerStep(session) || !playerStopped(session)) {
         return false;
     }
-    return session.timeline.completedTicks == 1 && session.worldRunIdentifier == 2 &&
-           areSimulationClocksEqual(session.planetState.clock, {2.0});
+    if (session.timeline.completedTicks != 1 || session.worldRunIdentifier != 2 ||
+        !areSimulationClocksEqual(session.planetState.clock, {2.0})) {
+        return false;
+    }
+    applyPlanetTimeControl(session, {Action::Live});
+    advanceLivePlanetClock(session, session.liveOriginNanoseconds + SDL_NS_PER_SECOND);
+    if (!requestPlanetAdvance(session, 3.0) || session.runningClock || !drainPlanet(session) ||
+        session.timeline.completedTicks != 2 || !areSimulationClocksEqual(session.planetState.clock, {2.25})) {
+        return false;
+    }
+    applyPlanetTimeControl(session, {Action::Live});
+    advanceLivePlanetClock(session, session.liveOriginNanoseconds + SDL_NS_PER_SECOND);
+    applyPlanetTimeControl(session, {Action::Jump, 3.0});
+    return !session.runningClock && drainPlanet(session) && session.timeline.completedTicks == 4 &&
+           areSimulationClocksEqual(session.planetState.clock, {5.5});
 }
 
 bool verifyLiveSource(int frequency, SurfaceExplorer& explorer) {
@@ -219,7 +210,8 @@ bool verifyPlanetTicks() {
     const bool atomic = verifyPlanetPacingAndRollback();
     const bool replay = verifyLiveSource(30, slow) && verifyLiveSource(60, regular) && verifyLiveSource(144, fast) &&
                         slow.chartMeters == regular.chartMeters && slow.chartMeters == fast.chartMeters;
-    const bool stationary = verifyJumpPreservesPlayer(false) && verifyJumpPreservesPlayer(true);
+    const bool stationary =
+        verifyJumpPreservesPlayer(false) && verifyJumpPreservesPlayer(true) && verifyPlacementDuringMotion();
     std::printf("[planet-ticks] independent %d, atomic %d, replay %d, jump preserves player %d\n", independent, atomic,
                 replay, stationary);
     return independent && atomic && replay && stationary;

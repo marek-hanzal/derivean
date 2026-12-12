@@ -48,21 +48,22 @@ void SurfaceTeleport::cancel() noexcept {
     awaitingDestination_ = false;
 }
 
-void SurfaceTeleport::applyCompleted(SurfaceExplorer& explorer, double radiusMeters,
+bool SurfaceTeleport::applyCompleted(SurfaceExplorer& explorer, double radiusMeters,
                                      std::uint64_t currentWorldRunIdentifier, std::uint64_t currentReliefRevision) {
     const auto result = picker_.poll();
     if (!result || !std::exchange(awaitingDestination_, false) || !result->position) {
-        return;
+        return false;
     }
     if (currentWorldRunIdentifier != requestedWorldRunIdentifier_ ||
         currentReliefRevision != requestedReliefRevision_) {
-        return;
+        return false;
     }
     auto destination = relocateSurfaceExplorer(explorer, glm::normalize(*result->position), radiusMeters);
     destination.yawRadians = explorer.yawRadians;
     destination.pitchRadians = explorer.pitchRadians;
     destination.flying = explorer.flying;
     explorer = destination;
+    return true;
 }
 
 } // namespace derivean::application

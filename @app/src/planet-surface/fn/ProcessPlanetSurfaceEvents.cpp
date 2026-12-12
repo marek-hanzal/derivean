@@ -69,12 +69,12 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             if (session.navigation.opened || !session.controls.lookCaptured) {
                 session.teleport->cancel();
             }
-            if (std::exchange(session.navigation.landingConfirmedByAction, false) &&
-                (session.navigation.sessionStage == PlanetSessionStage::ChooseLanding ||
-                 session.navigation.sessionStage == PlanetSessionStage::GenerationInspector)) {
+            if (std::exchange(session.navigation.landingConfirmedByAction, false)) {
                 confirmPlanetLandingAtSite(session.window, *session.inspector, session.navigation, session.controls,
                                            *session.teleport, session.explorer, planetSurfaceRadiusMeters,
                                            session.hasLanded);
+                placePlayerAtCurrentTime(session, event.common.timestamp);
+                requestedPose = session.explorer;
             }
             if (!wasLanded && session.hasLanded) {
                 applyPlanetTimeControl(session, {TimeAction::Live});
@@ -110,6 +110,8 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                 *action, session.planetEvents, session.window, session.navigation, session.controls, session.explorer,
                 planetSurfaceRadiusMeters,
                 input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight))) {
+            placePlayerAtCurrentTime(session, event.common.timestamp);
+            requestedPose = session.explorer;
             if (!session.navigation.opened && session.navigation.sessionStage == PlanetSessionStage::ChooseLanding) {
                 session.hasLanded = true;
                 closeInspectorQuietly(*session.inspector);

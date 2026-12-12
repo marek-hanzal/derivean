@@ -182,9 +182,9 @@ bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice,
     if (!SDL_WaitForGPUIdle(device)) {
         return false;
     }
-    teleport.applyCompleted(explorer, radiusMeters, 7U, stableReliefRevision);
     const bool reachedGround =
-        explorer.flying && explorer.altitudeMeters == 0.0 && explorer.pitchRadians == -0.2 &&
+        teleport.applyCompleted(explorer, radiusMeters, 7U, stableReliefRevision) && explorer.flying &&
+        explorer.altitudeMeters == 0.0 && explorer.pitchRadians == -0.2 &&
         glm::distance(expectedDirection, surfaceExplorerDirection(explorer, radiusMeters)) * radiusMeters < 0.005;
 
     // Stale snapshot revision / world run must discard an in-flight teleport pick instead of landing on old relief.
@@ -198,8 +198,8 @@ bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice,
     if (!SDL_WaitForGPUIdle(device)) {
         return false;
     }
-    teleport.applyCompleted(explorer, radiusMeters, 7U, 12U);
-    const bool staleRevisionIgnored = explorer.chartMeters == beforeStaleRevision && explorer.altitudeMeters == 24.0;
+    const bool staleRevisionIgnored = !teleport.applyCompleted(explorer, radiusMeters, 7U, 12U) &&
+                                      explorer.chartMeters == beforeStaleRevision && explorer.altitudeMeters == 24.0;
 
     explorer.pitchRadians = 0.5;
     explorer.altitudeMeters = 12.0;
@@ -211,8 +211,8 @@ bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice,
     if (!SDL_WaitForGPUIdle(device)) {
         return false;
     }
-    teleport.applyCompleted(explorer, radiusMeters, 7U, 11U);
-    const bool skyIgnored = explorer.chartMeters == beforeSky && explorer.altitudeMeters == 12.0;
+    const bool skyIgnored = !teleport.applyCompleted(explorer, radiusMeters, 7U, 11U) &&
+                            explorer.chartMeters == beforeSky && explorer.altitudeMeters == 12.0;
 
     explorer.pitchRadians = -0.7;
     if (!rememberFrame()) {
@@ -223,8 +223,8 @@ bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice,
     if (!SDL_WaitForGPUIdle(device)) {
         return false;
     }
-    teleport.applyCompleted(explorer, radiusMeters, 7U, 11U);
-    const bool cancelled = explorer.chartMeters == beforeSky && explorer.altitudeMeters == 12.0;
+    const bool cancelled = !teleport.applyCompleted(explorer, radiusMeters, 7U, 11U) &&
+                           explorer.chartMeters == beforeSky && explorer.altitudeMeters == 12.0;
     std::printf("[surface-teleport] last presented center=%d stale snapshot ignored=%d sky ignored=%d cancelled=%d\n",
                 reachedGround, staleRevisionIgnored, skyIgnored, cancelled);
     return reachedGround && staleRevisionIgnored && skyIgnored && cancelled;

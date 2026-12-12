@@ -1,5 +1,8 @@
 #pragma once
 
+#include "PlanetTickTestSteps.hpp"
+#include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
+
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/PlanetState.hpp"
@@ -11,10 +14,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
-#include <chrono>
-#include <cstdio>
 #include <glm/geometric.hpp>
-#include <thread>
 
 namespace derivean::application::test {
 
@@ -56,15 +56,44 @@ inline bool verifyJumpPreservesPlayer(bool highFall) {
         requestPlanetAdvance(session, year)) {
         return false;
     }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while (session.computing && std::chrono::steady_clock::now() < deadline) {
-        pollPlanetStep(session);
-        std::this_thread::yield();
-    }
-    return !session.computing && !session.failed && session.timeline.completedTicks == 1 &&
-           session.snapshotRevision == 2 && areSimulationClocksEqual(session.timeline.confirmedClock, {year}) &&
+    return drainPlanet(session) && session.timeline.completedTicks == 1 && session.snapshotRevision == 2 &&
+           areSimulationClocksEqual(session.timeline.confirmedClock, {year}) &&
            session.explorer.chartMeters == initial.chartMeters &&
            session.explorer.altitudeMeters == initial.altitudeMeters &&
            session.explorer.radialVelocityMetersPerSecond == initial.radialVelocityMetersPerSecond;
 }
+
+inline bool verifyPlacementDuringMotion() {
+    PlayerMotionWorker worker;
+    PlanetSurfaceSessionState session;
+    session.playerWorker = &worker;
+    session.hasLanded = true;
+    session.controls.lookCaptured = true;
+    session.runningClock = true;
+    startPlayerClock(session, 0);
+    constexpr auto interval = SDL_NS_PER_SECOND / 10;
+    for (unsigned index = 0; index < 2; ++index) {
+        const auto start = index * interval;
+        session.controls.heldKeys.set(SDL_SCANCODE_W);
+        queuePlanetSurfaceMotion(session, start, session.explorer);
+        session.controls.heldKeys.reset();
+        queuePlanetSurfaceMotion(session, start + interval, session.explorer);
+        advancePlayerClock(session, start + interval);
+        // The first placement is at the same coordinates. A comparison of
+        // positions alone must not allow the old flight or walk to commit.
+        session.explorer.chartMeters.x = 50.0 * index;
+        const auto destination = session.explorer.chartMeters;
+        placePlayerAtCurrentTime(session, start + interval);
+        if (!collectPlayerStep(session)) {
+            return false;
+        }
+        advancePlayerClock(session, start + interval - 1);
+        if (worker.pending() || !runPlayerStep(session, start + interval) ||
+            session.explorer.chartMeters != destination || !session.motion.inputs.empty()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace derivean::application::test
