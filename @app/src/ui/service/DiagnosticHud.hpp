@@ -32,6 +32,10 @@ struct PlanetSurfaceInspectorReading;
 struct SurfaceSkyObservation;
 } // namespace derivean::application
 
+namespace derivean::world {
+struct MaterialInventory;
+}
+
 namespace derivean::render::world {
 struct PlanetSurfaceMap;
 }
@@ -151,6 +155,9 @@ class DiagnosticHud {
     bool visible_ = true;
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
+    std::weak_ptr<const world::MaterialInventory> displayedInventory_;
+    std::size_t displayedVoxelCell_{};
+    double displayedVoxelDepthMeters_{};
     std::unique_ptr<PlanetSurfaceInspectorControls> planetSurfaceInspector_;
     std::unique_ptr<PlanetEventMapControls> planetEventControls_;
     std::unique_ptr<PlanetSeedControls> planetSeedControls_;

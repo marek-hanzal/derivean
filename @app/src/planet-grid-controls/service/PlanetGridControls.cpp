@@ -16,6 +16,8 @@ constexpr std::array controls{
     std::pair{"planet-grid-toggle-mesh", PlanetGridControlAction{.toggleGrid = true}},
     std::pair{"volume-outward", PlanetGridControlAction{.depth = Depth::Outward}},
     std::pair{"volume-inward", PlanetGridControlAction{.depth = Depth::Inward}},
+    std::pair{"volume-outer-boundary", PlanetGridControlAction{.depth = Depth::OuterBoundary}},
+    std::pair{"volume-inner-boundary", PlanetGridControlAction{.depth = Depth::InnerBoundary}},
     std::pair{"volume-top", PlanetGridControlAction{.depth = Depth::Top}},
     std::pair{"volume-surface", PlanetGridControlAction{.depth = Depth::Surface}},
     std::pair{"volume-center", PlanetGridControlAction{.depth = Depth::Center}},

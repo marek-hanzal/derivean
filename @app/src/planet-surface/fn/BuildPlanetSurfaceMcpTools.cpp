@@ -114,7 +114,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                 });
                 auto& player = state["player"];
                 player["footVoxel"] = simulation::planet::describeVoxel(
-                    grid, {}, engine::surfaceExplorer::captureFootVoxel(session.explorer, grid, ground));
+                    *session.planetState.materials->inventory, {},
+                    engine::surfaceExplorer::captureFootVoxel(session.explorer, grid, ground));
                 player["elapsedClock"] = {{"epochSeconds", session.motion.confirmed.epochSeconds},
                                           {"localSeconds", session.motion.confirmed.localSeconds}};
                 player["targetClock"] = {{"epochSeconds", session.playerTargetClock.epochSeconds},

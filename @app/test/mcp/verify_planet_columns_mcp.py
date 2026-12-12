@@ -29,6 +29,18 @@ def verify_intersection(voxel, edge):
     total = math.fsum(part["volumeCubicMeters"] for part in parts) + voxel["outsideCubicMeters"]
     require_match("voxel closure", total, edge**3)
     assert abs(voxel["closureErrorCubicMeters"]) <= edge**3 * 1e-11
+    shares = voxel["shares"]
+    require_match("material coverage", math.fsum(s["volumeFraction"] for s in shares)
+                  + voxel["outsideCubicMeters"] / edge**3, 1)
+    energies = [owner["specificEnthalpyJoulesPerKilogram"] for share in shares for owner in share["owners"]]
+    assert voxel["minimumSpecificEnthalpyJoulesPerKilogram"] == min(energies, default=None)
+    assert voxel["maximumSpecificEnthalpyJoulesPerKilogram"] == max(energies, default=None)
+    for contact in voxel["contacts"]:
+        assert contact["areaSquareMeters"] > 0
+        assert voxel["components"][contact["firstComponent"]]["share"] == contact["firstShare"]
+        assert voxel["components"][contact["secondComponent"]]["share"] == contact["secondShare"]
+        assert shares[contact["firstShare"]]["owners"] != shares[contact["secondShare"]]["owners"]
+        assert math.hypot(*contact["areaVectorSquareMeters"]) <= contact["areaSquareMeters"] + 1e-12 * edge**2
 
 
 def verify_volume_round_trip(located, indexed):
@@ -71,6 +83,9 @@ def verify_volume_slices(client, state):
             assert math.isclose(voxel["outsideCubicMeters"] / 0.125**3, 0.5, abs_tol=4e-8)
         elif depth == 0.0:
             assert len(voxel["parts"]) == 2 and voxel["outsideCubicMeters"] == 0
+            assert not voxel["contacts"]
+            assert [share["state"] for share in voxel["shares"]] == ["single", "unavailable"]
+            assert "projectedMassKilograms" not in voxel["shares"][1]
         profile = volume["materialProfile"]
         assert probe["materialProfile"] == profile
         if depth == 100.0:
@@ -106,6 +121,19 @@ def verify_volume_slices(client, state):
         if depth == 100.0:
             require_match("top interior volume", volume["volumeCubicMeters"],
                           cell["interiorLayers"][0]["volumeCubicMeters"])
+    boundary = radius - cell["interiorLayers"][0]["innerRadiusMeters"]
+    client.call("game_set_view", {"layer": "cell-volume", "depthMeters": boundary})
+    voxel = client.call("game_get_state")["probedCell"]["voxel"]
+    assert voxel == client.call("game_get_planet_cell", {"cellIndex": cell_index})["volume"]["voxel"]
+    assert len(voxel["shares"]) == 2 and len(voxel["contacts"]) == 1
+    for share in voxel["shares"]:
+        assert math.isclose(share["volumeFraction"], 0.5, abs_tol=4e-8)
+        assert share["owners"][0]["name"] == "silicate"
+    require_match("clipped spherical interface", voxel["contacts"][0]["areaSquareMeters"], 0.125**2)
+    rotated = client.call("game_get_planet_cell", {"cellIndex": cell_index, "voxelPitchDegrees": 30,
+                                                   "horizontalRefinements": 3, "depthRefinements": 2})
+    require_match("inclined spherical interface", rotated["volume"]["voxel"]["contacts"][0]["areaSquareMeters"],
+                  0.125**2 / math.cos(math.radians(30)))
     client.call("game_set_view", initial)
     location = {"latitudeDegrees": -12.34, "longitudeDegrees": 45.0, "depthMeters": 100.0}
     original = client.call("game_get_planet_cell", location)["volume"]

@@ -93,6 +93,9 @@ template <typename ElementLookup, typename ClickElement>
            element("surface-map-range")->GetInnerRML() == "Depth 0 m" &&
            element("surface-map-here")->GetInnerRML() ==
                std::format("Cell {} · {:.5g} km³", selectedCell, map.cellVolume.values[selectedCell] * 1.0e-9) &&
+           clickElement("volume-inner-boundary") &&
+           hud.takePlanetGridControlAction().value_or(ui::PlanetGridControlAction{}).depth ==
+               ui::PlanetGridControlAction::Depth::InnerBoundary &&
            clickElement("volume-center") &&
            hud.takePlanetGridControlAction().value_or(ui::PlanetGridControlAction{}).depth ==
                ui::PlanetGridControlAction::Depth::Center &&

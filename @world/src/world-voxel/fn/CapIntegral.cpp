@@ -4,8 +4,6 @@
 #include "world-voxel/fn/FacePolygonOperations.hpp"
 
 namespace derivean::world::intersection {
-namespace {
-
 // Product residuals follow Ogita, Rump and Oishi (2005) in docs/credits.md.
 // Stable evaluation of 1 - a/s - b/r. Work with local differences so a
 // sub-metre offset survives beside a radius of several million metres.
@@ -37,6 +35,7 @@ double distanceRatio(const RadialCut& cut, Vector3Double offset) {
            (cut.planeMeters / cut.centerScaleMeters) * (change / scale);
 }
 
+namespace {
 Vector3Double midpoint(Vector3Double first, Vector3Double second) {
     return scaleVector(addVectors(first, second), 0.5);
 }

@@ -1,0 +1,126 @@
+#include "world-contact/fn/SurfaceIntegral.hpp"
+#include "world-volume/fn/Coordinates.hpp"
+#include "world-voxel/fn/CapIntegral.hpp"
+
+namespace derivean::world::intersection {
+
+void restrictWindow(ContactWindow& window, CutPlane plane) {
+    for (auto& previous : window.planes) {
+        if (computeVectorLengthSquared(subtractVectors(previous.normal, plane.normal)) <=
+            projectionRoundoff * projectionRoundoff) {
+            previous.distanceMeters = std::min(previous.distanceMeters, plane.distanceMeters);
+            return;
+        }
+    }
+    window.planes.push_back(plane);
+}
+
+CutPlane cellPlane(const WorldGrid& grid, const MetricCube& cube, VolumeAddress root, unsigned side) {
+    const auto bounds = metricBounds(grid, root.block, volumeBounds(root));
+    const auto axis = side / 2;
+    const auto sign = side % 2 ? 1. : -1.;
+    const double position = side % 2 ? bounds.upper[axis] : bounds.lower[axis];
+    const auto axes = frameAxes(root.block);
+    const double center = projectAxis(cube.centerMeters, axes[axis]);
+    std::array<double, 3> components{};
+    components[axis] = sign;
+    double distance;
+    if (root.block == centerBlock || axis == 2) {
+        distance = sign * ((root.block == centerBlock ? position : grid.centerHalfWidthMeters) - center);
+    } else {
+        components[2] = -position * sign;
+        distance = sign * std::fma(position, projectAxis(cube.centerMeters, axes[2]), -center);
+    }
+    const auto normal = orientVector(root.block, components[0], components[1], components[2]);
+    const double length = computeVectorLength(normal);
+    return {scaleVector(normal, 1. / length), distance / length};
+}
+
+ContactWindow cellWindow(const WorldGrid& grid, const MetricCube& cube, VolumeAddress root) {
+    ContactWindow window;
+    window.planes.reserve(18);
+    for (auto axis : cube.axes) {
+        for (double sign : {-1., 1.}) {
+            restrictWindow(window, {scaleVector(axis, sign), cube.edgeMeters * 0.5});
+        }
+    }
+    const bool central = root.block == centerBlock;
+    for (unsigned side = 0; side < (central ? 6u : 4u); ++side) {
+        restrictWindow(window, cellPlane(grid, cube, root, side));
+    }
+    if (!central) {
+        const auto axis = frameAxes(root.block)[2];
+        const double lower = root.root[2];
+        window.lower = radialCut(grid, cube, axis, lower);
+        window.upper = radialCut(grid, cube, axis, lower + 1.);
+        if (lower == 0.) {
+            restrictWindow(window, cellPlane(grid, cube, root, 4));
+        }
+    }
+    return window;
+}
+
+// Start in the requested plane with a square larger than the probe circumsphere.
+FacePolygon section(const ContactWindow& window, const MetricCube& cube, CutPlane wall) {
+    if (std::abs(wall.distanceMeters) > cube.edgeMeters) {
+        return {};
+    }
+    const Vector3Double seed =
+        std::abs(wall.normal.coordinateX) < 0.8 ? Vector3Double{1, 0, 0} : Vector3Double{0, 1, 0};
+    const auto first = normalizeVector(computeCrossProduct(wall.normal, seed));
+    const auto second = computeCrossProduct(wall.normal, first);
+    auto face = rectangle(scaleVector(wall.normal, wall.distanceMeters), scaleVector(first, cube.edgeMeters),
+                          scaleVector(second, cube.edgeMeters));
+    for (const auto& plane : window.planes) {
+        if (computeVectorLengthSquared(computeCrossProduct(plane.normal, wall.normal)) <=
+            projectionRoundoff * projectionRoundoff) {
+            if (std::copysign(1., computeDotProduct(plane.normal, wall.normal)) * wall.distanceMeters >
+                plane.distanceMeters) {
+                return {};
+            }
+            continue;
+        }
+        clip(face, [&](Vector3Double point) {
+            return plane.distanceMeters - computeDotProduct(plane.normal, point);
+        });
+        if (face.count < 3) {
+            return {};
+        }
+    }
+    return face;
+}
+
+double windowVolume(const ContactWindow& window, const MetricCube& cube) {
+    double volume = 0.;
+    const double tolerance = 1.e-13 * cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
+    for (const auto& wall : window.planes) {
+        const auto face = section(window, cube, wall);
+        if (!face.count) {
+            continue;
+        }
+        if (!window.lower) {
+            volume += wall.distanceMeters * integrateFace(face, triangleArea) / 3.;
+            continue;
+        }
+        // Angular planes are parallel to the radial primitive and carry no flux.
+        const double distance = computeDotProduct(wall.normal, cube.centerMeters) + wall.distanceMeters;
+        // A thin remnant below the upper wall would be lost by subtracting
+        // two almost full volumes. Integrate on its own side of that wall.
+        const bool lowerActive = window.lower->sphereMeters > 0. || window.lower->planeMeters > 0.;
+        if ((window.upper && !lowerActive) || (!window.upper && window.lower->sphereMeters > 0.)) {
+            const auto& cut = lowerActive ? *window.lower : *window.upper;
+            const auto flux = [&](Vector3Double point) {
+                const double ratio = levelValue(cut, point);
+                return SurfaceMeasure{distance * ratio * (1. - ratio + ratio * ratio / 3.), {}};
+            };
+            volume += integrateCapSide(face, cut, cube.edgeMeters, flux, lowerActive ? 1. : -1.).area;
+        } else {
+            volume += capIntegral(face, *window.lower, distance, tolerance);
+            if (window.upper) {
+                volume -= capIntegral(face, *window.upper, distance, tolerance);
+            }
+        }
+    }
+    return volume;
+}
+} // namespace derivean::world::intersection

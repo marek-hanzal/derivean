@@ -1,4 +1,5 @@
 <rml>
+<!-- 252 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -155,6 +156,10 @@
                             <button id="volume-inward" class="time-jump-button">Inward</button>
                         </div>
                         <div class="planet-input-options">
+                            <button id="volume-outer-boundary" class="time-jump-button">Outer edge</button>
+                            <button id="volume-inner-boundary" class="time-jump-button">Inner edge</button>
+                        </div>
+                        <div class="planet-input-options">
                             <button id="volume-top" class="time-jump-button">Top</button>
                             <button id="volume-surface" class="time-jump-button">Surface</button>
                             <button id="volume-center" class="time-jump-button">Center</button>
@@ -201,6 +206,7 @@
             <div id="voxel-reading" style="display: none;">
                 <div id="voxel-summary" class="metric-value"></div>
                 <div id="voxel-parts" class="metric-label"></div>
+                <div id="voxel-contacts" class="metric-good"></div>
             </div>
             <div id="material-reading" style="display: none;">
                 <div id="material-summary" class="metric-value"></div>

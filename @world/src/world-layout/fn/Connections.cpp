@@ -1,0 +1,146 @@
+#include "world-layout/fn/Connections.hpp"
+#include "world-face/fn/Connectivity.hpp"
+#include "world-layout/fn/Pieces.hpp"
+#include <numeric>
+
+namespace derivean::world {
+namespace {
+
+bool located(const MaterialShare& share) {
+    return share.region.state != MaterialState::Separate && share.region.state != MaterialState::Unavailable;
+}
+
+SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCube& cube, const SpatialPiece& first,
+                             const SpatialPiece& second) {
+    using namespace intersection;
+    const auto& grid = *inventory.grid;
+    if (first.root == second.root) {
+        // Siblings from a curved cut may still meet across part of a helper plane.
+        std::optional<CutPlane> plane;
+        if (first.bounds.lower == second.bounds.lower && first.bounds.upper == second.bounds.upper) {
+            for (std::size_t index = 0; index < std::min(first.separators.size(), second.separators.size()); ++index) {
+                if (computeDotProduct(first.separators[index].normal, second.separators[index].normal) < 0.) {
+                    plane = first.separators[index];
+                    break;
+                }
+            }
+        } else {
+            plane = touchingPlane(inventory.layouts.at(first.root), cube, first, second);
+        }
+        if (!plane) {
+            return {};
+        }
+        auto window = cellWindow(grid, cube, first.root);
+        clipPiece(window, inventory, cube, first);
+        clipPiece(window, inventory, cube, second);
+        return planeArea(window, cube, *plane);
+    }
+    // Root order fixes one frame across panel seams and the Cartesian join.
+    for (unsigned side = 0; side < 6; ++side) {
+        const auto adjacent = acrossFace(grid, faceRegion(first.root, side));
+        if (!adjacent || touchingRoot(*adjacent) != second.root) {
+            continue;
+        }
+        auto window = cellWindow(grid, cube, first.root);
+        clipPiece(window, inventory, cube, first);
+        clipPiece(window, inventory, cube, second);
+        if (first.root.block == centerBlock || side < 4 || (side == 4 && !first.root.root[2])) {
+            return planeArea(window, cube, cellPlane(grid, cube, first.root, side));
+        }
+        const auto& cut = side == 4 ? window.lower : window.upper;
+        if (!cut || !cut->sphereMeters) {
+            return {std::numeric_limits<double>::quiet_NaN(), {}};
+        }
+        auto measure = capArea(window, cube, *cut);
+        if (side == 4) {
+            measure.vector = scaleVector(measure.vector, -1.);
+        }
+        return measure;
+    }
+    return {};
+}
+
+bool boundaryAreas(MaterialComponent& component, const MaterialInventory& inventory, const MetricCube& cube,
+                   const SpatialPiece& piece, double tolerance) {
+    auto window = intersection::cellWindow(*inventory.grid, cube, piece.root);
+    clipPiece(window, inventory, cube, piece);
+    for (unsigned side = 0; side < 6; ++side) {
+        const auto normal = scaleVector(cube.axes[side / 2], side % 2 ? 1. : -1.);
+        const auto surface = intersection::planeArea(window, cube, {normal, cube.edgeMeters * 0.5});
+        if (!std::isfinite(surface.area) || surface.area < -tolerance) {
+            return false;
+        }
+        if (surface.area > tolerance) {
+            component.boundarySquareMeters[side] += surface.area;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+bool connectPieces(MaterialSample& sample, const MaterialInventory& inventory, const MetricCube& cube,
+                   const std::vector<SpatialPiece>& pieces) {
+    const double area = cube.edgeMeters * cube.edgeMeters;
+    const double tolerance = area * 1.e-12;
+    if (pieces.size() == 1 && located(sample.shares.front()) &&
+        sample.shares.front().volumeCubicMeters == area * cube.edgeMeters) {
+        sample.components.emplace_back().boundarySquareMeters.fill(area);
+        return true;
+    }
+    std::vector<std::size_t> parents(pieces.size());
+    std::iota(parents.begin(), parents.end(), 0);
+    const auto representative = [&](std::size_t index) {
+        while (parents[index] != index) {
+            parents[index] = parents[parents[index]];
+            index = parents[index];
+        }
+        return index;
+    };
+    for (std::size_t first = 0; first < pieces.size(); ++first) {
+        const auto& source = pieces[first];
+        if (!located(sample.shares[source.share])) {
+            continue;
+        }
+        for (std::size_t second = first + 1; second < pieces.size(); ++second) {
+            const auto& target = pieces[second];
+            if (!located(sample.shares[target.share])) {
+                continue;
+            }
+            const auto measure = sharedSurface(inventory, cube, source, target);
+            if (!std::isfinite(measure.area) || measure.area < -tolerance ||
+                !(computeVectorLength(measure.vector) <= measure.area + tolerance)) {
+                return false;
+            }
+            if (measure.area <= tolerance) {
+                continue;
+            }
+            if (source.share == target.share) {
+                parents[representative(second)] = representative(first);
+            } else {
+                sample.contacts.push_back({source.share, target.share, measure.area, measure.vector, first, second});
+            }
+        }
+    }
+    std::map<std::size_t, std::size_t> indices;
+    for (std::size_t index = 0; index < pieces.size(); ++index) {
+        const auto& piece = pieces[index];
+        if (!located(sample.shares[piece.share])) {
+            continue;
+        }
+        const auto [entry, inserted] = indices.emplace(representative(index), sample.components.size());
+        if (inserted) {
+            sample.components.push_back({piece.share});
+        }
+        if (!boundaryAreas(sample.components[entry->second], inventory, cube, piece, tolerance)) {
+            return false;
+        }
+    }
+    // Resolve endpoints only after all same-fill cuts have been joined.
+    for (auto& contact : sample.contacts) {
+        contact.firstComponent = indices.at(representative(contact.firstComponent));
+        contact.secondComponent = indices.at(representative(contact.secondComponent));
+    }
+    return true;
+}
+} // namespace derivean::world

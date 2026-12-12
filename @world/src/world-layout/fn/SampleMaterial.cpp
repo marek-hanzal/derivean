@@ -1,0 +1,112 @@
+#include "world-layout/fn/SampleMaterial.hpp"
+
+#include "world-balance/fn/Quantities.hpp"
+#include "world-layout/fn/Connections.hpp"
+#include "world-layout/fn/Connectivity.hpp"
+#include "world-layout/fn/Pieces.hpp"
+#include "world-volume/fn/Volume.hpp"
+
+namespace derivean::world {
+namespace {
+
+void accumulate(MaterialSample& sample, const MaterialView& view, MaterialShare& share, double volume) {
+    share.volumeCubicMeters += volume;
+    if (share.region.owners.empty()) {
+        return;
+    }
+    const auto& inventory = *view.inventory;
+    const auto found = inventory.layouts.find(view.owner);
+    for (const auto& owner : share.region.owners) {
+        const double support = found == inventory.layouts.end() ? volumeCubicMeters(*inventory.grid, view.owner)
+                                                                : found->second.supportCubicMeters.at(owner.ordinal);
+        const auto& balance = view.portions[owner.ordinal].balance;
+        const double mass = massKilograms(balance);
+        const double energy = enthalpyJoules(balance);
+        const double specific = energy / mass;
+        share.massKilograms += mass * (volume / support);
+        share.enthalpyJoules += energy * (volume / support);
+        sample.minimumSpecificEnthalpy = std::min(sample.minimumSpecificEnthalpy.value_or(specific), specific);
+        sample.maximumSpecificEnthalpy = std::max(sample.maximumSpecificEnthalpy.value_or(specific), specific);
+    }
+}
+
+bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const MetricCube& cube, const VoxelPart& root,
+             std::vector<SpatialPiece>& pieces) {
+    const auto view = materialAt(inventory, root.address);
+    const auto local = piecesIn(inventory, root.address, cube);
+    const double volume = cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
+    const double roundoff = 256. * std::numeric_limits<double>::epsilon() * volume;
+    double sum = 0.;
+    for (auto piece : local) {
+        double amount = root.volumeCubicMeters;
+        if (piece.completeCubicMeters > 0.) {
+            amount = piece.completeCubicMeters;
+        } else if (local.size() > 1) {
+            auto window = intersection::cellWindow(*inventory.grid, cube, root.address);
+            clipPiece(window, inventory, cube, piece);
+            amount = intersection::windowVolume(window, cube);
+        }
+        if (!std::isfinite(amount) || amount < -roundoff) {
+            return false;
+        }
+        if (amount <= roundoff && !piece.completeCubicMeters) {
+            continue;
+        }
+        auto region = regionOf(view, piece.fill);
+        const auto found = std::ranges::find(sample.shares, region, &MaterialShare::region);
+        piece.share = static_cast<std::size_t>(found - sample.shares.begin());
+        if (found == sample.shares.end()) {
+            sample.shares.push_back({std::move(region)});
+        }
+        accumulate(sample, view, sample.shares[piece.share], amount);
+        if (!appendConnected(pieces, inventory, cube, piece)) {
+            return false;
+        }
+        sum += amount;
+    }
+    return std::abs(sum - root.volumeCubicMeters) <= volume * 1.e-9;
+}
+
+} // namespace
+
+std::optional<MaterialSample> sampleMaterial(const MaterialInventory& inventory, const VolumePartition& partition,
+                                             const MetricCube& cube) {
+    if (!inventory.grid) {
+        return {};
+    }
+    // Compute ownership and contacts on the stored partition. Solver cuts change only
+    // the requested leaf geometry and cannot create extra interfaces or round stocks.
+    auto geometry = intersectCube(*inventory.grid, {}, cube);
+    if (!geometry) {
+        return {};
+    }
+    MaterialSample sample;
+    std::vector<SpatialPiece> pieces;
+    for (const auto& root : geometry->parts) {
+        if (!addRoot(sample, inventory, cube, root, pieces)) {
+            return {};
+        }
+    }
+    if (!connectPieces(sample, inventory, cube, pieces)) {
+        return {};
+    }
+    if (!partition.empty()) {
+        geometry = intersectCube(*inventory.grid, partition, cube);
+        if (!geometry) {
+            return {};
+        }
+    }
+    sample.geometry = std::move(*geometry);
+    return sample;
+}
+
+bool hasPassage(const MaterialSample& sample, std::size_t share, unsigned fromSide, unsigned toSide) {
+    if (fromSide >= 6 || toSide >= 6 || fromSide == toSide) {
+        return false;
+    }
+    return std::ranges::any_of(sample.components, [&](const MaterialComponent& component) {
+        return component.share == share && component.boundarySquareMeters[fromSide] > 0. &&
+               component.boundarySquareMeters[toSide] > 0.;
+    });
+}
+} // namespace derivean::world

@@ -48,7 +48,7 @@ bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAc
         return setDepth(session, action == Depth::Surface ? 0.0 : grid.planetRadiusMeters);
     }
 
-    const bool inward = action == Depth::Inward;
+    const bool inward = action == Depth::Inward || action == Depth::InnerBoundary;
     const double current = session.surfaceMap.volumeDepthMeters;
     double next = inward ? grid.planetRadiusMeters : grid.planetRadiusMeters - grid.outerRadiusMeters;
     const auto consider = [&](double depth) {
@@ -58,6 +58,16 @@ bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAc
     };
     consider(0.0);
     const auto& radii = grid.sphericalRadiiMeters;
+    if (action == Depth::InnerBoundary || action == Depth::OuterBoundary) {
+        // Only spherical faces have one depth across every ray on this map.
+        if (inward && current >= grid.planetRadiusMeters - radii.front()) {
+            return true;
+        }
+        for (double radius : radii) {
+            consider(grid.planetRadiusMeters - radius);
+        }
+        return setDepth(session, next);
+    }
     for (std::size_t index = 1; index < radii.size(); ++index) {
         consider(grid.planetRadiusMeters - std::midpoint(radii[index - 1], radii[index]));
     }

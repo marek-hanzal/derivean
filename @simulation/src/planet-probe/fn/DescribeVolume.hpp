@@ -35,7 +35,7 @@ namespace derivean::simulation::planet {
         }
     }
 
-    auto voxel = describeVoxel(grid, partition, world::probeCube(grid, direction, depthMeters, probe));
+    auto voxel = describeVoxel(*materials.inventory, partition, world::probeCube(grid, direction, depthMeters, probe));
     if (voxel.is_null()) {
         return nullptr;
     }

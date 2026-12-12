@@ -77,8 +77,14 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
                          showsMaterial || (navigationOpen && mode == Mode::CellVolume && layer));
     const bool showsVoxel = navigationOpen && mode == Mode::CellVolume && layer;
     setElementVisibility("voxel-reading", showsVoxel);
-    if (showsVoxel) {
+    // The document keeps its labels while hidden. A new immutable inventory invalidates
+    // them even when the run, depth and probe cell are otherwise indistinguishable.
+    if (showsVoxel && (!map.inventory || displayedInventory_.lock() != map.inventory ||
+                       displayedVoxelCell_ != localCellIndex || displayedVoxelDepthMeters_ != map.volumeDepthMeters)) {
         publishVoxelReading(document, map, localCellIndex);
+        displayedInventory_ = map.inventory;
+        displayedVoxelCell_ = localCellIndex;
+        displayedVoxelDepthMeters_ = map.volumeDepthMeters;
     }
     setElementVisibility("material-reading", showsMaterial && layer);
     setElementVisibility("material-unavailable", showsMaterial && !layer);

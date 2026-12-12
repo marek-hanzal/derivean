@@ -13,6 +13,8 @@ namespace derivean::simulation::test {
 int runWorldGeometryTests();
 int runVoxelIntersectionTests();
 int runWorldMaterialTests();
+int runMaterialLayoutTests();
+int runMaterialContactTests();
 int runMaterialBalanceTests();
 int runSilicateInventoryTests();
 int runGeographicCoordinatesTests();
@@ -52,6 +54,8 @@ struct SimulationTestSuite {
 constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "planetState", .integration = runPlanetStateTests},
     {.name = "worldMaterial", .core = runWorldMaterialTests, .integration = runSilicateInventoryTests},
+    {.name = "materialLayout", .core = runMaterialLayoutTests},
+    {.name = "materialContact", .core = runMaterialContactTests},
     {.name = "materialBalance", .core = runMaterialBalanceTests},
     {.name = "voxelIntersection", .core = runVoxelIntersectionTests},
     {.name = "worldGeometry", .core = runWorldGeometryTests},

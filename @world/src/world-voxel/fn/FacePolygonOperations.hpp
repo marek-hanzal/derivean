@@ -8,14 +8,16 @@
 
 namespace derivean::world::intersection {
 
-inline FacePolygon cubeFace(const MetricCube& cube, unsigned axis, double sign) {
-    const double half = cube.edgeMeters * 0.5;
-    const auto center = scaleVector(cube.axes[axis], sign * half);
-    const auto across = scaleVector(cube.axes[(axis + 1) % 3], half);
-    const auto up = scaleVector(cube.axes[(axis + 2) % 3], half);
+inline FacePolygon rectangle(Vector3Double center, Vector3Double across, Vector3Double up) {
     const auto left = subtractVectors(center, across);
     const auto right = addVectors(center, across);
     return {{{subtractVectors(left, up), subtractVectors(right, up), addVectors(right, up), addVectors(left, up)}}, 4};
+}
+
+inline FacePolygon cubeFace(const MetricCube& cube, unsigned axis, double sign) {
+    const double half = cube.edgeMeters * 0.5;
+    return rectangle(scaleVector(cube.axes[axis], sign * half), scaleVector(cube.axes[(axis + 1) % 3], half),
+                     scaleVector(cube.axes[(axis + 2) % 3], half));
 }
 
 // Sutherland–Hodgman, one plane per pass. Intersections on a shared edge are computed

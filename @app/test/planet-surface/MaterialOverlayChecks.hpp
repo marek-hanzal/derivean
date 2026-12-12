@@ -17,7 +17,22 @@ template <typename ElementLookup>
     hud.publishPlanetMap(true, Mode::CellVolume, map, selectedCell);
     context.Update();
     if (!element("voxel-reading")->IsVisible(true) || !element("voxel-summary")->GetInnerRML().ends_with("2 cells") ||
-        !element("voxel-parts")->GetInnerRML().ends_with("50%")) {
+        !element("voxel-parts")->GetInnerRML().ends_with("50%") ||
+        !element("voxel-parts")->GetInnerRML().contains("Material unavailable") ||
+        !element("voxel-contacts")->GetInnerRML().empty()) {
+        return false;
+    }
+    const auto& radii = map.grid->sphericalRadiiMeters;
+    const auto surface = std::ranges::find(radii, map.grid->planetRadiusMeters);
+    if (surface == radii.begin() || surface == radii.end() ||
+        !render::world::setVolumeDepth(map, map.grid->planetRadiusMeters - *std::prev(surface))) {
+        return false;
+    }
+    hud.publishPlanetMap(true, Mode::CellVolume, map, selectedCell);
+    context.Update();
+    const auto owners = element("voxel-parts")->GetInnerRML();
+    if (!owners.contains("1 · silicate") || !owners.contains("2 · silicate") ||
+        !element("voxel-contacts")->GetInnerRML().contains("0.015625 m²") || !render::world::setVolumeDepth(map, 0.)) {
         return false;
     }
     hud.publishPlanetMap(true, Mode::SpecificEnthalpy, map, selectedCell);

@@ -83,6 +83,7 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
 }
 
 void DiagnosticHud::shutdown() noexcept {
+    displayedInventory_.reset();
     planetGridControls_.reset();
     planetLandingControls_.reset();
     planetSeedControls_.reset();

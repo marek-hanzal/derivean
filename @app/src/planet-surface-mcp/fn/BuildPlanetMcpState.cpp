@@ -128,7 +128,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"altitudeMeters", input.playerAltitudeMeters},
         }},
         {"probedCell", {
-            {"voxel", simulation::planet::describeVoxel(input.grid, {}, world::probeCube(
+            {"voxel", simulation::planet::describeVoxel(*input.materials.inventory, {}, world::probeCube(
                 input.grid, input.grid.cellDirections.at(input.probedCell.gridCellIndex), input.probedCell.volumeDepthMeters))},
             {"gridCellIndex", input.probedCell.gridCellIndex},
             {"gridTotalCellCount", input.probedCell.gridTotalCellCount},

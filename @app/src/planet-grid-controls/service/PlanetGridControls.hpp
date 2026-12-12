@@ -21,7 +21,7 @@ class PlanetGridControls final : public Rml::EventListener {
     [[nodiscard]] std::optional<PlanetGridControlAction> takeAction() noexcept;
 
   private:
-    std::array<Rml::Element*, 8> buttons_{};
+    std::array<Rml::Element*, 10> buttons_{};
     std::optional<PlanetGridControlAction> pendingAction_;
 };
 

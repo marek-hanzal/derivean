@@ -97,6 +97,11 @@
     padding-top: 3dp;
 }
 
+#voxel-reading {
+    max-height: 160dp;
+    overflow-y: auto;
+}
+
 #voxel-reading div,
 #material-reading div {
     display: block;

@@ -61,6 +61,8 @@ RadialCut curvedCut(const MetricCube& cube, double radius, double scale, double 
             curvature(planeMeters, scale) + curvature(sphereMeters, radius)};
 }
 
+} // namespace
+
 // A cap completely below the cube may use any radial primitive with divergence one.
 // Anchor it near the voxel to avoid subtracting two planet-sized fluxes.
 std::optional<RadialCut> radialCut(const WorldGrid& grid, const MetricCube& cube, int axis, double index) {
@@ -77,6 +79,7 @@ std::optional<RadialCut> radialCut(const WorldGrid& grid, const MetricCube& cube
     return curvedCut(cube, radius, scale, planeMeters, sphereMeters, axis);
 }
 
+namespace {
 // Every point of the cube lies inside its circumsphere. Require that sphere
 // to clear all four angular planes, including panel seams.
 bool clearOfAngularWalls(const MetricCube& cube, const std::array<int, 3>& axes, const VolumeBounds& bounds) {

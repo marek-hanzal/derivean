@@ -6,6 +6,8 @@
 #include "world-material/schema/MaterialComposition.hpp"
 #include "world-material/schema/MaterialDefinition.hpp"
 
+#include "world-layout/schema/MaterialLayout.hpp"
+
 #include <map>
 #include <memory>
 
@@ -18,6 +20,7 @@ struct MaterialInventory {
     std::vector<std::string> events;
     std::array<std::vector<MaterialBlock>, centerBlock + 1> blocks;
     std::map<TransferRoute, MaterialBalance> remainders{};
+    std::map<VolumeAddress, MaterialLayout> layouts{};
 };
 
 } // namespace derivean::world
