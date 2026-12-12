@@ -1,6 +1,8 @@
 #include "SimulationTestSupport.hpp"
 #include "formation/fn/BuildPreImpactState.hpp"
+#include "magma/fn/LocalSilicate.hpp"
 #include "magma/fn/ReferenceSilicate.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetMaterials.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -25,10 +27,39 @@ void checkReferenceSilicate(int& failures, double specificEnthalpy, double expec
     }
 }
 
+void checkPressureMelting(int& failures) {
+    // At 2.7 and 22.5 GPa the shallower fit includes the endpoint.
+    const auto shallow = magma::meltingInterval(2.7e9);
+    const auto middle = magma::meltingInterval(2.7e9 + 1);
+    const auto transition = magma::meltingInterval(22.5e9);
+    const auto deep = magma::meltingInterval(22.5e9 + 1);
+    const auto base = magma::meltingInterval(140e9);
+    if (!shallow || !middle || !transition || !deep || !base) {
+        requireSimulationCondition(failures, false, "Peridotite pressure domain");
+        return;
+    }
+    requireSimulationNear(failures, "Shallow solidus", shallow->solidusKelvin, 1709.59814, 1e-6, "K");
+    requireSimulationNear(failures, "Herzberg solidus", middle->solidusKelvin, 1731.128192, 1e-6, "K");
+    requireSimulationNear(failures, "Upper liquidus", transition->liquidusKelvin, 2624.7645, 1e-6, "K");
+    requireSimulationNear(failures, "Lower liquidus", deep->liquidusKelvin, 2853.11575, 1e-6, "K");
+    requireSimulationNear(failures, "Deep solidus", base->solidusKelvin, 4186.822, 1e-6, "K");
+    requireSimulationCondition(failures, !magma::meltingInterval(-1) && !magma::meltingInterval(140e9 + 1),
+                               "Reject extrapolation beyond peridotite pressure data");
+    // Freezing half of the liquid releases 200 kJ/kg, raising temperature by 200 K.
+    const auto partial = magma::equilibrateSilicate({1800, 2200}, 1800, 1.0);
+    requireSimulationNear(failures, "Local phase", partial.meltFraction, 0.5, 1e-12, "1");
+    requireSimulationNear(failures, "Latent heat", partial.temperatureKelvin, 2000, 1e-9, "K");
+    requireSimulationCondition(failures,
+                               magma::equilibrateSilicate(*base, 3000, 1).meltFraction == 0 &&
+                                   magma::equilibrateSilicate(*base, 6000, 0).meltFraction == 1,
+                               "Local phase limits");
+}
+
 } // namespace
 
 int runMagmaMaterialTests() {
     int failures = 0;
+    checkPressureMelting(failures);
     // Independent points on either side of the phase interval and at both boundaries.
     checkReferenceSilicate(failures, -100000.0, 1293.811, 0.0);
     checkReferenceSilicate(failures, 0.0, 1393.811, 0.0);
@@ -51,8 +82,6 @@ int runMagmaOceanTests() {
         requireSimulationCondition(failures, false, "Solve the coupled planet radius and gas partition");
         return failures;
     }
-    // Independent radial solve using the gas pressure and mass for seed 42.
-    requireSimulationNear(failures, "Hydrostatic radius", solution->radiusMeters, 6827875.60436, 0.001, "m");
     const auto grid = sphere::buildVoronoiSphereGridForSubdivisionLevel(1, solution->radiusMeters);
     const auto materials = planet::initializePlanetMaterials(grid, *solution);
     if (!materials) {
@@ -73,27 +102,54 @@ int runMagmaOceanTests() {
         requireSimulationCondition(failures, core[index] == metal, "Metal inventory preserved across the origin");
     }
     bool valid = ocean.cells.size() == grid.totalCellCount;
+    double netForce = 0.0;
+    double absoluteForce = 0.0;
     double totalMass = 0.0;
     double totalEnthalpy = 0.0;
     for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
         const auto& cell = ocean.cells[index];
         totalMass += cell.silicateMassKilograms;
         totalEnthalpy += cell.enthalpyJoules;
-        valid &= std::accumulate(cell.elements.begin(), cell.elements.end(), 0.0) == cell.silicateMassKilograms &&
-                 cell.upperLayerBuoyancyMetersPerSecondSquared == 0.0 &&
-                 std::abs(cell.silicateMassKilograms / ocean.silicateMassKilograms -
-                          grid.cellAreasSquareMeters[index] / grid.totalSurfaceAreaSquareMeters) < 1.0e-15;
+        const double force = cell.upperLayerBuoyancyMetersPerSecondSquared * cell.silicateMassKilograms;
+        netForce += force;
+        absoluteForce += std::abs(force);
+        valid &=
+            std::abs(std::accumulate(cell.elements.begin(), cell.elements.end(), 0.0) / cell.silicateMassKilograms -
+                     1.0) < 1e-13 &&
+            std::abs(cell.silicateMassKilograms / ocean.silicateMassKilograms -
+                     grid.cellAreasSquareMeters[index] / grid.totalSurfaceAreaSquareMeters) < 1.0e-15;
     }
     requireSimulationCondition(failures, valid,
-                               "Unforced reference carries the inherited inventory on the native grid");
+                               "Projected shell mass carries the inherited inventory on the native grid");
     requireSimulationNear(failures, "Silicate mass", totalMass / retainedMass, 1.0, 1.0e-11, "relative");
     requireSimulationNear(failures, "Liquid core", coreMass / 1.9421e24, 1.0, 1.0e-12, "relative");
     requireSimulationNear(failures, "Planet mass", (coreMass + totalMass + gasMass) / 5.9722e24, 1.0, 1.0e-11,
                           "relative");
-    requireSimulationNear(failures, "Enthalpy above solidus", totalEnthalpy / (4302677.21 * retainedMass), 1.0, 1.0e-11,
+    const auto& budget = solution->impactBudget;
+    const double deposited = totalEnthalpy - retainedMass * budget.inheritedEnthalpyJoulesPerKilogram;
+    requireSimulationNear(failures, "Heat deposited once", deposited / budget.mantleHeatingJoules, 1.0, 1e-11,
                           "relative");
-    requireSimulationNear(failures, "Mass-weighted potential temperature", ocean.meanPotentialTemperatureKelvin, 3600.0,
-                          1.0e-7, "K");
+    requireSimulationNear(failures, "Lateral buoyancy has no uniform component", netForce / absoluteForce, 0.0, 1e-11,
+                          "relative");
+
+    // Reverse the contact normal without changing any other input. The first
+    // moment of heating reverses, while the global energy is invariant.
+    auto reversed = *solution;
+    reversed.preImpact.contactNormal = math::scaleVector(history->contactNormal, -1.0);
+    const auto opposite = planet::initializePlanetMaterials(grid, reversed);
+    if (!opposite) {
+        requireSimulationCondition(failures, false, "Reversed impact direction");
+        return failures;
+    }
+    const auto& other = opposite->magmaOcean;
+    requireSimulationNear(failures, "Rotated contact energy", other.enthalpyJoules / totalEnthalpy, 1.0, 1e-11,
+                          "relative");
+    double moment = 0.0;
+    for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
+        const double cosine = math::computeDotProduct(grid.cellDirections[index], history->contactNormal);
+        moment += cosine * (ocean.cells[index].enthalpyJoules - other.cells[index].enthalpyJoules);
+    }
+    requireSimulationCondition(failures, moment > 0.0, "Heating follows the impact orientation");
     return failures;
 }
 

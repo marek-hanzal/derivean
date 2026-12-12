@@ -6,10 +6,6 @@ namespace derivean::simulation::magma {
 // before degassing or separating out any crust. Excludes core mass.
 inline constexpr double bulkSilicateMassKilograms = 4.0301e24;
 
-// CHILI §4.4.1 (GOOEY) motivates the scale. The mean potential temperature
-// sets the reference adiabat until the impact energy and phase model are coupled.
-inline constexpr double initialMeanPotentialTemperatureKelvin = 3600.0;
-
 // Nikolaou et al. (2019), A1 and A4 evaluated at zero pressure.
 inline constexpr double referenceSolidusKelvin = 1393.811;
 inline constexpr double referenceLiquidusKelvin = 2014.497;
@@ -18,7 +14,7 @@ inline constexpr double referenceLiquidusKelvin = 2014.497;
 inline constexpr double specificHeatJoulesPerKilogramKelvin = 1000.0;
 inline constexpr double latentHeatJoulesPerKilogram = 400000.0;
 
-// Linearize liquid reference enthalpy at the mean potential temperature.
+// Constant liquid heat capacity evaluated at the 3600 K calibration point.
 // See MantleThermodynamics.hpp and docs/architecture.md, Mantle reference state.
 inline constexpr double liquidHeatCapacityJoulesPerKilogramKelvin = 2070.0;
 inline constexpr double liquidusEnthalpyJoulesPerKilogram =

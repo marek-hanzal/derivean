@@ -8,7 +8,16 @@ from verify_planet_columns_mcp import require_match
 def verify_pre_impact(state):
     history = state["preImpact"]
     bodies = history["target"], history["impactor"]
-    assert state["magmaOcean"]["thermalBasis"] == "reference-adiabat"
+    assert state["magmaOcean"]["thermalBasis"] == "impact-heating"
+    require_match("contact direction", math.hypot(*history["contactNormal"]), 1.0)
+    budget = state["impact"]
+    gain = budget["mantleEnergyGainJoules"]
+    require_match("released energy", budget["releasedEnergyJoules"],
+                  gain + budget["coreEnergyGainJoules"] + budget["unassignedEnergyJoules"])
+    require_match("mantle work and heat", gain, budget["mantleCompressionJoules"] + budget["mantleHeatingJoules"])
+    ocean = state["magmaOcean"]
+    inherited = budget["inheritedEnthalpyJoulesPerKilogram"] * ocean["silicateMassKilograms"]
+    require_match("retained heating", ocean["enthalpyJoules"] - inherited, budget["mantleHeatingJoules"])
     for body in bodies:
         silicates = body["silicateElementMassesKilograms"]
         metals = body["metalElementMassesKilograms"]

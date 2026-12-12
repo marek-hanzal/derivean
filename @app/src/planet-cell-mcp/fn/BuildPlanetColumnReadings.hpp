@@ -36,9 +36,12 @@ namespace derivean::application {
         const auto& cell = layer.cells[cellIndex];
         auto portions = nlohmann::json::array();
         for (const auto& portion : simulation::magma::materialPortions(layer, cellIndex)) {
+            const double mass = std::accumulate(portion.elements.begin(), portion.elements.end(), 0.0);
             portions.push_back({
                 {"elementMassesKilograms", buildElementMassReadings(portion.elements)},
-                {"massKilograms", std::accumulate(portion.elements.begin(), portion.elements.end(), 0.0)},
+                {"massKilograms", mass},
+                {"impactHeatingJoules",
+                 portion.enthalpyJoules - mass * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram},
                 {"enthalpyJoules", portion.enthalpyJoules},
                 {"potentialTemperatureKelvin", portion.potentialTemperatureKelvin},
                 {"meltFraction", portion.meltFraction},

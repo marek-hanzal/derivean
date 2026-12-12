@@ -1,9 +1,10 @@
 #include "planet/fn/SolvePlanetInterior.hpp"
 
 #include "atmosphere/fn/PartitionAtmosphere.hpp"
+#include "impact/fn/MergerEnergy.hpp"
 #include "interior/fn/MantleHydrostatics.hpp"
 #include "interior/fn/MantleThermodynamics.hpp"
-#include "magma/constant/InitialSilicate.hpp"
+#include "magma/fn/ReferenceSilicate.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 
 #include <cmath>
@@ -18,7 +19,11 @@ std::optional<PlanetInterior> solvePlanetInterior(const formation::PreImpactStat
     if (!(planetMassKilograms > magma::bulkSilicateMassKilograms && std::isfinite(planetMassKilograms))) {
         return {};
     }
-    // The current reference planet retains both inventories. No impact heating is applied here.
+    const auto budget = impact::mergerEnergy(preImpact);
+    if (!budget) {
+        return {};
+    }
+    // Full retention. Both metal and silicate inventories cross the origin once.
     chemistry::ElementMasses mantle{};
     chemistry::ElementMasses metal{};
     for (std::size_t index = 0; index < chemistry::elementCount; ++index) {
@@ -47,8 +52,15 @@ std::optional<PlanetInterior> solvePlanetInterior(const formation::PreImpactStat
             retained[element] = mantle[element] - gas->elements[element];
         }
         const double retainedMass = std::accumulate(retained.begin(), retained.end(), 0.0);
+        // The spherical density reference uses the enthalpy of the retained silicates.
+        // Each volume receives its own share of the heating after the grid is built.
+        const auto reference = magma::evaluateReferenceSilicate(
+            retainedMass, retainedMass * budget->inheritedEnthalpyJoulesPerKilogram + budget->mantleHeatingJoules);
+        if (!reference) {
+            return {};
+        }
         const auto surface = interior::surfaceState(coreMass + retainedMass, gas->surfacePressurePascals,
-                                                    magma::initialMeanPotentialTemperatureKelvin);
+                                                    reference->potentialTemperatureKelvin);
         const auto base = interior::descend(surface, radius, liquidCoreRadiusMeters);
         const double residual = base.enclosedMassKilograms - coreMass;
         if (!(base.enclosedMassKilograms > 0.0 && std::isfinite(residual))) {
@@ -62,7 +74,8 @@ std::optional<PlanetInterior> solvePlanetInterior(const formation::PreImpactStat
             }
             const interior::LiquidCore core{metal, liquidCoreRadiusMeters, pressure,
                                             initialCoreBoundaryTemperatureKelvin};
-            return PlanetInterior{preImpact, radius, core, retained, std::move(*gas)};
+            return PlanetInterior{preImpact, *budget,        reference->potentialTemperatureKelvin, radius, core,
+                                  retained,  std::move(*gas)};
         }
         if ((iteration == 0 && residual < 0.0) || (iteration == 1 && residual > 0.0)) {
             return {};

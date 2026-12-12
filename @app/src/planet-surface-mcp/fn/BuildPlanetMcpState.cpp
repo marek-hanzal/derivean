@@ -53,6 +53,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"totalSurfaceAreaSquareMeters", input.grid.totalSurfaceAreaSquareMeters},
         {"solarEnergyIntervalSeconds", input.solarEnergyIntervalSeconds},
         {"preImpact", buildPreImpactReadings(input.materials.preImpact)},
+        {"impact", buildImpactReadings(input.materials.impactBudget)},
         {"liquidCore", {
             {"initialStateOnly", true},
             {"radiusMeters", liquidCore.radiusMeters},
@@ -73,7 +74,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"oxygenFugacityOffsetLog10", atmosphere.oxygenFugacityOffsetLog10},
         }},
         {"magmaOcean", {
-            {"thermalBasis", "reference-adiabat"},
+            {"thermalBasis", "impact-heating"},
             {"initialStateOnly", true},
             {"layerCount", magmaOcean.layers.size()},
             {"upperLayerDepthMeters", magmaOcean.upperLayerDepthMeters},

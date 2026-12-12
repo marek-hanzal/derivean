@@ -9,6 +9,17 @@
 
 namespace derivean::simulation::magma {
 
+[[nodiscard]] inline double referenceEnthalpyJoulesPerKilogram(double temperatureKelvin) noexcept {
+    if (temperatureKelvin > referenceLiquidusKelvin) {
+        return liquidusEnthalpyJoulesPerKilogram +
+               liquidHeatCapacityJoulesPerKilogramKelvin * (temperatureKelvin - referenceLiquidusKelvin);
+    }
+    const double fraction = std::max(0.0, (temperatureKelvin - referenceSolidusKelvin) /
+                                              (referenceLiquidusKelvin - referenceSolidusKelvin));
+    return specificHeatJoulesPerKilogramKelvin * (temperatureKelvin - referenceSolidusKelvin) +
+           latentHeatJoulesPerKilogram * fraction;
+}
+
 // Reference enthalpy vanishes at the solidus. Below the liquidus invert
 // h = c (T - Ts) + L f with Nikolaou et al. (2019), equation 1. The hot
 // liquid branch uses its own heat capacity with a continuous join.

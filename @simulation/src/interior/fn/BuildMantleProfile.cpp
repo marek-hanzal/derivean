@@ -4,7 +4,6 @@
 #include "interior/fn/MantleHydrostatics.hpp"
 #include "interior/fn/MantleThermodynamics.hpp"
 #include "interior/fn/ShellGeometry.hpp"
-#include "magma/constant/InitialSilicate.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -51,7 +50,8 @@ MantleProfile layoutShells(double surfaceRadiusMeters, double coreRadiusMeters, 
 
 std::optional<MantleProfile> buildMantleProfile(double surfaceRadiusMeters, double coreRadiusMeters,
                                                 double coreMassKilograms, double mantleMassKilograms,
-                                                double surfacePressurePascals, std::uint32_t columnCount) {
+                                                double surfacePressurePascals, double potentialTemperature,
+                                                std::uint32_t columnCount) {
     if (!(surfaceRadiusMeters > coreRadiusMeters && coreRadiusMeters > 0.0 && coreMassKilograms > 0.0 &&
           mantleMassKilograms > 0.0 && surfacePressurePascals >= 0.0) ||
         !std::isfinite(surfaceRadiusMeters) || !std::isfinite(coreMassKilograms + mantleMassKilograms) ||
@@ -60,7 +60,7 @@ std::optional<MantleProfile> buildMantleProfile(double surfaceRadiusMeters, doub
     }
     auto profile = layoutShells(surfaceRadiusMeters, coreRadiusMeters, columnCount);
     const double surfaceMass = coreMassKilograms + mantleMassKilograms;
-    constexpr double potentialTemperature = magma::initialMeanPotentialTemperatureKelvin;
+    profile.referencePotentialTemperatureKelvin = potentialTemperature;
     const auto reference = surfaceState(surfaceMass, 0.0, potentialTemperature);
     const auto referenceMelt = evaluateMelt(reference.densityKilogramsPerCubicMeter, potentialTemperature);
     auto outer = surfaceState(surfaceMass, surfacePressurePascals, potentialTemperature);

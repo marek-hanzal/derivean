@@ -7,6 +7,7 @@
 namespace derivean::simulation::interior {
 
 struct MantleProfile {
+    double referencePotentialTemperatureKelvin = 0.0;
     std::vector<MantleShell> shells;
 };
 

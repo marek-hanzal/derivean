@@ -46,13 +46,12 @@ template <typename ElementLookup, typename ClickElement>
         ocean.cells.size() != map.grid->totalCellCount || selectedCell >= ocean.cells.size()) {
         return false;
     }
-    const glm::vec4 molten{surfaceMapColor(1.0, Mode::MeltFraction), 1.0f};
     for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
         const auto& cell = ocean.cells[index];
         if (map.magmaTemperature.values[index] != cell.potentialTemperatureKelvin ||
             map.magmaBuoyancy.values[index] != cell.upperLayerBuoyancyMetersPerSecondSquared ||
-            map.meltFraction.values[index] != cell.meltFraction || cell.meltFraction != 1.0 ||
-            map.meltFraction.colors[index] != molten) {
+            map.meltFraction.values[index] != cell.meltFraction || cell.meltFraction < 0 || cell.meltFraction > 1 ||
+            map.meltFraction.colors[index] != glm::vec4{surfaceMapColor(cell.meltFraction, Mode::MeltFraction), 1.0f}) {
             return false;
         }
     }
@@ -92,7 +91,8 @@ template <typename ElementLookup, typename ClickElement>
            element("surface-map-scale-title")->GetInnerRML() == "Melt fraction" &&
            element("surface-map-minimum")->GetInnerRML() == "0%" &&
            element("surface-map-maximum")->GetInnerRML() == "100%" &&
-           element("surface-map-here")->GetInnerRML() == std::format("Cell {} · 100.0%", selectedCell);
+           element("surface-map-here")->GetInnerRML() ==
+               std::format("Cell {} · {:.1f}%", selectedCell, 100.0 * cell.meltFraction);
 }
 
 template <typename ElementLookup, typename ClickElement, typename ElementCenter, typename BoxesSeparated>

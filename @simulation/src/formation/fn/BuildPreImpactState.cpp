@@ -2,6 +2,7 @@
 
 #include "chemistry/fn/InitialComposition.hpp"
 #include "formation/constant/DuniteIsentropes.hpp"
+#include "formation/fn/FittedBody.hpp"
 #include "formation/fn/PrecursorMantle.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "magma/constant/InitialSilicate.hpp"
@@ -9,19 +10,13 @@
 
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <numeric>
 
 namespace derivean::simulation::formation {
 namespace {
 
 constexpr double gravityConstant = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
-
-double precursorRadiusMeters(double massKilograms) noexcept {
-    // Nakajima et al. (2021), supplement S.1 and table S.4. Applies to precursors only.
-    const double logarithm = std::log(massKilograms / 6.39e22);
-    const double exponent = 0.3412 + logarithm * (-8.90e-3 + logarithm * (9.1442e-4 - 7.4332e-5 * logarithm));
-    return 1.5717e6 * std::exp(exponent * logarithm);
-}
 
 std::optional<PrecursorBody> precursor(double fraction, const chemistry::ElementMasses& silicates,
                                        const chemistry::ElementMasses& metals, double entropyDraw) noexcept {
@@ -32,10 +27,9 @@ std::optional<PrecursorBody> precursor(double fraction, const chemistry::Element
     }
     const double silicateMass = std::accumulate(body.silicateElements.begin(), body.silicateElements.end(), 0.0);
     body.massKilograms = silicateMass + std::accumulate(body.metalElements.begin(), body.metalElements.end(), 0.0);
-    body.radiusMeters = precursorRadiusMeters(body.massKilograms);
+    body.radiusMeters = fittedRadiusMeters(body.massKilograms);
     // Equation 3 uses uniform-sphere self energies. Keep them separate from mantle internal energy.
-    body.selfGravitationalEnergyJoules =
-        -(3.0 / 5.0) * gravityConstant * body.massKilograms * body.massKilograms / body.radiusMeters;
+    body.selfGravitationalEnergyJoules = bindingEnergyJoules(body.massKilograms, body.radiusMeters);
     body.coreEntropyJoulesPerKilogramKelvin = 1500.0; // Section 2.1, iron core.
     body.mantleEntropyJoulesPerKilogramKelvin =
         entropyDraw < 0.0 ? coldMantleEntropyJoulesPerKilogramKelvin : hotMantleEntropyJoulesPerKilogramKelvin;
@@ -88,7 +82,14 @@ std::optional<PreImpactState> buildPreImpactState(std::uint64_t seed, double pla
           std::isfinite(angularMomentum))) {
         return {};
     }
-    return PreImpactState{*target, *impactor, std::asin(sine), speed, kinetic, mutual, angularMomentum, mechanical};
+    // Uniform solid angle in planet-fixed coordinates. Approximate the axis of
+    // peak heating by the contact normal (Nakajima et al., figure 2).
+    const double vertical = draw(7);
+    const double longitude = std::numbers::pi * draw(8);
+    const double horizontal = std::sqrt(1.0 - vertical * vertical);
+    const math::Vector3Double normal{horizontal * std::cos(longitude), vertical, horizontal * std::sin(longitude)};
+    return PreImpactState{*target, *impactor,       std::asin(sine), speed, kinetic,
+                          mutual,  angularMomentum, mechanical,      normal};
 }
 
 } // namespace derivean::simulation::formation

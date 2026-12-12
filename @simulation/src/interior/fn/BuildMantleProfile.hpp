@@ -9,6 +9,7 @@ namespace derivean::simulation::interior {
 
 [[nodiscard]] std::optional<MantleProfile> buildMantleProfile(double surfaceRadiusMeters, double coreRadiusMeters,
                                                               double coreMassKilograms, double mantleMassKilograms,
-                                                              double surfacePressurePascals, std::uint32_t columnCount);
+                                                              double surfacePressurePascals,
+                                                              double potentialTemperature, std::uint32_t columnCount);
 
 } // namespace derivean::simulation::interior

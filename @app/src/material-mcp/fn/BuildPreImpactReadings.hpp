@@ -1,6 +1,7 @@
 #pragma once
 
 #include "formation/schema/PreImpactState.hpp"
+#include "impact/schema/ImpactBudget.hpp"
 #include "material-mcp/fn/BuildMaterialReadings.hpp"
 
 #include <nlohmann/json.hpp>
@@ -28,12 +29,26 @@ namespace derivean::application {
         {"target", buildPrecursorReadings(history.target)},
         {"impactor", buildPrecursorReadings(history.impactor)},
         {"angleRadians", history.angleRadians},
+        {"contactNormal",
+         {history.contactNormal.coordinateX, history.contactNormal.coordinateY, history.contactNormal.coordinateZ}},
         {"relativeSpeedMetersPerSecond", history.relativeSpeedMetersPerSecond},
         {"kineticEnergyJoules", history.kineticEnergyJoules},
         {"mutualPotentialEnergyJoules", history.mutualPotentialEnergyJoules},
         {"orbitalAngularMomentumKilogramMetersSquaredPerSecond",
          history.orbitalAngularMomentumKilogramMetersSquaredPerSecond},
         {"mechanicalEnergyJoules", history.mechanicalEnergyJoules},
+    };
+}
+
+[[nodiscard]] inline nlohmann::json buildImpactReadings(const simulation::impact::ImpactBudget& budget) {
+    return {
+        {"releasedEnergyJoules", budget.releasedEnergyJoules},
+        {"mantleEnergyGainJoules", budget.mantleEnergyGainJoules},
+        {"coreEnergyGainJoules", budget.coreEnergyGainJoules},
+        {"unassignedEnergyJoules", budget.unassignedEnergyJoules},
+        {"mantleCompressionJoules", budget.mantleCompressionJoules},
+        {"mantleHeatingJoules", budget.mantleHeatingJoules},
+        {"inheritedEnthalpyJoulesPerKilogram", budget.inheritedEnthalpyJoulesPerKilogram},
     };
 }
 

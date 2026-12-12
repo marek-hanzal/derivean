@@ -35,8 +35,8 @@ void checkShells(int& failures, std::uint32_t columnCount) {
     // See docs/architecture.md, Mantle reference state, for inputs and checks.
     constexpr double mantleMass = 4.0301e24 - 9.98219691639524e20;
     constexpr double surfacePressure = 19218784.422303475;
-    const auto profile =
-        interior::buildMantleProfile(6827763.196636896, 3480000, 1.9421e24, mantleMass, surfacePressure, columnCount);
+    const auto profile = interior::buildMantleProfile(6827763.196636896, 3480000, 1.9421e24, mantleMass,
+                                                      surfacePressure, 3600.0, columnCount);
     if (!profile || profile->shells.size() < 3) {
         requireSimulationCondition(failures, false, "Earth mantle requires at least three shells");
         return;
@@ -119,8 +119,9 @@ int runMantleProfileTests() {
     checkShells(failures, 10242);
     requireSimulationCondition(
         failures,
-        !interior::buildMantleProfile(1, 1, 1, 1, 0, 1) && !interior::buildMantleProfile(2, 1, 1, 1, 0, 0) &&
-            !interior::buildMantleProfile(2, 1, 1, 1, std::numeric_limits<double>::infinity(), 1),
+        !interior::buildMantleProfile(1, 1, 1, 1, 0, 3600, 1) &&
+            !interior::buildMantleProfile(2, 1, 1, 1, 0, 3600, 0) &&
+            !interior::buildMantleProfile(2, 1, 1, 1, std::numeric_limits<double>::infinity(), 3600, 1),
         "Reject empty mantle, absent columns and nonfinite pressure");
     interior::MantleShell shell{};
     shell.referenceDensityKilogramsPerCubicMeter = 4000;

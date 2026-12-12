@@ -4,8 +4,8 @@
 
 namespace derivean::simulation::magma {
 
-// Mass includes dissolved elements. Temperature and melt fraction are
-// diagnostics of the reference-pressure enthalpy.
+// Mass includes dissolved elements. Temperature and local melt fraction
+// are mass-weighted over the entire column.
 struct MagmaOceanCell {
     double silicateMassKilograms = 0.0;
     double enthalpyJoules = 0.0;

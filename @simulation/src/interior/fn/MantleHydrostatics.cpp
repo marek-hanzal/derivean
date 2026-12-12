@@ -49,11 +49,12 @@ HydrostaticState radialIncrement(HydrostaticState state, double radius, double s
 
 HydrostaticState surfaceState(double enclosedMassKilograms, double pressurePascals,
                               double potentialTemperatureKelvin) noexcept {
-    // The compressed liquid branch brackets the entire initial temperature range.
+    // The reference density root moves towards higher densities for cold precursors.
     double lower = 1900.0;
-    double upper = 2400.0;
-    if (!(enclosedMassKilograms > 0.0 && std::isfinite(enclosedMassKilograms) && pressurePascals >= 0.0 &&
-          pressurePascals <= 1.0e8 && evaluateMelt(lower, potentialTemperatureKelvin).pressurePascals < 0.0 &&
+    double upper = 3300.0;
+    if (!(potentialTemperatureKelvin > 0.0 && enclosedMassKilograms > 0.0 && std::isfinite(enclosedMassKilograms) &&
+          pressurePascals >= 0.0 && pressurePascals <= 1.0e8 &&
+          evaluateMelt(lower, potentialTemperatureKelvin).pressurePascals < 0.0 &&
           evaluateMelt(upper, potentialTemperatureKelvin).pressurePascals > 0.0)) {
         return {};
     }

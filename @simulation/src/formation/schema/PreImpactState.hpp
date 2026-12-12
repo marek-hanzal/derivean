@@ -1,6 +1,7 @@
 #pragma once
 
 #include "formation/schema/PrecursorBody.hpp"
+#include "math/schema/Vector3Double.hpp"
 
 namespace derivean::simulation::formation {
 
@@ -15,6 +16,7 @@ struct PreImpactState {
     double mutualPotentialEnergyJoules;
     double orbitalAngularMomentumKilogramMetersSquaredPerSecond;
     double mechanicalEnergyJoules;
+    math::Vector3Double contactNormal;
 };
 
 } // namespace derivean::simulation::formation

@@ -59,6 +59,13 @@ def verify_column(state, cell):
         require_match("portion mass", portion["massKilograms"], math.fsum(elements.values()))
         assert portion["momentumKilogramMetersPerSecond"] == [0, 0, 0]
         assert portion["potentialTemperatureKelvin"] > 0 and 0 <= portion["meltFraction"] <= 1
+        assert portion["impactHeatingJoules"] > 0
+    for field in ("meltFraction", "potentialTemperatureKelvin"):
+        weighted = math.fsum(part[field] * part["massKilograms"] for part in portions)
+        require_match(field, weighted / cell["silicateMassKilograms"], cell[field])
+    inherited = state["impact"]["inheritedEnthalpyJoulesPerKilogram"] * cell["silicateMassKilograms"]
+    require_match("column heating", math.fsum(part["impactHeatingJoules"] for part in portions),
+                  cell["enthalpyJoules"] - inherited)
     for element, mass in cell["elementMassesKilograms"].items():
         require_match(element, math.fsum(part["elementMassesKilograms"][element] for part in portions), mass)
     require_match("enthalpy", math.fsum(part["enthalpyJoules"] for part in portions), cell["enthalpyJoules"])
