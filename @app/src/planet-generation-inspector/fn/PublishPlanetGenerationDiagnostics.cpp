@@ -123,10 +123,6 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
     setDocumentElementText(document, "probe-cell-solar-time", localSolarClock.c_str());
-    setDocumentElementNumber(document, "probe-magma-temperature", "%.1f K", cell.potentialTemperatureKelvin);
-    setDocumentElementNumber(document, "probe-melt-fraction", "%.1f%%", cell.meltFraction * 100.0);
-    setDocumentElementNumber(document, "probe-silicate-mass", "%.4e kg", cell.silicateMassKilograms);
-    setDocumentElementNumber(document, "probe-enthalpy", "%.4e J", cell.enthalpyJoules);
 
     setDocumentElementText(document, "simulation-geological-eon", std::string(eonName).c_str());
     setDocumentElementText(document, "simulation-elapsed-age", formattedAge.c_str());

@@ -53,17 +53,8 @@
     display: block;
 }
 
-#planet-grid-panel,
-#magma-map-layers {
+#planet-grid-panel {
     margin-bottom: 8dp;
-}
-
-.magma-heading {
-    color: #ffba73;
-}
-
-#surface-cell-probe .magma-heading {
-    margin-top: 10dp;
 }
 
 .planet-input-options {

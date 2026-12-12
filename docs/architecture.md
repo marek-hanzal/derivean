@@ -85,7 +85,7 @@ Divide each fitted liquidus (Nikolaou A4 up to 22.5 GPa, A5 above per §2.3) by 
 
 The seed rotates a unit axis $u$ sampled uniformly in solid angle. The mass of a cell is proportional to its area. Use its [integrated outward normal](#incident-solar-irradiance) to compute the polygon mean $p_i=R^2 \,u\cdot\int_{P_i}n\,d\Omega/A_i$. Set $H_i=m_i[c_p(3600-T_s)+L+c_p\,220\,p_i]$. The dipole integrates to zero on the closed sphere. Both grids sample the same field without a grid-dependent random draw, rescaling or a correction cell. Initialization checks the mass and $1.05032022889×10^{31}$ J reference enthalpy to relative tolerance $10^{-11}$.
 
-The generation inspector opens on **Potential temperature**. Its diagnostic colors span the observed cell range. **Melt fraction** uses 0 to 100%. The probe, globe and flat map all use the same initial cells. These colors do not predict the spectrum of the surface.
+The generation inspector opens on **Potential temperature** in **Map layers**. Its diagnostic colors span the observed cell range. **Melt fraction** uses 0 to 100%. The map legend shows the selected cell’s value on both projections. MCP retains the full initial inventory, including mass and enthalpy. These colors do not predict the spectrum of the surface.
 
 ### Continuous physical state contract
 

@@ -57,23 +57,21 @@ template <typename ElementLookup, typename ClickElement>
         hud.publishPlanetMap(true, mode, map, selectedCell);
         context.Update();
         return element(identifier)->IsClassSet("is-active") && element("surface-map-scale")->IsVisible(true) &&
-               element("surface-map-range")->GetInnerRML() == "Initial magma ocean";
+               element(identifier)->GetParentNode() == element("surface-map-layers") &&
+               element("surface-map-range")->GetInnerRML().empty();
     };
     const auto& cell = ocean.cells[selectedCell];
     return selectLayer("overlay-magma-temperature", Mode::MagmaTemperature) &&
            element("surface-map-scale-title")->GetInnerRML() == "Potential temperature" &&
            element("surface-map-minimum")->GetInnerRML() == std::format("{:.1f} K", *coldest) &&
            element("surface-map-maximum")->GetInnerRML() == std::format("{:.1f} K", *hottest) &&
-           element("probe-magma-temperature")->GetInnerRML() ==
-               std::format("{:.1f} K", cell.potentialTemperatureKelvin) &&
-           element("probe-silicate-mass")->GetInnerRML() == std::format("{:.4e} kg", cell.silicateMassKilograms) &&
-           element("probe-enthalpy")->GetInnerRML() == std::format("{:.4e} J", cell.enthalpyJoules) &&
+           element("surface-map-here")->GetInnerRML() ==
+               std::format("Cell {} · {:.1f} K", selectedCell, cell.potentialTemperatureKelvin) &&
            selectLayer("overlay-melt-fraction", Mode::MeltFraction) &&
            element("surface-map-scale-title")->GetInnerRML() == "Melt fraction" &&
            element("surface-map-minimum")->GetInnerRML() == "0%" &&
            element("surface-map-maximum")->GetInnerRML() == "100%" &&
-           element("surface-map-here")->GetInnerRML() == std::format("Cell {} · 100.0%", selectedCell) &&
-           element("probe-melt-fraction")->GetInnerRML() == "100.0%";
+           element("surface-map-here")->GetInnerRML() == std::format("Cell {} · 100.0%", selectedCell);
 }
 
 template <typename ElementLookup, typename ClickElement, typename ElementCenter, typename BoxesSeparated>

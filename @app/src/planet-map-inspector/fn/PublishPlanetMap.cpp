@@ -68,10 +68,12 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     if (!navigationOpen) {
         return;
     }
-    setElementVisibility("magma-map-layers", render::world::selectPlanetSurfaceMapLayer(map, Mode::MagmaTemperature) &&
-                                                 render::world::selectPlanetSurfaceMapLayer(map, Mode::MeltFraction));
     for (const auto& selector : orbitalOverlaySelectors) {
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
+            if (selector.overlayMode == Mode::MagmaTemperature || selector.overlayMode == Mode::MeltFraction) {
+                const bool available = render::world::selectPlanetSurfaceMapLayer(map, selector.overlayMode) != nullptr;
+                button->SetProperty("display", available ? "block" : "none");
+            }
             button->SetClass("is-active", mode == selector.overlayMode);
         }
     }
@@ -85,7 +87,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         const bool temperature = mode == Mode::MagmaTemperature;
         setDocumentElementText(document, "surface-map-scale-title",
                                temperature ? "Potential temperature" : "Melt fraction");
-        setDocumentElementText(document, "surface-map-range", "Initial magma ocean");
+        setDocumentElementText(document, "surface-map-range", "");
         setDocumentElementNumber(document, "surface-map-minimum", temperature ? "%.1f K" : "%.0f%%",
                                  temperature ? lowerBound : lowerBound * 100.0);
         setDocumentElementNumber(document, "surface-map-maximum", temperature ? "%.1f K" : "%.0f%%",
