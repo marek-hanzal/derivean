@@ -1,4 +1,5 @@
 #pragma once
+#include "world-balance/schema/AngularMomentum.hpp"
 #include "world-frame/schema/Quaternion.hpp"
 #include "world-layout/schema/MaterialLayout.hpp"
 #include "world-material/schema/MaterialContribution.hpp"
@@ -11,7 +12,7 @@ struct MovingPart {
     std::vector<MaterialContribution> portions;
     MaterialLayout layout;
     Quaternion orientation;
-    Vector3Double angularMomentumKilogramSquareMetersPerSecond;
+    AngularMomentum angularMomentum{};
     // Derived reverse index for replacing only this part's spatial references.
     std::vector<VolumeAddress> indexedRoots{};
 };

@@ -111,6 +111,12 @@ std::array<double, 3> framePosition(const MaterialLayout& layout, Vector3Double 
 
 bool containsPoint(const MaterialLayout& layout, const MaterialPatch& patch, Vector3Double positionMeters) {
     const auto local = framePosition(layout, positionMeters);
+    return containsLocalPoint(layout, patch, {local[0], local[1], local[2]});
+}
+
+bool containsLocalPoint(const MaterialLayout& layout, const MaterialPatch& patch, Vector3Double positionInFrameMeters) {
+    const std::array local{positionInFrameMeters.coordinateX, positionInFrameMeters.coordinateY,
+                           positionInFrameMeters.coordinateZ};
     for (unsigned axis = 0; axis < 3; ++axis) {
         // Half-open in a shared planet direction. Reversing the local axis
         // must not open a crack or give two owners to a common wall.

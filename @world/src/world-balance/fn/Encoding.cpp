@@ -58,4 +58,25 @@ std::optional<MaterialBalance> decodeBalance(std::string_view encoded) {
     return balance;
 }
 
+std::string encodeAngularMomentum(const AngularMomentum& momentum) {
+    std::string encoded(prefix);
+    for (auto component : momentum.counts) {
+        appendCount(encoded, component);
+    }
+    return encoded;
+}
+
+std::optional<AngularMomentum> decodeAngularMomentum(std::string_view encoded) {
+    if (!encoded.starts_with(prefix) || encoded.size() != prefix.size() + 3 * countDigits) {
+        return {};
+    }
+    encoded.remove_prefix(prefix.size());
+    AngularMomentum momentum;
+    for (auto& component : momentum.counts) {
+        if (!readCount(encoded, component)) {
+            return {};
+        }
+    }
+    return momentum;
+}
 } // namespace derivean::world

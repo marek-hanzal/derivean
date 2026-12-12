@@ -124,6 +124,19 @@ void frameAgreement(int& failures) {
                                reading.sameCenterMaterial && reading.localVolumeFraction &&
                                    std::abs(*reading.localVolumeFraction - 1.) < 1.e-12,
                                "The reconstructed cube remains orthonormal");
+    const auto frame = ownerFrame(inventory, shell);
+    const auto edge = planetCube(frame, {{.5, 0., 0.}, axes, .125});
+    const auto sample = sampleMaterial(inventory, {}, edge).value();
+    for (const auto& share : sample.shares) {
+        if (share.region.owners.empty()) {
+            continue;
+        }
+        const auto local = readFrame(inventory, share.region, edge);
+        requireSimulationNear(failures, "Half a local patch", local.localVolumeFraction.value(), .5, 1.e-12,
+                              "fraction");
+        requireSimulationNear(failures, "Local and planet clips agree", local.localVolumeFraction.value(),
+                              share.volumeCubicMeters * 512., 1.e-12, "fraction");
+    }
 }
 
 void seam(int& failures) {
@@ -157,9 +170,17 @@ void seam(int& failures) {
             requireSimulationCondition(failures, false, "One owner at crossing");
             continue;
         }
-        requireSimulationCondition(
-            failures, sample->contacts.empty() && sample->components.size() == 1 && sample->geometry.parts.size() >= 4,
-            "No contact or fragmentation at an auxiliary cut");
+        const auto& parts = sample->geometry.parts;
+        const auto first = parts.front().address;
+        const bool panel = std::ranges::any_of(parts, [&](const auto& piece) {
+            return piece.address.block != first.block;
+        });
+        const bool radial = std::ranges::any_of(parts, [&](const auto& piece) {
+            return piece.address.root[2] != first.root[2];
+        });
+        requireSimulationCondition(failures,
+                                   sample->contacts.empty() && sample->components.size() == 1 && panel && radial,
+                                   "No contact or fragmentation at an auxiliary cut");
         requireSimulationNear(failures, "Same mass on both grids", sample->shares.front().massKilograms, 5., 1.e-8,
                               "kg");
     }

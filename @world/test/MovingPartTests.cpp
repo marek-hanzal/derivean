@@ -1,4 +1,5 @@
 #include "SpatialFixture.hpp"
+#include "world-balance/fn/Encoding.hpp"
 #include "world-body/fn/Ownership.hpp"
 #include "world-body/fn/Placement.hpp"
 
@@ -28,7 +29,7 @@ void mechanicalState(int& failures) {
                                "Unknown part ordinal");
     for (double sign : {-1., 1.}) {
         auto example = inventory;
-        part.angularMomentumKilogramSquareMetersPerSecond = {0., 0., sign * 3.};
+        part.angularMomentum = makeAngularMomentum({0., 0., sign * 3.}).value();
         requireSimulationCondition(failures, assignPart(example, first, part), "Assign spinning unit cube");
         const auto motion = partMotion(example.movingParts.at(first)).value();
         requireSimulationNear(failures, "Cube inertia", motion.inertiaKilogramSquareMeters[2].coordinateZ, 1., 1.e-14,
@@ -48,9 +49,26 @@ void mechanicalState(int& failures) {
     incompatible.portions[1].portion.balance = makeBalance(2., 5., {0., -6., 0.}).value();
     requireSimulationCondition(failures, !assignPart(inventory, first, incompatible),
                                "Relative motion requires independent frames");
-    part.angularMomentumKilogramSquareMetersPerSecond = {0., 0., 17. / 6.};
+    part.angularMomentum = makeAngularMomentum({0., 0., 17. / 6.}).value();
+    const auto encoded = encodeAngularMomentum(part.angularMomentum);
+    requireSimulationCondition(failures,
+                               decodeAngularMomentum(encoded) == part.angularMomentum &&
+                                   !decodeAngularMomentum(encoded.substr(1)) &&
+                                   !makeAngularMomentum({0., 0., 0x1p83}) && !makeAngularMomentum({0., 0., 0x1p-46}),
+                               "Exact spin encoding and input limits");
     requireSimulationCondition(failures, assignPart(inventory, first, part), "Nonuniform two-box distribution");
     const auto motion = partMotion(inventory.movingParts.at(first)).value();
+    const auto& momenta = motion.portionMomentaKilogramMetersPerSecond;
+    const auto negative = momenta[0].coordinateY;
+    const auto positive = momenta[1].coordinateY;
+    requireSimulationNear(failures, "Rotating first portion", negative, -1.5, 2.e-14, "kg m/s");
+    requireSimulationNear(failures, "Rotating second portion", positive, 1.5, 2.e-14, "kg m/s");
+    requireSimulationNear(failures, "Net translation", negative + positive, 0., 1.e-14, "kg m/s");
+    const auto orbital = -.25 * negative + .75 * positive;
+    const auto intrinsic = (6. + 2.) / 6. * motion.angularVelocityRadiansPerSecond.coordinateZ;
+    requireSimulationNear(failures, "Orbital and intrinsic contributions", orbital + intrinsic,
+                          angularMomentumKilogramSquareMetersPerSecond(part.angularMomentum).coordinateZ, 1.e-14,
+                          "kg m^2/s");
     requireSimulationNear(failures, "Unequal masses", motion.centerOfMassMeters.coordinateX, .25, 1.e-14, "m");
     requireSimulationNear(failures, "Transverse inertia", motion.inertiaKilogramSquareMeters[2].coordinateZ, 17. / 6.,
                           1.e-14, "kg m^2");
@@ -59,6 +77,10 @@ void mechanicalState(int& failures) {
     requireSimulationCondition(failures, placePart(inventory, first, {2., 1., 0.}, {1., {0., 0., 1.}}),
                                "Turn long axis");
     const auto rotated = partMotion(inventory.movingParts.at(first)).value();
+    requireSimulationCondition(failures, part.angularMomentum == inventory.movingParts.at(first).angularMomentum,
+                               "A pose change preserves exact angular momentum");
+    requireSimulationNear(failures, "Reoriented second portion",
+                          rotated.portionMomentaKilogramMetersPerSecond[1].coordinateX, -1.5, 3.e-14, "kg m/s");
     requireSimulationNear(failures, "Transformed inertia", rotated.inertiaKilogramSquareMeters[1].coordinateY, 4. / 3.,
                           1.e-13, "kg m^2");
     requireSimulationNear(failures, "Rotated center", rotated.centerOfMassMeters.coordinateY, 1.25, 1.e-14, "m");

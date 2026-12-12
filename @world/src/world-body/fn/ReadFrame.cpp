@@ -2,6 +2,7 @@
 #include "world-body/fn/Ownership.hpp"
 #include "world-layout/fn/Layout.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
+#include "world-voxel/fn/Measure.hpp"
 #include <algorithm>
 
 namespace derivean::world {
@@ -12,14 +13,34 @@ FrameReading readFrame(const MaterialInventory& inventory, const MaterialRegion&
     const auto restored = planetCube(frame, local);
     FrameReading reading{
         frame, local, computeVectorLength(subtractVectors(probe.centerMeters, restored.centerMeters)), {}, false};
-    reading.sameCenterMaterial =
-        materialAtPoint(inventory, probe.centerMeters) == materialAtPoint(inventory, restored.centerMeters);
+    const auto center = materialAtPoint(inventory, probe.centerMeters);
+    const auto edge = probe.edgeMeters;
+    const auto volume = edge * edge * edge;
+    if (const auto* key = std::get_if<PartIdentity>(&region.owners.front().owner)) {
+        // Independent local query. No spatial index, panel cuts or planetary clipping.
+        const auto& layout = inventory.movingParts.at(*key).layout;
+        double amount = 0.;
+        bool containsCenter = false;
+        for (const auto& patch : layout.patches) {
+            if (regionOf({}, &patch.fill, *key) != region) {
+                continue;
+            }
+            amount += intersection::cartesianVolume(local, patch.boundsMeters);
+            containsCenter |= containsLocalPoint(layout, patch, local.centerMeters);
+        }
+        reading.sameCenterMaterial = containsCenter == (center == region);
+        if (amount > 0. && amount <= volume * (1. + 1.e-9)) {
+            reading.localVolumeFraction = amount / volume;
+        }
+        return reading;
+    }
+    // A fixed root has curved boundaries in planet space.
+    reading.sameCenterMaterial = center == materialAtPoint(inventory, restored.centerMeters);
     const auto sample = sampleMaterial(inventory, {}, restored);
     if (sample) {
         const auto match = std::ranges::find(sample->shares, region, &MaterialShare::region);
-        const auto edge = probe.edgeMeters;
         if (match != sample->shares.end()) {
-            reading.localVolumeFraction = match->volumeCubicMeters / (edge * edge * edge);
+            reading.localVolumeFraction = match->volumeCubicMeters / volume;
         }
     }
     return reading;

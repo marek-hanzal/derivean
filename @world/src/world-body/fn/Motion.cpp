@@ -144,7 +144,8 @@ std::optional<PartMotion> partMotion(const MovingPart& body) {
     center = addVectors(center, anchor);
     const MaterialFrame frame{body.layout.originMeters, body.layout.axes};
     const auto tensor = inertia(body, center);
-    const auto speed = solve(tensor, localVector(frame, body.angularMomentumKilogramSquareMetersPerSecond));
+    const auto speed =
+        solve(tensor, localVector(frame, angularMomentumKilogramSquareMetersPerSecond(body.angularMomentum)));
     if (!speed) {
         return {};
     }
@@ -161,6 +162,26 @@ std::optional<PartMotion> partMotion(const MovingPart& body) {
                       planetVector(frame, *speed)};
     if (!finite(result.centerOfMassMeters) || !finite(result.angularVelocityRadiansPerSecond)) {
         return {};
+    }
+    // Integrate the affine velocity at each patch centroid. Subtract the
+    // common centre in local coordinates to retain short planetary lever arms.
+    auto& momenta = result.portionMomentaKilogramMetersPerSecond;
+    momenta.resize(body.portions.size());
+    for (const auto& patch : body.layout.patches) {
+        const auto offset = planetVector(frame, subtractVectors(patchCenter(patch), center));
+        const auto spin = computeCrossProduct(result.angularVelocityRadiansPerSecond, offset);
+        for (auto ordinal : patch.fill.ordinals) {
+            const auto weight = patch.occupiedCubicMeters / body.layout.supportCubicMeters[ordinal];
+            momenta[ordinal] = addVectors(momenta[ordinal], scaleVector(spin, weight));
+        }
+    }
+    for (std::size_t ordinal = 0; ordinal < momenta.size(); ++ordinal) {
+        const auto& balance = body.portions[ordinal].portion.balance;
+        momenta[ordinal] =
+            addVectors(momentumKilogramMetersPerSecond(balance), scaleVector(momenta[ordinal], massKilograms(balance)));
+        if (!finite(momenta[ordinal])) {
+            return {};
+        }
     }
     return result;
 }

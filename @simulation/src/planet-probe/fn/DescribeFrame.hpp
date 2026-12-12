@@ -1,5 +1,7 @@
 #pragma once
 #include "planet-probe/fn/DescribeAddress.hpp"
+#include "world-balance/fn/Encoding.hpp"
+#include "world-balance/fn/Quantities.hpp"
 #include "world-body/fn/Motion.hpp"
 #include "world-body/fn/Ownership.hpp"
 #include "world-body/fn/ReadFrame.hpp"
@@ -38,13 +40,22 @@ inline nlohmann::json describeFrame(const world::MaterialInventory& inventory, c
     if (key) {
         const auto& part = inventory.movingParts.at(*key);
         if (const auto motion = world::partMotion(part)) {
+            auto momenta = nlohmann::json::array();
+            for (const auto& owner : region.owners) {
+                momenta.push_back(
+                    {{"ordinal", owner.ordinal},
+                     {"momentumKilogramMetersPerSecond",
+                      describeCoordinates(motion->portionMomentaKilogramMetersPerSecond.at(owner.ordinal))}});
+            }
             result["motion"] = {
+                {"portionMomenta", std::move(momenta)},
+                {"exactAngularMomentum", world::encodeAngularMomentum(part.angularMomentum)},
                 {"centerOfMassMeters", describeCoordinates(motion->centerOfMassMeters)},
                 {"massKilograms", motion->massKilograms},
                 {"inertiaKilogramSquareMeters", describeColumns(motion->inertiaKilogramSquareMeters)},
                 {"momentumKilogramMetersPerSecond", describeCoordinates(motion->momentumKilogramMetersPerSecond)},
                 {"angularMomentumKilogramSquareMetersPerSecond",
-                 describeCoordinates(part.angularMomentumKilogramSquareMetersPerSecond)},
+                 describeCoordinates(world::angularMomentumKilogramSquareMetersPerSecond(part.angularMomentum))},
                 {"angularVelocityRadiansPerSecond", describeCoordinates(motion->angularVelocityRadiansPerSecond)}};
         }
     }

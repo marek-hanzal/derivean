@@ -57,6 +57,16 @@ double project(QuantityCount count, int fractionBits) noexcept {
     return count < 0 ? -value : value;
 }
 
+bool quantizeMomentum(Vector3Double value, std::array<QuantityCount, 3>& result) noexcept {
+    return quantize(value.coordinateX, momentumFractionBits, result[0]) &&
+           quantize(value.coordinateY, momentumFractionBits, result[1]) &&
+           quantize(value.coordinateZ, momentumFractionBits, result[2]);
+}
+
+Vector3Double projectMomentum(const std::array<QuantityCount, 3>& counts) noexcept {
+    return {project(counts[0], momentumFractionBits), project(counts[1], momentumFractionBits),
+            project(counts[2], momentumFractionBits)};
+}
 } // namespace
 
 std::optional<MaterialBalance> makeBalance(double massKilograms, double enthalpyJoules,
@@ -64,9 +74,7 @@ std::optional<MaterialBalance> makeBalance(double massKilograms, double enthalpy
     MaterialBalance balance;
     if (!quantize(massKilograms, massFractionBits, balance.mass) ||
         !quantize(enthalpyJoules, enthalpyFractionBits, balance.enthalpy) ||
-        !quantize(momentum.coordinateX, momentumFractionBits, balance.momentum[0]) ||
-        !quantize(momentum.coordinateY, momentumFractionBits, balance.momentum[1]) ||
-        !quantize(momentum.coordinateZ, momentumFractionBits, balance.momentum[2])) {
+        !quantizeMomentum(momentum, balance.momentum)) {
         return {};
     }
     return balance;
@@ -81,8 +89,19 @@ double enthalpyJoules(const MaterialBalance& balance) noexcept {
 }
 
 Vector3Double momentumKilogramMetersPerSecond(const MaterialBalance& balance) noexcept {
-    return {project(balance.momentum[0], momentumFractionBits), project(balance.momentum[1], momentumFractionBits),
-            project(balance.momentum[2], momentumFractionBits)};
+    return projectMomentum(balance.momentum);
+}
+
+std::optional<AngularMomentum> makeAngularMomentum(Vector3Double kilogramSquareMetersPerSecond) noexcept {
+    AngularMomentum momentum;
+    if (!quantizeMomentum(kilogramSquareMetersPerSecond, momentum.counts)) {
+        return {};
+    }
+    return momentum;
+}
+
+Vector3Double angularMomentumKilogramSquareMetersPerSecond(const AngularMomentum& momentum) noexcept {
+    return projectMomentum(momentum.counts);
 }
 
 } // namespace derivean::world
