@@ -1,9 +1,8 @@
 #include "SurfaceCollisionStreamingTests.hpp"
 
+#include "SurfaceTestGrid.hpp"
 #include "gravity/constant/StandardGravity.hpp"
 #include "planet/constant/PlanetConstants.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -11,6 +10,7 @@
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "world-grid/constant/Resolution.hpp"
 #include <glm/geometric.hpp>
 
 #include <algorithm>
@@ -26,13 +26,12 @@ bool verifySurfaceCollisionStreaming() {
     constexpr double gravity = simulation::gravity::standardGravityMetersPerSecondSquared;
     const auto flat = makeSurfaceVoxelColumn(0.0);
     const auto cliff = makeSurfaceVoxelColumn(4.0);
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::standardPlanetarySubdivisionLevel, radius);
-    const auto& boundary = grid->edges.front();
+    const auto grid = buildSurfaceTestGrid(radius);
+    const auto boundary = panelSeam(*grid);
     const auto vector = [](auto direction) {
         return glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
     };
-    const auto center = glm::normalize(vector(boundary.voronoiStartDirection) + vector(boundary.voronoiEndDirection));
+    const auto center = glm::normalize(vector(boundary.startDirection) + vector(boundary.endDirection));
     const auto east = glm::normalize(vector(grid->cellDirections[boundary.secondCellIndex]) -
                                      vector(grid->cellDirections[boundary.firstCellIndex]));
     SurfaceRelief relief{};
@@ -68,7 +67,7 @@ bool verifySurfaceCollisionStreaming() {
     moveEast(0.1);
     const bool replacedGeometry = eastOfBoundary() > 190.0 && explorer.altitudeMeters == 0.0;
 
-    // Sample warm 60 Hz flight with incoming collision tiles across varied L=4 planetary cell heights.
+    // Sample warm 60 Hz flight with incoming collision tiles across varied surface cell heights.
     for (std::size_t cellIndex = 0U; cellIndex < relief.planetaryCells->cellColumns.size(); ++cellIndex) {
         relief.planetaryCells->cellColumns[cellIndex].topLayer = static_cast<std::int32_t>(cellIndex % 42U);
     }

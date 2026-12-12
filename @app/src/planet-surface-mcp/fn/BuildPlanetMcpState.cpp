@@ -33,7 +33,6 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const auto& liquidCore = input.materials.liquidCore;
     const auto& atmosphere = input.materials.atmosphere;
     const auto& magmaOcean = input.materials.magmaOcean;
-    const auto mantleStepStart = input.materials.mantleStep ? input.materials.mantleStep->clock : SimulationClock{};
     const auto& probedMagma = magmaOcean.cells[input.probedCell.gridCellIndex];
     const auto& moon = input.skyObservation.moon;
     const auto& lunarPosition = input.astronomy.moon.earthCenteredPositionMeters;
@@ -51,7 +50,8 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"seed", std::to_string(input.seed)},
         {"cellCount", input.grid.totalCellCount},
         {"planetRadiusMeters", input.grid.planetRadiusMeters},
-        {"meanCellSpacingKilometers", input.grid.meanCellSpacingKilometers},
+        {"outerRadiusMeters", input.grid.outerRadiusMeters},
+        {"panelWidth", input.grid.panelWidth},
         {"totalSurfaceAreaSquareMeters", input.grid.totalSurfaceAreaSquareMeters},
         {"solarEnergyIntervalSeconds", input.solarEnergyIntervalSeconds},
         {"preImpact", buildPreImpactReadings(input.materials.preImpact)},
@@ -77,16 +77,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         }},
         {"magmaOcean", {
             {"thermalBasis", "impact-heating"},
-            {"initialStateOnly", false},
-            {"mixingClock", {
-                {"epochSeconds", input.confirmedClock.epochSeconds},
-                {"localSeconds", input.confirmedClock.localSeconds},
-            }},
-            {"mantleStepStartClock", {
-                {"epochSeconds", mantleStepStart.epochSeconds},
-                {"localSeconds", mantleStepStart.localSeconds},
-            }},
-            {"maximumNormalizedMixingRatePerSecond", magmaOcean.maximumNormalizedMixingRatePerSecond},
+            {"initialStateOnly", true},
             {"layerCount", magmaOcean.layers.size()},
             {"upperLayerDepthMeters", magmaOcean.upperLayerDepthMeters},
             {"elementMassesKilograms", buildElementMassReadings(magmaOcean.elements)},
@@ -131,14 +122,13 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"probedCell", {
             {"gridCellIndex", input.probedCell.gridCellIndex},
             {"gridTotalCellCount", input.probedCell.gridTotalCellCount},
-            {"gridPolygonSideCount", input.probedCell.gridPolygonSideCount},
             {"gridCellAreaSquareKilometers", input.probedCell.gridCellAreaSquareKilometers},
+            {"gridCellVolumeCubicMeters", input.probedCell.gridCellVolumeCubicMeters},
+            {"volumeDepthMeters", input.probedCell.volumeDepthMeters},
             {"incidentSolarIrradianceWattsPerSquareMeter", input.probedCell.incidentSolarIrradianceWattsPerSquareMeter},
             {"incidentSolarEnergyJoulesPerSquareMeter", input.probedCell.incidentSolarEnergyJoulesPerSquareMeter},
             {"silicateMassKilograms", input.probedCell.silicateMassKilograms},
             {"elementMassesKilograms", buildElementMassReadings(probedMagma.elements)},
-            {"peakConvectiveFluxWattsPerSquareMeter", probedMagma.peakConvectiveFluxWattsPerSquareMeter},
-            {"peakSpeedMetersPerSecond", probedMagma.peakSpeedMetersPerSecond},
             {"upperLayerBuoyancyMetersPerSecondSquared", probedMagma.upperLayerBuoyancyMetersPerSecondSquared},
             {"enthalpyJoules", input.probedCell.enthalpyJoules},
             {"potentialTemperatureKelvin", input.probedCell.potentialTemperatureKelvin},

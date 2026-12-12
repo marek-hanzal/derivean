@@ -27,7 +27,6 @@ end
 
 includes("../@simulation", "../@engine", "../@render")
 
-add_requires("nlohmann_json v3.12.0")
 add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = false, svg = false}})
 
 rule("embed-application-resources")

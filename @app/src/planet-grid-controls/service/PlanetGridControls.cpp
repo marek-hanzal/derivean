@@ -1,6 +1,6 @@
 #include "planet-grid-controls/service/PlanetGridControls.hpp"
 
-#include "sphere/constant/PlanetaryGridResolution.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
@@ -8,43 +8,47 @@
 
 namespace derivean::application::ui {
 
+namespace {
+using Depth = PlanetGridControlAction::Depth;
+constexpr std::array controls{
+    std::pair{"planet-grid-level-standard", PlanetGridControlAction{.targetPanelWidth = world::standardPanelWidth}},
+    std::pair{"planet-grid-level-high-detail", PlanetGridControlAction{.targetPanelWidth = world::detailedPanelWidth}},
+    std::pair{"planet-grid-toggle-mesh", PlanetGridControlAction{.toggleGrid = true}},
+    std::pair{"volume-outward", PlanetGridControlAction{.depth = Depth::Outward}},
+    std::pair{"volume-inward", PlanetGridControlAction{.depth = Depth::Inward}},
+    std::pair{"volume-top", PlanetGridControlAction{.depth = Depth::Top}},
+    std::pair{"volume-surface", PlanetGridControlAction{.depth = Depth::Surface}},
+    std::pair{"volume-center", PlanetGridControlAction{.depth = Depth::Center}},
+};
+} // namespace
+
 PlanetGridControls::~PlanetGridControls() {
-    if (standardLevelButton_) {
-        standardLevelButton_->RemoveEventListener(Rml::EventId::Click, this);
-    }
-    if (highDetailLevelButton_) {
-        highDetailLevelButton_->RemoveEventListener(Rml::EventId::Click, this);
-    }
-    if (toggleVoronoiGridButton_) {
-        toggleVoronoiGridButton_->RemoveEventListener(Rml::EventId::Click, this);
+    for (auto* button : buttons_) {
+        if (button) {
+            button->RemoveEventListener(Rml::EventId::Click, this);
+        }
     }
 }
 
 bool PlanetGridControls::attach(Rml::ElementDocument& document) {
-    standardLevelButton_ = document.GetElementById("planet-grid-level-standard");
-    highDetailLevelButton_ = document.GetElementById("planet-grid-level-high-detail");
-    toggleVoronoiGridButton_ = document.GetElementById("planet-grid-toggle-mesh");
-    if (!standardLevelButton_ || !highDetailLevelButton_ || !toggleVoronoiGridButton_) {
-        return false;
+    static_assert(std::tuple_size_v<decltype(buttons_)> == controls.size());
+    for (std::size_t index = 0; index < controls.size(); ++index) {
+        auto* button = document.GetElementById(controls[index].first);
+        if (!button) {
+            return false;
+        }
+        buttons_[index] = button;
+        button->AddEventListener(Rml::EventId::Click, this);
     }
-    standardLevelButton_->AddEventListener(Rml::EventId::Click, this);
-    highDetailLevelButton_->AddEventListener(Rml::EventId::Click, this);
-    toggleVoronoiGridButton_->AddEventListener(Rml::EventId::Click, this);
     return true;
 }
 
 void PlanetGridControls::ProcessEvent(Rml::Event& event) {
-    auto* source = event.GetCurrentElement();
-    if (source == standardLevelButton_) {
-        pendingAction_ = PlanetGridControlAction{
-            .targetSubdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel,
-        };
-    } else if (source == highDetailLevelButton_) {
-        pendingAction_ = PlanetGridControlAction{
-            .targetSubdivisionLevel = simulation::sphere::highDetailPlanetarySubdivisionLevel,
-        };
-    } else if (source == toggleVoronoiGridButton_) {
-        pendingAction_ = PlanetGridControlAction{.toggleVoronoiGrid = true};
+    for (std::size_t index = 0; index < controls.size(); ++index) {
+        if (buttons_[index] == event.GetCurrentElement()) {
+            pendingAction_ = controls[index].second;
+            return;
+        }
     }
 }
 

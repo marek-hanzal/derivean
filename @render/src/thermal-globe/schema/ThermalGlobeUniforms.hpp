@@ -2,7 +2,6 @@
 
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 
-#include <array>
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
@@ -21,9 +20,8 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 projectedGlobeAxis;
     glm::vec4 regionalMapOptionsAndMetersPerOrbitalUnit;
     glm::uvec4 regionalGridCounts;
-    std::array<glm::uvec4, 5U> rootHierarchyNodeIndices;
 };
 
-static_assert(sizeof(ThermalGlobeUniforms) == 608U);
+static_assert(sizeof(ThermalGlobeUniforms) == 528U);
 
 } // namespace derivean::render::world

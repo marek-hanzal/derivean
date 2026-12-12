@@ -98,8 +98,8 @@ class DiagnosticHud {
     [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
     bool initializePlanetGridControls();
     [[nodiscard]] std::optional<PlanetGridControlAction> takePlanetGridControlAction() noexcept;
-    void publishPlanetGridControls(bool visible, std::uint32_t activeSubdivisionLevel, std::size_t cellCount,
-                                   std::size_t edgeCount, bool showRegionGrid);
+    void publishPlanetGridControls(bool visible, std::uint32_t activePanelWidth, std::size_t cellCount,
+                                   bool showRegionGrid);
     void publishPlanetGenerationDiagnostics(const PlanetGenerationDiagnosticsReading& reading);
     bool initializePlanetSeedControls();
     std::optional<PlanetSeedStep> takePlanetSeedStep() noexcept;

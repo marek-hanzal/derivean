@@ -1,7 +1,7 @@
 #pragma once
 
-#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
+#include "world-grid/schema/WorldGrid.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -9,9 +9,9 @@
 
 namespace derivean::engine::surfaceExplorer {
 
-// Planetary surface elevation and thermal emission columns quantized per authoritative SCVT Voronoi cell.
+// Planetary surface elevation and thermal emission columns quantized per surface cell.
 struct PlanetarySurfaceRelief {
-    std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> grid;
+    std::shared_ptr<const ::derivean::world::WorldGrid> grid;
     std::vector<SurfaceVoxelColumn> cellColumns;
     std::vector<float> cellSurfaceTemperaturesKelvin;
     std::int32_t minimumTopLayer = 0;

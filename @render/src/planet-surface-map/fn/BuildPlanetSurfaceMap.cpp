@@ -1,6 +1,7 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <utility>
 
@@ -21,7 +22,37 @@ PlanetSurfaceMapLayer buildSolarEnergyLayer(std::span<const double> joulesPerSqu
     return layer;
 }
 
-PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> grid,
+namespace {
+
+[[nodiscard]] PlanetSurfaceMapLayer buildCellVolumeLayer(const ::derivean::world::WorldGrid& grid, double depthMeters) {
+    PlanetSurfaceMapLayer layer;
+    layer.values = ::derivean::world::sampleVolumeSlice(grid, depthMeters);
+    colorPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::CellVolume);
+    return layer;
+}
+
+} // namespace
+
+bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
+    if (!map.grid || map.grid->totalCellCount == 0U) {
+        return false;
+    }
+    if (depthMeters == map.volumeDepthMeters && map.cellVolume.values.size() == map.grid->totalCellCount) {
+        return true;
+    }
+    auto layer = buildCellVolumeLayer(*map.grid, depthMeters);
+    if (layer.values.size() != map.grid->totalCellCount) {
+        return false;
+    }
+    map.cellVolume = std::move(layer);
+    map.volumeDepthMeters = depthMeters;
+    if (map.visualRevision != 0U) {
+        ++map.visualRevision;
+    }
+    return true;
+}
+
+PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::WorldGrid> grid,
                                        std::uint64_t visualRevision, std::uint64_t worldRunIdentifier,
                                        std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter,
                                        const simulation::magma::MagmaOcean* magmaOcean) {
@@ -31,15 +62,15 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere:
         .snapshotRevision = snapshotRevision,
         .visualRevision = visualRevision,
         .cellArea = {},
+        .cellVolume = {},
         .solarIrradiance = buildSolarIrradianceLayer(wattsPerSquareMeter),
         .solarEnergy = {},
         .magmaTemperature = {},
         .magmaBuoyancy = {},
-        .convectiveFlux = {},
-        .mantleSpeed = {},
         .meltFraction = {},
     };
     if (surfaceMap.grid) {
+        surfaceMap.cellVolume = buildCellVolumeLayer(*surfaceMap.grid, surfaceMap.volumeDepthMeters);
         constexpr double squareMetersPerSquareKilometer = 1'000'000.0;
         auto& layer = surfaceMap.cellArea;
         layer.values.reserve(surfaceMap.grid->totalCellCount);
@@ -52,21 +83,15 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere:
         surfaceMap.upperLayerDepthMeters = magmaOcean->upperLayerDepthMeters;
         surfaceMap.magmaTemperature.values.reserve(magmaOcean->cells.size());
         surfaceMap.magmaBuoyancy.values.reserve(magmaOcean->cells.size());
-        surfaceMap.convectiveFlux.values.reserve(magmaOcean->cells.size());
-        surfaceMap.mantleSpeed.values.reserve(magmaOcean->cells.size());
         surfaceMap.meltFraction.values.reserve(magmaOcean->cells.size());
         for (const auto& cell : magmaOcean->cells) {
             surfaceMap.magmaTemperature.values.push_back(cell.potentialTemperatureKelvin);
             surfaceMap.magmaBuoyancy.values.push_back(cell.upperLayerBuoyancyMetersPerSecondSquared);
-            surfaceMap.convectiveFlux.values.push_back(cell.peakConvectiveFluxWattsPerSquareMeter);
-            surfaceMap.mantleSpeed.values.push_back(cell.peakSpeedMetersPerSecond);
             surfaceMap.meltFraction.values.push_back(cell.meltFraction);
         }
         using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
         colorPlanetSurfaceMapLayer(surfaceMap.magmaTemperature, Mode::MagmaTemperature);
         colorPlanetSurfaceMapLayer(surfaceMap.magmaBuoyancy, Mode::MagmaBuoyancy);
-        colorPlanetSurfaceMapLayer(surfaceMap.convectiveFlux, Mode::ConvectiveFlux);
-        colorPlanetSurfaceMapLayer(surfaceMap.mantleSpeed, Mode::MantleSpeed);
         colorPlanetSurfaceMapLayer(surfaceMap.meltFraction, Mode::MeltFraction);
     }
     return surfaceMap;

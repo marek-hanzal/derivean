@@ -49,3 +49,13 @@ run = [
   "xmake build --yes simulation-tests",
   "../.out/simulation/tsan/simulation-tests",
 ]
+
+[tasks.planet]
+quiet = true
+description = "Build and run the standalone planet query"
+depends = ["configure"]
+env.XMAKE_CONFIGDIR = "{{ config_root }}/../.out/simulation/xmake"
+run = [
+  "xmake build --yes planet-query >&2",
+  "../.out/simulation/derivean-simulation",
+]

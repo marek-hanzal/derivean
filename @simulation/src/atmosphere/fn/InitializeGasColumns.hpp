@@ -1,7 +1,7 @@
 #pragma once
 
 #include "atmosphere/schema/InitialAtmosphere.hpp"
-#include "sphere/schema/VoronoiSphereGrid.hpp"
+#include "world-grid/schema/WorldGrid.hpp"
 
 #include <cmath>
 #include <numeric>
@@ -10,7 +10,7 @@ namespace derivean::simulation::atmosphere {
 
 // Transfer the equilibrium solution to the polygons. Until a vertical profile
 // exists, all gas above a polygon belongs to one column.
-[[nodiscard]] inline bool initializeGasColumns(InitialAtmosphere& gas, const sphere::VoronoiSphereGrid& grid) {
+[[nodiscard]] inline bool initializeGasColumns(InitialAtmosphere& gas, const world::WorldGrid& grid) {
     if (grid.cellAreasSquareMeters.size() != grid.totalCellCount || grid.totalCellCount == 0 ||
         !(grid.totalSurfaceAreaSquareMeters > 0.0) || !gas.columns.empty()) {
         return false;

@@ -7,10 +7,9 @@
 #include "VerifySurfaceWallIllumination.hpp"
 #include "VerifySurfaceWallTexels.hpp"
 
+#include "SurfaceTestGrid.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet/constant/PlanetConstants.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -19,6 +18,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "thermal-globe/PreviewSpaceSkyFixture.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <algorithm>
 #include <array>
@@ -123,14 +123,12 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::standardPlanetarySubdivisionLevel, radius);
-    const auto& boundary = grid->edges.front();
+    const auto grid = buildSurfaceTestGrid(radius);
+    const auto boundary = panelSeam(*grid);
     const auto vector = [](auto direction) {
         return glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
     };
-    const auto edgeCenter =
-        glm::normalize(vector(boundary.voronoiStartDirection) + vector(boundary.voronoiEndDirection));
+    const auto edgeCenter = glm::normalize(vector(boundary.startDirection) + vector(boundary.endDirection));
     const auto towardHigher = glm::normalize(vector(grid->cellDirections[boundary.secondCellIndex]) -
                                              vector(grid->cellDirections[boundary.firstCellIndex]));
     explorer = placeSurfaceExplorer(edgeCenter - 6.0 * towardHigher / radius);
@@ -198,7 +196,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    // Verify per-cell GPU blackbody emission across a flat Voronoi seam (300 K cold cell vs 1800 K magma cell)
+    // Verify per-cell GPU blackbody emission across a flat panel seam (300 K cold cell vs 1800 K magma cell)
     // under night lighting with temperatures supplied by the two neighboring columns.
     std::vector<double> flatElevations(grid->totalCellCount, 0.0);
     std::vector<double> seamTemperatures(grid->totalCellCount, 300.0);

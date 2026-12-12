@@ -1,8 +1,6 @@
 #pragma once
 
 #include "PlanetTickTestSteps.hpp"
-#include "convection/fn/MixMantle.hpp"
-#include "interior/fn/ShellGeometry.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet/fn/PlanetState.hpp"
 
@@ -12,30 +10,12 @@
 
 namespace derivean::application::test {
 
-// Isolate desktop pacing with the real live clock and a stationary mantle.
-// Leave the thermal solver and its full history to the simulation tests.
-inline std::optional<simulation::planet::PlanetState> settledLivePlanet() {
+// Exercise the generation boundary without stepping through the entire history.
+inline std::optional<simulation::planet::PlanetState> livePlanetAtHandoff() {
     using namespace simulation::planet;
     const auto origin = simulation::chronology::planetGenerationEnd;
-    auto before = initializePlanet({.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}).value();
+    auto before = initializePlanet({.panelWidth = world::standardPanelWidth}).value();
     before.clock = simulation::time::advanceSimulationClock(origin, -0.25);
-    auto settled = std::make_shared<PlanetMaterials>(*before.materials);
-    auto& ocean = settled->magmaOcean;
-    const double specificEnthalpy = ocean.enthalpyJoules / ocean.silicateMassKilograms;
-    for (auto& layer : ocean.layers) {
-        for (std::size_t column = 0; column < layer.portions.size(); ++column) {
-            const double mass = simulation::interior::cellVolumeCubicMeters(layer.shell, *before.grid, column) *
-                                layer.shell.referenceDensityKilogramsPerCubicMeter;
-            layer.portions[column].enthalpyJoules = specificEnthalpy * mass;
-        }
-    }
-    if (!simulation::convection::mixMantle(ocean, *before.grid, {}, {}, settled->mantleStep) ||
-        ocean.maximumNormalizedMixingRatePerSecond != 0.0) {
-        std::fprintf(stderr, "[planet-ticks] Uniform mantle rate %.17g/s, expected zero.\n",
-                     ocean.maximumNormalizedMixingRatePerSecond);
-        return std::nullopt;
-    }
-    before.materials = std::move(settled);
     return advancePlanet(before, origin);
 }
 

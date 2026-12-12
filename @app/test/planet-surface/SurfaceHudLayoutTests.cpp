@@ -1,6 +1,7 @@
-// 262 lines keep the ordered visibility, input and layout checks on a single live RmlUi document.
+// 261 lines keep the ordered visibility, input and layout checks on a single live RmlUi document.
 #include "GpuContractTests.hpp"
 
+#include "SurfaceTestGrid.hpp"
 #include "astronomy/schema/PlanetaryAstronomyState.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
@@ -10,7 +11,6 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet/constant/PlanetConstants.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -211,8 +211,7 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
                           element("surface-visible-chunks")->GetInnerRML() == "1234";
 
     using engine::camera::OrbitalDiagnosticOverlayMode;
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::minimumPlanetarySubdivisionLevel, simulation::planet::planetReferenceRadiusMeters);
+    const auto grid = buildSurfaceTestGrid(simulation::planet::planetReferenceRadiusMeters);
     const auto map = render::world::buildPlanetSurfaceMap(grid, 1U, 1U, 1U);
     inspector.publishPlanetMap(true, OrbitalDiagnosticOverlayMode::CellArea, map, 0);
     inspector.publishPlanetSurfaceOverlay(true, false, false, true, false, false, 0.0,

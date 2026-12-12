@@ -32,7 +32,11 @@ json planetViewProperties() {
              {{"type", "string"},
               {"enum", inspectorPages},
               {"description", "Select a tab in the windowed generation inspector."}}},
-            {"voronoi", {{"type", "boolean"}}},
+            {"grid", {{"type", "boolean"}}},
+            {"depthMeters",
+             {{"type", "number"},
+              {"description",
+               "Cell volume sample depth from the reference surface. Negative above it, positive toward the center."}}},
             {"hudVisible", {{"type", "boolean"}}}};
 }
 
@@ -42,7 +46,8 @@ json describePlanetView(const PlanetView& view) {
     const auto* mapProjection = view.flat ? "flat" : "globe";
     json settings{{"projection", view.mapOpen ? mapProjection : "surface"},
                   {"layer", layer == selectors.end() ? std::string_view{} : layerName(*layer)},
-                  {"voronoi", view.voronoi},
+                  {"grid", view.grid},
+                  {"depthMeters", view.depthMeters},
                   {"hudVisible", view.hudVisible}};
     if (view.inspectorPage) {
         settings["inspectorPage"] = inspectorPages[*view.inspectorPage];
@@ -93,14 +98,17 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
             }
             view.layer = found->overlayMode;
             mapSetting = true;
+        } else if (key == "depthMeters" && value.is_number()) {
+            view.depthMeters = value.get<double>();
+            mapSetting = true;
         } else if (!value.is_boolean()) {
             return {.errorMessage = "Expected a boolean view setting."};
         } else if (key == "hudVisible") {
             view.hudVisible = value.get<bool>();
         } else {
             mapSetting = true;
-            if (key == "voronoi") {
-                view.voronoi = value.get<bool>();
+            if (key == "grid") {
+                view.grid = value.get<bool>();
             } else {
                 return {.errorMessage = "Unknown view setting."};
             }

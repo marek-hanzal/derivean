@@ -7,14 +7,15 @@
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 
 #include <cstddef>
+#include <optional>
 
 namespace derivean::application {
 
-[[nodiscard]] std::size_t resolveExplorerCellIndex(const PlanetSurfaceSessionState& session);
+[[nodiscard]] std::optional<std::size_t> resolveExplorerCellIndex(const PlanetSurfaceSessionState& session);
 [[nodiscard]] SurfaceSkyObservation readPlanetSurfaceSky(const PlanetSurfaceSessionState& session);
 [[nodiscard]] PlanetSessionStage resolveCurrentPlanetSessionStage(const PlanetSurfaceSessionState& session);
-[[nodiscard]] ProbedPlanetCell resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState& session,
-                                                              PlanetSessionStage sessionStage);
+[[nodiscard]] std::optional<ProbedPlanetCell> resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState& session,
+                                                                             PlanetSessionStage sessionStage);
 
 [[nodiscard]] render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionState& session,
                                                                       double realSeconds);

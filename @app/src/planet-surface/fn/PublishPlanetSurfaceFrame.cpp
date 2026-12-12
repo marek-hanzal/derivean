@@ -11,10 +11,10 @@
 #include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
 #include "planet-surface-inspector/schema/PlanetSurfaceInspectorReading.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
-#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
 
 #include <chrono>
 
@@ -28,12 +28,16 @@ using namespace simulation::chronology;
 
 } // namespace
 
-std::size_t resolveExplorerCellIndex(const PlanetSurfaceSessionState& session) {
+std::optional<std::size_t> resolveExplorerCellIndex(const PlanetSurfaceSessionState& session) {
     if (!session.planetState.grid || session.planetState.grid->totalCellCount == 0U) {
-        return 0U;
+        return {};
     }
     const auto direction = surfaceExplorerDirection(session.explorer, session.planetState.grid->planetRadiusMeters);
-    return simulation::sphere::locateVoronoiCell(*session.planetState.grid, {direction.x, direction.y, direction.z});
+    const auto cellIndex = world::locateSurfaceCell(*session.planetState.grid, {direction.x, direction.y, direction.z});
+    if (cellIndex >= session.planetState.grid->totalCellCount) {
+        return {};
+    }
+    return cellIndex;
 }
 
 SurfaceSkyObservation readPlanetSurfaceSky(const PlanetSurfaceSessionState& session) {
@@ -49,14 +53,23 @@ PlanetSessionStage resolveCurrentPlanetSessionStage(const PlanetSurfaceSessionSt
                                      session.hasLanded, session.navigation.opened);
 }
 
-ProbedPlanetCell resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState& session,
-                                                PlanetSessionStage sessionStage) {
+std::optional<ProbedPlanetCell> resolveCurrentProbedPlanetCell(const PlanetSurfaceSessionState& session,
+                                                               PlanetSessionStage sessionStage) {
+    if (!session.planetState.grid) {
+        return {};
+    }
     const bool usesGlobePick = session.navigation.opened && sessionStage != PlanetSessionStage::Generating;
     const auto playerDirection =
         surfaceExplorerDirection(session.explorer, session.planetState.grid->planetRadiusMeters);
     const auto probeDirection =
         usesGlobePick ? session.navigation.pickedSurfaceDirection.value_or(playerDirection) : playerDirection;
-    return buildProbedPlanetCell(probeDirection, session.planetState);
+    auto probe = buildProbedPlanetCell(probeDirection, session.planetState);
+    if (!probe || probe->gridCellIndex >= session.surfaceMap.cellVolume.values.size()) {
+        return {};
+    }
+    probe->volumeDepthMeters = session.surfaceMap.volumeDepthMeters;
+    probe->gridCellVolumeCubicMeters = session.surfaceMap.cellVolume.values[probe->gridCellIndex];
+    return probe;
 }
 
 render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionState& session, double realSeconds) {
@@ -76,6 +89,9 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
     const auto playerCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(
         {playerDirection.x, playerDirection.y, playerDirection.z});
     const auto probedCell = resolveCurrentProbedPlanetCell(session, sessionStage);
+    if (!probedCell) {
+        return skyLayout;
+    }
     session.inspector->publishSurfaceSolarClock(session.timeline.confirmedClock, playerCoordinates.longitudeDegrees,
                                                 session.planetState.astronomy.planet);
     session.inspector->publishSurfaceMoon(sky.moon);
@@ -83,12 +99,11 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
 
     const bool showMapInterface = session.navigation.opened && sessionStage != PlanetSessionStage::Generating;
     session.inspector->publishPlanetMap(showMapInterface, session.navigation.mapMode, session.surfaceMap,
-                                        probedCell.gridCellIndex, !session.planetEvents.empty());
+                                        probedCell->gridCellIndex, !session.planetEvents.empty());
     session.inspector->publishPlanetGridControls(
         showMapInterface && session.launchMode == PlanetLaunchMode::GenerationInspector,
-        session.planetState.configuration.subdivisionLevel,
+        session.planetState.configuration.panelWidth,
         session.surfaceMap.grid != nullptr ? session.surfaceMap.grid->totalCellCount : 0U,
-        session.surfaceMap.grid != nullptr ? session.surfaceMap.grid->edges.size() : 0U,
         session.navigation.showRegionGrid);
     session.inspector->publishPlanetEvents(showMapInterface, session.navigation.camera, session.planetEvents,
                                            realSeconds);
@@ -122,12 +137,16 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
         .computing = session.computing,
         .failed = session.failed,
         .benchmark = liveBenchmark,
-        .probedCell = probedCell,
+        .probedCell = *probedCell,
     });
     if (session.inspector->planetSurfaceInspectorVisible()) {
+        const auto explorerCellIndex = resolveExplorerCellIndex(session);
+        if (!explorerCellIndex) {
+            return skyLayout;
+        }
         session.inspector->publishPlanetSurfaceReadings({
             .playerDirection = playerDirection,
-            .cellIndex = resolveExplorerCellIndex(session),
+            .cellIndex = *explorerCellIndex,
             .groundElevationMeters =
                 readSurfaceExplorerGroundElevationMeters(session.explorer, radiusMeters, session.terrain.get()),
             .altitudeMeters = session.explorer.altitudeMeters,

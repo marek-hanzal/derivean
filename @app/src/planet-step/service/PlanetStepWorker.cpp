@@ -139,7 +139,7 @@ void PlanetStepWorker::run(std::stop_token stop) {
                 result.target = target;
                 // Only the admitted tick can report progress. Later pulses are speculative.
                 preparePlanetStep(result, confirmed, index == 0 ? progress.get() : nullptr);
-                // Publish a newly solved mantle before speculating any further.
+                // Publish any material changes before speculating further.
                 // Otherwise a late wake could retain sixteen full 3D inventories.
                 if (!result.candidate || result.candidate->materials != confirmed.materials ||
                     index + 1 == request.tickCount ||

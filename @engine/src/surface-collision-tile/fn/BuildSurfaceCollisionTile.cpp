@@ -1,9 +1,9 @@
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 
-#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
 
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 
@@ -36,14 +36,14 @@ namespace {
     };
     const std::array corners{worldCorner(-1, -1), worldCorner(width + 1, -1), worldCorner(-1, width + 1),
                              worldCorner(width + 1, width + 1)};
-    std::uint32_t hintTriangleIndex = 0U;
     const auto cellAt = [&](glm::dvec3 direction) {
-        return simulation::sphere::locateDelaunayBarycentricWithHint(
-                   *planetary.grid, {direction.x, direction.y, direction.z}, hintTriangleIndex)
-            .nearestCellIndex;
+        return ::derivean::world::locateSurfaceCell(*planetary.grid, {direction.x, direction.y, direction.z});
     };
     const std::uint32_t firstCell = cellAt(corners.front());
-    // A spherical Voronoi cell is convex (an intersection of half-spaces through the sphere center).
+    if (firstCell >= planetary.cellColumns.size()) {
+        return std::nullopt;
+    }
+    // A cubed-sphere cell is convex (an intersection of half-spaces through the sphere center).
     for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
         if (cellAt(corners[cornerIndex]) != firstCell) {
             return std::nullopt;
@@ -68,21 +68,13 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explo
     };
     // Sample one extra cell on each side so we emit only exposed faces, including across tile joins.
     std::array<std::array<float, width + 2>, width + 2> elevations{};
-    std::uint32_t hintTriangleIndex = 0U;
     const auto sampleElevation = [&](int east, int south) {
         if (!relief) {
             return 0.0f;
         }
-        if (!relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
-            return static_cast<float>(surfaceVoxelColumnElevationMeters(relief->reference));
-        }
-        const auto& planetary = *relief->planetaryCells;
         const auto center = readSurfaceVoxelCellCenterMeters(minimumCell + glm::ivec2{east, south}) / radiusMeters;
         const auto direction = glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
-        const std::uint32_t cellIndex = simulation::sphere::locateDelaunayBarycentricWithHint(
-                                            *planetary.grid, {direction.x, direction.y, direction.z}, hintTriangleIndex)
-                                            .nearestCellIndex;
-        return static_cast<float>(surfaceVoxelColumnElevationMeters(planetary.cellColumns[cellIndex]));
+        return static_cast<float>(sampleSurfaceReliefElevationMeters(*relief, direction));
     };
     auto uniformElevation = findUniformElevation(explorer, relief, radiusMeters, minimumCell);
     if (!uniformElevation) {

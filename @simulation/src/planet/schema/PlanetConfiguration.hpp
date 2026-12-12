@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sphere/constant/PlanetaryGridResolution.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <cstdint>
 
@@ -8,7 +8,7 @@ namespace derivean::simulation::planet {
 
 struct PlanetConfiguration {
     std::uint64_t seed = 42U;
-    std::uint32_t subdivisionLevel = sphere::highDetailPlanetarySubdivisionLevel;
+    std::uint32_t panelWidth = world::detailedPanelWidth;
 };
 
 } // namespace derivean::simulation::planet

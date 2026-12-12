@@ -2,9 +2,9 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
-#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
 
 #include <algorithm>
 #include <array>
@@ -138,14 +138,12 @@ void appendBorderRisers(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, cons
 }
 
 void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const PlanetarySurfaceRelief& relief,
-                          const SurfaceExplorer& explorer, double radiusMeters, std::uint32_t& hintTriangleIndex) {
+                          const SurfaceExplorer& explorer, double radiusMeters) {
     const double spacing = static_cast<double>(chunk.z) / cellsPerSide;
     const auto origin = glm::dvec2(chunk.x, chunk.y);
     const auto locateCell = [&](glm::dvec2 positionMeters) {
         const auto direction = chartDirection(explorer, positionMeters, radiusMeters);
-        return simulation::sphere::locateDelaunayBarycentricWithHint(
-                   *relief.grid, {direction.x, direction.y, direction.z}, hintTriangleIndex)
-            .nearestCellIndex;
+        return ::derivean::world::locateSurfaceCell(*relief.grid, {direction.x, direction.y, direction.z});
     };
     // Pad by two cell spacings to cover coarse 2:1 neighbor lookups along tile joins.
     const double borderPad = 2.0 * spacing;
@@ -153,10 +151,10 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, co
     const std::uint32_t northEastCell = locateCell(origin + glm::dvec2{chunk.z + borderPad, -borderPad});
     const std::uint32_t southWestCell = locateCell(origin + glm::dvec2{-borderPad, chunk.z + borderPad});
     const std::uint32_t southEastCell = locateCell(origin + glm::dvec2{chunk.z + borderPad, chunk.z + borderPad});
-    // Spherical Voronoi cells are convex on the sphere (great circles map to straight lines on the gnomonic chart).
+    // Cubed-sphere cells are convex on the sphere (great circles map to straight lines on the gnomonic chart).
     if (northWestCell == northEastCell && northWestCell == southWestCell && northWestCell == southEastCell) {
         appendUniformRoof(geometry, chunk,
-                          static_cast<float>(surfaceVoxelColumnElevationMeters(relief.cellColumns[northWestCell])),
+                          static_cast<float>(surfaceVoxelColumnElevationMeters(relief.cellColumns.at(northWestCell))),
                           readPlanetaryCellTemperatureKelvin(relief, northWestCell));
         return;
     }
@@ -167,7 +165,7 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, co
         const auto center = (glm::floor(meters / neighborSpacing) + 0.5) * neighborSpacing;
         const std::uint32_t cellIndex = locateCell(center);
         return SampledSurfaceCell{
-            .elevationMeters = static_cast<float>(surfaceVoxelColumnElevationMeters(relief.cellColumns[cellIndex])),
+            .elevationMeters = static_cast<float>(surfaceVoxelColumnElevationMeters(relief.cellColumns.at(cellIndex))),
             .surfaceTemperatureKelvin = readPlanetaryCellTemperatureKelvin(relief, cellIndex),
         };
     };
@@ -214,9 +212,8 @@ void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfa
             appendUniformRoof(geometry, chunk, elevation, surfaceTemperatureKelvin);
         }
     } else {
-        std::uint32_t hintTriangleIndex = 0U;
         for (const auto chunk : chunks) {
-            appendPlanetaryChunk(geometry, chunk, *planetary, explorer, radiusMeters, hintTriangleIndex);
+            appendPlanetaryChunk(geometry, chunk, *planetary, explorer, radiusMeters);
         }
     }
 

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -36,8 +36,8 @@ namespace derivean::engine::surfaceExplorer {
 }
 
 [[nodiscard]] inline PlanetarySurfaceRelief buildPlanetarySurfaceRelief(
-    std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> grid,
-    std::span<const double> cellElevationsMeters = {}, std::span<const double> cellSurfaceTemperaturesKelvin = {}) {
+    std::shared_ptr<const ::derivean::world::WorldGrid> grid, std::span<const double> cellElevationsMeters = {},
+    std::span<const double> cellSurfaceTemperaturesKelvin = {}) {
     PlanetarySurfaceRelief relief{};
     if (grid == nullptr || grid->totalCellCount == 0U) {
         return relief;
@@ -117,7 +117,7 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     if (relief.isUniformElevation) {
         return surfaceVoxelColumnElevationMeters(relief.cellColumns.front());
     }
-    const std::uint32_t cellIndex = simulation::sphere::locateVoronoiCell(
+    const std::uint32_t cellIndex = ::derivean::world::locateSurfaceCell(
         *relief.grid, {surfaceDirection.x, surfaceDirection.y, surfaceDirection.z});
     return cellIndex < relief.cellColumns.size() ? surfaceVoxelColumnElevationMeters(relief.cellColumns[cellIndex])
                                                  : 0.0;

@@ -34,10 +34,8 @@ std::string formatCellValue(Mode mode, double value) {
         return std::format("{:.1f} K", value);
     case Mode::MagmaBuoyancy:
         return std::format("{:+.3g} m/s²", value);
-    case Mode::ConvectiveFlux:
-        return std::format("{:.3g} W/m²", value);
-    case Mode::MantleSpeed:
-        return std::format("{:.3g} m/s", value);
+    case Mode::CellVolume:
+        return std::format("{:.5g} km³", value * 1.0e-9);
     case Mode::MeltFraction:
         return std::format("{:.1f}%", value * 100.0);
     case Mode::SolarEnergy:
@@ -70,6 +68,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("surface-map-panels", navigationOpen);
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
     setElementVisibility("surface-map-scale", navigationOpen && layer);
+    setElementVisibility("volume-depth-controls", navigationOpen && mode == Mode::CellVolume && layer);
     setElementVisibility("solar-energy-unavailable", navigationOpen && mode == Mode::SolarEnergy && !layer);
     if (!navigationOpen) {
         return;
@@ -77,8 +76,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     for (const auto& selector : orbitalOverlaySelectors) {
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
             if (selector.overlayMode == Mode::MagmaTemperature || selector.overlayMode == Mode::MeltFraction ||
-                selector.overlayMode == Mode::MagmaBuoyancy || selector.overlayMode == Mode::ConvectiveFlux ||
-                selector.overlayMode == Mode::MantleSpeed) {
+                selector.overlayMode == Mode::MagmaBuoyancy || selector.overlayMode == Mode::CellVolume) {
                 const bool available = render::world::selectPlanetSurfaceMapLayer(map, selector.overlayMode) != nullptr;
                 button->SetProperty("display", available ? "block" : "none");
             }
@@ -104,12 +102,13 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
                                  temperature ? lowerBound : lowerBound * 100.0);
         setDocumentElementNumber(document, "surface-map-maximum", temperature ? "%.1f K" : "%.0f%%",
                                  temperature ? upperBound : upperBound * 100.0);
-    } else if (mode == Mode::ConvectiveFlux || mode == Mode::MantleSpeed) {
-        setDocumentElementText(document, "surface-map-scale-title",
-                               mode == Mode::MantleSpeed ? "Mantle speed · m/s" : "Convective flux · W/m²");
-        setDocumentElementText(document, "surface-map-range", "Peak over depth");
-        setDocumentElementText(document, "surface-map-minimum", "0");
-        setDocumentElementNumber(document, "surface-map-maximum", "%.3g", upperBound);
+    } else if (mode == Mode::CellVolume) {
+        setDocumentElementText(document, "surface-map-scale-title", "Grid cell volume");
+        setDocumentElementNumber(document, "surface-map-range",
+                                 map.volumeDepthMeters < 0.0 ? "Height %.0f m" : "Depth %.0f m",
+                                 std::abs(map.volumeDepthMeters));
+        setDocumentElementText(document, "surface-map-minimum", formatCellValue(mode, lowerBound).c_str());
+        setDocumentElementText(document, "surface-map-maximum", formatCellValue(mode, upperBound).c_str());
     } else if (mode == Mode::SolarEnergy) {
         setDocumentElementText(document, "surface-map-scale-title", "Unobstructed solar energy");
         setDocumentElementText(document, "surface-map-range", formatStepDuration(layer->durationSeconds).c_str());
@@ -118,7 +117,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     } else {
         const bool irradiance = mode == Mode::SolarIrradiance;
         setDocumentElementText(document, "surface-map-scale-title",
-                               irradiance ? "Unobstructed solar irradiance" : "Voronoi cell area");
+                               irradiance ? "Unobstructed solar irradiance" : "Surface cell area");
         setDocumentElementNumber(document, "surface-map-minimum", irradiance ? "%.0f W/m²" : "%.0f km²", lowerBound);
         setDocumentElementNumber(document, "surface-map-maximum", irradiance ? "%.0f W/m²" : "%.0f km²", upperBound);
         setDocumentElementNumber(document, "surface-map-range", irradiance ? "Peak %.2f W/m²" : "Δ %.0f km²",

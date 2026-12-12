@@ -3,6 +3,8 @@
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
 #include "planet-cell-mcp/constant/PlanetCellQueryFieldDescriptors.hpp"
 #include "planet-event-mcp/constant/PlanetEventMcpLimits.hpp"
+#include "world-grid/constant/Resolution.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
 #include <cstdint>
@@ -62,7 +64,11 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "preserving omitted inputs. Returns the resulting scene state.",
             {{"seed",
               {{"type", "string"}, {"pattern", "^[0-9]{1,20}$"}, {"description", "Unsigned 64-bit decimal seed."}}},
-             {"cellCount", {{"type", "integer"}, {"enum", {2562, 10242}}}}}),
+             {"cellCount",
+              {{"type", "integer"},
+               {"enum",
+                {world::surfaceCellCount(world::standardPanelWidth),
+                 world::surfaceCellCount(world::detailedPanelWidth)}}}}}),
     });
     if (tools.setView) {
         definitions.push_back(buildToolDefinition(
@@ -70,8 +76,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
             "magma-temperature and melt-fraction show the current magma potential temperature and melt fraction. "
-            "convective-flux shows the peak outward radial eddy flux per column (W/m²). "
-            "mantle-speed shows the peak 3D speed over depth in each column (m/s). "
+            "cell-volume samples the world grid at depthMeters along each surface cell center ray (km³). "
             "magma-buoyancy shows top mantle radial buoyancy (m/s², positive outward). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
@@ -99,23 +104,23 @@ nlohmann::json listMcpTools(const McpTools& tools) {
     if (tools.readPlanetCell) {
         json cellLookupDefinition = buildToolDefinition(
             "game_get_planet_cell",
-            "Inspect a confirmed Voronoi cell by index or coordinates, including area and shared edges. "
-            "The cell and its neighbors report cell-mean solar irradiance (W/m²) and last-step energy (J/m²) "
-            "before atmosphere or eclipses. Solar energy is null when solarEnergyIntervalSeconds is null. "
-            "Current magma readings include elementMassesKilograms, silicate mass (kg), enthalpy (J), "
-            "potential temperature (K), melt fraction (0 to 1) and peak 3D speed over depth (m/s). "
-            "The selected cell includes atmosphereColumn and interiorLayers from the surface to the core boundary. "
-            "Each layer reports dynamicPressurePascals separately from the reference pressure. Velocity (m/s) and "
-            "momentum (kg·m/s) use planet-fixed Cartesian axes (x, y, z). Positive radialVelocityMetersPerSecond and "
-            "innerFaceOutwardKilogramsPerSecond point toward the surface. lateralToNeighborKilogramsPerSecond "
-            "follows neighbors array order, positive toward each neighbor. "
-            "See game_get_state.liquidCore for the shared core. The model has no cooling "
-            "or surface temperature.",
-            {{"cellIndex",
+            "Inspect a surface cell and four neighbors. Volume geometry, faces and adjacent cells appear under "
+            "volume at the selected depth. Coordinates sample the exact ray. An index samples the cell center "
+            "as on the map. Refinements affect only the volume query. Gas inventory is column-integrated. "
+            "Solar irradiance (W/m²) and last-step energy (J/m²) precede atmosphere and eclipses. "
+            "Solar energy is null when solarEnergyIntervalSeconds is null. "
+            "The column includes initial inventories in atmosphereColumn and interiorLayers to the core boundary. "
+            "See game_get_state.liquidCore for the shared core.",
+            {{"depthMeters",
+              {{"type", "number"},
+               {"description", "Defaults to map depth. Negative above the surface, positive toward the center."}}},
+             {"horizontalRefinements", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::maximumRefinements}}},
+             {"depthRefinements", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::maximumRefinements}}},
+             {"cellIndex",
               {{"type", "integer"},
                {"minimum", 0},
                {"maximum", std::numeric_limits<std::uint32_t>::max()},
-               {"description", "Zero-based authoritative Voronoi cell index (exclusive with coordinates)."}}},
+               {"description", "Zero-based surface cell index (exclusive with coordinates)."}}},
              {"latitudeDegrees",
               {{"type", "number"},
                {"minimum", -90.0},
@@ -147,7 +152,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
         definitions.push_back(buildToolDefinition(
             "game_query_planet_cells",
             "Compute area-weighted statistics (minimum, mean, maximum, standard deviation, and percentiles) and return "
-            "up to 32 ranked authoritative Voronoi cells for one cell field on the latest confirmed "
+            "up to 32 ranked surface cells for one cell field on the latest confirmed "
             "snapshot. Supports optional value bounds and limit=0 for statistics only. Solar energy queries fail "
             "when game_get_state reports null solarEnergyIntervalSeconds. Ranked cells include current magma "
             "elementMassesKilograms. Use game_get_state.magmaOcean for mass and enthalpy totals.",
@@ -158,8 +163,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                   {"description", "Cell geometry, instantaneous solar irradiance (W/m²), last-step solar energy "
                                   "(J/m²) or current magma properties. Solar fields are cell means before atmosphere "
                                   "or eclipses. Magma fields give each cell's silicate mass (kg), enthalpy (J), "
-                                  "potential temperature (K), melt fraction (0 to 1), peak radial eddy flux (W/m²), "
-                                  "peak 3D speed over depth (m/s) and "
+                                  "potential temperature (K), melt fraction (0 to 1) and "
                                   "upperLayerBuoyancyMetersPerSecondSquared (m/s², positive outward)."}}},
                 {"order",
                  {{"type", "string"},

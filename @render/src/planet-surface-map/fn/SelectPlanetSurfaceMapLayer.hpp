@@ -12,7 +12,7 @@ namespace derivean::render::world {
 }
 
 [[nodiscard]] inline bool coversPlanetGrid(const PlanetSurfaceMapLayer& layer,
-                                           const simulation::sphere::VoronoiSphereGrid& grid) noexcept {
+                                           const ::derivean::world::WorldGrid& grid) noexcept {
     return grid.totalCellCount != 0U && layer.values.size() == grid.totalCellCount &&
            layer.colors.size() == grid.totalCellCount;
 }
@@ -28,14 +28,12 @@ namespace derivean::render::world {
         return nullptr;
     case Mode::CellArea:
         return selected(map.cellArea);
+    case Mode::CellVolume:
+        return selected(map.cellVolume);
     case Mode::MagmaTemperature:
         return selected(map.magmaTemperature);
     case Mode::MagmaBuoyancy:
         return selected(map.magmaBuoyancy);
-    case Mode::ConvectiveFlux:
-        return selected(map.convectiveFlux);
-    case Mode::MantleSpeed:
-        return selected(map.mantleSpeed);
     case Mode::MeltFraction:
         return selected(map.meltFraction);
     case Mode::SolarIrradiance:

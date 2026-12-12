@@ -39,13 +39,17 @@ GeographicCoordinatesDegrees computeGeographicCoordinatesDegrees(const math::Vec
 
 math::Vector3Double computeDirectionFromGeographicDegrees(double latitudeDegrees, double longitudeDegrees) noexcept {
     constexpr double degreesToRadians = std::numbers::pi / 180.0;
+    // Equivalent geographic coordinates must pick the same leaf at an exact panel cut.
+    if (std::abs(latitudeDegrees) == 90.) {
+        return {0., std::copysign(1., latitudeDegrees), 0.};
+    }
     const double latitudeRadians = latitudeDegrees * degreesToRadians;
     const double longitudeRadians = longitudeDegrees * degreesToRadians;
     const double cosineLatitude = std::cos(latitudeRadians);
-    // Avoid producing IEEE-754 -0.0 when longitude is an integer multiple of 180 deg at the prime meridian.
-    const double coordinateZ = 0.0 - cosineLatitude * std::sin(longitudeRadians);
+    const double coordinateZ =
+        std::abs(longitudeDegrees) == 180. ? 0. : 0.0 - cosineLatitude * std::sin(longitudeRadians);
     return math::Vector3Double{
-        cosineLatitude * std::cos(longitudeRadians),
+        std::abs(longitudeDegrees) == 90. ? 0. : cosineLatitude * std::cos(longitudeRadians),
         std::sin(latitudeRadians),
         coordinateZ,
     };

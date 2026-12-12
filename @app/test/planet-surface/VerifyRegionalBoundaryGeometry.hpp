@@ -1,9 +1,9 @@
 #pragma once
 
+#include "SurfaceTestGrid.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -110,7 +110,7 @@ namespace derivean::application::test {
     };
 
     // 1. Zero-cell grid fallback must use relief.reference across grounding, Jolt collision, and terrain geometry.
-    const auto emptyGrid = std::make_shared<simulation::sphere::VoronoiSphereGrid>();
+    const auto emptyGrid = std::make_shared<world::WorldGrid>();
     const SurfaceVoxelColumn referenceColumn = makeSurfaceVoxelColumn(4.0);
     const std::array<SurfaceRelief, 2> emptyCases{{
         {.reference = referenceColumn, .planetaryCells = buildPlanetarySurfaceRelief(emptyGrid)},
@@ -132,11 +132,10 @@ namespace derivean::application::test {
         }
     }
 
-    // 2. Exact Voronoi bisector voxel with unequal adjacent cell heights must agree across grounding, Jolt, and render.
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::standardPlanetarySubdivisionLevel, surfaceRadiusMeters);
-    const auto& edge = grid->edges.front();
-    const auto toVector3Double = [](simulation::math::Vector3Double value) {
+    // 2. Exact panel seam voxel with unequal adjacent cell heights must agree across grounding, Jolt, and render.
+    const auto grid = buildSurfaceTestGrid(surfaceRadiusMeters);
+    const auto edge = panelSeam(*grid);
+    const auto toVector3Double = [](world::Vector3Double value) {
         return glm::dvec3{value.coordinateX, value.coordinateY, value.coordinateZ};
     };
     const glm::dvec3 firstDirection = toVector3Double(grid->cellDirections[edge.firstCellIndex]);

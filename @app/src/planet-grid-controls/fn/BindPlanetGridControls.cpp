@@ -1,7 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
-#include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <format>
 #include <memory>
@@ -25,8 +25,8 @@ std::optional<PlanetGridControlAction> DiagnosticHud::takePlanetGridControlActio
     return planetGridControls_ ? planetGridControls_->takeAction() : std::nullopt;
 }
 
-void DiagnosticHud::publishPlanetGridControls(bool visible, std::uint32_t activeSubdivisionLevel, std::size_t cellCount,
-                                              std::size_t edgeCount, bool showRegionGrid) {
+void DiagnosticHud::publishPlanetGridControls(bool visible, std::uint32_t activePanelWidth, std::size_t cellCount,
+                                              bool showRegionGrid) {
     if (!document_) {
         return;
     }
@@ -39,15 +39,14 @@ void DiagnosticHud::publishPlanetGridControls(bool visible, std::uint32_t active
         return;
     }
 
-    const auto summary = std::format("{} cells · {} edges", cellCount, edgeCount);
+    const auto summary = std::format("{} cells · 6 × {} × {}", cellCount, activePanelWidth, activePanelWidth);
     setDocumentElementText(*document_, "planet-grid-summary", summary.c_str());
 
     if (auto* button = document_->GetElementById("planet-grid-level-standard")) {
-        button->SetClass("is-active", activeSubdivisionLevel == simulation::sphere::standardPlanetarySubdivisionLevel);
+        button->SetClass("is-active", activePanelWidth == world::standardPanelWidth);
     }
     if (auto* button = document_->GetElementById("planet-grid-level-high-detail")) {
-        button->SetClass("is-active",
-                         activeSubdivisionLevel == simulation::sphere::highDetailPlanetarySubdivisionLevel);
+        button->SetClass("is-active", activePanelWidth == world::detailedPanelWidth);
     }
     if (auto* button = document_->GetElementById("planet-grid-toggle-mesh")) {
         button->SetClass("is-active", showRegionGrid);

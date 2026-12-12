@@ -2,24 +2,7 @@
 
 #include "space-sky/SpaceSkyLayout.slang"
 
-// Matches GlobeVoronoiCellRecord.hpp, GlobeDelaunayTriangleRecord.hpp, GlobeHierarchyNodeRecord.hpp,
-// and ThermalGlobeUniforms.hpp.
-struct GlobeVoronoiCellRecord {
-    float4 directionAndAngularRadius;
-    uint4 neighborCellsLow;
-    uint4 neighborCellsHighAndCount;
-};
-
-struct GlobeDelaunayTriangleRecord {
-    uint4 vertexIndicesAndPadding;
-    uint4 neighborTriangleIndicesAndPadding;
-};
-
-struct GlobeHierarchyNodeRecord {
-    float4 centroidAndLeafFlag;
-    uint4 childOrLeafIndices;
-};
-
+// Matches ThermalGlobeUniforms.hpp.
 struct ThermalGlobeUniforms {
     float4x4 inverseViewProjection;
     float4 cameraPositionAndRadius;
@@ -32,7 +15,6 @@ struct ThermalGlobeUniforms {
     float4 projectedGlobeAxis;
     float4 regionalMapOptionsAndMetersPerOrbitalUnit;
     uint4 regionalGridCounts;
-    uint4 rootHierarchyNodeIndices[5];
 };
 
 struct ThermalGlobeVertexOutput {

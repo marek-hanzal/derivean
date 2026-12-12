@@ -14,13 +14,13 @@ namespace {
 
 constexpr double fullSolidAngle = 4.0 * std::numbers::pi;
 
-MantleProfile layoutShells(double surfaceRadiusMeters, double coreRadiusMeters, std::uint32_t columnCount) {
+MantleProfile layoutShells(double surfaceRadiusMeters, double coreRadiusMeters, std::uint32_t referenceColumnCount) {
     // Resolve the first few kilometres independently of the surface tessellation.
-    // Once the radial spacing reaches the local polygon width, distribute the
+    // Once the radial spacing reaches the reference cell width, distribute the
     // remainder uniformly in log(radius) so there is no sliver at the core.
     constexpr double upperThicknessMeters = 1500.0;
     constexpr double thicknessGrowth = 1.4;
-    const double angularWidth = std::sqrt(fullSolidAngle / columnCount);
+    const double angularWidth = std::sqrt(fullSolidAngle / referenceColumnCount);
     MantleProfile profile{};
     double outer = surfaceRadiusMeters;
     double thickness = upperThicknessMeters;
@@ -39,7 +39,7 @@ MantleProfile layoutShells(double surfaceRadiusMeters, double coreRadiusMeters, 
         shell.outerRadiusMeters = outer;
         shell.innerRadiusMeters = inner;
         shell.sampleRadiusMeters = radialCentroidMeters(outer, inner);
-        shell.volumeCubicMeters = fullSolidAngle * volumePerSteradian(outer, inner);
+        shell.volumeCubicMeters = world::sectorVolumeCubicMeters(fullSolidAngle, inner, outer);
         outer = inner;
         thickness *= thicknessGrowth;
     }
@@ -51,14 +51,14 @@ MantleProfile layoutShells(double surfaceRadiusMeters, double coreRadiusMeters, 
 std::optional<MantleProfile> buildMantleProfile(double surfaceRadiusMeters, double coreRadiusMeters,
                                                 double coreMassKilograms, double mantleMassKilograms,
                                                 double surfacePressurePascals, double potentialTemperature,
-                                                std::uint32_t columnCount) {
+                                                std::uint32_t referenceColumnCount) {
     if (!(surfaceRadiusMeters > coreRadiusMeters && coreRadiusMeters > 0.0 && coreMassKilograms > 0.0 &&
           mantleMassKilograms > 0.0 && surfacePressurePascals >= 0.0) ||
         !std::isfinite(surfaceRadiusMeters) || !std::isfinite(coreMassKilograms + mantleMassKilograms) ||
-        !std::isfinite(surfacePressurePascals) || columnCount == 0) {
+        !std::isfinite(surfacePressurePascals) || referenceColumnCount == 0) {
         return std::nullopt;
     }
-    auto profile = layoutShells(surfaceRadiusMeters, coreRadiusMeters, columnCount);
+    auto profile = layoutShells(surfaceRadiusMeters, coreRadiusMeters, referenceColumnCount);
     const double surfaceMass = coreMassKilograms + mantleMassKilograms;
     profile.referencePotentialTemperatureKelvin = potentialTemperature;
     const auto reference = surfaceState(surfaceMass, 0.0, potentialTemperature);

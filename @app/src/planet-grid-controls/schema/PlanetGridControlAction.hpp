@@ -6,8 +6,10 @@
 namespace derivean::application::ui {
 
 struct PlanetGridControlAction {
-    std::optional<std::uint32_t> targetSubdivisionLevel;
-    bool toggleVoronoiGrid = false;
+    enum class Depth { Outward, Inward, Top, Surface, Center };
+    std::optional<Depth> depth;
+    std::optional<std::uint32_t> targetPanelWidth;
+    bool toggleGrid = false;
 };
 
 } // namespace derivean::application::ui

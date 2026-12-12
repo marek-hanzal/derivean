@@ -10,7 +10,7 @@
 #include <vector>
 
 namespace derivean::simulation::test {
-int runVoronoiSphereGridTests();
+int runWorldGeometryTests();
 int runGeographicCoordinatesTests();
 int runMaterialPropertiesTests();
 int runInitialAtmosphereTests();
@@ -18,8 +18,6 @@ int runMantleProfileTests();
 int runFormationTests();
 int runImpactTests();
 int runConvectionTests();
-int runMantleFlowTests();
-int runConvectionIntegrationTests();
 int runMagmaMaterialTests();
 int runMagmaOceanTests();
 int runRadiogenicHeatingTests();
@@ -49,15 +47,14 @@ struct SimulationTestSuite {
 
 constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "planetState", .integration = runPlanetStateTests},
-    {.name = "voronoiSphereGrid", .core = runVoronoiSphereGridTests},
+    {.name = "worldGeometry", .core = runWorldGeometryTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "initialAtmosphere", .core = runInitialAtmosphereTests},
     {.name = "mantleProfile", .core = runMantleProfileTests},
     {.name = "formation", .core = runFormationTests},
     {.name = "impact", .core = runImpactTests},
-    {.name = "mantleFlow", .core = runMantleFlowTests},
-    {.name = "convection", .core = runConvectionTests, .integration = runConvectionIntegrationTests},
+    {.name = "convection", .core = runConvectionTests},
     {.name = "magmaOcean", .core = runMagmaMaterialTests, .integration = runMagmaOceanTests},
     {.name = "radiogenicHeating", .core = runRadiogenicHeatingTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},

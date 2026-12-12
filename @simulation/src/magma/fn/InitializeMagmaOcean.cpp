@@ -1,9 +1,9 @@
 #include "magma/fn/InitializeMagmaOcean.hpp"
 
-#include "convection/fn/MixMantle.hpp"
 #include "impact/fn/ProjectHeating.hpp"
 #include "interior/fn/ShellGeometry.hpp"
 #include "magma/fn/ConservesMantleInventory.hpp"
+#include "magma/fn/RefreshMagmaOcean.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,11 +15,11 @@ namespace {
 
 using Moments = std::vector<impact::HeatingMoments>;
 
-std::optional<Moments> angularProjection(const sphere::VoronoiSphereGrid& grid, const math::Vector3Double& normal) {
+std::optional<Moments> angularProjection(const world::WorldGrid& grid, const math::Vector3Double& normal) {
     const auto count = grid.totalCellCount;
     const double squaredRadius = grid.planetRadiusMeters * grid.planetRadiusMeters;
     if (count == 0 || grid.cellAreasSquareMeters.size() != count || grid.cellNormalIntegrals.size() != count ||
-        grid.cellPolygonVertexCounts.size() != count || grid.cellPolygonCornerDirections.size() != count ||
+        grid.cellPolygonCornerDirections.size() != count ||
         !(grid.planetRadiusMeters > 0.0 && std::isfinite(squaredRadius))) {
         return {};
     }
@@ -27,11 +27,7 @@ std::optional<Moments> angularProjection(const sphere::VoronoiSphereGrid& grid, 
     polygons.reserve(count);
     for (std::size_t index = 0; index < count; ++index) {
         const auto corners = std::span(grid.cellPolygonCornerDirections[index]);
-        const auto sides = grid.cellPolygonVertexCounts[index];
-        if (sides > corners.size()) {
-            return {};
-        }
-        const auto moments = impact::polygonMoments(corners.first(sides), grid.cellNormalIntegrals[index],
+        const auto moments = impact::polygonMoments(corners, grid.cellNormalIntegrals[index],
                                                     grid.cellAreasSquareMeters[index] / squaredRadius, normal);
         if (!moments) {
             return {};
@@ -43,8 +39,7 @@ std::optional<Moments> angularProjection(const sphere::VoronoiSphereGrid& grid, 
 
 } // namespace
 
-std::optional<MagmaOcean> initializeMagmaOcean(const sphere::VoronoiSphereGrid& grid,
-                                               const chemistry::ElementMasses& elements,
+std::optional<MagmaOcean> initializeMagmaOcean(const world::WorldGrid& grid, const chemistry::ElementMasses& elements,
                                                const interior::MantleProfile& profile,
                                                const formation::PreImpactState& contact,
                                                const impact::ImpactBudget& budget) {
@@ -104,8 +99,7 @@ std::optional<MagmaOcean> initializeMagmaOcean(const sphere::VoronoiSphereGrid& 
             layer.cells.push_back({index, 1, 0.0, 0.0, 0.0, mass * gain});
         }
     }
-    convection::MantleContinuation step;
-    if (!convection::mixMantle(ocean, grid, {}, {}, step) || !conservesMantleInventory(ocean, elements, budget)) {
+    if (!refreshMagmaOcean(ocean, grid) || !conservesMantleInventory(ocean, elements, budget)) {
         return {};
     }
     return ocean;

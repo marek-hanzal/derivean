@@ -1,11 +1,7 @@
 #pragma once
 
+#include "world-vector/schema/Vector3Double.hpp"
+
 namespace derivean::simulation::math {
-
-struct Vector3Double {
-    double coordinateX = 0.0;
-    double coordinateY = 0.0;
-    double coordinateZ = 0.0;
-};
-
+using world::Vector3Double;
 } // namespace derivean::simulation::math

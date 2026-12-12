@@ -41,9 +41,12 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         const float2 lineWeight = 1.0 - smoothstep(float2(0.0), graticuleWidth, graticuleDistance);
         float3 displayColor = float3(0.015, 0.014, 0.022);
         if (insideMap) {
-            const uint region = diagnosticMap || showGrid ? locateThermalGlobeRegion(direction) : 0u;
+            GlobeRegion region = {};
+            if (diagnosticMap || showGrid) {
+                region = locateThermalGlobeRegion(direction);
+            }
             if (diagnosticMap) {
-                displayColor = loadGlobeCellVisual(region).xyz;
+                displayColor = loadGlobeCellVisual(globeCellIndex(region)).xyz;
             } else {
                 const float3 linearColor = shadeReferenceSphere(direction, 1.0, exposure);
                 const float graticule = regionalMap ? 0.0 : max(lineWeight.x, lineWeight.y) * 0.14;
@@ -82,12 +85,15 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     float3 globeColor = float3(0.0);
     float edgeDistancePixels = 1.0e6;
     if (planetCoverage > 0.0) {
-        const uint locatedRegion = diagnosticMap || showGrid ? locateThermalGlobeRegion(normal) : 0u;
+        GlobeRegion locatedRegion = {};
+        if (diagnosticMap || showGrid) {
+            locatedRegion = locateThermalGlobeRegion(normal);
+        }
         if (showGrid) {
             edgeDistancePixels = gridDistancePixels(locatedRegion, normal, rightDirectionStep, downDirectionStep);
         }
         if (diagnosticMap) {
-            globeColor = loadGlobeCellVisual(locatedRegion).xyz;
+            globeColor = loadGlobeCellVisual(globeCellIndex(locatedRegion)).xyz;
         } else {
             globeColor = shadeReferenceSphere(normal, saturate(dot(normal, -ray)), exposure);
         }

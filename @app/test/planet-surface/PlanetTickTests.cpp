@@ -5,6 +5,7 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
+#include "planet-view/fn/PlanetView.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 
@@ -24,19 +25,16 @@ bool verifySlowPlanetTick() {
     session.planetWorker = &worker;
     session.playerWorker = &playerWorker;
     session.launchMode = PlanetLaunchMode::GenerationInspector;
-    session.planetState =
-        initializePlanet({.subdivisionLevel = simulation::sphere::standardPlanetarySubdivisionLevel}).value();
+    session.planetState = initializePlanet({.panelWidth = world::standardPanelWidth}).value();
     const auto initialMaterials = session.planetState.materials;
     if (!initialMaterials) {
         return false;
     }
-    session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::MagmaTemperature;
+    session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::CellVolume;
     session.surfaceMap = render::world::buildPlanetSurfaceMap(
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
         session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
         &initialMaterials->magmaOcean);
-    const auto initialFlux = session.surfaceMap.convectiveFlux.values;
-    const auto initialVisualRevision = session.surfaceMap.visualRevision;
     session.hasLanded = true;
     session.controls.lookCaptured = true;
     applyPlanetTimeControl(session, {Action::Live});
@@ -52,6 +50,21 @@ bool verifySlowPlanetTick() {
     advanceLivePlanetClock(session, start + quarter);
     // Withhold publication for ten wall seconds, even if the worker has finished.
     // The camera responds but neither collision nor the player clock can get ahead.
+    const auto surfaceVolumes = session.surfaceMap.cellVolume.values;
+    using Depth = ui::PlanetGridControlAction::Depth;
+    const auto& grid = *session.planetState.grid;
+    if (!moveVolumeSlice(session, Depth::Top) ||
+        session.surfaceMap.volumeDepthMeters != grid.planetRadiusMeters - grid.outerRadiusMeters ||
+        !moveVolumeSlice(session, Depth::Center) || session.surfaceMap.volumeDepthMeters != grid.planetRadiusMeters ||
+        !moveVolumeSlice(session, Depth::Surface) || session.surfaceMap.cellVolume.values != surfaceVolumes ||
+        !moveVolumeSlice(session, Depth::Outward) || session.surfaceMap.volumeDepthMeters >= 0.0 ||
+        !moveVolumeSlice(session, Depth::Surface) || !moveVolumeSlice(session, Depth::Inward) ||
+        session.surfaceMap.volumeDepthMeters <= 0.0 || session.surfaceMap.cellVolume.values == surfaceVolumes) {
+        return false;
+    }
+    const auto selectedDepth = session.surfaceMap.volumeDepthMeters;
+    const auto selectedVolumes = session.surfaceMap.cellVolume.values;
+    const auto selectedRevision = session.surfaceMap.visualRevision;
     const auto late = start + 10 * SDL_NS_PER_SECOND;
     auto pose = initial;
     pose.yawRadians += 0.25;
@@ -74,7 +87,8 @@ bool verifySlowPlanetTick() {
         session.surfaceMap.solarIrradiance.values != session.planetState.incidentSolarIrradianceWattsPerSquareMeter ||
         !session.planetState.incidentSolarEnergy || session.surfaceMap.solarEnergy.durationSeconds != 0.25 ||
         session.surfaceMap.solarEnergy.values != session.planetState.incidentSolarEnergy->joulesPerSquareMeter ||
-        !(session.surfaceMap.mantleSpeed.maximum > 0.0)) {
+        session.surfaceMap.volumeDepthMeters != selectedDepth ||
+        session.surfaceMap.cellVolume.values != selectedVolumes) {
         return false;
     }
     if (!runPlayerStep(session) || !playerStopped(session) ||
@@ -86,9 +100,9 @@ bool verifySlowPlanetTick() {
     const auto stoppedAt = session.motion.confirmed;
     const auto jumpSeconds = session.planetState.astronomy.planet.solarDaySeconds + 1.0;
     if (requestPlanetAdvance(session, jumpSeconds) || !drainPlanet(session) ||
-        session.planetState.incidentSolarEnergy || session.planetState.materials == initialMaterials ||
-        session.surfaceMap.visualRevision == initialVisualRevision ||
-        session.surfaceMap.convectiveFlux.values == initialFlux || !session.surfaceMap.solarEnergy.values.empty() ||
+        session.planetState.incidentSolarEnergy || session.planetState.materials != initialMaterials ||
+        session.surfaceMap.visualRevision != selectedRevision ||
+        session.surfaceMap.cellVolume.values != selectedVolumes || !session.surfaceMap.solarEnergy.values.empty() ||
         !session.surfaceMap.solarEnergy.colors.empty()) {
         return false;
     }
@@ -97,8 +111,6 @@ bool verifySlowPlanetTick() {
         const auto& column = columns[index];
         if (session.surfaceMap.magmaTemperature.values[index] != column.potentialTemperatureKelvin ||
             session.surfaceMap.magmaBuoyancy.values[index] != column.upperLayerBuoyancyMetersPerSecondSquared ||
-            session.surfaceMap.convectiveFlux.values[index] != column.peakConvectiveFluxWattsPerSquareMeter ||
-            session.surfaceMap.mantleSpeed.values[index] != column.peakSpeedMetersPerSecond ||
             session.surfaceMap.meltFraction.values[index] != column.meltFraction) {
             return false;
         }
@@ -177,8 +189,8 @@ bool verifyPlanetPacingAndRollback(const PlanetState& planet) {
         session.surfaceMap.grid != session.planetState.grid || !surfaceObserverMatchesGrid(session) ||
         session.surfaceMap.magmaTemperature.values.size() != session.planetState.grid->totalCellCount ||
         session.surfaceMap.magmaBuoyancy.values.size() != session.planetState.grid->totalCellCount ||
-        session.surfaceMap.mantleSpeed.values.size() != session.planetState.grid->totalCellCount ||
-        !(session.surfaceMap.mantleSpeed.maximum > 0.0) ||
+        session.surfaceMap.cellVolume.values.size() != session.planetState.grid->totalCellCount ||
+        session.surfaceMap.volumeDepthMeters != 0.0 ||
         session.surfaceMap.meltFraction.values.size() != session.planetState.grid->totalCellCount ||
         !areSimulationClocksEqual(session.planetState.clock, {2.0})) {
         return false;
@@ -207,7 +219,7 @@ bool verifyPlanetPacingAndRollback(const PlanetState& planet) {
 } // namespace
 
 bool verifyPlanetTicks() {
-    const auto planet = settledLivePlanet();
+    const auto planet = livePlanetAtHandoff();
     if (!planet) {
         return false;
     }

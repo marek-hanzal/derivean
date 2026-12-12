@@ -4,8 +4,8 @@
 #include "insolation/schema/IncidentSolarEnergy.hpp"
 #include "planet/schema/PlanetConfiguration.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
-#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "time/schema/SimulationClock.hpp"
+#include "world-grid/schema/WorldGrid.hpp"
 
 #include <memory>
 #include <optional>
@@ -15,7 +15,7 @@ namespace derivean::simulation::planet {
 
 struct PlanetState {
     PlanetConfiguration configuration;
-    std::shared_ptr<const sphere::VoronoiSphereGrid> grid;
+    std::shared_ptr<const world::WorldGrid> grid;
     std::shared_ptr<const PlanetMaterials> materials;
     time::SimulationClock clock{};
     astronomy::PlanetSkyAstronomyState astronomy;

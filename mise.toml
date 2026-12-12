@@ -50,7 +50,7 @@ run = [
 description = "Format all C++ sources and tests according to .clang-format"
 dir = "{{ config_root }}"
 run = """
-find @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
+find @world/src @world/test @simulation/cli @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
 """
 
 [tasks.format.tools."github:llvm/llvm-project"]
@@ -70,7 +70,7 @@ strip_components = 1
 description = "Verify all C++ sources and tests match .clang-format without modifying files"
 dir = "{{ config_root }}"
 run = """
-find @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
+find @world/src @world/test @simulation/cli @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
 """
 
 [tasks.format-check.tools."github:llvm/llvm-project"]
@@ -172,3 +172,8 @@ description = "Release verification checks (single-binary static link)"
 run = [
   "mise -C @app run verify-single-binary",
 ]
+
+[tasks.planet]
+quiet = true
+description = "Inspect the CPU planet without starting the game"
+run = "mise -C @simulation run planet --"

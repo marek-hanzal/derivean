@@ -4,6 +4,7 @@
 #include "insolation/fn/ProjectedSunlitSolidAngle.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
 
 #include <array>
 #include <numbers>
@@ -21,21 +22,28 @@ void checkRotatingOctant(int& failures) {
     const auto sky = astronomy::evaluatePlanetaryAstronomy(orbit, 0.0);
     const double day = sky.solarDaySeconds;
     const double beam = orbit.presentSolarConstantWattsPerSquareMeter / 1.4;
-    sphere::VoronoiSphereGrid grid;
-    grid.planetRadiusMeters = 1.0;
-    grid.totalCellCount = 1;
-    grid.cellAreasSquareMeters = {std::numbers::pi / 2.0};
-    constexpr double component = std::numbers::pi / 4.0;
-    grid.cellNormalIntegrals = {{component, component, component}};
-    grid.cellPolygonVertexCounts = {3};
-    grid.cellPolygonCornerDirections.push_back({{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
+    // Two intervals per axis put all three coordinate planes on cell faces.
+    // Exactly three panel cells tile the positive octant.
+    constexpr std::array radii{0.5, 1.0, 1.5};
+    const auto grid = world::buildWorldGrid(2, radii, 1.0);
+    if (!grid) {
+        requireSimulationCondition(failures, false, "Build the three-panel octant");
+        return;
+    }
     std::optional<insolation::IncidentSolarEnergy> energy;
     const auto integral = [&](double start, double end) {
-        if (!insolation::integrateIncidentSunlight(grid, orbit, {start}, {end}, day, energy) || !energy ||
-            energy->joulesPerSquareMeter.size() != 1) {
+        if (!insolation::integrateIncidentSunlight(*grid, orbit, {start}, {end}, day, energy) || !energy ||
+            energy->joulesPerSquareMeter.size() != grid->totalCellCount) {
             return -1.0;
         }
-        return energy->joulesPerSquareMeter.front();
+        double joules = 0.0;
+        for (std::size_t cell = 0; cell < grid->totalCellCount; ++cell) {
+            const auto& direction = grid->cellDirections[cell];
+            if (direction.coordinateX > 0.0 && direction.coordinateY > 0.0 && direction.coordinateZ > 0.0) {
+                joules += energy->joulesPerSquareMeter[cell] * grid->cellAreasSquareMeters[cell];
+            }
+        }
+        return joules / (std::numbers::pi / 2.0);
     };
 
     // Mean normal = (1/2,1/2,1/2), so mean flux during the first
@@ -54,9 +62,9 @@ void checkRotatingOctant(int& failures) {
     requireSimulationCondition(failures, integral(0.55 * day, 0.70 * day) == 0.0,
                                "An interval in darkness has a measured zero");
     requireSimulationCondition(
-        failures, insolation::integrateIncidentSunlight(grid, orbit, {}, {day, 0.001}, day, energy) && !energy,
+        failures, insolation::integrateIncidentSunlight(*grid, orbit, {}, {day, 0.001}, day, energy) && !energy,
         "An unsupported interval clears the prior energy");
-    requireSimulationCondition(failures, !insolation::integrateIncidentSunlight(grid, orbit, {1.0}, {}, day, energy),
+    requireSimulationCondition(failures, !insolation::integrateIncidentSunlight(*grid, orbit, {1.0}, {}, day, energy),
                                "A backwards interval is an error");
 }
 

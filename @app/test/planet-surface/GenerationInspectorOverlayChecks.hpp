@@ -10,8 +10,8 @@
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet/fn/PlanetState.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "ui/service/DiagnosticHud.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <RmlUi/Core/Core.h>
 #include <algorithm>
@@ -42,26 +42,15 @@ template <typename ElementLookup, typename ClickElement>
     if (sample.colors[0] != neutral || selectPlanetSurfaceMapLayer(map, Mode::MagmaBuoyancy) != &map.magmaBuoyancy ||
         map.upperLayerDepthMeters != ocean.upperLayerDepthMeters ||
         selectPlanetSurfaceMapLayer(map, Mode::MagmaTemperature) != &map.magmaTemperature ||
-        selectPlanetSurfaceMapLayer(map, Mode::MantleSpeed) != &map.mantleSpeed ||
+        selectPlanetSurfaceMapLayer(map, Mode::CellVolume) != &map.cellVolume ||
         selectPlanetSurfaceMapLayer(map, Mode::MeltFraction) != &map.meltFraction ||
         ocean.cells.size() != map.grid->totalCellCount || selectedCell >= ocean.cells.size()) {
-        return false;
-    }
-    // At rest every cell is at the base of the ramp. Even a moving minimum stays relative to zero.
-    sample.values = {1.0, 4.0};
-    colorPlanetSurfaceMapLayer(sample, Mode::MantleSpeed);
-    if (sample.minimum != 1.0 || sample.maximum != 4.0 ||
-        sample.colors[0] != glm::vec4{surfaceMapColor(0.25, Mode::MantleSpeed), 1.0f} ||
-        sample.colors[1] != glm::vec4{surfaceMapColor(1.0, Mode::MantleSpeed), 1.0f}) {
         return false;
     }
     for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
         const auto& cell = ocean.cells[index];
         if (map.magmaTemperature.values[index] != cell.potentialTemperatureKelvin ||
             map.magmaBuoyancy.values[index] != cell.upperLayerBuoyancyMetersPerSecondSquared ||
-            map.convectiveFlux.values[index] != cell.peakConvectiveFluxWattsPerSquareMeter ||
-            map.mantleSpeed.values[index] != cell.peakSpeedMetersPerSecond || cell.peakSpeedMetersPerSecond != 0.0 ||
-            map.mantleSpeed.colors[index] != glm::vec4{surfaceMapColor(0.0, Mode::MantleSpeed), 1.0f} ||
             map.meltFraction.values[index] != cell.meltFraction || cell.meltFraction < 0 || cell.meltFraction > 1 ||
             map.meltFraction.colors[index] != glm::vec4{surfaceMapColor(cell.meltFraction, Mode::MeltFraction), 1.0f}) {
             return false;
@@ -98,15 +87,14 @@ template <typename ElementLookup, typename ClickElement>
            element("surface-map-range")->GetInnerRML() == std::format("Depth {:.0f} m", ocean.upperLayerDepthMeters) &&
            element("surface-map-here")->GetInnerRML() ==
                std::format("Cell {} · {:+.3g} m/s²", selectedCell, cell.upperLayerBuoyancyMetersPerSecondSquared) &&
-           selectLayer("overlay-convective-flux", Mode::ConvectiveFlux) &&
-           element("surface-map-scale-title")->GetInnerRML() == "Convective flux · W/m²" &&
-           element("surface-map-range")->GetInnerRML() == "Peak over depth" &&
-           selectLayer("overlay-mantle-speed", Mode::MantleSpeed) &&
-           element("surface-map-scale-title")->GetInnerRML() == "Mantle speed · m/s" &&
-           element("surface-map-range")->GetInnerRML() == "Peak over depth" &&
-           element("surface-map-minimum")->GetInnerRML() == "0" &&
-           element("surface-map-maximum")->GetInnerRML() == "0" &&
-           element("surface-map-here")->GetInnerRML() == std::format("Cell {} · 0 m/s", selectedCell) &&
+           selectLayer("overlay-cell-volume", Mode::CellVolume) && element("volume-depth-controls")->IsVisible(true) &&
+           element("surface-map-scale-title")->GetInnerRML() == "Grid cell volume" &&
+           element("surface-map-range")->GetInnerRML() == "Depth 0 m" &&
+           element("surface-map-here")->GetInnerRML() ==
+               std::format("Cell {} · {:.5g} km³", selectedCell, map.cellVolume.values[selectedCell] * 1.0e-9) &&
+           clickElement("volume-center") &&
+           hud.takePlanetGridControlAction().value_or(ui::PlanetGridControlAction{}).depth ==
+               ui::PlanetGridControlAction::Depth::Center &&
            selectLayer("overlay-melt-fraction", Mode::MeltFraction) &&
            element("surface-map-range")->GetInnerRML().empty() &&
            element("surface-map-scale-title")->GetInnerRML() == "Melt fraction" &&
@@ -124,7 +112,7 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     const SDL_Event& centerUp, ElementLookup&& element, ClickElement&& clickElement, ElementCenter&& elementCenter,
     BoxesSeparated&& boxesSeparatedVertically) {
     const auto planet = simulation::planet::initializePlanet({.seed = reading.seed});
-    if (!planet || !planet->grid || !planet->materials || planet->grid->totalCellCount != 10'242U) {
+    if (!planet || !planet->grid || !planet->materials || planet->grid->totalCellCount != 10'584U) {
         return false;
     }
 
@@ -135,8 +123,12 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     reading.launchMode = PlanetLaunchMode::GenerationInspector;
     reading.sessionStage = PlanetSessionStage::GenerationInspector;
     reading.navigationOpen = true;
-    reading.probedCell =
+    const auto probe =
         buildProbedPlanetCell({direction.coordinateX, direction.coordinateY, direction.coordinateZ}, *planet);
+    if (!probe || buildProbedPlanetCell({0., 0., 0.}, *planet)) {
+        return false;
+    }
+    reading.probedCell = *probe;
     const auto map = render::world::buildPlanetSurfaceMap(
         planet->grid, 1U, 1U, 1U, planet->incidentSolarIrradianceWattsPerSquareMeter, &planet->materials->magmaOcean);
     if (map.grid != planet->grid || map.cellArea.values.size() != grid.totalCellCount ||
@@ -145,12 +137,12 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         return false;
     }
 
+    reading.probedCell.gridCellVolumeCubicMeters = map.cellVolume.values[selectedCell];
     hud.togglePlanetSurfaceInspector();
     hud.publishPlanetSurfaceOverlay(true, false, false, false, false, false, 0.0,
                                     PlanetSessionStage::GenerationInspector, PlanetLaunchMode::GenerationInspector);
     hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::CellArea, map, selectedCell);
-    hud.publishPlanetGridControls(true, planet->configuration.subdivisionLevel, grid.totalCellCount, grid.edges.size(),
-                                  true);
+    hud.publishPlanetGridControls(true, planet->configuration.panelWidth, grid.totalCellCount, true);
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
 
@@ -165,9 +157,11 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     const bool nativeGridVisible =
         element("planet-grid-panel")->IsVisible(true) && element("simulation-input-seed")->GetInnerRML() == "42" &&
         element("planet-grid-level-high-detail")->IsClassSet("is-active") &&
-        element("planet-grid-summary")->GetInnerRML() == "10242 cells · 30720 edges" &&
+        element("planet-grid-summary")->GetInnerRML() == "10584 cells · 6 × 42 × 42" &&
         element("overlay-cell-area")->IsClassSet("is-active") && element("surface-map-scale")->IsVisible(true) &&
         element("probe-cell-area")->GetInnerRML() == std::format("{:.0f} km²", map.cellArea.values[selectedCell]) &&
+        element("probe-cell-volume")->GetInnerRML() ==
+            std::format("{:.5g} km³", map.cellVolume.values[selectedCell] * 1.0e-9) &&
         !element("planet-event-panel")->IsVisible(true);
     const bool resolutionSeparated =
         boxesSeparatedVertically(*element("next-planet-seed"), *element("planet-grid-level-high-detail"));
@@ -178,21 +172,20 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         !clickElement("next-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Next) {
         return false;
     }
-    const auto requestedResolution = [&](const char* identifier, std::uint32_t subdivisionLevel) {
+    const auto requestedResolution = [&](const char* identifier, std::uint32_t panelWidth) {
         if (!clickElement(identifier)) {
             return false;
         }
         const auto action = hud.takePlanetGridControlAction();
-        return action && action->targetSubdivisionLevel == subdivisionLevel && !action->toggleVoronoiGrid;
+        return action && action->targetPanelWidth == panelWidth && !action->toggleGrid;
     };
-    if (!requestedResolution("planet-grid-level-standard", simulation::sphere::standardPlanetarySubdivisionLevel) ||
-        !requestedResolution("planet-grid-level-high-detail",
-                             simulation::sphere::highDetailPlanetarySubdivisionLevel) ||
+    if (!requestedResolution("planet-grid-level-standard", world::standardPanelWidth) ||
+        !requestedResolution("planet-grid-level-high-detail", world::detailedPanelWidth) ||
         !clickElement("planet-grid-toggle-mesh")) {
         return false;
     }
     const auto toggle = hud.takePlanetGridControlAction();
-    if (!toggle || !toggle->toggleVoronoiGrid || toggle->targetSubdivisionLevel) {
+    if (!toggle || !toggle->toggleGrid || toggle->targetPanelWidth) {
         return false;
     }
 

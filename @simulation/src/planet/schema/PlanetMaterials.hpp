@@ -1,7 +1,6 @@
 #pragma once
 
 #include "atmosphere/schema/InitialAtmosphere.hpp"
-#include "convection/schema/MantleStep.hpp"
 #include "formation/schema/PreImpactState.hpp"
 #include "impact/schema/ImpactBudget.hpp"
 #include "interior/schema/LiquidCore.hpp"
@@ -16,7 +15,6 @@ struct PlanetMaterials {
     interior::LiquidCore liquidCore{};
     atmosphere::InitialAtmosphere atmosphere;
     magma::MagmaOcean magmaOcean;
-    convection::MantleContinuation mantleStep{};
 };
 
 } // namespace derivean::simulation::planet

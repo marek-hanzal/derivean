@@ -9,8 +9,7 @@ namespace derivean::render::world {
 namespace {
 
 [[nodiscard]] bool ensureResizableStorageBufferCapacity(SDL_GPUDevice* graphicsDevice, ResizableStorageBuffer& slot,
-                                                        std::uint32_t requiredBytes, bool& reallocatedOut) noexcept {
-    reallocatedOut = false;
+                                                        std::uint32_t requiredBytes) noexcept {
     const std::uint32_t minimumBytes = std::max(requiredBytes, 16U);
     if (slot.buffer != nullptr && slot.transfer != nullptr && slot.capacityBytes >= minimumBytes) {
         return true;
@@ -31,7 +30,6 @@ namespace {
     slot.buffer = newBuffer;
     slot.transfer = newTransfer;
     slot.capacityBytes = allocatedBytes;
-    reallocatedOut = true;
     return true;
 }
 
@@ -50,9 +48,8 @@ void releaseResizableStorageBuffer(SDL_GPUDevice* graphicsDevice, ResizableStora
 }
 
 bool stageResizableStorageBufferUpload(SDL_GPUDevice* graphicsDevice, ResizableStorageBuffer& slot,
-                                       const void* sourceData, std::uint32_t byteCount, bool cycleTransfer,
-                                       bool& reallocatedOut) noexcept {
-    if (!ensureResizableStorageBufferCapacity(graphicsDevice, slot, byteCount, reallocatedOut)) {
+                                       const void* sourceData, std::uint32_t byteCount, bool cycleTransfer) noexcept {
+    if (!ensureResizableStorageBufferCapacity(graphicsDevice, slot, byteCount)) {
         return false;
     }
     void* mappedMemory = SDL_MapGPUTransferBuffer(graphicsDevice, slot.transfer, cycleTransfer);

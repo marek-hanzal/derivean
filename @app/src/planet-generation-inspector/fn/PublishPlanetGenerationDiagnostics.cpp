@@ -115,14 +115,15 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         return;
     }
 
-    const auto gridCellLabel =
-        std::format("{} / {} ({}-gon)", cell.gridCellIndex, cell.gridTotalCellCount, cell.gridPolygonSideCount);
+    const auto gridCellLabel = std::format("{} / {}", cell.gridCellIndex, cell.gridTotalCellCount);
     setDocumentElementText(document, "probe-cell-grid-index", gridCellLabel.c_str());
     setDocumentElementNumber(document, "probe-solar-irradiance", "%.2f W/m²",
                              cell.incidentSolarIrradianceWattsPerSquareMeter);
     const auto energy = cell.incidentSolarEnergyJoulesPerSquareMeter;
     setDocumentElementText(document, "probe-solar-energy", energy ? formatSolarEnergy(*energy).c_str() : "Unavailable");
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
+    setDocumentElementNumber(document, "probe-cell-depth", "%.0f m", cell.volumeDepthMeters);
+    setDocumentElementNumber(document, "probe-cell-volume", "%.5g km³", cell.gridCellVolumeCubicMeters * 1.0e-9);
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
     setDocumentElementText(document, "probe-cell-solar-time", localSolarClock.c_str());
 

@@ -2,6 +2,7 @@
 #include "planet-session/fn/PlanetInputs.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
 #include "planet-surface/fn/RunPlanetSurface.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -32,12 +33,12 @@ static int runApplication(int argumentCount, char** argumentValues) {
                 configuration.seed = *value;
                 seedProvided = true;
             } else {
-                const auto level = derivean::application::subdivisionForCellCount(*value);
-                if (!level) {
-                    std::fprintf(stderr, "Expected 2562 or 10242 cells.\n");
+                const auto panelWidth = derivean::world::panelWidthForCellCount(*value);
+                if (!panelWidth) {
+                    std::fprintf(stderr, "Expected 2646 or 10584 cells.\n");
                     return 1;
                 }
-                configuration.subdivisionLevel = *level;
+                configuration.panelWidth = *panelWidth;
                 resolutionProvided = true;
             }
         } else if (option == "--generation-inspector" &&
@@ -46,7 +47,7 @@ static int runApplication(int argumentCount, char** argumentValues) {
         } else {
             std::fprintf(
                 stderr,
-                "Usage: derivean [--seed N] [--cells 2562|10242] [--generation-inspector] [--mcp [--headless]]\n");
+                "Usage: derivean [--seed N] [--cells 2646|10584] [--generation-inspector] [--mcp [--headless]]\n");
             return 1;
         }
     }

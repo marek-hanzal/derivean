@@ -53,6 +53,14 @@ void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
         failureCount, cardinalDirectionsValid,
         "#138: Geographic conversion uses East-positive longitude (-Z is +90E, +Z is -90W, -X is +/-180, no -0.0)");
 
+    requireSimulationCondition(failureCount,
+                               positiveAntimeridianDirection.coordinateZ == 0. &&
+                                   negativeAntimeridianDirection.coordinateZ == 0. &&
+                                   eastNinetyDirection.coordinateX == 0. && westNinetyDirection.coordinateX == 0. &&
+                                   northPoleDirection.coordinateX == 0. &&
+                                   sphere::computeDirectionFromGeographicDegrees(-90., 90.).coordinateZ == 0.,
+                               "Dateline and pole aliases give exactly the same direction on a grid boundary");
+
     const math::Vector3Double eastAcrossDatelineDirection = sphere::computeDirectionFromGeographicDegrees(15.0, 180.5);
     const math::Vector3Double westEquivalentDirection = sphere::computeDirectionFromGeographicDegrees(15.0, -179.5);
     const math::Vector3Double westAcrossDatelineDirection =

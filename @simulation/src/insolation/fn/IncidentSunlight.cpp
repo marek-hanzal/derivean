@@ -34,9 +34,11 @@ double projectedCell(std::span<const math::Vector3Double> polygon, const math::V
 
 // One sky for all polygons at a common physical instant. A unit weight
 // yields W/m². A quadrature weight in seconds contributes J/m².
-bool accumulateSunlight(const sphere::VoronoiSphereGrid& grid, const astronomy::PlanetaryAstronomyState& planet,
-                        double weight, std::span<double> values) {
-    if (grid.cellNormalIntegrals.size() != values.size()) {
+bool accumulateSunlight(const world::WorldGrid& grid, const astronomy::PlanetaryAstronomyState& planet, double weight,
+                        std::span<double> values) {
+    if (values.empty() || grid.cellNormalIntegrals.size() != values.size() ||
+        grid.cellPolygonCornerDirections.size() != values.size() ||
+        grid.cellAreasSquareMeters.size() != values.size()) {
         return false;
     }
     const auto& sun = planet.sunDirectionUnit;
@@ -49,8 +51,7 @@ bool accumulateSunlight(const sphere::VoronoiSphereGrid& grid, const astronomy::
     }
     const double radiusSquared = grid.planetRadiusMeters * grid.planetRadiusMeters;
     for (std::size_t cell = 0; cell < values.size(); ++cell) {
-        const auto polygon =
-            std::span(grid.cellPolygonCornerDirections[cell]).first(grid.cellPolygonVertexCounts[cell]);
+        const auto& polygon = grid.cellPolygonCornerDirections[cell];
         const double projectedArea = radiusSquared * projectedCell(polygon, grid.cellNormalIntegrals[cell], sun);
         const double flux = normalFlux * projectedArea / grid.cellAreasSquareMeters[cell];
         if (!std::isfinite(flux) || flux < 0.0 || flux > normalFlux) {
@@ -62,15 +63,14 @@ bool accumulateSunlight(const sphere::VoronoiSphereGrid& grid, const astronomy::
 }
 } // namespace
 
-bool evaluateIncidentIrradiance(const sphere::VoronoiSphereGrid& grid, const astronomy::PlanetaryAstronomyState& planet,
+bool evaluateIncidentIrradiance(const world::WorldGrid& grid, const astronomy::PlanetaryAstronomyState& planet,
                                 std::vector<double>& wattsPerSquareMeter) {
     wattsPerSquareMeter.assign(grid.totalCellCount, 0.0);
     return accumulateSunlight(grid, planet, 1.0, wattsPerSquareMeter);
 }
 
-bool integrateIncidentSunlight(const sphere::VoronoiSphereGrid& grid,
-                               const astronomy::PlanetaryOrbitConfiguration& orbit, time::SimulationClock start,
-                               time::SimulationClock target, double solarDaySeconds,
+bool integrateIncidentSunlight(const world::WorldGrid& grid, const astronomy::PlanetaryOrbitConfiguration& orbit,
+                               time::SimulationClock start, time::SimulationClock target, double solarDaySeconds,
                                std::optional<IncidentSolarEnergy>& result) {
     const double durationSeconds = time::computeSimulationClockDifferenceSeconds(target, start);
     if (!std::isfinite(durationSeconds) || !(durationSeconds > 0.0) || !std::isfinite(solarDaySeconds) ||

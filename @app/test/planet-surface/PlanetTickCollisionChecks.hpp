@@ -5,13 +5,13 @@
 
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet/fn/PlanetState.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -33,11 +33,11 @@ inline bool verifyJumpPreservesPlayer(bool highFall) {
     session.hasLanded = true;
     session.planetState = initializePlanet().value();
     const auto& grid = session.planetState.grid;
-    const auto& edge = grid->edges.front();
+    const auto edge = panelSeam(*grid);
     const auto direction = [](auto point) {
         return glm::dvec3{point.coordinateX, point.coordinateY, point.coordinateZ};
     };
-    const auto midpoint = glm::normalize(direction(edge.voronoiStartDirection) + direction(edge.voronoiEndDirection));
+    const auto midpoint = glm::normalize(direction(edge.startDirection) + direction(edge.endDirection));
     const auto east = glm::normalize(direction(grid->cellDirections[edge.secondCellIndex]) -
                                      direction(grid->cellDirections[edge.firstCellIndex]));
     auto terrain = std::make_shared<SurfaceRelief>();
@@ -71,7 +71,8 @@ inline bool verifyResetLocation() {
     PlanetSurfaceSessionState session;
     session.planetWorker = &worker;
     session.teleport = &teleport;
-    session.planetState = simulation::planet::initializePlanet({.seed = 42, .subdivisionLevel = 4}).value();
+    session.planetState =
+        simulation::planet::initializePlanet({.seed = 42, .panelWidth = world::standardPanelWidth}).value();
     session.explorer = placeSurfaceExplorer({0.0, 0.0, 1.0});
     session.explorer.chartMeters = {4000.0, -750.0};
     const auto offset = session.explorer.chartMeters;
@@ -85,7 +86,7 @@ inline bool verifyResetLocation() {
         session.explorer.altitudeMeters = altitudeMeters;
         session.explorer.flying = altitudeMeters > 0.0;
         for (auto seed : {43U, 42U}) {
-            if (!resetPlanetToOrigin(session, {.seed = seed, .subdivisionLevel = 4}, false)) {
+            if (!resetPlanetToOrigin(session, {.seed = seed, .panelWidth = world::standardPanelWidth}, false)) {
                 return false;
             }
             const double radius = session.planetState.grid->planetRadiusMeters;

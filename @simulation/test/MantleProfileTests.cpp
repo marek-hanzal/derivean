@@ -2,12 +2,13 @@
 #include "interior/fn/BuildMantleProfile.hpp"
 #include "interior/fn/MantleHydrostatics.hpp"
 #include "interior/fn/MantleThermodynamics.hpp"
-#include "interior/fn/ShellGeometry.hpp"
 #include "magma/fn/MaterialPortions.hpp"
 #include "magma/fn/ThermalBuoyancy.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace derivean::simulation::test {
 namespace {
@@ -50,16 +51,10 @@ void checkShells(int& failures, std::uint32_t columnCount) {
                           "K");
     requireSimulationNear(failures, "Density at the base", base.densityKilogramsPerCubicMeter, 4733.925364, 1.0e-5,
                           "kg/m³");
-    // A unit solid angle with one one-radian edge.
-    sphere::VoronoiSphereGrid grid{};
-    grid.planetRadiusMeters = 6827763.196636896;
-    grid.cellAreasSquareMeters = {6827763.196636896 * 6827763.196636896};
-    grid.edges.push_back({.edgeLengthMeters = 6827763.196636896});
-    double radius = grid.planetRadiusMeters;
+    double radius = shells.front().outerRadiusMeters;
     double previousPressure = surfacePressure;
     double mass = 0.0;
     double volume = 0.0;
-    double edgeArea = 0.0;
     bool contiguous = true;
     bool molten = true;
     for (const auto& shell : shells) {
@@ -76,22 +71,17 @@ void checkShells(int& failures, std::uint32_t columnCount) {
         radius = shell.innerRadiusMeters;
         previousPressure = shell.innerPressurePascals;
         mass += shell.referenceDensityKilogramsPerCubicMeter * shell.volumeCubicMeters;
-        volume += interior::cellVolumeCubicMeters(shell, grid, 0);
-        edgeArea += interior::lateralFaceAreaSquareMeters(shell, grid, 0);
+        volume += shell.volumeCubicMeters;
     }
     requireSimulationCondition(
-        failures, contiguous && radius == 3480000.0 && shells[2].innerRadiusMeters >= grid.planetRadiusMeters - 7000.0,
+        failures,
+        contiguous && radius == 3480000.0 && shells[2].innerRadiusMeters >= shells.front().outerRadiusMeters - 7000.0,
         "Continuous shells through the entire mantle, three samples in the top seven kilometres");
     requireSimulationCondition(failures, molten, "Reference material clears liquidus in each shell");
     requireSimulationNear(failures, "Integrated shell mass", mass / mantleMass, 1.0, 1.0e-12, "relative");
-    const double outer = grid.planetRadiusMeters;
-    const double expectedVolume = (std::pow(outer, 3) - std::pow(radius, 3)) / 3.0;
-    requireSimulationNear(failures, "Sector volume", volume / expectedVolume, 1.0, 1.0e-13, "relative");
-    requireSimulationNear(failures, "Sector side", 2.0 * edgeArea / (outer * outer - radius * radius), 1.0, 1.0e-13,
-                          "relative");
-    requireSimulationNear(failures, "Sector base",
-                          interior::radialFaceAreaSquareMeters(grid, 0, radius) / (radius * radius), 1.0, 1.0e-13,
-                          "relative");
+    const double outer = shells.front().outerRadiusMeters;
+    const double expectedVolume = 4.0 * std::numbers::pi * (std::pow(outer, 3) - std::pow(radius, 3)) / 3.0;
+    requireSimulationNear(failures, "Shell volume", volume / expectedVolume, 1.0, 1.0e-13, "relative");
 }
 
 void checkPortions(int& failures) {
@@ -115,8 +105,8 @@ void checkPortions(int& failures) {
 int runMantleProfileTests() {
     int failures = 0;
     checkMelt(failures);
-    checkShells(failures, 2562);
-    checkShells(failures, 10242);
+    checkShells(failures, world::surfaceCellCount(world::standardPanelWidth));
+    checkShells(failures, world::surfaceCellCount(world::detailedPanelWidth));
     requireSimulationCondition(
         failures,
         !interior::buildMantleProfile(1, 1, 1, 1, 0, 3600, 1) &&

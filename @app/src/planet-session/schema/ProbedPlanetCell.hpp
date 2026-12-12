@@ -11,7 +11,8 @@ struct ProbedPlanetCell {
     glm::dvec3 unitDirection{1.0, 0.0, 0.0};
     std::size_t gridCellIndex = 0U;
     std::size_t gridTotalCellCount = 0U;
-    std::uint8_t gridPolygonSideCount = 0U;
+    double volumeDepthMeters = 0.0;
+    double gridCellVolumeCubicMeters = 0.0;
     double gridCellAreaSquareKilometers = 0.0;
     double incidentSolarIrradianceWattsPerSquareMeter = 0.0;
     std::optional<double> incidentSolarEnergyJoulesPerSquareMeter{};

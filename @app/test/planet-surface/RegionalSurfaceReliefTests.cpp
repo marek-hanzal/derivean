@@ -1,20 +1,20 @@
-// 289 lines. One relief fixture checks the same column boundaries in rendering, collision and grounding.
+// 286 lines. One relief fixture checks the same column boundaries in rendering, collision and grounding.
 #include "GpuContractTests.hpp"
 #include "VerifyRegionalBoundaryGeometry.hpp"
 
+#include "SurfaceTestGrid.hpp"
 #include "gravity/constant/StandardGravity.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <algorithm>
 #include <array>
@@ -32,13 +32,12 @@ using namespace render::world;
 constexpr double surfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
 constexpr double surfaceGravityMetersPerSecondSquared = simulation::gravity::standardGravityMetersPerSecondSquared;
 
-[[nodiscard]] glm::dvec3 vector(simulation::math::Vector3Double value) noexcept {
+[[nodiscard]] glm::dvec3 vector(world::Vector3Double value) noexcept {
     return {value.coordinateX, value.coordinateY, value.coordinateZ};
 }
 
 [[nodiscard]] bool verifiesPlanetaryLandingAndUniformFastPath() {
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::standardPlanetarySubdivisionLevel, surfaceRadiusMeters);
+    const auto grid = buildSurfaceTestGrid(surfaceRadiusMeters);
     std::vector<double> elevationsMeters(grid->totalCellCount, 0.0);
     elevationsMeters[0U] = -32.25;
     elevationsMeters[1U] = 18.5;
@@ -71,10 +70,9 @@ constexpr double surfaceGravityMetersPerSecondSquared = simulation::gravity::sta
 
 [[nodiscard]] bool verifiesPlanetaryBoundaryCollisionAndGeometry() {
     SurfacePlayerCollision collision;
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::standardPlanetarySubdivisionLevel, surfaceRadiusMeters);
-    const auto& edge = grid->edges.front();
-    const auto direction = glm::normalize(vector(edge.voronoiStartDirection) + vector(edge.voronoiEndDirection));
+    const auto grid = buildSurfaceTestGrid(surfaceRadiusMeters);
+    const auto edge = panelSeam(*grid);
+    const auto direction = glm::normalize(vector(edge.startDirection) + vector(edge.endDirection));
     auto player = placeSurfaceExplorer(direction);
     constexpr double depthMeters = -32.0;
     const auto low = makeSurfaceVoxelColumn(depthMeters);
@@ -218,9 +216,8 @@ constexpr double surfaceGravityMetersPerSecondSquared = simulation::gravity::sta
 
 [[nodiscard]] bool verifiesMultiKilometerCliffAndPerCellTemperatureRelief() {
     SurfacePlayerCollision collision;
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::standardPlanetarySubdivisionLevel, surfaceRadiusMeters);
-    const auto& edge = grid->edges.front();
+    const auto grid = buildSurfaceTestGrid(surfaceRadiusMeters);
+    const auto edge = panelSeam(*grid);
     std::vector<double> elevationsMeters(grid->totalCellCount, 1'500.0);
     std::vector<double> temperaturesKelvin(grid->totalCellCount, 1'800.0);
     elevationsMeters[edge.firstCellIndex] = -2'500.0;
@@ -235,7 +232,7 @@ constexpr double surfaceGravityMetersPerSecondSquared = simulation::gravity::sta
         return false;
     }
 
-    const auto edgeMidpoint = glm::normalize(vector(edge.voronoiStartDirection) + vector(edge.voronoiEndDirection));
+    const auto edgeMidpoint = glm::normalize(vector(edge.startDirection) + vector(edge.endDirection));
     const auto towardHigher = glm::normalize(vector(grid->cellDirections[edge.secondCellIndex]) -
                                              vector(grid->cellDirections[edge.firstCellIndex]));
     auto walker = placeSurfaceExplorer(edgeMidpoint - 1.5 * towardHigher / surfaceRadiusMeters);
@@ -280,7 +277,7 @@ bool verifyRegionalSurfaceRelief() {
     const bool stitch = verifiesRegionalWallStitch();
     const bool emptyAndTies = verifyEmptyGridFallbackAndBoundaryVoxelTieAgreement();
     const bool multiKilometerCliff = verifiesMultiKilometerCliffAndPerCellTemperatureRelief();
-    std::printf("[planetary-relief] L=4 landing, reset and roof sampling=%d right-angle risers match occupied "
+    std::printf("[planetary-relief] landing, reset and roof sampling=%d right-angle risers match occupied "
                 "columns=%d coarse edge chord=%d empty fallback and boundary ties=%d 4 km cliff & cell emission=%d\n",
                 landing, boundary, stitch, emptyAndTies, multiKilometerCliff);
     return landing && boundary && stitch && emptyAndTies && multiKilometerCliff;

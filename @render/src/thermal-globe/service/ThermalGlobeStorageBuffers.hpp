@@ -6,16 +6,11 @@
 #include "thermal-globe/schema/ResizableStorageBuffer.hpp"
 
 #include <SDL3/SDL_gpu.h>
-#include <array>
 #include <cstdint>
-#include <glm/vec4.hpp>
 #include <memory>
 
 namespace derivean::render::world {
 
-// RAII owner for read-only fragment storage buffers backing arbitrary-resolution SCVT globe
-// rendering: static topology (cells, Delaunay triangles, icosahedral hierarchy) and dynamic
-// per-cell map colors.
 // Upload cache state commits only when finishSubmission(true) confirms GPU command submission.
 class ThermalGlobeStorageBuffers {
   public:
@@ -34,31 +29,21 @@ class ThermalGlobeStorageBuffers {
     void finishSubmission(bool wasSubmitted) noexcept;
     void bind(SDL_GPURenderPass* renderPass) const noexcept;
 
-    [[nodiscard]] const std::array<glm::uvec4, 5U>& rootHierarchyNodeIndices() const noexcept {
-        return hasPendingTopologyUpload_ ? pendingRootHierarchyNodeIndices_ : rootHierarchyNodeIndices_;
-    }
-
   private:
     SDL_GPUDevice* graphicsDeviceHandle_ = nullptr;
-    ResizableStorageBuffer cellTopology_{};
-    ResizableStorageBuffer delaunayTriangles_{};
-    ResizableStorageBuffer hierarchyNodes_{};
     ResizableStorageBuffer cellVisuals_{};
 
-    std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> uploadedGrid_;
-    std::array<glm::uvec4, 5U> rootHierarchyNodeIndices_{};
+    std::shared_ptr<const ::derivean::world::WorldGrid> uploadedGrid_;
+    double uploadedVolumeDepthMeters_ = 0.0;
     std::uint64_t uploadedVisualRevision_ = 0U;
     engine::camera::OrbitalDiagnosticOverlayMode uploadedMapMode_ =
         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
-    bool hasUploadedVisuals_ = false;
 
-    std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> pendingGrid_;
-    std::array<glm::uvec4, 5U> pendingRootHierarchyNodeIndices_{};
+    std::shared_ptr<const ::derivean::world::WorldGrid> pendingGrid_;
+    double pendingVolumeDepthMeters_ = 0.0;
     std::uint64_t pendingVisualRevision_ = 0U;
     engine::camera::OrbitalDiagnosticOverlayMode pendingMapMode_ =
         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
-    bool hasPendingTopologyUpload_ = false;
-    bool hasPendingUpload_ = false;
 };
 
 } // namespace derivean::render::world

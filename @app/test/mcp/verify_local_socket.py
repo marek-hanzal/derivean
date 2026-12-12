@@ -125,7 +125,7 @@ def verify_frames(binary, headless):
             assert "game_screenshot" in tools
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
             assert set(layers) == {"cell-area", "natural-surface", "solar-irradiance", "solar-energy",
-                                   "magma-temperature", "magma-buoyancy", "convective-flux", "mantle-speed", "melt-fraction"}
+                                   "magma-temperature", "magma-buoyancy", "cell-volume", "melt-fraction"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
             assert window_count(process) == int(not headless)
@@ -134,21 +134,22 @@ def verify_frames(binary, headless):
             state = client.await_step()
             assert state["snapshotRevision"] == initial["snapshotRevision"] + 1 and state["completedTicks"] == 1
             assert state["elapsedSeconds"] == 5400 and state["running"] is False
-            for invalid in ({"projection": "invalid"}, {"layer": "invalid", "voronoi": False},
-                            {"unexpected": True}, {}):
+            for invalid in ({"projection": "invalid"}, {"layer": "invalid", "grid": False},
+                            {"unexpected": True}, {"depthMeters": state["planetRadiusMeters"] + 1},
+                            {"depthMeters": state["planetRadiusMeters"] - state["outerRadiusMeters"] - 1}, {}):
                 client.call("game_set_view", invalid, expect_error=True)
             assert client.call("game_get_state")["view"] == state["view"]
             for layer in layers:
                 assert client.call("game_set_view", {"layer": layer})["layer"] == layer
             if headless:
                 client.call("game_set_view", {"hudVisible": True}, expect_error=True)
-            variations = [{"projection": "globe", "layer": "cell-area", "voronoi": False,
+            variations = [{"projection": "globe", "layer": "cell-area", "grid": False,
                            "hudVisible": False},
-                          {"voronoi": True}, {"layer": "mantle-speed"},
+                          {"grid": True}, {"layer": "cell-volume", "depthMeters": state["planetRadiusMeters"]},
                           {"projection": "flat", "layer": "cell-area"}, {"layer": "solar-irradiance"},
                           {"layer": "solar-energy"}, {"layer": "magma-temperature"},
-                          {"layer": "magma-buoyancy"}, {"layer": "convective-flux"},
-                          {"layer": "mantle-speed"},
+                          {"layer": "magma-buoyancy"}, {"layer": "cell-volume", "depthMeters": -2000},
+                          {"depthMeters": state["planetRadiusMeters"]},
                           {"layer": "melt-fraction"}, {"layer": "natural-surface"}]
             if headless:
                 client.call("game_set_view", {"inspectorPage": "planet"}, expect_error=True)
@@ -179,11 +180,11 @@ def verify_frames(binary, headless):
             assert image["elapsedClock"] == reset["elapsedClock"]
             assert len(list(endpoint.parent.glob("*.png"))) <= 8
     assert not last.exists()
-    print("Headless" if headless else "Window", "confirmed globe, flat map, cell areas, Voronoi mesh and reset passed")
+    print("Headless" if headless else "Window", "confirmed globe, flat map, cell areas, cubed-sphere grid and reset passed")
 
 
 def verify_player_reset(binary):
-    settings = {"projection": "flat", "layer": "natural-surface", "voronoi": False,
+    settings = {"projection": "flat", "layer": "natural-surface", "grid": False,
                 "hudVisible": False}
     with game_process(binary, headless=False) as (_, endpoint), connected(endpoint) as client:
         discover(client)

@@ -72,17 +72,19 @@
                     <div id="surface-inspector-location" class="surface-inspector-page">
                         <div id="surface-cell-probe" class="surface-inspector-section" style="display: none;">
                             <div class="panel-heading">Cell probe</div>
-                            <div class="metric-row"><span class="metric-label">Voronoi cell</span><span id="probe-cell-grid-index" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Surface cell</span><span id="probe-cell-grid-index" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Solar irradiance</span><span id="probe-solar-irradiance" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Solar energy · last step</span><span id="probe-solar-energy" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Cell area</span><span id="probe-cell-area" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Sample depth</span><span id="probe-cell-depth" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Grid cell volume</span><span id="probe-cell-volume" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="probe-cell-solar-time" class="metric-value"></span></div>
                         </div>
                         <div id="surface-explorer-readings" class="surface-inspector-section">
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="surface-local-solar-time" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Voronoi cell</span><span id="surface-cell-index" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Surface cell</span><span id="surface-cell-index" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Ground elevation</span><span id="surface-ground-elevation" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Height above ground</span><span id="surface-altitude" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Movement</span><span id="surface-motion" class="metric-value"></span></div>
@@ -129,10 +131,10 @@
                         <button id="previous-planet-seed" class="time-jump-button">Previous</button>
                         <button id="next-planet-seed" class="time-jump-button">Next</button>
                     </div>
-                    <div class="metric-label">Voronoi cells</div>
+                    <div class="metric-label">Surface cells</div>
                     <div class="planet-input-options">
-                        <button id="planet-grid-level-standard" class="time-jump-button">2 562</button>
-                        <button id="planet-grid-level-high-detail" class="time-jump-button">10 242</button>
+                        <button id="planet-grid-level-standard" class="time-jump-button">2 646</button>
+                        <button id="planet-grid-level-high-detail" class="time-jump-button">10 584</button>
                     </div>
                     <div class="surface-clock-status">Changing either restarts at year 0.</div>
                 </div>
@@ -141,14 +143,24 @@
                     <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Reference sphere</button>
                     <button id="overlay-magma-temperature" class="time-jump-button map-layer-button">Potential temperature</button>
                     <button id="overlay-magma-buoyancy" class="time-jump-button map-layer-button">Magma buoyancy</button>
-                    <button id="overlay-convective-flux" class="time-jump-button map-layer-button">Convective flux</button>
-                    <button id="overlay-mantle-speed" class="time-jump-button map-layer-button">Mantle speed</button>
                     <button id="overlay-melt-fraction" class="time-jump-button map-layer-button">Melt fraction</button>
                     <button id="overlay-solar-irradiance" class="time-jump-button map-layer-button">Solar irradiance</button>
                     <button id="overlay-solar-energy" class="time-jump-button map-layer-button">Solar energy · last step</button>
                     <button id="overlay-cell-area" class="time-jump-button map-layer-button">Cell area</button>
+                    <button id="overlay-cell-volume" class="time-jump-button map-layer-button">Cell volume</button>
+                    <div id="volume-depth-controls" style="display: none;">
+                        <div class="planet-input-options">
+                            <button id="volume-outward" class="time-jump-button">Outward</button>
+                            <button id="volume-inward" class="time-jump-button">Inward</button>
+                        </div>
+                        <div class="planet-input-options">
+                            <button id="volume-top" class="time-jump-button">Top</button>
+                            <button id="volume-surface" class="time-jump-button">Surface</button>
+                            <button id="volume-center" class="time-jump-button">Center</button>
+                        </div>
+                    </div>
                     <div id="planet-mesh-controls" style="display: none;">
-                        <button id="planet-grid-toggle-mesh" class="time-jump-button map-layer-button">Voronoi grid [G]</button>
+                        <button id="planet-grid-toggle-mesh" class="time-jump-button map-layer-button">Cubed sphere [G]</button>
                         <div id="planet-grid-summary" class="surface-clock-status"></div>
                     </div>
                 </div>
@@ -203,7 +215,7 @@
                     <span class="surface-clock-status">21 Dec 0000 · Local solar <span id="landing-site-solar-time" class="metric-value"></span></span>
                 </div>
                 <div class="generation-banner-metrics">
-                    <span class="metric-label">Voronoi cell <span id="landing-site-cell" class="metric-value"></span></span>
+                    <span class="metric-label">Surface cell <span id="landing-site-cell" class="metric-value"></span></span>
                     <span class="metric-label">Cell area <span id="landing-site-area" class="metric-value"></span></span>
                 </div>
                 <div class="generation-banner-footer">

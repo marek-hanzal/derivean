@@ -44,15 +44,13 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         return false;
     }
     auto& next = *result.candidate;
-    const bool mixed = next.materials != result.inputMaterials;
+    const bool materialsChanged = next.materials != result.inputMaterials;
     if (!areSimulationClocksEqual(next.clock, target) || !next.grid || next.grid != session.planetState.grid ||
         next.configuration.seed != session.planetState.configuration.seed || !next.materials ||
         result.inputMaterials != session.planetState.materials ||
-        (mixed &&
+        (materialsChanged &&
          (result.map.grid != next.grid || !render::world::coversPlanetGrid(result.map.magmaTemperature, *next.grid) ||
           !render::world::coversPlanetGrid(result.map.magmaBuoyancy, *next.grid) ||
-          !render::world::coversPlanetGrid(result.map.convectiveFlux, *next.grid) ||
-          !render::world::coversPlanetGrid(result.map.mantleSpeed, *next.grid) ||
           !render::world::coversPlanetGrid(result.map.meltFraction, *next.grid))) ||
         !render::world::coversPlanetGrid(result.map.solarIrradiance, *next.grid) ||
         !matchesSolarEnergy(next, result.map.solarEnergy, timeline.confirmedClock)) {
@@ -76,17 +74,19 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         session.playerTargetClock = reservedPlayerClock(session);
         session.navigation = navigation;
         session.planetState = std::move(next);
-        if (mixed) {
-            result.map.worldRunIdentifier = session.worldRunIdentifier;
-            result.map.visualRevision = session.surfaceMap.visualRevision;
-            session.surfaceMap = std::move(result.map);
-        } else {
-            session.surfaceMap.solarIrradiance = std::move(result.map.solarIrradiance);
-            session.surfaceMap.solarEnergy = std::move(result.map.solarEnergy);
+        if (materialsChanged) {
+            // The grid is unchanged. Keep the volume slice selected while the worker was running.
+            session.surfaceMap.magmaTemperature = std::move(result.map.magmaTemperature);
+            session.surfaceMap.magmaBuoyancy = std::move(result.map.magmaBuoyancy);
+            session.surfaceMap.meltFraction = std::move(result.map.meltFraction);
+            session.surfaceMap.upperLayerDepthMeters = result.map.upperLayerDepthMeters;
         }
+        session.surfaceMap.solarIrradiance = std::move(result.map.solarIrradiance);
+        session.surfaceMap.solarEnergy = std::move(result.map.solarEnergy);
         using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
         if (navigation.mapMode == Mode::SolarIrradiance || navigation.mapMode == Mode::SolarEnergy ||
-            (mixed && navigation.mapMode != Mode::CellArea && navigation.mapMode != Mode::NaturalSurface)) {
+            (materialsChanged && navigation.mapMode != Mode::CellArea && navigation.mapMode != Mode::CellVolume &&
+             navigation.mapMode != Mode::NaturalSurface)) {
             session.surfaceMap.visualRevision = session.nextSurfaceMapRevision++;
         }
         session.surfaceMap.snapshotRevision = ++session.snapshotRevision;

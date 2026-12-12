@@ -2,23 +2,21 @@
 
 #include "thermal-globe/SampleThermalGlobeRegions.slang"
 
-float gridDistancePixels(uint region, float3 direction, float3 rightDirectionStep, float3 downDirectionStep) {
-    const GlobeVoronoiCellRecord cell = loadGlobeCellTopology(region);
-    const float3 cellCenter = cell.directionAndAngularRadius.xyz;
-    const uint neighborCount = cell.neighborCellsHighAndCount.z;
+float2 globePanelAngleStep(float3 direction, float3 directionStep) {
+    return (direction.z * directionStep.xy - direction.xy * directionStep.z) /
+        (direction.z * direction.z + direction.xy * direction.xy);
+}
 
-    float closestGridDistanceSquared = 1.0e6;
-    for (uint neighborSlot = 0u; neighborSlot < neighborCount; ++neighborSlot) {
-        const uint sharedRegion = readCellNeighborIndex(cell, neighborSlot);
-        const float3 bisectorNormal = cellCenter - loadGlobeCellTopology(sharedRegion).directionAndAngularRadius.xyz;
-        // The spherical Voronoi boundary is dot(direction, bisectorNormal) == 0.
-        // Differentiate that same plane on both sides of the edge, including when the winning cell changes.
-        const float planeDistance = dot(direction, bisectorNormal);
-        const float2 pixelGradient = float2(dot(rightDirectionStep, bisectorNormal), dot(downDirectionStep, bisectorNormal));
-        const float distanceSquared = planeDistance * planeDistance / max(dot(pixelGradient, pixelGradient), 1.0e-20);
-        closestGridDistanceSquared = min(closestGridDistanceSquared, distanceSquared);
-    }
-    return sqrt(closestGridDistanceSquared);
+float gridDistancePixels(GlobeRegion region, float3 direction, float3 rightDirectionStep, float3 downDirectionStep) {
+    // Differentiate the two panel angles in one frame even across a panel seam.
+    // Taking derivatives of the winning panel's coordinates would cross a discontinuity.
+    const float3 localDirection = globePanelCoordinates(direction, region.panel);
+    const float2 rightStep = globePanelAngleStep(localDirection, globePanelCoordinates(rightDirectionStep, region.panel));
+    const float2 downStep = globePanelAngleStep(localDirection, globePanelCoordinates(downDirectionStep, region.panel));
+    const float2 radiansPerPixel = sqrt(max(rightStep * rightStep + downStep * downStep, 1.0e-20));
+    const float2 edgeDistance = abs(region.coordinates - round(region.coordinates));
+    const float2 distancePixels = edgeDistance * (radians(90.0) / float(uniforms.regionalGridCounts.y)) / radiansPerPixel;
+    return min(distancePixels.x, distancePixels.y);
 }
 
 float3 drawThermalGlobeGrid(float3 displayColor, float distancePixels, float planetCoverage) {

@@ -12,7 +12,10 @@ namespace derivean::render::world {
 [[nodiscard]] PlanetSurfaceMapLayer buildSolarEnergyLayer(std::span<const double> joulesPerSquareMeter,
                                                           double durationSeconds);
 
-[[nodiscard]] PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const simulation::sphere::VoronoiSphereGrid> grid,
+// Invalid depths leave the displayed slice and its revision unchanged.
+[[nodiscard]] bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters);
+
+[[nodiscard]] PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::WorldGrid> grid,
                                                      std::uint64_t visualRevision, std::uint64_t worldRunIdentifier,
                                                      std::uint64_t snapshotRevision,
                                                      std::span<const double> wattsPerSquareMeter = {},

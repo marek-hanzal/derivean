@@ -70,9 +70,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         case PlanetCellQueryField::AreaSquareMeters:
             fieldValue = areaSquareMeters;
             break;
-        case PlanetCellQueryField::PolygonSideCount:
-            fieldValue = grid.cellPolygonVertexCounts[cellIndex];
-            break;
         case PlanetCellQueryField::IncidentSolarIrradianceWattsPerSquareMeter:
             fieldValue = state.incidentSolarIrradianceWattsPerSquareMeter[cellIndex];
             break;
@@ -90,12 +87,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             break;
         case PlanetCellQueryField::MeltFraction:
             fieldValue = state.materials->magmaOcean.cells[cellIndex].meltFraction;
-            break;
-        case PlanetCellQueryField::PeakConvectiveFluxWattsPerSquareMeter:
-            fieldValue = state.materials->magmaOcean.cells[cellIndex].peakConvectiveFluxWattsPerSquareMeter;
-            break;
-        case PlanetCellQueryField::PeakSpeedMetersPerSecond:
-            fieldValue = state.materials->magmaOcean.cells[cellIndex].peakSpeedMetersPerSecond;
             break;
         case PlanetCellQueryField::UpperLayerBuoyancyMetersPerSecondSquared:
             fieldValue = state.materials->magmaOcean.cells[cellIndex].upperLayerBuoyancyMetersPerSecondSquared;
@@ -184,7 +175,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
                 const auto& sample = matchedSamples[rank];
                 auto cell = buildPlanetCellMcpReadings(state, sample.cellIndex);
                 cell["value"] = sample.value;
-                cell["polygonSideCount"] = grid.cellPolygonVertexCounts[sample.cellIndex];
                 selectedCells.push_back(std::move(cell));
             }
         }

@@ -3,14 +3,15 @@
 #include "magma/fn/LocalSilicate.hpp"
 #include "magma/fn/ReferenceSilicate.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "planet/fn/InitializePlanetMaterials.hpp"
+#include "planet/fn/AssemblePlanet.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <vector>
 
 namespace derivean::simulation::test {
 
@@ -55,6 +56,56 @@ void checkPressureMelting(int& failures) {
                                "Local phase limits");
 }
 
+void checkHorizontalSplit(int& failures, const planet::PlanetInterior& solution, const planet::PlanetAssembly& coarse) {
+    const auto fine = planet::assemblePlanet(solution, 2 * coarse.grid->panelWidth);
+    if (!fine || coarse.grid->sphericalRadiiMeters != fine->grid->sphericalRadiiMeters) {
+        requireSimulationCondition(failures, false, "Horizontal refinement preserves every radial interval");
+        return;
+    }
+    const auto count = coarse.grid->totalCellCount;
+    std::vector<std::vector<std::size_t>> children(count);
+    for (std::size_t cell = 0; cell < fine->grid->totalCellCount; ++cell) {
+        const auto parent = world::locateSurfaceCell(*coarse.grid, fine->grid->cellDirections[cell]);
+        if (parent >= count) {
+            requireSimulationCondition(failures, false, "Every child lies on the parent grid");
+            return;
+        }
+        children[parent].push_back(cell);
+    }
+    double areaError = 0.0;
+    double massError = 0.0;
+    double heatError = 0.0;
+    for (std::size_t parent = 0; parent < count; ++parent) {
+        if (children[parent].size() != 4) {
+            requireSimulationCondition(failures, false, "Four children cover a parent column");
+            return;
+        }
+        double area = 0.0;
+        for (auto child : children[parent]) {
+            area += fine->grid->cellAreasSquareMeters[child];
+        }
+        areaError = std::max(areaError, std::abs(area / coarse.grid->cellAreasSquareMeters[parent] - 1.0));
+        for (std::size_t depth = 0; depth < coarse.materials->magmaOcean.layers.size(); ++depth) {
+            const auto& original = coarse.materials->magmaOcean.layers[depth].portions[parent];
+            const double originalMass = std::accumulate(original.elements.begin(), original.elements.end(), 0.0);
+            double mass = 0.0;
+            double heat = 0.0;
+            for (auto child : children[parent]) {
+                const auto& portion = fine->materials->magmaOcean.layers[depth].portions[child];
+                mass += std::accumulate(portion.elements.begin(), portion.elements.end(), 0.0);
+                heat += portion.enthalpyJoules;
+            }
+            massError = std::max(massError, std::abs(mass / originalMass - 1.0));
+            heatError = std::max(heatError, std::abs(heat / original.enthalpyJoules - 1.0));
+        }
+    }
+    // The independently integrated moments and element sums accumulate roundoff.
+    // Keep a full order of magnitude inside the 1e-11 assembly budget.
+    requireSimulationNear(failures, "Maximum parent area mismatch", areaError, 0.0, 1e-12, "relative");
+    requireSimulationNear(failures, "Maximum parent mass mismatch", massError, 0.0, 1e-12, "relative");
+    requireSimulationNear(failures, "Maximum parent enthalpy mismatch", heatError, 0.0, 1e-12, "relative");
+}
+
 } // namespace
 
 int runMagmaMaterialTests() {
@@ -82,12 +133,15 @@ int runMagmaOceanTests() {
         requireSimulationCondition(failures, false, "Solve the coupled planet radius and gas partition");
         return failures;
     }
-    const auto grid = sphere::buildVoronoiSphereGridForSubdivisionLevel(1, solution->radiusMeters);
-    const auto materials = planet::initializePlanetMaterials(grid, *solution);
-    if (!materials) {
+    constexpr std::uint32_t panelWidth = 3;
+    const auto assembly = planet::assemblePlanet(*solution, panelWidth);
+    if (!assembly) {
         requireSimulationCondition(failures, false, "Missing initial silicate inventory");
         return failures;
     }
+    checkHorizontalSplit(failures, *solution, *assembly);
+    const auto& grid = *assembly->grid;
+    const auto& materials = assembly->materials;
     const auto& ocean = materials->magmaOcean;
     const auto& gas = materials->atmosphere.elements;
     const auto& core = materials->liquidCore.elements;
@@ -136,12 +190,12 @@ int runMagmaOceanTests() {
     // moment of heating reverses, while the global energy is invariant.
     auto reversed = *solution;
     reversed.preImpact.contactNormal = math::scaleVector(history->contactNormal, -1.0);
-    const auto opposite = planet::initializePlanetMaterials(grid, reversed);
+    const auto opposite = planet::assemblePlanet(reversed, panelWidth);
     if (!opposite) {
         requireSimulationCondition(failures, false, "Reversed impact direction");
         return failures;
     }
-    const auto& other = opposite->magmaOcean;
+    const auto& other = opposite->materials->magmaOcean;
     requireSimulationNear(failures, "Rotated contact energy", other.enthalpyJoules / totalEnthalpy, 1.0, 1e-11,
                           "relative");
     double moment = 0.0;

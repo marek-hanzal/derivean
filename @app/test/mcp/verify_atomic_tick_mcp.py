@@ -36,7 +36,7 @@ def verify_atomic_ticks(binary):
             assert current["acceptedTicks"] == current["completedTicks"] == number
             assert current["elapsedSeconds"] == current["targetSeconds"] == number * duration
             assert current["player"]["targetClock"] == current["player"]["elapsedClock"] == previous["player"]["elapsedClock"]
-            assert current["magmaOcean"]["mixingClock"] == current["elapsedClock"]
+            assert current["magmaOcean"] == previous["magmaOcean"]
             assert current["sun"]["directionUnit"] != previous["sun"]["directionUnit"]
             for field in inventory:
                 assert current[field] == previous[field]

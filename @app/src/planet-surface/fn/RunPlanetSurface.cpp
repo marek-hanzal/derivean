@@ -11,6 +11,7 @@
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
@@ -117,12 +118,16 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
         session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
         &session.planetState.materials->magmaOcean);
+    if (!render::world::coversPlanetGrid(session.surfaceMap.cellVolume, *session.planetState.grid)) {
+        std::fprintf(stderr, "[surface] Could not sample the world volume grid.\n");
+        return 1;
+    }
     inspector.publishPlanetSize(session.planetState.grid->planetRadiusMeters);
     if (launchMode == PlanetLaunchMode::GenerationInspector) {
         const float aspectRatio =
             input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight);
         session.navigation.opened = true;
-        session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::MagmaTemperature;
+        session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::CellVolume;
         session.navigation.showRegionGrid = false;
         centerSurfaceNavigationOn(
             session.navigation.camera,

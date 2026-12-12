@@ -24,13 +24,12 @@ namespace derivean::render::world {
         return {0.0, 1.0};
     case Mode::SolarIrradiance:
         return {minimum, std::max(1600.0, maximum)};
-    case Mode::ConvectiveFlux:
-    case Mode::MantleSpeed:
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
         return {0.0, maximum};
     case Mode::NaturalSurface:
     case Mode::CellArea:
+    case Mode::CellVolume:
     case Mode::MagmaTemperature:
         return {minimum, maximum};
     }
@@ -39,7 +38,7 @@ namespace derivean::render::world {
 
 [[nodiscard]] inline double constantSurfaceMapFraction(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    return mode == Mode::SolarEnergy || mode == Mode::ConvectiveFlux || mode == Mode::MantleSpeed ? 0.0 : 0.5;
+    return mode == Mode::SolarEnergy ? 0.0 : 0.5;
 }
 
 // Diagnostic display colors shared by the grid and legend. Magma uses the
@@ -49,6 +48,10 @@ namespace derivean::render::world {
     static constexpr std::array areaColors{
         glm::vec3{38.0f, 30.0f, 94.0f},   glm::vec3{48.0f, 80.0f, 150.0f},   glm::vec3{21.0f, 144.0f, 160.0f},
         glm::vec3{97.0f, 205.0f, 162.0f}, glm::vec3{255.0f, 231.0f, 127.0f},
+    };
+    static constexpr std::array volumeColors{
+        glm::vec3{19, 25, 61},   glm::vec3{40, 71, 133},   glm::vec3{52, 126, 186},
+        glm::vec3{99, 191, 220}, glm::vec3{224, 249, 255},
     };
     static constexpr std::array solarColors{
         glm::vec3{13, 16, 40},   glm::vec3{103, 44, 121},  glm::vec3{221, 78, 71},
@@ -80,10 +83,10 @@ namespace derivean::render::world {
         return meltColors;
     case Mode::SolarIrradiance:
         return solarColors;
-    case Mode::ConvectiveFlux:
-    case Mode::MantleSpeed:
     case Mode::SolarEnergy:
         return energyColors;
+    case Mode::CellVolume:
+        return volumeColors;
     case Mode::NaturalSurface:
     case Mode::CellArea:
         return areaColors;

@@ -5,22 +5,20 @@ import math
 from mcp_client import discover, open_game
 from verify_atomic_tick_mcp import verify_mantle_balance
 from verify_pre_impact_mcp import verify_pre_impact
-from verify_planet_columns_mcp import (BUOYANCY_FIELD, CONVECTION_FIELD, SPEED_FIELD, verify_column,
-                                       verify_grid_geometry, verify_moving_column)
+from verify_planet_columns_mcp import BUOYANCY_FIELD, verify_column, verify_grid_geometry, verify_volume_slices
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
 ENERGY_FIELD = "incidentSolarEnergyJoulesPerSquareMeter"
 MAGMA_FIELDS = {"silicateMassKilograms": "kg", "enthalpyJoules": "J", "potentialTemperatureKelvin": "K",
-                "meltFraction": "1", BUOYANCY_FIELD: "m/s^2", CONVECTION_FIELD: "W/m^2", SPEED_FIELD: "m/s"}
+                "meltFraction": "1", BUOYANCY_FIELD: "m/s^2"}
 
 
 def verify_materials(state, cell):
     core, ocean, atmosphere = state["liquidCore"], state["magmaOcean"], state["atmosphere"]
     elements = ocean["elementMassesKilograms"].keys()
     assert {"iron", "nickel", "silicon", "oxygen", "hydrogen", "carbon", "nitrogen"} <= elements
-    assert all(reservoir["initialStateOnly"] is True for reservoir in (core, atmosphere))
-    assert ocean["initialStateOnly"] is False
-    # Allow accumulation error over both grids, up to 10,242 independently represented columns.
+    assert all(reservoir["initialStateOnly"] is True for reservoir in (core, atmosphere, ocean))
+    # Allow accumulation error over both grids, up to 10,584 independently represented columns.
     for reservoir in (core, ocean, atmosphere, cell):
         masses = reservoir["elementMassesKilograms"]
         assert masses.keys() == elements and all(math.isfinite(value) and value >= 0 for value in masses.values())
@@ -58,12 +56,11 @@ def verify_magma_ocean(observe, state):
         statistics = rankings[field]["statistics"]
         assert statistics["minimum"] * count <= ocean[field] <= statistics["maximum"] * count
     assert rankings["silicateMassKilograms"]["statistics"]["minimum"] > 0
-    assert rankings[SPEED_FIELD]["statistics"]["minimum"] == rankings[SPEED_FIELD]["statistics"]["maximum"] == 0
     melt = rankings["meltFraction"]["statistics"]
     assert 0 <= melt["minimum"] <= melt["maximum"] <= 1
     temperature = rankings["potentialTemperatureKelvin"]["statistics"]
     assert 0 < temperature["minimum"] < temperature["maximum"]
-    # Initial mass is proportional to area. Allow roundoff from different sums over up to 10,242 cells.
+    # Initial mass is proportional to area. Allow roundoff from different sums over up to 10,584 cells.
     actual, expected = temperature["areaWeightedMean"], ocean["meanPotentialTemperatureKelvin"]
     assert math.isclose(actual, expected, rel_tol=1e-11), f"Got {actual} K, expected {expected} K within 1e-11 relative"
 
@@ -82,7 +79,6 @@ def verify_interval_energy(client):
     probe = state["probedCell"]
     cell = client.call("game_get_planet_cell", {"cellIndex": probe["gridCellIndex"]})
     assert cell[ENERGY_FIELD] == probe[ENERGY_FIELD] >= 0
-    assert cell[SPEED_FIELD] == probe[SPEED_FIELD]
     neighbor = cell["neighbors"][0]
     adjacent = client.call("game_get_planet_cell", {"cellIndex": neighbor["cellIndex"]})
     assert adjacent[ENERGY_FIELD] == neighbor[ENERGY_FIELD] >= 0
@@ -114,6 +110,7 @@ def verify_grid(client, state, seed, count):
     assert state["seed"] == seed and state["cellCount"] == state["probedCell"]["gridTotalCellCount"] == count
     assert state["elapsedSeconds"] == state["acceptedTicks"] == state["completedTicks"] == 0
     verify_grid_geometry(state)
+    verify_volume_slices(client, state)
 
     def observe(tool, **arguments):
         result = client.call(tool, arguments)
@@ -126,16 +123,16 @@ def verify_grid(client, state, seed, count):
     cell = observe("game_get_planet_cell", cellIndex=count - 1)
     verify_unavailable_energy(client, state, cell)
     assert cell["cellIndex"] == count - 1
-    assert cell["areaSquareMeters"] > 0 and cell["polygonSideCount"] == len(cell["neighbors"])
-    assert observe("game_get_planet_cell", latitudeDegrees=cell["latitudeDegrees"],
-                   longitudeDegrees=cell["longitudeDegrees"]) == cell
+    assert cell["areaSquareMeters"] > 0 and len(cell["neighbors"]) == 4
+    located = observe("game_get_planet_cell", latitudeDegrees=cell["latitudeDegrees"],
+                      longitudeDegrees=cell["longitudeDegrees"])
+    assert located["cellIndex"] == cell["cellIndex"] and located["volume"] == cell["volume"]
     shared = cell["neighbors"][0]
     assert "interiorLayers" not in shared and "atmosphereColumn" not in shared
     neighbor = observe("game_get_planet_cell", cellIndex=shared["cellIndex"])
     assert all(neighbor[field] == shared[field] for field in (IRRADIANCE_FIELD, *MAGMA_FIELDS, "elementMassesKilograms"))
     reverse = next(edge for edge in neighbor["neighbors"] if edge["cellIndex"] == cell["cellIndex"])
-    for field in ("edgeIndex", "edgeLengthMeters", "centerDistanceMeters"):
-        assert reverse[field] == shared[field]
+    assert reverse["areaSquareMeters"] == cell["areaSquareMeters"]
     client.call("game_get_planet_cell", {"cellIndex": count}, expect_error=True)
 
     areas = observe("game_query_planet_cells", field="areaSquareMeters", limit=32)
@@ -146,8 +143,6 @@ def verify_grid(client, state, seed, count):
     assert areas["solarEnergyIntervalSeconds"] is None and areas["cells"][0][ENERGY_FIELD] is None
     assert math.isclose(areas["matchingAreaSquareMeters"], state["totalSurfaceAreaSquareMeters"], rel_tol=1e-11)
     assert areas["cells"][0]["value"] == areas["statistics"]["maximum"]
-    pentagons = observe("game_query_planet_cells", field="polygonSideCount", maximumValue=5, limit=0)
-    assert pentagons["matchingCellCount"] == 12 and not pentagons["cells"]
     probe = state["probedCell"]
     probed = observe("game_get_planet_cell", cellIndex=probe["gridCellIndex"])
     assert all(probed[field] == probe[field] for field in (IRRADIANCE_FIELD, *MAGMA_FIELDS, "elementMassesKilograms"))
@@ -161,7 +156,7 @@ def verify_grid(client, state, seed, count):
     assert 0 < brightest["value"] == brightest[IRRADIANCE_FIELD] == incident["statistics"]["maximum"]
     assert observe("game_get_planet_cell", cellIndex=brightest["cellIndex"])[IRRADIANCE_FIELD] == brightest["value"]
     print(f"Seed {seed}, {count} cells, radius {state['planetRadiusMeters']:.3f} m, "
-          f"spacing {state['meanCellSpacingKilometers']:.2f} km")
+          f"panel width {state['panelWidth']}")
 
 
 def verify_planet_cells_and_snapshot_identity(binary):
@@ -169,32 +164,17 @@ def verify_planet_cells_and_snapshot_identity(binary):
         tools = discover(client)
         fields = tools["game_query_planet_cells"]["properties"]["field"]["enum"]
         assert {IRRADIANCE_FIELD, ENERGY_FIELD, *MAGMA_FIELDS}.issubset(fields)
-        assert set(tools["game_reset"]["properties"]["cellCount"]["enum"]) == {2562, 10242}
+        assert set(tools["game_reset"]["properties"]["cellCount"]["enum"]) == {2646, 10584}
         state = client.call("game_get_state")
-        verify_grid(client, state, "42", 10242)
+        verify_grid(client, state, "42", 10584)
         for arguments in ({"seed": 73}, {"seed": "18446744073709551616"}, {"seed": "73", "cellCount": 1024}):
             client.call("game_reset", arguments, expect_error=True)
         assert client.call("game_get_state") == state
         initial = state
-        peak = client.call("game_query_planet_cells", {"field": CONVECTION_FIELD, "limit": 1})["cells"][0]
-        before = client.call("game_get_planet_cell", {"cellIndex": peak["cellIndex"]})
         state = verify_interval_energy(client)
-        for field in ("preImpact", "impact", "planetRadiusMeters", "liquidCore", "atmosphere"):
+        for field in ("preImpact", "impact", "planetRadiusMeters", "liquidCore", "atmosphere", "magmaOcean"):
             assert state[field] == initial[field]
-        assert state["magmaOcean"]["mixingClock"] == state["elapsedClock"]
-        after = client.call("game_get_planet_cell", {"cellIndex": peak["cellIndex"]})
-        verify_column(state, after)
-        assert before[CONVECTION_FIELD] > after[CONVECTION_FIELD] > 0
-        assert after["snapshotRevision"] == state["snapshotRevision"]
-        assert after["observedClock"] == state["elapsedClock"]
-        verify_moving_column(client, state)
         verify_mantle_balance(state, initial)
-        assert math.isclose(before["silicateMassKilograms"], after["silicateMassKilograms"], rel_tol=1e-11)
-        pairs = [(old["portions"][0], new["portions"][0])
-                 for old, new in zip(before["interiorLayers"], after["interiorLayers"])]
-        assert all(old["impactHeatingJoules"] == new["impactHeatingJoules"] for old, new in pairs)
-        assert any(old["enthalpyJoules"] > new["enthalpyJoules"] for old, new in pairs)
-        assert any(old["enthalpyJoules"] < new["enthalpyJoules"] for old, new in pairs)
         queued = client.call("game_step", {"seconds": state["sun"]["meanSolarDaySeconds"] + 1})
         if queued["status"] == "computing":
             assert queued["snapshotRevision"] == state["snapshotRevision"] and queued["solarEnergyIntervalSeconds"] == 2
@@ -206,10 +186,11 @@ def verify_planet_cells_and_snapshot_identity(binary):
         state = client.await_step()
         assert state["solarEnergyIntervalSeconds"] == 1
         maximum_seed = "18446744073709551615"
-        for arguments, seed, count in (({"seed": "73", "cellCount": 2562}, "73", 2562),
-                                       ({}, "73", 2562),
-                                       ({"seed": maximum_seed}, maximum_seed, 2562),
-                                       ({"cellCount": 10242}, maximum_seed, 10242)):
+        for arguments, seed, count in (({"seed": "73", "cellCount": 2646}, "73", 2646),
+                                       ({}, "73", 2646),
+                                       ({"seed": maximum_seed}, maximum_seed, 2646),
+                                       ({"cellCount": 10584}, maximum_seed, 10584)):
+            previous_cell = client.call("game_get_planet_cell", {"cellIndex": 0, "depthMeters": 100.0})
             reset = client.call("game_reset", arguments)
             assert reset["worldRunIdentifier"] != state["worldRunIdentifier"]
             verify_grid(client, reset, seed, count)
@@ -219,12 +200,19 @@ def verify_planet_cells_and_snapshot_identity(binary):
                 assert reset["planetRadiusMeters"] == state["planetRadiusMeters"]
                 for name in ("radiusMeters", "massKilograms", "elementMassesKilograms"):
                     assert reset["liquidCore"][name] == state["liquidCore"][name]
-                if count == state["cellCount"]:
-                    assert reset["liquidCore"] == state["liquidCore"]
-                else:
-                    # Both runs cover the full mantle. The finer grid adds radial samples.
-                    finer, coarser = (reset, state) if count > state["cellCount"] else (state, reset)
-                    assert finer["magmaOcean"]["layerCount"] > coarser["magmaOcean"]["layerCount"]
+                assert reset["liquidCore"] == state["liquidCore"]
+                if count != state["cellCount"]:
+                    # Horizontal refinement preserves each radial interval. The first 2 × 2 block
+                    # covers exactly the first panel cell in the coarser run.
+                    width = reset["panelWidth"]
+                    assert width == 2 * state["panelWidth"]
+                    assert reset["magmaOcean"]["layerCount"] == state["magmaOcean"]["layerCount"]
+                    children = [client.call("game_get_planet_cell", {"cellIndex": index, "depthMeters": 100.0})
+                                for index in (0, 1, width, width + 1)]
+                    area = math.fsum(child["areaSquareMeters"] for child in children)
+                    volume = math.fsum(child["volume"]["volumeCubicMeters"] for child in children)
+                    assert math.isclose(previous_cell["areaSquareMeters"], area, rel_tol=1e-11)
+                    assert math.isclose(previous_cell["volume"]["volumeCubicMeters"], volume, rel_tol=1e-11)
                 assert reset["atmosphere"] == state["atmosphere"]
                 for element, mass in state["magmaOcean"]["elementMassesKilograms"].items():
                     actual = reset["magmaOcean"]["elementMassesKilograms"][element]

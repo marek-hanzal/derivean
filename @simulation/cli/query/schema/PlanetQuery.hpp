@@ -1,0 +1,22 @@
+#pragma once
+
+#include "planet/schema/PlanetConfiguration.hpp"
+#include "time/schema/SimulationClock.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
+
+#include <optional>
+#include <vector>
+
+namespace derivean::simulation::query {
+
+struct PlanetQuery {
+    planet::PlanetConfiguration configuration;
+    std::vector<time::SimulationClock> targets;
+    std::uint32_t surfaceCellIndex = 0;
+    std::optional<world::Vector3Double> direction;
+    double depthMeters = 0.0;
+    unsigned horizontalRefinements = 0;
+    unsigned depthRefinements = 0;
+};
+
+} // namespace derivean::simulation::query

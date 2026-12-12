@@ -6,6 +6,7 @@
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 #include "planet-surface/fn/PlanetPacing.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -110,6 +111,9 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     auto map = render::world::buildPlanetSurfaceMap(
         initial->grid, session.nextSurfaceMapRevision, session.worldRunIdentifier + 1U, session.snapshotRevision + 1U,
         initial->incidentSolarIrradianceWattsPerSquareMeter, &initial->materials->magmaOcean);
+    if (!render::world::coversPlanetGrid(map.cellVolume, *initial->grid)) {
+        return false;
+    }
     auto relief = engine::surfaceExplorer::buildPlanetarySurfaceRelief(initial->grid);
     using engine::surfaceExplorer::SurfaceRelief;
     auto terrain = std::make_shared<const SurfaceRelief>(

@@ -3,9 +3,11 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-cell-mcp/fn/BuildPlanetColumnReadings.hpp"
 #include "planet-cell-mcp/fn/PlanetCellMcpReadings.hpp"
+#include "planet-probe/fn/DescribeVolume.hpp"
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
-#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include "world-face/fn/FaceParts.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -27,12 +29,14 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         return {{}, std::string("Provide either cellIndex or both latitudeDegrees and longitudeDegrees.")};
     }
 
+    world::Vector3Double queryDirection{};
     std::uint32_t resolvedCellIndex = 0U;
     if (hasCellIndex) {
         if (*lookup.cellIndex >= grid.totalCellCount) {
             return {{}, std::string("cellIndex is out of range for the active planet grid.")};
         }
         resolvedCellIndex = *lookup.cellIndex;
+        queryDirection = grid.cellDirections[resolvedCellIndex];
     } else {
         const double latitudeDegrees = *lookup.latitudeDegrees;
         const double longitudeDegrees = *lookup.longitudeDegrees;
@@ -40,23 +44,23 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
             !std::isfinite(longitudeDegrees) || longitudeDegrees < -180.0 || longitudeDegrees > 180.0) {
             return {{}, std::string("latitudeDegrees must be in [-90, 90] and longitudeDegrees in [-180, 180].")};
         }
-        const auto queryDirection =
-            simulation::sphere::computeDirectionFromGeographicDegrees(latitudeDegrees, longitudeDegrees);
-        resolvedCellIndex = simulation::sphere::locateVoronoiCell(grid, queryDirection);
+        queryDirection = simulation::sphere::computeDirectionFromGeographicDegrees(latitudeDegrees, longitudeDegrees);
+        resolvedCellIndex = world::locateSurfaceCell(grid, queryDirection);
+        if (resolvedCellIndex >= grid.totalCellCount) {
+            return {{}, std::string("Coordinates do not identify a surface cell.")};
+        }
     }
 
     const auto& cellDirection = grid.cellDirections[resolvedCellIndex];
-    const std::uint8_t polygonSideCount = grid.cellPolygonVertexCounts[resolvedCellIndex];
+    const double depth = lookup.depthMeters.value_or(context.depthMeters);
+    auto volume = simulation::planet::describeVolume(grid, queryDirection, depth, lookup.horizontalRefinements,
+                                                     lookup.depthRefinements);
+    if (volume.is_null()) {
+        return {{}, std::string("Invalid depth or refinement count for this grid.")};
+    }
     auto neighbors = nlohmann::json::array();
-    for (std::size_t side = 0; side < polygonSideCount; ++side) {
-        const auto edgeIndex = grid.cellIncidentEdgeIndices[resolvedCellIndex][side];
-        const auto& edge = grid.edges[edgeIndex];
-        const auto neighbor = edge.firstCellIndex == resolvedCellIndex ? edge.secondCellIndex : edge.firstCellIndex;
-        auto readings = buildPlanetCellMcpReadings(state, neighbor);
-        readings["edgeIndex"] = edgeIndex;
-        readings["edgeLengthMeters"] = edge.edgeLengthMeters;
-        readings["centerDistanceMeters"] = edge.centerDistanceMeters;
-        neighbors.push_back(std::move(readings));
+    for (const auto neighbor : world::surfaceNeighbors(grid, resolvedCellIndex)) {
+        neighbors.push_back(buildPlanetCellMcpReadings(state, neighbor));
     }
     auto payload = buildPlanetCellMcpReadings(state, resolvedCellIndex);
     if (const char* error = appendPlanetColumnReadings(payload, state, resolvedCellIndex)) {
@@ -70,7 +74,7 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
     payload["totalCellCount"] = grid.totalCellCount;
     payload["unitDirection"] = {cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ};
     payload["solarEnergyIntervalSeconds"] = readSolarEnergyIntervalSeconds(state);
-    payload["polygonSideCount"] = polygonSideCount;
+    payload["volume"] = std::move(volume);
     payload["neighbors"] = std::move(neighbors);
     return {std::move(payload), std::nullopt};
 }

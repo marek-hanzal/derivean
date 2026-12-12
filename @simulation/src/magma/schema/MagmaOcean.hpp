@@ -17,7 +17,6 @@ struct MagmaOcean {
     chemistry::ElementMasses elements{};
     double silicateMassKilograms = 0.0;
     double enthalpyJoules = 0.0;
-    double maximumNormalizedMixingRatePerSecond = 0.0;
     double meanPotentialTemperatureKelvin = 0.0;
 };
 

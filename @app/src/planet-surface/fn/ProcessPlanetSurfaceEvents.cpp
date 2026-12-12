@@ -126,16 +126,20 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
         if (const auto mode = session.inspector->consumePendingOrbitalDiagnosticOverlayMode()) {
             setPlanetLayer(session, *mode);
         }
-        if (const auto gridAction = session.inspector->takePlanetGridControlAction();
-            gridAction && session.launchMode == PlanetLaunchMode::GenerationInspector) {
-            if (gridAction->targetSubdivisionLevel &&
-                *gridAction->targetSubdivisionLevel != session.planetState.configuration.subdivisionLevel) {
+        const auto gridAction = session.inspector->takePlanetGridControlAction();
+        if (gridAction && gridAction->depth) {
+            if (!moveVolumeSlice(session, *gridAction->depth)) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not display the requested world volume slice.");
+            }
+        } else if (gridAction && session.launchMode == PlanetLaunchMode::GenerationInspector) {
+            if (gridAction->targetPanelWidth &&
+                *gridAction->targetPanelWidth != session.planetState.configuration.panelWidth) {
                 auto configuration = session.planetState.configuration;
-                configuration.subdivisionLevel = *gridAction->targetSubdivisionLevel;
+                configuration.panelWidth = *gridAction->targetPanelWidth;
                 static_cast<void>(resetPlanetToOrigin(session, configuration, false));
                 continue;
             }
-            if (gridAction->toggleVoronoiGrid) {
+            if (gridAction->toggleGrid) {
                 session.navigation.showRegionGrid = !session.navigation.showRegionGrid;
             }
         }

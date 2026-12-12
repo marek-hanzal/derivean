@@ -9,70 +9,43 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
-#include <span>
 
 namespace derivean::simulation::test {
 
 namespace {
-bool sameMantle(const planet::PlanetState& first, const planet::PlanetState& second) {
-    const auto& left = first.materials->magmaOcean;
-    const auto& right = second.materials->magmaOcean;
-    if (left.layers.size() != right.layers.size() || left.elements != right.elements ||
-        left.enthalpyJoules != right.enthalpyJoules || !time::areSimulationClocksEqual(first.clock, second.clock)) {
-        return false;
+void checkAssembly(int& failures, const planet::PlanetState& state) {
+    const auto& grid = *state.grid;
+    const auto& materials = *state.materials;
+    const auto& layers = materials.magmaOcean.layers;
+    const auto& radii = grid.sphericalRadiiMeters;
+    bool aligned = !layers.empty() && radii.size() == 2 * layers.size() + 1 &&
+                   radii.front() == materials.liquidCore.radiusMeters &&
+                   radii[layers.size()] == grid.planetRadiusMeters && radii.back() == grid.outerRadiusMeters &&
+                   grid.outerRadiusMeters > grid.planetRadiusMeters &&
+                   materials.atmosphere.columns.size() == grid.totalCellCount;
+    for (std::size_t depth = 0; aligned && depth < layers.size(); ++depth) {
+        const auto& layer = layers[depth];
+        const auto outer = layers.size() - depth;
+        aligned = layer.cells.size() == grid.totalCellCount && layer.shell.outerRadiusMeters == radii[outer] &&
+                  layer.shell.innerRadiusMeters == radii[outer - 1];
     }
-    for (std::size_t depth = 0; depth < left.layers.size(); ++depth) {
-        const auto& former = left.layers[depth];
-        const auto& latter = right.layers[depth];
-        if (former.lateralKilogramsPerSecond != latter.lateralKilogramsPerSecond ||
-            former.cells.size() != latter.cells.size() || former.portions.size() != latter.portions.size()) {
-            return false;
-        }
-        for (std::size_t column = 0; column < former.cells.size(); ++column) {
-            const auto& original = former.cells[column];
-            const auto& other = latter.cells[column];
-            if (original.innerFaceOutwardKilogramsPerSecond != other.innerFaceOutwardKilogramsPerSecond ||
-                original.dynamicPressurePascals != other.dynamicPressurePascals ||
-                original.temperatureKelvin != other.temperatureKelvin ||
-                former.portions[column].elements != latter.portions[column].elements ||
-                former.portions[column].enthalpyJoules != latter.portions[column].enthalpyJoules ||
-                former.portions[column].meltFraction != latter.portions[column].meltFraction) {
-                return false;
-            }
-        }
-    }
-    return true;
+    requireSimulationCondition(failures, aligned, "One grid carries the resolved material columns and upper clearance");
 }
 
-void checkContinuation(int& failures, const planet::PlanetState& initial) {
-    const auto first = planet::advancePlanet(initial, {0, 0.125});
-    if (!first || !first->materials->mantleStep) {
-        requireSimulationCondition(failures, false, "Active mantle keeps its physical step at a partial pulse");
-        return;
-    }
-    const auto step = first->materials->mantleStep;
-    const auto middle = planet::advancePlanet(*first, {0, 0.5});
-    requireSimulationCondition(failures,
-                               middle && middle->materials->mantleStep == step &&
-                                   middle->materials->magmaOcean.layers.front().lateralKilogramsPerSecond !=
-                                       first->materials->magmaOcean.layers.front().lateralKilogramsPerSecond,
-                               "Two instants sample distinct streams on the same step");
-    const auto boundary = planet::advancePlanet(*first, step->end);
-    const auto target = time::advanceSimulationClock(step->end, 0.5);
-    const auto direct = planet::advancePlanet(initial, target);
-    const auto crossed = middle ? planet::advancePlanet(*middle, target) : std::nullopt;
-    const auto resumed = boundary ? planet::advancePlanet(*boundary, target) : std::nullopt;
-    requireSimulationCondition(failures,
-                               direct && crossed && resumed && sameMantle(*direct, *crossed) &&
-                                   sameMantle(*direct, *resumed) && direct->materials->mantleStep &&
-                                   time::areSimulationClocksEqual(direct->materials->mantleStep->clock, step->end),
-                               "A cut inside or exactly on a solver step preserves the whole mantle");
+void checkTick(int& failures, const planet::PlanetState& initial) {
     planet::StepProgress cancelled;
     cancelled.cancelled.store(true);
+    const auto rejected = planet::advancePlanet(initial, {1.0}, &cancelled);
+    requireSimulationCondition(
+        failures, !rejected && cancelled.fraction.load() == 0.0 && time::areSimulationClocksEqual(initial.clock, {}),
+        "Cancellation discards the tick and leaves the origin intact");
+    planet::StepProgress progress;
+    const auto next = planet::advancePlanet(initial, {1.0}, &progress);
     requireSimulationCondition(failures,
-                               !planet::advancePlanet(*first, target, &cancelled) &&
-                                   first->materials->mantleStep == step && !initial.materials->mantleStep,
-                               "Cancellation cannot mutate the published continuation");
+                               next && next->grid == initial.grid && next->materials == initial.materials &&
+                                   time::areSimulationClocksEqual(next->clock, {1.0}) &&
+                                   progress.fraction.load() == 1.0,
+                               "Astronomy advances on the shared initial inventory");
 }
 
 void checkIncidentPower(int& failures, const planet::PlanetState& state) {
@@ -95,8 +68,7 @@ void checkIncidentPower(int& failures, const planet::PlanetState& state) {
     // integral at every cell, including the two sides of the terminator.
     double maximumDifference = 0.0;
     for (std::size_t cell = 0; cell < areas.size(); ++cell) {
-        const auto polygon =
-            std::span(state.grid->cellPolygonCornerDirections[cell]).first(state.grid->cellPolygonVertexCounts[cell]);
+        const auto& polygon = state.grid->cellPolygonCornerDirections[cell];
         const double projection = insolation::projectedSunlitSolidAngle(polygon, sky.sunDirectionUnit);
         const double radius = state.grid->planetRadiusMeters;
         const double reference = normalFlux * radius * radius * projection / areas[cell];
@@ -143,33 +115,27 @@ void checkIncidentEnergy(int& failures, const planet::PlanetState& start) {
 int runPlanetStateTests() {
     int failures = 0;
     const auto initial = planet::initializePlanet();
-    const auto alternate = planet::initializePlanet({.seed = 73, .subdivisionLevel = 4});
+    const auto alternate = planet::initializePlanet({.seed = 73, .panelWidth = world::standardPanelWidth});
     requireSimulationCondition(failures,
-                               initial && initial->grid->totalCellCount == 10242U && alternate &&
-                                   alternate->grid->totalCellCount == 2562U && alternate->configuration.seed == 73,
-                               "Planet defaults to 10242 cells and accepts 2562 with a separate seed");
-    requireSimulationCondition(failures, !planet::initializePlanet({.subdivisionLevel = 6}),
+                               initial && initial->grid->panelWidth == 42 && initial->grid->totalCellCount == 10584 &&
+                                   alternate && alternate->grid->panelWidth == 21 &&
+                                   alternate->grid->totalCellCount == 2646 && alternate->configuration.seed == 73,
+                               "The selected panel width determines all six surface panels independently of seed");
+    requireSimulationCondition(failures, !planet::initializePlanet({.panelWidth = 6}),
                                "Unsupported grid must fail before building a world");
     if (!initial || !alternate) {
         return failures;
     }
-    checkContinuation(failures, *alternate);
     for (const auto* state : {&*initial, &*alternate}) {
-        const auto afterTick = planet::advancePlanet(*state, {1.0});
-        requireSimulationCondition(
-            failures,
-            afterTick && state->materials && afterTick->materials && afterTick->materials != state->materials &&
-                !state->materials->magmaOcean.layers.empty() &&
-                state->materials->magmaOcean.layers.front().cells.size() == state->grid->totalCellCount &&
-                state->materials->atmosphere.columns.size() == state->grid->totalCellCount,
-            "Convection prepares a private inventory on the selected grid");
+        checkAssembly(failures, *state);
+        checkTick(failures, *state);
         checkIncidentPower(failures, *state);
         checkIncidentEnergy(failures, *state);
         const auto& areas = state->grid->cellAreasSquareMeters;
         const double total = std::accumulate(areas.begin(), areas.end(), 0.0);
         const double expected =
             4.0 * std::numbers::pi * state->grid->planetRadiusMeters * state->grid->planetRadiusMeters;
-        requireSimulationNear(failures, "Sum of Voronoi areas on reference sphere", total, expected, expected * 1.0e-11,
+        requireSimulationNear(failures, "Sum of cell areas on reference sphere", total, expected, expected * 1.0e-11,
                               "square metres");
     }
     // Set up the last quarter second of generation directly. The full
@@ -186,8 +152,12 @@ int runPlanetStateTests() {
         const auto target = time::advanceSimulationClock(end->clock, 0.125);
         const auto combined = first ? planet::advancePlanet(*first, target) : std::nullopt;
         const auto direct = planet::advancePlanet(before, target);
-        requireSimulationCondition(failures, combined && direct && sameMantle(*combined, *direct),
-                                   "Subsecond observations preserve the same mantle at a geological epoch");
+        requireSimulationCondition(failures,
+                                   combined && direct &&
+                                       time::areSimulationClocksEqual(combined->clock, direct->clock) &&
+                                       combined->incidentSolarIrradianceWattsPerSquareMeter ==
+                                           direct->incidentSolarIrradianceWattsPerSquareMeter,
+                                   "Subsecond observations preserve the same irradiance at a geological epoch");
         checkIncidentPower(failures, *end);
         checkIncidentEnergy(failures, *end);
         const time::SimulationClock live{end->clock.epochSeconds, 0.25};

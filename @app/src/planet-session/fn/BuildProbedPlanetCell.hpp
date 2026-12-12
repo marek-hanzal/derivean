@@ -7,16 +7,20 @@
 #include "planet-session/schema/ProbedPlanetCell.hpp"
 #include "planet/schema/PlanetState.hpp"
 #include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
-#include "sphere/location/fn/LocateDelaunayCell.hpp"
-#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "time/schema/SimulationClock.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
+#include "world-grid/schema/WorldGrid.hpp"
 
 #include <glm/geometric.hpp>
+#include <optional>
 
 namespace derivean::application {
 
-[[nodiscard]] inline ProbedPlanetCell buildProbedPlanetCell(const glm::dvec3& unitDirection,
-                                                            const simulation::planet::PlanetState& planet) noexcept {
+[[nodiscard]] inline std::optional<ProbedPlanetCell> buildProbedPlanetCell(
+    const glm::dvec3& unitDirection, const simulation::planet::PlanetState& planet) noexcept {
+    if (!planet.grid || !planet.materials || !(glm::dot(unitDirection, unitDirection) > 0.)) {
+        return {};
+    }
     const glm::dvec3 normalizedDirection = glm::normalize(unitDirection);
     const simulation::math::Vector3Double sphereDirection{
         normalizedDirection.x,
@@ -25,7 +29,11 @@ namespace derivean::application {
     };
 
     const auto& grid = *planet.grid;
-    const auto gridCellIndex = simulation::sphere::locateVoronoiCell(grid, sphereDirection);
+    const auto gridCellIndex = world::locateSurfaceCell(grid, sphereDirection);
+    if (gridCellIndex >= grid.totalCellCount || gridCellIndex >= planet.materials->magmaOcean.cells.size() ||
+        gridCellIndex >= planet.incidentSolarIrradianceWattsPerSquareMeter.size()) {
+        return {};
+    }
     const auto& magma = planet.materials->magmaOcean.cells[gridCellIndex];
     const auto geographicCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(sphereDirection);
     const bool hasCalendar = simulation::chronology::isPlanetGenerationComplete(planet.clock);
@@ -40,7 +48,6 @@ namespace derivean::application {
         .unitDirection = normalizedDirection,
         .gridCellIndex = gridCellIndex,
         .gridTotalCellCount = grid.totalCellCount,
-        .gridPolygonSideCount = grid.cellPolygonVertexCounts[gridCellIndex],
         .gridCellAreaSquareKilometers = grid.cellAreasSquareMeters[gridCellIndex] * 1.0e-6,
         .incidentSolarIrradianceWattsPerSquareMeter = planet.incidentSolarIrradianceWattsPerSquareMeter[gridCellIndex],
         .incidentSolarEnergyJoulesPerSquareMeter = readIncidentSolarEnergyJoulesPerSquareMeter(planet, gridCellIndex),

@@ -2,45 +2,14 @@
 
 #include "convection/fn/MixingLength.hpp"
 #include "convection/schema/ExchangeFace.hpp"
-#include "interior/schema/MantleShell.hpp"
 #include "magma/fn/CompressedSilicate.hpp"
 #include "magma/fn/ReferenceSilicate.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <optional>
 
 namespace derivean::simulation::convection {
-
-[[nodiscard]] inline std::optional<ExchangeFace> exchangeFace(const interior::MantleShell& upper,
-                                                              const interior::MantleShell& lower,
-                                                              double surfaceRadiusMeters,
-                                                              double coreRadiusMeters) noexcept {
-    const double radius = upper.innerRadiusMeters;
-    const double separation = upper.sampleRadiusMeters - lower.sampleRadiusMeters;
-    const auto interval = magma::meltingInterval(upper.innerPressurePascals);
-    if (!interval || radius != lower.outerRadiusMeters ||
-        !(upper.sampleRadiusMeters > radius && radius > lower.sampleRadiusMeters && surfaceRadiusMeters > radius &&
-          radius > coreRadiusMeters)) {
-        return {};
-    }
-    const double weight = (upper.sampleRadiusMeters - radius) / separation;
-    const auto interpolate = [&](double first, double second) {
-        return first + weight * (second - first);
-    };
-    const double gravity = interpolate(upper.gravityMetersPerSecondSquared, lower.gravityMetersPerSecondSquared);
-    const double expansion = interpolate(upper.thermalExpansionPerKelvin, lower.thermalExpansionPerKelvin);
-    return ExchangeFace{
-        *interval,
-        upper.innerPressurePascals,
-        interpolate(upper.referenceTemperatureKelvin, lower.referenceTemperatureKelvin),
-        interpolate(upper.temperatureResponseToPotentialTemperature, lower.temperatureResponseToPotentialTemperature),
-        interpolate(upper.referenceDensityKilogramsPerCubicMeter, lower.referenceDensityKilogramsPerCubicMeter),
-        gravity * expansion / separation,
-        std::min(surfaceRadiusMeters - radius, radius - coreRadiusMeters),
-        separation};
-}
 
 // Compare both displaced parcels at the same pressure. Their in-place
 // temperatures include adiabatic compression and cannot establish instability.

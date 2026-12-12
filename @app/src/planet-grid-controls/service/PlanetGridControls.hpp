@@ -3,6 +3,7 @@
 #include "planet-grid-controls/schema/PlanetGridControlAction.hpp"
 
 #include <RmlUi/Core/EventListener.h>
+#include <array>
 #include <optional>
 
 namespace Rml {
@@ -20,9 +21,7 @@ class PlanetGridControls final : public Rml::EventListener {
     [[nodiscard]] std::optional<PlanetGridControlAction> takeAction() noexcept;
 
   private:
-    Rml::Element* standardLevelButton_ = nullptr;
-    Rml::Element* highDetailLevelButton_ = nullptr;
-    Rml::Element* toggleVoronoiGridButton_ = nullptr;
+    std::array<Rml::Element*, 8> buttons_{};
     std::optional<PlanetGridControlAction> pendingAction_;
 };
 

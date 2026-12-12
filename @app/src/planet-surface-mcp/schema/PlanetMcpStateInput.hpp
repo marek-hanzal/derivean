@@ -7,8 +7,8 @@
 #include "planet-session/schema/ProbedPlanetCell.hpp"
 #include "planet-surface-astronomy/schema/SurfaceSkyObservation.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
-#include "sphere/schema/VoronoiSphereGrid.hpp"
 #include "time/schema/SimulationClock.hpp"
+#include "world-grid/schema/WorldGrid.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -23,7 +23,7 @@ struct PlanetMcpStateInput {
     const simulation::time::SimulationClock& reportedTargetClock;
     const GenerationBenchmarkMetrics& benchmark;
     const ProbedPlanetCell& probedCell;
-    const simulation::sphere::VoronoiSphereGrid& grid;
+    const world::WorldGrid& grid;
     const simulation::planet::PlanetMaterials& materials;
     std::optional<double> solarEnergyIntervalSeconds{};
     PlanetLaunchMode launchMode = PlanetLaunchMode::Player;

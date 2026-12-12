@@ -27,7 +27,7 @@ SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevic
             .resourcePath = "shader/thermal-globe/ThermalGlobe.frag",
             .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
             .samplerCount = 3U,
-            .storageBufferCount = 4U,
+            .storageBufferCount = 1U,
             .uniformBufferCount = 1U,
         });
         SDL_GPUGraphicsPipeline* pipeline = nullptr;
@@ -95,7 +95,6 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         .projectedGlobeAxis = {},
         .regionalMapOptionsAndMetersPerOrbitalUnit = {0.0f, 0.0f, 0.0f, metersPerOrbitalUnit},
         .regionalGridCounts = {0U, 0U, 0U, 0U},
-        .rootHierarchyNodeIndices = {},
     };
     if (playerMarker) {
         if (camera.orbitalFlatMapEnabled) {
@@ -122,8 +121,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             showRegionGrid ? 1.0f : 0.0f,
             metersPerOrbitalUnit,
         };
-        uniforms.regionalGridCounts = {grid.totalCellCount, 0U, 0U, 0U};
-        uniforms.rootHierarchyNodeIndices = storageBuffers.rootHierarchyNodeIndices();
+        uniforms.regionalGridCounts = {grid.totalCellCount, grid.panelWidth, 0U, 0U};
     }
 
     SDL_GPUColorTargetInfo target{};

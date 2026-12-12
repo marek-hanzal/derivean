@@ -5,7 +5,6 @@
 #include "magma/fn/ReferenceSilicate.hpp"
 #include "magma/fn/ThermalBuoyancy.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -54,7 +53,7 @@ void summarizeColumns(MagmaOcean& ocean) noexcept {
 
 } // namespace
 
-bool refreshMagmaOcean(MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid) {
+bool refreshMagmaOcean(MagmaOcean& ocean, const world::WorldGrid& grid) {
     if (ocean.layers.empty() || !grid.totalCellCount || grid.cellAreasSquareMeters.size() != grid.totalCellCount) {
         return false;
     }
@@ -100,8 +99,6 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const sphere::VoronoiSphereGrid& grid)
             column.enthalpyJoules += portion.enthalpyJoules;
             column.potentialTemperatureKelvin += mass * portion.potentialTemperatureKelvin;
             column.meltFraction += mass * portion.meltFraction;
-            column.peakConvectiveFluxWattsPerSquareMeter =
-                std::max(column.peakConvectiveFluxWattsPerSquareMeter, cell.innerFaceConvectiveFluxWattsPerSquareMeter);
         }
         const double shellMass = shell.volumeCubicMeters * shell.referenceDensityKilogramsPerCubicMeter;
         if (!resolveBuoyancy(layer, referenceTemperature + weightedDifference / shellMass)) {

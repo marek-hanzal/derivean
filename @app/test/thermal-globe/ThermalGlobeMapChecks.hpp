@@ -4,11 +4,8 @@
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
-#include "planet/constant/PlanetConstants.hpp"
-#include "sphere/constant/PlanetaryGridResolution.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
-#include "sphere/location/fn/LocateDelaunayCell.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
+#include "thermal-globe/GlobeProjectionChecks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,18 +19,25 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
                                  const RenderFrame& renderFrame, const ReadPixel& readPixel,
                                  const UnmapPixels& unmapPixels) {
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
-    constexpr double surfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
     const auto direction = glm::normalize(engine::camera::computeActiveCameraPosition(camera));
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::coarsePlanetarySubdivisionLevel, surfaceRadiusMeters);
-    const auto map = render::world::buildPlanetSurfaceMap(grid, 1U, 1U, 1U);
-    const auto readsLandingCell = [&](const engine::camera::CameraState& view) {
+    const auto grid = buildGlobeTestGrid();
+    if (!grid) {
+        return false;
+    }
+    auto map = render::world::buildPlanetSurfaceMap(grid, 1U, 1U, 1U);
+    const auto readsLandingCell = [&](const engine::camera::CameraState& view,
+                                      engine::camera::OrbitalDiagnosticOverlayMode mode) {
         const auto landing = engine::surfaceExplorer::pickSurfaceDestination(view, {0.5f, 0.5f}, aspectRatio);
-        if (!landing || !renderFrame(view, &map, false, std::nullopt, CellArea)) {
+        if (!landing || !renderFrame(view, &map, false, std::nullopt, mode)) {
             return false;
         }
-        const auto cell = simulation::sphere::locateVoronoiCell(*grid, {landing->x, landing->y, landing->z});
-        const auto expected = map.cellArea.colors[cell] * 255.0f;
+        const auto cell = world::locateSurfaceCell(*grid, {landing->x, landing->y, landing->z});
+        const auto& layer = mode == CellArea ? map.cellArea : map.cellVolume;
+        if (cell >= layer.colors.size()) {
+            unmapPixels();
+            return false;
+        }
+        const auto expected = layer.colors[cell] * 255.0f;
         const auto pixel = readPixel(0, 0);
         unmapPixels();
         return std::abs(pixel[0] - expected.r) < 2.0f && std::abs(pixel[1] - expected.g) < 2.0f &&
@@ -43,16 +47,21 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     flatCamera.orbitalFlatMapEnabled = true;
     flatCamera.orbitalFlatCenterLongitudeRadians = std::atan2(-direction.z, direction.x);
     flatCamera.orbitalFlatCenterLatitudeRadians = std::asin(direction.y);
-    const bool cellMatches = readsLandingCell(camera) && readsLandingCell(flatCamera);
+    const bool cellMatches = readsLandingCell(camera, CellArea) && readsLandingCell(flatCamera, CellArea);
     std::printf("[globe-legend] CPU cell area matches sphere and flat map (%s)\n", cellMatches ? "PASS" : "FAIL");
 
-    // Center both projections on a real cell edge. A uniform fill isolates the stroke from area contrast.
-    const auto& edges = grid->edges;
-    const auto& midpoint = std::ranges::min_element(edges, {}, [](const auto& edge) {
-                               return std::abs(edge.midpointDirection.coordinateY);
-                           })->midpointDirection;
+    const bool volumeMatches = render::world::setVolumeDepth(map, grid->planetRadiusMeters) &&
+                               readsLandingCell(camera, CellVolume) && readsLandingCell(flatCamera, CellVolume) &&
+                               verifyOuterVolumeSlice(map) && readsLandingCell(camera, CellVolume) &&
+                               readsLandingCell(flatCamera, CellVolume);
+    std::printf("[globe-volume] center and outer layer match both projections (%s)\n", volumeMatches ? "PASS" : "FAIL");
+
+    // Sample the equatorial seam between +X and +Z. A uniform fill isolates the stroke.
+    const std::uint32_t seamCell = (grid->panelWidth - 1U) * grid->panelWidth + grid->panelWidth / 2U;
+    const auto& corners = grid->cellPolygonCornerDirections[seamCell];
+    const auto midpoint = world::normalizeVector(world::addVectors(corners[2], corners[3]));
     auto uniformMap = map;
-    uniformMap.visualRevision = 2U;
+    ++uniformMap.visualRevision;
     std::ranges::fill(uniformMap.cellArea.colors, glm::vec4{0.12f, 0.16f, 0.24f, 1.0f});
     const auto strokeWidth = [&](const engine::camera::CameraState& view) {
         if (!renderFrame(view, &uniformMap, false)) {
@@ -95,15 +104,16 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     const bool gridStable = stable(sphereWidth, sphereZoomedWidth) && stable(flatWidth, flatZoomedWidth);
     std::printf("[thermal-globe-grid] sphere %d/%d px, flat %d/%d px across zoom levels (%s)\n", sphereWidth,
                 sphereZoomedWidth, flatWidth, flatZoomedWidth, gridStable ? "PASS" : "FAIL");
-    return cellMatches && gridStable;
+    return cellMatches && volumeMatches && gridStable;
 }
 
 template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>
 bool verifyThermalGlobeAxis(int drawableHeight, const RenderFrame& renderFrame, const ReadPixel& readPixel,
                             const UnmapPixels& unmapPixels) {
-    constexpr double surfaceRadiusMeters = simulation::planet::planetReferenceRadiusMeters;
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::coarsePlanetarySubdivisionLevel, surfaceRadiusMeters);
+    const auto grid = buildGlobeTestGrid();
+    if (!grid) {
+        return false;
+    }
     auto uniformMap = render::world::buildPlanetSurfaceMap(grid, 3U, 1U, 1U);
     std::ranges::fill(uniformMap.cellArea.colors, glm::vec4{0.12f, 0.16f, 0.24f, 1.0f});
     engine::camera::CameraState camera{};

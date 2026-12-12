@@ -1,7 +1,8 @@
-// 253 lines keep the ordered generation, failure recovery and landing checks on one live RmlUi document.
+// 251 lines keep the ordered generation, failure recovery and landing checks on one live RmlUi document.
 #include "GenerationInspectorOverlayChecks.hpp"
 #include "GpuContractTests.hpp"
 
+#include "SurfaceTestGrid.hpp"
 #include "planet-chronology/schema/GeologicalEon.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-session/fn/PlanetSessionInputGuard.hpp"
@@ -12,7 +13,6 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet/constant/PlanetConstants.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
@@ -152,19 +152,17 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     reading.generationProgressFraction = 1.0;
     reading.computing = false;
     reading.failed = false;
+    const auto grid = buildSurfaceTestGrid(radiusMeters);
     reading.probedCell = {
         .unitDirection = {1.0, 0.0, 0.0},
         .gridCellIndex = 1234U,
-        .gridTotalCellCount = 2562U,
-        .gridPolygonSideCount = 6U,
-        .gridCellAreaSquareKilometers = 199050.0,
+        .gridTotalCellCount = grid->totalCellCount,
+        .gridCellAreaSquareKilometers = grid->cellAreasSquareMeters[1234] * 1.0e-6,
         .latitudeDegrees = 12.5,
         .longitudeDegrees = -45.25,
         .localSolarSecondOfDay = 36000.0,
         .hasLocalSolarTime = true,
     };
-    const auto grid = simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::standardPlanetarySubdivisionLevel, radiusMeters);
     const auto map = render::world::buildPlanetSurfaceMap(grid, 1U, 1U, 1U);
     hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::CellArea, map, 1234U);
     hud.publishPlanetSurfaceOverlay(true, false, false, false, false, true, 0.0, PlanetSessionStage::ChooseLanding,

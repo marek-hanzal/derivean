@@ -1,7 +1,5 @@
 #pragma once
 
-#include "sphere/constant/PlanetaryGridResolution.hpp"
-
 #include <charconv>
 #include <cstdint>
 #include <optional>
@@ -16,17 +14,6 @@ namespace derivean::application {
         return std::nullopt;
     }
     return value;
-}
-
-[[nodiscard]] inline std::optional<std::uint32_t> subdivisionForCellCount(std::uint64_t count) {
-    using namespace simulation::sphere;
-    if (count == computeIcosahedralCellCount(standardPlanetarySubdivisionLevel)) {
-        return standardPlanetarySubdivisionLevel;
-    }
-    if (count == computeIcosahedralCellCount(highDetailPlanetarySubdivisionLevel)) {
-        return highDetailPlanetarySubdivisionLevel;
-    }
-    return std::nullopt;
 }
 
 } // namespace derivean::application

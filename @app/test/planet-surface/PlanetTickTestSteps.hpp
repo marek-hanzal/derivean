@@ -1,9 +1,9 @@
 #pragma once
 
+#include "SurfaceTestGrid.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 
 #include <chrono>
@@ -14,8 +14,7 @@
 namespace derivean::application::test {
 
 inline auto playerTestGrid(double radiusMeters = 6'828'000.0) {
-    return simulation::sphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
-        simulation::sphere::coarsePlanetarySubdivisionLevel, radiusMeters);
+    return buildSurfaceTestGrid(radiusMeters);
 }
 
 inline bool surfaceObserverMatchesGrid(const PlanetSurfaceSessionState& session) {

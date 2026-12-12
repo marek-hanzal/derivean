@@ -41,8 +41,6 @@ namespace derivean::application {
         {"enthalpyJoules", magma.enthalpyJoules},
         {"potentialTemperatureKelvin", magma.potentialTemperatureKelvin},
         {"meltFraction", magma.meltFraction},
-        {"peakConvectiveFluxWattsPerSquareMeter", magma.peakConvectiveFluxWattsPerSquareMeter},
-        {"peakSpeedMetersPerSecond", magma.peakSpeedMetersPerSecond},
         {"upperLayerBuoyancyMetersPerSecondSquared", magma.upperLayerBuoyancyMetersPerSecondSquared},
     };
 }

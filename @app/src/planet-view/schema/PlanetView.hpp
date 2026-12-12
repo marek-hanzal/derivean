@@ -10,7 +10,8 @@ struct PlanetView {
     bool mapOpen;
     bool flat;
     engine::camera::OrbitalDiagnosticOverlayMode layer;
-    bool voronoi;
+    bool grid;
+    double depthMeters;
     bool hudVisible;
     std::optional<std::size_t> inspectorPage;
 };

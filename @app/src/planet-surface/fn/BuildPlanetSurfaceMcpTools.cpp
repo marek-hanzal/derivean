@@ -11,6 +11,7 @@
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -26,6 +27,7 @@ using TimeAction = orbit::DesktopTimeControl::Action;
         .planet = session.planetState,
         .worldRunIdentifier = session.worldRunIdentifier,
         .snapshotRevision = session.snapshotRevision,
+        .depthMeters = session.surfaceMap.volumeDepthMeters,
     };
 }
 
@@ -37,7 +39,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .maximumStepSeconds = std::numeric_limits<double>::max(),
         .readingsDescription =
             "Read the last committed planet snapshot. Seed and cellCount identify the selected inputs. "
-            "The inspector, map and cell queries use that same Voronoi grid. Each cell reports instantaneous "
+            "The inspector, map and cell queries use that same cubed sphere. Each cell reports instantaneous "
             "incident solar irradiance (W/m²) and energy (J/m²) integrated over the last committed interval "
             "before atmosphere or eclipses. Energy and solarEnergyIntervalSeconds are null at initialization, "
             "on reset and after steps longer than one mean solar day measured at the start of the step. "
@@ -54,9 +56,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "liquidCore is shared by the whole planet. Its temperature and pressure refer to its outer boundary. "
             "Atmospheric partial pressures are in Pa. Equilibration temperature and the "
             "log10 oxygen fugacity offset from iron-wüstite describe the initial partition. "
-            "The mantle circulates in 3D. mixingClock is the committed sample time. "
-            "mantleStepStartClock marks the start of the current physical substep. "
-            "Inner faces report signed outward flow separately from the two-way eddy exchange and its enthalpy flux. "
+            "Columns report initial material inventories. No flow is resolved. "
             "impactHeatingJoules remains the original local deposit. Surface cooling, relief evolution and "
             "tectonics have no model yet. "
             "Sun distance and normal irradiance are geocentric. The reference flux is at one astronomical unit. "
@@ -68,21 +68,24 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "one planet revision. After pausing, wait for ready and player.stopped to observe both at rest. "
             "player.failed indicates a rejected movement awaiting resume, placement or reset. "
             "acceptedTicks includes one pending tick, if any. completedTicks counts atomic publications. "
-            "pendingStepProgressFraction is the solved share of that tick on a logarithmic time scale (0 to 1), "
+            "pendingStepProgressFraction reports completion of the pending tick (0 to 1), "
             "or null when idle. generationProgressFraction uses committed time only. "
             "Generation stops at generationEndSeconds. Live jumps are limited to one Julian year.",
         .readState =
             [&session] {
                 const PlanetSessionStage sessionStage = resolveCurrentPlanetSessionStage(session);
                 const auto probed = resolveCurrentProbedPlanetCell(session, sessionStage);
-                const std::size_t explorerCellIndex = resolveExplorerCellIndex(session);
+                const auto explorerCellIndex = resolveExplorerCellIndex(session);
+                if (!probed || !explorerCellIndex) {
+                    return nlohmann::json(nullptr);
+                }
                 auto state = buildPlanetMcpState({
                     .astronomy = session.planetState.astronomy,
                     .skyObservation = readPlanetSurfaceSky(session),
                     .confirmedClock = session.timeline.confirmedClock,
                     .reportedTargetClock = session.timeline.targetClock,
                     .benchmark = session.benchmark,
-                    .probedCell = probed,
+                    .probedCell = *probed,
                     .grid = *session.planetState.grid,
                     .materials = *session.planetState.materials,
                     .solarEnergyIntervalSeconds = readSolarEnergyIntervalSeconds(session.planetState),
@@ -94,7 +97,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .completedTicks = session.timeline.completedTicks,
                     .pendingStepProgressFraction = session.planetWorker->pendingStepProgressFraction(),
                     .seed = session.planetState.configuration.seed,
-                    .playerCellIndex = explorerCellIndex,
+                    .playerCellIndex = *explorerCellIndex,
                     .playerGroundElevationMeters = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
                         session.explorer, session.planetState.grid->planetRadiusMeters, session.terrain.get()),
                     .playerAltitudeMeters = session.explorer.altitudeMeters,
@@ -138,11 +141,11 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     }
                     configuration.seed = *seed;
                 } else if (key == "cellCount" && value.is_number_unsigned()) {
-                    const auto level = subdivisionForCellCount(value.get<std::uint64_t>());
-                    if (!level) {
-                        return "Expected 2562 or 10242 cells.";
+                    const auto panelWidth = world::panelWidthForCellCount(value.get<std::uint64_t>());
+                    if (!panelWidth) {
+                        return "Expected 2646 or 10584 cells.";
                     }
-                    configuration.subdivisionLevel = *level;
+                    configuration.panelWidth = *panelWidth;
                 } else {
                     return "Supply an optional decimal string seed and integer cellCount.";
                 }

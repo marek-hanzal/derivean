@@ -4,6 +4,7 @@
 #include "planet-cell-mcp/fn/PlanetCellQueryFieldOperations.hpp"
 #include "planet-event-mcp/constant/PlanetEventMcpLimits.hpp"
 #include "planet-event/fn/QueryPlanetEvents.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -100,6 +101,15 @@ json invokeReadPlanetCell(const json& arguments, const McpTools& tools) {
                 return buildToolError("cellIndex must be a non-negative 32-bit integer.");
             }
             lookup.cellIndex = static_cast<std::uint32_t>(parsedIndex);
+        } else if (key == "depthMeters" && value.is_number()) {
+            lookup.depthMeters = value.get<double>();
+        } else if (key == "horizontalRefinements" || key == "depthRefinements") {
+            std::uint64_t count{};
+            if (!parseNonNegativeIntegerArgument(value, world::maximumRefinements, count)) {
+                return buildToolError("Refinements must be integers within the range in tools/list.");
+            }
+            auto& target = key == "horizontalRefinements" ? lookup.horizontalRefinements : lookup.depthRefinements;
+            target = static_cast<unsigned>(count);
         } else if (key == "latitudeDegrees" && value.is_number()) {
             const double latitudeDegrees = value.get<double>();
             if (!std::isfinite(latitudeDegrees) || latitudeDegrees < -90.0 || latitudeDegrees > 90.0) {
@@ -113,8 +123,7 @@ json invokeReadPlanetCell(const json& arguments, const McpTools& tools) {
             }
             lookup.longitudeDegrees = longitudeDegrees;
         } else {
-            return buildToolError(
-                "Supported arguments are either integer cellIndex or numeric latitudeDegrees and longitudeDegrees.");
+            return buildToolError("Unknown cell argument or invalid numeric value.");
         }
     }
     const bool hasCellIndex = lookup.cellIndex.has_value();
@@ -234,7 +243,8 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
     } else {
         return nullptr;
     }
-    return buildToolReply(tools.readState());
+    auto state = tools.readState();
+    return state.is_null() ? buildToolError("Planet probe unavailable.") : buildToolReply(std::move(state));
 }
 
 } // namespace derivean::application
