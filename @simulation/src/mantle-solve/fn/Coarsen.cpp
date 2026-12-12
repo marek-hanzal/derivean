@@ -1,5 +1,7 @@
 #include "mantle-solve/fn/LayeredSystem.hpp"
 
+#include "mantle-solve/service/ColumnTeam.hpp"
+
 #include <algorithm>
 #include <numeric>
 #include <unordered_map>
@@ -55,6 +57,17 @@ Stencil aggregate(Stencil& fine) {
         }
         ++count;
     }
+    // Keep fine column order within each coarse sum.
+    fine.firstChild.resize(count + 1);
+    for (auto index : parent) {
+        ++fine.firstChild[index + 1];
+    }
+    std::partial_sum(fine.firstChild.begin(), fine.firstChild.end(), fine.firstChild.begin());
+    auto cursor = fine.firstChild;
+    fine.children.resize(columns);
+    for (std::size_t column = 0; column < columns; ++column) {
+        fine.children[cursor[parent[column]]++] = column;
+    }
     std::vector<std::size_t> neighbour;
     std::unordered_map<std::size_t, std::size_t> edges;
     fine.parentSide.resize(fine.sides.size());
@@ -79,6 +92,36 @@ Stencil aggregate(Stencil& fine) {
 
 } // namespace
 
+// Every face orders its two columns as in the serial sweep. A wave
+// contains no neighbours, so a whole wave may run in either direction.
+void assignColumnTeam(Stencil& level, const std::shared_ptr<ColumnTeam>& team) {
+    level.team = team;
+    const auto count = level.firstSide.size() - 1;
+    if (!team || !count) {
+        return;
+    }
+    std::vector<std::size_t> wave(count);
+    for (std::size_t column = 0; column < count; ++column) {
+        for (auto cursor = level.firstSide[column]; cursor < level.firstSide[column + 1]; ++cursor) {
+            const auto neighbour = level.neighbour[level.sides[cursor]];
+            if (neighbour < column) {
+                wave[column] = std::max(wave[column], wave[neighbour] + 1);
+            }
+        }
+    }
+    auto& starts = level.waveStarts;
+    starts.assign(*std::ranges::max_element(wave) + 2, 0);
+    for (auto group : wave) {
+        ++starts[group + 1];
+    }
+    std::partial_sum(starts.begin(), starts.end(), starts.begin());
+    auto cursor = starts;
+    level.sweepColumns.resize(count);
+    for (std::size_t column = 0; column < count; ++column) {
+        level.sweepColumns[cursor[wave[column]]++] = column;
+    }
+}
+
 Levels makeLevels(const sphere::VoronoiSphereGrid& grid, std::size_t depths) {
     std::vector<std::size_t> neighbours;
     neighbours.reserve(grid.edges.size() * 2);
@@ -97,6 +140,23 @@ Levels makeLevels(const sphere::VoronoiSphereGrid& grid, std::size_t depths) {
             return {};
         }
         levels.push_back(std::move(coarse));
+    }
+    // Bound this private solve to half the reported cores, including
+    // the planet worker. Keep small coarse grids on that worker alone.
+    constexpr unsigned maximumParticipants = 8;
+    constexpr std::size_t minimumParallelRows = 50000;
+    const auto participants = std::min(maximumParticipants, std::thread::hardware_concurrency() / 2);
+    if (participants > 1) {
+        std::shared_ptr<ColumnTeam> team;
+        for (auto& level : levels) {
+            if (level.storage.size() < minimumParallelRows) {
+                break;
+            }
+            if (!team) {
+                team = std::make_shared<ColumnTeam>(participants);
+            }
+            assignColumnTeam(level, team);
+        }
     }
     return levels;
 }

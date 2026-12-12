@@ -291,6 +291,14 @@ DeRivean retains local inertia. Match the terminal response under acceleration $
 
 Eliminate all face velocities together. Solve the symmetric pressure system by preconditioned conjugate gradients with zero mean reduced pressure. Reapply the solve to the remaining divergence if any volume exceeds $10^{-9}$ of the peak absolute stream. One spanning tree then removes the residual by balancing column sums at the most conductive depth per shared side and accumulating the outward streams from the sealed surface. Reject a correction above $10^{-6}$ of peak lateral flow. These are numerical limits on the departure from the pressure solution. Reconstruct tangential velocity from incident normal speeds by area-weighted least squares and radial velocity by interpolation. Store mass times this vector as portion momentum. The shared streams carry the next step's normal momentum information.
 
+#### Parallel column solves
+
+A private solve shares one CPU team across its matrix levels. Each face has a single writer. Each column gathers its radial and lateral contributions in the same order as the serial edge traversal. The pressure correction reuses the factored operator only while its face response stays unchanged.
+
+For the [Gauss-Seidel wavefronts](credits.md#mantle-convection), orient every neighbour pair from the lower column index to the higher one. A column comes one wave after its last predecessor. No edge joins two columns in the same wave. The reverse sweep traverses the waves backwards, preserving the original order of every dependent pair. Coarse sums visit children in ascending index order. Global floating point sums stay serial. Worker count and wall time never select numerical tolerances or physical intervals.
+
+The calling planet worker participates. At most half the reported hardware threads and at most eight participants handle a solve. Below 50,000 rows a matrix level stays serial to avoid dispatch overhead. These are execution budgets for the current desktop workloads. Workers park between jobs and join before the private solve returns.
+
 #### Transport and time
 
 For specific potential enthalpy and every nonuniform elemental mass fraction use the same [implicit donor transport](credits.md#mantle-convection) over radial and lateral faces. With $q=0$ on sides the equation is

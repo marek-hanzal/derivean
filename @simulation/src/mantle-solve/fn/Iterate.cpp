@@ -30,27 +30,31 @@ void removeConstant(Field& field) {
 // The sealed pressure system has exactly one null mode. Solve for the
 // zero-mean reduced pressure without introducing a pressure outlet.
 bool solvePressure(Levels& levels, const Field& load, Field& pressure, planet::StepProgress* progress) {
-    if (!factor(levels, true)) {
-        return false;
-    }
     const auto count = load.size();
     Field residual(count), direction(count), work(count);
     removeConstant(pressure);
     subtractProduct(levels.front(), load, pressure, residual);
     removeConstant(residual);
-    const double toleranceSquared = 1e-22 * std::max(dot(load, load), dot(residual, residual));
+    double residualSquared = dot(residual, residual);
+    const double toleranceSquared = 1e-22 * std::max(dot(load, load), residualSquared);
     double previous = 0;
     for (unsigned iteration = 0; iteration < 320; ++iteration) {
         if (progress && progress->cancelled.load()) {
             return false;
         }
-        if (dot(residual, residual) <= toleranceSquared) {
+        if (residualSquared <= toleranceSquared) {
             removeConstant(pressure);
             return true;
         }
         precondition(levels, residual, work);
-        removeConstant(work);
-        const double current = dot(residual, work);
+        // Preserve the serial order of each reduction. Center each
+        // element just before its contribution to the inner product.
+        const double mean = std::accumulate(work.begin(), work.end(), 0.0) / static_cast<double>(count);
+        double current = 0.0;
+        for (std::size_t row = 0; row < count; ++row) {
+            work[row] -= mean;
+            current += residual[row] * work[row];
+        }
         const double scale = iteration == 0 ? 0.0 : current / previous;
         for (std::size_t row = 0; row < count; ++row) {
             direction[row] = work[row] + scale * direction[row];
@@ -61,9 +65,11 @@ bool solvePressure(Levels& levels, const Field& load, Field& pressure, planet::S
             return false;
         }
         const double step = current / product;
+        residualSquared = 0.0;
         for (std::size_t row = 0; row < count; ++row) {
             pressure[row] += step * direction[row];
             residual[row] -= step * work[row];
+            residualSquared += residual[row] * residual[row];
         }
         previous = current;
     }

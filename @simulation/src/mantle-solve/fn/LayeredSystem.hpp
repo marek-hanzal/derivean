@@ -16,10 +16,12 @@ using Field = std::vector<double>;
            edge.firstCellIndex != edge.secondCellIndex;
 }
 
+void assignColumnTeam(Stencil& level, const std::shared_ptr<ColumnTeam>& team);
 [[nodiscard]] Levels makeLevels(const sphere::VoronoiSphereGrid& grid, std::size_t depths);
 [[nodiscard]] bool factor(Levels& levels, bool pressure);
 void multiply(const Stencil& matrix, const Field& input, Field& output);
 void precondition(std::span<Stencil> levels, const Field& load, Field& result);
+// Factor once for all right-hand sides of the same pressure operator.
 [[nodiscard]] bool solvePressure(Levels& levels, const Field& load, Field& pressure, planet::StepProgress* progress);
 [[nodiscard]] bool solveTransport(Levels& levels, const Field& load, Field& result, planet::StepProgress* progress);
 

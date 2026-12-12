@@ -1,5 +1,7 @@
 #include "SimulationTestSupport.hpp"
 #include "mantle-flow/fn/Flow.hpp"
+#include "mantle-solve/service/ColumnTeam.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <cmath>
 
@@ -55,6 +57,9 @@ void checkCircuit(int& failures, double driving, CircuitLayout layout) {
     }
     mantle::FlowState state;
     state.levels = mantle::makeLevels(grid, 2);
+    if (refined) {
+        mantle::assignColumnTeam(state.levels.front(), std::make_shared<mantle::ColumnTeam>(2));
+    }
     state.interfaces.push_back({{1800, 2200}, 0, 3000, 1, density, 0, 1, 1});
     for (double area : grid.cellAreasSquareMeters) {
         state.mass.push_back(19000 * area / 9);
@@ -126,10 +131,50 @@ void checkCircuit(int& failures, double driving, CircuitLayout layout) {
     requireSimulationNear(failures, "Global tracer budget", silicon, 19000, 1e-8, "kg");
 }
 
+// Small irregular operator, independent of planet history. Nonuniform
+// weights exercise both sweep directions and multiple coarse levels.
+void checkParallelSweeps(int& failures) {
+    const auto grid = sphere::buildVoronoiSphereGridForSubdivisionLevel(1, 1000.0);
+    auto levels = mantle::makeLevels(grid, 5);
+    auto& matrix = levels.front();
+    mantle::Field load(matrix.storage.size());
+    for (std::size_t row = 0; row < load.size(); ++row) {
+        load[row] = static_cast<double>(row % 13) - 6.0;
+        matrix.storage[row] = 2.0 + row % 5;
+        if ((row + 1) % matrix.depths != 0) {
+            matrix.below[row] = 1.0 + row % 3;
+            matrix.above[row + 1] = 0.5 + row % 7;
+        }
+    }
+    for (std::size_t side = 0; side < matrix.incoming.size(); ++side) {
+        matrix.incoming[side] = 0.125 * (side % 17);
+    }
+    mantle::Field reference(load.size()), product(load.size());
+    if (!mantle::factor(levels, false)) {
+        requireSimulationCondition(failures, false, "Serial column factorization");
+        return;
+    }
+    mantle::precondition(levels, load, reference);
+    mantle::multiply(matrix, reference, product);
+    for (const auto participants : {2, 4}) {
+        auto team = std::make_shared<mantle::ColumnTeam>(participants);
+        for (auto& level : levels) {
+            mantle::assignColumnTeam(level, team);
+        }
+        mantle::Field actual(load.size(), 17.0), applied(load.size());
+        requireSimulationCondition(failures, mantle::factor(levels, false), "Parallel column factorization");
+        mantle::precondition(levels, load, actual);
+        mantle::multiply(matrix, actual, applied);
+        requireSimulationCondition(failures, actual == reference && applied == product,
+                                   "Parallel sweeps and products retain serial arithmetic order");
+    }
+}
+
 } // namespace
 
 int runMantleFlowTests() {
     int failures = 0;
+    checkParallelSweeps(failures);
     checkCircuit(failures, 0, CircuitLayout::SharedSide);
     checkCircuit(failures, 0.005, CircuitLayout::SharedSide);
     checkCircuit(failures, -0.005, CircuitLayout::SharedSide);
