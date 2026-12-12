@@ -125,6 +125,7 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     ++session.nextSurfaceMapRevision;
     // The local chart is in metres. Preserve its angular offset from
     // the anchor when a new volatile inventory changes the planet radius.
+    // Altitude is already measured above the local ground in metres.
     const double previousRadius = session.planetState.grid->planetRadiusMeters;
     if (initial->grid->planetRadiusMeters != previousRadius) {
         session.explorer.chartMeters *= initial->grid->planetRadiusMeters / previousRadius;

@@ -77,18 +77,32 @@ inline bool verifyResetLocation() {
     const auto offset = session.explorer.chartMeters;
     const auto direction = surfaceExplorerDirection(session.explorer, session.planetState.grid->planetRadiusMeters);
     if (!resetPlanetToOrigin(session, session.planetState.configuration, false) ||
-        session.explorer.chartMeters != offset ||
-        !resetPlanetToOrigin(session, {.seed = 43, .subdivisionLevel = 4}, false)) {
+        session.explorer.chartMeters != offset) {
         return false;
     }
-    const double radius = session.planetState.grid->planetRadiusMeters;
-    const double displacement = radius * glm::length(surfaceExplorerDirection(session.explorer, radius) - direction);
-    if (displacement < 1.0e-7) {
-        return true;
+    const double originalRadius = session.planetState.grid->planetRadiusMeters;
+    for (double altitudeMeters : {0.0, 1250.5}) {
+        session.explorer.altitudeMeters = altitudeMeters;
+        session.explorer.flying = altitudeMeters > 0.0;
+        for (auto seed : {43U, 42U}) {
+            if (!resetPlanetToOrigin(session, {.seed = seed, .subdivisionLevel = 4}, false)) {
+                return false;
+            }
+            const double radius = session.planetState.grid->planetRadiusMeters;
+            const double displacement =
+                radius * glm::length(surfaceExplorerDirection(session.explorer, radius) - direction);
+            const bool expectedSize = seed == 43 ? radius > originalRadius : radius == originalRadius;
+            if (!expectedSize || !(displacement < 1.0e-7) || session.explorer.altitudeMeters != altitudeMeters ||
+                session.explorer.flying != (altitudeMeters > 0.0) || !surfaceObserverMatchesGrid(session)) {
+                std::fprintf(stderr,
+                             "[planet-ticks] Seed %u moved the player by %.9g m (expected < 1e-7 m), "
+                             "altitude %.9g m (expected %.9g m)\n",
+                             seed, displacement, session.explorer.altitudeMeters, altitudeMeters);
+                return false;
+            }
+        }
     }
-    std::fprintf(stderr, "[planet-ticks] Reset 42 to 43 displaced the player by %.9g m, expected < 1e-7 m\n",
-                 displacement);
-    return false;
+    return true;
 }
 
 inline bool verifySurfaceFreeFall() {

@@ -25,8 +25,8 @@ inline bool surfaceObserverMatchesGrid(const PlanetSurfaceSessionState& session)
     const double observedMeters = std::hypot(center.coordinateX - moon.distanceMeters * moon.directionUnit.coordinateX,
                                              center.coordinateY - moon.distanceMeters * moon.directionUnit.coordinateY,
                                              center.coordinateZ - moon.distanceMeters * moon.directionUnit.coordinateZ);
-    const double expectedMeters =
-        session.planetState.grid->planetRadiusMeters + engine::surfaceExplorer::eyeHeightMeters;
+    const double expectedMeters = session.planetState.grid->planetRadiusMeters + session.explorer.altitudeMeters +
+                                  engine::surfaceExplorer::eyeHeightMeters;
     // Allow roundoff from subtracting lunar distances in double precision.
     constexpr double toleranceMeters = 1.0e-6;
     if (std::abs(observedMeters - expectedMeters) <= toleranceMeters) {
