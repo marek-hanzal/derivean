@@ -1,7 +1,5 @@
 #include "chemistry/fn/InitialComposition.hpp"
 
-#include "math/fn/DeterministicHash.hpp"
-
 #include <numeric>
 
 namespace derivean::simulation::chemistry {
@@ -65,9 +63,7 @@ constexpr std::array liquidCoreAbundances{
 };
 static_assert(primitiveMantleAbundances.size() == elementCount && liquidCoreAbundances.size() == elementCount);
 
-double inheritedAbundance(std::uint64_t seed, std::uint64_t sample, Element element, double lowerError,
-                          double upperError) noexcept {
-    const double draw = math::sampleDeterministicSignedUnit(seed, sample);
+double inheritedAbundance(double draw, Element element, double lowerError, double upperError) noexcept {
     return primitiveMantleAbundances[element] + draw * (draw < 0.0 ? lowerError : upperError);
 }
 
@@ -82,13 +78,12 @@ ElementMasses initialLiquidCore(double massKilograms) noexcept {
     return elements;
 }
 
-ElementMasses initialPrimitiveMantle(double massKilograms, std::uint64_t seed) noexcept {
+ElementMasses initialPrimitiveMantle(double massKilograms, double hydrogenDraw, double carbonDraw,
+                                     double nitrogenDraw) noexcept {
     auto elements = primitiveMantleAbundances;
-    // Fixed draws 0 and 1 already orient the thermal dipole. The next three
-    // represent retained volatiles, sampled once for the entire world.
-    elements[hydrogen] = inheritedAbundance(seed, 2, hydrogen, 15.0, 15.0);
-    elements[carbon] = inheritedAbundance(seed, 3, carbon, 39.0, 77.0);
-    elements[nitrogen] = inheritedAbundance(seed, 4, nitrogen, 0.71, 1.42);
+    elements[hydrogen] = inheritedAbundance(hydrogenDraw, hydrogen, 15.0, 15.0);
+    elements[carbon] = inheritedAbundance(carbonDraw, carbon, 39.0, 77.0);
+    elements[nitrogen] = inheritedAbundance(nitrogenDraw, nitrogen, 0.71, 1.42);
     const double retained = elements[hydrogen] + elements[carbon] + elements[nitrogen];
     const double remaining = std::accumulate(elements.begin(), elements.end(), 0.0) - retained;
     for (std::size_t index = 0; index < elementCount; ++index) {

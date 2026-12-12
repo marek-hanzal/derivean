@@ -2,11 +2,10 @@
 
 #include "planet/schema/PlanetInterior.hpp"
 
-#include <cstdint>
 #include <optional>
 
 namespace derivean::simulation::planet {
 
-[[nodiscard]] std::optional<PlanetInterior> solvePlanetInterior(std::uint64_t seed, double planetMassKilograms);
+[[nodiscard]] std::optional<PlanetInterior> solvePlanetInterior(const formation::PreImpactState& preImpact);
 
 } // namespace derivean::simulation::planet

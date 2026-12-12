@@ -2,6 +2,7 @@
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "formation/fn/BuildPreImpactState.hpp"
 #include "insolation/fn/IncidentSunlight.hpp"
 #include "planet/fn/InitializePlanetMaterials.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
@@ -51,8 +52,12 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     if (level != sphere::standardPlanetarySubdivisionLevel && level != sphere::highDetailPlanetarySubdivisionLevel) {
         return std::nullopt;
     }
-    auto solution =
-        solvePlanetInterior(configuration.seed, astronomy::makeInitialOrbitConfiguration().earthMassKilograms);
+    const auto history = formation::buildPreImpactState(configuration.seed,
+                                                        astronomy::makeInitialOrbitConfiguration().earthMassKilograms);
+    if (!history) {
+        return {};
+    }
+    auto solution = solvePlanetInterior(*history);
     if (!solution) {
         return std::nullopt;
     }
@@ -60,7 +65,7 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     if (!grid || grid->totalCellCount != sphere::computeIcosahedralCellCount(level)) {
         return std::nullopt;
     }
-    auto materials = initializePlanetMaterials(*grid, configuration.seed, std::move(*solution));
+    auto materials = initializePlanetMaterials(*grid, std::move(*solution));
     return evaluatePlanet(configuration, std::move(grid), std::move(materials), {}, nullptr);
 }
 

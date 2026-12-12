@@ -12,7 +12,7 @@
 namespace derivean::simulation::planet {
 
 std::shared_ptr<const PlanetMaterials> initializePlanetMaterials(const sphere::VoronoiSphereGrid& grid,
-                                                                 std::uint64_t seed, PlanetInterior solution) {
+                                                                 PlanetInterior solution) {
     auto& gas = solution.atmosphere;
     if (grid.planetRadiusMeters != solution.radiusMeters || !atmosphere::initializeGasColumns(gas, grid)) {
         return {};
@@ -27,13 +27,14 @@ std::shared_ptr<const PlanetMaterials> initializePlanetMaterials(const sphere::V
         !(std::abs(profile->shells.back().innerPressurePascals / core.boundaryPressurePascals - 1.0) <= 1.0e-11)) {
         return {};
     }
-    auto ocean = magma::initializeMagmaOcean(grid, seed, retained, *profile);
+    auto ocean = magma::initializeMagmaOcean(grid, retained, *profile);
     const double gasMass = std::accumulate(gas.elements.begin(), gas.elements.end(), 0.0);
     if (!ocean ||
         !(std::abs((gasMass + ocean->silicateMassKilograms) / magma::bulkSilicateMassKilograms - 1.0) <= 1.0e-11)) {
         return {};
     }
-    return std::make_shared<const PlanetMaterials>(PlanetMaterials{core, std::move(gas), std::move(*ocean)});
+    return std::make_shared<const PlanetMaterials>(
+        PlanetMaterials{solution.preImpact, core, std::move(gas), std::move(*ocean)});
 }
 
 } // namespace derivean::simulation::planet

@@ -15,6 +15,7 @@ int runGeographicCoordinatesTests();
 int runMaterialPropertiesTests();
 int runInitialAtmosphereTests();
 int runMantleProfileTests();
+int runFormationTests();
 int runMagmaMaterialTests();
 int runMagmaOceanTests();
 int runRadiogenicHeatingTests();
@@ -49,6 +50,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "initialAtmosphere", .core = runInitialAtmosphereTests},
     {.name = "mantleProfile", .core = runMantleProfileTests},
+    {.name = "formation", .core = runFormationTests},
     {.name = "magmaOcean", .core = runMagmaMaterialTests, .integration = runMagmaOceanTests},
     {.name = "radiogenicHeating", .core = runRadiogenicHeatingTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},

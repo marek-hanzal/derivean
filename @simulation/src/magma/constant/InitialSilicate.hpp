@@ -7,9 +7,8 @@ namespace derivean::simulation::magma {
 inline constexpr double bulkSilicateMassKilograms = 4.0301e24;
 
 // CHILI §4.4.1 (GOOEY) motivates the scale. The mean potential temperature
-// and amplitude are scenario inputs, not measurements of the young Earth.
+// sets the reference adiabat until the impact energy and phase model are coupled.
 inline constexpr double initialMeanPotentialTemperatureKelvin = 3600.0;
-inline constexpr double initialDipoleAmplitudeKelvin = 220.0;
 
 // Nikolaou et al. (2019), A1 and A4 evaluated at zero pressure.
 inline constexpr double referenceSolidusKelvin = 1393.811;

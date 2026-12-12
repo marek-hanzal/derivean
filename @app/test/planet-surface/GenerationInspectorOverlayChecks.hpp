@@ -58,11 +58,11 @@ template <typename ElementLookup, typename ClickElement>
     }
     const auto& temperatures = map.magmaTemperature.values;
     const auto [coldest, hottest] = std::ranges::minmax_element(temperatures);
-    if (*coldest >= *hottest ||
-        map.magmaTemperature.colors[static_cast<std::size_t>(coldest - temperatures.begin())] !=
-            glm::vec4{surfaceMapColor(0.0, Mode::MagmaTemperature), 1.0f} ||
+    const bool uniform = *coldest == *hottest;
+    if (map.magmaTemperature.colors[static_cast<std::size_t>(coldest - temperatures.begin())] !=
+            glm::vec4{surfaceMapColor(uniform ? 0.5 : 0.0, Mode::MagmaTemperature), 1.0f} ||
         map.magmaTemperature.colors[static_cast<std::size_t>(hottest - temperatures.begin())] !=
-            glm::vec4{surfaceMapColor(1.0, Mode::MagmaTemperature), 1.0f}) {
+            glm::vec4{surfaceMapColor(uniform ? 0.5 : 1.0, Mode::MagmaTemperature), 1.0f}) {
         return false;
     }
     const auto selectLayer = [&](const char* identifier, Mode mode) {

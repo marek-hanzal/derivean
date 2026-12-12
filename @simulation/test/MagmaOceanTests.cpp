@@ -1,7 +1,5 @@
 #include "SimulationTestSupport.hpp"
-#include "chemistry/fn/InitialComposition.hpp"
-#include "interior/fn/BuildMantleProfile.hpp"
-#include "magma/fn/InitializeMagmaOcean.hpp"
+#include "formation/fn/BuildPreImpactState.hpp"
 #include "magma/fn/ReferenceSilicate.hpp"
 #include "planet/fn/InitializePlanetMaterials.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
@@ -47,9 +45,8 @@ int runMagmaMaterialTests() {
 
 int runMagmaOceanTests() {
     int failures = 0;
-    // Hold composition fixed while rotating the thermal field on a small closed grid.
-    // PlanetStateTests covers both production resolutions without tripling their inventory.
-    const auto solution = planet::solvePlanetInterior(42, 5.9722e24);
+    const auto history = formation::buildPreImpactState(42, 5.9722e24);
+    const auto solution = history ? planet::solvePlanetInterior(*history) : std::nullopt;
     if (!solution) {
         requireSimulationCondition(failures, false, "Solve the coupled planet radius and gas partition");
         return failures;
@@ -57,7 +54,7 @@ int runMagmaOceanTests() {
     // Independent radial solve using the gas pressure and mass for seed 42.
     requireSimulationNear(failures, "Hydrostatic radius", solution->radiusMeters, 6827875.60436, 0.001, "m");
     const auto grid = sphere::buildVoronoiSphereGridForSubdivisionLevel(1, solution->radiusMeters);
-    const auto materials = planet::initializePlanetMaterials(grid, 42, *solution);
+    const auto materials = planet::initializePlanetMaterials(grid, *solution);
     if (!materials) {
         requireSimulationCondition(failures, false, "Missing initial silicate inventory");
         return failures;
@@ -68,55 +65,32 @@ int runMagmaOceanTests() {
     const double gasMass = std::accumulate(gas.begin(), gas.end(), 0.0);
     const double coreMass = std::accumulate(core.begin(), core.end(), 0.0);
     const double retainedMass = 4.0301e24 - gasMass;
-    auto retained = chemistry::initialPrimitiveMantle(4.0301e24, 42);
-    for (std::size_t element = 0; element < retained.size(); ++element) {
-        requireSimulationNear(failures, chemistry::elementNames[element], ocean.elements[element] + gas[element],
-                              retained[element], 1.0e-11 * retained[element], "kg");
-        retained[element] -= gas[element];
+    for (std::size_t index = 0; index < ocean.elements.size(); ++index) {
+        const double silicate = history->target.silicateElements[index] + history->impactor.silicateElements[index];
+        const double metal = history->target.metalElements[index] + history->impactor.metalElements[index];
+        requireSimulationNear(failures, chemistry::elementNames[index], ocean.elements[index] + gas[index], silicate,
+                              1e-11 * silicate, "kg");
+        requireSimulationCondition(failures, core[index] == metal, "Metal inventory preserved across the origin");
     }
-    const auto profile =
-        interior::buildMantleProfile(grid.planetRadiusMeters, materials->liquidCore.radiusMeters, coreMass,
-                                     std::accumulate(retained.begin(), retained.end(), 0.0),
-                                     materials->atmosphere.surfacePressurePascals, grid.totalCellCount);
-    if (!profile) {
-        requireSimulationCondition(failures, false, "Missing mantle reference profile");
-        return failures;
-    }
-    const auto rotated = magma::initializeMagmaOcean(grid, 43, retained, *profile);
-    const auto repeated = magma::initializeMagmaOcean(grid, 42, retained, *profile);
-    if (!rotated || !repeated || ocean.cells.size() != grid.totalCellCount ||
-        rotated->cells.size() != grid.totalCellCount || repeated->cells.size() != grid.totalCellCount) {
-        requireSimulationCondition(failures, false, "All native cells initialized");
-        return failures;
-    }
-    bool reproducible = true;
-    bool changed = false;
-    bool valid = true;
+    bool valid = ocean.cells.size() == grid.totalCellCount;
     double totalMass = 0.0;
     double totalEnthalpy = 0.0;
     for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
         const auto& cell = ocean.cells[index];
         totalMass += cell.silicateMassKilograms;
-        valid &= cell.elements == repeated->cells[index].elements && cell.elements == rotated->cells[index].elements &&
-                 std::accumulate(cell.elements.begin(), cell.elements.end(), 0.0) == cell.silicateMassKilograms;
         totalEnthalpy += cell.enthalpyJoules;
-        reproducible &= repeated->cells[index].enthalpyJoules == cell.enthalpyJoules &&
-                        rotated->cells[index].silicateMassKilograms == cell.silicateMassKilograms;
-        changed |= rotated->cells[index].enthalpyJoules != cell.enthalpyJoules;
-        valid &= cell.meltFraction == 1.0 && cell.potentialTemperatureKelvin >= 3380.0 &&
-                 cell.potentialTemperatureKelvin <= 3820.0 &&
+        valid &= std::accumulate(cell.elements.begin(), cell.elements.end(), 0.0) == cell.silicateMassKilograms &&
+                 cell.upperLayerBuoyancyMetersPerSecondSquared == 0.0 &&
                  std::abs(cell.silicateMassKilograms / ocean.silicateMassKilograms -
                           grid.cellAreasSquareMeters[index] / grid.totalSurfaceAreaSquareMeters) < 1.0e-15;
     }
-    requireSimulationCondition(failures, valid && changed && reproducible,
-                               "Thermal rotation preserves the retained inventory");
+    requireSimulationCondition(failures, valid,
+                               "Unforced reference carries the inherited inventory on the native grid");
     requireSimulationNear(failures, "Silicate mass", totalMass / retainedMass, 1.0, 1.0e-11, "relative");
     requireSimulationNear(failures, "Liquid core", coreMass / 1.9421e24, 1.0, 1.0e-12, "relative");
     requireSimulationNear(failures, "Planet mass", (coreMass + totalMass + gasMass) / 5.9722e24, 1.0, 1.0e-11,
                           "relative");
     requireSimulationNear(failures, "Enthalpy above solidus", totalEnthalpy / (4302677.21 * retainedMass), 1.0, 1.0e-11,
-                          "relative");
-    requireSimulationNear(failures, "Seed preserves enthalpy", rotated->enthalpyJoules / totalEnthalpy, 1.0, 1.0e-11,
                           "relative");
     requireSimulationNear(failures, "Mass-weighted potential temperature", ocean.meanPotentialTemperatureKelvin, 3600.0,
                           1.0e-7, "K");

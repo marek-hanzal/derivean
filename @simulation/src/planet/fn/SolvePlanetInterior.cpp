@@ -1,7 +1,6 @@
 #include "planet/fn/SolvePlanetInterior.hpp"
 
 #include "atmosphere/fn/PartitionAtmosphere.hpp"
-#include "chemistry/fn/InitialComposition.hpp"
 #include "interior/fn/MantleHydrostatics.hpp"
 #include "interior/fn/MantleThermodynamics.hpp"
 #include "magma/constant/InitialSilicate.hpp"
@@ -14,12 +13,18 @@
 
 namespace derivean::simulation::planet {
 
-std::optional<PlanetInterior> solvePlanetInterior(std::uint64_t seed, double planetMassKilograms) {
+std::optional<PlanetInterior> solvePlanetInterior(const formation::PreImpactState& preImpact) {
+    const double planetMassKilograms = preImpact.target.massKilograms + preImpact.impactor.massKilograms;
     if (!(planetMassKilograms > magma::bulkSilicateMassKilograms && std::isfinite(planetMassKilograms))) {
         return {};
     }
-    const auto mantle = chemistry::initialPrimitiveMantle(magma::bulkSilicateMassKilograms, seed);
-    const auto metal = chemistry::initialLiquidCore(planetMassKilograms - magma::bulkSilicateMassKilograms);
+    // The current reference planet retains both inventories. No impact heating is applied here.
+    chemistry::ElementMasses mantle{};
+    chemistry::ElementMasses metal{};
+    for (std::size_t index = 0; index < chemistry::elementCount; ++index) {
+        mantle[index] = preImpact.target.silicateElements[index] + preImpact.impactor.silicateElements[index];
+        metal[index] = preImpact.target.metalElements[index] + preImpact.impactor.metalElements[index];
+    }
     const double coreMass = std::accumulate(metal.begin(), metal.end(), 0.0);
     // Initial bracket only. The mean mantle density is bracketed broadly
     // around that of a compressed liquid column. Verify both signs below.
@@ -57,7 +62,7 @@ std::optional<PlanetInterior> solvePlanetInterior(std::uint64_t seed, double pla
             }
             const interior::LiquidCore core{metal, liquidCoreRadiusMeters, pressure,
                                             initialCoreBoundaryTemperatureKelvin};
-            return PlanetInterior{radius, core, retained, std::move(*gas)};
+            return PlanetInterior{preImpact, radius, core, retained, std::move(*gas)};
         }
         if ((iteration == 0 && residual < 0.0) || (iteration == 1 && residual > 0.0)) {
             return {};

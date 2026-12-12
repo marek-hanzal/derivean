@@ -73,14 +73,14 @@ void checkInheritedComposition(int& failures) {
                           0.0004, "mass fraction");
     requireSimulationNear(failures, "Core nickel", core[chemistry::nickel] / (planetKilograms - mantleKilograms),
                           0.0506, 0.00003, "mass fraction");
-    const auto first = chemistry::initialPrimitiveMantle(mantleKilograms, 42);
-    const auto second = chemistry::initialPrimitiveMantle(mantleKilograms, 43);
-    requireSimulationCondition(failures,
-                               first == chemistry::initialPrimitiveMantle(mantleKilograms, 42) &&
-                                   first[chemistry::hydrogen] != second[chemistry::hydrogen] &&
-                                   first[chemistry::carbon] != second[chemistry::carbon] &&
-                                   first[chemistry::nitrogen] != second[chemistry::nitrogen],
-                               "Seed reproduces the retained H, C and N history");
+    const auto first = chemistry::initialPrimitiveMantle(mantleKilograms, 0.0, 0.0, 0.0);
+    const auto second = chemistry::initialPrimitiveMantle(mantleKilograms, -1.0, 1.0, -1.0);
+    requireSimulationNear(failures, "Low hydrogen inventory", second[chemistry::hydrogen] / mantleKilograms, 94.0e-6,
+                          1e-16, "mass fraction");
+    requireSimulationNear(failures, "High carbon inventory", second[chemistry::carbon] / mantleKilograms, 186.0e-6,
+                          1e-16, "mass fraction");
+    requireSimulationNear(failures, "Low nitrogen inventory", second[chemistry::nitrogen] / mantleKilograms, 1.30e-6,
+                          1e-16, "mass fraction");
     requireSimulationNear(failures, "Pre-degassing mass",
                           std::accumulate(first.begin(), first.end(), 0.0) / mantleKilograms, 1.0, 1.0e-14, "relative");
 }

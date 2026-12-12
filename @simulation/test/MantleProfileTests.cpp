@@ -20,12 +20,6 @@ void checkMelt(int& failures) {
     requireSimulationNear(failures, "5000 K reference pressure", upper.pressurePascals, 0.0, 1.0e-5, "Pa");
     requireSimulationNear(failures, "3500 K bulk modulus", lower.isothermalBulkModulusPascals, 12.01e9, 0.01, "Pa");
     requireSimulationNear(failures, "5000 K bulk modulus", upper.isothermalBulkModulusPascals, 6.52e9, 0.01, "Pa");
-    const auto cold = interior::surfaceState(1.0, 0.0, 3380.0);
-    const auto hot = interior::surfaceState(1.0, 0.0, 3820.0);
-    requireSimulationNear(failures, "Cold zero-pressure root", cold.densityKilogramsPerCubicMeter, 2185.40065045,
-                          1.0e-6, "kg/m³");
-    requireSimulationNear(failures, "Hot zero-pressure root", hot.densityKilogramsPerCubicMeter, 2057.03761517, 1.0e-6,
-                          "kg/m³");
     const auto mean = interior::surfaceState(1.0, 0.0, 3600.0);
     const auto melt = interior::evaluateMelt(mean.densityKilogramsPerCubicMeter, mean.temperatureKelvin);
     requireSimulationNear(failures, "Reference liquid heat capacity rounded to whole units",
@@ -73,12 +67,12 @@ void checkShells(int& failures, std::uint32_t columnCount) {
             shell.outerRadiusMeters == radius && shell.sampleRadiusMeters < radius &&
             shell.sampleRadiusMeters > shell.innerRadiusMeters && shell.outerPressurePascals == previousPressure &&
             shell.samplePressurePascals > previousPressure && shell.samplePressurePascals < shell.innerPressurePascals;
-        // Nikolaou A4/A5 evaluated independently at the coldest possible perturbation.
+        // Nikolaou A4/A5 evaluated independently on the reference profile.
         const double pressureGigapascals = shell.samplePressurePascals * 1.0e-9;
         const double liquidus = pressureGigapascals <= 22.5
                                     ? 2014.497 + pressureGigapascals * (37.743 - 0.472 * pressureGigapascals)
                                     : 1803.547 + pressureGigapascals * (50.810 - 0.185 * pressureGigapascals);
-        molten &= shell.referenceTemperatureKelvin - 220.0 * shell.temperatureResponseToPotentialTemperature > liquidus;
+        molten &= shell.referenceTemperatureKelvin > liquidus;
         radius = shell.innerRadiusMeters;
         previousPressure = shell.innerPressurePascals;
         mass += shell.referenceDensityKilogramsPerCubicMeter * shell.volumeCubicMeters;
@@ -88,7 +82,7 @@ void checkShells(int& failures, std::uint32_t columnCount) {
     requireSimulationCondition(
         failures, contiguous && radius == 3480000.0 && shells[2].innerRadiusMeters >= grid.planetRadiusMeters - 7000.0,
         "Continuous shells through the entire mantle, three samples in the top seven kilometres");
-    requireSimulationCondition(failures, molten, "Coldest initial material clears liquidus in each shell");
+    requireSimulationCondition(failures, molten, "Reference material clears liquidus in each shell");
     requireSimulationNear(failures, "Integrated shell mass", mass / mantleMass, 1.0, 1.0e-12, "relative");
     const double outer = grid.planetRadiusMeters;
     const double expectedVolume = (std::pow(outer, 3) - std::pow(radius, 3)) / 3.0;

@@ -13,7 +13,7 @@ def verify_atomic_ticks(binary):
         previous = client.call("game_set_running", {"running": False})
         assert previous["acceptedTicks"] == previous["completedTicks"] == 0
         duration = 100_000_000 * 31_557_600
-        inventory = ("planetRadiusMeters", "totalSurfaceAreaSquareMeters", "magmaOcean", "liquidCore", "atmosphere")
+        inventory = ("preImpact", "planetRadiusMeters", "totalSurfaceAreaSquareMeters", "magmaOcean", "liquidCore", "atmosphere")
         for number in (1, 2):
             queued = client.call("game_step", {"seconds": duration})
             assert queued["acceptedTicks"] == number and queued["targetSeconds"] == number * duration

@@ -3,6 +3,7 @@
 #include "eclipse-hud/constant/EclipseNames.hpp"
 #include "lunar-hud/constant/LunarPhaseNames.hpp"
 #include "material-mcp/fn/BuildMaterialReadings.hpp"
+#include "material-mcp/fn/BuildPreImpactReadings.hpp"
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
@@ -51,6 +52,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"meanCellSpacingKilometers", input.grid.meanCellSpacingKilometers},
         {"totalSurfaceAreaSquareMeters", input.grid.totalSurfaceAreaSquareMeters},
         {"solarEnergyIntervalSeconds", input.solarEnergyIntervalSeconds},
+        {"preImpact", buildPreImpactReadings(input.materials.preImpact)},
         {"liquidCore", {
             {"initialStateOnly", true},
             {"radiusMeters", liquidCore.radiusMeters},
@@ -71,6 +73,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"oxygenFugacityOffsetLog10", atmosphere.oxygenFugacityOffsetLog10},
         }},
         {"magmaOcean", {
+            {"thermalBasis", "reference-adiabat"},
             {"initialStateOnly", true},
             {"layerCount", magmaOcean.layers.size()},
             {"upperLayerDepthMeters", magmaOcean.upperLayerDepthMeters},

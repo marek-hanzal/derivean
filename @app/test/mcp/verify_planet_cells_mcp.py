@@ -3,6 +3,7 @@
 import math
 
 from mcp_client import discover, open_game
+from verify_pre_impact_mcp import verify_pre_impact
 from verify_planet_columns_mcp import BUOYANCY_FIELD, verify_column, verify_grid_geometry
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
@@ -46,7 +47,7 @@ def verify_magma_ocean(observe, state):
         assert "interiorLayers" not in top and "atmosphereColumn" not in top
         detail = observe("game_get_planet_cell", cellIndex=top["cellIndex"])
         if field == BUOYANCY_FIELD:
-            assert result["statistics"]["minimum"] < 0 < result["statistics"]["maximum"]
+            assert result["statistics"]["minimum"] == 0 == result["statistics"]["maximum"]
             verify_column(state, detail)
         assert top["value"] == result["statistics"]["maximum"] == top[field]
         assert all(top[name] == detail[name] for name in (*MAGMA_FIELDS, "elementMassesKilograms"))
@@ -57,7 +58,7 @@ def verify_magma_ocean(observe, state):
     melt = rankings["meltFraction"]["statistics"]
     assert 0 <= melt["minimum"] <= melt["maximum"] <= 1
     temperature = rankings["potentialTemperatureKelvin"]["statistics"]
-    assert 0 < temperature["minimum"] < temperature["maximum"]
+    assert 0 < temperature["minimum"] == temperature["maximum"]
     # Initial mass is proportional to area. Allow roundoff from different sums over up to 10,242 cells.
     actual, expected = temperature["areaWeightedMean"], ocean["meanPotentialTemperatureKelvin"]
     assert math.isclose(actual, expected, rel_tol=1e-11), f"Got {actual} K, expected {expected} K within 1e-11 relative"
@@ -145,6 +146,7 @@ def verify_grid(client, state, seed, count):
     probe = state["probedCell"]
     probed = observe("game_get_planet_cell", cellIndex=probe["gridCellIndex"])
     assert all(probed[field] == probe[field] for field in (IRRADIANCE_FIELD, *MAGMA_FIELDS, "elementMassesKilograms"))
+    verify_pre_impact(state)
     verify_materials(state, probed)
     verify_column(state, probed)
     verify_magma_ocean(observe, state)
@@ -170,7 +172,7 @@ def verify_planet_cells_and_snapshot_identity(binary):
         assert client.call("game_get_state") == state
         initial = state
         state = verify_interval_energy(client)
-        for field in ("planetRadiusMeters", "liquidCore", "magmaOcean", "atmosphere"):
+        for field in ("preImpact", "planetRadiusMeters", "liquidCore", "magmaOcean", "atmosphere"):
             assert state[field] == initial[field]
         for field in (*MAGMA_FIELDS, "elementMassesKilograms"):
             assert state["probedCell"][field] == initial["probedCell"][field]
@@ -193,6 +195,7 @@ def verify_planet_cells_and_snapshot_identity(binary):
             assert reset["worldRunIdentifier"] != state["worldRunIdentifier"]
             verify_grid(client, reset, seed, count)
             if seed == state["seed"]:
+                assert reset["preImpact"] == state["preImpact"]
                 assert reset["planetRadiusMeters"] == state["planetRadiusMeters"]
                 for name in ("radiusMeters", "massKilograms", "elementMassesKilograms"):
                     assert reset["liquidCore"][name] == state["liquidCore"][name]
@@ -214,7 +217,7 @@ def verify_planet_cells_and_snapshot_identity(binary):
                 if seed == state["seed"]:
                     assert all(before[field] == after[field] for field in (*MAGMA_FIELDS, "elementMassesKilograms"))
                 else:
-                    assert before["potentialTemperatureKelvin"] != after["potentialTemperatureKelvin"]
+                    assert reset["preImpact"] != state["preImpact"]
                     # These two seeds give different volatile inventories on the very same grid resolution.
                     assert reset["planetRadiusMeters"] != state["planetRadiusMeters"]
             state = reset
