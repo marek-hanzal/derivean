@@ -49,7 +49,9 @@ bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const M
         if (!std::isfinite(amount) || amount < -roundoff) {
             return false;
         }
-        if (amount <= roundoff && !piece.completeCubicMeters) {
+        // A small positive fragment can own the entire local enthalpy extreme.
+        // The size of an enclosing query must never erase its material.
+        if (amount <= 0.) {
             continue;
         }
         auto region = regionOf(view, piece.fill);

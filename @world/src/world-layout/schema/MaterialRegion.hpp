@@ -11,6 +11,7 @@ struct MaterialRegion {
     MaterialState state = MaterialState::Unavailable;
     std::vector<PortionAddress> owners;
     std::optional<PortionAddress> poreHost;
+    std::optional<VolumeAddress> unlocatedStock;
     auto operator<=>(const MaterialRegion&) const = default;
 };
 

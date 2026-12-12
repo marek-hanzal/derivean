@@ -89,9 +89,29 @@ void checkDecimalWalls(int& failures) {
     }
 }
 
+void checkTangentExtreme(int& failures) {
+    auto inventory = stock();
+    const auto owners = std::array{portion(middle), portion(middle, 1., 800.)};
+    const MaterialLayout layout{{}, axes, {{0}}, {{{.25, .25, 0.}, .5, {{1}}}}};
+    requireSimulationCondition(failures,
+                               assignMaterial(inventory, middle, owners) && assignLayout(inventory, middle, layout),
+                               "Locate a hot corner");
+    const double diagonal = std::sqrt(.5);
+    const Vector3Double across{diagonal, diagonal, 0.};
+    for (double offset : {-1.e-8, 0., 1.e-8}) {
+        const MetricCube cube{
+            scaleVector(across, -.125 + offset), {across, Vector3Double{-diagonal, diagonal, 0.}, axes[2]}, .25};
+        const auto sample = sampleMaterial(inventory, {}, cube).value();
+        requireSimulationCondition(failures,
+                                   sample.maximumSpecificEnthalpy == (offset > 0. ? 800. : 1.) &&
+                                       sample.shares.size() == (offset > 0. ? 2u : 1u),
+                                   "Only positive penetration carries a hot extreme");
+    }
+}
+
 void checkThinStock(int& failures) {
     const MetricCube cube{{radius, 0., 0.}, axes, .5};
-    for (double overlap : {1.e-3, 1.e-8, 1.e-9, 1.e-10}) {
+    for (double overlap : {1.e-3, 1.e-8, 1.e-9, 1.e-10, 1.e-11}) {
         auto inventory = stock();
         const auto roots = intersectCube(*inventory.grid, {}, cube).value();
         const auto root = roots.parts.front().address;
@@ -102,6 +122,8 @@ void checkThinStock(int& failures) {
                                    "Locate a thin stock under the cap");
         const auto mass = [&](const MetricCube& query) {
             const auto sample = sampleMaterial(inventory, {}, query).value();
+            requireSimulationCondition(failures, sample.maximumSpecificEnthalpy == 1.,
+                                       "Partial stock retains its extreme");
             double total = 0.;
             for (const auto& share : sample.shares) {
                 total += share.massKilograms;
@@ -115,7 +137,7 @@ void checkThinStock(int& failures) {
                 sum += mass({{radius, north, east}, axes, .25});
             }
         }
-        // At 0.1 nm, binary64 rounding in the local metre-scale coordinates is significant.
+        // At sub-nanometre overlaps, binary64 rounding in the local metre-scale coordinates is significant.
         requireSimulationNear(failures, "Partitioned stock", sum, 1., overlap < 1.e-9 ? 5.e-7 : 1.e-9, "kg");
     }
 }
@@ -132,6 +154,7 @@ void checkStates(int& failures) {
     const auto unresolved = sampleMaterial(inventory, {}, cube).value();
     requireSimulationCondition(failures,
                                unresolved.shares[0].region.state == MaterialState::Separate &&
+                                   unresolved.shares[0].region.unlocatedStock == middle &&
                                    unresolved.shares[0].region.owners.empty() && unresolved.components.empty(),
                                "Unlocated separate owners");
     MaterialLayout layout{{}, axes, {{0}}, {{{0., 0., 0.}, .125, {{1, 2}, 0}}}};
@@ -162,6 +185,7 @@ int runMaterialLayoutTests() {
     checkStates(failures);
     checkThinStock(failures);
     checkDecimalWalls(failures);
+    checkTangentExtreme(failures);
     return failures;
 }
 } // namespace derivean::simulation::test

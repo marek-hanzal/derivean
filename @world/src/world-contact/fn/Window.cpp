@@ -90,6 +90,27 @@ FacePolygon section(const ContactWindow& window, const MetricCube& cube, CutPlan
     return face;
 }
 
+namespace {
+// A face, edge or point lies on at least one active plane throughout. Test the
+// span along every plane normal instead of treating all small volumes as empty.
+// A small spherical remnant can sit inside a full-dimensional clipping window.
+bool hasInterior(const ContactWindow& window, const MetricCube& cube) {
+    std::vector<double> clearance(window.planes.size());
+    for (const auto& wall : window.planes) {
+        const auto polygon = section(window, cube, wall);
+        for (std::size_t vertex = 0; vertex < polygon.count; ++vertex) {
+            for (std::size_t index = 0; index < window.planes.size(); ++index) {
+                const auto& plane = window.planes[index];
+                const double distance =
+                    plane.distanceMeters - computeDotProduct(plane.normal, polygon.vertices[vertex]);
+                clearance[index] = std::max(clearance[index], distance);
+            }
+        }
+    }
+    return std::ranges::min(clearance) > projectionRoundoff * cube.edgeMeters;
+}
+} // namespace
+
 double windowVolume(const ContactWindow& window, const MetricCube& cube) {
     double volume = 0.;
     const double tolerance = 1.e-13 * cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
@@ -120,6 +141,9 @@ double windowVolume(const ContactWindow& window, const MetricCube& cube) {
                 volume -= capIntegral(face, *window.upper, distance, tolerance);
             }
         }
+    }
+    if (std::abs(volume) <= tolerance && !hasInterior(window, cube)) {
+        return 0.;
     }
     return volume;
 }

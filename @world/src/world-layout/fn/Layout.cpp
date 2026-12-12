@@ -159,6 +159,9 @@ MaterialRegion regionOf(const MaterialView& view, const MaterialFill* fill) {
         }
     } else {
         region.state = view.state;
+        if (view.state == MaterialState::Separate) {
+            region.unlocatedStock = view.owner;
+        }
         if (view.state == MaterialState::Single || view.state == MaterialState::Mixture) {
             for (std::size_t index = 0; index < view.portions.size(); ++index) {
                 region.owners.push_back({view.owner, index});

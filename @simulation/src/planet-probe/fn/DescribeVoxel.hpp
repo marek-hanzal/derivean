@@ -21,6 +21,9 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
              {"specificEnthalpyJoulesPerKilogram", world::enthalpyJoules(balance) / world::massKilograms(balance)}});
     }
     nlohmann::json result{{"state", materialStateName(region.state)}, {"owners", std::move(owners)}};
+    if (region.unlocatedStock) {
+        result["unlocatedStock"] = describeAddress(*region.unlocatedStock);
+    }
     if (region.poreHost) {
         result["poreHost"] = {{"volume", describeAddress(region.poreHost->volume)},
                               {"ordinal", region.poreHost->ordinal}};
