@@ -43,7 +43,10 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "incident solar irradiance (W/m²) and energy (J/m²) integrated over the last committed interval "
             "before atmosphere or eclipses. Energy and solarEnergyIntervalSeconds are null at initialization, "
             "on reset and after steps longer than one mean solar day measured at the start of the step. "
-            "magmaOcean reports initial silicate mass, enthalpy and mass-weighted mean potential temperature. "
+            "liquidCore, magmaOcean and atmosphere report initial elementMassesKilograms. The probe reports local "
+            "magma composition. magmaOcean includes silicate mass, enthalpy and mass-weighted mean potential "
+            "temperature. Atmospheric partial pressures are in Pa. Equilibration temperature and the "
+            "log10 oxygen fugacity offset from iron-wüstite describe the initial partition. "
             "These initial conditions persist without cooling. Surface temperature, relief evolution and "
             "tectonics have no model yet. "
             "Sun distance and normal irradiance are geocentric. The reference flux is at one astronomical unit. "
@@ -67,7 +70,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     .benchmark = session.benchmark,
                     .probedCell = probed,
                     .grid = *session.planetState.grid,
-                    .magmaOcean = *session.planetState.magmaOcean,
+                    .materials = *session.planetState.materials,
                     .solarEnergyIntervalSeconds = readSolarEnergyIntervalSeconds(session.planetState),
                     .launchMode = session.launchMode,
                     .sessionStage = sessionStage,

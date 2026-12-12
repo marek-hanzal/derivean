@@ -4,11 +4,11 @@
 #include "sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
-#include <memory>
+#include <optional>
 
 namespace derivean::simulation::magma {
 
-[[nodiscard]] std::shared_ptr<const MagmaOcean> initializeMagmaOcean(const sphere::VoronoiSphereGrid& grid,
-                                                                     std::uint64_t seed);
+[[nodiscard]] std::optional<MagmaOcean> initializeMagmaOcean(const sphere::VoronoiSphereGrid& grid, std::uint64_t seed,
+                                                             const chemistry::ElementMasses& elements);
 
 } // namespace derivean::simulation::magma

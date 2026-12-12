@@ -1,7 +1,7 @@
 #pragma once
 
 #include "magma/constant/InitialSilicate.hpp"
-#include "magma/schema/MagmaOceanCell.hpp"
+#include "magma/schema/ReferenceSilicatePhase.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,8 +12,8 @@ namespace derivean::simulation::magma {
 // Reference enthalpy vanishes at the solidus. Invert h = c (T - Ts) + L f,
 // using the linear equilibrium melt fraction of Nikolaou et al. (2019),
 // equation 1. This is a material law at the reference pressure only.
-[[nodiscard]] inline std::optional<MagmaOceanCell> evaluateReferenceSilicate(double silicateMassKilograms,
-                                                                             double enthalpyJoules) noexcept {
+[[nodiscard]] inline std::optional<ReferenceSilicatePhase> evaluateReferenceSilicate(double silicateMassKilograms,
+                                                                                     double enthalpyJoules) noexcept {
     if (!std::isfinite(silicateMassKilograms) || silicateMassKilograms <= 0.0 || !std::isfinite(enthalpyJoules)) {
         return std::nullopt;
     }
@@ -28,7 +28,7 @@ namespace derivean::simulation::magma {
     if (!std::isfinite(temperatureKelvin) || temperatureKelvin <= 0.0) {
         return std::nullopt;
     }
-    return MagmaOceanCell{silicateMassKilograms, enthalpyJoules, temperatureKelvin, meltFraction};
+    return ReferenceSilicatePhase{temperatureKelvin, meltFraction};
 }
 
 } // namespace derivean::simulation::magma

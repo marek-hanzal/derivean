@@ -99,8 +99,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Inspect a confirmed Voronoi cell by index or coordinates, including area and shared edges. "
             "The cell and its neighbors report cell-mean solar irradiance (W/m²) and last-step energy (J/m²) "
             "before atmosphere or eclipses. Solar energy is null when solarEnergyIntervalSeconds is null. "
-            "Initial magma readings include silicate mass (kg), enthalpy (J), potential temperature (K) and melt "
-            "fraction (0 to 1). The model has no cooling or surface temperature.",
+            "Initial magma readings include elementMassesKilograms, silicate mass (kg), enthalpy (J), "
+            "potential temperature (K) and melt fraction (0 to 1). The model has no cooling or surface temperature.",
             {{"cellIndex",
               {{"type", "integer"},
                {"minimum", 0},
@@ -139,8 +139,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Compute area-weighted statistics (minimum, mean, maximum, standard deviation, and percentiles) and return "
             "up to 32 ranked authoritative Voronoi cells for one cell field on the latest confirmed "
             "snapshot. Supports optional value bounds and limit=0 for statistics only. Solar energy queries fail "
-            "when game_get_state reports null solarEnergyIntervalSeconds. Use game_get_state.magmaOcean for "
-            "planet-wide mass and enthalpy totals.",
+            "when game_get_state reports null solarEnergyIntervalSeconds. Ranked cells include initial magma "
+            "elementMassesKilograms. Use game_get_state.magmaOcean for mass and enthalpy totals.",
             {
                 {"field",
                  {{"type", "string"},

@@ -2,6 +2,7 @@
 
 #include "eclipse-hud/constant/EclipseNames.hpp"
 #include "lunar-hud/constant/LunarPhaseNames.hpp"
+#include "material-mcp/fn/BuildMaterialReadings.hpp"
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
@@ -12,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <limits>
+#include <numeric>
 #include <string>
 
 namespace derivean::application {
@@ -27,6 +29,9 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const char* orbitSource = orbit.source == Source::La2004     ? "la2004"
                               : orbit.source == Source::Boundary ? "la2004-boundary"
                                                                  : "prescribed";
+    const auto& liquidCore = input.materials.liquidCore;
+    const auto& atmosphere = input.materials.atmosphere;
+    const auto& magmaOcean = input.materials.magmaOcean;
     const auto& moon = input.skyObservation.moon;
     const auto& lunarPosition = input.astronomy.moon.earthCenteredPositionMeters;
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);
@@ -44,11 +49,28 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"meanCellSpacingKilometers", input.grid.meanCellSpacingKilometers},
         {"totalSurfaceAreaSquareMeters", input.grid.totalSurfaceAreaSquareMeters},
         {"solarEnergyIntervalSeconds", input.solarEnergyIntervalSeconds},
+        {"liquidCore", {
+            {"initialStateOnly", true},
+            {"massKilograms", std::accumulate(liquidCore.begin(), liquidCore.end(), 0.0)},
+            {"elementMassesKilograms", buildElementMassReadings(liquidCore)},
+        }},
+        {"atmosphere", {
+            {"initialStateOnly", true},
+            {"massKilograms", std::accumulate(atmosphere.elements.begin(), atmosphere.elements.end(), 0.0)},
+            {"elementMassesKilograms", buildElementMassReadings(atmosphere.elements)},
+            {"surfacePressurePascals", atmosphere.surfacePressurePascals},
+            {"partialPressuresPascals", buildNamedMaterialReadings(simulation::atmosphere::gasNames,
+                                                                    atmosphere.partialPressuresPascals)},
+            {"meanMolarMassKilogramsPerMole", atmosphere.meanMolarMassKilogramsPerMole},
+            {"equilibrationTemperatureKelvin", atmosphere.equilibrationTemperatureKelvin},
+            {"oxygenFugacityOffsetLog10", atmosphere.oxygenFugacityOffsetLog10},
+        }},
         {"magmaOcean", {
             {"initialStateOnly", true},
-            {"silicateMassKilograms", input.magmaOcean.silicateMassKilograms},
-            {"enthalpyJoules", input.magmaOcean.enthalpyJoules},
-            {"meanPotentialTemperatureKelvin", input.magmaOcean.meanPotentialTemperatureKelvin},
+            {"elementMassesKilograms", buildElementMassReadings(magmaOcean.elements)},
+            {"silicateMassKilograms", magmaOcean.silicateMassKilograms},
+            {"enthalpyJoules", magmaOcean.enthalpyJoules},
+            {"meanPotentialTemperatureKelvin", magmaOcean.meanPotentialTemperatureKelvin},
         }},
         {"phase", calendar ? "live" : "generation"},
         {"sessionStage", std::string(planetSessionStageName(input.sessionStage))},
@@ -92,6 +114,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"incidentSolarIrradianceWattsPerSquareMeter", input.probedCell.incidentSolarIrradianceWattsPerSquareMeter},
             {"incidentSolarEnergyJoulesPerSquareMeter", input.probedCell.incidentSolarEnergyJoulesPerSquareMeter},
             {"silicateMassKilograms", input.probedCell.silicateMassKilograms},
+            {"elementMassesKilograms", buildElementMassReadings(magmaOcean.cells[input.probedCell.gridCellIndex].elements)},
             {"enthalpyJoules", input.probedCell.enthalpyJoules},
             {"potentialTemperatureKelvin", input.probedCell.potentialTemperatureKelvin},
             {"meltFraction", input.probedCell.meltFraction},

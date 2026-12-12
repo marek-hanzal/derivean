@@ -118,7 +118,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.surfaceMap = render::world::buildPlanetSurfaceMap(
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
         session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
-        session.planetState.magmaOcean.get());
+        &session.planetState.materials->magmaOcean);
     if (inspector.visible()) {
         inspector.publishPlanetSize(planetSurfaceRadiusMeters);
     }

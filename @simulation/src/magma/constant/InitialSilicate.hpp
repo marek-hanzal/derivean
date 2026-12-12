@@ -3,7 +3,7 @@
 namespace derivean::simulation::magma {
 
 // Šrámek et al. (2013), table 3a. Adopt the bulk silicate Earth inventory
-// before separating out any crust. No core mass enters this reservoir.
+// before degassing or separating out any crust. Excludes core mass.
 inline constexpr double bulkSilicateMassKilograms = 4.0301e24;
 
 // CHILI §4.4.1 (GOOEY) motivates the scale. The mean potential temperature

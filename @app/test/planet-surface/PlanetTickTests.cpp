@@ -24,11 +24,15 @@ bool verifyIndependentPlayer() {
     session.playerWorker = &playerWorker;
     session.launchMode = PlanetLaunchMode::GenerationInspector;
     session.planetState = initializePlanet().value();
-    const auto initialOcean = session.planetState.magmaOcean;
+    const auto initialMaterials = session.planetState.materials;
+    if (!initialMaterials) {
+        return false;
+    }
     session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::MagmaTemperature;
     session.surfaceMap = render::world::buildPlanetSurfaceMap(
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
-        session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter, initialOcean.get());
+        session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
+        &initialMaterials->magmaOcean);
     const auto initialTemperature = session.surfaceMap.magmaTemperature.values;
     const auto initialMelt = session.surfaceMap.meltFraction.values;
     const auto initialVisualRevision = session.surfaceMap.visualRevision;
@@ -88,8 +92,9 @@ bool verifyIndependentPlayer() {
     const auto stopped = session.explorer;
     const auto stoppedAt = session.motion.confirmed;
     if (requestPlanetAdvance(session, 100'000'000.0 * simulation::chronology::secondsPerJulianYear) ||
-        !drainPlanet(session) || session.planetState.incidentSolarEnergy || !initialOcean ||
-        session.planetState.magmaOcean != initialOcean || session.surfaceMap.visualRevision != initialVisualRevision ||
+        !drainPlanet(session) || session.planetState.incidentSolarEnergy ||
+        session.planetState.materials != initialMaterials ||
+        session.surfaceMap.visualRevision != initialVisualRevision ||
         session.surfaceMap.magmaTemperature.values != initialTemperature ||
         session.surfaceMap.meltFraction.values != initialMelt || !session.surfaceMap.solarEnergy.values.empty() ||
         !session.surfaceMap.solarEnergy.colors.empty()) {

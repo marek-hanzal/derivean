@@ -83,7 +83,7 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     BoxesSeparated&& boxesSeparatedVertically) {
     constexpr double radiusMeters = simulation::planet::planetReferenceRadiusMeters;
     const auto planet = simulation::planet::initializePlanet({.seed = reading.seed});
-    if (!planet || !planet->grid || !planet->magmaOcean || planet->grid->totalCellCount != 10'242U) {
+    if (!planet || !planet->grid || !planet->materials || planet->grid->totalCellCount != 10'242U) {
         return false;
     }
 
@@ -96,7 +96,7 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     reading.probedCell =
         buildProbedPlanetCell({direction.coordinateX, direction.coordinateY, direction.coordinateZ}, *planet);
     const auto map = render::world::buildPlanetSurfaceMap(
-        planet->grid, 1U, 1U, 1U, planet->incidentSolarIrradianceWattsPerSquareMeter, planet->magmaOcean.get());
+        planet->grid, 1U, 1U, 1U, planet->incidentSolarIrradianceWattsPerSquareMeter, &planet->materials->magmaOcean);
     if (map.grid != planet->grid || map.cellArea.values.size() != grid.totalCellCount ||
         reading.probedCell.gridCellIndex != selectedCell ||
         std::abs(map.cellArea.values[selectedCell] - reading.probedCell.gridCellAreaSquareKilometers) > 1.0e-9) {
@@ -130,7 +130,8 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     const bool resolutionSeparated =
         boxesSeparatedVertically(*element("next-planet-seed"), *element("planet-grid-level-high-detail"));
     if (!nativeGridVisible || !resolutionSeparated ||
-        !verifyInitialMagmaLayers(hud, *context, map, *planet->magmaOcean, selectedCell, element, clickElement) ||
+        !verifyInitialMagmaLayers(hud, *context, map, planet->materials->magmaOcean, selectedCell, element,
+                                  clickElement) ||
         !clickElement("previous-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Previous ||
         !clickElement("next-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Next) {
         return false;

@@ -80,16 +80,16 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             fieldValue = state.incidentSolarEnergy->joulesPerSquareMeter[cellIndex];
             break;
         case PlanetCellQueryField::SilicateMassKilograms:
-            fieldValue = state.magmaOcean->cells[cellIndex].silicateMassKilograms;
+            fieldValue = state.materials->magmaOcean.cells[cellIndex].silicateMassKilograms;
             break;
         case PlanetCellQueryField::EnthalpyJoules:
-            fieldValue = state.magmaOcean->cells[cellIndex].enthalpyJoules;
+            fieldValue = state.materials->magmaOcean.cells[cellIndex].enthalpyJoules;
             break;
         case PlanetCellQueryField::PotentialTemperatureKelvin:
-            fieldValue = state.magmaOcean->cells[cellIndex].potentialTemperatureKelvin;
+            fieldValue = state.materials->magmaOcean.cells[cellIndex].potentialTemperatureKelvin;
             break;
         case PlanetCellQueryField::MeltFraction:
-            fieldValue = state.magmaOcean->cells[cellIndex].meltFraction;
+            fieldValue = state.materials->magmaOcean.cells[cellIndex].meltFraction;
             break;
         default:
             return {{}, std::string("Unsupported cell query field.")};

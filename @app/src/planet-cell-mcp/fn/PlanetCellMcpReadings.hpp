@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "material-mcp/fn/BuildMaterialReadings.hpp"
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet/schema/PlanetState.hpp"
 
@@ -17,7 +18,7 @@ namespace derivean::application {
     if (state.incidentSolarIrradianceWattsPerSquareMeter.size() != state.grid->totalCellCount) {
         return "Cell irradiance unavailable for the active grid.";
     }
-    if (!state.magmaOcean || state.magmaOcean->cells.size() != state.grid->totalCellCount) {
+    if (!state.materials || state.materials->magmaOcean.cells.size() != state.grid->totalCellCount) {
         return "Magma ocean unavailable for the active grid.";
     }
     return nullptr;
@@ -27,7 +28,7 @@ namespace derivean::application {
                                                                std::uint32_t cellIndex) {
     const auto& grid = *state.grid;
     const auto coordinates = simulation::sphere::computeGeographicCoordinatesDegrees(grid.cellDirections[cellIndex]);
-    const auto& magma = state.magmaOcean->cells[cellIndex];
+    const auto& magma = state.materials->magmaOcean.cells[cellIndex];
     return {
         {"cellIndex", cellIndex},
         {"latitudeDegrees", coordinates.latitudeDegrees},
@@ -36,6 +37,7 @@ namespace derivean::application {
         {"incidentSolarIrradianceWattsPerSquareMeter", state.incidentSolarIrradianceWattsPerSquareMeter[cellIndex]},
         {"incidentSolarEnergyJoulesPerSquareMeter", readIncidentSolarEnergyJoulesPerSquareMeter(state, cellIndex)},
         {"silicateMassKilograms", magma.silicateMassKilograms},
+        {"elementMassesKilograms", buildElementMassReadings(magma.elements)},
         {"enthalpyJoules", magma.enthalpyJoules},
         {"potentialTemperatureKelvin", magma.potentialTemperatureKelvin},
         {"meltFraction", magma.meltFraction},

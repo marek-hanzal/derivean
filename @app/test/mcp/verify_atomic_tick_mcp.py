@@ -18,7 +18,7 @@ def verify_atomic_ticks(binary):
             assert queued["acceptedTicks"] == number and queued["targetSeconds"] == number * duration
             if queued["status"] == "computing":
                 assert queued["completedTicks"] == number - 1
-                for field in ("snapshotRevision", "elapsedClock", "sun", "moon", "magmaOcean"):
+                for field in ("snapshotRevision", "elapsedClock", "sun", "moon", "magmaOcean", "liquidCore", "atmosphere"):
                     assert queued[field] == previous[field]
             current = client.await_step()
             assert current["status"] == "ready" and current["running"] is False
@@ -26,7 +26,8 @@ def verify_atomic_ticks(binary):
             assert current["acceptedTicks"] == current["completedTicks"] == number
             assert current["elapsedSeconds"] == current["targetSeconds"] == number * duration
             assert current["sun"]["directionUnit"] != previous["sun"]["directionUnit"]
-            assert current["magmaOcean"] == previous["magmaOcean"]
+            for field in ("magmaOcean", "liquidCore", "atmosphere"):
+                assert current[field] == previous[field]
             again = client.call("game_get_state")
             for field in ("snapshotRevision", "elapsedClock", "sun", "moon"):
                 assert again[field] == current[field]
@@ -39,7 +40,7 @@ def verify_atomic_ticks(binary):
         client.call("game_step", {"seconds": 2 * duration})
         direct = client.await_step()
         assert direct["status"] == "ready" and direct["completedTicks"] == 1
-        for field in ("elapsedClock", "sun", "moon", "eclipse", "magmaOcean"):
+        for field in ("elapsedClock", "sun", "moon", "eclipse", "magmaOcean", "liquidCore", "atmosphere"):
             assert direct[field] == previous[field]
         client.call("game_set_view", {"projection": "globe"})
         globe = client.call("game_get_state")

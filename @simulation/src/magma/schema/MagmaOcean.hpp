@@ -10,6 +10,7 @@ namespace derivean::simulation::magma {
 // computed from the actual cells and use silicate mass as the weight.
 struct MagmaOcean {
     std::vector<MagmaOceanCell> cells;
+    chemistry::ElementMasses elements{};
     double silicateMassKilograms = 0.0;
     double enthalpyJoules = 0.0;
     double meanPotentialTemperatureKelvin = 0.0;

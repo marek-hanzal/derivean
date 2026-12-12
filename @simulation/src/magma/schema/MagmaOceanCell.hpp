@@ -1,14 +1,17 @@
 #pragma once
 
+#include "chemistry/schema/ElementMasses.hpp"
+
 namespace derivean::simulation::magma {
 
-// A column of bulk silicate. The last two values are diagnostics of the
-// reference-pressure enthalpy, never independent reservoirs.
+// Mass includes dissolved elements. Temperature and melt fraction are
+// diagnostics of the reference-pressure enthalpy.
 struct MagmaOceanCell {
     double silicateMassKilograms = 0.0;
     double enthalpyJoules = 0.0;
     double potentialTemperatureKelvin = 0.0;
     double meltFraction = 0.0;
+    chemistry::ElementMasses elements{};
 };
 
 } // namespace derivean::simulation::magma

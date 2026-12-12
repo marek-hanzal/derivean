@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <numeric>
 
 namespace derivean::simulation::magma {
 namespace {
@@ -22,7 +23,8 @@ math::Vector3Double dipoleDirection(std::uint64_t seed) noexcept {
 
 } // namespace
 
-std::shared_ptr<const MagmaOcean> initializeMagmaOcean(const sphere::VoronoiSphereGrid& grid, std::uint64_t seed) {
+std::optional<MagmaOcean> initializeMagmaOcean(const sphere::VoronoiSphereGrid& grid, std::uint64_t seed,
+                                               const chemistry::ElementMasses& elements) {
     // At every depth the coldest scenario adiabat must clear the liquidus.
     // 3337 K bounds the maximum of the pressure-dependent fit. See
     // docs/architecture.md, Initial magma ocean. Outside this regime a
@@ -40,8 +42,14 @@ std::shared_ptr<const MagmaOcean> initializeMagmaOcean(const sphere::VoronoiSphe
         return {};
     }
     const auto axis = dipoleDirection(seed);
-    auto ocean = std::make_shared<MagmaOcean>();
-    ocean->cells.reserve(count);
+    if (!std::ranges::all_of(elements, [](double mass) {
+            return std::isfinite(mass) && mass >= 0.0;
+        })) {
+        return {};
+    }
+    const double meltMass = std::accumulate(elements.begin(), elements.end(), 0.0);
+    MagmaOcean ocean;
+    ocean.cells.reserve(count);
     double weightedTemperature = 0.0;
     for (std::size_t index = 0; index < count; ++index) {
         const double cellArea = grid.cellAreasSquareMeters[index];
@@ -55,25 +63,38 @@ std::shared_ptr<const MagmaOcean> initializeMagmaOcean(const sphere::VoronoiSphe
         if (!(std::abs(projection) <= 1.0)) {
             return {};
         }
-        const double mass = bulkSilicateMassKilograms * (cellArea / area);
+        // One well-mixed liquid. Each polygon receives its physical share,
+        // including the retained dissolved volatiles.
+        const double areaFraction = cellArea / area;
+        chemistry::ElementMasses local{};
+        for (std::size_t element = 0; element < elements.size(); ++element) {
+            local[element] = elements[element] * areaFraction;
+            ocean.elements[element] += local[element];
+        }
+        const double mass = std::accumulate(local.begin(), local.end(), 0.0);
         const double enthalpy = mass * (meanEnthalpyJoulesPerKilogram + amplitudeJoulesPerKilogram * projection);
-        const auto cell = evaluateReferenceSilicate(mass, enthalpy);
-        if (!cell) {
+        const auto phase = evaluateReferenceSilicate(mass, enthalpy);
+        if (!phase) {
             return {};
         }
-        ocean->cells.push_back(*cell);
-        ocean->silicateMassKilograms += mass;
-        ocean->enthalpyJoules += enthalpy;
-        weightedTemperature += mass * cell->potentialTemperatureKelvin;
+        ocean.cells.push_back({mass, enthalpy, phase->potentialTemperatureKelvin, phase->meltFraction, local});
+        ocean.silicateMassKilograms += mass;
+        ocean.enthalpyJoules += enthalpy;
+        weightedTemperature += mass * phase->potentialTemperatureKelvin;
     }
-    ocean->meanPotentialTemperatureKelvin = weightedTemperature / ocean->silicateMassKilograms;
+    ocean.meanPotentialTemperatureKelvin = weightedTemperature / ocean.silicateMassKilograms;
     // Refuse inconsistent geometry or inventory. Never adjust a cell to
     // repair a failed conservation check.
     constexpr double relativeTolerance = 1.0e-11;
-    constexpr double targetEnthalpy = bulkSilicateMassKilograms * meanEnthalpyJoulesPerKilogram;
-    if (!(std::abs(ocean->silicateMassKilograms / bulkSilicateMassKilograms - 1.0) <= relativeTolerance) ||
-        !(std::abs(ocean->enthalpyJoules / targetEnthalpy - 1.0) <= relativeTolerance) ||
-        !std::isfinite(ocean->meanPotentialTemperatureKelvin)) {
+    for (std::size_t element = 0; element < elements.size(); ++element) {
+        if (!(std::abs(ocean.elements[element] - elements[element]) <= relativeTolerance * elements[element])) {
+            return {};
+        }
+    }
+    const double targetEnthalpy = meltMass * meanEnthalpyJoulesPerKilogram;
+    if (!(std::abs(ocean.silicateMassKilograms / meltMass - 1.0) <= relativeTolerance) ||
+        !(std::abs(ocean.enthalpyJoules / targetEnthalpy - 1.0) <= relativeTolerance) ||
+        !std::isfinite(ocean.meanPotentialTemperatureKelvin)) {
         return {};
     }
     return ocean;
