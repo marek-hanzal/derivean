@@ -27,6 +27,9 @@ double occupiedVolume(const WorldGrid& grid, const MaterialLayout& layout, const
     if (patch.edgeMeters < cube.edgeMeters) {
         const auto local = enclosingCube(layout, patch);
         auto inside = cellWindow(grid, local, root);
+        if (root.block != centerBlock && !inside.lower) {
+            return 0.;
+        }
         const auto offset = subtractVectors(local.centerMeters, cube.centerMeters);
         for (auto plane : window.planes) {
             plane.distanceMeters -= computeDotProduct(offset, plane.normal);
@@ -46,6 +49,8 @@ double occupiedVolume(const WorldGrid& grid, const MaterialLayout& layout, const
 
 bool split(std::vector<SpatialPiece>& pieces, const MaterialInventory& inventory, const MetricCube& cube,
            std::span<const CutPlane> walls, PartPatchAddress address, const MaterialView& view) {
+    const double roundoff =
+        256. * std::numeric_limits<double>::epsilon() * cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
     const auto count = pieces.size();
     for (std::size_t index = 0; index < count; ++index) {
         auto& candidate = pieces[index];
@@ -76,10 +81,10 @@ bool split(std::vector<SpatialPiece>& pieces, const MaterialInventory& inventory
         const auto& layout = inventory.movingParts.at(address.part).layout;
         const auto overlap =
             occupiedVolume(*inventory.grid, layout, layout.patches.at(address.patch), cube, view.owner, window, walls);
-        if (!std::isfinite(overlap) || overlap < 0.) {
+        if (!std::isfinite(overlap) || overlap < -roundoff) {
             return false;
         }
-        if (!overlap) {
+        if (overlap <= 0.) {
             continue;
         }
 
@@ -92,7 +97,7 @@ bool split(std::vector<SpatialPiece>& pieces, const MaterialInventory& inventory
             const CutPlane opposite{scaleVector(wall.normal, -1.), -wall.distanceMeters};
             restrictWindow(exterior, opposite);
             const auto outside = windowVolume(exterior, cube);
-            if (!std::isfinite(outside) || outside < 0.) {
+            if (!std::isfinite(outside) || outside < -roundoff) {
                 return false;
             }
             if (outside > 0.) {

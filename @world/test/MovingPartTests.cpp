@@ -43,6 +43,11 @@ void mechanicalState(int& failures) {
     }
     part.portions.push_back(portion(middle, 2., 5., true));
     part.layout.patches.push_back({{1., 0., 0.}, 1., {{1}}});
+    auto incompatible = part;
+    incompatible.portions[0].portion.balance = makeBalance(6., 30., {0., 6., 0.}).value();
+    incompatible.portions[1].portion.balance = makeBalance(2., 5., {0., -6., 0.}).value();
+    requireSimulationCondition(failures, !assignPart(inventory, first, incompatible),
+                               "Relative motion requires independent frames");
     part.angularMomentumKilogramSquareMetersPerSecond = {0., 0., 17. / 6.};
     requireSimulationCondition(failures, assignPart(inventory, first, part), "Nonuniform two-box distribution");
     const auto motion = partMotion(inventory.movingParts.at(first)).value();
@@ -57,6 +62,17 @@ void mechanicalState(int& failures) {
     requireSimulationNear(failures, "Transformed inertia", rotated.inertiaKilogramSquareMeters[1].coordinateY, 4. / 3.,
                           1.e-13, "kg m^2");
     requireSimulationNear(failures, "Rotated center", rotated.centerOfMassMeters.coordinateY, 1.25, 1.e-14, "m");
+}
+
+void reversedFaces(int& failures) {
+    auto inventory = stock();
+    auto right = unitPart({.5, 0., 0.});
+    right.orientation = {0., {0., 1., 0.}};
+    requireSimulationCondition(failures,
+                               assignMaterial(inventory, middle, {}) &&
+                                   assignPart(inventory, first, unitPart({-.5, 0., 0.})) &&
+                                   assignPart(inventory, second, right) && occupiedBy(inventory, {}, second),
+                               "A reversed local axis keeps one owner at a shared face");
 }
 
 void smallInclusion(int& failures) {
@@ -165,6 +181,7 @@ int runMovingPartTests() {
     int failures = 0;
     mechanicalState(failures);
     smallInclusion(failures);
+    reversedFaces(failures);
     relativeMotion(failures, false);
     relativeMotion(failures, true);
     immersion(failures);

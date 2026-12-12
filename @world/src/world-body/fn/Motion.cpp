@@ -83,6 +83,26 @@ std::optional<Vector3Double> solve(const Tensor& tensor, Vector3Double momentum)
     }
     return Vector3Double{speed[0], speed[1], speed[2]};
 }
+
+// Within one frame the integer shares account for common translation.
+// Spin is accounted for once, in angular momentum about the centre of mass.
+bool commonTranslation(const MovingPart& body, const MaterialBalance& total) {
+    const auto momentum = momentumKilogramMetersPerSecond(total);
+    const auto quantum = std::ldexp(1., -momentumFractionBits);
+    for (const auto& contribution : body.portions) {
+        const auto& balance = contribution.portion.balance;
+        const auto fraction = massKilograms(balance) / massKilograms(total);
+        const auto assigned = momentumKilogramMetersPerSecond(balance);
+        for (int axis = 1; axis <= 3; ++axis) {
+            const double expected = projectAxis(momentum, axis) * fraction;
+            // Allow rounding one share to an integer and projecting counts to binary64.
+            if (std::abs(projectAxis(assigned, axis) - expected) > quantum + projectionRoundoff * std::abs(expected)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
 } // namespace
 
 std::optional<PartMotion> partMotion(const MovingPart& body) {
@@ -111,7 +131,7 @@ std::optional<PartMotion> partMotion(const MovingPart& body) {
             }
         }
     }
-    if (total.mass <= 0 || body.layout.patches.empty()) {
+    if (total.mass <= 0 || body.layout.patches.empty() || !commonTranslation(body, total)) {
         return {};
     }
     const auto mass = massKilograms(total);

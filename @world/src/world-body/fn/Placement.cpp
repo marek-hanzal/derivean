@@ -43,6 +43,9 @@ bool available(const MaterialInventory& inventory, PartIdentity identity, Volume
                const PatchPlanes& walls) {
     using namespace intersection;
     auto window = cellWindow(*inventory.grid, cube, root);
+    if (root.block != centerBlock && !window.lower) {
+        return true;
+    }
     for (const auto& wall : walls) {
         restrictWindow(window, wall);
     }
@@ -83,6 +86,22 @@ bool available(const MaterialInventory& inventory, PartIdentity identity, Volume
     return true;
 }
 
+// The maximum radius of a convex patch is attained at a corner.
+bool insidePlanet(const WorldGrid& grid, const MaterialLayout& layout, const MaterialPatch& patch) {
+    const auto& bounds = patch.boundsMeters;
+    const MaterialFrame frame{layout.originMeters, layout.axes};
+    for (unsigned corner = 0; corner < 8; ++corner) {
+        const auto coordinate = [&](unsigned axis) {
+            return corner & (1u << axis) ? bounds.upper[axis] : bounds.lower[axis];
+        };
+        const auto position = planetPosition(frame, {coordinate(0), coordinate(1), coordinate(2)});
+        if (!(computeVectorLength(position) <= grid.outerRadiusMeters)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool publish(MaterialInventory& inventory, PartIdentity identity, MovingPart part) {
     const auto rotation = unitRotation(part.orientation);
     if (!rotation) {
@@ -98,16 +117,16 @@ bool publish(MaterialInventory& inventory, PartIdentity identity, MovingPart par
     for (std::size_t index = 0; index < layout.patches.size(); ++index) {
         const auto& patch = layout.patches[index];
         const auto cube = enclosingCube(layout, patch);
-        const auto result = intersectCube(*inventory.grid, {}, cube);
-        if (!result || result->outsideCubicMeters > 0. || result->parts.empty()) {
+        const auto roots = candidateRoots(*inventory.grid, cube);
+        if (roots.empty() || !insidePlanet(*inventory.grid, layout, patch)) {
             return false;
         }
         const auto planes = patchPlanes(layout, patch, cube.centerMeters);
-        for (const auto& root : result->parts) {
-            if (!available(inventory, identity, root.address, cube, planes)) {
+        for (const auto& root : roots) {
+            if (!available(inventory, identity, root, cube, planes)) {
                 return false;
             }
-            touched[root.address].push_back({identity, index});
+            touched[root].push_back({identity, index});
         }
     }
     // Stage both new and vacated roots. Unrelated parts never need reindexing.

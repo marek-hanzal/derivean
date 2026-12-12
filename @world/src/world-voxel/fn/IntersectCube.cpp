@@ -105,7 +105,41 @@ bool visit(const WorldGrid& grid, const VolumePartition& partition, const Metric
     return true;
 }
 
+bool visitRoots(const WorldGrid& grid, const MetricCube& cube, const auto& visitor) {
+    for (std::uint32_t block = 0; block <= centerBlock; ++block) {
+        const auto bounds = candidateBounds(grid, cube, block);
+        if (!bounds) {
+            continue;
+        }
+        const auto start = [&](unsigned axis) {
+            return static_cast<std::uint32_t>(bounds->lower[axis]);
+        };
+        for (auto first = start(0); first < bounds->upper[0]; ++first) {
+            for (auto second = start(1); second < bounds->upper[1]; ++second) {
+                for (auto third = start(2); third < bounds->upper[2]; ++third) {
+                    if (!visitor(VolumeAddress{block, {first, second, third}}, *bounds)) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
+
+std::vector<VolumeAddress> candidateRoots(const WorldGrid& grid, const MetricCube& cube) {
+    std::vector<VolumeAddress> roots;
+    if (validCube(cube) && std::sqrt(3.) * cube.edgeMeters < grid.centerHalfWidthMeters && grid.panelWidth &&
+        grid.sphericalRadiiMeters.size() >= 2) {
+        visitRoots(grid, cube, [&](VolumeAddress address, const VolumeBounds&) {
+            roots.push_back(address);
+            return true;
+        });
+    }
+    return roots;
+}
 
 std::optional<VoxelIntersection> intersectCube(const WorldGrid& grid, const VolumePartition& partition,
                                                const MetricCube& cube) {
@@ -123,23 +157,10 @@ std::optional<VoxelIntersection> intersectCube(const WorldGrid& grid, const Volu
     if (outside > roundoff) {
         result.outsideCubicMeters = outside;
     }
-    for (std::uint32_t block = 0; block <= centerBlock; ++block) {
-        const auto bounds = candidateBounds(grid, cube, block);
-        if (!bounds) {
-            continue;
-        }
-        const auto start = [&](unsigned axis) {
-            return static_cast<std::uint32_t>(bounds->lower[axis]);
-        };
-        for (auto first = start(0); first < bounds->upper[0]; ++first) {
-            for (auto second = start(1); second < bounds->upper[1]; ++second) {
-                for (auto third = start(2); third < bounds->upper[2]; ++third) {
-                    if (!visit(grid, partition, cube, {block, {first, second, third}}, *bounds, roundoff, result)) {
-                        return {};
-                    }
-                }
-            }
-        }
+    if (!visitRoots(grid, cube, [&](VolumeAddress address, const VolumeBounds& bounds) {
+            return visit(grid, partition, cube, address, bounds, roundoff, result);
+        })) {
+        return {};
     }
     std::ranges::sort(result.parts, {}, &VoxelPart::address);
     double sum = result.outsideCubicMeters;

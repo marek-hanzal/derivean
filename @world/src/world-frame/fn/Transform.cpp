@@ -27,6 +27,11 @@ MaterialFrame bodyFrame(Vector3Double originMeters, Quaternion unit) {
         const auto twice = scaleVector(computeCrossProduct(unit.vector, axis), 2.);
         axis = addVectors(axis, addVectors(scaleVector(twice, unit.scalar), computeCrossProduct(unit.vector, twice)));
     }
+    // Restore orthogonality lost to rounding before composing frame changes.
+    auto& axes = result.axes;
+    axes[0] = normalizeVector(axes[0]);
+    axes[2] = normalizeVector(computeCrossProduct(axes[0], axes[1]));
+    axes[1] = normalizeVector(computeCrossProduct(axes[2], axes[0]));
     return result;
 }
 } // namespace derivean::world

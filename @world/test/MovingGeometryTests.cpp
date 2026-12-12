@@ -1,6 +1,7 @@
 #include "SpatialFixture.hpp"
 #include "world-body/fn/Ownership.hpp"
 #include "world-body/fn/Placement.hpp"
+#include "world-body/fn/ReadFrame.hpp"
 
 namespace derivean::simulation::test {
 namespace {
@@ -59,6 +60,70 @@ void cavity(int& failures) {
         requireSimulationNear(failures, "Shell, vein and contents", mass, 29., 1.e-10, "kg");
         requireSimulationNear(failures, "Energy across frames", energy, 60., 1.e-10, "J");
     }
+}
+
+void narrowCorner(int& failures) {
+    auto inventory = stock(2);
+    const auto crossed = intersectCube(*inventory.grid, {}, {{0., 3., 3.}, axes, 4.}).value();
+    for (const auto& root : crossed.parts) {
+        requireSimulationCondition(failures, assignMaterial(inventory, root.address, {}), "Free space at a join");
+    }
+    auto frame = bodyFrame({}, unitRotation(rotation).value());
+    frame.originMeters = {1.e-5 - planetVector(frame, {.5, -.5, -.5}).coordinateX, 3., 3.};
+    const auto point = planetPosition(frame, {.5 - 2.5e-6, -.5 + 2.5e-6, -.5 + 2.5e-6});
+    const VolumeAddress origin{centerBlock, {0, 1, 1}};
+    MovingPart part{{portion(origin)}, {frame.originMeters, axes, {}, {{{}, 1., {{0}}}}}, rotation, {}};
+    requireSimulationCondition(failures,
+                               assignPart(inventory, shell, part) &&
+                                   materialAtPoint(inventory, point).owners == std::vector{PortionAddress{shell, 0}},
+                               "A corner enters a second root below the large probe volume threshold");
+    const auto probe = sampleMaterial(inventory, {}, {point, axes, 1.e-6}).value();
+    requireSimulationCondition(failures,
+                               probe.shares.size() == 1 && probe.shares[0].region == materialAtPoint(inventory, point),
+                               "Microscopic probe resolves the whole corner");
+    part.layout.originMeters = point;
+    part.layout.patches.front().edgeMeters = 1.e-6;
+    part.orientation = {};
+    requireSimulationCondition(failures, !assignPart(inventory, contents, part), "No stock inside the occupied corner");
+}
+
+void curvedBoundary(int& failures) {
+    const Vector3Double position{radius, 0., 0.};
+    const MetricCube probe{position, axes, 4.};
+    auto empty = stock();
+    const auto roots = intersectCube(*empty.grid, {}, probe).value();
+    for (const auto& root : roots.parts) {
+        requireSimulationCondition(failures, assignMaterial(empty, root.address, {}), "Open spherical boundary");
+    }
+    MovingPart part{{portion(roots.parts.front().address, 6.)}, {position, axes, {}, {}}, {}, {}};
+    for (double across : {-.5, .5}) {
+        for (double up : {-.5, .5}) {
+            for (double depth : {-.5, .5}) {
+                part.layout.patches.push_back({{across, up, depth}, 1., {{0}}});
+            }
+        }
+    }
+    for (const auto& orientation : {rotation, Quaternion{1., {0., .25, 0.}}, Quaternion{1., {.25, .25, .25}}}) {
+        auto inventory = empty;
+        part.orientation = orientation;
+        requireSimulationCondition(failures, assignPart(inventory, shell, part), "Turn across a curved root");
+        const auto sample = sampleMaterial(inventory, {}, probe).value();
+        requireSimulationCondition(failures, sample.components.size() == 2 && sample.shares.size() == 2,
+                                   "A curved auxiliary cut leaves one connected part and one exterior");
+        requireSimulationNear(failures, "No internal faces", areaOf(sample), 24., 1.e-9, "m^2");
+    }
+}
+
+void frameAgreement(int& failures) {
+    auto inventory = stock();
+    MovingPart part{{portion(middle)}, {{}, axes, {}, {{{}, 1., {{0}}}}}, {1., {12., 7., 11.}}, {}};
+    requireSimulationCondition(failures, assignMaterial(inventory, middle, {}) && assignPart(inventory, shell, part),
+                               "General material orientation");
+    const auto reading = readFrame(inventory, materialAtPoint(inventory, {}), {{}, axes, .125});
+    requireSimulationCondition(failures,
+                               reading.sameCenterMaterial && reading.localVolumeFraction &&
+                                   std::abs(*reading.localVolumeFraction - 1.) < 1.e-12,
+                               "The reconstructed cube remains orthonormal");
 }
 
 void seam(int& failures) {
@@ -128,6 +193,9 @@ int runMovingGeometryTests() {
     int failures = 0;
     cavity(failures);
     seam(failures);
+    narrowCorner(failures);
+    curvedBoundary(failures);
+    frameAgreement(failures);
     return failures;
 }
 } // namespace derivean::simulation::test

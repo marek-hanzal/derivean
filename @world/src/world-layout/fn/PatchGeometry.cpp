@@ -112,7 +112,12 @@ std::array<double, 3> framePosition(const MaterialLayout& layout, Vector3Double 
 bool containsPoint(const MaterialLayout& layout, const MaterialPatch& patch, Vector3Double positionMeters) {
     const auto local = framePosition(layout, positionMeters);
     for (unsigned axis = 0; axis < 3; ++axis) {
-        if (local[axis] < patch.boundsMeters.lower[axis] || local[axis] >= patch.boundsMeters.upper[axis]) {
+        // Half-open in a shared planet direction. Reversing the local axis
+        // must not open a crack or give two owners to a common wall.
+        const bool reversed = dominantPanel(layout.axes[axis]) % 2 != 0;
+        const double lower = patch.boundsMeters.lower[axis];
+        const double upper = patch.boundsMeters.upper[axis];
+        if (local[axis] < lower || local[axis] > upper || local[axis] == (reversed ? lower : upper)) {
             return false;
         }
     }

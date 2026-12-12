@@ -112,6 +112,17 @@ bool hasInterior(const ContactWindow& window, const MetricCube& cube) {
 } // namespace
 
 double windowVolume(const ContactWindow& window, const MetricCube& cube) {
+    // A flat window still has a contact area, but it has no three-dimensional interior.
+    for (std::size_t first = 0; first < window.planes.size(); ++first) {
+        const auto& wall = window.planes[first];
+        for (std::size_t second = first + 1; second < window.planes.size(); ++second) {
+            const auto& other = window.planes[second];
+            if (wall.distanceMeters <= -other.distanceMeters &&
+                computeVectorLengthSquared(addVectors(wall.normal, other.normal)) == 0.) {
+                return 0.;
+            }
+        }
+    }
     double volume = 0.;
     const double tolerance = 1.e-13 * cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
     for (const auto& wall : window.planes) {
@@ -142,7 +153,11 @@ double windowVolume(const ContactWindow& window, const MetricCube& cube) {
             }
         }
     }
-    if (std::abs(volume) <= tolerance && !hasInterior(window, cube)) {
+    // A vertex tangent to a radial cut can integrate to a fragment with
+    // less than one resolvable coordinate interval along all three axes.
+    const double resolution = projectionRoundoff * cube.edgeMeters;
+    if (std::abs(volume) <= resolution * resolution * resolution ||
+        (std::abs(volume) <= tolerance && !hasInterior(window, cube))) {
         return 0.;
     }
     return volume;

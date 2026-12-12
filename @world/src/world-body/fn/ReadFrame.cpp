@@ -12,10 +12,10 @@ FrameReading readFrame(const MaterialInventory& inventory, const MaterialRegion&
     const auto restored = planetCube(frame, local);
     FrameReading reading{
         frame, local, computeVectorLength(subtractVectors(probe.centerMeters, restored.centerMeters)), {}, false};
+    reading.sameCenterMaterial =
+        materialAtPoint(inventory, probe.centerMeters) == materialAtPoint(inventory, restored.centerMeters);
     const auto sample = sampleMaterial(inventory, {}, restored);
     if (sample) {
-        reading.sameCenterMaterial =
-            materialAtPoint(inventory, probe.centerMeters) == materialAtPoint(inventory, restored.centerMeters);
         const auto match = std::ranges::find(sample->shares, region, &MaterialShare::region);
         const auto edge = probe.edgeMeters;
         if (match != sample->shares.end()) {

@@ -43,7 +43,7 @@ bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const M
     const double volume = cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
     const double roundoff = 256. * std::numeric_limits<double>::epsilon() * volume;
     double sum = 0.;
-    for (auto piece : local) {
+    for (auto& piece : local) {
         double amount = root.volumeCubicMeters;
         if (piece.completeCubicMeters > 0.) {
             amount = piece.completeCubicMeters;
