@@ -50,6 +50,7 @@ template <typename ElementLookup, typename ClickElement>
         const auto& cell = ocean.cells[index];
         if (map.magmaTemperature.values[index] != cell.potentialTemperatureKelvin ||
             map.magmaBuoyancy.values[index] != cell.upperLayerBuoyancyMetersPerSecondSquared ||
+            map.convectiveFlux.values[index] != cell.peakConvectiveFluxWattsPerSquareMeter ||
             map.meltFraction.values[index] != cell.meltFraction || cell.meltFraction < 0 || cell.meltFraction > 1 ||
             map.meltFraction.colors[index] != glm::vec4{surfaceMapColor(cell.meltFraction, Mode::MeltFraction), 1.0f}) {
             return false;
@@ -86,6 +87,9 @@ template <typename ElementLookup, typename ClickElement>
            element("surface-map-range")->GetInnerRML() == std::format("Depth {:.0f} m", ocean.upperLayerDepthMeters) &&
            element("surface-map-here")->GetInnerRML() ==
                std::format("Cell {} · {:+.3g} m/s²", selectedCell, cell.upperLayerBuoyancyMetersPerSecondSquared) &&
+           selectLayer("overlay-convective-flux", Mode::ConvectiveFlux) &&
+           element("surface-map-scale-title")->GetInnerRML() == "Convective flux · W/m²" &&
+           element("surface-map-range")->GetInnerRML() == "Peak over depth" &&
            selectLayer("overlay-melt-fraction", Mode::MeltFraction) &&
            element("surface-map-range")->GetInnerRML().empty() &&
            element("surface-map-scale-title")->GetInnerRML() == "Melt fraction" &&

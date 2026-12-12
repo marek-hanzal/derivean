@@ -14,6 +14,24 @@
 namespace derivean::simulation::test {
 
 namespace {
+void checkDeferredMixing(int& failures, const planet::PlanetState& initial) {
+    // Each tick alone is below the resolution bound. Together they cross it.
+    const double rate = initial.materials->magmaOcean.maximumNormalizedMixingRatePerSecond;
+    const double interval = 0.75 * std::numeric_limits<double>::epsilon() / rate;
+    const auto first = planet::advancePlanet(initial, time::advanceSimulationClock(initial.clock, interval));
+    if (!first || first->materials != initial.materials) {
+        requireSimulationCondition(failures, false, "A sub-resolution tick retains the unspent interval");
+        return;
+    }
+    const auto target = time::advanceSimulationClock(first->clock, interval);
+    const auto second = planet::advancePlanet(*first, target);
+    requireSimulationCondition(failures,
+                               second && second->materials != first->materials &&
+                                   time::areSimulationClocksEqual(second->materials->mixingClock, target) &&
+                                   time::areSimulationClocksEqual(first->materials->mixingClock, initial.clock),
+                               "Mixing consumes the accumulated simulation interval once");
+}
+
 void checkIncidentPower(int& failures, const planet::PlanetState& state) {
     const auto& flux = state.incidentSolarIrradianceWattsPerSquareMeter;
     const auto& areas = state.grid->cellAreasSquareMeters;
@@ -90,15 +108,16 @@ int runPlanetStateTests() {
     if (!initial || !alternate) {
         return failures;
     }
+    checkDeferredMixing(failures, *alternate);
     for (const auto* state : {&*initial, &*alternate}) {
         const auto afterTick = planet::advancePlanet(*state, {1.0});
-        requireSimulationCondition(failures,
-                                   afterTick && state->materials && afterTick->materials == state->materials &&
-                                       !state->materials->magmaOcean.layers.empty() &&
-                                       state->materials->magmaOcean.layers.front().cells.size() ==
-                                           state->grid->totalCellCount &&
-                                       state->materials->atmosphere.columns.size() == state->grid->totalCellCount,
-                                   "A time step shares the immutable inventory on the selected grid");
+        requireSimulationCondition(
+            failures,
+            afterTick && state->materials && afterTick->materials && afterTick->materials != state->materials &&
+                !state->materials->magmaOcean.layers.empty() &&
+                state->materials->magmaOcean.layers.front().cells.size() == state->grid->totalCellCount &&
+                state->materials->atmosphere.columns.size() == state->grid->totalCellCount,
+            "Convection prepares a private inventory on the selected grid");
         checkIncidentPower(failures, *state);
         checkIncidentEnergy(failures, *state);
         const auto& areas = state->grid->cellAreasSquareMeters;

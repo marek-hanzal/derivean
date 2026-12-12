@@ -2,14 +2,17 @@
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "convection/fn/MixMantle.hpp"
 #include "formation/fn/BuildPreImpactState.hpp"
 #include "insolation/fn/IncidentSunlight.hpp"
+#include "magma/fn/ConservesMantleInventory.hpp"
 #include "planet/fn/InitializePlanetMaterials.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace derivean::simulation::planet {
@@ -74,7 +77,37 @@ std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::Sim
         time::compareSimulationClocks(target, confirmed.clock) <= 0) {
         return std::nullopt;
     }
-    return evaluatePlanet(confirmed.configuration, confirmed.grid, confirmed.materials, target, &confirmed);
+    if (!confirmed.materials) {
+        return {};
+    }
+    const auto& previous = confirmed.materials->magmaOcean;
+    const auto start = confirmed.materials->mixingClock;
+    const double duration = time::computeSimulationClockDifferenceSeconds(target, start);
+    const double age = time::computeSimulationClockDifferenceSeconds(start, {});
+    if (!std::isfinite(duration) || duration <= 0.0 || time::compareSimulationClocks(start, confirmed.clock) > 0) {
+        return {};
+    }
+    // Keep the entire unspent interval on the split clock. No other process
+    // forces the sealed mantle during this relaxation.
+    if (duration * previous.maximumNormalizedMixingRatePerSecond < std::numeric_limits<double>::epsilon()) {
+        return evaluatePlanet(confirmed.configuration, confirmed.grid, confirmed.materials, target, &confirmed);
+    }
+    auto materials = std::make_shared<PlanetMaterials>(*confirmed.materials);
+    materials->mixingClock = target;
+    auto& ocean = materials->magmaOcean;
+    if (!convection::mixMantle(ocean, *confirmed.grid, age, duration)) {
+        return {};
+    }
+    const auto& history = materials->preImpact;
+    chemistry::ElementMasses retained{};
+    for (std::size_t element = 0; element < retained.size(); ++element) {
+        retained[element] = history.target.silicateElements[element] + history.impactor.silicateElements[element] -
+                            materials->atmosphere.elements[element];
+    }
+    if (!magma::conservesMantleInventory(ocean, retained, materials->impactBudget)) {
+        return {};
+    }
+    return evaluatePlanet(confirmed.configuration, confirmed.grid, std::move(materials), target, &confirmed);
 }
 
 } // namespace derivean::simulation::planet

@@ -141,6 +141,7 @@
                     <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Reference sphere</button>
                     <button id="overlay-magma-temperature" class="time-jump-button map-layer-button">Potential temperature</button>
                     <button id="overlay-magma-buoyancy" class="time-jump-button map-layer-button">Magma buoyancy</button>
+                    <button id="overlay-convective-flux" class="time-jump-button map-layer-button">Convective flux</button>
                     <button id="overlay-melt-fraction" class="time-jump-button map-layer-button">Melt fraction</button>
                     <button id="overlay-solar-irradiance" class="time-jump-button map-layer-button">Solar irradiance</button>
                     <button id="overlay-solar-energy" class="time-jump-button map-layer-button">Solar energy · last step</button>

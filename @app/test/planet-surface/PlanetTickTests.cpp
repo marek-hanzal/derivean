@@ -1,3 +1,5 @@
+// 255 lines. The shared session fixture checks publication, rollback and player independence
+// across both ticking modes in the same window and worker lifecycle.
 #include "GpuContractTests.hpp"
 #include "PlanetTickCollisionChecks.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
@@ -33,9 +35,7 @@ bool verifyIndependentPlayer() {
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
         session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
         &initialMaterials->magmaOcean);
-    const auto initialTemperature = session.surfaceMap.magmaTemperature.values;
-    const auto initialMelt = session.surfaceMap.meltFraction.values;
-    const auto initialBuoyancy = session.surfaceMap.magmaBuoyancy.values;
+    const auto initialFlux = session.surfaceMap.convectiveFlux.values;
     const auto initialVisualRevision = session.surfaceMap.visualRevision;
     session.hasLanded = true;
     session.controls.lookCaptured = true;
@@ -94,13 +94,21 @@ bool verifyIndependentPlayer() {
     const auto stoppedAt = session.motion.confirmed;
     if (requestPlanetAdvance(session, 100'000'000.0 * simulation::chronology::secondsPerJulianYear) ||
         !drainPlanet(session) || session.planetState.incidentSolarEnergy ||
-        session.planetState.materials != initialMaterials ||
-        session.surfaceMap.visualRevision != initialVisualRevision ||
-        session.surfaceMap.magmaTemperature.values != initialTemperature ||
-        session.surfaceMap.magmaBuoyancy.values != initialBuoyancy ||
-        session.surfaceMap.meltFraction.values != initialMelt || !session.surfaceMap.solarEnergy.values.empty() ||
+        session.planetState.materials == initialMaterials ||
+        session.surfaceMap.visualRevision == initialVisualRevision ||
+        session.surfaceMap.convectiveFlux.values == initialFlux || !session.surfaceMap.solarEnergy.values.empty() ||
         !session.surfaceMap.solarEnergy.colors.empty()) {
         return false;
+    }
+    const auto& columns = session.planetState.materials->magmaOcean.cells;
+    for (std::size_t index = 0; index < columns.size(); ++index) {
+        const auto& column = columns[index];
+        if (session.surfaceMap.magmaTemperature.values[index] != column.potentialTemperatureKelvin ||
+            session.surfaceMap.magmaBuoyancy.values[index] != column.upperLayerBuoyancyMetersPerSecondSquared ||
+            session.surfaceMap.convectiveFlux.values[index] != column.peakConvectiveFluxWattsPerSquareMeter ||
+            session.surfaceMap.meltFraction.values[index] != column.meltFraction) {
+            return false;
+        }
     }
     session.controls.heldKeys.reset();
     pose.yawRadians += 0.75;

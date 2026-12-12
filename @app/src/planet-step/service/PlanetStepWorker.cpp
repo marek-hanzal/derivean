@@ -17,10 +17,17 @@ void preparePlanetStep(PlanetStepResult& result, const simulation::planet::Plane
     const auto start = std::chrono::steady_clock::now();
     auto candidate = simulation::planet::advancePlanet(confirmed, result.target);
     if (candidate) {
-        result.solarIrradiance =
-            render::world::buildSolarIrradianceLayer(candidate->incidentSolarIrradianceWattsPerSquareMeter);
+        result.inputMaterials = confirmed.materials;
+        if (candidate->materials != confirmed.materials) {
+            result.map = render::world::buildPlanetSurfaceMap(candidate->grid, 0, 0, 0,
+                                                              candidate->incidentSolarIrradianceWattsPerSquareMeter,
+                                                              &candidate->materials->magmaOcean);
+        } else {
+            result.map.solarIrradiance =
+                render::world::buildSolarIrradianceLayer(candidate->incidentSolarIrradianceWattsPerSquareMeter);
+        }
         if (const auto& energy = candidate->incidentSolarEnergy) {
-            result.solarEnergy =
+            result.map.solarEnergy =
                 render::world::buildSolarEnergyLayer(energy->joulesPerSquareMeter, energy->durationSeconds);
         }
         result.candidate = std::move(candidate);

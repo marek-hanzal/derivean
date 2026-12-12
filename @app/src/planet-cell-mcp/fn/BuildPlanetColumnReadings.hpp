@@ -40,8 +40,7 @@ namespace derivean::application {
             portions.push_back({
                 {"elementMassesKilograms", buildElementMassReadings(portion.elements)},
                 {"massKilograms", mass},
-                {"impactHeatingJoules",
-                 portion.enthalpyJoules - mass * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram},
+                {"impactHeatingJoules", cell.impactHeatingJoules},
                 {"enthalpyJoules", portion.enthalpyJoules},
                 {"potentialTemperatureKelvin", portion.potentialTemperatureKelvin},
                 {"meltFraction", portion.meltFraction},
@@ -61,6 +60,8 @@ namespace derivean::application {
             {"temperatureKelvin", cell.temperatureKelvin},
             {"densityAnomalyKilogramsPerCubicMeter", cell.densityAnomalyKilogramsPerCubicMeter},
             {"buoyancyMetersPerSecondSquared", cell.buoyancyMetersPerSecondSquared},
+            {"innerFaceExchangeKilogramsPerSecond", cell.innerFaceExchangeKilogramsPerSecond},
+            {"innerFaceConvectiveFluxWattsPerSquareMeter", cell.innerFaceConvectiveFluxWattsPerSquareMeter},
             {"portions", std::move(portions)},
         });
     }

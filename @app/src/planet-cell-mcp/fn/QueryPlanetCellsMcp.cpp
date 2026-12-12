@@ -91,6 +91,9 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         case PlanetCellQueryField::MeltFraction:
             fieldValue = state.materials->magmaOcean.cells[cellIndex].meltFraction;
             break;
+        case PlanetCellQueryField::PeakConvectiveFluxWattsPerSquareMeter:
+            fieldValue = state.materials->magmaOcean.cells[cellIndex].peakConvectiveFluxWattsPerSquareMeter;
+            break;
         case PlanetCellQueryField::UpperLayerBuoyancyMetersPerSecondSquared:
             fieldValue = state.materials->magmaOcean.cells[cellIndex].upperLayerBuoyancyMetersPerSecondSquared;
             break;

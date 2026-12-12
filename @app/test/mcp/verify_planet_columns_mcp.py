@@ -2,6 +2,7 @@
 
 import math
 
+CONVECTION_FIELD = "peakConvectiveFluxWattsPerSquareMeter"
 BUOYANCY_FIELD = "upperLayerBuoyancyMetersPerSecondSquared"
 
 
@@ -52,6 +53,18 @@ def verify_column(state, cell):
     require_match("core pressure", core["boundaryPressurePascals"], previous_pressure)
     mantle_volume = math.fsum(layer["volumeCubicMeters"] for layer in layers) * (4 * math.pi / angle)
     require_match("mantle volume", mantle_volume, 4 * math.pi * (surface_radius**3 - core["radiusMeters"]**3) / 3)
+    assert cell[CONVECTION_FIELD] == max(layer["innerFaceConvectiveFluxWattsPerSquareMeter"] for layer in layers)
+    assert layers[-1]["innerFaceExchangeKilogramsPerSecond"] == layers[-1]["innerFaceConvectiveFluxWattsPerSquareMeter"] == 0
+    for upper, lower in zip(layers, layers[1:]):
+        rate = upper["innerFaceExchangeKilogramsPerSecond"]
+        flux = upper["innerFaceConvectiveFluxWattsPerSquareMeter"]
+        assert rate >= 0 and flux >= 0
+        if flux > 1:
+            outer, inner = upper["portions"][0], lower["portions"][0]
+            difference = inner["enthalpyJoules"] / inner["massKilograms"] - outer["enthalpyJoules"] / outer["massKilograms"]
+            # Subtracting nearly equal specific enthalpies loses precision near equilibrium.
+            assert math.isclose(flux, rate * difference / (angle * upper["innerRadiusMeters"]**2),
+                                rel_tol=1e-6, abs_tol=0.01), (flux, rate, difference)
     for portion in portions:
         elements = portion["elementMassesKilograms"]
         assert elements.keys() == cell["elementMassesKilograms"].keys()

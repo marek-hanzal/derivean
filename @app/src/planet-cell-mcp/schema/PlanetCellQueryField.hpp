@@ -12,6 +12,7 @@ enum class PlanetCellQueryField {
     PotentialTemperatureKelvin,
     MeltFraction,
     UpperLayerBuoyancyMetersPerSecondSquared,
+    PeakConvectiveFluxWattsPerSquareMeter,
 };
 
 } // namespace derivean::application

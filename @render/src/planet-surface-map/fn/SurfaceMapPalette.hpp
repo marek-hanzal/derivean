@@ -24,6 +24,7 @@ namespace derivean::render::world {
         return {0.0, 1.0};
     case Mode::SolarIrradiance:
         return {minimum, std::max(1600.0, maximum)};
+    case Mode::ConvectiveFlux:
     case Mode::SolarEnergy:
         // A whole solar day may illuminate every cell. Zero still denotes darkness.
         return {0.0, maximum};
@@ -36,7 +37,8 @@ namespace derivean::render::world {
 }
 
 [[nodiscard]] inline double constantSurfaceMapFraction(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
-    return mode == engine::camera::OrbitalDiagnosticOverlayMode::SolarEnergy ? 0.0 : 0.5;
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    return mode == Mode::SolarEnergy || mode == Mode::ConvectiveFlux ? 0.0 : 0.5;
 }
 
 // Diagnostic display colors shared by the grid and legend. Magma uses the
@@ -77,6 +79,7 @@ namespace derivean::render::world {
         return meltColors;
     case Mode::SolarIrradiance:
         return solarColors;
+    case Mode::ConvectiveFlux:
     case Mode::SolarEnergy:
         return energyColors;
     case Mode::NaturalSurface:

@@ -42,11 +42,17 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         return false;
     }
     auto& next = *result.candidate;
+    const bool mixed = next.materials != result.inputMaterials;
     if (!areSimulationClocksEqual(next.clock, target) || !next.grid || next.grid != session.planetState.grid ||
         next.configuration.seed != session.planetState.configuration.seed || !next.materials ||
-        next.materials != session.planetState.materials ||
-        !render::world::coversPlanetGrid(result.solarIrradiance, *next.grid) ||
-        !matchesSolarEnergy(next, result.solarEnergy, timeline.confirmedClock)) {
+        result.inputMaterials != session.planetState.materials ||
+        (mixed && (result.map.grid != next.grid || !areSimulationClocksEqual(next.materials->mixingClock, target) ||
+                   !render::world::coversPlanetGrid(result.map.magmaTemperature, *next.grid) ||
+                   !render::world::coversPlanetGrid(result.map.magmaBuoyancy, *next.grid) ||
+                   !render::world::coversPlanetGrid(result.map.convectiveFlux, *next.grid) ||
+                   !render::world::coversPlanetGrid(result.map.meltFraction, *next.grid))) ||
+        !render::world::coversPlanetGrid(result.map.solarIrradiance, *next.grid) ||
+        !matchesSolarEnergy(next, result.map.solarEnergy, timeline.confirmedClock)) {
         return false;
     }
 
@@ -66,10 +72,17 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     const bool committed = engine::commitSimulationTick(session.timeline, target, [&]() noexcept {
         session.navigation = navigation;
         session.planetState = std::move(next);
-        session.surfaceMap.solarIrradiance = std::move(result.solarIrradiance);
-        session.surfaceMap.solarEnergy = std::move(result.solarEnergy);
+        if (mixed) {
+            result.map.worldRunIdentifier = session.worldRunIdentifier;
+            result.map.visualRevision = session.surfaceMap.visualRevision;
+            session.surfaceMap = std::move(result.map);
+        } else {
+            session.surfaceMap.solarIrradiance = std::move(result.map.solarIrradiance);
+            session.surfaceMap.solarEnergy = std::move(result.map.solarEnergy);
+        }
         using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-        if (navigation.mapMode == Mode::SolarIrradiance || navigation.mapMode == Mode::SolarEnergy) {
+        if (navigation.mapMode == Mode::SolarIrradiance || navigation.mapMode == Mode::SolarEnergy ||
+            (mixed && navigation.mapMode != Mode::CellArea && navigation.mapMode != Mode::NaturalSurface)) {
             session.surfaceMap.visualRevision = session.nextSurfaceMapRevision++;
         }
         session.surfaceMap.snapshotRevision = ++session.snapshotRevision;

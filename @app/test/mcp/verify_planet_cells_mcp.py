@@ -4,19 +4,20 @@ import math
 
 from mcp_client import discover, open_game
 from verify_pre_impact_mcp import verify_pre_impact
-from verify_planet_columns_mcp import BUOYANCY_FIELD, verify_column, verify_grid_geometry
+from verify_planet_columns_mcp import BUOYANCY_FIELD, CONVECTION_FIELD, verify_column, verify_grid_geometry
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
 ENERGY_FIELD = "incidentSolarEnergyJoulesPerSquareMeter"
 MAGMA_FIELDS = {"silicateMassKilograms": "kg", "enthalpyJoules": "J", "potentialTemperatureKelvin": "K",
-                "meltFraction": "1", BUOYANCY_FIELD: "m/s^2"}
+                "meltFraction": "1", BUOYANCY_FIELD: "m/s^2", CONVECTION_FIELD: "W/m^2"}
 
 
 def verify_materials(state, cell):
     core, ocean, atmosphere = state["liquidCore"], state["magmaOcean"], state["atmosphere"]
     elements = ocean["elementMassesKilograms"].keys()
     assert {"iron", "nickel", "silicon", "oxygen", "hydrogen", "carbon", "nitrogen"} <= elements
-    assert all(reservoir["initialStateOnly"] is True for reservoir in (core, ocean, atmosphere))
+    assert all(reservoir["initialStateOnly"] is True for reservoir in (core, atmosphere))
+    assert ocean["initialStateOnly"] is False
     # Allow accumulation error over both grids, up to 10,242 independently represented columns.
     for reservoir in (core, ocean, atmosphere, cell):
         masses = reservoir["elementMassesKilograms"]
@@ -171,11 +172,24 @@ def verify_planet_cells_and_snapshot_identity(binary):
             client.call("game_reset", arguments, expect_error=True)
         assert client.call("game_get_state") == state
         initial = state
+        peak = client.call("game_query_planet_cells", {"field": CONVECTION_FIELD, "limit": 1})["cells"][0]
+        before = client.call("game_get_planet_cell", {"cellIndex": peak["cellIndex"]})
         state = verify_interval_energy(client)
-        for field in ("preImpact", "impact", "planetRadiusMeters", "liquidCore", "magmaOcean", "atmosphere"):
+        for field in ("preImpact", "impact", "planetRadiusMeters", "liquidCore", "atmosphere"):
             assert state[field] == initial[field]
-        for field in (*MAGMA_FIELDS, "elementMassesKilograms"):
-            assert state["probedCell"][field] == initial["probedCell"][field]
+        assert state["magmaOcean"]["mixingClock"] == state["elapsedClock"]
+        after = client.call("game_get_planet_cell", {"cellIndex": peak["cellIndex"]})
+        verify_column(state, after)
+        assert before[CONVECTION_FIELD] > after[CONVECTION_FIELD] > 0
+        assert after["snapshotRevision"] == state["snapshotRevision"]
+        assert after["observedClock"] == state["elapsedClock"]
+        for field in ("silicateMassKilograms", "enthalpyJoules"):
+            assert math.isclose(before[field], after[field], rel_tol=1e-11)
+        pairs = [(old["portions"][0], new["portions"][0])
+                 for old, new in zip(before["interiorLayers"], after["interiorLayers"])]
+        assert all(old["impactHeatingJoules"] == new["impactHeatingJoules"] for old, new in pairs)
+        assert any(old["enthalpyJoules"] > new["enthalpyJoules"] for old, new in pairs)
+        assert any(old["enthalpyJoules"] < new["enthalpyJoules"] for old, new in pairs)
         queued = client.call("game_step", {"seconds": state["sun"]["meanSolarDaySeconds"] + 1})
         if queued["status"] == "computing":
             assert queued["snapshotRevision"] == state["snapshotRevision"] and queued["solarEnergyIntervalSeconds"] == 2

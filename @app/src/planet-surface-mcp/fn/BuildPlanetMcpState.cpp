@@ -75,7 +75,12 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         }},
         {"magmaOcean", {
             {"thermalBasis", "impact-heating"},
-            {"initialStateOnly", true},
+            {"initialStateOnly", false},
+            {"mixingClock", {
+                {"epochSeconds", input.materials.mixingClock.epochSeconds},
+                {"localSeconds", input.materials.mixingClock.localSeconds},
+            }},
+            {"maximumNormalizedMixingRatePerSecond", magmaOcean.maximumNormalizedMixingRatePerSecond},
             {"layerCount", magmaOcean.layers.size()},
             {"upperLayerDepthMeters", magmaOcean.upperLayerDepthMeters},
             {"elementMassesKilograms", buildElementMassReadings(magmaOcean.elements)},
@@ -126,6 +131,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"incidentSolarEnergyJoulesPerSquareMeter", input.probedCell.incidentSolarEnergyJoulesPerSquareMeter},
             {"silicateMassKilograms", input.probedCell.silicateMassKilograms},
             {"elementMassesKilograms", buildElementMassReadings(probedMagma.elements)},
+            {"peakConvectiveFluxWattsPerSquareMeter", probedMagma.peakConvectiveFluxWattsPerSquareMeter},
             {"upperLayerBuoyancyMetersPerSecondSquared", probedMagma.upperLayerBuoyancyMetersPerSecondSquared},
             {"enthalpyJoules", input.probedCell.enthalpyJoules},
             {"potentialTemperatureKelvin", input.probedCell.potentialTemperatureKelvin},

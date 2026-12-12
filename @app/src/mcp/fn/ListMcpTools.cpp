@@ -69,7 +69,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "game_set_view",
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
-            "magma-temperature and melt-fraction show the initial magma potential temperature and melt fraction. "
+            "magma-temperature and melt-fraction show the current magma potential temperature and melt fraction. "
+            "convective-flux shows the strongest internal upward flux per column (W/m²). "
             "magma-buoyancy shows top mantle radial buoyancy (m/s², positive outward). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
@@ -143,16 +144,16 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Compute area-weighted statistics (minimum, mean, maximum, standard deviation, and percentiles) and return "
             "up to 32 ranked authoritative Voronoi cells for one cell field on the latest confirmed "
             "snapshot. Supports optional value bounds and limit=0 for statistics only. Solar energy queries fail "
-            "when game_get_state reports null solarEnergyIntervalSeconds. Ranked cells include initial magma "
+            "when game_get_state reports null solarEnergyIntervalSeconds. Ranked cells include current magma "
             "elementMassesKilograms. Use game_get_state.magmaOcean for mass and enthalpy totals.",
             {
                 {"field",
                  {{"type", "string"},
                   {"enum", std::move(fieldNames)},
                   {"description", "Cell geometry, instantaneous solar irradiance (W/m²), last-step solar energy "
-                                  "(J/m²) or initial magma properties. Solar fields are cell means before atmosphere "
+                                  "(J/m²) or current magma properties. Solar fields are cell means before atmosphere "
                                   "or eclipses. Magma fields give each cell's silicate mass (kg), enthalpy (J), "
-                                  "potential temperature (K), melt fraction (0 to 1) and "
+                                  "potential temperature (K), melt fraction (0 to 1), peak convective flux (W/m²) and "
                                   "upperLayerBuoyancyMetersPerSecondSquared (m/s², positive outward)."}}},
                 {"order",
                  {{"type", "string"},
