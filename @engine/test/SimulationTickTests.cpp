@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <limits>
 
 namespace {
@@ -127,7 +128,7 @@ bool rejectedInputIsRetryable() {
 
 } // namespace
 
-int main() {
+int main() try {
     if (!verifyFootVoxelReanchor(radiusMeters, gravity)) {
         std::fputs("Foot voxel changed after chart reanchor\n", stderr);
         return 1;
@@ -149,4 +150,10 @@ int main() {
     }
     std::puts("Ticks, rollback, Jolt controls and 30/60/144 FPS replay with a 400 ms stall passed");
     return 0;
+} catch (const std::exception& failure) {
+    std::fprintf(stderr, "Engine test failed with %s\n", failure.what());
+    return 1;
+} catch (...) {
+    std::fputs("Unknown exception in engine tests\n", stderr);
+    return 1;
 }
