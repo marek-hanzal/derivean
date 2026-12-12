@@ -1,15 +1,18 @@
 #pragma once
 
+#include "world-balance/schema/PartIdentity.hpp"
 #include "world-volume/schema/VolumeAddress.hpp"
-
 #include <cstddef>
+#include <variant>
 
 namespace derivean::world {
 
-// A range is immutable after assignment. Its local ordinal identifies the same composition
-// and origin throughout this inventory, independently of other ranges or palette growth.
+// A material part's key is persistent across poses. A root owns stationary stock only.
+
+using MaterialOwner = std::variant<VolumeAddress, PartIdentity>;
+
 struct PortionAddress {
-    VolumeAddress volume;
+    MaterialOwner owner;
     std::size_t ordinal{};
     auto operator<=>(const PortionAddress&) const = default;
 };

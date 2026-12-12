@@ -8,6 +8,10 @@
 
 namespace derivean::world::intersection {
 
+inline const Vector3Double& vertexAt(const FacePolygon& face, std::size_t index) {
+    return index < face.vertices.size() ? face.vertices[index] : face.overflow.at(index - face.vertices.size());
+}
+
 inline FacePolygon rectangle(Vector3Double center, Vector3Double across, Vector3Double up) {
     const auto left = subtractVectors(center, across);
     const auto right = addVectors(center, across);
@@ -28,15 +32,17 @@ inline void clip(FacePolygon& face, const auto& distance) {
     }
     FacePolygon result;
     const auto append = [&](Vector3Double point) {
-        if (result.count == result.vertices.size()) {
-            throw std::logic_error("Too many clipping planes");
+        if (result.count < result.vertices.size()) {
+            result.vertices[result.count] = point;
+        } else {
+            result.overflow.push_back(point);
         }
-        result.vertices[result.count++] = point;
+        ++result.count;
     };
-    auto previous = face.vertices[face.count - 1];
+    auto previous = vertexAt(face, face.count - 1);
     double before = distance(previous);
     for (std::size_t index = 0; index < face.count; ++index) {
-        const auto current = face.vertices[index];
+        const auto current = vertexAt(face, index);
         const double after = distance(current);
         if ((before > 0. && after < 0.) || (before < 0. && after > 0.)) {
             const auto inside = before > 0. ? previous : current;
@@ -50,7 +56,7 @@ inline void clip(FacePolygon& face, const auto& distance) {
         previous = current;
         before = after;
     }
-    face = result;
+    face = std::move(result);
 }
 
 inline double triangleArea(Vector3Double first, Vector3Double second, Vector3Double third) {
@@ -61,7 +67,7 @@ inline double triangleArea(Vector3Double first, Vector3Double second, Vector3Dou
 inline double integrateFace(const FacePolygon& face, const auto& integral) {
     double sum = 0.;
     for (std::size_t index = 2; index < face.count; ++index) {
-        sum += integral(face.vertices[0], face.vertices[index - 1], face.vertices[index]);
+        sum += integral(vertexAt(face, 0), vertexAt(face, index - 1), vertexAt(face, index));
     }
     return sum;
 }

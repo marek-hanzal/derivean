@@ -200,7 +200,7 @@ inline SurfaceMeasure integrateCapSide(const FacePolygon& face, const RadialCut&
                                        const auto& integrand, double side = 1.) {
     SurfaceMeasure sum;
     for (std::size_t index = 2; index < face.count; ++index) {
-        sum = sum + integrateTriangle(cut, {face.vertices[0], face.vertices[index - 1], face.vertices[index]},
+        sum = sum + integrateTriangle(cut, {vertexAt(face, 0), vertexAt(face, index - 1), vertexAt(face, index)},
                                       1.e-13 * edge * edge, 24, integrand, side);
     }
     return sum;

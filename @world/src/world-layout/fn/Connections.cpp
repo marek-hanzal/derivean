@@ -10,6 +10,18 @@ bool located(const MaterialShare& share) {
     return share.region.state != MaterialState::Separate && share.region.state != MaterialState::Unavailable;
 }
 
+std::optional<CutPlane> oppositeCut(const std::vector<CutPlane>& first, const std::vector<CutPlane>& second) {
+    for (const auto& wall : first) {
+        for (const auto& other : second) {
+            if (wall.distanceMeters == -other.distanceMeters &&
+                computeVectorLengthSquared(addVectors(wall.normal, other.normal)) == 0.) {
+                return wall;
+            }
+        }
+    }
+    return {};
+}
+
 SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCube& cube, const SpatialPiece& first,
                              const SpatialPiece& second) {
     using namespace intersection;
@@ -18,11 +30,11 @@ SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCub
         // Siblings from a curved cut may still meet across part of a helper plane.
         std::optional<CutPlane> plane;
         if (first.bounds.lower == second.bounds.lower && first.bounds.upper == second.bounds.upper) {
-            for (std::size_t index = 0; index < std::min(first.separators.size(), second.separators.size()); ++index) {
-                if (computeDotProduct(first.separators[index].normal, second.separators[index].normal) < 0.) {
-                    plane = first.separators[index];
-                    break;
-                }
+            // Descendants of a cut inherit exactly opposite half-spaces, even
+            // when the two material frames use unrelated axes.
+            plane = oppositeCut(first.boundaries, second.boundaries);
+            if (!plane) {
+                plane = oppositeCut(first.separators, second.separators);
             }
         } else {
             plane = touchingPlane(inventory.layouts.at(first.root), cube, first, second);

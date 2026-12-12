@@ -35,9 +35,15 @@ std::optional<MaterialBalance> postBalance(MaterialInventory& inventory, const T
     if (from == to || withheldBits > 126 || request.mass < 0 || (parcel && withheldBits != 0)) {
         return {};
     }
-    const auto sourceView = materialAt(inventory, from.volume);
-    const auto recipientView = materialAt(inventory, to.volume);
-    if (sourceView.owner != from.volume || recipientView.owner != to.volume ||
+    // Transfers involving mobile stock also need a spatial edit. Never fall back to a touched root.
+    const auto* source = std::get_if<VolumeAddress>(&from.owner);
+    const auto* recipient = std::get_if<VolumeAddress>(&to.owner);
+    if (!source || !recipient) {
+        return {};
+    }
+    const auto sourceView = materialAt(inventory, *source);
+    const auto recipientView = materialAt(inventory, *recipient);
+    if (sourceView.owner != *source || recipientView.owner != *recipient ||
         from.ordinal >= sourceView.portions.size() || to.ordinal >= recipientView.portions.size() ||
         definitionAt(sourceView, from.ordinal).identity != definitionAt(recipientView, to.ordinal).identity) {
         return {};

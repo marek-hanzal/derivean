@@ -27,11 +27,14 @@ bool validComposition(const MaterialComposition& composition) {
     return std::abs(total - 1.) <= (composition.massFractions.size() + 1) * std::numeric_limits<double>::epsilon();
 }
 
+} // namespace
+
 bool validPortion(const MaterialInventory& inventory, const MaterialPortion& portion) {
     return portion.composition < inventory.compositions.size() && portion.originEvent < inventory.events.size() &&
            validAddress(*inventory.grid, portion.origin) && portion.balance.mass > 0;
 }
 
+namespace {
 std::size_t planeIndex(const MaterialInventory& inventory, const VolumeAddress& address) {
     return static_cast<std::size_t>(address.root[1]) * inventory.grid->panelWidth + address.root[0];
 }

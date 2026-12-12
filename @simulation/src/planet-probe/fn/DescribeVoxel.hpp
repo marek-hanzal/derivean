@@ -10,23 +10,20 @@ namespace derivean::simulation::planet {
 inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, const world::MaterialRegion& region) {
     auto owners = nlohmann::json::array();
     for (const auto& owner : region.owners) {
-        const auto view = world::materialAt(inventory, owner.volume);
-        const auto& identity = world::definitionAt(view, owner.ordinal).identity;
-        const auto& balance = view.portions[owner.ordinal].balance;
-        owners.push_back(
-            {{"volume", describeAddress(owner.volume)},
-             {"ordinal", owner.ordinal},
-             {"name", identity.name},
-             {"version", identity.version},
-             {"specificEnthalpyJoulesPerKilogram", world::enthalpyJoules(balance) / world::massKilograms(balance)}});
+        const auto& identity = world::identityAt(inventory, owner);
+        const auto& balance = world::portionAt(inventory, owner).balance;
+        auto record = describePortionAddress(owner);
+        record["name"] = identity.name;
+        record["version"] = identity.version;
+        record["specificEnthalpyJoulesPerKilogram"] = world::enthalpyJoules(balance) / world::massKilograms(balance);
+        owners.push_back(std::move(record));
     }
     nlohmann::json result{{"state", materialStateName(region.state)}, {"owners", std::move(owners)}};
     if (region.unlocatedStock) {
         result["unlocatedStock"] = describeAddress(*region.unlocatedStock);
     }
     if (region.poreHost) {
-        result["poreHost"] = {{"volume", describeAddress(region.poreHost->volume)},
-                              {"ordinal", region.poreHost->ordinal}};
+        result["poreHost"] = describePortionAddress(*region.poreHost);
     }
     return result;
 }
@@ -39,9 +36,6 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
         return nullptr;
     }
     const auto& intersection = sample->geometry;
-    const auto coordinates = [](const world::Vector3Double& vector) {
-        return nlohmann::json::array({vector.coordinateX, vector.coordinateY, vector.coordinateZ});
-    };
     const double volume = cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
     auto parts = nlohmann::json::array();
     for (const auto& part : intersection.parts) {
@@ -50,6 +44,9 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
     auto shares = nlohmann::json::array();
     for (const auto& share : sample->shares) {
         auto record = describeRegion(inventory, share.region);
+        if (!share.region.owners.empty()) {
+            record["frame"] = describeFrame(inventory, share.region, cube);
+        }
         record["volumeCubicMeters"] = share.volumeCubicMeters;
         record["volumeFraction"] = share.volumeCubicMeters / volume;
         if (!share.region.owners.empty() || share.region.state == world::MaterialState::Empty) {
@@ -65,14 +62,14 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
                             {"firstComponent", contact.firstComponent},
                             {"secondComponent", contact.secondComponent},
                             {"areaSquareMeters", contact.areaSquareMeters},
-                            {"areaVectorSquareMeters", coordinates(contact.areaVectorSquareMeters)}});
+                            {"areaVectorSquareMeters", describeCoordinates(contact.areaVectorSquareMeters)}});
     }
     auto components = nlohmann::json::array();
     for (const auto& component : sample->components) {
         components.push_back({{"share", component.share}, {"boundarySquareMeters", component.boundarySquareMeters}});
     }
-    return {{"centerMeters", coordinates(cube.centerMeters)},
-            {"axes", {coordinates(cube.axes[0]), coordinates(cube.axes[1]), coordinates(cube.axes[2])}},
+    return {{"centerMeters", describeCoordinates(cube.centerMeters)},
+            {"axes", describeColumns(cube.axes)},
             {"edgeMeters", cube.edgeMeters},
             {"volumeCubicMeters", volume},
             {"parts", std::move(parts)},

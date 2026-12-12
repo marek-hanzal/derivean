@@ -20,7 +20,8 @@ namespace derivean::world {
         throw std::invalid_argument("Remainders require a resolved volume address");
     }
     return view.inventory->remainders | std::views::filter([owner = view.owner](const auto& entry) {
-               return entry.first.source.volume == owner || entry.first.recipient.volume == owner;
+               return entry.first.source.owner == MaterialOwner{owner} ||
+                      entry.first.recipient.owner == MaterialOwner{owner};
            });
 }
 

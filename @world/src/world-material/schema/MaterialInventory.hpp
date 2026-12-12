@@ -8,6 +8,8 @@
 
 #include "world-layout/schema/MaterialLayout.hpp"
 
+#include "world-body/schema/MovingPart.hpp"
+#include "world-body/schema/PartPatchAddress.hpp"
 #include <map>
 #include <memory>
 
@@ -21,6 +23,8 @@ struct MaterialInventory {
     std::array<std::vector<MaterialBlock>, centerBlock + 1> blocks;
     std::map<TransferRoute, MaterialBalance> remainders{};
     std::map<VolumeAddress, MaterialLayout> layouts{};
+    std::map<PartIdentity, MovingPart> movingParts{};
+    std::map<VolumeAddress, std::vector<PartPatchAddress>> partIndex{};
 };
 
 } // namespace derivean::world

@@ -6,83 +6,10 @@
 
 namespace derivean::world {
 namespace {
-
-bool validFill(const MaterialFill& fill, const MaterialView& view) {
-    if (fill.poreHost && (fill.ordinals.empty() || *fill.poreHost >= view.portions.size() ||
-                          std::ranges::find(fill.ordinals, *fill.poreHost) != fill.ordinals.end())) {
-        return false;
-    }
-    for (std::size_t index = 0; index < fill.ordinals.size(); ++index) {
-        if (fill.ordinals[index] >= view.portions.size() ||
-            (index && fill.ordinals[index - 1] >= fill.ordinals[index])) {
-            return false;
-        }
-    }
-    return view.state != MaterialState::Mixture || fill.ordinals.empty() ||
-           fill.ordinals.size() == view.portions.size();
-}
-
-// Two evaluations of a common face can round to adjacent values. Resolve
-// indistinguishable planes once, before testing overlaps or measuring stock.
-bool placeWalls(MaterialLayout& layout) {
-    for (unsigned axis = 0; axis < 3; ++axis) {
-        std::vector<std::pair<double*, double>> walls;
-        for (auto& patch : layout.patches) {
-            const double center = projectAxis(patch.centerInFrameMeters, static_cast<int>(axis + 1));
-            const double half = .5 * patch.edgeMeters;
-            if (!(half > 0.) || !std::isfinite(std::abs(center) + half)) {
-                return false;
-            }
-            const double uncertainty = std::numeric_limits<double>::epsilon() * (std::abs(center) + half);
-            patch.boundsMeters.lower[axis] = center - half;
-            patch.boundsMeters.upper[axis] = center + half;
-            walls.emplace_back(&patch.boundsMeters.lower[axis], uncertainty);
-            walls.emplace_back(&patch.boundsMeters.upper[axis], uncertainty);
-        }
-        std::ranges::sort(walls, {}, [](const auto& wall) {
-            return std::pair{*wall.first, wall.second};
-        });
-        auto anchor = walls.front();
-        for (const auto& wall : walls) {
-            if (*wall.first - *anchor.first <= wall.second + anchor.second) {
-                *wall.first = *anchor.first;
-            } else {
-                anchor = wall;
-            }
-        }
-        for (const auto& patch : layout.patches) {
-            if (patch.boundsMeters.lower[axis] >= patch.boundsMeters.upper[axis]) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-bool overlap(const VolumeBounds& first, const VolumeBounds& second) {
-    for (unsigned axis = 0; axis < 3; ++axis) {
-        if (first.lower[axis] >= second.upper[axis] || second.lower[axis] >= first.upper[axis]) {
-            return false;
-        }
-    }
-    return true;
-}
-
 double containedVolume(const WorldGrid& grid, const VolumeAddress& root, const MaterialLayout& layout,
                        const MaterialPatch& patch) {
-    MetricCube cube{layout.originMeters, layout.axes, patch.edgeMeters};
-    for (int axis = 1; axis <= 3; ++axis) {
-        cube.centerMeters = addVectors(
-            cube.centerMeters, scaleVector(layout.axes[axis - 1], projectAxis(patch.centerInFrameMeters, axis)));
-    }
-    // The global centre is rounded to planetary coordinates. Enclose the original
-    // patch, then impose its actual walls in the same local frame used by queries.
+    const auto cube = enclosingCube(layout, patch);
     const auto center = framePosition(layout, cube.centerMeters);
-    for (unsigned axis = 0; axis < 3; ++axis) {
-        const double half =
-            std::max(center[axis] - patch.boundsMeters.lower[axis], patch.boundsMeters.upper[axis] - center[axis]);
-        cube.edgeMeters = std::max(cube.edgeMeters, 2. * half);
-    }
     const auto result = intersectCube(grid, {}, cube);
     if (!result || std::ranges::find(result->parts, root, &VoxelPart::address) == result->parts.end()) {
         return 0.;
@@ -101,21 +28,12 @@ double containedVolume(const WorldGrid& grid, const VolumeAddress& root, const M
 bool assignLayout(MaterialInventory& inventory, VolumeAddress root, MaterialLayout layout) {
     const auto view = materialAt(inventory, root);
     if (view.state == MaterialState::Unavailable || root != view.owner || layout.patches.empty() ||
-        !validFill(layout.background, view) || inventory.layouts.contains(root) || !placeWalls(layout)) {
+        !validFill(layout.background, view.portions.size(), view.state) || inventory.layouts.contains(root) ||
+        inventory.partIndex.contains(root) || !preparePatches(layout, view.portions.size(), view.state)) {
         return false;
     }
-    layout.supportCubicMeters.assign(view.portions.size(), 0.);
     double total = 0., correction = 0.;
-    for (std::size_t index = 0; index < layout.patches.size(); ++index) {
-        auto& patch = layout.patches[index];
-        if (!validFill(patch.fill, view)) {
-            return false;
-        }
-        for (std::size_t other = 0; other < index; ++other) {
-            if (overlap(patch.boundsMeters, layout.patches[other].boundsMeters)) {
-                return false;
-            }
-        }
+    for (auto& patch : layout.patches) {
         const double volume = containedVolume(*inventory.grid, root, layout, patch);
         if (!(volume > 0.)) {
             return false;
@@ -145,17 +63,18 @@ bool assignLayout(MaterialInventory& inventory, VolumeAddress root, MaterialLayo
     return true;
 }
 
-MaterialRegion regionOf(const MaterialView& view, const MaterialFill* fill) {
+MaterialRegion regionOf(const MaterialView& view, const MaterialFill* fill, std::optional<PartIdentity> body) {
     MaterialRegion region;
     if (fill) {
+        const MaterialOwner owner = body ? MaterialOwner{*body} : MaterialOwner{view.owner};
         region.state = fill->ordinals.empty()       ? MaterialState::Empty
                        : fill->ordinals.size() == 1 ? MaterialState::Single
                                                     : MaterialState::Mixture;
         for (auto ordinal : fill->ordinals) {
-            region.owners.push_back({view.owner, ordinal});
+            region.owners.push_back({owner, ordinal});
         }
         if (fill->poreHost) {
-            region.poreHost = PortionAddress{view.owner, *fill->poreHost};
+            region.poreHost = PortionAddress{owner, *fill->poreHost};
         }
     } else {
         region.state = view.state;
@@ -169,12 +88,6 @@ MaterialRegion regionOf(const MaterialView& view, const MaterialFill* fill) {
         }
     }
     return region;
-}
-
-std::array<double, 3> framePosition(const MaterialLayout& layout, Vector3Double positionMeters) {
-    const auto offset = subtractVectors(positionMeters, layout.originMeters);
-    return {computeDotProduct(offset, layout.axes[0]), computeDotProduct(offset, layout.axes[1]),
-            computeDotProduct(offset, layout.axes[2])};
 }
 
 MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters) {
@@ -191,18 +104,22 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
         return {};
     }
     const auto view = materialAt(inventory, sample->address);
+    if (const auto entries = inventory.partIndex.find(view.owner); entries != inventory.partIndex.end()) {
+        for (const auto& entry : entries->second) {
+            const auto& layout = inventory.movingParts.at(entry.part).layout;
+            const auto& patch = layout.patches.at(entry.patch);
+            if (containsPoint(layout, patch, positionMeters)) {
+                return regionOf(view, &patch.fill, entry.part);
+            }
+        }
+    }
     const auto found = inventory.layouts.find(view.owner);
     if (found == inventory.layouts.end()) {
         return regionOf(view, nullptr);
     }
     const auto& layout = found->second;
-    const auto local = framePosition(layout, positionMeters);
     for (const auto& patch : layout.patches) {
-        bool inside = true;
-        for (unsigned axis = 0; axis < 3; ++axis) {
-            inside &= local[axis] >= patch.boundsMeters.lower[axis] && local[axis] < patch.boundsMeters.upper[axis];
-        }
-        if (inside) {
+        if (containsPoint(layout, patch, positionMeters)) {
             return regionOf(view, &patch.fill);
         }
     }

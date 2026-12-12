@@ -15,6 +15,8 @@ int runVoxelIntersectionTests();
 int runWorldMaterialTests();
 int runMaterialLayoutTests();
 int runMaterialContactTests();
+int runMovingPartTests();
+int runMovingGeometryTests();
 int runMaterialBalanceTests();
 int runSilicateInventoryTests();
 int runGeographicCoordinatesTests();
@@ -56,6 +58,8 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "worldMaterial", .core = runWorldMaterialTests, .integration = runSilicateInventoryTests},
     {.name = "materialLayout", .core = runMaterialLayoutTests},
     {.name = "materialContact", .core = runMaterialContactTests},
+    {.name = "movingPart", .core = runMovingPartTests},
+    {.name = "movingGeometry", .core = runMovingGeometryTests},
     {.name = "materialBalance", .core = runMaterialBalanceTests},
     {.name = "voxelIntersection", .core = runVoxelIntersectionTests},
     {.name = "worldGeometry", .core = runWorldGeometryTests},

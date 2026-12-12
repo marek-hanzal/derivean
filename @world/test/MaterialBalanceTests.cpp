@@ -73,7 +73,7 @@ MaterialInventory inventoryWithStock(MaterialBalance source, MaterialBalance rec
 }
 
 MaterialBalance stock(const MaterialInventory& inventory, const PortionAddress& address) {
-    return materialAt(inventory, address.volume).portions[address.ordinal].balance;
+    return materialAt(inventory, std::get<VolumeAddress>(address.owner)).portions[address.ordinal].balance;
 }
 
 void checkGrouping(int& failures) {

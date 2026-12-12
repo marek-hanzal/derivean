@@ -207,6 +207,7 @@
                 <div id="voxel-summary" class="metric-value"></div>
                 <div id="voxel-parts" class="metric-label"></div>
                 <div id="voxel-contacts" class="metric-good"></div>
+                <div id="voxel-frames" class="metric-label"></div>
             </div>
             <div id="material-reading" style="display: none;">
                 <div id="material-summary" class="metric-value"></div>

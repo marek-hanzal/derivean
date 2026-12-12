@@ -1,5 +1,6 @@
 #pragma once
 
+#include "world-body/schema/PartPatchAddress.hpp"
 #include "world-contact/schema/CutPlane.hpp"
 #include "world-layout/schema/MaterialFill.hpp"
 #include "world-volume/schema/VolumeAddress.hpp"
@@ -15,6 +16,8 @@ struct SpatialPiece {
     std::size_t share{};
     double completeCubicMeters{};
     std::vector<CutPlane> separators{};
+    std::vector<CutPlane> boundaries{};
+    std::optional<PartPatchAddress> moving{};
 };
 
 } // namespace derivean::world

@@ -5,7 +5,7 @@
 
 namespace derivean::world {
 
-// Sparse disjoint metric cubes clipped to this root. The remaining space has one fill.
+// Disjoint metric cubes in owner coordinates. Only fixed owners clip to a root and fill the background.
 struct MaterialLayout {
     Vector3Double originMeters;
     std::array<Vector3Double, 3> axes;

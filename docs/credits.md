@@ -6,6 +6,7 @@ Historical references to retired GPU surface, shadow-cascade, and laboratory-fix
 
 ## World model design references
 
+- **Baraff, D. (1997).** [Rigid Body Simulation I — Unconstrained Rigid Body Dynamics](https://www.cs.cmu.edu/~baraff/pbm/rigid1.pdf). An Introduction to Physically Based Modeling, ACM SIGGRAPH course notes, Carnegie Mellon University. Sections 2, 4 and 5.1 inform point velocities, rotation of the inertia tensor, angular momentum, active quaternions and the uniform box integral in `world-frame/fn/Transform.cpp` and `world-body/fn/Motion.cpp`.
 These sources inform the [v4 world model](https://github.com/marek-hanzal/derivean/issues/412). The design does not add a runtime dependency.
 
 - **Sutherland, I. E. & Hodgman, G. W. (1974).** [Reentrant polygon clipping](https://doi.org/10.1145/360767.360802). Communications of the ACM 17(1), 32–42. **Dodgson, N. A. & Robinson, P. (2015).** [Computer Graphics and Image Processing](https://www.cl.cam.ac.uk/teaching/1516/CompGraph/CGIP.pdf), University of Cambridge, slides 217–219. The sequential half-space clipping rule in `world-voxel/fn/FacePolygonOperations.hpp` retains positive-area face fragments.

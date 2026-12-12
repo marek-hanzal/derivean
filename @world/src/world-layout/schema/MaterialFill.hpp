@@ -6,7 +6,7 @@
 
 namespace derivean::world {
 
-// Ordinals refer to one root range. Several ordinals here explicitly share the same space.
+// Ordinals refer to one owner. Several ordinals here explicitly share the same space.
 struct MaterialFill {
     std::vector<std::size_t> ordinals;
     std::optional<std::size_t> poreHost{};

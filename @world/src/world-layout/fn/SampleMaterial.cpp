@@ -1,9 +1,10 @@
 #include "world-layout/fn/SampleMaterial.hpp"
 
 #include "world-balance/fn/Quantities.hpp"
+#include "world-body/fn/Ownership.hpp"
 #include "world-layout/fn/Connections.hpp"
 #include "world-layout/fn/Connectivity.hpp"
-#include "world-layout/fn/Pieces.hpp"
+#include "world-layout/fn/OccupiedSpace.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 namespace derivean::world {
@@ -17,9 +18,11 @@ void accumulate(MaterialSample& sample, const MaterialView& view, MaterialShare&
     const auto& inventory = *view.inventory;
     const auto found = inventory.layouts.find(view.owner);
     for (const auto& owner : share.region.owners) {
-        const double support = found == inventory.layouts.end() ? volumeCubicMeters(*inventory.grid, view.owner)
-                                                                : found->second.supportCubicMeters.at(owner.ordinal);
-        const auto& balance = view.portions[owner.ordinal].balance;
+        const auto* part = std::get_if<PartIdentity>(&owner.owner);
+        const double support = part ? inventory.movingParts.at(*part).layout.supportCubicMeters.at(owner.ordinal)
+                               : found == inventory.layouts.end() ? volumeCubicMeters(*inventory.grid, view.owner)
+                                                                  : found->second.supportCubicMeters.at(owner.ordinal);
+        const auto& balance = part ? portionAt(inventory, owner).balance : view.portions[owner.ordinal].balance;
         const double mass = massKilograms(balance);
         const double energy = enthalpyJoules(balance);
         const double specific = energy / mass;
@@ -33,7 +36,10 @@ void accumulate(MaterialSample& sample, const MaterialView& view, MaterialShare&
 bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const MetricCube& cube, const VoxelPart& root,
              std::vector<SpatialPiece>& pieces) {
     const auto view = materialAt(inventory, root.address);
-    const auto local = piecesIn(inventory, root.address, cube);
+    auto local = piecesIn(inventory, root.address, cube);
+    if (!includeParts(local, inventory, view, cube)) {
+        return false;
+    }
     const double volume = cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
     const double roundoff = 256. * std::numeric_limits<double>::epsilon() * volume;
     double sum = 0.;
@@ -54,7 +60,12 @@ bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const M
         if (amount <= 0.) {
             continue;
         }
-        auto region = regionOf(view, piece.fill);
+        auto region =
+            piece.moving
+                ? regionOf(view,
+                           &inventory.movingParts.at(piece.moving->part).layout.patches.at(piece.moving->patch).fill,
+                           piece.moving->part)
+                : regionOf(view, piece.fill);
         const auto found = std::ranges::find(sample.shares, region, &MaterialShare::region);
         piece.share = static_cast<std::size_t>(found - sample.shares.begin());
         if (found == sample.shares.end()) {

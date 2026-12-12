@@ -31,7 +31,9 @@ template <typename ElementLookup>
     hud.publishPlanetMap(true, Mode::CellVolume, map, selectedCell);
     context.Update();
     const auto owners = element("voxel-parts")->GetInnerRML();
-    if (!owners.contains("1 · silicate") || !owners.contains("2 · silicate") ||
+    const auto frames = element("voxel-frames")->GetInnerRML();
+    if (!frames.contains("Local 1") || !frames.contains("Local 2") || !frames.contains("50%") ||
+        frames.contains("Unresolved") || !owners.contains("1 · silicate") || !owners.contains("2 · silicate") ||
         !element("voxel-contacts")->GetInnerRML().contains("0.015625 m²") || !render::world::setVolumeDepth(map, 0.)) {
         return false;
     }

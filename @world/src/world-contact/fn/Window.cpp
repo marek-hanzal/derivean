@@ -102,7 +102,7 @@ bool hasInterior(const ContactWindow& window, const MetricCube& cube) {
             for (std::size_t index = 0; index < window.planes.size(); ++index) {
                 const auto& plane = window.planes[index];
                 const double distance =
-                    plane.distanceMeters - computeDotProduct(plane.normal, polygon.vertices[vertex]);
+                    plane.distanceMeters - computeDotProduct(plane.normal, vertexAt(polygon, vertex));
                 clearance[index] = std::max(clearance[index], distance);
             }
         }

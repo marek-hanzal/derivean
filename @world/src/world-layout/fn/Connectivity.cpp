@@ -37,7 +37,7 @@ std::optional<CutPlane> separator(const ContactWindow& window, const MetricCube&
     for (const auto& plane : window.planes) {
         const auto polygon = section(window, cube, plane);
         for (std::size_t index = 0; index < polygon.count; ++index) {
-            const auto point = polygon.vertices[index];
+            const auto point = vertexAt(polygon, index);
             const double level = levelValue(cut, point);
             // The secant error is bounded by H/2 * length² * t * (1-t).
             // A vertex this far out has a clear chord to every exterior vertex.

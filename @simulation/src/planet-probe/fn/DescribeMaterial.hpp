@@ -1,6 +1,6 @@
 #pragma once
 
-#include "planet-probe/fn/DescribeAddress.hpp"
+#include "planet-probe/fn/DescribeFrame.hpp"
 
 #include "magma/constant/RetainedSilicate.hpp"
 #include "magma/fn/ReadSilicate.hpp"
@@ -15,15 +15,12 @@
 namespace derivean::simulation::planet {
 
 [[nodiscard]] inline nlohmann::json describeBalanceResolution(const world::MaterialView& view) {
-    const auto endpoint = [](const world::PortionAddress& address) {
-        return nlohmann::json{{"volume", describeAddress(address.volume)}, {"ordinal", address.ordinal}};
-    };
     auto remainders = nlohmann::json::array();
     for (const auto& [route, pending] : world::localRemainders(view)) {
         const auto momentum = world::momentumKilogramMetersPerSecond(pending);
         remainders.push_back(
-            {{"source", endpoint(route.source)},
-             {"recipient", endpoint(route.recipient)},
+            {{"source", describePortionAddress(route.source)},
+             {"recipient", describePortionAddress(route.recipient)},
              {"exactBalance", world::encodeBalance(pending)},
              {"massKilograms", world::massKilograms(pending)},
              {"enthalpyJoules", world::enthalpyJoules(pending)},

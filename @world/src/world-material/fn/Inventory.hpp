@@ -12,6 +12,8 @@ namespace derivean::world {
                                                              std::vector<MaterialComposition> compositions,
                                                              std::vector<std::string> events);
 
+[[nodiscard]] bool validPortion(const MaterialInventory& inventory, const MaterialPortion& portion);
+
 // Assembly only. An explicit empty range is distinct from a missing profile.
 [[nodiscard]] bool assignMaterial(MaterialInventory& inventory, const VolumeAddress& address,
                                   std::span<const MaterialContribution> contributions, bool mixed = false);
