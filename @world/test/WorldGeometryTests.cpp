@@ -118,6 +118,22 @@ void checkSubdivision(int& failures, const WorldGrid& grid, const VolumeAddress&
         requireSimulationNear(failures, "Split face area", area, face.areaSquareMeters, face.areaSquareMeters * 2.e-13,
                               "m²");
     }
+    for (unsigned quadrant = 0; quadrant < 4; ++quadrant) {
+        const auto column = childVolume(parent, Division::Horizontal, quadrant);
+        auto expected = partition;
+        expected.erase(column);
+        requireSimulationCondition(
+            failures, coarsenAtLeaf(grid, partition, childVolume(column, Division::Depth, 1)) && partition == expected,
+            "Merging a depth interval keeps all adjacent branches");
+        if (quadrant < 3) {
+            requireSimulationCondition(failures, !coarsenAtLeaf(grid, partition, column) && partition == expected,
+                                       "A deeper sibling vetoes the entire merge");
+        }
+    }
+    requireSimulationCondition(failures,
+                               coarsenAtLeaf(grid, partition, childVolume(parent, Division::Horizontal, 3)) &&
+                                   partition.empty() && !coarsenAtLeaf(grid, partition, parent),
+                               "The original root has no parent");
 }
 
 void checkPointQueries(int& failures, const WorldGrid& grid) {

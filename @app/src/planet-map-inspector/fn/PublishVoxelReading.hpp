@@ -7,6 +7,7 @@
 #include "world-body/fn/ReadFrame.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
 #include "world-material/fn/Inventory.hpp"
+#include "world-volume/fn/Volume.hpp"
 #include "world-voxel/fn/ProbeVoxel.hpp"
 #include <RmlUi/Core/StringUtilities.h>
 #include <format>
@@ -60,15 +61,19 @@ inline void publishVoxelReading(Rml::ElementDocument& document, const render::wo
     }
     const auto cube = world::probeCube(*map.grid, map.grid->cellDirections[cellIndex], map.volumeDepthMeters);
     const auto sample = world::sampleMaterial(*map.inventory, map.inventory->partition, cube);
-    if (!sample) {
+    const auto leaf = world::sampleVolume(*map.grid, map.inventory->partition, map.grid->cellDirections[cellIndex],
+                                          map.volumeDepthMeters);
+    if (!sample || !leaf) {
         return unavailable();
     }
     const double volume = cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
     const auto count = sample->geometry.parts.size();
-    setDocumentElementText(document, "voxel-summary",
-                           std::format("Voxel · {:g} cm edge · {:.3f} cm³ · {} {}", cube.edgeMeters * 100.,
-                                       volume * 1.e6, count, count == 1 ? "cell" : "cells")
-                               .c_str());
+    setDocumentElementText(
+        document, "voxel-summary",
+        std::format("Voxel · {:g} cm edge · {:.3f} cm³ · {} {}<br/>Centre levels · horizontal {} · depth {}",
+                    cube.edgeMeters * 100., volume * 1.e6, count, count == 1 ? "cell" : "cells",
+                    leaf->address.horizontalLevel, leaf->address.depthLevel)
+            .c_str());
     std::string shares, contacts, frames;
     for (std::size_t index = 0; index < sample->shares.size(); ++index) {
         const auto& share = sample->shares[index];

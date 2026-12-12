@@ -18,13 +18,14 @@ namespace {
 constexpr std::string_view usage = R"(derivean-simulation [--seed 42] [--cells 2646|10584] [--at 2s --at 4.125s ...]
   [--load-checkpoint PATH [--resident-blocks N]] [--save-checkpoint PATH]
   [--cell INDEX | --latitude DEGREES --longitude DEGREES] [--depth METRES]
-  [--transfer JSON] [--history-portion NUMBER] [--horizontal-refinements COUNT] [--depth-refinements COUNT] [--format jsonl]
+  [--transfer JSON | --coarsen JSON] [--history-portion NUMBER] [--horizontal-refinements COUNT] [--depth-refinements COUNT] [--format jsonl]
 
 Defaults to seed 42, 10584 cells, cell 0 at the surface and time zero.
 A checkpoint supplies the seed, grid and starting time. Omit --at to inspect that instant.
 Save writes the final confirmed planet after all requested operations succeed.
 Depth is positive inward and negative above the surface.
 Supply increasing absolute times in decimal seconds. Each produces one JSON line.
+--coarsen merges the direct siblings at {"cellIndex":2681,"depthMeters":1500.25} once at the first positive target.
 --transfer exchanges two 0.125 m voxels once at the first positive target.
 Supply {"first":{"cellIndex":2681,"depthMeters":1499.875},"second":{"cellIndex":2681,"depthMeters":1500.125}}
 Each site accepts optional yawDegrees, pitchDegrees and rollDegrees.
@@ -55,14 +56,14 @@ void run(const PlanetQuery& query) {
     if (targets.empty()) {
         targets.push_back(confirmed->clock);
     }
-    auto transfer = query.transfer;
+    auto action = query.action;
     const auto advance = [&](time::SimulationClock target) {
-        auto candidate = planet::advancePlanet(*confirmed, target, nullptr, transfer ? &*transfer : nullptr);
+        auto candidate = planet::advancePlanet(*confirmed, target, nullptr, action ? &*action : nullptr);
         if (!candidate) {
             throw std::runtime_error("Planet rejected target");
         }
         confirmed = std::move(candidate);
-        transfer.reset();
+        action.reset();
         ++revision;
         ++ticks;
     };
@@ -81,9 +82,9 @@ void run(const PlanetQuery& query) {
             if (time::compareSimulationClocks(target, latest) > 0) {
                 throw std::invalid_argument("Each live step may advance at most one Julian year");
             }
-            if (transfer && time::compareSimulationClocks(target, confirmed->clock) > 0 &&
+            if (action && time::compareSimulationClocks(target, confirmed->clock) > 0 &&
                 time::compareSimulationClocks(target, chronology::planetGenerationEnd) > 0) {
-                throw std::invalid_argument("Transfer requires a target within generation");
+                throw std::invalid_argument("Action requires a target within generation");
             }
             if (!chronology::isPlanetGenerationComplete(confirmed->clock) &&
                 time::compareSimulationClocks(target, chronology::planetGenerationEnd) > 0) {
@@ -97,8 +98,8 @@ void run(const PlanetQuery& query) {
                 throw std::runtime_error("Could not write JSON output");
             }
         }
-        if (transfer) {
-            throw std::invalid_argument("Transfer requires an advance beyond the checkpoint");
+        if (action) {
+            throw std::invalid_argument("Action requires an advance beyond the checkpoint");
         }
         if (!query.checkpoint.save.empty()) {
             planet::saveCheckpoint(query.checkpoint.save, *confirmed, revision, ticks);

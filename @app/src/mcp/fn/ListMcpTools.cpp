@@ -1,5 +1,5 @@
-// 257 lines. All native MCP schemas share one discovery response and the same optional tool bindings.
 #include "mcp/fn/ListMcpTools.hpp"
+#include "mcp/fn/MaterialActionProperties.hpp"
 
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
 #include "planet-cell-mcp/constant/PlanetCellQueryFieldDescriptors.hpp"
@@ -80,35 +80,20 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                                  {"snapshotRevision", {{"type", "integer"}, {"minimum", 1}}}},
                                 {"worldRunIdentifier", "snapshotRevision"}));
     }
-    if (tools.transferMaterial) {
-        const json site{
-            {"type", "object"},
-            {"properties",
-             {
-                 {"cellIndex", {{"type", "integer"}, {"minimum", 0}}},
-                 {"depthMeters", {{"type", "number"}, {"description", "Positive toward the centre."}}},
-                 {"yawDegrees", {{"type", "number"}}},
-                 {"pitchDegrees", {{"type", "number"}}},
-                 {"rollDegrees", {{"type", "number"}}},
-             }},
-            {"required", {"cellIndex", "depthMeters"}},
-            {"additionalProperties", false},
-        };
+    if (tools.materialAction) {
         definitions.push_back(buildToolDefinition(
             "game_transfer_material",
             "Exchange two 0.125 m voxels in one manual tick while paused. Use the confirmed run and revision. "
             "Angles are intrinsic yaw, pitch and roll at each cell centre. The second site's calculation is refined. "
             "Poll game_get_state until ready or failed. Rejection preserves the confirmed snapshot.",
-            {{"worldRunIdentifier", {{"type", "integer"}, {"minimum", 1}}},
-             {"snapshotRevision", {{"type", "integer"}, {"minimum", 1}}},
-             {"durationSeconds",
-              {{"type", "number"}, {"minimum", tools.minimumStepSeconds}, {"maximum", tools.maximumStepSeconds}}},
-             {"transfer",
-              {{"type", "object"},
-               {"properties", {{"first", site}, {"second", site}}},
-               {"required", {"first", "second"}},
-               {"additionalProperties", false}}}},
+            materialActionProperties(tools, false),
             {"worldRunIdentifier", "snapshotRevision", "durationSeconds", "transfer"}));
+        definitions.push_back(buildToolDefinition(
+            "game_coarsen_volume",
+            "Merge the selected leaf and its direct siblings in one paused tick. Requires all siblings to be leaves. "
+            "Use the confirmed run and revision. Poll game_get_state until ready or failed.",
+            materialActionProperties(tools, true),
+            {"worldRunIdentifier", "snapshotRevision", "durationSeconds", "volume"}));
     }
     if (tools.setView) {
         definitions.push_back(buildToolDefinition(

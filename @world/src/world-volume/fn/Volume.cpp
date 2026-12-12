@@ -46,6 +46,40 @@ bool splitVolume(const WorldGrid& grid, VolumePartition& partition, const Volume
     return partition.emplace(address, division).second;
 }
 
+bool coarsenAtLeaf(const WorldGrid& grid, VolumePartition& partition, const VolumeAddress& leaf) {
+    if (!validAddress(grid, leaf) || !validPartition(grid, partition) || !isLeaf(partition, leaf)) {
+        return false;
+    }
+    // Levels alone cannot tell which axis was split last. Only one parent exists in this tree.
+    for (const auto division : {Division::Horizontal, Division::Depth}) {
+        auto parent = leaf;
+        auto& level = division == Division::Depth ? parent.depthLevel : parent.horizontalLevel;
+        if (level == 0) {
+            continue;
+        }
+        --level;
+        if (division == Division::Depth) {
+            parent.offset[2] /= 2;
+        } else {
+            parent.offset[0] /= 2;
+            parent.offset[1] /= 2;
+        }
+        const auto node = partition.find(parent);
+        if (node == partition.end() || node->second != division) {
+            continue;
+        }
+        const auto count = division == Division::Depth ? 2u : 4u;
+        for (unsigned child = 0; child < count; ++child) {
+            if (partition.contains(childVolume(parent, division, child))) {
+                return false;
+            }
+        }
+        partition.erase(node);
+        return true;
+    }
+    return false;
+}
+
 double volumeCubicMeters(const WorldGrid& grid, const VolumeAddress& address) {
     if (!validAddress(grid, address)) {
         return 0.;

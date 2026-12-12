@@ -1,4 +1,5 @@
 #include "GpuContractTests.hpp"
+#include "MaterialTickChecks.hpp"
 #include "PlanetTickCollisionChecks.hpp"
 #include "PlanetTickPacingChecks.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
@@ -227,8 +228,8 @@ bool verifyPlanetTicks() {
     const bool synchronized = verifySlowPlanetTick() && verifyBoundedPacing(*planet) &&
                               verifyLandingDuringBatch(*planet) && verifyMovementBudget(*planet) &&
                               verifyFinalGenerationPulse(*planet);
-    const bool atomic =
-        verifyPlanetPacingAndRollback(*planet) && verifyRejectedMotion(*planet) && verifyResetLocation();
+    const bool atomic = verifyInterruptedTransfer() && verifyPlanetPacingAndRollback(*planet) &&
+                        verifyRejectedMotion(*planet) && verifyResetLocation();
     const bool gravity = verifySurfaceFreeFall();
     const bool replay = verifyLiveSource(*planet, 30, slow) && verifyLiveSource(*planet, 60, regular) &&
                         verifyLiveSource(*planet, 144, fast) && slow.chartMeters == regular.chartMeters &&

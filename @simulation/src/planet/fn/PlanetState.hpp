@@ -3,7 +3,7 @@
 #include "planet/schema/PlanetState.hpp"
 #include "planet/schema/StepProgress.hpp"
 
-#include "planet/schema/MaterialTransfer.hpp"
+#include "planet/schema/MaterialAction.hpp"
 #include <optional>
 
 namespace derivean::simulation::planet {
@@ -14,6 +14,6 @@ namespace derivean::simulation::planet {
 // the candidate together with the other results of this tick, or discards all of them.
 [[nodiscard]] std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::SimulationClock target,
                                                        StepProgress* progress = nullptr,
-                                                       const MaterialTransfer* transfer = nullptr);
+                                                       const MaterialAction* action = nullptr);
 
 } // namespace derivean::simulation::planet

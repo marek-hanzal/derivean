@@ -9,6 +9,7 @@
 #include "planet/fn/AssemblePlanet.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <cmath>
 #include <utility>
@@ -67,16 +68,42 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     return evaluatePlanet(configuration, std::move(assembly->grid), std::move(assembly->materials), {}, nullptr);
 }
 
+namespace {
+std::shared_ptr<const PlanetMaterials> coarsenCalculation(const PlanetMaterials& materials, VolumeCoarsening site) {
+    if (!materials.inventory || !materials.inventory->grid) {
+        return {};
+    }
+    const auto& grid = *materials.inventory->grid;
+    if (site.cellIndex >= grid.totalCellCount) {
+        return {};
+    }
+    const auto leaf = world::sampleVolume(grid, materials.inventory->partition, grid.cellDirections[site.cellIndex],
+                                          site.depthMeters);
+    if (!leaf) {
+        return {};
+    }
+    auto inventory = std::make_shared<world::MaterialInventory>(*materials.inventory);
+    if (!world::coarsenAtLeaf(grid, inventory->partition, leaf->address)) {
+        return {};
+    }
+    auto result = std::make_shared<PlanetMaterials>(materials);
+    result->inventory = std::move(inventory);
+    return result;
+}
+} // namespace
+
 std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::SimulationClock target,
-                                         StepProgress* progress, const MaterialTransfer* transfer) {
+                                         StepProgress* progress, const MaterialAction* action) {
     if (!confirmed.grid || !confirmed.materials || !time::isFiniteSimulationClock(confirmed.clock) ||
         !time::isFiniteSimulationClock(target) || time::compareSimulationClocks(target, confirmed.clock) <= 0 ||
         (progress && progress->cancelled.load(std::memory_order_relaxed))) {
         return std::nullopt;
     }
     auto materials = confirmed.materials;
-    if (transfer) {
-        materials = applyMaterialTransfer(*materials, *transfer, target, progress);
+    if (action) {
+        const auto* transfer = std::get_if<MaterialTransfer>(action);
+        materials = transfer ? applyMaterialTransfer(*materials, *transfer, target, progress)
+                             : coarsenCalculation(*materials, std::get<VolumeCoarsening>(*action));
         if (!materials) {
             return {};
         }

@@ -386,6 +386,23 @@ The parcel writer handles a full cube, optionally divided by a spherical wall, a
 
 For a prescribed relocation, carry the counted linear momentum and, between mobile owners, the intrinsic angular momentum. Report the orbital angular impulse about the planet centre, the change in rotational energy and any external impulse. Attaching a spinning part to fixed stock requires an explicit arrest, which books the removed linear and angular momenta and kinetic energy. Subsequent forces and trajectories are outside this command. Reference enthalpy travels with material. External mechanical work is ΔK + ΔU. Evaluate gravitational work at each transported centre of mass in the fixed spherical reference profile, using [Newton's shell theorems](credits.md#world-model-design-references). Within a shell of density ρ and inner radius r₀, enclosed mass is M₀ + C(r³ − r₀³), C = 4πρ/3. Integrating GM(r)/r² from a to b gives G(b − a)[(M₀ − Cr₀³)/(ab) + C(a + b)/2]. The field ignores self-gravity changes from the small edit and tidal variation across the voxel. It is defined only inside the resolved silicate profile. The actuator supplies this work without a thermal conversion.
 
+#### Coarsening a calculation volume
+
+A paused `game_coarsen_volume` request takes `worldRunIdentifier`, `snapshotRevision`, `durationSeconds` and `volume` with just `cellIndex` and `depthMeters`. The cell-centre ray selects a leaf in the committed partition. One tick removes its immediate parent's split if all direct children are leaves. A root or a subdivided sibling rejects the tick. The operation preserves every other split, material support, owner, transfer receipt and pending fraction. It advances the planet clock while keeping the last material transfer instant. A command may request either an exchange or a merge. Probe refinements remain local to the query.
+
+`volume.voxel.ownerStocks` lists the full stock of each distinct stationary or moving portion intersecting the probe. Match the identifier to the shares and transfer history. Count the same identifier only once across probes of a single snapshot. The projected mass in a share covers only its intersection. **Cell volume** reports the horizontal and depth levels at the probe centre. The contact geometry belongs to the material and survives a merge.
+
+To follow the tilted exchange above, append `--save-checkpoint "$PWD/.out/refined.world"` to that command. Then run
+
+```sh
+mise run planet -- --load-checkpoint "$PWD/.out/refined.world" --resident-blocks 1 \
+  --at 2s --cell 2681 --depth 1500.25 --coarsen '{"cellIndex":2681,"depthMeters":1500.25}' \
+  --save-checkpoint "$PWD/.out/merged.world"
+mise run inspect -- --load-checkpoint "$PWD/.out/merged.world" --resident-blocks 1
+```
+
+The optional comparison `python3 @app/test/mcp/verify_voxel_journey.py .out/app/derivean .out/simulation/derivean-simulation` exercises both grids, straight and tilted cuts, unobserved and reversed reads, rejection, restart and a control without an exchange.
+
 #### Planet checkpoints
 
 The CPU query and desktop share `saveCheckpoint` and `loadCheckpoint`. Each checkpoint represents a committed planetary endpoint. It includes the revision, completed tick count, both clock words, last interval energy when present, formation and impact history, metal, gas columns, pressure reference, grid parameters and material inventory. The inventory includes subdivision, definitions and recipes, exact stocks, layout, cut polynomials, moving poses and indices, transfer history, next identity, last settled instant, fractional remainders and outlet cursors. Rebuild contacts, thermal diagnostics, sky, instantaneous irradiance and map layers from these inputs. Never regenerate edits from the seed. Current solvers have no other private continuation at a committed endpoint. Private candidates, wall time, player and camera belong to the desktop session. A JSON observation cannot resume physics.

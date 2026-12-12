@@ -12,6 +12,7 @@ namespace derivean::simulation::test {
 namespace {
 
 void checkExchange(int& failures, const planet::PlanetState& initial, const planet::MaterialTransfer& request) {
+    const planet::MaterialAction exchange = request;
     const auto& grid = *initial.grid;
     const auto cube = [&](auto site) {
         return world::probeCube(grid, grid.cellDirections[site.cellIndex], site.depthMeters, site.voxel);
@@ -20,7 +21,7 @@ void checkExchange(int& failures, const planet::PlanetState& initial, const plan
     const auto destination = cube(request.second);
     const auto& initialStock = *initial.materials->inventory;
     const auto before = world::sampleMaterial(initialStock, {}, source).value();
-    const auto first = planet::advancePlanet(initial, {0., 1.}, nullptr, &request);
+    const auto first = planet::advancePlanet(initial, {0., 1.}, nullptr, &exchange);
     requireSimulationCondition(failures,
                                first && first->materials != initial.materials && initialStock.history.empty() &&
                                    initialStock.partition.empty(),
@@ -58,11 +59,25 @@ void checkExchange(int& failures, const planet::PlanetState& initial, const plan
         requireSimulationNear(failures, "Specific lift work per metre", event.externalWorkJoules / (amount * lift),
                               surfaceGravity, .01 * surfaceGravity, "m/s²");
     }
-    const auto restored = planet::advancePlanet(*first, {0., 2.}, nullptr, &request);
+    const planet::MaterialAction merge = planet::VolumeCoarsening{request.second.cellIndex, request.second.depthMeters};
+    const auto merged = planet::advancePlanet(*first, {0., 2.}, nullptr, &merge);
+    requireSimulationCondition(
+        failures,
+        merged && merged->materials->inventory->partition.empty() && !inventory.partition.empty() &&
+            merged->materials->inventory->lastTransferInstant == inventory.lastTransferInstant &&
+            merged->materials->inventory->nextIdentifier == inventory.nextIdentifier &&
+            merged->materials->inventory->blocks == inventory.blocks &&
+            merged->materials->inventory->history.size() == inventory.history.size() &&
+            !planet::advancePlanet(*merged, {0., 3.}, nullptr, &merge),
+        "Changing resolution shares the material planes and preserves transfer time and identity");
+    if (!merged) {
+        return;
+    }
+    const auto restored = planet::advancePlanet(*merged, {0., 3.}, nullptr, &exchange);
     requireSimulationCondition(failures, restored.has_value(),
                                "The same command can exchange the transported cuts again");
     if (restored) {
-        const auto repeated = planet::advancePlanet(*restored, {0., 3.}, nullptr, &request);
+        const auto repeated = planet::advancePlanet(*restored, {0., 4.}, nullptr, &exchange);
         requireSimulationCondition(failures, repeated.has_value(),
                                    "Returned fragments on their original wall can travel again");
         const auto& stock = *restored->materials->inventory;

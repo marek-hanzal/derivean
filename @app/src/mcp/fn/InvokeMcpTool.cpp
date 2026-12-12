@@ -218,8 +218,8 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
         if (const char* error = tools.step(seconds)) {
             return buildToolError(error);
         }
-    } else if (name == "game_transfer_material" && tools.transferMaterial) {
-        if (const auto* error = tools.transferMaterial(arguments)) {
+    } else if ((name == "game_transfer_material" || name == "game_coarsen_volume") && tools.materialAction) {
+        if (const auto* error = tools.materialAction(arguments, name == "game_coarsen_volume")) {
             return buildToolError(error);
         }
     } else if (name == "game_save_checkpoint" && tools.saveCheckpoint) {

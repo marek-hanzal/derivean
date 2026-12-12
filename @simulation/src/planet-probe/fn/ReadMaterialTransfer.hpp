@@ -1,6 +1,6 @@
 #pragma once
 
-#include "planet/schema/MaterialTransfer.hpp"
+#include "planet/schema/MaterialAction.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -55,6 +55,15 @@ namespace derivean::simulation::planet {
         return {};
     }
     return MaterialTransfer{*first, *second};
+}
+
+[[nodiscard]] inline std::optional<MaterialAction> readVolumeCoarsening(const nlohmann::json& arguments,
+                                                                        std::uint32_t cellCount) {
+    const auto site = readTransferSite(arguments, cellCount);
+    if (!site || arguments.size() != 2) {
+        return {};
+    }
+    return VolumeCoarsening{site->cellIndex, site->depthMeters};
 }
 
 } // namespace derivean::simulation::planet

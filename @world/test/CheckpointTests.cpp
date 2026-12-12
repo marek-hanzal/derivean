@@ -1,4 +1,4 @@
-#include "SpatialFixture.hpp"
+#include "ParcelFixture.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
 #include "world-archive/service/CheckpointFile.hpp"
 #include "world-balance/fn/Posting.hpp"
@@ -90,8 +90,16 @@ void checkContinuation(int& failures, const Path& path) {
         });
     };
     const auto opening = advance(inventory).value();
-    auto archived = saveInventory(path, opening, {}, 1);
+    auto refined = opening;
+    requireSimulationCondition(failures, splitVolume(*refined.grid, refined.partition, middle, Division::Horizontal),
+                               "Refine the donor while exact fractions are pending");
+    auto archived = saveInventory(path, refined, {}, 1);
     auto restored = loadInventory(path, inventory.definitions, 1).first;
+    requireSimulationCondition(
+        failures,
+        coarsenAtLeaf(*restored.grid, restored.partition, childVolume(middle, Division::Horizontal, 1)) &&
+            restored.partition == opening.partition,
+        "Merge the restored donor before resuming the face");
     requireSimulationCondition(failures,
                                restored.lastTransferInstant == opening.lastTransferInstant && !advance(restored) &&
                                    restored.faceContinuation == opening.faceContinuation &&
@@ -117,6 +125,60 @@ void checkContinuation(int& failures, const Path& path) {
             portionAt(loadInventory(path, inventory.definitions, 1).first, route.source).balance ==
                 portionAt(next, route.source).balance,
         "Replacing the path does not change the generation of existing readers");
+}
+
+void checkCarriedParcel(int& failures, const Path& path) {
+    using namespace parcel;
+    auto inventory = stocks();
+    const auto original = sampleMaterial(inventory, {}, source).value();
+    TransferInterval pickup{0., 1., {lift}};
+    pickup.partition = VolumePartition{{middle, Division::Horizontal}};
+    const auto carried = prepareTransfers(inventory, std::array{pickup}, potential).value();
+    saveInventory(path, carried);
+    auto restored = loadInventory(path, inventory.definitions, 1).first;
+    evictStoredBlocks(restored);
+    const auto gap = [&](const auto& state) {
+        const auto sample = sampleMaterial(state, state.partition, source);
+        return sample && sample->shares.size() == 1 && sample->shares.front().region.state == MaterialState::Empty &&
+               sample->shares.front().massKilograms == 0. && sample->shares.front().region.owners.empty();
+    };
+    requireSimulationCondition(
+        failures,
+        gap(restored) && restored.movingParts.size() == 1 &&
+            coarsenAtLeaf(*restored.grid, restored.partition, childVolume(middle, Division::Horizontal, 2)),
+        "The holder keeps the cut across restart while the original site stays empty");
+    for (const auto& event : carried.history) {
+        const auto stock = portionAt(restored, event.route.recipient);
+        requireSimulationCondition(failures,
+                                   stock.identifier == event.recipientIdentifier && stock.balance == event.amount &&
+                                       stock.composition == event.composition && stock.origin == event.origin,
+                                   "Only the moving owner holds the exact withdrawn quantities");
+    }
+    const MaterialMove release{destination, destination, holder};
+    const auto placed = prepareTransfers(restored, std::array{TransferInterval{0., 2., {release}}}, potential);
+    requireSimulationCondition(failures, placed.has_value(), "Explicit attachment at the empty destination");
+    if (!placed) {
+        return;
+    }
+    saveInventory(path, *placed);
+    const auto finalState = loadInventory(path, inventory.definitions, 1).first;
+    const auto deposited = sampleMaterial(finalState, finalState.partition, destination).value();
+    evictStoredBlocks(finalState);
+    requireSimulationCondition(
+        failures,
+        gap(finalState) && finalState.history.size() == 4 && finalState.partition.empty() &&
+            finalState.movingParts.empty() && finalState.partIndex.empty() && deposited.shares.size() == 2 &&
+            deposited.contacts.size() == 1,
+        "The final owner survives eviction without refilling the source or retaining a second copy");
+    requireSimulationNear(failures, "Deposited interface", areaOf(deposited), areaOf(original), 1.e-11, "m²");
+    const auto view = materialAt(finalState, middle);
+    for (const auto& event : carried.history) {
+        const auto found = std::ranges::find(view.portions, event.recipientIdentifier, &MaterialPortion::identifier);
+        requireSimulationCondition(failures,
+                                   found != view.portions.end() && found->balance == event.amount &&
+                                       found->origin == event.origin && found->composition == event.composition,
+                                   "Attachment retains the exact stock and provenance of each carried fragment");
+    }
 }
 
 void checkPublication(int& failures, const Path& path) {
@@ -169,6 +231,7 @@ int runCheckpointTests() {
         directory / ("checkpoint-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     checkTunnel(failures, path);
     checkContinuation(failures, path);
+    checkCarriedParcel(failures, path);
     checkPublication(failures, path);
     std::filesystem::remove(path);
     return failures;

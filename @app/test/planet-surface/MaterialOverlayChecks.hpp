@@ -16,7 +16,8 @@ template <typename ElementLookup>
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     hud.publishPlanetMap(true, Mode::CellVolume, map, selectedCell);
     context.Update();
-    if (!element("voxel-reading")->IsVisible(true) || !element("voxel-summary")->GetInnerRML().ends_with("2 cells") ||
+    if (!element("voxel-reading")->IsVisible(true) || !element("voxel-summary")->GetInnerRML().contains("2 cells") ||
+        !element("voxel-summary")->GetInnerRML().contains("horizontal 0 · depth 0") ||
         !element("voxel-parts")->GetInnerRML().ends_with("50%") ||
         !element("voxel-parts")->GetInnerRML().contains("Material unavailable") ||
         !element("voxel-contacts")->GetInnerRML().empty()) {

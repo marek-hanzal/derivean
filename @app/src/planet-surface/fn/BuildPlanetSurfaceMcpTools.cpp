@@ -11,7 +11,7 @@
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
-#include "planet-surface-mcp/fn/TransferMaterialMcp.hpp"
+#include "planet-surface-mcp/fn/MaterialActionMcp.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -164,9 +164,9 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             [&session](double durationSeconds) {
                 return requestPlanetAdvance(session, durationSeconds);
             },
-        .transferMaterial =
-            [&session](const nlohmann::json& arguments) {
-                return transferMaterialMcp(session, arguments, minimumStepSeconds);
+        .materialAction =
+            [&session](const nlohmann::json& arguments, bool coarsen) {
+                return materialActionMcp(session, arguments, minimumStepSeconds, coarsen);
             },
         .saveCheckpoint =
             [&session](const nlohmann::json& arguments) {

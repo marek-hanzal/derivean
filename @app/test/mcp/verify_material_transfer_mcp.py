@@ -14,6 +14,13 @@ def probe(client, site, **filters):
     return client.call("game_get_planet_cell", arguments)["volume"]
 
 
+def quantities(record):
+    version, balance = record["exactBalance"].split(":")
+    assert version == "1" and len(balance) == 160
+    return tuple(int.from_bytes(bytes.fromhex(balance[offset:offset + 32]), "big", signed=True)
+                 for offset in range(0, 160, 32))
+
+
 def exact_stocks(client, cell):
     # The tilted source and its return fragment share two actual roots. Sum
     # their integer stocks directly so a kilogram-scale loss cannot hide in
@@ -22,11 +29,8 @@ def exact_stocks(client, cell):
     for depth in (1499.875, 1500.125):
         profile = probe(client, {"cellIndex": cell, "depthMeters": depth})["materialProfile"]
         for portion in profile["portions"]:
-            version, balance = portion["exactBalance"].split(":")
-            assert version == "1" and len(balance) == 160
-            for index in range(len(totals)):
-                field = bytes.fromhex(balance[index * 32:(index + 1) * 32])
-                totals[index] += int.from_bytes(field, "big", signed=True)
+            for index, value in enumerate(quantities(portion)):
+                totals[index] += value
     return totals
 
 

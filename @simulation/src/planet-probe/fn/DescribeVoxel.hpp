@@ -4,6 +4,7 @@
 #include "world-layout/fn/Layout.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
 #include "world-voxel/fn/ProbeVoxel.hpp"
+#include <set>
 
 namespace derivean::simulation::planet {
 
@@ -11,9 +12,10 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
     auto owners = nlohmann::json::array();
     for (const auto& owner : region.owners) {
         const auto& identity = world::identityAt(inventory, owner);
-        const auto& balance = world::portionAt(inventory, owner).balance;
+        const auto portion = world::portionAt(inventory, owner);
+        const auto& balance = portion.balance;
         auto record = describePortionAddress(owner);
-        record["identifier"] = std::to_string(world::portionAt(inventory, owner).identifier);
+        record["identifier"] = std::to_string(portion.identifier);
         record["name"] = identity.name;
         record["version"] = identity.version;
         record["specificEnthalpyJoulesPerKilogram"] = world::enthalpyJoules(balance) / world::massKilograms(balance);
@@ -42,10 +44,14 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
     for (const auto& part : intersection.parts) {
         parts.push_back({{"address", describeAddress(part.address)}, {"volumeCubicMeters", part.volumeCubicMeters}});
     }
+    // A portion may intersect multiple disconnected shares or calculation cells.
+    // Count its entire stock once, independently of the projected voxel totals.
+    std::set<world::PortionAddress> owners;
     auto shares = nlohmann::json::array();
     for (const auto& share : sample->shares) {
         auto record = describeRegion(inventory, share.region);
         if (!share.region.owners.empty()) {
+            owners.insert(share.region.owners.begin(), share.region.owners.end());
             record["frame"] = describeFrame(inventory, share.region, cube);
         }
         record["volumeCubicMeters"] = share.volumeCubicMeters;
@@ -55,6 +61,13 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
             record["projectedEnthalpyJoules"] = share.enthalpyJoules;
         }
         shares.push_back(std::move(record));
+    }
+    auto stocks = nlohmann::json::array();
+    for (const auto& owner : owners) {
+        auto stock =
+            describePortionStock(inventory, world::portionAt(inventory, owner), world::identityAt(inventory, owner));
+        stock["owner"] = describePortionAddress(owner);
+        stocks.push_back(std::move(stock));
     }
     auto contacts = nlohmann::json::array();
     for (const auto& contact : sample->contacts) {
@@ -82,6 +95,7 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
             {"maximumSpecificEnthalpyJoulesPerKilogram",
              sample->maximumSpecificEnthalpy ? nlohmann::json(*sample->maximumSpecificEnthalpy) : nullptr},
             {"shares", std::move(shares)},
+            {"ownerStocks", std::move(stocks)},
             {"contacts", std::move(contacts)},
             {"components", std::move(components)},
             {"outsideCubicMeters", intersection.outsideCubicMeters},

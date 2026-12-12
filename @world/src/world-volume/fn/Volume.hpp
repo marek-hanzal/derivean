@@ -23,6 +23,8 @@ namespace derivean::world {
 [[nodiscard]] bool validPartition(const WorldGrid& grid, const VolumePartition& partition);
 [[nodiscard]] bool splitVolume(const WorldGrid& grid, VolumePartition& partition, const VolumeAddress& address,
                                Division division);
+// Merge the selected leaf and its direct siblings only when none is subdivided.
+[[nodiscard]] bool coarsenAtLeaf(const WorldGrid& grid, VolumePartition& partition, const VolumeAddress& leaf);
 [[nodiscard]] std::optional<VolumeSample> sampleVolume(const WorldGrid& grid, const VolumePartition& partition,
                                                        Vector3Double direction, double depthMeters);
 [[nodiscard]] double volumeCubicMeters(const WorldGrid& grid, const VolumeAddress& address);

@@ -50,6 +50,30 @@ namespace derivean::simulation::planet {
     return "unavailable";
 }
 
+[[nodiscard]] inline nlohmann::json describePortionStock(const world::MaterialInventory& inventory,
+                                                         const world::MaterialPortion& portion,
+                                                         const world::MaterialIdentity& identity) {
+    const double mass = world::massKilograms(portion.balance);
+    const double enthalpy = world::enthalpyJoules(portion.balance);
+    const auto momentum = world::momentumKilogramMetersPerSecond(portion.balance);
+    const auto& composition = inventory.compositions.at(portion.composition);
+    auto masses = nlohmann::json::object();
+    for (const auto& [name, fraction] : composition.massFractions) {
+        masses[name] = fraction * mass;
+    }
+    return {{"identifier", std::to_string(portion.identifier)},
+            {"material", identity.name},
+            {"version", identity.version},
+            {"originEvent", inventory.events.at(portion.originEvent)},
+            {"originAddress", describeAddress(portion.origin)},
+            {"elementMassesKilograms", std::move(masses)},
+            {"exactBalance", world::encodeBalance(portion.balance)},
+            {"binary64MassStepKilograms", world::massProjectionStepKilograms(portion.balance)},
+            {"massKilograms", mass},
+            {"enthalpyJoules", enthalpy},
+            {"momentumKilogramMetersPerSecond", {momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ}}};
+}
+
 [[nodiscard]] inline nlohmann::json describePortions(const PlanetMaterials& materials,
                                                      const world::MaterialView& view) {
     const auto& ocean = materials.magmaOcean;
@@ -60,25 +84,8 @@ namespace derivean::simulation::planet {
         const auto& portion = view.portions[position];
         const double mass = world::massKilograms(portion.balance);
         const double enthalpy = world::enthalpyJoules(portion.balance);
-        const auto momentum = world::momentumKilogramMetersPerSecond(portion.balance);
-        const auto& composition = view.inventory->compositions.at(portion.composition);
-        auto masses = nlohmann::json::object();
-        for (const auto& [name, fraction] : composition.massFractions) {
-            masses[name] = fraction * mass;
-        }
-        nlohmann::json reading{
-            {"identifier", std::to_string(portion.identifier)},
-            {"material", definition.identity.name},
-            {"version", definition.identity.version},
-            {"structure", definition.structure},
-            {"originEvent", view.inventory->events.at(portion.originEvent)},
-            {"originAddress", describeAddress(portion.origin)},
-            {"elementMassesKilograms", std::move(masses)},
-            {"exactBalance", world::encodeBalance(portion.balance)},
-            {"binary64MassStepKilograms", world::massProjectionStepKilograms(portion.balance)},
-            {"massKilograms", mass},
-            {"enthalpyJoules", enthalpy},
-            {"momentumKilogramMetersPerSecond", {momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ}}};
+        auto reading = describePortionStock(*view.inventory, portion, definition.identity);
+        reading["structure"] = definition.structure;
         if (definition.identity == magma::retainedSilicateIdentity() && shell != ocean.layers.end() &&
             view.owner.block != world::centerBlock) {
             const auto interval = magma::meltingInterval(shell->shell.samplePressurePascals);

@@ -74,7 +74,8 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
     PlanetQuery query{};
     std::optional<double> latitude;
     std::optional<double> longitude;
-    std::optional<std::string_view> transfer;
+    std::optional<std::string_view> action;
+    bool coarsen = false;
     std::set<std::string_view> supplied;
     while (!arguments.empty()) {
         const std::string_view option = arguments.front();
@@ -110,8 +111,12 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
             if (!*query.historyPortionIdentifier) {
                 throw std::invalid_argument("Expected a positive portion identifier");
             }
-        } else if (option == "--transfer") {
-            transfer = value;
+        } else if (option == "--transfer" || option == "--coarsen") {
+            if (action) {
+                throw std::invalid_argument("Supply one --transfer or --coarsen per request");
+            }
+            coarsen = option == "--coarsen";
+            action = value;
         } else if (option == "--at") {
             appendTarget(query, value);
         } else if (option == "--cell") {
@@ -166,20 +171,25 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
     if (query.targets.empty() && query.checkpoint.load.empty()) {
         query.targets.emplace_back();
     }
-    if (transfer) {
-        const auto transferArguments = nlohmann::json::parse(*transfer, nullptr, false);
-        query.transfer =
-            planet::readMaterialTransfer(transferArguments, world::surfaceCellCount(query.configuration.panelWidth));
-        if (!query.transfer) {
+    if (action) {
+        const auto payload = nlohmann::json::parse(*action, nullptr, false);
+        const auto count = world::surfaceCellCount(query.configuration.panelWidth);
+        if (coarsen) {
+            query.action = planet::readVolumeCoarsening(payload, count);
+        } else {
+            query.action = planet::readMaterialTransfer(payload, count);
+        }
+        if (!query.action) {
             throw std::invalid_argument(
-                "Use --transfer with first and second sites including cellIndex and depthMeters");
+                coarsen ? "Use --coarsen with cellIndex and depthMeters"
+                        : "Use --transfer with first and second sites including cellIndex and depthMeters");
         }
         const auto firstStep = std::ranges::find_if(query.targets, [](const auto& target) {
             return time::compareSimulationClocks(target, {}) > 0;
         });
         if (firstStep == query.targets.end() ||
             time::compareSimulationClocks(*firstStep, chronology::planetGenerationEnd) > 0) {
-            throw std::invalid_argument("--transfer requires a positive --at target within generation");
+            throw std::invalid_argument("Action requires a positive --at target within generation");
         }
     }
     return query;
