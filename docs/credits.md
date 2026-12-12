@@ -6,13 +6,13 @@ Historical references to retired GPU surface, shadow-cascade, and laboratory-fix
 
 ## World model design references
 
-These sources inform the [world model reference](world-model.md). The design does not add a runtime dependency.
+These sources inform the [v4 world model](https://github.com/marek-hanzal/derivean/issues/412). The design does not add a runtime dependency.
 
 - **Ahn, H. T. & Shashkov, M. (2007).** [Multi-material interface reconstruction on generalized polyhedral meshes](https://doi.org/10.1016/j.jcp.2007.06.033). Journal of Computational Physics, 226(2), 2096–2132. The three-dimensional moment-of-fluid reconstruction uses material volumes and centroids to constrain interfaces. The symmetric-band counterexample in the design explains why more spatial detail can be necessary.
 - **Apache Arrow contributors (accessed 2026).** [Arrow Columnar Format, Dictionary-encoded Layout](https://arrow.apache.org/docs/format/Columnar.html#dictionary-encoded-layout). Apache Software Foundation. Shared values and compact indices inform local storage. Persistent identities and growth rules are DeRivean choices.
 - **Eastman, P. et al. (2017).** [OpenMM 7: Rapid development of high performance algorithms for molecular dynamics](https://doi.org/10.1371/journal.pcbi.1005659). PLOS Computational Biology, 13(7), e1005659. The precision discussion describes fixed-point force accumulation across floating-point modes. This motivates testing separate arithmetic for accumulation and constitutive calculations. It establishes no planetary units or speedup.
 
-The [spatial grid](architecture.md#cubed-sphere-and-central-block) and the [grid comparison](world-model.md#grid-comparison) use the equiangular projection of Putman and Lin (§3) and the solid-angle formula of van Oosterom and Strackee below. The measurements and the independent horizontal and depth cuts are specific to DeRivean.
+The [spatial grid](architecture.md#cubed-sphere-and-central-block) and the [grid comparison](https://github.com/marek-hanzal/derivean/issues/412#issuecomment-7657010732) use the equiangular projection of Putman and Lin (§3) and the solid-angle formula of van Oosterom and Strackee below. The measurements and the independent horizontal and depth cuts are specific to DeRivean.
 
 - **Komatitsch, D. & Tromp, J. (2002).** [Spectral-element simulations of global seismic wave propagation—I. Validation](https://specfem.org/komatitsch.free.fr/published_papers/GJI1_2002.pdf#page=4). Geophysical Journal International 149, 390–412. Figure 5 shows the transition from spherical panels to a central cube. The half-width, interpolation and radial clearance in `@world` are local geometric choices.
 - **Burstedde, C., Wilcox, L. C. & Ghattas, O. (2011).** [p4est: Scalable Algorithms for Parallel Adaptive Mesh Refinement on Forests of Octrees](https://p4est.github.io/papers/BursteddeWilcoxGhattas11.pdf). SIAM Journal on Scientific Computing 33, 1103–1133. Section 2 informs block connectivity and relative orientations. Its octree subdivision couples all three axes.
@@ -24,7 +24,7 @@ The [spatial grid](architecture.md#cubed-sphere-and-central-block) and the [grid
 
 ### Transport check
 
-The [shell transport measurements](world-model.md#transport-evidence) use a prescribed rotation through a panel corner inspired by [Putman and Lin (2007)](#planetary-geometry--numerical-methods), §4.1. The chosen profile, refinement band and two-ring neighbourhood are specific to this check.
+The [shell transport measurements](https://github.com/marek-hanzal/derivean/issues/412#issuecomment-7657010732) use a prescribed rotation through a panel corner inspired by [Putman and Lin (2007)](#planetary-geometry--numerical-methods), §4.1. The chosen profile, refinement band and two-ring neighbourhood are specific to this check.
 
 - **McDonald, S. D., Charest, M. R. J. & Groth, C. P. T. (2011).** [High-Order CENO Finite-Volume Schemes for Multi-Block Unstructured Mesh](https://arrow.utias.utoronto.ca/~groth/publications/AIAA-2011-3854-smcdonald.pdf#page=4). 20th AIAA Computational Fluid Dynamics Conference, paper 2011-3854. Page 4, cell-average constraint and weighted least-squares reconstruction.
 - **Syrakos, A. et al. (2021).** [A unification of least-squares and Green-Gauss gradients under a common projection-based gradient reconstruction framework](https://arxiv.org/abs/2111.02182). arXiv 2111.02182. Comparison of gradient stencils and sensitivity to cell geometry on high-aspect-ratio grids.
@@ -33,7 +33,7 @@ The [shell transport measurements](world-model.md#transport-evidence) use a pres
 
 ### Coupled calculations
 
-These references inform the [coupling contract](world-model.md#coupled-calculations). Its ownership, trial, retry and publication rules are DeRivean design decisions.
+These references inform the [coupling contract](https://github.com/marek-hanzal/derivean/issues/412#issuecomment-7657010403). Its ownership, trial, retry and publication rules are DeRivean design decisions.
 
 - **ASPECT developers (version 3.1.0, accessed 2026).** ASPECT manual, [Basic equations](https://aspect-documentation.readthedocs.io/en/stable/user/methods/basic-equations/), equations 1–4, and [Global parameters](https://aspect-documentation.readthedocs.io/en/stable/parameters/global.html), “Nonlinear solver scheme”. The highly viscous flow model illustrates feedback between pressure, motion, temperature and composition and the option of iterating their solutions over one interval.
 - **MITgcm developers (accessed 2026).** MITgcm documentation, [C grid staggering of variables](https://mitgcm.readthedocs.io/en/latest/algorithm/c-grid.html), figure 2.7. Face velocities and volume quantities can share a grid while sampling different locations.
