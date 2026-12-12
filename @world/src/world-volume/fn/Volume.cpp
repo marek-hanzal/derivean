@@ -3,6 +3,7 @@
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-volume/fn/Quadrature.hpp"
 #include "world-volume/fn/SectorVolume.hpp"
+#include <algorithm>
 
 namespace derivean::world {
 
@@ -18,6 +19,23 @@ bool validAddress(const WorldGrid& grid, const VolumeAddress& address) noexcept 
         }
     }
     return true;
+}
+
+bool validPartition(const WorldGrid& grid, const VolumePartition& partition) {
+    VolumePartition constructed;
+    std::vector<VolumeAddress> nodes;
+    for (const auto& [node, division] : partition) {
+        nodes.push_back(node);
+    }
+    std::ranges::sort(nodes, {}, [](const auto& node) {
+        return node.depthLevel + node.horizontalLevel;
+    });
+    for (const auto& node : nodes) {
+        if (!splitVolume(grid, constructed, node, partition.at(node))) {
+            return false;
+        }
+    }
+    return constructed == partition;
 }
 
 bool splitVolume(const WorldGrid& grid, VolumePartition& partition, const VolumeAddress& address, Division division) {

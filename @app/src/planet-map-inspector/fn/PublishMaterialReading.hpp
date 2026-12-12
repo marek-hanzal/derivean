@@ -2,6 +2,7 @@
 
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
+#include "world-archive/fn/InventoryCheckpoint.hpp"
 #include "world-balance/fn/Resolution.hpp"
 #include "world-body/fn/Ownership.hpp"
 #include "world-layout/fn/Layout.hpp"
@@ -97,8 +98,12 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
     const auto resolution =
         std::format("Mass step · stored {:.3g} kg · double {:.4g} kg", std::ldexp(1., -world::massFractionBits),
                     world::massProjectionStepKilograms(portion.balance));
-    const auto pending = std::format("Pending remainders · {}", std::ranges::distance(world::localRemainders(view)));
+    auto pending = std::format("Pending remainders · {}", std::ranges::distance(world::localRemainders(view)));
     setDocumentElementText(document, "material-resolution", resolution.c_str());
+    if (map.inventory->backing) {
+        const auto blocks = world::blockResidency(*map.inventory);
+        pending += std::format(" · Blocks cached {}/{} · Modified {}", blocks.cached, blocks.stored, blocks.modified);
+    }
     setDocumentElementText(document, "material-remainders", pending.c_str());
 }
 

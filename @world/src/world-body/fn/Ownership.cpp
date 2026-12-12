@@ -5,7 +5,7 @@
 
 namespace derivean::world {
 
-const MaterialPortion& portionAt(const MaterialInventory& inventory, const PortionAddress& address) {
+MaterialPortion portionAt(const MaterialInventory& inventory, const PortionAddress& address) {
     if (const auto* body = std::get_if<PartIdentity>(&address.owner)) {
         return inventory.movingParts.at(*body).portions.at(address.ordinal).portion;
     }

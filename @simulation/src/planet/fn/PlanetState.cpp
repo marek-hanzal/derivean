@@ -1,4 +1,5 @@
 #include "planet/fn/PlanetState.hpp"
+#include "planet/fn/EvaluatePlanet.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -13,8 +14,6 @@
 #include <utility>
 
 namespace derivean::simulation::planet {
-
-namespace {
 
 std::optional<PlanetState> evaluatePlanet(PlanetConfiguration configuration,
                                           std::shared_ptr<const world::WorldGrid> grid,
@@ -46,8 +45,6 @@ std::optional<PlanetState> evaluatePlanet(PlanetConfiguration configuration,
     }
     return candidate;
 }
-
-} // namespace
 
 std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     const auto panelWidth = configuration.panelWidth;

@@ -5,6 +5,8 @@
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mcp/service/McpSession.hpp"
+#include "planet-checkpoint/fn/CheckpointControl.hpp"
+#include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
@@ -52,7 +54,8 @@ void stopSurface(int) {
 } // namespace
 
 int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession* mcp,
-                     simulation::planet::PlanetConfiguration configuration) try {
+                     simulation::planet::PlanetConfiguration configuration,
+                     const simulation::planet::CheckpointOptions& checkpoint) try {
     const auto viewport =
         window ? input::readDesktopViewport(window) : std::optional{input::DesktopViewport{1440, 900, 1440, 900}};
     input::DesktopEventQueue events;
@@ -92,15 +95,22 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         return 1;
     }
 
-    auto initialPlanet = simulation::planet::initializePlanet(configuration);
-    if (!initialPlanet) {
+    PlanetSurfaceSessionState session{};
+    session.checkpoint.options = checkpoint;
+    if (!checkpoint.load.empty()) {
+        auto loaded = simulation::planet::loadCheckpoint(checkpoint.load, checkpoint.residentBlocks);
+        session.timeline = {loaded.planet.clock, loaded.planet.clock, loaded.completedTicks, loaded.completedTicks};
+        session.snapshotRevision = loaded.revision;
+        session.planetState = std::move(loaded.planet);
+    } else if (auto initialPlanet = simulation::planet::initializePlanet(configuration)) {
+        session.planetState = std::move(*initialPlanet);
+    } else {
         std::fprintf(stderr, "[surface] Could not initialize the planet.\n");
         return 1;
     }
 
     PlayerMotionWorker playerWorker;
     PlanetStepWorker planetWorker;
-    PlanetSurfaceSessionState session{};
     session.window = window;
     session.launchMode = launchMode;
     session.viewport = *viewport;
@@ -109,7 +119,6 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.teleport = &teleport;
     session.playerWorker = &playerWorker;
     session.planetWorker = &planetWorker;
-    session.planetState = std::move(*initialPlanet);
     session.explorer = buildSurfaceSpawn(session.planetState.grid.get());
     session.terrain = std::make_shared<const SurfaceRelief>(
         SurfaceRelief{.planetaryCells = buildPlanetarySurfaceRelief(session.planetState.grid)});
@@ -121,6 +130,10 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     if (!render::world::coversPlanetGrid(session.surfaceMap.cellVolume, *session.planetState.grid)) {
         std::fprintf(stderr, "[surface] Could not sample the world volume grid.\n");
         return 1;
+    }
+    if (const auto& energy = session.planetState.incidentSolarEnergy) {
+        session.surfaceMap.solarEnergy =
+            render::world::buildSolarEnergyLayer(energy->joulesPerSquareMeter, energy->durationSeconds);
     }
     inspector.publishPlanetSize(session.planetState.grid->planetRadiusMeters);
     if (launchMode == PlanetLaunchMode::GenerationInspector) {
@@ -139,7 +152,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         }
     } else {
         if (window) {
-            startPlayerGenerationSession(session);
+            startPlayerGenerationSession(session, checkpoint.load.empty());
         }
     }
 
@@ -177,6 +190,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         const double realSeconds = static_cast<double>(now - previousFrame) / static_cast<double>(SDL_NS_PER_SECOND);
         previousFrame = now;
 
+        pollCheckpoint(session);
         pollPlayerMotion(session);
         pollPlanetStep(session);
         if (window) {
@@ -216,6 +230,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
             return 1;
         }
     }
+    pollCheckpoint(session, true);
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "[surface] Surface gameplay failed: %s\n", error.what());

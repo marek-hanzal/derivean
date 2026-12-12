@@ -9,6 +9,10 @@
 
 namespace derivean::simulation::magma {
 
+[[nodiscard]] inline std::vector<world::MaterialDefinition> materialCatalog() {
+    return {{retainedSilicateIdentity(), "homogeneous"}};
+}
+
 [[nodiscard]] inline std::optional<world::MaterialInventory> silicateInventory(
     std::shared_ptr<const world::WorldGrid> grid, const chemistry::ElementMasses& elements) {
     const double mass = std::accumulate(elements.begin(), elements.end(), 0.);
@@ -16,8 +20,7 @@ namespace derivean::simulation::magma {
     for (std::size_t index = 0; index < elements.size(); ++index) {
         composition.massFractions.emplace_back(chemistry::elementNames[index], elements[index] / mass);
     }
-    return world::makeInventory(std::move(grid), {{retainedSilicateIdentity(), "homogeneous"}},
-                                {std::move(composition)}, {"post-impact assembly"});
+    return world::makeInventory(std::move(grid), materialCatalog(), {std::move(composition)}, {"post-impact assembly"});
 }
 
 // Resolve names once per recipe. The current silicate law only supports this chemical basis.

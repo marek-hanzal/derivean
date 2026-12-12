@@ -6,7 +6,7 @@
 
 namespace derivean::world::transfer {
 
-inline std::vector<MaterialContribution> fixedStock(MaterialView view) {
+inline std::vector<MaterialContribution> fixedStock(const MaterialView& view) {
     std::vector<MaterialContribution> portions;
     portions.reserve(view.portions.size() + 1);
     for (std::size_t ordinal = 0; ordinal < view.portions.size(); ++ordinal) {
@@ -15,7 +15,7 @@ inline std::vector<MaterialContribution> fixedStock(MaterialView view) {
     return portions;
 }
 
-inline MaterialLayout& editLayout(MaterialInventory& inventory, MaterialView view) {
+inline MaterialLayout& editLayout(MaterialInventory& inventory, const MaterialView& view) {
     auto found = inventory.layouts.find(view.owner);
     if (found != inventory.layouts.end()) {
         return found->second;

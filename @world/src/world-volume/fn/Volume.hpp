@@ -20,6 +20,7 @@ namespace derivean::world {
 }
 
 [[nodiscard]] bool validAddress(const WorldGrid& grid, const VolumeAddress& address) noexcept;
+[[nodiscard]] bool validPartition(const WorldGrid& grid, const VolumePartition& partition);
 [[nodiscard]] bool splitVolume(const WorldGrid& grid, VolumePartition& partition, const VolumeAddress& address,
                                Division division);
 [[nodiscard]] std::optional<VolumeSample> sampleVolume(const WorldGrid& grid, const VolumePartition& partition,

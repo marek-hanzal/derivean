@@ -1,0 +1,87 @@
+"""Restart the real planet with a different cache limit and compare independent continuations."""
+
+from pathlib import Path
+import sys
+import tempfile
+import time
+
+from mcp_client import discover, open_game
+from verify_material_transfer_mcp import probe
+
+
+def identify(state):
+    return {name: state[name] for name in ("worldRunIdentifier", "snapshotRevision")}
+
+
+def compare(first, second):
+    for name in ("elapsedClock", "targetClock", "acceptedTicks", "completedTicks", "snapshotRevision",
+                 "materialTransfers", "magmaOcean", "atmosphere", "liquidCore", "solarEnergyIntervalSeconds"):
+        assert first[name] == second[name], name
+
+
+def exchange(client, state, sites):
+    client.call("game_transfer_material", dict(identify(state), durationSeconds=0.125,
+                                               transfer=dict(first=sites[0], second=sites[1])))
+    result = client.await_step()
+    assert result["status"] == "ready" and result["completedTicks"] == state["completedTicks"] + 1
+    return result
+
+
+def save(client, state):
+    client.call("game_save_checkpoint", dict(identify(state), snapshotRevision=0), expect_error=True)
+    result = client.call("game_save_checkpoint", identify(state))
+    deadline = time.monotonic() + 15
+    while result["checkpoint"]["writing"]:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+        result = client.call("game_get_state")
+    checkpoint = result["checkpoint"]
+    assert not checkpoint["error"] and checkpoint["snapshotRevision"] == state["snapshotRevision"], checkpoint
+    assert checkpoint["memoryOnlyBlocks"] == 0 and checkpoint["storedBlocks"] > checkpoint["residentLimit"]
+    compare(state, result)
+
+
+def verify_checkpoints(binary):
+    parent = Path(binary).resolve().parent
+    with tempfile.TemporaryDirectory(dir=parent) as directory:
+        path = str(Path(directory) / "planet")
+        for cells, cell in ((2646, 668), (10584, 2681)):
+            sites = (dict(cellIndex=cell, depthMeters=1500, yawDegrees=13, pitchDegrees=21, rollDegrees=37),
+                     dict(cellIndex=cell, depthMeters=1500.25))
+            arguments = ("--generation-inspector", "--cells", str(cells))
+            with open_game(binary, *arguments, "--save-checkpoint", path, "--resident-blocks", "6") as client:
+                assert "game_save_checkpoint" in discover(client)
+                current = exchange(client, client.call("game_get_state"), sites)
+                readings = [probe(client, site) for site in sites]
+                assert readings[1]["voxel"]["contacts"]
+                save(client, current)
+                assert [probe(client, site) for site in sites] == readings
+
+            with open_game(binary, *arguments) as control, open_game(
+                    binary, "--generation-inspector", "--load-checkpoint", path, "--resident-blocks", "1",
+                    "--save-checkpoint", path) as restored:
+                discover(control)
+                discover(restored)
+                untouched = exchange(control, control.call("game_get_state"), sites)
+                state = restored.call("game_get_state")
+                compare(untouched, state)
+                assert not state["running"] and state["checkpoint"]["residentLimit"] == 1
+                for index in (1, 0):
+                    restored.call("game_set_view", {"layer": "specific-enthalpy", "depthMeters": sites[index]["depthMeters"]})
+                    assert probe(restored, sites[index]) == readings[index]
+                assert restored.call("game_get_state")["checkpoint"]["evictions"] > 0
+                expected = exchange(control, untouched, sites)
+                actual = exchange(restored, state, sites)
+                compare(expected, actual)
+                for site in sites:
+                    assert probe(restored, site) == probe(control, site)
+                save(restored, actual)
+
+            with open_game(binary, "--load-checkpoint", path, "--generation-inspector") as reopened:
+                discover(reopened)
+                compare(expected, reopened.call("game_get_state"))
+            print(f"{cells} cells: paused save, cold restart, reversed probes and later transfer agree")
+
+
+if __name__ == "__main__":
+    verify_checkpoints(sys.argv[1])

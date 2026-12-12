@@ -1,5 +1,6 @@
 #include "world-material/fn/StoreRange.hpp"
 
+#include "world-archive/service/BlockStore.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-volume/fn/Partition.hpp"
 
@@ -77,6 +78,15 @@ std::optional<MaterialInventory> makeInventory(std::shared_ptr<const WorldGrid> 
     return MaterialInventory{std::move(grid), std::move(definitions), std::move(compositions), std::move(events), {}};
 }
 
+std::shared_ptr<const MaterialBlock> readBlock(const MaterialInventory& inventory, std::uint32_t block,
+                                               std::uint32_t plane) {
+    const auto& planes = inventory.blocks.at(block);
+    if (plane < planes.size() && planes[plane]) {
+        return planes[plane];
+    }
+    return inventory.backing ? inventory.backing->read({block, plane}) : nullptr;
+}
+
 // Only blocks allocated as mutable MaterialBlock instances enter the directory.
 // A shared block is immutable until a writer detaches it.
 MaterialBlock& writableBlock(MaterialInventory& inventory, const VolumeAddress& address) {
@@ -87,7 +97,8 @@ MaterialBlock& writableBlock(MaterialInventory& inventory, const VolumeAddress& 
     }
     auto& entry = planes[plane];
     if (!entry) {
-        entry = std::make_shared<MaterialBlock>();
+        const auto stored = readBlock(inventory, address.block, plane);
+        entry = stored ? std::make_shared<MaterialBlock>(*stored) : std::make_shared<MaterialBlock>();
     }
     if (entry.use_count() > 1) {
         entry = std::make_shared<MaterialBlock>(*entry);
@@ -152,24 +163,37 @@ bool storage::storeRange(MaterialInventory& inventory, const VolumeAddress& addr
     return true;
 }
 
-MaterialView materialAt(const MaterialInventory& inventory, const VolumeAddress& address) {
+void readMaterialRange(const MaterialInventory& inventory, const VolumeAddress& address, MaterialView& view) {
     if (!inventory.grid || !validAddress(*inventory.grid, address)) {
-        return {};
+        view = {};
+        return;
     }
-    MaterialView view{};
-    view.owner = baseVolume(address);
-    view.inventory = &inventory;
-    const auto& planes = inventory.blocks[address.block];
     const auto plane = address.root[2];
-    if (plane >= planes.size() || !planes[plane] || planes[plane]->ranges.empty()) {
-        return view;
+    if (view.inventory != &inventory || view.owner.block != address.block || view.owner.root[2] != plane) {
+        view = {};
+        view.inventory = &inventory;
+        const auto& planes = inventory.blocks[address.block];
+        if (plane < planes.size() && planes[plane]) {
+            view.block = planes[plane].get();
+        } else if (inventory.backing) {
+            view.pinned = inventory.backing->read({address.block, plane});
+            view.block = view.pinned.get();
+        }
     }
-    const auto& block = *planes[plane];
+    view.owner = baseVolume(address);
+    if (!view.block || view.block->ranges.empty()) {
+        return;
+    }
+    const auto& block = *view.block;
     const auto& range = block.ranges[planeIndex(inventory, address)];
     view.state = range.state;
-    view.block = &block;
     view.first = range.first;
     view.portions = std::span(block.portions).subspan(range.first, range.count);
+}
+
+MaterialView materialAt(const MaterialInventory& inventory, const VolumeAddress& address) {
+    MaterialView view{};
+    readMaterialRange(inventory, address, view);
     return view;
 }
 

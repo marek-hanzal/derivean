@@ -20,6 +20,8 @@
 
 namespace derivean::world {
 
+class BlockStore;
+
 struct MaterialInventory {
     std::shared_ptr<const WorldGrid> grid;
     std::vector<MaterialDefinition> definitions;
@@ -36,6 +38,8 @@ struct MaterialInventory {
     std::vector<MaterialTransferEvent> history{};
     // Even an interval releasing only fractional tails advances the continuation.
     std::optional<std::pair<double, double>> lastTransferInstant{};
+    // Modified planes override the immutable backing generation.
+    std::shared_ptr<BlockStore> backing{};
 };
 
 } // namespace derivean::world

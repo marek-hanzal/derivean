@@ -37,23 +37,6 @@ bool account(MaterialTransferEvent& event, const TransferInterval& interval, con
            std::isfinite(computeVectorLengthSquared(event.impulseKilogramMetersPerSecond));
 }
 
-bool validPartition(const WorldGrid& grid, const VolumePartition& partition) {
-    VolumePartition constructed;
-    std::vector<VolumeAddress> nodes;
-    for (const auto& [node, division] : partition) {
-        nodes.push_back(node);
-    }
-    std::ranges::sort(nodes, {}, [](const auto& node) {
-        return node.depthLevel + node.horizontalLevel;
-    });
-    for (const auto& node : nodes) {
-        if (!splitVolume(grid, constructed, node, partition.at(node))) {
-            return false;
-        }
-    }
-    return constructed == partition;
-}
-
 bool apply(MaterialInventory& working, const TransferInterval& interval, const PotentialChange& potential) {
     if (interval.partition) {
         if (!validPartition(*working.grid, *interval.partition)) {

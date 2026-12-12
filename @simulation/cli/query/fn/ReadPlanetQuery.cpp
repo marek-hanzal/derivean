@@ -65,12 +65,6 @@ void appendTarget(PlanetQuery& query, std::string_view text) {
     if (!query.targets.empty() && time::compareSimulationClocks(target, previous) <= 0) {
         throw std::invalid_argument("Provide --at targets in strictly increasing order");
     }
-    const auto liveStart =
-        chronology::isPlanetGenerationComplete(previous) ? previous : chronology::planetGenerationEnd;
-    const auto latest = time::advanceSimulationClock(liveStart, chronology::maximumLiveAdvanceSeconds);
-    if (time::compareSimulationClocks(target, latest) > 0) {
-        throw std::invalid_argument("Each live step may advance at most one Julian year");
-    }
     query.targets.push_back(target);
 }
 
@@ -92,7 +86,18 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
         }
         const std::string_view value = arguments[1];
         arguments = arguments.subspan(2);
-        if (option == "--seed") {
+        if (option == "--load-checkpoint" || option == "--save-checkpoint") {
+            if (value.empty()) {
+                throw std::invalid_argument("Missing checkpoint path");
+            }
+            (option == "--load-checkpoint" ? query.checkpoint.load : query.checkpoint.save) =
+                std::filesystem::path(value);
+        } else if (option == "--resident-blocks") {
+            query.checkpoint.residentBlocks = readNumber<std::size_t>(value, option);
+            if (!query.checkpoint.residentBlocks) {
+                throw std::invalid_argument("Specify a positive cache size");
+            }
+        } else if (option == "--seed") {
             query.configuration.seed = readNumber<std::uint64_t>(value, option);
         } else if (option == "--cells") {
             const auto width = world::panelWidthForCellCount(readNumber<std::uint64_t>(value, option));
@@ -137,6 +142,12 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
             throw std::invalid_argument("Unknown option " + std::string(option));
         }
     }
+    if (!query.checkpoint.load.empty() && (supplied.contains("--seed") || supplied.contains("--cells"))) {
+        throw std::invalid_argument("A checkpoint supplies both seed and resolution");
+    }
+    if (query.checkpoint.load.empty() && supplied.contains("--resident-blocks")) {
+        throw std::invalid_argument("--resident-blocks requires --load-checkpoint");
+    }
     if (latitude || longitude) {
         if (!latitude || !longitude || supplied.contains("--cell")) {
             throw std::invalid_argument("Specify either --cell or both --latitude and --longitude");
@@ -152,7 +163,7 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
     if (std::max(query.horizontalRefinements, query.depthRefinements) > world::maximumRefinements) {
         throw std::invalid_argument("Refinement limit is " + std::to_string(world::maximumRefinements));
     }
-    if (query.targets.empty()) {
+    if (query.targets.empty() && query.checkpoint.load.empty()) {
         query.targets.emplace_back();
     }
     if (transfer) {

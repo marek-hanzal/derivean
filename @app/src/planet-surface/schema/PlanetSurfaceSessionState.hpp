@@ -2,6 +2,7 @@
 
 #include "input/schema/DesktopViewport.hpp"
 #include "orbit/time/schema/DesktopTimeControl.hpp"
+#include "planet-checkpoint/schema/CheckpointWrite.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-event/schema/PlanetEvent.hpp"
 #include "planet-session/schema/GenerationBenchmarkMetrics.hpp"
@@ -53,6 +54,7 @@ struct PlanetSurfaceSessionState {
     std::uint64_t worldRunIdentifier = 1U;
     std::uint64_t snapshotRevision = 1U;
     simulation::planet::PlanetState planetState{};
+    CheckpointWrite checkpoint{};
     std::uint64_t nextSurfaceMapRevision = 1U;
     render::world::PlanetSurfaceMap surfaceMap{};
     std::vector<engine::planetEvent::PlanetEvent> planetEvents{};

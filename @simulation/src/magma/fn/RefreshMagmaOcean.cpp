@@ -75,8 +75,9 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& invent
         double referenceTemperature = 0.;
         double weightedDifference = 0.;
         double shellMass = 0.;
+        world::MaterialView view{};
         for (std::uint32_t index = 0; index < grid.totalCellCount; ++index) {
-            const auto view = world::materialAt(inventory, world::columnAddress(grid, layer.radialIndex, index));
+            world::readMaterialRange(inventory, world::columnAddress(grid, layer.radialIndex, index), view);
             auto& column = ocean.cells[index];
             double cellMass = 0.;
             double weightedTemperature = 0.;

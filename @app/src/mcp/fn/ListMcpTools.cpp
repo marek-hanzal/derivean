@@ -1,3 +1,4 @@
+// 257 lines. All native MCP schemas share one discovery response and the same optional tool bindings.
 #include "mcp/fn/ListMcpTools.hpp"
 
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
@@ -70,6 +71,15 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 {world::surfaceCellCount(world::standardPanelWidth),
                  world::surfaceCellCount(world::detailedPanelWidth)}}}}}),
     });
+    if (tools.saveCheckpoint) {
+        definitions.push_back(
+            buildToolDefinition("game_save_checkpoint",
+                                "Save the paused confirmed planet to the launch-time --save-checkpoint path. "
+                                "Poll game_get_state until checkpoint.writing is false and check checkpoint.error.",
+                                {{"worldRunIdentifier", {{"type", "integer"}, {"minimum", 1}}},
+                                 {"snapshotRevision", {{"type", "integer"}, {"minimum", 1}}}},
+                                {"worldRunIdentifier", "snapshotRevision"}));
+    }
     if (tools.transferMaterial) {
         const json site{
             {"type", "object"},

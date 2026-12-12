@@ -3,6 +3,7 @@
 #include "orbit/time/schema/DesktopTimeControl.hpp"
 #include "planet-cell-mcp/fn/QueryPlanetCellsMcp.hpp"
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
+#include "planet-checkpoint/fn/CheckpointControl.hpp"
 #include "planet-event-mcp/fn/ReadPlanetEventsMcp.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 #include "planet-session/fn/PlanetInputs.hpp"
@@ -130,6 +131,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                 player["pitchRadians"] = camera.pitchRadians;
                 player["chartMeters"] = {session.explorer.chartMeters.x, session.explorer.chartMeters.y};
                 state["view"] = describePlanetView(readPlanetView(session));
+                state["checkpoint"] = checkpointStatus(session);
                 return state;
             },
         .setView =
@@ -143,6 +145,10 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .transferMaterial =
             [&session](const nlohmann::json& arguments) {
                 return transferMaterialMcp(session, arguments, minimumStepSeconds);
+            },
+        .saveCheckpoint =
+            [&session](const nlohmann::json& arguments) {
+                return requestCheckpoint(session, arguments);
             },
         .setRunning = [&session](bool running) -> const char* {
             applyPlanetTimeControl(session, {running ? TimeAction::Live : TimeAction::Pause});

@@ -2,6 +2,7 @@
 
 #include "world-voxel/schema/VoxelProbe.hpp"
 
+#include "planet-checkpoint/schema/CheckpointOptions.hpp"
 #include "planet/schema/MaterialTransfer.hpp"
 #include "planet/schema/PlanetConfiguration.hpp"
 #include "time/schema/SimulationClock.hpp"
@@ -14,6 +15,7 @@ namespace derivean::simulation::query {
 
 struct PlanetQuery {
     planet::PlanetConfiguration configuration;
+    planet::CheckpointOptions checkpoint;
     std::vector<time::SimulationClock> targets;
     std::uint32_t surfaceCellIndex = 0;
     std::optional<world::Vector3Double> direction;

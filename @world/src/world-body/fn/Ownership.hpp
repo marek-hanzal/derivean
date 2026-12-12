@@ -4,7 +4,7 @@
 
 namespace derivean::world {
 
-[[nodiscard]] const MaterialPortion& portionAt(const MaterialInventory& inventory, const PortionAddress& address);
+[[nodiscard]] MaterialPortion portionAt(const MaterialInventory& inventory, const PortionAddress& address);
 [[nodiscard]] const MaterialIdentity& identityAt(const MaterialInventory& inventory, const PortionAddress& address);
 [[nodiscard]] MaterialFrame ownerFrame(const MaterialInventory& inventory, const MaterialOwner& owner);
 

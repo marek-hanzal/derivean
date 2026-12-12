@@ -1,0 +1,86 @@
+#include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
+#include "magma/fn/RefreshMagmaOcean.hpp"
+#include "magma/fn/SilicateInventory.hpp"
+#include "planet-checkpoint/fn/PlanetFields.hpp"
+#include "planet/fn/EvaluatePlanet.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
+#include "world-archive/fn/InventoryCheckpoint.hpp"
+
+namespace derivean::simulation::planet {
+namespace {
+using world::archive::require;
+constexpr std::uint32_t physicsVersion = 1;
+
+std::vector<std::string> names(const auto& basis) {
+    return {basis.begin(), basis.end()};
+}
+
+void validate(const PlanetState& state, std::uint64_t revision, std::uint64_t ticks) {
+    require(state.grid && state.materials && state.materials->inventory &&
+                state.materials->inventory->grid == state.grid &&
+                state.configuration.panelWidth == state.grid->panelWidth &&
+                world::panelWidthForCellCount(state.grid->totalCellCount).has_value(),
+            "Inconsistent checkpoint grid");
+    require(revision > ticks && revision < std::numeric_limits<std::uint64_t>::max() &&
+                time::isFiniteSimulationClock(state.clock) && time::compareSimulationClocks(state.clock, {}) >= 0,
+            "Inconsistent checkpoint time");
+    const auto& last = state.materials->inventory->lastTransferInstant;
+    require(!last || *last <= world::exactSum(state.clock.epochSeconds, state.clock.localSeconds),
+            "Checkpoint contains uncommitted material");
+    const auto& solar = state.incidentSolarEnergy;
+    require(!solar || (solar->durationSeconds > 0 && solar->joulesPerSquareMeter.size() == state.grid->totalCellCount),
+            "Incomplete solar interval");
+}
+} // namespace
+
+std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesystem::path& path,
+                                                               const PlanetState& state, std::uint64_t revision,
+                                                               std::uint64_t completedTicks, std::size_t capacity) {
+    validate(state, revision, completedTicks);
+    world::archive::Encoder encoder;
+    encoder(physicsVersion, names(chemistry::elementNames), names(atmosphere::gasNames), state.configuration.seed,
+            revision, completedTicks, state.clock.epochSeconds, state.clock.localSeconds,
+            state.incidentSolarEnergy.has_value());
+    if (const auto& solar = state.incidentSolarEnergy) {
+        encoder(solar->durationSeconds, solar->joulesPerSquareMeter);
+    }
+    storage::history(encoder, *state.materials);
+    storage::reservoirs(encoder, *state.materials, *state.grid);
+    return world::saveInventory(path, *state.materials->inventory, encoder.bytes, capacity);
+}
+
+PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t residentBlocks) {
+    auto [inventory, bytes] = world::loadInventory(path, magma::materialCatalog(), residentBlocks);
+    world::archive::Decoder decoder{bytes};
+    std::uint32_t version{};
+    std::vector<std::string> savedElements, savedGases;
+    decoder(version, savedElements, savedGases);
+    require(version == physicsVersion && savedElements == names(chemistry::elementNames) &&
+                savedGases == names(atmosphere::gasNames),
+            "Unsupported planetary physics or chemical basis");
+    PlanetCheckpoint checkpoint;
+    auto& state = checkpoint.planet;
+    state.grid = inventory.grid;
+    state.configuration.panelWidth = state.grid->panelWidth;
+    bool interval{};
+    decoder(state.configuration.seed, checkpoint.revision, checkpoint.completedTicks, state.clock.epochSeconds,
+            state.clock.localSeconds, interval);
+    if (interval) {
+        auto& solar = state.incidentSolarEnergy.emplace();
+        decoder(solar.durationSeconds, solar.joulesPerSquareMeter);
+    }
+    auto materials = std::make_shared<PlanetMaterials>();
+    materials->inventory = std::make_shared<const world::MaterialInventory>(std::move(inventory));
+    storage::history(decoder, *materials);
+    storage::reservoirs(decoder, *materials, *state.grid);
+    decoder.finish();
+    state.materials = materials;
+    validate(state, checkpoint.revision, checkpoint.completedTicks);
+    require(magma::refreshMagmaOcean(materials->magmaOcean, *materials->inventory), "Cannot rebuild silicate readings");
+    auto restored = evaluatePlanet(state.configuration, state.grid, state.materials, state.clock, nullptr);
+    require(restored.has_value(), "Cannot rebuild checkpoint sky");
+    restored->incidentSolarEnergy = std::move(state.incidentSolarEnergy);
+    state = std::move(*restored);
+    return checkpoint;
+}
+} // namespace derivean::simulation::planet

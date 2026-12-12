@@ -22,6 +22,7 @@ int runFaceTransferTests();
 int runMaterialTransferTests();
 int runPlanetTransferTests();
 int runCarriedCutTests();
+int runCheckpointTests();
 int runSilicateInventoryTests();
 int runGeographicCoordinatesTests();
 int runMaterialPropertiesTests();
@@ -66,6 +67,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "movingGeometry", .core = runMovingGeometryTests},
     {.name = "faceTransfer", .core = runFaceTransferTests},
     {.name = "materialTransfer", .core = runMaterialTransferTests, .integration = runPlanetTransferTests},
+    {.name = "checkpoint", .integration = runCheckpointTests},
     {.name = "carriedCut", .core = runCarriedCutTests},
     {.name = "materialBalance", .core = runMaterialBalanceTests},
     {.name = "voxelIntersection", .core = runVoxelIntersectionTests},

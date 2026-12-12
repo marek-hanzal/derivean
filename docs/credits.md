@@ -31,6 +31,11 @@ The [spatial grid](architecture.md#cubed-sphere-and-central-block) and the [grid
 - **Górski, K. M., Wandelt, B. D., Hivon, E., Hansen, F. K. & Banday, A. J. (2024).** [The HEALPix Primer, version 3.83](https://healpix.sourceforge.io/html/intro_Geometric_Algebraic_Propert.htm). HEALPix project. The geometry section describes equal-area cells, nested indexing and non-geodesic boundaries.
 - **Kageyama, A. & Sato, T. (2004).** [The “Yin-Yang Grid”: An Overset Grid in Spherical Geometry](https://arxiv.org/abs/physics/0403123). arXiv physics/0403123. The two overlapping components inform the comparison of spatial ownership.
 
+### Checkpoint storage
+
+- **IEEE and The Open Group (2024).** POSIX.1-2024, Issue 8, [fsync](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fsync.html) and [rename](https://pubs.opengroup.org/onlinepubs/9799919799/functions/rename.html). Synchronizing a staged file, replacing its name and retaining open readers of the old generation on macOS.
+- **Microsoft (accessed 2026).** Microsoft Learn, Windows API, [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew) and [MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw). Sharing delete access for immutable readers and replacing the checkpoint on the same volume.
+
 ### Transport check
 
 The [shell transport measurements](https://github.com/marek-hanzal/derivean/issues/412#issuecomment-7657010732) use a prescribed rotation through a panel corner inspired by [Putman and Lin (2007)](#planetary-geometry--numerical-methods), §4.1. The chosen profile, refinement band and two-ring neighbourhood are specific to this check.

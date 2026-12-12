@@ -1,8 +1,11 @@
+#include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "query/fn/DescribeSnapshot.hpp"
 #include "query/fn/ReadPlanetQuery.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include "world-archive/fn/InventoryCheckpoint.hpp"
+#include <chrono>
 
 #include <iostream>
 #include <span>
@@ -13,10 +16,13 @@
 namespace derivean::simulation::query {
 namespace {
 constexpr std::string_view usage = R"(derivean-simulation [--seed 42] [--cells 2646|10584] [--at 2s --at 4.125s ...]
+  [--load-checkpoint PATH [--resident-blocks N]] [--save-checkpoint PATH]
   [--cell INDEX | --latitude DEGREES --longitude DEGREES] [--depth METRES]
   [--transfer JSON] [--history-portion NUMBER] [--horizontal-refinements COUNT] [--depth-refinements COUNT] [--format jsonl]
 
 Defaults to seed 42, 10584 cells, cell 0 at the surface and time zero.
+A checkpoint supplies the seed, grid and starting time. Omit --at to inspect that instant.
+Save writes the final confirmed planet after all requested operations succeed.
 Depth is positive inward and negative above the surface.
 Supply increasing absolute times in decimal seconds. Each produces one JSON line.
 --transfer exchanges two 0.125 m voxels once at the first positive target.
@@ -26,12 +32,32 @@ volume.transferHistory follows the probe centre or --history-portion and its des
 )";
 
 void run(const PlanetQuery& query) {
-    std::cerr << "Initializing seed " << query.configuration.seed << '\n';
-    auto confirmed = planet::initializePlanet(query.configuration);
+    std::uint64_t revision = 1;
+    std::uint64_t ticks = 0;
+    std::optional<planet::PlanetState> confirmed;
+    if (query.checkpoint.load.empty()) {
+        std::cerr << "Initializing seed " << query.configuration.seed << '\n';
+        confirmed = planet::initializePlanet(query.configuration);
+    } else {
+        const auto start = std::chrono::steady_clock::now();
+        auto checkpoint = planet::loadCheckpoint(query.checkpoint.load, query.checkpoint.residentBlocks);
+        std::cerr << "Checkpoint loaded in "
+                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
+                  << " ms\n";
+        revision = checkpoint.revision;
+        ticks = checkpoint.completedTicks;
+        confirmed = std::move(checkpoint.planet);
+    }
     if (!confirmed) {
         throw std::runtime_error("Initialization failed before any confirmed state");
     }
-    std::uint64_t revision = 1;
+    if (query.surfaceCellIndex >= confirmed->grid->totalCellCount) {
+        throw std::invalid_argument("Cell index exceeds the loaded grid");
+    }
+    auto targets = query.targets;
+    if (targets.empty()) {
+        targets.push_back(confirmed->clock);
+    }
     auto transfer = query.transfer;
     const auto advance = [&](time::SimulationClock target) {
         auto candidate = planet::advancePlanet(*confirmed, target, nullptr, transfer ? &*transfer : nullptr);
@@ -41,9 +67,24 @@ void run(const PlanetQuery& query) {
         confirmed = std::move(candidate);
         transfer.reset();
         ++revision;
+        ++ticks;
     };
     try {
-        for (const auto& target : query.targets) {
+        for (const auto& target : targets) {
+            if (time::compareSimulationClocks(target, confirmed->clock) < 0) {
+                throw std::invalid_argument("Target precedes the checkpoint");
+            }
+            const auto liveStart = chronology::isPlanetGenerationComplete(confirmed->clock)
+                                       ? confirmed->clock
+                                       : chronology::planetGenerationEnd;
+            const auto latest = time::advanceSimulationClock(liveStart, chronology::maximumLiveAdvanceSeconds);
+            if (time::compareSimulationClocks(target, latest) > 0) {
+                throw std::invalid_argument("Each live step may advance at most one Julian year");
+            }
+            if (transfer && time::compareSimulationClocks(target, confirmed->clock) > 0 &&
+                time::compareSimulationClocks(target, chronology::planetGenerationEnd) > 0) {
+                throw std::invalid_argument("Transfer requires a target within generation");
+            }
             if (!chronology::isPlanetGenerationComplete(confirmed->clock) &&
                 time::compareSimulationClocks(target, chronology::planetGenerationEnd) > 0) {
                 advance(chronology::planetGenerationEnd);
@@ -55,6 +96,18 @@ void run(const PlanetQuery& query) {
             if (!std::cout) {
                 throw std::runtime_error("Could not write JSON output");
             }
+        }
+        if (transfer) {
+            throw std::invalid_argument("Transfer requires an advance beyond the checkpoint");
+        }
+        if (!query.checkpoint.save.empty()) {
+            planet::saveCheckpoint(query.checkpoint.save, *confirmed, revision, ticks);
+        }
+        if (!query.checkpoint.load.empty()) {
+            const auto blocks = world::blockResidency(*confirmed->materials->inventory);
+            std::cerr << "Material blocks: " << blocks.cached << "/" << blocks.capacity << " cached, " << blocks.stored
+                      << " stored, " << blocks.modified << " modified, " << blocks.reads << " reads, "
+                      << blocks.evictions << " evictions\n";
         }
     } catch (...) {
         std::cerr << "Last confirmed revision " << revision << " at "
