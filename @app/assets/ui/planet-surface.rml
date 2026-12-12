@@ -213,6 +213,7 @@
             <div id="material-reading" style="display: none;">
                 <div id="material-summary" class="metric-value"></div>
                 <div id="material-composition" class="metric-label"></div>
+                <div id="material-oxygen" class="metric-label"></div>
                 <div id="material-origin" class="metric-label"></div>
                 <div id="material-resolution" class="metric-label"></div>
                 <div id="material-remainders" class="metric-label"></div>

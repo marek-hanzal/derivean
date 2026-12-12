@@ -2,6 +2,7 @@
 #include "magma/fn/RefreshMagmaOcean.hpp"
 #include "magma/fn/SilicateInventory.hpp"
 #include "planet-checkpoint/fn/PlanetFields.hpp"
+#include "planet/fn/ChemicalBalance.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
@@ -37,6 +38,7 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
                                                                const PlanetState& state, std::uint64_t revision,
                                                                std::uint64_t completedTicks, std::size_t capacity) {
     validate(state, revision, completedTicks);
+    require(chemicalBalance(*state.materials).has_value(), "Inconsistent planetary chemistry");
     world::archive::Encoder encoder;
     encoder(physicsVersion, names(chemistry::elementNames), names(atmosphere::gasNames), state.configuration.seed,
             revision, completedTicks, state.clock.epochSeconds, state.clock.localSeconds,
@@ -77,6 +79,7 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     state.materials = materials;
     validate(state, checkpoint.revision, checkpoint.completedTicks);
     require(magma::refreshMagmaOcean(materials->magmaOcean, *materials->inventory), "Cannot rebuild silicate readings");
+    require(chemicalBalance(*materials).has_value(), "Inconsistent planetary chemistry");
     auto restored = evaluatePlanet(state.configuration, state.grid, state.materials, state.clock, nullptr);
     require(restored.has_value(), "Cannot rebuild checkpoint sky");
     restored->incidentSolarEnergy = std::move(state.incidentSolarEnergy);

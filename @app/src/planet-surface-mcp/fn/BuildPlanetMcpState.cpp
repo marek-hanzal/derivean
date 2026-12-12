@@ -1,4 +1,5 @@
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
+#include "planet-probe/fn/DescribeChemistry.hpp"
 #include "planet-probe/fn/DescribeTransfers.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 
@@ -58,6 +59,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"snapshotRevision", input.snapshotRevision},
         {"acceptedTicks", input.acceptedTicks},
         {"completedTicks", input.completedTicks},
+        {"chemistry", simulation::planet::describeChemistry(input.materials)},
         {"materialTransfers", simulation::planet::describeLatestTransfers(*input.materials.inventory)},
         {"pendingStepProgressFraction", input.pendingStepProgressFraction},
         {"seed", std::to_string(input.seed)},

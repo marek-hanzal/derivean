@@ -1,4 +1,5 @@
 #include "planet/fn/AssemblePlanet.hpp"
+#include "planet/fn/ChemicalBalance.hpp"
 
 #include "atmosphere/fn/InitializeGasColumns.hpp"
 #include "interior/fn/BuildMantleProfile.hpp"
@@ -70,6 +71,9 @@ std::optional<PlanetAssembly> assemblePlanet(PlanetInterior solution, std::uint3
     auto materials = std::make_shared<const PlanetMaterials>(
         PlanetMaterials{solution.preImpact, solution.impactBudget, core, std::move(gas),
                         std::make_shared<const world::MaterialInventory>(std::move(*inventory)), std::move(*ocean)});
+    if (!chemicalBalance(*materials)) {
+        return {};
+    }
     return PlanetAssembly{std::move(grid), std::move(materials)};
 }
 

@@ -50,6 +50,7 @@ def check_exchange(client, count, cell, tilted):
         "transfer": {"first": first, "second": second},
     }
     initial_stocks = exact_stocks(client, cell)
+    assert len(state["chemistry"]["atomMoles"]) == 25
     before = [probe(client, site)["voxel"] for site in (first, second)]
     for field in ("snapshotRevision", "worldRunIdentifier", "durationSeconds"):
         client.call("game_transfer_material", dict(command, **{field: 0}), expect_error=True)
@@ -64,6 +65,7 @@ def check_exchange(client, count, cell, tilted):
     assert result["elapsedSeconds"] == result["acceptedTicks"] == result["completedTicks"] == 1
     client.call("game_transfer_material", command, expect_error=True)
     assert exact_stocks(client, cell) == initial_stocks
+    assert result["chemistry"]["gasStandardReference"] == state["chemistry"]["gasStandardReference"]
     history = result["materialTransfers"]
     assert history and all(event["clock"] == result["elapsedClock"] for event in history)
     for event in history:
@@ -79,6 +81,10 @@ def check_exchange(client, count, cell, tilted):
         assert after["transferHistory"] == history
         voxel = after["voxel"]
         profile = after["materialProfile"]
+        stocks = {entry["identifier"]: entry for entry in voxel["ownerStocks"]}
+        for owner in voxel["centerMaterial"]["owners"]:
+            oxygen = owner["oxygenBalanceMilligramsPerKilogram"]
+            assert oxygen and oxygen == stocks[owner["identifier"]]["oxygenBalanceMilligramsPerKilogram"]
         assert profile["specificEnthalpyJoulesPerKilogram"] == voxel["centerSpecificEnthalpyJoulesPerKilogram"]
         assert all("impactHeatingJoules" not in portion for portion in profile["portions"])
         for key in ("volumeCubicMeters", "projectedMassKilograms", "projectedEnthalpyJoules"):

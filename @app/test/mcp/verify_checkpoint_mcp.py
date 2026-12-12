@@ -15,7 +15,7 @@ def identify(state):
 
 def compare(first, second):
     for name in ("elapsedClock", "targetClock", "acceptedTicks", "completedTicks", "snapshotRevision",
-                 "materialTransfers", "magmaOcean", "atmosphere", "liquidCore", "solarEnergyIntervalSeconds"):
+                 "materialTransfers", "chemistry", "magmaOcean", "atmosphere", "liquidCore", "solarEnergyIntervalSeconds"):
         assert first[name] == second[name], name
 
 

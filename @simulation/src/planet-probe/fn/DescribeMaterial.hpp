@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-probe/fn/DescribeChemistry.hpp"
 #include "planet-probe/fn/DescribeFrame.hpp"
 
 #include "magma/constant/RetainedSilicate.hpp"
@@ -67,6 +68,7 @@ namespace derivean::simulation::planet {
             {"originEvent", inventory.events.at(portion.originEvent)},
             {"originAddress", describeAddress(portion.origin)},
             {"elementMassesKilograms", std::move(masses)},
+            {"oxygenBalanceMilligramsPerKilogram", describePortionOxygen(identity, composition)},
             {"exactBalance", world::encodeBalance(portion.balance)},
             {"binary64MassStepKilograms", world::massProjectionStepKilograms(portion.balance)},
             {"massKilograms", mass},

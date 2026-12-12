@@ -1,5 +1,6 @@
 #include "query/fn/DescribeSnapshot.hpp"
 
+#include "planet-probe/fn/DescribeChemistry.hpp"
 #include "planet-probe/fn/DescribeVolume.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 
@@ -65,6 +66,7 @@ nlohmann::json describeSnapshot(const planet::PlanetState& state, const PlanetQu
          interval ? nlohmann::json(interval->joulesPerSquareMeter.at(cell)) : nullptr},
         {"solarEnergyIntervalSeconds", interval ? nlohmann::json(interval->durationSeconds) : nullptr},
         {"balances", describeBalances(*state.materials)},
+        {"chemistry", planet::describeChemistry(*state.materials)},
         {"materialTransfers", planet::describeLatestTransfers(*state.materials->inventory)},
         {"volume", std::move(volume)},
     };

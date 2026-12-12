@@ -1,5 +1,6 @@
 #include "atmosphere/fn/PartitionAtmosphere.hpp"
 
+#include "atmosphere/fn/GasElements.hpp"
 #include "gravity/fn/GravityAt.hpp"
 
 #include <algorithm>
@@ -10,11 +11,6 @@
 namespace derivean::simulation::atmosphere {
 namespace {
 
-// CIAAW 2024 abridged weights, converted to kilograms per mole.
-constexpr double hydrogenMass = 0.001008;
-constexpr double carbonMass = 0.012011;
-constexpr double nitrogenMass = 0.014007;
-constexpr double oxygenMass = 0.015999;
 constexpr double waterMass = 2.0 * hydrogenMass + oxygenMass;
 constexpr double carbonDioxideMass = carbonMass + 2.0 * oxygenMass;
 constexpr double pascalsPerBar = 100000.0;
@@ -77,19 +73,6 @@ double nitrogenPressureBars(double nitrogenKilograms, double meltKilograms, doub
     // Libourel et al. (2003), molecular branch, mol per gram per atmosphere.
     constexpr double dissolvedMolesPerKilogramBar = 2.21e-9 * 1000.0 / 1.01325;
     return nitrogenKilograms / (2.0 * nitrogenMass * (molesPerBar + meltKilograms * dissolvedMolesPerKilogramBar));
-}
-
-chemistry::ElementMasses gasElements(const std::array<double, gasCount>& pressureBars, double molesPerBar) noexcept {
-    chemistry::ElementMasses elements{};
-    elements[chemistry::hydrogen] =
-        2.0 * hydrogenMass * molesPerBar * (pressureBars[molecularHydrogen] + pressureBars[water]);
-    elements[chemistry::carbon] =
-        carbonMass * molesPerBar * (pressureBars[carbonMonoxide] + pressureBars[carbonDioxide]);
-    elements[chemistry::nitrogen] = 2.0 * nitrogenMass * molesPerBar * pressureBars[molecularNitrogen];
-    elements[chemistry::oxygen] = oxygenMass * molesPerBar *
-                                  (pressureBars[water] + pressureBars[carbonMonoxide] +
-                                   2.0 * (pressureBars[carbonDioxide] + pressureBars[molecularOxygen]));
-    return elements;
 }
 
 } // namespace

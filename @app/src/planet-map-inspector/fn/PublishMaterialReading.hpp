@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-probe/fn/PortionOxygen.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
@@ -31,16 +32,20 @@ inline std::string formatMajorElements(const world::MaterialComposition& composi
 
 inline void publishMaterialReading(Rml::ElementDocument& document, const render::world::PlanetSurfaceMap& map,
                                    std::size_t cellIndex) {
+    const auto clearDetails = [&] {
+        setDocumentElementText(document, "material-oxygen", "");
+        setDocumentElementText(document, "material-composition", "");
+        setDocumentElementText(document, "material-origin", "");
+        setDocumentElementText(document, "material-resolution", "");
+        setDocumentElementText(document, "material-remainders", "");
+    };
     const auto unavailable = [&](const char* reason) {
         const auto depth = std::format("{} {:.3f} m", map.volumeDepthMeters < 0. ? "Height" : "Depth",
                                        std::abs(map.volumeDepthMeters));
         setDocumentElementText(document, "material-unavailable-depth", depth.c_str());
         setDocumentElementText(document, "material-unavailable-message", reason);
         setDocumentElementText(document, "material-summary", reason);
-        setDocumentElementText(document, "material-composition", "");
-        setDocumentElementText(document, "material-origin", "");
-        setDocumentElementText(document, "material-resolution", "");
-        setDocumentElementText(document, "material-remainders", "");
+        clearDetails();
     };
     if (!map.grid || !map.inventory || map.inventory->grid != map.grid ||
         cellIndex >= map.grid->cellDirections.size()) {
@@ -76,10 +81,7 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
                                            region.state == world::MaterialState::Mixture ? "Mixture" : "Unresolved",
                                            region.owners.size())
                                    .c_str());
-        setDocumentElementText(document, "material-composition", "");
-        setDocumentElementText(document, "material-origin", "");
-        setDocumentElementText(document, "material-resolution", "");
-        setDocumentElementText(document, "material-remainders", "");
+        clearDetails();
         return;
     }
     const auto& portion = world::portionAt(*map.inventory, region.owners.front());
@@ -92,8 +94,17 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
         std::format("Origin · {} · block {} ({}, {}, {})", map.inventory->events.at(portion.originEvent), origin.block,
                     origin.root[0], origin.root[1], origin.root[2]);
     setDocumentElementText(document, "material-summary", summary.c_str());
-    setDocumentElementText(document, "material-composition",
-                           formatMajorElements(map.inventory->compositions.at(portion.composition)).c_str());
+    const auto& composition = map.inventory->compositions.at(portion.composition);
+    setDocumentElementText(document, "material-composition", formatMajorElements(composition).c_str());
+    if (const auto budget = simulation::planet::portionOxygenPerKilogram(identity, composition)) {
+        constexpr double scale = simulation::planet::milligramsPerMoleOfOxygenAtoms;
+        const auto text =
+            std::format("O balance (mg/kg) · FeO {:+.2f} · Fe2O3 {:+.2f}", scale * budget->balanceWithFerrousIronMoles,
+                        scale * budget->balanceWithFerricIronMoles);
+        setDocumentElementText(document, "material-oxygen", text.c_str());
+    } else {
+        setDocumentElementText(document, "material-oxygen", "");
+    }
     setDocumentElementText(document, "material-origin", source.c_str());
     const auto resolution =
         std::format("Mass step · stored {:.3g} kg · double {:.4g} kg", std::ldexp(1., -world::massFractionBits),

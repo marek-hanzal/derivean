@@ -1,4 +1,5 @@
 #include "planet-transfer/fn/ApplyMaterialTransfer.hpp"
+#include "planet/fn/ChemicalBalance.hpp"
 
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "magma/fn/RefreshMagmaOcean.hpp"
@@ -89,7 +90,7 @@ std::shared_ptr<const PlanetMaterials> applyMaterialTransfer(const PlanetMateria
     }
     auto updated = std::make_shared<PlanetMaterials>(materials);
     updated->inventory = std::make_shared<const world::MaterialInventory>(std::move(*candidate));
-    if (!magma::refreshMagmaOcean(updated->magmaOcean, *updated->inventory)) {
+    if (!magma::refreshMagmaOcean(updated->magmaOcean, *updated->inventory) || !chemicalBalance(*updated)) {
         return {};
     }
     return updated;
