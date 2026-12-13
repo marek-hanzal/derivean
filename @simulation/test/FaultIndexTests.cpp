@@ -136,10 +136,10 @@ void checkOpeningAcrossSeam(int& failures, const world::WorldGrid& grid) {
     const auto cell = world::locateSurfaceCell(grid, point);
     requireSimulationCondition(failures,
                                trace.cellIndex / 16 == 0 && cell / 16 == 2 &&
-                                   planet::describeFaultTrace(trace, point, 10.).at("insideOpening"),
+                                   planet::describeFaultTrace(trace, point, 10., 0.).at("insideOpening"),
                                "Point on +Y is 0.5 m inside a 4 m opening centred on +X at 10 m depth");
     const bool built = planet::indexFaults(grid, survey);
-    const auto reading = planet::describeFaults(survey, grid.totalCellCount, cell, point, 10.);
+    const auto reading = planet::describeFaults(survey, grid.totalCellCount, cell, point, 10., 0.);
     requireSimulationCondition(failures,
                                built && !reading.is_null() && reading.at("traces").size() == 1 &&
                                    reading.at("traces").at(0).at("insideOpening"),
