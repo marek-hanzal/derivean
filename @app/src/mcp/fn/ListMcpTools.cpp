@@ -44,7 +44,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 "targetSeconds are legacy scalar approximations (~32 s resolution at 4.568 Gyr). Poll until computing "
                 "ends after a step. probedCell.surfaceHeightMeters is signed outward from the reference sphere. "
                 "probedCell.shellThicknessMeters describes the full column. probedCell.silicateStrength reports "
-                "local strength at the map depth. supportDurationSeconds is the held load duration. ") +
+                "local strength at the map depth. supportDurationSeconds is the held load duration. "
+                "probedCell.faults reports the same material sections as game_get_planet_cell. ") +
                 tools.readingsDescription),
         buildToolDefinition(
             "game_step",
@@ -152,6 +153,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "rates by face, buoyancy and viscous resistance at interval start, and actual mixingHeatGainJoules. "
             "resolvedTransportApplied indicates resolved transport. outwardMassKilograms gives the six actual "
             "transfers in the same face order, positive out of the volume. "
+            "volume.faults.traces lists all indexed sections in this column, including closed ones. "
+            "atDepth means the local slice is within the vertical extent. insideOpening tests only this point "
+            "against the finite walls, without changing occupancy. "
             "When a radial reference exists, volume.hydrostatics gives "
             "enclosedMassKilograms, gravityMetersPerSecondSquared (magnitude), pressurePascals and "
             "referenceDensityKilogramsPerCubicMeter. Gravity persists above the reference sphere. "
