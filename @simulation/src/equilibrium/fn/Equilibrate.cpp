@@ -47,6 +47,14 @@ bool assignPhases(Problem& problem) {
             problem.phases[static_cast<std::size_t>(position)].push_back(index);
         }
     }
+    if (problem.model.interaction) {
+        const auto label = problem.model.interaction->phase;
+        const auto position = std::ranges::find(labels, label) - labels.begin();
+        if (position == std::ssize(labels) || problem.phases[static_cast<std::size_t>(position)].size() != 3 ||
+            std::ranges::count(problem.model.species, label, &Species::phase) != 3) {
+            return false;
+        }
+    }
     return !problem.phases.empty();
 }
 
@@ -138,9 +146,9 @@ bool determinate(const Problem& problem, const Vector& variables, const Evaluati
                     if (balance < elementCount) {
                         row.push_back(problem.model.species[member].atomsPerMolecule[problem.elements[balance]]);
                     } else if (balance == elementCount) {
-                        row.push_back(point.states[member].volumeCubicMetersPerMole / problem.volumePerAtomMole);
+                        row.push_back(point.partial[member].volumeCubicMetersPerMole / problem.volumePerAtomMole);
                     } else {
-                        row.push_back(point.states[member].internalEnergyJoulesPerMole / problem.energyScale);
+                        row.push_back(point.partial[member].internalEnergyJoulesPerMole / problem.energyScale);
                     }
                 }
             }
@@ -172,9 +180,9 @@ bool determinate(const Problem& problem, const Vector& variables, const Evaluati
             }
             if (problem.volumePerAtomMole > 0.) {
                 direction[count - 2] +=
-                    fraction * point.states[member].volumeCubicMetersPerMole / problem.volumePerAtomMole;
+                    fraction * point.partial[member].volumeCubicMetersPerMole / problem.volumePerAtomMole;
                 direction[count - 1] +=
-                    fraction * point.states[member].internalEnergyJoulesPerMole / problem.energyScale;
+                    fraction * point.partial[member].internalEnergyJoulesPerMole / problem.energyScale;
             }
         }
         if (!addDirection(basis, pivots, std::move(direction))) {
@@ -201,7 +209,8 @@ std::optional<State> solve(const Model& model, const Amounts& atoms, double pres
     }
     Vector variables(problem.targets.size() + 2 * problem.phases.size());
     Evaluation point;
-    if (!detail::equilibrate(problem, variables, point) || !determinate(problem, variables, point)) {
+    if (!detail::equilibrate(problem, variables, point) || point.ambiguousSolution ||
+        !determinate(problem, variables, point)) {
         return {};
     }
     return detail::assembleState(problem, variables, point);

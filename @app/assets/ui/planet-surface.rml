@@ -1,5 +1,5 @@
 <rml>
-<!-- 254 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
+<!-- 255 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -209,6 +209,7 @@
                 <div id="material-summary" class="metric-value"></div>
                 <div id="material-phase" class="metric-label"></div>
                 <div id="material-density" class="metric-label"></div>
+                <div id="material-oxides" class="metric-label"></div>
                 <div id="material-viscosity" class="metric-label"></div>
                 <div id="material-composition" class="metric-label"></div>
                 <div id="material-oxygen" class="metric-label"></div>

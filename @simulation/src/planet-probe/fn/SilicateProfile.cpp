@@ -5,6 +5,7 @@
 #include "magma/fn/SilicateInventory.hpp"
 #include "pyrolite/fn/LiquidState.hpp"
 #include "rheology/fn/SilicateResponse.hpp"
+#include "silicate-equilibrium/fn/OxideBalance.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/constant/Resolution.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -51,10 +52,18 @@ std::optional<SilicateProfile> silicateProfile(const world::MaterialView& view, 
     if (phase->meltFraction == 1.) {
         result.homogeneousLiquid =
             pyrolite::liquidAtPressureTemperature(shell.samplePressurePascals, phase->temperatureKelvin);
-        if (portion.composition >= inventory.compositions.size()) {
-            return result;
+    }
+    if (portion.composition >= inventory.compositions.size()) {
+        return result;
+    }
+    if (const auto fractions = magma::silicateFractions(inventory.compositions[portion.composition])) {
+        auto elements = *fractions;
+        for (auto& quantity : elements) {
+            quantity *= mass;
         }
-        if (const auto fractions = magma::silicateFractions(inventory.compositions[portion.composition])) {
+        result.oxideComparison =
+            silicate::oxideBalance(elements, shell.samplePressurePascals, phase->temperatureKelvin);
+        if (phase->meltFraction == 1.) {
             result.response = rheology::evaluateSilicateResponse({.pressurePascals = shell.samplePressurePascals,
                                                                   .temperatureKelvin = phase->temperatureKelvin,
                                                                   .liquidElements = *fractions});

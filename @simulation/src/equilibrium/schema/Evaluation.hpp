@@ -10,6 +10,9 @@ struct Evaluation {
     double pressurePascals{};
     double temperatureKelvin{};
     std::vector<MolarState> states;
+    // Retain pure endmembers across Newton iterations at fixed pressure and temperature.
+    std::vector<MolarState> partial;
+    bool ambiguousSolution{};
     Vector fractions;
     Vector residual;
     std::vector<Vector> derivative;

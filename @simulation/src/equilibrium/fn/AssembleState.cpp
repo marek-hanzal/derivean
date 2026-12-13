@@ -31,7 +31,7 @@ std::optional<State> assembleState(const Problem& problem, const Vector& variabl
             if (!(quantity > 0.)) {
                 return {};
             }
-            const auto& properties = point.states[member];
+            const auto& properties = point.partial[member];
             state.speciesMoles[member] = quantity;
             stock.volumeCubicMeters += quantity * properties.volumeCubicMetersPerMole;
             stock.internalEnergyJoules += quantity * properties.internalEnergyJoulesPerMole;

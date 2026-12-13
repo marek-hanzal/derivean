@@ -30,6 +30,7 @@ int runFormationChemistryTests();
 int runPlanetChemistryTests();
 int runInitialAtmosphereTests();
 int runEquilibriumTests();
+int runOxideEquilibriumTests();
 int runHalogenTests();
 int runPyroliteTests();
 int runRheologyTests();
@@ -67,6 +68,7 @@ struct SimulationTestSuite {
 
 constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "equilibrium", .core = runEquilibriumTests},
+    {.name = "oxide-equilibrium", .core = runOxideEquilibriumTests},
     {.name = "halogen", .core = runHalogenTests},
     {.name = "pyrolite", .core = runPyroliteTests},
     {.name = "suspension", .core = runSuspensionTests},

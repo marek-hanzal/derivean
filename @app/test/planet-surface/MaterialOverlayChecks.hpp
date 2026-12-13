@@ -63,7 +63,8 @@ template <typename ElementLookup>
     hud.publishPlanetMap(true, Mode::SpecificEnthalpy, map, selectedCell);
     context.Update();
     return element("material-phase")->GetInnerRML().empty() && element("material-density")->GetInnerRML().empty() &&
-           element("material-viscosity")->GetInnerRML().empty() && element("material-unavailable")->IsVisible(true) &&
+           element("material-oxides")->GetInnerRML().empty() && element("material-viscosity")->GetInnerRML().empty() &&
+           element("material-unavailable")->IsVisible(true) &&
            element("material-unavailable-message")->GetInnerRML().starts_with("Metal") &&
            render::world::setVolumeDepth(map, 0.);
 }

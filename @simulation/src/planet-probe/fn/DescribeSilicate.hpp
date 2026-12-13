@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-probe/fn/DescribeOxideBalance.hpp"
 #include "planet-probe/schema/SilicateProfile.hpp"
 
 #include <nlohmann/json.hpp>
@@ -12,6 +13,7 @@ namespace derivean::simulation::planet {
                           {"shellReferenceDensityKilogramsPerCubicMeter", profile.shellDensityKilogramsPerCubicMeter},
                           {"storedDensityKilogramsPerCubicMeter", nullptr},
                           {"homogeneousLiquid", nullptr},
+                          {"oxideComparison", nullptr},
                           {"liquidViscosity", nullptr},
                           {"fixedCrystalAssemblage", profile.fixedCrystalAssemblage},
                           {"extrapolatedLiquidPressure", profile.extrapolatedLiquidPressure},
@@ -40,6 +42,9 @@ namespace derivean::simulation::planet {
             comparison["requiredToStoredVolumeRatio"] =
                 *profile.storedDensityKilogramsPerCubicMeter / liquid.densityKilogramsPerCubicMeter;
         }
+    }
+    if (profile.oxideComparison) {
+        result["oxideComparison"] = describeOxideBalance(*profile.oxideComparison);
     }
     if (profile.response.liquidViscosityPascalSeconds) {
         result["liquidViscosity"] = {{"pascalSeconds", *profile.response.liquidViscosityPascalSeconds},
