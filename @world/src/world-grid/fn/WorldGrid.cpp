@@ -1,6 +1,7 @@
 #include "world-grid/fn/WorldGrid.hpp"
 
 #include "world-grid/fn/Panel.hpp"
+#include "world-terrain-base/fn/TerrainBase.hpp"
 #include "world-vector/fn/SphericalArea.hpp"
 
 #include <limits>
@@ -74,6 +75,7 @@ std::shared_ptr<const WorldGrid> buildWorldGrid(std::uint32_t panelWidth, std::s
             }
         }
     }
+    grid->terrainStencil = buildTerrainStencil(*grid);
     return grid;
 }
 

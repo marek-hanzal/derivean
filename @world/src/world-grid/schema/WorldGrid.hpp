@@ -4,9 +4,12 @@
 #include "world-vector/schema/Vector3Double.hpp"
 
 #include <array>
+#include <memory>
 #include <vector>
 
 namespace derivean::world {
+
+struct TerrainStencil;
 
 // Surface arrays are projections of the same volume geometry, indexed by panel, row and column.
 struct WorldGrid {
@@ -22,6 +25,7 @@ struct WorldGrid {
     std::vector<std::array<Vector3Double, 4>> cellPolygonCornerDirections;
     std::vector<Vector3Double> cellNormalIntegrals;
     std::vector<double> cellAreasSquareMeters;
+    std::shared_ptr<const TerrainStencil> terrainStencil{};
 };
 
 } // namespace derivean::world
