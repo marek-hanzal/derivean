@@ -11,6 +11,21 @@ void checkRejections(int& failures, world::MatterView& current, const ControlPoi
         const auto result = commitMatter(current, invalid, layout);
         requireSimulationCondition(failures, !result && !result.error().empty() && current == accepted, description);
     };
+    // The exact mass is the largest binary64 number. Adding the dominant
+    // component first rounds the intermediate sums up and overflows.
+    const world::MaterialVolume extent{{world::Vector3Double{}, {2, 0, 0}, {0, 2, 0}, {0, 0, 2}}};
+    ControlPoints extreme{{extent,
+                           {{1, 0x1.4p970}, {2, 0x1.4p970}, {3, 0x1.8p970}, {0, 0x1.ffffffffffffdp1023}},
+                           0,
+                           {std::numeric_limits<double>::max(), 0, 0}}};
+    auto isolated = current;
+    for (int order = 0; order < 2; ++order) {
+        const auto result = commitMatter(isolated, extreme, controlLayout);
+        requireSimulationCondition(failures, !result && !result.error().empty() && isolated == accepted,
+                                   "non-finite stored mass rolls back independently of component input order");
+        std::ranges::reverse(extreme.front().components);
+        isolated = accepted;
+    }
     auto invalid = points;
     invalid.back().components.front().kilograms = -1;
     reject(invalid, controlLayout, "negative mass rolls back");

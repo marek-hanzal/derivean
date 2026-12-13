@@ -33,24 +33,26 @@ std::size_t materialStorageBytes(const MaterialFields& fields) {
 }
 
 namespace {
-std::string validateMaterialPoint(const MaterialPointInput& input) {
-    for (const auto& corner : input.extent.cornersMeters) {
+std::string validateMaterialPoint(const MaterialFields& fields, std::uint32_t point) {
+    const auto& extent = fields.extents[point];
+    const auto momentum = fields.momentumKilogramMetersPerSecond[point];
+    for (const auto& corner : extent.cornersMeters) {
         if (!finitePosition(corner)) {
             return "non-finite corner in meters";
         }
     }
-    const auto bounds = volumeBounds(input.extent);
-    const double volume = materialVolumeCubicMeters(input.extent);
+    const auto bounds = volumeBounds(extent);
+    const double volume = materialVolumeCubicMeters(extent);
     const double length = computeVectorLength(subtractVectors(bounds.upperMeters, bounds.lowerMeters));
     if (!validBox(bounds) || !std::isfinite(volume) ||
         volume <= 32 * std::numeric_limits<double>::epsilon() * length * length * length) {
         return "zero, unresolvable or non-finite material volume";
     }
-    if (!std::isfinite(input.internalEnergyJoules) || !finitePosition(input.momentumKilogramMetersPerSecond)) {
+    if (!std::isfinite(fields.internalEnergyJoules[point]) || !finitePosition(momentum)) {
         return "non-finite energy or momentum";
     }
     double mass = 0;
-    for (const auto& component : input.components) {
+    for (const auto& component : pointComponents(fields, point)) {
         if (!std::isfinite(component.kilograms) || component.kilograms < 0) {
             return "negative or non-finite component mass";
         }
@@ -58,6 +60,9 @@ std::string validateMaterialPoint(const MaterialPointInput& input) {
     }
     if (!(mass > 0) || !std::isfinite(mass) || !std::isfinite(mass / volume) || !(mass / volume > 0)) {
         return "material points require positive finite mass and density";
+    }
+    if (!finitePosition(pointProperties(fields, point).velocityMetersPerSecond)) {
+        return "unrepresentable point velocity";
     }
     return {};
 }
@@ -85,10 +90,6 @@ std::expected<std::shared_ptr<const MaterialFields>, std::string> assembleMateri
     fields->components.reserve(componentCount);
     for (const auto& source : input) {
         const auto point = static_cast<std::uint32_t>(fields->extents.size());
-        const auto reason = validateMaterialPoint(source);
-        if (!reason.empty()) {
-            return std::unexpected("point " + std::to_string(point) + ": " + reason);
-        }
         const auto start = fields->components.size();
         fields->components.insert(fields->components.end(), source.components.begin(), source.components.end());
         auto mixture = std::span(fields->components).subspan(start);
@@ -100,8 +101,10 @@ std::expected<std::shared_ptr<const MaterialFields>, std::string> assembleMateri
         fields->extents.push_back(source.extent);
         fields->internalEnergyJoules.push_back(source.internalEnergyJoules);
         fields->momentumKilogramMetersPerSecond.push_back(source.momentumKilogramMetersPerSecond);
-        if (!finitePosition(pointProperties(*fields, point).velocityMetersPerSecond)) {
-            return std::unexpected("unrepresentable point velocity");
+        // Validate the same component order that a committed point query will sum.
+        const auto reason = validateMaterialPoint(*fields, point);
+        if (!reason.empty()) {
+            return std::unexpected("point " + std::to_string(point) + ": " + reason);
         }
     }
     return fields;
