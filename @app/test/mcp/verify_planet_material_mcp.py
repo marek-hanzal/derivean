@@ -20,36 +20,11 @@ DENSITY = {
 }
 REFERENCE_ENERGY = {"metal": 4_500_000, "silicate": 4_000_000}
 DEVIATION_FIELD = "specificEnergyDeviationJoulesPerKilogram"
-MATERIAL_LAYERS = ("material", "density", "specific-internal-energy", "energy-deviation", "temperature", "melt-fraction")
-PROFILE_LAYERS = (*MATERIAL_LAYERS, "gravity", "pressure")
-
-MANTLE_LAYERS = ("mantle-flow", "mixing-heat")
-
-
-def verify_mantle_availability(client, state, *, initial):
-    for depth in ((750,) if initial else (0, -0.125, CORE_DEPTH_METERS + 0.125)):
-        for layer in MANTLE_LAYERS:
-            client.call("game_set_view", {"layer": layer, "depthMeters": depth, "grid": False}, expect_error=True)
-        volume = client.call("game_get_planet_cell", {"cellIndex": 42, "depthMeters": depth})["volume"]
-        assert volume.get("mantleFlow") is None
-    assert client.call("game_get_state")["view"] == state["view"]
-    if not initial:
-        for depth in (750, PARTIAL_MELT_DEPTH_METERS, CORE_DEPTH_METERS):
-            cell = client.call("game_get_planet_cell", {"cellIndex": 42, "depthMeters": depth})
-            flow = cell["volume"]["mantleFlow"]
-            assert flow["durationSeconds"] > 0 and math.isfinite(flow["mixingHeatGainJoules"])
-            assert math.isfinite(flow["radialMetersPerSecond"]) and math.isfinite(flow["speedMetersPerSecond"])
-            assert cell["observedClock"] == state["elapsedClock"]
-            for field in ("snapshotRevision", "worldRunIdentifier"):
-                assert cell[field] == state[field]
-
-
-def map_frames():
-    yield from ({"layer": layer, "depthMeters": depth} for layer in PROFILE_LAYERS
-                for depth in (0.125, RADIUS_METERS, PARTIAL_MELT_DEPTH_METERS, -0.125))
-    for layer in MANTLE_LAYERS:
-        yield {"projection": "globe", "layer": layer, "depthMeters": 750}
-        yield {"projection": "flat", "layer": layer, "depthMeters": PARTIAL_MELT_DEPTH_METERS}
+# The reference grid has 21 transition planes and four silicate intervals.
+BOTTOM_SILICATE_PLANE = 21
+TOP_SILICATE_PLANE = BOTTOM_SILICATE_PLANE + len(SILICATE_CUTS_METERS)
+MAXIMUM_HEIGHT_METERS = SILICATE_CUTS_METERS[-1] / 2
+COOLING_DEPTH_METERS = 50_000
 
 
 def require_match(quantity, actual, expected):
@@ -99,12 +74,16 @@ def verify_hydrostatics(sample, depth):
         require_match(f"{field} at depth {depth} m", sample[field], value)
 
 
+def signed_count(encoded):
+    assert len(encoded) == 32 and all(digit in "0123456789abcdef" for digit in encoded), encoded
+    return int.from_bytes(bytes.fromhex(encoded), "big", signed=True)
+
+
 def balance_counts(stock):
     # Balance v2 stores five signed 128-bit words.
     version, payload = stock["exactBalance"].split(":")
     assert version == "2" and len(payload) == 160
-    return tuple(int.from_bytes(bytes.fromhex(payload[start:start + 32]), "big", signed=True)
-                 for start in range(0, 160, 32))
+    return tuple(signed_count(payload[start:start + 32]) for start in range(0, 160, 32))
 
 
 def verify_stock(stock, *, initial=False):
@@ -120,6 +99,7 @@ def verify_stock(stock, *, initial=False):
     energy = energy_count / 2**32
     assert stock["massKilograms"] == mass and stock["internalEnergyJoules"] == energy
     assert stock["componentMassesKilograms"] == {material: mass}
+    assert stock["binary64MassStepKilograms"] == mass - math.nextafter(mass, 0)
     # Divide the integer counts first to round specific energy only once.
     return (energy_count << 18) / mass_count
 
@@ -140,22 +120,48 @@ def verify_silicate(reading, energy, depth):
         depth, fraction, expected, reading)
 
 
-def verify_material_profile(volume, *, initial=False):
-    radius = reference_radius(volume["depthMeters"])
+def sector_volume(area, lower, upper):
+    # Integrate area * (1 + height / radius)^2 between signed heights.
+    # Factoring out the thickness also preserves sub-metre displacements.
+    return area * (upper - lower) * (1 + (lower + upper) / RADIUS_METERS
+                                    + (lower**2 + lower * upper + upper**2) / (3 * RADIUS_METERS**2))
+
+
+def verify_material_profile(volume, area, *, initial):
+    depth = volume["depthMeters"]
+    height = volume["surfaceHeightMeters"]
+    assert type(height) in (int, float) and abs(height) <= MAXIMUM_HEIGHT_METERS, (depth, height)
+    if initial:
+        assert height == 0
     assert volume["planetRadiusMeters"] == RADIUS_METERS
     assert volume["outerBoundaryRadiusMeters"] == OUTER_RADIUS_METERS
+    # Fixed cuts snap the requested ray to the grid. A moving interface uses the requested radius directly.
+    radius = reference_radius(depth)
+    empty = (RADIUS_METERS - depth if height else radius) >= RADIUS_METERS + height
     profile = volume["materialProfile"]
     address = volume["address"]
+    base = dict(address, horizontalLevel=0, depthLevel=0, offset=[0, 0, 0])
     owner = profile["ownerAddress"]
-    assert owner == dict(address, horizontalLevel=0, depthLevel=0, offset=[0, 0, 0])
-    if owner == address:
-        assert profile["scope"] == "volume" and profile["ownerVolumeCubicMeters"] == volume["volumeCubicMeters"]
+    support = profile["ownerVolumeCubicMeters"]
+    if radius >= RADIUS_METERS - SILICATE_CUTS_METERS[-1]:
+        plane = TOP_SILICATE_PLANE + int(empty)
+        assert owner == dict(base, root=[*base["root"][:2], plane]), (depth, height, owner)
+        lower, upper = ((height, OUTER_RADIUS_METERS - RADIUS_METERS) if empty
+                        else (-SILICATE_CUTS_METERS[-1], height))
+        require_match("displaced owner volume (m³)", support, sector_volume(area, lower, upper))
     else:
-        assert profile["scope"] == "containing-volume"
-        assert profile["ownerVolumeCubicMeters"] > volume["volumeCubicMeters"]
+        assert owner == base, (depth, owner, base)
+    if owner != base:
+        assert profile["scope"] == "displaced-surface"
+    elif owner == address:
+        assert profile["scope"] == "volume"
+        if not height or radius < RADIUS_METERS - SILICATE_CUTS_METERS[-1]:
+            assert support == volume["volumeCubicMeters"]
+    else:
+        assert profile["scope"] == "containing-volume" and support > volume["volumeCubicMeters"]
     voxel = volume["voxel"]
     center = voxel["centerMaterial"]
-    if radius >= RADIUS_METERS:
+    if empty:
         assert profile["state"] == "empty" and profile["portions"] == []
         assert profile["densityKilogramsPerCubicMeter"] == 0
         assert DEVIATION_FIELD not in profile and "silicate" not in profile
@@ -189,22 +195,14 @@ def verify_material_profile(volume, *, initial=False):
     assert profile["specificInternalEnergyJoulesPerKilogram"] == energy
 
 
-def verify_volume_profiles(volume, depth, probe=None, *, initial=False):
-    assert volume["depthMeters"] == depth, (volume["depthMeters"], depth)
-    verify_material_profile(volume, initial=initial)
-    verify_hydrostatics(volume["hydrostatics"], depth)
-    if probe is not None:
-        assert probe["volumeDepthMeters"] == depth
-        assert probe["materialProfile"] == volume["materialProfile"]
-        assert probe["hydrostatics"] == volume["hydrostatics"]
-
-
 def verify_voxel_material(voxel):
     stocks = {stock["identifier"]: stock for stock in voxel["ownerStocks"]}
     assert len(stocks) == len(voxel["ownerStocks"])
     energies = []
     observed = set()
     for share in voxel["shares"]:
+        assert share["volumeCubicMeters"] > 0
+        require_match("voxel share", share["volumeFraction"], share["volumeCubicMeters"] / voxel["volumeCubicMeters"])
         if share["state"] == "empty":
             assert not share["owners"]
             assert share["projectedMassKilograms"] == share["projectedInternalEnergyJoules"] == 0
@@ -217,6 +215,7 @@ def verify_voxel_material(voxel):
         material = point["name"]
         assert stock["material"] == material and stock["version"] == point["version"] == 1
         assert stock["owner"] == {"volume": point["volume"], "ordinal": 0}
+        assert stock["originAddress"] == point["volume"] and point["ordinal"] == 0
         mass = share["volumeCubicMeters"] * DENSITY[material]
         require_match("projected voxel mass (kg)", share["projectedMassKilograms"], mass)
         energy = verify_stock(stock)

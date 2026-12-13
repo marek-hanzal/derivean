@@ -3,7 +3,8 @@
 import math
 
 from verify_planet_material_mcp import (CORE_DEPTH_METERS, PARTIAL_MELT_DEPTH_METERS, SHELL_DEPTH_METERS,
-                                        SILICATE_CUTS_METERS, require_match, verify_volume_profiles, verify_voxel_material)
+                                        SILICATE_CUTS_METERS, require_match, verify_voxel_material)
+from verify_thermal_evolution import verify_cell_profiles
 
 
 def verify_grid_geometry(state):
@@ -64,7 +65,7 @@ def verify_radial_cuts(client, state):
                 assert cell["observedClock"] == state["elapsedClock"]
                 volume = cell["volume"]
                 assert volume["address"]["root"][2] == plane, (index, depth, volume["address"], plane)
-                verify_volume_profiles(volume, depth, initial=True)
+                verify_cell_profiles(cell, depth)
                 samples.append(volume["hydrostatics"])
             assert samples[0] == samples[1], (depth, samples)
 
@@ -85,7 +86,7 @@ def read_seed_profiles(client, state, *, reverse=False):
             assert cell["snapshotRevision"] == state["snapshotRevision"]
             assert cell["observedClock"] == state["elapsedClock"]
             volume = cell["volume"]
-            verify_volume_profiles(volume, depth, initial=True)
+            verify_cell_profiles(cell, depth)
             assert volume["address"]["horizontalLevel"] == query.get("horizontalRefinements", 0)
             assert volume["address"]["depthLevel"] == query.get("depthRefinements", 0)
             profile = volume["materialProfile"]
@@ -113,7 +114,7 @@ def verify_volume_slices(client, state):
     initial = state["view"]
     verify_intersection(state["player"]["footVoxel"], 0.125)
     cell_index = state["probedCell"]["gridCellIndex"]
-    for layer, depth in (("cell-volume", top), ("gravity", top / 2), ("material", -0.125),
+    for layer, depth in (("surface-height", 0), ("cell-volume", top), ("gravity", top / 2), ("material", -0.125),
                          ("density", 0.0), ("specific-internal-energy", 0.125), ("cell-volume", 100.0),
                          ("energy-deviation", 750), ("energy-deviation", CORE_DEPTH_METERS + 0.125),
                          ("temperature", 0), ("temperature", 750), ("melt-fraction", 750),
@@ -132,7 +133,7 @@ def verify_volume_slices(client, state):
         assert current["snapshotRevision"] == cell["snapshotRevision"] == state["snapshotRevision"]
         assert current["elapsedClock"] == cell["observedClock"] == state["elapsedClock"]
         volume = cell["volume"]
-        verify_volume_profiles(volume, depth, probe, initial=True)
+        verify_cell_profiles(cell, depth, probe)
         assert probe["gridCellVolumeCubicMeters"] == volume["volumeCubicMeters"] > 0
         voxel = volume["voxel"]
         assert voxel == probe["voxel"]
@@ -168,12 +169,14 @@ def verify_volume_slices(client, state):
                           angle * (outer - inner) * (outer**2 + outer * inner + inner**2) / 3)
     client.call("game_set_view", initial)
     location = {"latitudeDegrees": -12.34, "longitudeDegrees": 45.0, "depthMeters": 100.0}
-    original = client.call("game_get_planet_cell", location)["volume"]
+    original_cell = client.call("game_get_planet_cell", location)
+    original = original_cell["volume"]
     refined = dict(location, horizontalRefinements=3, depthRefinements=2)
-    detail = client.call("game_get_planet_cell", refined)["volume"]
+    detail_cell = client.call("game_get_planet_cell", refined)
+    detail = detail_cell["volume"]
     assert detail["address"]["horizontalLevel"] == 3 and detail["address"]["depthLevel"] == 2
-    verify_volume_profiles(original, location["depthMeters"])
-    verify_volume_profiles(detail, location["depthMeters"])
+    verify_cell_profiles(original_cell, location["depthMeters"])
+    verify_cell_profiles(detail_cell, location["depthMeters"])
     assert detail["hydrostatics"] == original["hydrostatics"]
     assert detail["materialProfile"] == dict(original["materialProfile"], scope="containing-volume")
     assert 0 < detail["volumeCubicMeters"] < original["volumeCubicMeters"]

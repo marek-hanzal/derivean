@@ -9,8 +9,9 @@ import tempfile
 from mcp_client import discover, open_game
 from verify_checkpoint_mcp import SITES, compare, save
 from verify_planet_geometry_mcp import verify_intersection
-from verify_planet_material_mcp import verify_volume_profiles
-from verify_thermal_evolution import verify_fixed_inventory, verify_surface_cooling
+from verify_surface_mcp import verify_player_ground
+from verify_thermal_evolution import (verify_cell_profiles, verify_inventory_evolution, verify_surface_cooling,
+                                      verify_thermal_budget)
 
 OPTIONS = {"cellIndex": "--cell", "latitudeDegrees": "--latitude", "longitudeDegrees": "--longitude",
            "depthMeters": "--depth", "voxelEdgeMeters": "--voxel-edge", "voxelYawDegrees": "--voxel-yaw",
@@ -24,10 +25,11 @@ def observe(client, state, site):
     assert cell["snapshotRevision"] == state["snapshotRevision"] and cell["observedClock"] == state["elapsedClock"]
     assert cell["seed"] == state["seed"] and cell["totalCellCount"] == state["cellCount"]
     assert cell["solarEnergyIntervalSeconds"] == state["solarEnergyIntervalSeconds"]
-    verify_volume_profiles(cell["volume"], site["depthMeters"], initial=state["completedTicks"] == 0)
+    verify_cell_profiles(cell, site["depthMeters"])
     verify_intersection(cell["volume"]["voxel"], site.get("voxelEdgeMeters", 0.125))
     # Run identifiers belong to one process. Compare the saved revision across restarts.
-    return {field: value for field, value in cell.items() if field != "worldRunIdentifier"}
+    return {**{field: value for field, value in cell.items() if field != "worldRunIdentifier"},
+            "thermalBudget": state["thermalBudget"]}
 
 
 def compare_query(simulation, arguments, site, expected):
@@ -35,15 +37,17 @@ def compare_query(simulation, arguments, site, expected):
     output = subprocess.check_output([simulation, *arguments, *options], timeout=600, text=True)
     for record, cell in zip(output.splitlines(), expected, strict=True):
         snapshot = json.loads(record)
-        verify_volume_profiles(snapshot["volume"], site["depthMeters"])
+        verify_cell_profiles(snapshot, site["depthMeters"])
         for field in ("seed", "observedClock", "snapshotRevision", "totalCellCount", "cellIndex", "areaSquareMeters",
                       "incidentSolarIrradianceWattsPerSquareMeter", "incidentSolarEnergyJoulesPerSquareMeter",
-                      "solarEnergyIntervalSeconds", "volume"):
+                      "solarEnergyIntervalSeconds", "thermalBudget", "volume"):
             assert snapshot[field] == cell[field], (field, site, cell["observedClock"])
 
 
 def verify_case(game, simulation, path, seed, sites):
     def observe_sites(client, state):
+        verify_thermal_budget(state["thermalBudget"])
+        verify_player_ground(client, state)
         return [observe(client, state, site) for site in sites]
 
     with open_game(game, "--generation-inspector", "--seed", seed, "--save-checkpoint", path) as client:
@@ -64,9 +68,9 @@ def verify_case(game, simulation, path, seed, sites):
         assert final["elapsedClock"] == {"epochSeconds": end, "localSeconds": 0}
         complete = observe_sites(client, final)
         for before, saved, after in zip(initial, paused, complete, strict=True):
-            verify_fixed_inventory(before["volume"], saved["volume"])
-            verify_fixed_inventory(saved["volume"], after["volume"])
-        verify_surface_cooling(initial[0]["volume"], complete[0]["volume"])
+            verify_inventory_evolution(before, saved)
+            verify_inventory_evolution(saved, after)
+        verify_surface_cooling(initial[0], complete[0])
 
     # Compute each long CLI trajectory once. Every subsequent probe reads its independently saved stocks,
     # including the final on-grid and sub-voxel observations of the uninterrupted CLI run.
@@ -94,7 +98,7 @@ def verify_case(game, simulation, path, seed, sites):
     compare_query(simulation, ["--load-checkpoint", path, "--at", f"{seconds}s", "--at", f"{end}s",
                                "--save-checkpoint", complete_path], sites[0], [paused[0], complete[0]])
     for site, saved, after, current in zip(sites, paused, complete, live, strict=True):
-        verify_fixed_inventory(after["volume"], current["volume"])
+        verify_inventory_evolution(after, current)
         compare_query(simulation, ["--load-checkpoint", path], site, [saved])
         compare_query(simulation, ["--load-checkpoint", complete_path, "--at", f"{end}s", "--at", f"{end}.25s"],
                       site, [after, current])

@@ -1,4 +1,4 @@
-"""Optional release smoke through local sockets, separate from the CPU checks."""
+"""Check the game through local sockets, including transport, displaced terrain and cold restart."""
 
 from argparse import ArgumentParser
 from pathlib import Path
@@ -14,7 +14,8 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path, nargs="?", default=Path(".out/app/derivean"))
     parser.add_argument("--solar-day", action="store_true", help="Also evolve beyond the first solar day.")
-    parser.add_argument("--generation", action="store_true", help="Also check direct, staged and restored runs to the live calendar.")
+    parser.add_argument("--generation", action="store_true",
+                        help="Also check terrain on both seeds and direct, staged and restored runs to live time.")
     arguments = parser.parse_args()
     executable = arguments.executable.resolve()
     verify_atomic_ticks(executable)

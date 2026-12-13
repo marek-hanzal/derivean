@@ -8,14 +8,15 @@ import tempfile
 import time
 
 from mcp_client import discover, open_game
-from verify_planet_material_mcp import (CORE_DEPTH_METERS, PARTIAL_MELT_DEPTH_METERS, RADIUS_METERS, SHELL_DEPTH_METERS,
-                                        SILICATE_CUTS_METERS, verify_volume_profiles)
-from verify_thermal_evolution import verify_fixed_inventory
+from verify_planet_material_mcp import (COOLING_DEPTH_METERS, CORE_DEPTH_METERS, PARTIAL_MELT_DEPTH_METERS,
+                                        RADIUS_METERS, SHELL_DEPTH_METERS, SILICATE_CUTS_METERS)
+from verify_thermal_evolution import verify_cell_profiles, verify_inventory_evolution
 
-SITES = (dict(cellIndex=2681, depthMeters=750),
+SITES = (dict(cellIndex=2681, depthMeters=COOLING_DEPTH_METERS),
          dict(latitudeDegrees=13, longitudeDegrees=45, depthMeters=0, voxelEdgeMeters=0.25,
               voxelYawDegrees=13, voxelPitchDegrees=-21, voxelRollDegrees=40),
          dict(latitudeDegrees=13, longitudeDegrees=45, depthMeters=750, horizontalRefinements=3, depthRefinements=2),
+         dict(cellIndex=2681, depthMeters=750),
          dict(cellIndex=2681, depthMeters=-RADIUS_METERS / 4),
          dict(cellIndex=2681, depthMeters=-0.125),
          dict(cellIndex=2681, depthMeters=0),
@@ -39,7 +40,7 @@ def identify(state):
 def compare(first, second):
     for name in ("seed", "elapsedClock", "targetClock", "acceptedTicks", "completedTicks", "snapshotRevision",
                  "generationProgressFraction", "phase", "calendar", "planetRadiusMeters", "outerRadiusMeters",
-                 "solarEnergyIntervalSeconds", "sun", "probedCell"):
+                 "solarEnergyIntervalSeconds", "thermalBudget", "sun", "probedCell"):
         assert first[name] == second[name], name
     # The globe camera can differ after a cold start.
     assert first["moon"]["earthCenteredPositionMeters"] == second["moon"]["earthCenteredPositionMeters"]
@@ -73,9 +74,9 @@ def save(client, state):
 
 
 def probe(client, site):
-    volume = client.call("game_get_planet_cell", site)["volume"]
-    verify_volume_profiles(volume, site["depthMeters"])
-    return volume
+    cell = client.call("game_get_planet_cell", site)
+    verify_cell_profiles(cell, site["depthMeters"])
+    return {field: value for field, value in cell.items() if field != "worldRunIdentifier"}
 
 
 def verify_read_failure(client, path, state):
@@ -124,7 +125,7 @@ def verify_overlapping_save(binary, path):
         finished = wait_for_save(client, identity, second)
         compare(second, finished)
         latest = probe(client, SITES[0])
-        verify_fixed_inventory(saved, latest)
+        verify_inventory_evolution(saved, latest)
     with open_game(binary, "--generation-inspector", "--load-checkpoint", path) as restored:
         discover(restored)
         compare(first, restored.call("game_get_state"))
@@ -145,7 +146,7 @@ def verify_restart(binary, path, seed, duration):
         expected = client.step(duration)
         evolved = [probe(client, site) for site in SITES]
         for before, after in zip(readings, evolved, strict=True):
-            verify_fixed_inventory(before, after)
+            verify_inventory_evolution(before, after)
 
     with open_game(binary, "--generation-inspector", "--load-checkpoint", path, "--resident-blocks", "1",
                    "--save-checkpoint", path) as restored:
@@ -155,7 +156,7 @@ def verify_restart(binary, path, seed, duration):
         assert not state["running"] and state["checkpoint"]["residentLimit"] == 1
         for site, reading in reversed(list(zip(SITES, readings, strict=True))):
             assert probe(restored, site) == reading
-        for layer, depth in (("gravity", -RADIUS_METERS / 4), ("gravity", 0), ("density", 0.125),
+        for layer, depth in (("surface-height", 750), ("gravity", -RADIUS_METERS / 4), ("gravity", 0), ("density", 0.125),
                              ("energy-deviation", 750), ("temperature", 750), ("melt-fraction", PARTIAL_MELT_DEPTH_METERS),
                              ("pressure", SHELL_DEPTH_METERS), ("gravity", CORE_DEPTH_METERS),
                              ("temperature", CORE_DEPTH_METERS), ("melt-fraction", CORE_DEPTH_METERS + 0.125),
@@ -167,7 +168,7 @@ def verify_restart(binary, path, seed, duration):
             assert current["view"]["layer"] == layer
             cell = restored.call("game_get_planet_cell", {"cellIndex": sample["gridCellIndex"]})
             assert identify(cell) == identify(state) and cell["observedClock"] == state["elapsedClock"]
-            verify_volume_profiles(cell["volume"], depth, sample)
+            verify_cell_profiles(cell, depth, sample)
         restored.call("game_set_view", state["view"])
         cache = restored.call("game_get_state")["checkpoint"]
         assert cache["cachedBlocks"] == 1 and cache["blockReads"] > state["checkpoint"]["blockReads"]

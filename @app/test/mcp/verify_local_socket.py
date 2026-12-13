@@ -11,7 +11,7 @@ import time
 
 from mcp_client import connected, discover, game_process
 from mcp_bridge import connect, select_instance
-from verify_planet_material_mcp import MANTLE_LAYERS, PROFILE_LAYERS, map_frames, verify_mantle_availability
+from verify_surface_mcp import MANTLE_LAYERS, PROFILE_LAYERS, map_frames, verify_mantle_availability
 from window_count import window_count
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
@@ -124,7 +124,7 @@ def verify_frames(binary, headless):
             assert "game_screenshot" in tools
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
             assert set(layers) == {*PROFILE_LAYERS, *MANTLE_LAYERS, "cell-area", "cell-volume", "natural-surface",
-                                   "solar-irradiance", "solar-energy"}
+                                   "solar-irradiance", "solar-energy", "surface-height"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
             assert window_count(process) == int(not headless)
