@@ -5,6 +5,12 @@
 #include <expected>
 
 namespace derivean::engine::execution::detail {
+template <class Graph>
+bool hasPrevious(const ExecutionGroup<Graph>& group, std::size_t reader, const graph::PlannedIteration& edge) {
+    // A subgraph can be activated for the first time on a late iteration of its enclosing loop.
+    return group.previouslyComplete[reader] && group.previouslyComplete[Graph::plan.fields[edge.next].producer];
+}
+
 // Bind each parameter to one checked edge. Iterations carry the value between differently named ports.
 template <class Graph, std::size_t field, typename Input>
 std::expected<Input, std::string> inputValue(const ExecutionGroup<Graph>& group, const Occurrence& occurrence,
@@ -14,7 +20,7 @@ std::expected<Input, std::string> inputValue(const ExecutionGroup<Graph>& group,
         return bindings.read(std::type_identity<Input>{}, state, occurrence);
     } else if constexpr (port.origin == graph::Origin::previous) {
         constexpr auto edge = iterationFor<Graph, field>;
-        if (group.iteration != 1) {
+        if (hasPrevious(group, occurrence.node, edge)) {
             return Input{outputAt<edge.next>(group.previous).value};
         }
         constexpr auto initial = Graph::plan.fields[edge.initial];
@@ -75,15 +81,11 @@ template <class Graph> bool ready(const ExecutionGroup<Graph>& group, std::size_
     for (auto index = inputOffsets<Graph>[node]; index < inputOffsets<Graph>[node + 1]; ++index) {
         auto field = Graph::plan.inputs[index].field;
         if (Graph::plan.fields[field].origin == graph::Origin::previous) {
-            if (group.iteration > 1) {
+            const auto& edge = *std::ranges::find(Graph::plan.iterations, field, &graph::PlannedIteration::previous);
+            if (hasPrevious(group, node, edge)) {
                 continue;
             }
-            for (const auto& edge : Graph::plan.iterations) {
-                if (field == edge.previous) {
-                    field = edge.initial;
-                    break;
-                }
-            }
+            field = edge.initial;
         }
         const auto producer = Graph::plan.fields[field].producer;
         if (producer != graph::noIndex && !group.complete[producer]) {

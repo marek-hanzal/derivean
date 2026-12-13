@@ -14,6 +14,7 @@ template <class Graph> struct ExecutionGroup {
     std::array<Occurrence, size> occurrences{};
     std::array<bool, size> active{};
     std::array<bool, size> complete{};
+    std::array<bool, size> previouslyComplete{};
     std::array<std::string, size> errors{};
     PassResults<Graph> results;
     PassResults<Graph> previous;

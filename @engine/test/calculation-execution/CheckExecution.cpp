@@ -3,6 +3,8 @@
 #include <cstdio>
 
 namespace derivean::engine::test {
+bool checkWakeIteration();
+
 namespace {
 using namespace control;
 using execution::executeSample;
@@ -116,6 +118,7 @@ bool checkExecution() try {
     checkRetry(workers);
     checkAttempts(workers);
     checkLateResult(workers);
+    require(checkWakeIteration(), "late activation");
     std::puts("Execution | rollback, bounded work, repeat, concurrent replacement and retry PASS");
     return true;
 } catch (const std::exception& failure) {

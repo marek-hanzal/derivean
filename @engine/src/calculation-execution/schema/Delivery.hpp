@@ -11,6 +11,7 @@ struct Delivery {
     std::uint64_t area;
     simulation::interval::IntervalPosition position;
     simulation::interval::PositionIdentity identity;
+    bool feedback = false;
 
     bool operator==(const Delivery& other) const {
         return source == other.source && field == other.field && recipient == other.recipient && area == other.area &&

@@ -81,6 +81,7 @@ template <class Graph> void resetInterval(ExecutionGroup<Graph>& group) {
     group.iteration = 1;
     group.incoming.clear();
     group.previous = {};
+    group.previouslyComplete.fill(false);
     group.accepted = false;
 }
 
@@ -133,7 +134,12 @@ Evaluation finishPass(ExecutionGroup<Graph>& group, const ExecutionLimits& limit
     }
     ++counts.repetitions;
     ++group.iteration;
+    group.previouslyComplete = group.complete;
     group.previous = std::move(group.results);
+    // Forward wakes must be emitted anew by the next trial. Only a back edge can seed that trial.
+    std::erase_if(group.outgoing, [](const auto& delivery) {
+        return !delivery.feedback;
+    });
     group.incoming = std::move(group.outgoing);
     return startPass(group, bindings, counts);
 }
