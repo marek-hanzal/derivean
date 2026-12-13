@@ -39,8 +39,11 @@ void reportStorage(const world::MatterView& state) {
 }
 } // namespace
 
-SectionReport measureSections(double depth) {
-    const auto layers = build(separatedLayers(), controlLayout);
+world::MatterView buildSeparatedLayers() {
+    return build(separatedLayers(), controlLayout);
+}
+
+SectionReport measureSections(const world::MatterView& layers, double depth) {
     const auto band = build(inclinedLayer(), controlLayout);
     const auto totals = readVolume(layers, unitCube).value();
     const auto speed = [&](double height) {
