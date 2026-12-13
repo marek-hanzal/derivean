@@ -3,11 +3,11 @@
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "insolation/fn/IncidentSunlight.hpp"
+#include "planet-material/fn/InitialInventory.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
-#include "world-material/fn/Inventory.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -49,8 +49,7 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     PlanetState initial{};
     initial.configuration = configuration;
     initial.grid = world::buildWorldGrid(world::planetPanelWidth, referenceRadiiMeters, planetReferenceRadiusMeters);
-    // No assigned ranges. Only an explicit empty assignment would establish vacuum.
-    auto inventory = world::makeInventory(initial.grid, {}, {}, {});
+    auto inventory = makeInitialInventory(initial.grid);
     if (!inventory) {
         return std::nullopt;
     }

@@ -1,15 +1,20 @@
 #pragma once
 
+#include "world-balance/schema/MaterialBalance.hpp"
+
 #include <array>
 
 namespace derivean::simulation::planet {
 
-// Mean reference sphere, rounded to the nearest kilometre (see docs/credits.md).
+// Rounded JPL Earth scales (docs/credits.md). Keep whole kilograms exact before
+// projecting to binary64 for the orbit. A planet cannot fit in one local balance.
 inline constexpr double planetReferenceRadiusMeters = 6'371'000.0;
+inline constexpr auto planetMassKilograms = world::QuantityCount{5'972'200} * 1'000'000'000'000'000'000;
 
-// One geometric interval on either side of the reference surface. A quarter radius
-// fits within 24 depth cuts at the 0.125 m voxel scale. These are not material interfaces.
-inline constexpr std::array referenceRadiiMeters{0.75 * planetReferenceRadiusMeters, planetReferenceRadiusMeters,
-                                                 1.25 * planetReferenceRadiusMeters};
+// Wang et al. (2018), section 4.1. The first sphere separates the two effective mixtures.
+// The cuts on either side of the surface allow 24 depth subdivisions to reach voxel scale.
+inline constexpr double metalBoundaryRadiusMeters = 3'480'000.0;
+inline constexpr std::array referenceRadiiMeters{metalBoundaryRadiusMeters, 0.75 * planetReferenceRadiusMeters,
+                                                 planetReferenceRadiusMeters, 1.25 * planetReferenceRadiusMeters};
 
 } // namespace derivean::simulation::planet

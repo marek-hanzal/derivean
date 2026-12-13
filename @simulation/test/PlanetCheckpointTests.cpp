@@ -6,6 +6,9 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-archive/fn/Encoding.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
+#include "world-material/fn/Inventory.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -19,8 +22,12 @@ namespace {
 void checkContinuation(int& failures, const std::filesystem::path& path, const planet::PlanetState& start) {
     const auto middle = planet::advancePlanet(start, time::advanceSimulationClock(start.clock, 0.125)).value();
     const auto stored = planet::saveCheckpoint(path, middle, 3, 2, 1);
-    requireSimulationCondition(failures, stored->grid == middle.grid && world::blockResidency(*stored).stored == 0,
-                               "Checkpoint publication keeps the grid and allocates no empty material blocks");
+    const auto saved = world::blockResidency(*stored);
+    requireSimulationCondition(failures,
+                               stored->grid == middle.grid &&
+                                   saved.stored == world::blockResidency(*middle.materials->inventory).modified &&
+                                   saved.stored > 0 && saved.modified == 0 && saved.cached == 0,
+                               "Checkpoint publication stores every plane and keeps the grid");
     const auto checkpoint = planet::loadCheckpoint(path, 1);
     const auto& restored = checkpoint.planet;
     requireSimulationCondition(failures,
@@ -40,10 +47,36 @@ void checkContinuation(int& failures, const std::filesystem::path& path, const p
             restored.incidentSolarEnergy->joulesPerSquareMeter == middle.incidentSolarEnergy->joulesPerSquareMeter &&
             restored.incidentSolarIrradianceWattsPerSquareMeter == middle.incidentSolarIrradianceWattsPerSquareMeter,
         "Preserve the measured interval and reconstruct the instantaneous sunlight");
+    const auto& inventory = *restored.materials->inventory;
+    world::evictStoredBlocks(inventory);
+    for (const double depthMeters : {6'371'000., 3'000'000., 750., -0.01}) {
+        const auto sample =
+            world::sampleVolume(*restored.grid, {}, restored.grid->cellDirections.at(2681), depthMeters).value();
+        const auto before = world::materialAt(*start.materials->inventory, sample.address);
+        const auto after = world::materialAt(inventory, sample.address);
+        requireSimulationCondition(
+            failures,
+            before.state == after.state && before.portions.size() == after.portions.size() &&
+                (before.portions.empty() ||
+                 (world::definitionAt(before, 0).identity == world::definitionAt(after, 0).identity &&
+                  before.portions.front().balance == after.portions.front().balance &&
+                  before.portions.front().identifier == after.portions.front().identifier)),
+            "Eviction preserves the exact central, transition, silicate and empty profiles");
+    }
+    const auto blocks = world::blockResidency(inventory);
+    requireSimulationCondition(failures,
+                               blocks.stored == saved.stored && blocks.modified == 0 && blocks.cached == 1 &&
+                                   blocks.capacity == 1 && blocks.evictions >= 3,
+                               "Restoration honours the one-plane cache");
     const auto target = time::advanceSimulationClock(start.clock, 0.25);
     const auto direct = planet::advancePlanet(start, target).value();
     const auto divided = planet::advancePlanet(middle, target).value();
     const auto continued = planet::advancePlanet(restored, target).value();
+    requireSimulationCondition(failures,
+                               continued.materials == restored.materials && direct.materials == start.materials &&
+                                   divided.materials == start.materials &&
+                                   world::blockResidency(inventory).reads == blocks.reads,
+                               "A static jump retains its exact snapshot and reads no material planes");
     for (const auto* result : {&divided, &continued}) {
         requireSimulationCondition(failures,
                                    time::areSimulationClocksEqual(result->clock, direct.clock) &&
@@ -70,11 +103,37 @@ void checkRejection(int& failures, const std::filesystem::path& path, const plan
     requireSimulationCondition(failures, rejected && planet::loadCheckpoint(path, 1).revision == 3,
                                "An invalid candidate cannot replace the last confirmed checkpoint");
 
+    // A well-formed inventory can still be inconsistent with the static scenario.
+    // Use a single energy count, far below the projection precision of this cell.
+    auto changed = std::make_shared<world::MaterialInventory>(*start.materials->inventory);
+    auto& block = world::writableBlock(*changed, {world::centerBlock, {0, 0, 0}});
+    ++block.portions.front().balance.internalEnergy;
+    invalid.materials = std::make_shared<const planet::PlanetMaterials>(changed);
+    bool invalidStock = false;
+    try {
+        planet::saveCheckpoint(path, invalid, 4, 3);
+    } catch (const std::runtime_error& error) {
+        invalidStock = std::string_view(error.what()).contains("Invalid initial material");
+    }
+    requireSimulationCondition(failures, invalidStock, "A changed balance cannot replace the static planet");
+    const auto continuation = world::loadInventory(path, changed->definitions, 1).second;
+    world::saveInventory(path, *changed, continuation);
+    bool mismatched = false;
+    try {
+        static_cast<void>(planet::loadCheckpoint(path, 1));
+    } catch (const std::runtime_error& error) {
+        mismatched = std::string_view(error.what()).contains("Invalid initial material");
+    }
+    requireSimulationCondition(failures, mismatched, "Reject a checksummed checkpoint with one extra energy count");
+
     // Write a checksummed world with the old continuation tag. The version must be
     // rejected before attempting to interpret any fields using the current layout.
     world::archive::Encoder previous;
-    previous(std::uint32_t{8});
-    world::saveInventory(path, *start.materials->inventory, previous.bytes);
+    previous(std::uint32_t{9}, std::uint64_t{47}, std::uint64_t{1}, std::uint64_t{0}, 0., 0., false);
+    const auto grid =
+        world::buildWorldGrid(world::planetPanelWidth, std::array{4'778'250., 6'371'000., 7'963'750.}, 6'371'000.);
+    const auto unassigned = world::makeInventory(grid, {}, {}, {}).value();
+    world::saveInventory(path, unassigned, previous.bytes);
     bool incompatible = false;
     try {
         static_cast<void>(planet::loadCheckpoint(path, 1));

@@ -1,5 +1,6 @@
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 
+#include "planet-material/fn/InitialInventory.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-archive/fn/Encoding.hpp"
@@ -13,17 +14,14 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 9;
+constexpr std::uint32_t physicsVersion = 10;
 
 void validate(const PlanetState& state, std::uint64_t revision, std::uint64_t ticks) {
     require(hasReferenceGrid(state), "Inconsistent checkpoint grid");
     require(revision > ticks && revision < std::numeric_limits<std::uint64_t>::max() &&
                 time::isFiniteSimulationClock(state.clock) && time::compareSimulationClocks(state.clock, {}) >= 0,
             "Inconsistent checkpoint time");
-    const auto& inventory = *state.materials->inventory;
-    require(inventory.definitions.empty() && inventory.compositions.empty() && inventory.events.empty() &&
-                !inventory.lastTransferInstant && inventory.surfaceDisplacementsMeters.empty(),
-            "Unsupported material data in reference planet checkpoint");
+    require(hasInitialInventory(*state.materials->inventory), "Invalid initial material inventory in checkpoint");
     if (const auto& solar = state.incidentSolarEnergy) {
         require(solar->durationSeconds > 0.0 && std::isfinite(solar->durationSeconds) &&
                     solar->joulesPerSquareMeter.size() == state.grid->totalCellCount &&
@@ -50,7 +48,7 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
 }
 
 PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t residentBlocks) {
-    auto [inventory, bytes] = world::loadInventory(path, {}, residentBlocks);
+    auto [inventory, bytes] = world::loadInventory(path, initialMaterialCatalog(), residentBlocks);
     world::archive::Decoder decoder{bytes};
     std::uint32_t version{};
     decoder(version);
