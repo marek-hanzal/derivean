@@ -23,10 +23,12 @@ namespace derivean::render::world {
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
         return {0.0, maximum};
-    case Mode::EnergyDeviation:
-        // A fixed material reference and scale keep zero centered across slices and seeds.
-        return {-simulation::planet::maximumEnergyDeviationJoulesPerKilogram,
-                simulation::planet::maximumEnergyDeviationJoulesPerKilogram};
+    case Mode::EnergyDeviation: {
+        // Preserve the initial scale until cooling or heating exceeds it. Keep zero at the neutral swatch.
+        const double initialLimit = simulation::planet::maximumEnergyDeviationJoulesPerKilogram;
+        const double extent = std::max({initialLimit, std::abs(minimum), std::abs(maximum)});
+        return {-extent, extent};
+    }
     case Mode::Temperature: {
         // Resolve tens of kelvin at mantle temperatures. A minimum display span prevents a uniform
         // slice from magnifying floating point noise into an apparent temperature pattern.
