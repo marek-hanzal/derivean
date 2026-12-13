@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../@simulation/test/LiquidBoundary.hpp"
 #include "PlanetTickTestSteps.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
@@ -24,6 +25,7 @@ inline std::optional<simulation::planet::PlanetState> planetAtHandoff(double rem
         before.clock = nextThermalAnchor(before.clock);
     }
     before.thermal.anchor = before.clock;
+    simulation::test::setLiquidBoundary(before);
     if (!evaluatePlanet(before)) {
         return std::nullopt;
     }
