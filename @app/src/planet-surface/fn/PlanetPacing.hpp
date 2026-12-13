@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
+#include "planet-step/constant/PlanetStepCapacity.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 
@@ -18,9 +19,6 @@ namespace derivean::application {
 [[nodiscard]] inline std::uint64_t duePlanetTicks(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds,
                                                   std::uint64_t period) noexcept {
     constexpr std::uint64_t maximumLiveBacklogTicks = 16;
-    // Each pending result owns a full inventory and map. One poll per frame at
-    // 30 frames/s must admit ceil(128/30) pulses, leaving any excess on the source clock.
-    constexpr std::uint64_t maximumPreparedTicks = 5;
     if (!session.runningClock || nowNanoseconds < session.liveOriginNanoseconds) {
         return 0;
     }
@@ -51,7 +49,7 @@ namespace derivean::application {
         discardUnissuedPlayerTime(session);
         tickCount = 1;
     }
-    return std::min(tickCount, maximumPreparedTicks);
+    return std::min<std::uint64_t>(tickCount, maximumLivePulses);
 }
 
 } // namespace derivean::application

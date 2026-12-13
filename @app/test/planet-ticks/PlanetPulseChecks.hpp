@@ -13,7 +13,8 @@
 namespace derivean::application::test {
 
 inline bool samePulseStocks(const world::MaterialInventory& actual, const world::MaterialInventory& expected) {
-    if (actual.surfaceDisplacementsMeters != expected.surfaceDisplacementsMeters) {
+    if (actual.surfaceDisplacementsMeters != expected.surfaceDisplacementsMeters ||
+        actual.basalDisplacementsMeters != expected.basalDisplacementsMeters) {
         return false;
     }
     for (std::size_t panel = 0; panel < expected.blocks.size(); ++panel) {
@@ -60,6 +61,8 @@ inline bool samePulse(const simulation::planet::PlanetState& actual, const simul
            simulation::time::areSimulationClocksEqual(flow.start, reference.start) &&
            flow.durationSeconds == reference.durationSeconds && flow.outwardHeatCounts == reference.outwardHeatCounts &&
            flow.transfers == reference.transfers && flow.surfaceTransfers == reference.surfaceTransfers &&
+           flow.basalTransfers == reference.basalTransfers && flow.sheetTransfers == reference.sheetTransfers &&
+           flow.openingBasalDisplacementsMeters == reference.openingBasalDisplacementsMeters &&
            flow.openingDynamicSupportMeters == reference.openingDynamicSupportMeters &&
            flow.openingUpperSupportMeters == reference.openingUpperSupportMeters &&
            flow.openingHeightsMeters == reference.openingHeightsMeters && *flow.responses == *reference.responses &&
@@ -89,7 +92,7 @@ inline bool verifyPlanetPulses(const simulation::planet::PlanetState& planet) {
     auto serial = planet;
     auto previous = planet.materials;
     std::uint64_t revision = 9;
-    for (const std::size_t count : {5, 2}) {
+    for (const std::size_t count : {7, 5, 2}) {
         StepProgress progress;
         const PlanetStepRequest request{
             serial, advanceSimulationClock(serial.clock, period), 71, revision, 750., terrain, period, count};
@@ -134,7 +137,7 @@ inline bool verifyPlanetPulses(const simulation::planet::PlanetState& planet) {
         previous = serial.materials;
     }
     StepProgress progress;
-    PlanetStepRequest invalid{planet, advanceSimulationClock(planet.clock, period), 71, 9, 750., terrain, period, 5};
+    PlanetStepRequest invalid{planet, advanceSimulationClock(planet.clock, period), 71, 9, 750., terrain, period, 7};
     invalid.confirmed.astronomy.planet.solarDaySeconds = 0.;
     const auto rejected = preparePlanetSteps(invalid, progress);
     return rejected.size() == 1 && !rejected.front().candidate;

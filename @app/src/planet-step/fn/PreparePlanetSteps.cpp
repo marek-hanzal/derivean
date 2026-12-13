@@ -2,6 +2,7 @@
 
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-session/fn/PlanetSessionMap.hpp"
+#include "planet-step/constant/PlanetStepCapacity.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
@@ -18,11 +19,9 @@ using namespace simulation::planet;
 using namespace simulation::chronology;
 using namespace simulation::time;
 
-constexpr std::size_t maximumPulses = 5;
-
 bool parallelPulses(const PlanetStepRequest& request) {
     constexpr double period = 1. / 128.;
-    if (request.tickCount < 2 || request.tickCount > maximumPulses || request.intervalSeconds != period ||
+    if (request.tickCount < 2 || request.tickCount > maximumLivePulses || request.intervalSeconds != period ||
         !isPlanetGenerationComplete(request.confirmed.clock)) {
         return false;
     }
@@ -85,7 +84,7 @@ std::size_t prepareParallel(const PlanetStepRequest& request, StepProgress& prog
                             std::vector<PlanetStepResult>& results) {
     // Release the first promise before joining futures even on launch failure.
     // Passing every other promise by value also wakes a waiting successor on exception.
-    std::array<std::future<bool>, maximumPulses> jobs;
+    std::array<std::future<bool>, maximumLivePulses> jobs;
     std::promise<const PlanetStepResult*> first;
     auto input = first.get_future();
     auto target = request.target;
