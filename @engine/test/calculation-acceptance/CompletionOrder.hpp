@@ -1,9 +1,10 @@
 #pragma once
 #include "work-queue/service/WorkQueue.hpp"
+#include <mutex>
 
 namespace derivean::engine::test {
 // Drive the same batch API with both adversarial orders, in addition to unrestricted worker races.
-// Admission in monotone ticket order avoids waiting for an index the queue hasn't assigned yet.
+// Only the ordered controls serialize evaluation. Workers can claim queue slots in any order.
 enum class CompletionOrder { unrestricted, forward, reverse };
 
 struct OrderedBatches {
@@ -17,25 +18,12 @@ struct OrderedBatches {
             workers.runBatch(count, evaluate);
             return;
         }
-        std::atomic<std::size_t> next{0};
-        workers.runBatch(count, [&](std::size_t ticket) {
-            auto current = next.load();
-            while (current != ticket && current != count) {
-                next.wait(current);
-                current = next.load();
-            }
-            if (current == count) {
-                return;
-            }
-            try {
-                evaluate(order == CompletionOrder::reverse ? count - 1 - ticket : ticket);
-            } catch (...) {
-                next.store(count);
-                next.notify_all();
-                throw;
-            }
-            next.store(ticket + 1);
-            next.notify_all();
+        std::mutex ordering;
+        std::size_t next = 0;
+        workers.runBatch(count, [&](std::size_t) {
+            const std::lock_guard lock{ordering};
+            const auto index = next++;
+            evaluate(order == CompletionOrder::reverse ? count - 1 - index : index);
         });
     }
 };
