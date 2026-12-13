@@ -1,15 +1,12 @@
 #pragma once
 
 #include "hydrostatics/schema/HydrostaticProfile.hpp"
-#include "shell-support/schema/SupportSection.hpp"
-
-#include <vector>
+#include "shell-support/schema/SupportQuadrature.hpp"
 
 namespace derivean::simulation::planet {
 
-[[nodiscard]] bool integrateSupport(const HydrostaticProfile& profile, std::size_t layer, double outerMeters,
+[[nodiscard]] bool integrateSupport(const HydrostaticProfile& profile, double outerMeters, double innerMeters,
                                     double energyJoulesPerKilogram, double durationSeconds,
-                                    std::vector<SupportSection>& sections, double& connectedFraction,
-                                    double& thicknessMeters);
+                                    SupportQuadrature& quadrature, double& connectedFraction, double& thicknessMeters);
 
 } // namespace derivean::simulation::planet

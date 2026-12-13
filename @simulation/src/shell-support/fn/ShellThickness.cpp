@@ -29,7 +29,9 @@ bool validProfile(const world::MaterialInventory& inventory, const HydrostaticPr
         grid.totalCellCount != world::surfaceCellCount(grid.panelWidth) || !grid.transitionIntervals ||
         radii.size() < 3 || radii.size() != shells.size() || radii[radii.size() - 2] != grid.planetRadiusMeters ||
         (!inventory.surfaceDisplacementsMeters.empty() &&
-         inventory.surfaceDisplacementsMeters.size() != grid.totalCellCount)) {
+         inventory.surfaceDisplacementsMeters.size() != grid.totalCellCount) ||
+        (!inventory.basalDisplacementsMeters.empty() &&
+         (radii.size() < 4 || inventory.basalDisplacementsMeters.size() != grid.totalCellCount))) {
         return false;
     }
     for (std::size_t index = 0; index < shells.size(); ++index) {
@@ -84,9 +86,10 @@ bool integrateColumns(const world::MaterialInventory& inventory, const Hydrostat
     const auto& radii = grid.sphericalRadiiMeters;
     const auto planeSize = grid.panelWidth * grid.panelWidth;
     const auto surface = radii.size() - 2;
+    SupportQuadrature quadrature{surface};
+    const auto& basal = inventory.basalDisplacementsMeters;
     for (auto layer = surface; layer > 0; --layer) {
         const auto plane = grid.transitionIntervals + static_cast<std::uint32_t>(layer - 1);
-        std::vector<SupportSection> sections;
         // Pin one plane until all its requested columns have been read. Even a
         // one-plane archive cache needs only one read per silicate plane.
         for (std::size_t start = 0; start < thicknesses.size(); start += planeSize) {
@@ -102,17 +105,29 @@ bool integrateColumns(const world::MaterialInventory& inventory, const Hydrostat
                 if (!portion) {
                     return false;
                 }
+                double outer = radii[layer];
+                double inner = radii[layer - 1];
+                if (layer == surface) {
+                    const double shift = world::surfaceDisplacementMeters(inventory, cell);
+                    if (!(2. * std::abs(shift) <= outer - inner)) {
+                        return false;
+                    }
+                    outer += shift;
+                    if (!basal.empty()) {
+                        inner += basal[cell];
+                    }
+                } else if (layer + 1 == surface && !basal.empty()) {
+                    outer += basal[cell];
+                }
+                // Validate both sides even when molten material cuts the stress path.
+                if (!(inner > 0. && outer > inner && outer < radii.back())) {
+                    return false;
+                }
                 if (connected[index] == 0.) {
                     continue;
                 }
-                const double shift = layer == surface ? world::surfaceDisplacementMeters(inventory, cell) : 0.;
-                const double outer = radii[layer] + shift;
-                const double inner = radii[layer - 1];
-                if (!(2. * std::abs(shift) <= radii[layer] - inner && outer < radii.back())) {
-                    return false;
-                }
                 const auto energy = world::specificInternalEnergyJoulesPerKilogram({.portions = {portion, 1}});
-                if (!energy || !integrateSupport(profile, layer, outer, *energy, durationSeconds, sections,
+                if (!energy || !integrateSupport(profile, outer, inner, *energy, durationSeconds, quadrature,
                                                  connected[index], thicknesses[index])) {
                     return false;
                 }
