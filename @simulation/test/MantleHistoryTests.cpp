@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "fault-history/fn/FaultHistory.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 #include "planet-material/fn/BuildPlanetMaterials.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
@@ -19,7 +20,10 @@ namespace {
 bool equalFlow(const planet::PlanetState& first, const planet::PlanetState& second) {
     const auto& left = first.materials->mantleFlow;
     const auto& right = second.materials->mantleFlow;
-    return left && right && time::areSimulationClocksEqual(left->start, right->start) &&
+    return left && right && left->faults && right->faults && left->openingFaults && right->openingFaults &&
+           planet::sameFaultState(*left->faults, *right->faults) &&
+           planet::sameFaultState(*left->openingFaults, *right->openingFaults) &&
+           time::areSimulationClocksEqual(left->start, right->start) &&
            left->durationSeconds == right->durationSeconds && left->outwardHeatCounts == right->outwardHeatCounts &&
            *left->responses == *right->responses && *left->motions == *right->motions &&
            left->closedIntervalInputCounts == right->closedIntervalInputCounts &&

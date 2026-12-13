@@ -1,3 +1,4 @@
+#include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "gravity/fn/GravityAt.hpp"
@@ -195,6 +196,7 @@ int runPlanetStateTests() {
     const double interval = planet::thermalIntervalSeconds(horizon);
     fixture.clock = {std::floor(horizon.epochSeconds / interval) * interval};
     fixture.thermal.anchor = fixture.clock;
+    setLiquidBoundary(fixture);
     const auto prepared = planet::evaluatePlanet(fixture)
                               ? planet::advancePlanet(fixture, time::advanceSimulationClock(horizon, -0.25))
                               : std::nullopt;

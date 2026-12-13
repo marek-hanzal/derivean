@@ -1,4 +1,5 @@
-// 392 lines. A shared archive fixture checks both endpoints and the exact inputs required to replay the last interval.
+// 394 lines. A shared archive fixture checks both endpoints and the exact inputs required to replay the last interval.
+#include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "free-surface/fn/FreeSurface.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
@@ -382,6 +383,7 @@ int runThermalArchiveTests() {
     constexpr QuantityCount common = world::UnsignedCount{1} << 110u;
     anchor.thermal.anchorBudget = {{common, 2}, {common, 2}, {}};
     anchor.thermal.budget = anchor.thermal.anchorBudget;
+    setLiquidBoundary(anchor);
     auto advanced = planet::advancePlanet(anchor, state.clock).value();
     advanced.incidentSolarEnergy.reset();
     checkThermalArchive(failures, path, advanced);
