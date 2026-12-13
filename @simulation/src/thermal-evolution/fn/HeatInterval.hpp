@@ -147,14 +147,14 @@ namespace derivean::simulation::planet {
                          reuse ? *previous->upperResistancePascalsPerVolumeRate
                                : workspace.upperResistancePascalsPerVolumeRate,
                          seconds, workspace, flow) ||
-        !transportMagma(materials, columns, seconds, workspace, flow) ||
         !applyMantleTransport(columns, materials, workspace, flow) ||
         !exchangeHeat(columns, budget, grid, incident, start, seconds) ||
         (!workspace.magma.outlets.empty() &&
          (!releaseMagmaOutlets(columns, workspace.magma, reserved, network.basalDensityKilogramsPerCubicMeter,
                                seconds) ||
           !restoreSurfaceColumns(materials, columns))) ||
-        !evolveFaults(workspace.faults, grid, network, columns, workspace.faceMassCounts, start, seconds, flow)) {
+        !evolveFaults(workspace.faults, grid, network, columns, workspace.faceMassCounts, start, seconds, flow) ||
+        !transportMagma(materials, columns, start, seconds, workspace, flow)) {
         return false;
     }
     // Producing even one drive fits every upper rate after settlement. The

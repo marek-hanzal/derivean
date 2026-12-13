@@ -1,5 +1,7 @@
 #pragma once
 
+#include "time/schema/SimulationClock.hpp"
+
 namespace derivean::simulation::planet {
 
 struct MantleFlow;
@@ -7,9 +9,10 @@ struct MantleWorkspace;
 struct PlanetMaterials;
 struct SilicateColumnState;
 
-// Settle after ordinary transport and before the columns are published.
-// The caller restores the reserved outlets after the bulk heat exchange.
-[[nodiscard]] bool transportMagma(const PlanetMaterials& materials, const SilicateColumnState& columns, double seconds,
-                                  MantleWorkspace& workspace, MantleFlow* flow);
+// Sample the contact after surface motion. Only the retained part of the
+// opening donor can supply it. A failure rejects the private interval.
+[[nodiscard]] bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& columns,
+                                  time::SimulationClock start, double seconds, MantleWorkspace& workspace,
+                                  MantleFlow* flow);
 
 } // namespace derivean::simulation::planet

@@ -1,4 +1,4 @@
-// 257 lines. One replay fixture checks flow identity, stock changes and continuation at both interval endpoints.
+// 271 lines. One replay fixture checks flow identity, stock changes and continuation at both interval endpoints.
 #include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
@@ -11,6 +11,7 @@
 #include "thermal-history/fn/ThermalAccounting.hpp"
 #include "thermal-history/fn/ThermalInterval.hpp"
 #include "world-material/fn/Inventory.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 #include <algorithm>
@@ -68,6 +69,19 @@ bool matchesStockChanges(const planet::PlanetState& state) {
         std::printf("Seed %llu, %.0f s, %zu of %zu walls carry sheet mass after reload\n",
                     static_cast<unsigned long long>(state.configuration.seed), flow.durationSeconds, active,
                     network.edges.size());
+    }
+    const auto& inventory = *state.materials->inventory;
+    if (currentTest.verbose) {
+        std::printf("Magma outlets %zu, paths %zu\n", inventory.magma.outlets.size(), flow.magmaPaths.size());
+    }
+    if (inventory.magma.outlets.empty()) {
+        return false;
+    }
+    for (const auto& outlet : inventory.magma.outlets) {
+        if (!inventory.terrain ||
+            world::terrainColumn(*inventory.terrain, outlet.direction).surfaceHeightMeters != outlet.heightMeters) {
+            return false;
+        }
     }
     // Reconstruct from accepted lateral budgets and each distinct radial extraction.
     std::vector<world::QuantityCount> changes(4 * width);
@@ -127,11 +141,11 @@ void checkSheetReplay(int& failures, const std::filesystem::path& path, planet::
     const auto partial = planet::advancePlanet(cooled, middle).value();
     const auto restored = replay(partial);
     requireSimulationCondition(failures, equalFlow(partial, restored) && matchesStockChanges(restored),
-                               "Rebuilt partial sheet and signed transfers match both mass changes");
+                               "Partial sheet, exposed magma outlets and signed transfers match after replay");
     const auto direct = planet::advancePlanet(cooled, end).value();
     const auto resumed = replay(planet::advancePlanet(restored, end).value());
     requireSimulationCondition(failures, equalFlow(direct, resumed) && matchesStockChanges(resumed),
-                               "Closed replay reproduces uninterrupted sheet transport and all stock changes");
+                               "Closed replay reproduces sheet transport, exposed magma outlets and all stock changes");
 }
 
 void checkUniformMantle(int& failures, planet::PlanetState initial) {

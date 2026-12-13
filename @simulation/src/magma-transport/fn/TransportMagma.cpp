@@ -1,6 +1,7 @@
 #include "magma-transport/fn/TransportMagma.hpp"
 
 #include "hydrostatics/fn/Hydrostatics.hpp"
+#include "isostasy/fn/ReferenceIsostasy.hpp"
 #include "magma-contact/fn/MagmaContacts.hpp"
 #include "magma-donor/fn/RetainedMagma.hpp"
 #include "magma-source/fn/SeparateMagma.hpp"
@@ -9,11 +10,15 @@
 #include "mantle-transport/schema/MantleWorkspace.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
 #include "silicate-thermal/fn/SilicateThermalState.hpp"
+#include "terrain-publication/fn/PublishTerrain.hpp"
 #include "thermal-evolution/schema/SilicateColumnState.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 #include "world-balance/fn/PostChange.hpp"
 #include "world-balance/fn/Quantities.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <span>
 
 namespace derivean::simulation::planet {
@@ -24,7 +29,7 @@ bool accumulate(world::MagmaAmount& total, world::MagmaAmount amount) {
            !__builtin_add_overflow(total.internalEnergy, amount.internalEnergy, &total.internalEnergy);
 }
 
-bool postPath(const MagmaPath& path, const MagmaDonor& donor, MantleWorkspace& workspace,
+bool postPath(const MagmaPath& path, const MagmaDonor& donor, SilicateColumnState& columns, MantleWorkspace& workspace,
               std::span<world::MaterialBalance> transfers) {
     const auto& transfer = path.transfer;
     const auto& extraction = transfer.extracted;
@@ -35,14 +40,17 @@ bool postPath(const MagmaPath& path, const MagmaDonor& donor, MantleWorkspace& w
         return false;
     }
 
-    // One radial posting. The whole portion changes shells. Until radiation
-    // closes, keep the delivered part separate from the host's cold bulk.
-    const world::MaterialBalance crossing{extraction.mass, extraction.internalEnergy};
-    const world::MaterialBalance intrusion{extraction.mass - delivery.mass,
-                                           extraction.internalEnergy - delivery.internalEnergy};
+    // All the extracted mass and energy cross into the same upper stock.
+    // The outlet is a subset isolated from that bulk on the next step.
     auto& face = transfers[donor.faceIndex];
-    if (!world::postChange(workspace.result[donor.sourceIndex], crossing, true) ||
-        !world::postChange(workspace.result[donor.targetIndex], intrusion) || !world::postChange(face, crossing)) {
+    const auto move = [&](auto& counts, world::QuantityCount amount) {
+        auto& source = counts[donor.sourceIndex];
+        auto& target = counts[donor.targetIndex];
+        return source > amount && !__builtin_sub_overflow(source, amount, &source) &&
+               !__builtin_add_overflow(target, amount, &target);
+    };
+    if (!move(columns.massCounts, extraction.mass) || !move(columns.energyCounts, extraction.internalEnergy) ||
+        !world::postChange(face, {extraction.mass, extraction.internalEnergy})) {
         return false;
     }
     workspace.faceMassCounts[donor.faceIndex] = face.mass;
@@ -53,31 +61,52 @@ bool postPath(const MagmaPath& path, const MagmaDonor& donor, MantleWorkspace& w
     return true;
 }
 
+bool placeOutlets(const world::WorldGrid& grid, const SilicateColumnState& columns, const FaultState& faults,
+                  world::MagmaInventory& magma) {
+    if (magma.outlets.empty()) {
+        return true;
+    }
+    const auto terrain = reconstructTerrain(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults);
+    if (!terrain || !*terrain) {
+        return false;
+    }
+    // A transfer changes both radial faces. Keep the delivery ray fixed
+    // and seat each available portion on the final exposed interface.
+    for (auto& outlet : magma.outlets) {
+        outlet.heightMeters = world::terrainColumn(**terrain, outlet.direction).surfaceHeightMeters;
+    }
+    return true;
+}
+
 } // namespace
 
-bool transportMagma(const PlanetMaterials& materials, const SilicateColumnState& columns, double seconds,
-                    MantleWorkspace& workspace, MantleFlow* flow) {
+bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& columns, time::SimulationClock start,
+                    double seconds, MantleWorkspace& workspace, MantleFlow* flow) {
     const auto& grid = *materials.inventory->grid;
     const auto& network = *materials.network;
     const auto width = grid.totalCellCount;
+    if ((flow && !flow->faults) || !(seconds > 0.) || !std::isfinite(seconds)) {
+        return false;
+    }
+    const auto& faults = flow ? *flow->faults : workspace.faults.state;
     std::vector<MagmaContact> contacts;
-    if (!collectMagmaContacts(grid, columns.heightMeters, columns.basalDisplacementsMeters, workspace.faults.state,
-                              contacts)) {
+    if (!collectMagmaContacts(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults, contacts)) {
         return false;
     }
     if (flow) {
         flow->magmaPaths.clear();
     }
     if (contacts.empty()) {
-        return true;
+        return placeOutlets(grid, columns, faults, workspace.magma);
     }
 
     // Only the accepted, energy-corrected faces can establish a residual donor.
     // Read every one before changing any of them, including on unpublished intervals.
     auto& transfers = flow ? flow->transfers : workspace.privateTransfers;
     if (!materials.hydrostaticProfile || grid.cellAreasSquareMeters.size() != width ||
-        workspace.plate.sections.size() != width || workspace.faults.openingSpecificEnergy.size() != width ||
-        workspace.faceMassCounts.size() != transfers.size() || workspace.result.size() != workspace.opening.size() ||
+        workspace.faults.strength.size() != width || columns.energyCounts.size() != workspace.opening.size() ||
+        columns.massCounts.size() != workspace.opening.size() || workspace.faceMassCounts.size() != transfers.size() ||
+        workspace.result.size() != workspace.opening.size() ||
         (!workspace.magma.byCell.empty() && workspace.magma.byCell.size() != width)) {
         return false;
     }
@@ -103,21 +132,29 @@ bool transportMagma(const PlanetMaterials& materials, const SilicateColumnState&
             return false;
         }
         const auto source = separateMagma(donor->retained, sample->pressurePascals);
-        const auto wall = silicateThermalState(workspace.faults.openingSpecificEnergy[cell], 0.);
+        const auto wall =
+            silicateThermalState(world::specificEnergyJoulesPerKilogram(columns.energyCounts[donor->targetIndex],
+                                                                        columns.massCounts[donor->targetIndex]),
+                                 0.);
         if (!source || !wall) {
             return false;
         }
+        // The current contact already follows plate motion. Only the time
+        // after first failure can supply a newly fractured opening.
+        const auto failure = faults.markers[contact.markerIndex].firstFailure;
+        const double delay = std::clamp(time::computeSimulationClockDifferenceSeconds(failure, start), 0., seconds);
+        const double duration = seconds - delay;
         const MagmaFeed feed{*source,
-                             workspace.plate.sections[cell].strength,
+                             workspace.faults.strength[cell],
                              wall->temperatureKelvin,
                              sample->pressurePascals,
                              network.basalDensityKilogramsPerCubicMeter,
                              network.densityKilogramsPerCubicMeter,
                              network.basalGravityMetersPerSecondSquared,
                              columns.conductivityWattsPerMeterKelvin,
-                             world::massKilograms({.mass = donor->upwellingMass}),
+                             world::massKilograms({.mass = donor->upwellingMass}) * (duration / seconds),
                              std::max(grid.cellAreasSquareMeters[cell], footprints[cell]),
-                             seconds};
+                             duration};
         const auto path = traceMagma(feed, contact, assigned[cell]);
         if (!path || !accumulate(assigned[cell], path->transfer.extracted) ||
             assigned[cell].mass > source->liquid.mass ||
@@ -129,12 +166,14 @@ bool transportMagma(const PlanetMaterials& materials, const SilicateColumnState&
         donors.push_back(*donor);
     }
 
+    bool changed = false;
     for (std::size_t index = 0; index < paths.size(); ++index) {
         if (paths[index].transfer.extracted.mass) {
             if (workspace.magma.byCell.empty()) {
                 workspace.magma.byCell.resize(width);
             }
-            if (!postPath(paths[index], donors[index], workspace, transfers)) {
+            changed = true;
+            if (!postPath(paths[index], donors[index], columns, workspace, transfers)) {
                 return false;
             }
         }
@@ -142,7 +181,8 @@ bool transportMagma(const PlanetMaterials& materials, const SilicateColumnState&
     if (flow) {
         flow->magmaPaths = std::move(paths);
     }
-    return true;
+    return (!changed || restoreSurfaceColumns(materials, columns)) &&
+           placeOutlets(grid, columns, faults, workspace.magma);
 }
 
 } // namespace derivean::simulation::planet

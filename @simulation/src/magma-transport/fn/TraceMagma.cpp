@@ -6,6 +6,8 @@
 #include "mantle-rheology/fn/MantleRheology.hpp"
 #include "silicate-thermal/constant/SilicateEnergy.hpp"
 #include "world-balance/fn/Quantities.hpp"
+#include "world-grid/fn/Panel.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,9 +34,11 @@ bool validFeed(const MagmaFeed& feed, const MagmaContact& contact, world::MagmaA
            positive(feed.densityKilogramsPerCubicMeter) && positive(feed.hostDensityKilogramsPerCubicMeter) &&
            nonnegative(feed.gravityMetersPerSecondSquared) && positive(feed.conductivityWattsPerMeterKelvin) &&
            nonnegative(feed.upwellingKilograms) && positive(feed.collectingAreaSquareMeters) &&
-           positive(feed.seconds) && positive(contact.outletHeightMeters - contact.sourceHeightMeters) &&
-           nonnegative(contact.mouthWidthMeters) && positive(contact.halfLengthMeters) &&
-           contact.tipLengthMeters >= 0. && contact.tipLengthMeters <= contact.halfLengthMeters &&
+           nonnegative(feed.seconds) &&
+           std::abs(world::computeVectorLengthSquared(contact.direction) - 1.) <= world::projectionRoundoff &&
+           positive(contact.outletHeightMeters - contact.sourceHeightMeters) && nonnegative(contact.mouthWidthMeters) &&
+           positive(contact.halfLengthMeters) && contact.tipLengthMeters >= 0. &&
+           contact.tipLengthMeters <= contact.halfLengthMeters &&
            magmaFootprintSquareMeters(contact) <= feed.collectingAreaSquareMeters;
 }
 
@@ -155,7 +159,7 @@ std::optional<MagmaPath> traceMagma(const MagmaFeed& feed, const MagmaContact& c
                    .upwellingKilograms = feed.upwellingKilograms,
                    .availableMeltKilograms = world::massKilograms({.mass = feed.source.liquid.mass})};
     const double fraction = magmaFootprintSquareMeters(contact) / feed.collectingAreaSquareMeters;
-    if (!fraction || !feed.source.liquid.mass || !feed.upwellingKilograms ||
+    if (!feed.seconds || !fraction || !feed.source.liquid.mass || !feed.upwellingKilograms ||
         path.sourceTemperatureKelvin <= path.hostTemperatureKelvin) {
         return path;
     }

@@ -8,7 +8,7 @@
 namespace derivean::simulation::planet {
 
 struct MagmaPath {
-    // One trace through the opening material column. Heights increase outwards from R.
+    // One trace after advection and before its radial posting. Heights increase outwards from R.
     std::uint32_t cellIndex{};
     std::uint32_t markerIndex{};
     world::Vector3Double direction{};

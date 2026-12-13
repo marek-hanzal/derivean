@@ -6,7 +6,7 @@
 
 namespace derivean::simulation::planet {
 
-// Radial cuts above the reference sphere, on the marker's opening ray.
+// Radial cuts above the reference sphere, on the marker's current ray.
 // Width and lengths use the indexed equal-area profile on that sphere.
 struct MagmaContact {
     std::uint32_t markerIndex{};
