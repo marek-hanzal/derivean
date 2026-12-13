@@ -1,9 +1,11 @@
 #pragma once
+#include "calculation-execution/fn/EvaluateNode.hpp"
 #include "calculation-execution/schema/ExecutionCounts.hpp"
 #include "calculation-execution/schema/ExecutionFailure.hpp"
 #include "calculation-execution/schema/ExecutionGroup.hpp"
 #include "interval/fn/Intervals.hpp"
 #include <expected>
+#include <ranges>
 
 namespace derivean::engine::execution::detail {
 using Evaluation = std::expected<void, ExecutionFailure>;
@@ -64,15 +66,37 @@ std::optional<std::size_t> activeRecipient(const ExecutionGroup<Graph>& group, c
     return {};
 }
 
-// Retained feedback is only an input for recipients reached from this pass's active roots.
-// A withdrawn forward wake cannot leave an isolated cycle running on last pass's back edge.
-template <class Graph>
-Evaluation deliverFeedback(ExecutionGroup<Graph>& group, const auto& bindings, ExecutionCounts& counts) {
-    for (const auto& delivery : group.feedback) {
-        if (std::ranges::find(group.incoming, delivery) != group.incoming.end()) {
+// Freeze the direct inputs immediately before the recipient first runs. A later arrival then
+// follows the ordinary back-edge path. Until a node is ready, more forward inputs can still arrive.
+template <class Graph> bool canReplay(const ExecutionGroup<Graph>& group, const Delivery& delivery) {
+    bool runnable = false;
+    for (std::size_t node = 0; node < group.size; ++node) {
+        if (Graph::plan.nodes[node].subgraph != delivery.recipient) {
             continue;
         }
-        if (activeRecipient(group, delivery)) {
+        const auto& target = group.occurrences[node];
+        if (group.complete[node] || !group.active[node] || target.area != delivery.area ||
+            target.interval != group.feedbackSources[node].interval) {
+            return false;
+        }
+        runnable |= ready(group, node);
+    }
+    const auto forward = [&](const Delivery& input) {
+        return !input.feedback && input.recipient == delivery.recipient && input.area == delivery.area;
+    };
+    return runnable && std::ranges::is_permutation(group.previousDeliveries | std::views::filter(forward),
+                                                   group.incoming | std::views::filter(forward));
+}
+
+// A changed or withdrawn cause invalidates the old reaction, even if another cause reached the
+// same recipient. Fresh calculations can emit an earlier, later or identical reaction again.
+template <class Graph>
+Evaluation deliverFeedback(ExecutionGroup<Graph>& group, const auto& bindings, ExecutionCounts& counts) {
+    for (const auto& delivery : group.previousDeliveries) {
+        if (!delivery.feedback || std::ranges::find(group.incoming, delivery) != group.incoming.end()) {
+            continue;
+        }
+        if (canReplay(group, delivery)) {
             if (auto result = deliver(group, delivery, group.feedbackSources.at(delivery.source), bindings, counts);
                 !result) {
                 return result;

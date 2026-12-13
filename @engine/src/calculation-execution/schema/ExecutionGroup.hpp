@@ -26,7 +26,8 @@ template <class Graph> struct ExecutionGroup {
     std::optional<std::vector<ClosingRequest>> closed;
     std::vector<ClosingRequest> closing;
     std::vector<Delivery> previousChanges;
-    std::vector<Delivery> feedback;
+    // Compare current forward causes before replaying a back edge from the preceding pass.
+    std::vector<Delivery> previousDeliveries;
     // Keep each sender once, even when it emits many positions before the next trial binds it again.
     std::vector<Occurrence> feedbackSources;
     std::vector<Delivery> incoming;

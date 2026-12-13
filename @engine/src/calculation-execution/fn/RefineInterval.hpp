@@ -82,7 +82,7 @@ template <class Graph> Evaluation inspect(ExecutionGroup<Graph>& group, std::siz
 
 template <class Graph> void resetInterval(ExecutionGroup<Graph>& group) {
     group.iteration = 1;
-    group.feedback.clear();
+    group.previousDeliveries.clear();
     group.feedbackSources.clear();
     group.previous = {};
     group.previouslyComplete.fill(false);
@@ -139,15 +139,12 @@ Evaluation finishPass(ExecutionGroup<Graph>& group, const ExecutionLimits& limit
     ++group.iteration;
     group.previouslyComplete = group.complete;
     group.previous = std::move(group.results);
-    // Feedback can refine an active recipient. Activation itself must be justified anew in each trial.
-    std::erase_if(group.outgoing, [](const auto& delivery) {
-        return !delivery.feedback;
-    });
-    group.feedback = std::move(group.outgoing);
-    if (!group.feedback.empty()) {
+    if (std::ranges::any_of(group.outgoing, &Delivery::feedback)) {
+        group.previousDeliveries = std::move(group.outgoing);
         group.feedbackSources.assign(std::make_move_iterator(group.occurrences.begin()),
                                      std::make_move_iterator(group.occurrences.end()));
     } else {
+        group.previousDeliveries.clear();
         group.feedbackSources.clear();
     }
     return startPass(group, bindings, counts);
