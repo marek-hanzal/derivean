@@ -35,6 +35,7 @@ int runMantleExchangeTests();
 int runUniformTransportTests();
 int runMantleTransportTests();
 int runSilicateStrengthTests();
+int runShellSupportTests();
 int runFreeSurfaceTests();
 int runMantleHistoryTests();
 int runThermalArchiveTests();
@@ -80,6 +81,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "uniformTransport", .core = runUniformTransportTests},
     {.name = "mantleTransport", .core = runMantleTransportTests},
     {.name = "silicateStrength", .core = runSilicateStrengthTests},
+    {.name = "shellSupport", .core = runShellSupportTests},
     {.name = "freeSurface", .core = runFreeSurfaceTests},
     {.name = "mantleHistory", .integration = runMantleHistoryTests},
     {.name = "thermalArchive", .integration = runThermalArchiveTests},
