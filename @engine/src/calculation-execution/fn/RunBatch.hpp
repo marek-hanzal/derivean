@@ -1,0 +1,102 @@
+#pragma once
+#include "calculation-execution/fn/AcceptIntervals.hpp"
+#include "calculation-execution/fn/EvaluateNode.hpp"
+#include "calculation-execution/fn/PrepareSample.hpp"
+
+namespace derivean::engine::execution::detail {
+// Finish a complete ready set before interpreting any output. Pausing mid-batch retains the same indexed slots.
+template <class Attempt> Evaluation collect(Attempt& attempt) {
+    for (const auto& task : attempt.work) {
+        auto& group = attempt.groups[task.group];
+        group.complete[task.node] = true;
+        attempt.current = group.occurrences[task.node];
+        if (auto result = inspect(group, task.node, attempt.bindings); !result) {
+            return result;
+        }
+    }
+    attempt.work.clear();
+    attempt.next = 0;
+    for (auto& group : attempt.groups) {
+        if (group.accepted) {
+            continue;
+        }
+        auto result = group.cut ? split(group, attempt.limits, attempt.bindings, attempt.counts)
+                                : routeChanges(group, attempt.bindings, attempt.counts);
+        if (!result) {
+            return result;
+        }
+    }
+    return {};
+}
+
+template <class Attempt> Evaluation schedule(Attempt& attempt) {
+    bool allAccepted = true;
+    for (std::size_t index = 0; index < attempt.groups.size(); ++index) {
+        auto& group = attempt.groups[index];
+        if (group.accepted) {
+            continue;
+        }
+        const auto start = attempt.work.size();
+        for (std::size_t node = 0; node < group.size; ++node) {
+            if (ready(group, node)) {
+                attempt.work.push_back({index, node});
+            }
+        }
+        if (start == attempt.work.size()) {
+            for (std::size_t node = 0; node < group.size; ++node) {
+                if (group.active[node] && !group.complete[node]) {
+                    return reject(group.occurrences[node], "missing active producer for a required input");
+                }
+            }
+            if (auto result = finishPass(group, attempt.limits, attempt.bindings, attempt.counts); !result) {
+                return result;
+            }
+        }
+        allAccepted &= group.accepted;
+    }
+    if (allAccepted) {
+        return acceptIntervals(attempt);
+    }
+    return {};
+}
+
+template <class Attempt>
+std::expected<ExecutionStatus, ExecutionFailure> run(Attempt& attempt, auto& queue, std::size_t budget) {
+    if (!attempt.working) {
+        if (auto result = prepare(attempt); !result) {
+            return std::unexpected(result.error());
+        }
+    }
+    while (!attempt.groups.empty()) {
+        if (attempt.work.empty()) {
+            if (auto result = schedule(attempt); !result) {
+                return std::unexpected(result.error());
+            }
+            if (attempt.work.empty()) {
+                continue;
+            }
+        }
+        if (budget == 0) {
+            return ExecutionStatus::paused;
+        }
+        const auto count = std::min(budget, attempt.work.size() - attempt.next);
+        queue.runBatch(count, [&](std::size_t index) {
+            const auto& task = attempt.work[attempt.next + index];
+            evaluateNode(attempt.groups[task.group], task.node, attempt.bindings, *attempt.working);
+        });
+        ++attempt.counts.batches;
+        attempt.counts.evaluations += count;
+        budget -= count;
+        attempt.next += count;
+        if (attempt.next == attempt.work.size()) {
+            if (auto result = collect(attempt); !result) {
+                return std::unexpected(result.error());
+            }
+        }
+    }
+    if (auto result = publish(attempt); !result) {
+        return std::unexpected(result.error());
+    }
+    return ExecutionStatus::committed;
+}
+} // namespace derivean::engine::execution::detail
