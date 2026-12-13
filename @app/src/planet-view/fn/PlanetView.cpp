@@ -1,6 +1,7 @@
 #include "planet-view/fn/PlanetView.hpp"
 
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-support-map/fn/PrepareSupportLayer.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
@@ -27,6 +28,17 @@ PlanetView readPlanetView(const PlanetSurfaceSessionState& session) {
 }
 
 namespace {
+using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+
+bool prepareLayer(render::world::PlanetSurfaceMap& map, Mode mode) try {
+    map.supportReadFailed = !render::world::prepareSupportLayer(map, mode);
+    return !map.supportReadFailed;
+} catch (const world::BlockReadError& failure) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Checkpoint read failed for the support layer: %s", failure.what());
+    map.supportReadFailed = true;
+    return false;
+}
+
 bool setDepth(PlanetSurfaceSessionState& session, double depthMeters) try {
     auto& map = session.surfaceMap;
     map.depthReadFailed = false;
@@ -37,6 +49,9 @@ bool setDepth(PlanetSurfaceSessionState& session, double depthMeters) try {
         return false;
     }
     session.navigation.mapMode = render::world::availableDepthLayer(map, session.navigation.mapMode);
+    if (session.navigation.mapMode == Mode::ShearStrength && !prepareLayer(map, Mode::ShearStrength)) {
+        return false;
+    }
     map.visualRevision = session.nextSurfaceMapRevision++;
     return true;
 } catch (const world::BlockReadError& failure) {
@@ -89,6 +104,13 @@ bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAc
 
 void setPlanetLayer(PlanetSurfaceSessionState& session, engine::camera::OrbitalDiagnosticOverlayMode mode) {
     mode = render::world::availableDepthLayer(session.surfaceMap, mode);
+    if (!prepareLayer(session.surfaceMap, mode)) {
+        // Reopening the map can reveal a remembered layer with no data in this new snapshot.
+        if (session.navigation.mapMode != mode) {
+            return;
+        }
+        mode = Mode::NaturalSurface;
+    }
     if (mode != session.navigation.mapMode) {
         session.navigation.mapMode = mode;
         session.surfaceMap.visualRevision = session.nextSurfaceMapRevision++;
@@ -121,6 +143,10 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
             (view.depthMeters == map.volumeDepthMeters && !render::world::hasMantleLayers(map))) {
             return "Mantle layers require a silicate depth. Try depthMeters 750.";
         }
+    }
+    // Read the depth-independent column before publishing any change to the requested view.
+    if (view.layer == Mode::ShellThickness && !prepareLayer(session.surfaceMap, view.layer)) {
+        return "Supporting shell thickness unavailable. Previous view retained.";
     }
     if (!setDepth(session, view.depthMeters)) {
         return session.surfaceMap.depthReadFailed ? "Checkpoint read failed. Previous depth retained."

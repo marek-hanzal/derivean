@@ -1,4 +1,5 @@
 <rml>
+<!-- 253 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -84,6 +85,8 @@
                             <div class="metric-row"><span class="metric-label">Reference density</span><span id="probe-reference-density" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Gravity</span><span id="probe-gravity" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Hydrostatic pressure</span><span id="probe-pressure" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Shear strength · 100 kyr</span><span id="probe-shear-strength" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Effective shell · 100 kyr</span><span id="probe-shell-thickness" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Specific internal energy</span><span id="probe-specific-internal-energy" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Energy deviation</span><span id="probe-energy-deviation" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
@@ -153,6 +156,7 @@
                 <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
                     <div class="panel-heading">Map layers</div>
                     <div id="surface-layer-buttons"></div>
+                    <div id="support-read-error" class="metric-warm" style="display: none;">Support reading unavailable</div>
                     <div id="mantle-depth-hint" class="surface-clock-status" style="display: none;"></div>
                     <div id="volume-depth-controls" style="display: none;">
                         <div class="planet-input-options">

@@ -27,9 +27,11 @@ inline bool publishMaterialLegend(Rml::ElementDocument& document, engine::camera
                                mapColorCode(color), label);
     };
     if (render::world::isSilicateLayer(mode)) {
-        showRamp = map.meltingInterval.has_value();
-        if (map.temperature.hasUndefinedValues) {
-            addEntry(render::world::undefinedSilicateColor, "No silicate reading");
+        const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
+        showRamp = layer && std::isfinite(layer->minimum);
+        if (layer && layer->hasUndefinedValues) {
+            addEntry(render::world::undefinedSilicateColor,
+                     mode == Mode::ShearStrength ? "No shear reading" : "No silicate reading");
         }
     } else {
         for (const auto& swatch : map.materialLegend) {

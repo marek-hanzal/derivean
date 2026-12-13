@@ -71,7 +71,7 @@ bool prepare(const PlanetStepRequest& request, PlanetStepResult& result, std::si
         output->set_value(&result);
     }
     auto map = buildPlanetSessionMap(*result.candidate, 0, request.worldRunIdentifier,
-                                     request.snapshotRevision + index + 1, request.volumeDepthMeters);
+                                     request.snapshotRevision + index + 1, request.volumeDepthMeters, request.mapMode);
     if (!map) {
         return false;
     }

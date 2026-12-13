@@ -45,16 +45,19 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("surface-map-scale", navigationOpen && layer);
     const bool showsDepth = navigationOpen && render::world::usesVolumeDepth(mode) && layer;
     const bool showsHeight = navigationOpen && mode == Mode::SurfaceHeight && layer;
+    const bool showsShell = navigationOpen && mode == Mode::ShellThickness && layer;
     const bool showsProfile = showsDepth && render::world::isHydrostaticLayer(mode);
     const bool showsDeviation = showsDepth && mode == Mode::EnergyDeviation;
     const bool showsSilicate = showsDepth && render::world::isSilicateLayer(mode);
     const bool showsMantle = showsDepth && render::world::isMantleLayer(mode);
-    const bool shortLegend = showsHeight || showsProfile || showsDeviation || showsSilicate || showsMantle;
+    const bool shortLegend =
+        showsHeight || showsShell || showsProfile || showsDeviation || showsSilicate || showsMantle;
     const bool showsVoxel = showsDepth && !shortLegend;
     if (auto* header = document.GetElementById("surface-hud")) {
         header->SetClass("has-short-legend", shortLegend);
         header->SetClass("has-mantle-legend", showsMantle);
     }
+    setElementVisibility("support-read-error", navigationOpen && map.supportReadFailed);
     setElementVisibility("mantle-reading", showsMantle);
     if (showsMantle) {
         setDocumentElementText(document, "mantle-reading", formatMantleReading(map, mode, localCellIndex).c_str());
@@ -70,13 +73,18 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     }
     setElementVisibility("hydrostatic-reading", showsProfile);
     const auto& interval = map.meltingInterval;
-    const bool showsInterval = showsSilicate && interval && localCellIndex < map.temperature.values.size() &&
-                               std::isfinite(map.temperature.values[localCellIndex]);
+    const bool showsInterval = showsSilicate && interval && localCellIndex < layer->values.size() &&
+                               std::isfinite(layer->values[localCellIndex]);
     setElementVisibility("silicate-reading", showsInterval);
     if (showsInterval) {
-        const auto summary = std::format(
-            "Pressure {} · Melting starts {} · Ends {}", formatPressure(map.hydrostatics->selected.pressurePascals),
-            formatTemperature(interval->solidusKelvin), formatTemperature(interval->liquidusKelvin));
+        const auto pressure = formatPressure(map.hydrostatics->selected.pressurePascals);
+        const auto summary =
+            mode == Mode::ShearStrength
+                ? std::format("Pressure {} · {} · {} melt", pressure,
+                              formatTemperature(map.temperature.values.at(localCellIndex)),
+                              formatMeltFraction(map.meltFraction.values.at(localCellIndex)))
+                : std::format("Pressure {} · Melting starts {} · Ends {}", pressure,
+                              formatTemperature(interval->solidusKelvin), formatTemperature(interval->liquidusKelvin));
         setDocumentElementText(document, "silicate-reading", summary.c_str());
     }
     setElementVisibility("volume-read-error", showsDepth && map.depthReadFailed);
@@ -107,12 +115,18 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     if (!navigationOpen) {
         return;
     }
+    if (planetSurfaceInspectorVisible() && planetInspectorPage() == 0) {
+        publishSupportReadings(map, localCellIndex);
+    }
     for (const auto& selector : orbitalOverlaySelectors) {
         if (selector.overlayMode == mode) {
             setDocumentElementText(document, "surface-map-scale-title", selector.legendTitle);
         }
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
-            if (render::world::usesVolumeDepth(selector.overlayMode) || selector.overlayMode == Mode::SurfaceHeight) {
+            if (render::world::isSupportLayer(selector.overlayMode)) {
+                button->SetProperty("display", hasProfile ? "block" : "none");
+            } else if (render::world::usesVolumeDepth(selector.overlayMode) ||
+                       selector.overlayMode == Mode::SurfaceHeight) {
                 const bool available = render::world::selectPlanetSurfaceMapLayer(map, selector.overlayMode) != nullptr;
                 button->SetProperty("display", available ? "block" : "none");
             }
@@ -138,10 +152,11 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             other + " · Reference density " + formatDensity(sample.referenceDensityKilogramsPerCubicMeter);
         setDocumentElementText(document, "hydrostatic-reading", summary.c_str());
     }
-    if (showsDepth || showsHeight) {
-        const auto depth = showsHeight ? "Blue below · Red above"
-                                       : std::format("{} {} m", map.volumeDepthMeters < 0. ? "Height" : "Depth",
-                                                     std::abs(map.volumeDepthMeters));
+    if (showsDepth || showsHeight || showsShell) {
+        const auto depth = showsShell    ? "Full column"
+                           : showsHeight ? "Blue below · Red above"
+                                         : std::format("{} {} m", map.volumeDepthMeters < 0. ? "Height" : "Depth",
+                                                       std::abs(map.volumeDepthMeters));
         setDocumentElementText(document, "surface-map-range", depth.c_str());
         setDocumentElementText(document, "surface-map-minimum",
                                showRamp ? formatCellValue(mode, lowerBound).c_str() : "");
@@ -173,7 +188,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         for (int index = 0; index < swatchCount; ++index) {
             const double fraction = swatchCount > 1 && upperBound > lowerBound
                                         ? static_cast<double>(index) / (swatchCount - 1)
-                                        : render::world::constantSurfaceMapFraction(mode);
+                                        : render::world::constantSurfaceMapFraction(mode, lowerBound);
             const auto color = render::world::surfaceMapColor(fraction, mode);
             ramp->GetChild(index)->SetProperty("background-color", mapColorCode(color));
         }

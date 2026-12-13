@@ -84,6 +84,7 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     map.mantleLayerIndices = std::move(slice.mantleLayerIndices);
     map.radialVelocity = std::move(slice.radialVelocity);
     map.mixingHeat = std::move(slice.mixingHeat);
+    map.shearStrength = {};
     map.meltingInterval = slice.meltingInterval;
     map.hydrostatics = slice.hydrostatics;
     map.gravity = std::move(slice.gravity);

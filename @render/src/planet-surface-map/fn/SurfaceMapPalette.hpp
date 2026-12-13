@@ -43,6 +43,14 @@ namespace derivean::render::world {
     }
     case Mode::MeltFraction:
         return {0., 1.};
+    case Mode::ShearStrength:
+    case Mode::ShellThickness:
+        // Stretch even narrow spatial ranges, but do not amplify variation below the nine-digit legend precision.
+        if (maximum - minimum <= 1.e-8 * maximum) {
+            const double center = std::midpoint(minimum, maximum);
+            return {center, center};
+        }
+        return {minimum, maximum};
     // Shared display scales across depths keep a homogeneous slice uniform and comparable.
     // These are color limits only. Expand for outliers, including signed energies.
     case Mode::Gravity:
@@ -62,8 +70,12 @@ namespace derivean::render::world {
     return {minimum, maximum};
 }
 
-[[nodiscard]] inline double constantSurfaceMapFraction(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+[[nodiscard]] inline double constantSurfaceMapFraction(engine::camera::OrbitalDiagnosticOverlayMode mode,
+                                                       double value) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    if ((mode == Mode::ShearStrength || mode == Mode::ShellThickness) && value == 0.) {
+        return 0.;
+    }
     return mode == Mode::SolarEnergy ? 0.0 : 0.5;
 }
 
@@ -106,9 +118,11 @@ namespace derivean::render::world {
     case Mode::SpecificInternalEnergy:
     case Mode::SolarEnergy:
         return energyColors;
+    case Mode::ShellThickness:
     case Mode::Gravity:
     case Mode::CellVolume:
         return volumeColors;
+    case Mode::ShearStrength:
     case Mode::Density:
     case Mode::Material:
     case Mode::NaturalSurface:

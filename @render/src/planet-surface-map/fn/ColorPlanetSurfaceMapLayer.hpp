@@ -32,7 +32,7 @@ inline void colorPlanetSurfaceMapLayer(PlanetSurfaceMapLayer& layer,
     for (std::size_t cellIndex = 0U; cellIndex < layer.values.size(); ++cellIndex) {
         const double fraction = upperBound > lowerBound
                                     ? (layer.values[cellIndex] - lowerBound) / (upperBound - lowerBound)
-                                    : constantSurfaceMapFraction(mode);
+                                    : constantSurfaceMapFraction(mode, lowerBound);
         layer.colors[cellIndex] = {surfaceMapColor(fraction, mode), 1.0f};
     }
 }
