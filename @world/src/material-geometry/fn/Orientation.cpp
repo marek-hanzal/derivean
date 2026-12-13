@@ -11,6 +11,12 @@ namespace {
 using Integer = boost::multiprecision::cpp_int;
 using ExactVector = std::array<Integer, 3>;
 
+Integer powerOfTwo(int exponent) {
+    Integer scale = 0;
+    boost::multiprecision::bit_set(scale, static_cast<unsigned>(exponent));
+    return scale;
+}
+
 int exponentOf(double coordinate) {
     int exponent = 0;
     std::frexp(coordinate, &exponent);
@@ -24,8 +30,12 @@ ExactVector relativePosition(Vector3Double point, Vector3Double origin, int mini
         }
         int exponent = 0;
         const double fraction = std::frexp(value, &exponent);
-        const auto significand = static_cast<std::int64_t>(std::ldexp(fraction, std::numeric_limits<double>::digits));
-        return Integer(significand) << (exponent - minimumExponent);
+        constexpr int digits = std::numeric_limits<double>::digits;
+        const int shift = exponent - minimumExponent;
+        if (shift <= std::numeric_limits<std::int64_t>::digits - digits) {
+            return static_cast<std::int64_t>(std::ldexp(fraction, digits + shift));
+        }
+        return powerOfTwo(shift) * static_cast<std::int64_t>(std::ldexp(fraction, digits));
     };
     return {exact(point.coordinateX) - exact(origin.coordinateX), exact(point.coordinateY) - exact(origin.coordinateY),
             exact(point.coordinateZ) - exact(origin.coordinateZ)};
@@ -109,31 +119,75 @@ int orientationSign(const DirectedSegment& first, const DirectedSegment& second,
     return filteredSign(first, second, displacement, false);
 }
 
-int parallelPlaneSeparation(const std::array<Vector3Double, 3>& face, Vector3Double origin, Vector3Double horizontal,
-                            Vector3Double vertical) {
-    // All coordinates use one integer scale. For a common normal axis, the intercept is
-    // dot(normal, origin) / normal[axis]. Cross multiply to avoid rounding either slope.
-    const int exponent = commonExponent({face[0], face[1], face[2], origin, horizontal, vertical});
+namespace {
+bool withinRelativeBand(const Integer& first, const Integer& second) {
+    constexpr int shift = std::numeric_limits<double>::digits - 1 - 4;
+    return (abs(first - second) << shift) <= std::max(abs(first), abs(second));
+}
+
+bool coincident(const ExactVector& faceNormal, const ExactVector& sectionNormal, std::size_t axis,
+                const ExactVector& facePosition, const ExactVector& sectionPosition, int exponent) {
+    // Normalize both equations on the same axis. Compare each slope and the
+    // intercept by cross multiplication so the triangle area cancels out.
+    for (std::size_t index = 0; index < 3; ++index) {
+        if (index != axis &&
+            !withinRelativeBand(faceNormal[index] * sectionNormal[axis], sectionNormal[index] * faceNormal[axis])) {
+            return false;
+        }
+    }
+    const Integer sectionValue = projection(sectionNormal, sectionPosition) * faceNormal[axis];
+    const Integer faceValue = projection(faceNormal, facePosition) * sectionNormal[axis];
+    if (withinRelativeBand(sectionValue, faceValue)) {
+        return true;
+    }
+    // One binary64 spacing at one metre, in the same integer units as both intercepts.
+    const Integer spacing = abs(faceNormal[axis] * sectionNormal[axis]) * powerOfTwo(1 - exponent);
+    return abs(sectionValue - faceValue) <= spacing;
+}
+
+SectionInequality scaledInequality(const ExactVector& coefficients, int direction) {
+    // Keep headroom for summation and edge interpolation even for widely spaced exponents.
+    const Integer largest = std::max({abs(coefficients[0]), abs(coefficients[1]), abs(coefficients[2])});
+    if (largest == 0) {
+        return {};
+    }
+    const int shift = std::max(0, static_cast<int>(boost::multiprecision::msb(largest)) - 512);
+    const auto scaled = [&](const Integer& coefficient) {
+        const Integer magnitude = abs(coefficient) >> shift;
+        return direction * coefficient.sign() * magnitude.convert_to<double>();
+    };
+    return {scaled(coefficients[0]), scaled(coefficients[1]), scaled(coefficients[2])};
+}
+} // namespace
+
+SectionInequality preciseSectionInequality(const BoundaryPlane& boundary, Vector3Double origin,
+                                           Vector3Double horizontal, Vector3Double vertical) {
+    const auto& face = boundary.cornersMeters;
+    const int exponent = std::min(1, commonExponent({face[0], face[1], face[2], origin, horizontal, vertical}));
     const auto faceNormal =
         exactNormal(relativePosition(face[1], face[0], exponent), relativePosition(face[2], face[0], exponent));
-    const auto sectionNormal =
-        exactNormal(relativePosition(horizontal, {}, exponent), relativePosition(vertical, {}, exponent));
+    const auto across = relativePosition(horizontal, {}, exponent);
+    const auto up = relativePosition(vertical, {}, exponent);
+    const auto sectionNormal = exactNormal(across, up);
+    const auto facePosition = relativePosition(face[0], {}, exponent);
+    const auto sectionPosition = relativePosition(origin, {}, exponent);
     std::size_t axis = 0;
     for (std::size_t index = 1; index < 3; ++index) {
-        if (abs(sectionNormal[index]) > abs(sectionNormal[axis])) {
+        if (abs(faceNormal[index]) > abs(faceNormal[axis])) {
             axis = index;
         }
     }
-    const Integer sectionValue = projection(sectionNormal, relativePosition(origin, {}, exponent)) * faceNormal[axis];
-    const Integer faceValue = projection(faceNormal, relativePosition(face[0], {}, exponent)) * sectionNormal[axis];
-    const Integer difference = sectionValue - faceValue;
-    // 16 binary64 epsilons. This band belongs to the plane equations, not the
-    // sizes of the incident triangles or the parameter origin of an individual tile.
-    constexpr int shift = std::numeric_limits<double>::digits - 1 - 4;
-    if ((abs(difference) << shift) <= std::max(abs(sectionValue), abs(faceValue))) {
-        return 0;
+    if (sectionNormal[axis] != 0 &&
+        coincident(faceNormal, sectionNormal, axis, facePosition, sectionPosition, exponent)) {
+        return {};
     }
-    return difference.sign() * faceNormal[axis].sign();
+    const std::array inward{boundary.inward.coordinateX, boundary.inward.coordinateY, boundary.inward.coordinateZ};
+    const int direction = faceNormal[axis].sign() * (inward[axis] > 0 ? 1 : -1);
+    // Keep all three coefficients on one scale. Rounding just the offset to zero
+    // would move a shallow intersection when the section origin changes.
+    return scaledInequality({projection(faceNormal, sectionPosition) - projection(faceNormal, facePosition),
+                             projection(faceNormal, across), projection(faceNormal, up)},
+                            direction);
 }
 
 bool containsPosition(const MaterialVolume& volume, Vector3Double position) {

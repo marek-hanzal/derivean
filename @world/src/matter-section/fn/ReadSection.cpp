@@ -1,6 +1,7 @@
 #include "matter-section/fn/ReadSection.hpp"
 #include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include <algorithm>
 #include <limits>
 
 namespace derivean::world {
@@ -11,35 +12,46 @@ Vector3Double sectionPosition(const SectionPlane& plane, SectionCoordinate coord
 
 namespace {
 using Polygon = std::vector<SectionCoordinate>;
-constexpr double relativeUncertainty = 16 * std::numeric_limits<double>::epsilon();
 
-// Use the six original triple products. A normal component formed from two
-// rounded edges can already have lost precision before the final dot product.
-// Axis-aligned faces have no cancellation, so adjacent heights remain distinct.
-double sectionProjection(const BoundaryPlane& boundary, Vector3Double span) {
-    const double value = computeDotProduct(boundary.inward, span);
-    const double magnitude =
-        computeDotProduct(boundary.absoluteProductSums,
-                          {std::abs(span.coordinateX), std::abs(span.coordinateY), std::abs(span.coordinateZ)});
-    return std::abs(value) <= relativeUncertainty * magnitude ? 0 : value;
-}
-
-bool insideParallelFace(const SectionPlane& plane, Vector3Double normal, const BoundaryPlane& boundary) {
-    const bool inwardPositive = computeDotProduct(boundary.inward, normal) > 0;
+SectionInequality sectionInequality(const BoundaryPlane& boundary, const SectionPlane& plane) {
+    const auto horizontal = plane.horizontalSpanMeters;
+    const auto vertical = plane.verticalSpanMeters;
+    const auto offset = subtractVectors(plane.originMeters, boundary.cornersMeters.front());
+    // A coordinate plane needs no multiplication by the triangle area. Preserve
+    // adjacent heights even when the area itself loses digits to cancellation.
     const auto& corners = boundary.cornersMeters;
-    // On aligned planes the coordinate is the intercept. Preserve adjacent heights exactly.
     for (auto axis : {&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
-        if (plane.horizontalSpanMeters.*axis == 0 && plane.verticalSpanMeters.*axis == 0 &&
-            corners[0].*axis == corners[1].*axis && corners[0].*axis == corners[2].*axis) {
-            if (plane.originMeters.*axis == corners[0].*axis) {
-                return plane.positiveNormalSide == inwardPositive;
-            }
-            return (plane.originMeters.*axis > corners[0].*axis) == (boundary.inward.*axis > 0);
+        if (corners[0].*axis == corners[1].*axis && corners[0].*axis == corners[2].*axis) {
+            const double direction = boundary.inward.*axis > 0 ? 1 : -1;
+            return {direction * (offset.*axis), direction * (horizontal.*axis), direction * (vertical.*axis)};
         }
     }
-    const int separation =
-        parallelPlaneSeparation(corners, plane.originMeters, plane.horizontalSpanMeters, plane.verticalSpanMeters);
-    return (separation == 0 ? plane.positiveNormalSide : separation > 0) == inwardPositive;
+    const SectionInequality result{computeDotProduct(boundary.inward, offset),
+                                   computeDotProduct(boundary.inward, horizontal),
+                                   computeDotProduct(boundary.inward, vertical)};
+    // Compare against the six products before cancellation. Recompute the
+    // whole inequality if the span projections lose five or more bits.
+    const auto scale = [&](Vector3Double vector) {
+        return computeDotProduct(
+            boundary.absoluteProductSums,
+            {std::abs(vector.coordinateX), std::abs(vector.coordinateY), std::abs(vector.coordinateZ)});
+    };
+    const double magnitude = std::max(scale(horizontal), scale(vertical));
+    const double largest = std::max(std::abs(result.horizontal), std::abs(result.vertical));
+    if (largest > magnitude / 32 && std::max(largest, std::abs(result.offset)) > scale(offset) / 32) {
+        return result;
+    }
+    // A distant parallel plane can decide the entire rectangle without exact
+    // arithmetic. Bound roundoff on the original positions, including the
+    // one-metre reference used by the intercept comparison in docs/matter.md.
+    const double separation = std::abs(result.offset) - std::abs(result.horizontal) - std::abs(result.vertical);
+    if (separation > 0) {
+        const double reference = scale(plane.originMeters) + scale(corners.front()) + 2 * magnitude + scale({1, 1, 1});
+        if (separation > 64 * std::numeric_limits<double>::epsilon() * reference) {
+            return result;
+        }
+    }
+    return preciseSectionInequality(boundary, plane.originMeters, horizontal, vertical);
 }
 
 Polygon intersectPlane(const SectionPlane& plane, Vector3Double normal, const MaterialVolume& volume) {
@@ -47,16 +59,14 @@ Polygon intersectPlane(const SectionPlane& plane, Vector3Double normal, const Ma
     Polygon polygon{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
     Polygon next;
     for (const auto& boundary : volumePlanes(volume)) {
-        const double horizontal = sectionProjection(boundary, plane.horizontalSpanMeters);
-        const double vertical = sectionProjection(boundary, plane.verticalSpanMeters);
+        const auto [offset, horizontal, vertical] = sectionInequality(boundary, plane);
         if (horizontal == 0 && vertical == 0) {
-            if (!insideParallelFace(plane, normal, boundary)) {
+            const bool inwardPositive = computeDotProduct(boundary.inward, normal) > 0;
+            if (offset < 0 || (offset == 0 && plane.positiveNormalSide != inwardPositive)) {
                 return {};
             }
             continue;
         }
-        const double offset =
-            sectionProjection(boundary, subtractVectors(plane.originMeters, boundary.cornersMeters.front()));
         const auto evaluate = [&](SectionCoordinate coordinate) {
             return offset + horizontal * coordinate.horizontal + vertical * coordinate.vertical;
         };

@@ -1,0 +1,11 @@
+#pragma once
+
+namespace derivean::world {
+// The inward half-plane satisfies offset + horizontal * u + vertical * v >= 0.
+// A zero triple denotes contact with the entire section.
+struct SectionInequality {
+    double offset;
+    double horizontal;
+    double vertical;
+};
+} // namespace derivean::world
