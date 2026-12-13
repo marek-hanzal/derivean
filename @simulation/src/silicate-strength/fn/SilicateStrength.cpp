@@ -7,13 +7,6 @@
 #include <cmath>
 
 namespace derivean::simulation::planet {
-namespace {
-
-// Schultz (1994), Table 1, docs/credits.md. Use rock-mass range midpoints for
-// macroscopic failure, even though elastic strain acts on intact crystals.
-constexpr double tensileStrengthPascals = (0.2e6 + 2.e6) / 2.;
-
-} // namespace
 
 std::optional<SilicateStrength> silicateStrength(const SilicateThermalState& thermal, double pressurePascals,
                                                  double durationSeconds) noexcept {
@@ -35,7 +28,7 @@ std::optional<SilicateStrength> silicateStrength(const SilicateThermalState& the
     // Head et al. (2019), Table 1, Maxwell relaxation at fixed strain.
     // The retained strength is the stress left after starting at the shear limit.
     const double retained = std::exp(-(modulus / *viscosity) * durationSeconds);
-    return SilicateStrength{*viscosity,         modulus,         tensileStrengthPascals * connected, shear,
+    return SilicateStrength{*viscosity,         modulus,         maximumTensileStrengthPascals * connected, shear,
                             modulus * retained, shear * retained};
 }
 

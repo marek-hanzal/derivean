@@ -11,6 +11,7 @@
 #include "world-terrain/fn/EquivalentHeight.hpp"
 #include "world-terrain/schema/Terrain.hpp"
 
+#include <cmath>
 #include <stdexcept>
 
 namespace derivean::simulation::test {
@@ -116,6 +117,17 @@ void checkSeal(int& failures) {
     planet::MantleNetwork network{};
     network.densityKilogramsPerCubicMeter = density;
     network.gravityMetersPerSecondSquared = 10.;
+    auto unsupported = magma;
+    auto& roof = unsupported.lava.front();
+    roof.floorMass += roof.roofMass;
+    if (!world::quantizeMass(density * area * .001, roof.roofMass)) {
+        throw std::runtime_error("Cannot quantize the 1 mm roof");
+    }
+    roof.floorMass -= roof.roofMass;
+    requireSimulationCondition(failures,
+                               world::validMagma(*grid, unsupported) &&
+                                   !planet::exposedOpeningMagma(*grid, columns, unsupported, faults, network),
+                               "A balanced 1 mm roof over 0.5 m needs 7.5 MPa even before replay");
     planet::MantleWorkspace workspace{};
     workspace.magma = magma;
     workspace.faults.strength.resize(grid->totalCellCount);
@@ -134,14 +146,14 @@ void checkSeal(int& failures) {
                                refit() && !settled.roofMass && settled.gapVolumeCubicMeters == 0. &&
                                    settled.floorMass == deposit.floorMass + deposit.roofMass &&
                                    world::validMagma(*grid, workspace.magma) &&
-                                   planet::exposedOpeningMagma(*grid, columns, workspace.magma, faults, density),
+                                   planet::exposedOpeningMagma(*grid, columns, workspace.magma, faults, network),
                                "The deeper cut loses support and conserves the returned plug before publication");
     marker.response.openingMeters = 0.;
     deposit.stationMass.front() = deposit.floorMass + deposit.roofMass;
     deposit.floorMass = deposit.roofMass = 0;
     deposit.gapVolumeCubicMeters = 0.;
     const auto admissible = [&] {
-        return planet::exposedOpeningMagma(*grid, columns, magma, faults, density);
+        return planet::exposedOpeningMagma(*grid, columns, magma, faults, network);
     };
     requireSimulationCondition(failures, world::validMagma(*grid, magma) && admissible(),
                                "Cold lava on a closed profile has a valid opening surface");
@@ -151,12 +163,62 @@ void checkSeal(int& failures) {
                                "Even a one-count plug in a closed channel must fail before replay displaces it");
 }
 
+void checkHistory(int& failures) {
+    planet::FaultState faults;
+    auto& marker = faults.markers.emplace_back();
+    auto clock = planet::nextThermalAnchor({});
+    world::MagmaInventory magma;
+    auto& deposit = magma.lava.emplace_back();
+    const auto phase = planet::silicateMeltingInterval(0.);
+    constexpr double density = 4000.;
+    world::QuantityCount retained{};
+    if (!phase || !world::quantizeMass(density, deposit.delivered.mass) ||
+        !world::quantizeHeat(density * (planet::silicateHeatCapacityJoulesPerKilogramKelvin * phase->solidusKelvin),
+                             retained)) {
+        throw std::runtime_error("Missing one cubic metre of cold silicate");
+    }
+    deposit.pulses = 1;
+    deposit.delivered.internalEnergy = retained + 2;
+    deposit.conductedEnergy = deposit.emittedEnergy = 1;
+    deposit.floorMass = deposit.roofMass = deposit.delivered.mass / 4;
+    deposit.stationMass.front() = deposit.delivered.mass / 2;
+    deposit.gapVolumeCubicMeters = .5;
+    const auto accepted = [&] {
+        return planet::validLavaHistory(magma, faults, clock, density);
+    };
+    requireSimulationCondition(failures, accepted(), "One event can drain half of a cubic metre");
+    ++deposit.conductedEnergy;
+    requireSimulationCondition(failures, !accepted(), "One extra heat count conducted out of a single pulse");
+    --deposit.conductedEnergy;
+    deposit.gapVolumeCubicMeters = std::nextafter(.5, 1.);
+    requireSimulationCondition(failures, !accepted(), "A gap cannot exceed all material outside the channel");
+    deposit.gapVolumeCubicMeters = .5;
+    marker.firstFailure = clock;
+    requireSimulationCondition(failures, !accepted(), "A failure exactly at the boundary has not supplied liquid");
+    clock = planet::nextThermalAnchor(clock);
+    deposit.pulses = 2;
+    requireSimulationCondition(failures, !accepted(), "Two pulses need two intervals after failure");
+    marker.firstFailure = {};
+    requireSimulationCondition(failures, accepted(), "Two pulses in two intervals");
+    deposit.conductedEnergy = retained;
+    requireSimulationCondition(failures, !accepted(), "Multiple pulses cannot give away their retained heat");
+    deposit.conductedEnergy = 1;
+    clock = chronology::planetGenerationEnd;
+    deposit.pulses = 2097;
+    requireSimulationCondition(failures, accepted(), "Count every completed generation interval");
+    ++deposit.pulses;
+    requireSimulationCondition(failures, !accepted(), "Generation alone cannot include a live interval");
+    clock = planet::nextThermalAnchor(clock);
+    requireSimulationCondition(failures, accepted(), "First complete live interval after generation");
+}
+
 } // namespace
 
 int runLavaBoundaryTests() {
     int failures{};
     checkLostSupport(failures);
     checkSeal(failures);
+    checkHistory(failures);
     return failures;
 }
 

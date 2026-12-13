@@ -3,14 +3,13 @@
 #include "hydrostatics/fn/ShellMasses.hpp"
 #include "insolation-mean/fn/MeanSunlight.hpp"
 #include "mantle-transport/schema/MantleNetwork.hpp"
+#include "planet-checkpoint/fn/OpeningLava.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
-#include "terrain-publication/fn/PublishTerrain.hpp"
 #include "thermal-evolution/fn/HeatInterval.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
 #include "world-archive/fn/Encoding.hpp"
 #include "world-magma/fn/ValidateMagma.hpp"
 #include "world-material/fn/Inventory.hpp"
-#include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-underthrust/fn/UnderthrustSection.hpp"
 #include "world-volume/fn/Volume.hpp"
 
@@ -131,20 +130,6 @@ namespace derivean::simulation::planet {
     return world::validMagma(opening);
 }
 
-[[nodiscard]] inline bool exposedOpeningMagma(const world::WorldGrid& grid, const SilicateColumnState& columns,
-                                              const world::MagmaInventory& magma, const FaultState& faults,
-                                              double densityKilogramsPerCubicMeter) {
-    // Check cold deposits before replay can redistribute an overfilled channel.
-    if (magma.outlets.empty() && magma.lava.empty()) {
-        return true;
-    }
-    const auto terrain = reconstructTerrain(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults,
-                                            {magma.lava, densityKilogramsPerCubicMeter});
-    return terrain && *terrain && std::ranges::all_of(magma.outlets, [&](const auto& outlet) {
-               return world::terrainColumn(**terrain, outlet.direction).surfaceHeightMeters == outlet.heightMeters;
-           });
-}
-
 // Re-evaluate one interval from its physical inputs. Never deserialize
 // velocities, transfer rates or other redundant, potentially stale fields.
 [[nodiscard]] inline std::shared_ptr<const MantleFlow> recoverFlow(
@@ -215,8 +200,9 @@ namespace derivean::simulation::planet {
             "Invalid opening underthrusts");
     workspace.underthrusts = openingUnderthrusts;
     require(validOpeningMagma(*state.materials->inventory, columns, openingMagma) &&
-                exposedOpeningMagma(*state.grid, columns, openingMagma, *openingFaults,
-                                    state.materials->network->densityKilogramsPerCubicMeter),
+                validLavaHistory(openingMagma, *openingFaults, start,
+                                 state.materials->network->densityKilogramsPerCubicMeter) &&
+                exposedOpeningMagma(*state.grid, columns, openingMagma, *openingFaults, *state.materials->network),
             "Invalid opening magma");
     workspace.magma = openingMagma;
     auto budget = closed ? inputBudget : history.anchorBudget;

@@ -32,7 +32,8 @@ bool debit(QuantityCount& remaining, QuantityCount amount) noexcept {
 
 bool validDeposit(const LavaDeposit& deposit) noexcept {
     const auto gap = deposit.gapVolumeCubicMeters;
-    if (!deposit.pulses || deposit.delivered.mass <= 0 || !std::isfinite(gap) || gap < 0. ||
+    if (!deposit.pulses || deposit.delivered.mass < deposit.pulses ||
+        deposit.delivered.internalEnergy < deposit.pulses || !std::isfinite(gap) || gap < 0. ||
         (gap > 0.) != (deposit.roofMass > 0) || (deposit.roofMass > 0 && deposit.floorMass <= 0)) {
         return false;
     }
@@ -121,10 +122,12 @@ bool validate(const WorldGrid& grid, const MagmaInventory& magma, const Material
     // Markers move between cells. Balance the original deliveries planet-wide,
     // before emplacement losses, and still check each live outlet in its host.
     auto accounted = magma.assimilated;
+    std::uint64_t pulses{};
     std::uint32_t firstAvailableMarker{};
     for (const auto& deposit : magma.lava) {
         if (deposit.markerIndex < firstAvailableMarker || deposit.markerIndex >= grid.totalCellCount ||
-            !validDeposit(deposit) || !accumulate(accounted, deposit.delivered)) {
+            !validDeposit(deposit) || __builtin_add_overflow(pulses, deposit.pulses, &pulses) ||
+            !accumulate(accounted, deposit.delivered)) {
             return false;
         }
         firstAvailableMarker = deposit.markerIndex + 1;

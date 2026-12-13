@@ -48,6 +48,10 @@ void checkBalance(int& failures, const WorldGrid& grid) {
         requireSimulationCondition(failures, !validMagma(grid, changed), description);
         changed = magma;
     };
+    changed.lava.front().pulses = std::numeric_limits<std::uint64_t>::max();
+    reject("Planetary pulse total cannot exceed the probe counter");
+    changed.lava.back().pulses = 91;
+    reject("Each pulse carries at least one mass count");
     --changed.byCell[2].delivered.mass;
     reject("A one-count excess of deposited mass cannot round away");
     ++changed.byCell[2].delivered.internalEnergy;
