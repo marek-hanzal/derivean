@@ -1,3 +1,4 @@
+#include "calculation-execution/CheckExecution.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
@@ -47,5 +48,5 @@ int main() {
     const bool registration = initialized && checkJolt();
     std::printf("Worker joined, camera %s, Jolt registration and shutdown %s\n", camera ? "PASS" : "FAIL",
                 registration ? "PASS" : "FAIL");
-    return camera && registration ? 0 : 1;
+    return camera && registration && derivean::engine::test::checkExecution() ? 0 : 1;
 }

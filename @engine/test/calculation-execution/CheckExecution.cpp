@@ -1,0 +1,125 @@
+#include "CheckExecution.hpp"
+#include "ExecutionControl.hpp"
+#include <cstdio>
+
+namespace derivean::engine::test {
+namespace {
+using namespace control;
+using execution::executeSample;
+using execution::ExecutionStatus;
+
+void require(bool valid, const char* message) {
+    if (!valid) {
+        throw std::runtime_error(message);
+    }
+}
+
+void checkRetry(WorkQueue& workers) {
+    Store store(initialSample());
+    const auto base = store.read();
+    Trace rejected;
+    auto first = controlAttempt(store, base, rejected, true);
+    auto failure = executeSample(first, workers);
+    require(!failure && failure.error().reason == "energy imbalance" && failure.error().occurrence.area == 1 &&
+                first.counts.acceptedIntervals == 2 && store.read() == base,
+            "second half rejected after an accepted half and separate area");
+    require(!executeSample(first, workers), "a failed attempt cannot be resumed");
+    Trace trace;
+    auto attempt = controlAttempt(store, base, trace);
+    require(executeSample(attempt, workers, 0) == ExecutionStatus::paused && attempt.counts.evaluations == 0,
+            "zero work");
+    for (std::size_t count = 1; count <= 6; ++count) {
+        const auto result = executeSample(attempt, workers, 1);
+        require(attempt.counts.evaluations == count, "a one-node budget must do exactly one calculation");
+        if (count < 6) {
+            require(result == ExecutionStatus::paused && store.read() == base,
+                    "trial or partial revision became visible");
+        } else {
+            require(result == ExecutionStatus::committed, "last evaluation did not publish");
+        }
+    }
+    const auto final = store.read();
+    const auto& fields = *final->matter->fields;
+    // All values are small binary integers. The two successful 2 J increments replace 9 J trials.
+    require(trace.independentCalls == 1 && trace.trials == std::vector<double>{9, 9, 2, 9, 2} &&
+                attempt.counts.repetitions == 2 && attempt.counts.subdivisions == 1,
+            "unexpected pass count or provisional output");
+    require(fields.internalEnergyJoules[0] == 96 && fields.internalEnergyJoules[1] == 104 &&
+                fields.internalEnergyJoules[2] == 97 && fields.internalEnergyJoules[3] == 103 &&
+                final->continuation == Memory{4, 3} && fields.revision == base->matter->fields->revision + 1 &&
+                final->time.elapsedSeconds == base->time.elapsedSeconds + 2,
+            "trial leaked or independent update lost");
+    Trace clean;
+    Store reference(*base);
+    auto direct = controlAttempt(reference, reference.read(), clean);
+    WorkQueue serial;
+    require(executeSample(direct, serial) == ExecutionStatus::committed &&
+                fields.internalEnergyJoules == reference.read()->matter->fields->internalEnergyJoules &&
+                final->continuation == reference.read()->continuation && final->time == reference.read()->time,
+            "retry differs from clean one-worker result");
+}
+
+void checkAttempts(WorkQueue& workers) {
+    Store store(initialSample());
+    const auto previous = store.read();
+    store.replace(*previous);
+    const auto current = store.read();
+    Trace trace;
+    auto stale = controlAttempt(store, previous, trace);
+    require(!executeSample(stale, workers) && stale.counts.evaluations == 0 && store.read() == current,
+            "stale base with identical fields and time accepted");
+    auto paused = controlAttempt(store, current, trace);
+    require(executeSample(paused, workers, 1) == ExecutionStatus::paused, "pause before validating another request");
+    auto wrong = chronology::prepareDayTimeSample(current->time, 1).value();
+    wrong.after.elapsedSeconds += 1;
+    auto invalid = execution::beginSample<Control>(store, current, wrong, ControlBindings{wrong.physical, trace},
+                                                   {{1, "paired", 1, interval::rootInterval(1)}});
+    auto badLimits = controlAttempt(store, current, trace, false, nullptr, {0, 1});
+    require(!executeSample(invalid, workers) && !executeSample(badLimits, workers) &&
+                executeSample(paused, workers) == ExecutionStatus::committed,
+            "invalid request revoked valid paused sample");
+    const auto next = store.read();
+    auto superseded = controlAttempt(store, next, trace);
+    auto latest = controlAttempt(store, next, trace, false, nullptr, {1, 1});
+    require(!executeSample(superseded, workers) && superseded.counts.evaluations == 0, "superseded attempt did work");
+    const auto limit = executeSample(latest, workers);
+    require(!limit && limit.error().occurrence.iteration == 1 && limit.error().reason.contains("feedback limit") &&
+                store.read() == next,
+            "a balance alone cannot accept an unconverged iteration");
+}
+
+void checkLateResult(WorkQueue& workers) {
+    Store store(initialSample());
+    const auto base = store.read();
+    Trace trace;
+    Gate gate;
+    auto delayed = controlAttempt(store, base, trace, false, &gate);
+    std::expected<ExecutionStatus, execution::ExecutionFailure> result;
+    std::jthread runner([&] {
+        result = executeSample(delayed, workers);
+    });
+    gate.started.wait();
+    store.replace(*base);
+    const auto replacement = store.read();
+    gate.resume.count_down();
+    runner.join();
+    require(!result && result.error().reason.contains("superseded") && delayed.counts.batches == 1 &&
+                trace.trials.empty() && store.read() == replacement,
+            "late result escaped after session replacement");
+    auto retry = controlAttempt(store, replacement, trace);
+    require(executeSample(retry, workers) == ExecutionStatus::committed, "queue not reusable after late work");
+}
+} // namespace
+
+bool checkExecution() try {
+    WorkQueue workers(3);
+    checkRetry(workers);
+    checkAttempts(workers);
+    checkLateResult(workers);
+    std::puts("Execution | rollback, bounded work, repeat, concurrent replacement and retry PASS");
+    return true;
+} catch (const std::exception& failure) {
+    std::fprintf(stderr, "Execution failure: %s\n", failure.what());
+    return false;
+}
+} // namespace derivean::engine::test
