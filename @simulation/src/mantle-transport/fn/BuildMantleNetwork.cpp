@@ -5,6 +5,7 @@
 #include "mantle-circulation/fn/MantleCirculation.hpp"
 #include "mantle-exchange/fn/MixColumn.hpp"
 #include "planet-material/fn/InitialPortions.hpp"
+#include "plate-contact/fn/PlateContact.hpp"
 #include "surface-strain/fn/SurfaceStrain.hpp"
 #include "world-face/fn/FaceParts.hpp"
 #include "world-grid/fn/Panel.hpp"
@@ -67,6 +68,7 @@ std::shared_ptr<const MantleNetwork> buildMantleNetwork(const world::WorldGrid& 
     }
 
     network->edges.reserve(2 * width);
+    network->plateContactGeometry.reserve(2 * width);
     network->edgeBySide.resize(width);
     for (std::uint32_t cell = 0; cell < width; ++cell) {
         const auto neighbors = world::surfaceNeighbors(grid, cell);
@@ -85,6 +87,11 @@ std::shared_ptr<const MantleNetwork> buildMantleNetwork(const world::WorldGrid& 
             network->edgeBySide[cell][side] = edge;
             network->edgeBySide[other][opposite] = edge;
             network->edges.push_back({cell, other, side, opposite});
+            const auto contact = plateContactGeometry(grid, network->edges.back());
+            if (!contact) {
+                return {};
+            }
+            network->plateContactGeometry.push_back(*contact);
         }
     }
     network->circulation = prepareMantleCirculation(grid, network->edges);

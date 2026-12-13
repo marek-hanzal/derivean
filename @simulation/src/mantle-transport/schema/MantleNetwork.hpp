@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mantle-flow/schema/MantleEdge.hpp"
+#include "plate-contact/schema/PlateContactGeometry.hpp"
 #include "world-balance/schema/MaterialBalance.hpp"
 #include "world-flux/schema/StockEdge.hpp"
 
@@ -30,6 +31,8 @@ struct MantleNetwork {
     double densityKilogramsPerCubicMeter{};
     double gravityMetersPerSecondSquared{};
     std::shared_ptr<const SurfaceStrainGeometry> strain;
+    // One shared arc per lateral edge, in the same orientation as faces in every layer.
+    std::vector<PlateContactGeometry> plateContactGeometry;
 };
 
 } // namespace derivean::simulation::planet
