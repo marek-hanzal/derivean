@@ -12,8 +12,8 @@ namespace derivean::world {
 [[nodiscard]] MaterialRegion stratumRegion(const MaterialView& view, std::size_t ordinal);
 // The same half-open walls locate an inserted parcel and its recorded transfer.
 [[nodiscard]] std::optional<Vector3Double> localPointInCube(const MetricCube& cube, Vector3Double positionMeters);
-// A depth probe already resolved the displaced owner. Keep its half-open
-// cut when looking up local inserts, even if the Cartesian centre rounded.
+// The caller resolves the displaced owner. Preserve its half-open cut when
+// looking up local inserts, even if the Cartesian centre rounded.
 [[nodiscard]] MaterialRegion materialWithinView(const MaterialView& view, Vector3Double positionMeters);
 [[nodiscard]] std::optional<double> specificInternalEnergyInRegion(const MaterialInventory& inventory,
                                                                    const MaterialRegion& region);

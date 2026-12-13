@@ -4,11 +4,42 @@
 
 namespace derivean::simulation::test {
 
+namespace {
+
+void checkRadialCuts(int& failures, const world::WorldGrid& grid) {
+    // At this radius the metric allowance is 28.293 nm. These two rays
+    // previously rounded to different planes at the same core depth.
+    for (const auto cell : {11u, 2681u}) {
+        for (unsigned index = 0; index < 3; ++index) {
+            const double cutDepth = grid.planetRadiusMeters - grid.sphericalRadiiMeters[index];
+            const auto plane = [&](double offset) {
+                return world::sampleVolume(grid, {}, grid.cellDirections.at(cell), cutDepth + offset)
+                    .value()
+                    .address.root[2];
+            };
+            const auto outerPlane = grid.transitionIntervals + index;
+            const auto description = "Cell " + std::to_string(cell) + " at spherical boundary " +
+                                     std::to_string(index) +
+                                     " selects the outer plane 28 nm inside, the inner one at 30 nm";
+            requireSimulationCondition(failures, plane(28.e-9) == outerPlane && plane(30.e-9) == outerPlane - 1,
+                                       description.c_str());
+        }
+        requireSimulationCondition(
+            failures,
+            world::sampleVolume(grid, {}, grid.cellDirections.at(cell), 2891000.0000000284).value().address.root[2] ==
+                grid.transitionIntervals - 1,
+            "The same core depth selects metal for rays 11 and 2681 just beyond projection roundoff");
+    }
+}
+
+} // namespace
+
 int runPlanetProbeTests() {
     int failures = 0;
     const auto initial = planet::initializePlanet().value();
     const auto& source = *initial.materials;
     const auto& grid = *initial.grid;
+    checkRadialCuts(failures, grid);
     const auto direction = grid.cellDirections.at(2681);
     constexpr double depthMeters = 750.;
     const auto sample = world::sampleVolume(grid, source.inventory->partition, direction, depthMeters).value();

@@ -41,9 +41,13 @@ namespace derivean::world {
 // on the 42-wide angular grid.
 inline constexpr double projectionRoundoff = 16. * std::numeric_limits<double>::epsilon();
 
-[[nodiscard]] inline double resolveCut(double index, double uncertainty) noexcept {
+[[nodiscard]] inline double nearestCut(double index) noexcept {
     constexpr double subdivisions = 1u << maximumRefinements;
-    const double cut = std::round(index * subdivisions) / subdivisions;
+    return std::round(index * subdivisions) / subdivisions;
+}
+
+[[nodiscard]] inline double resolveCut(double index, double uncertainty) noexcept {
+    const double cut = nearestCut(index);
     return std::abs(index - cut) <= uncertainty ? cut : index;
 }
 

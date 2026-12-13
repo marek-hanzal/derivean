@@ -122,15 +122,16 @@ double volumeCubicMeters(const WorldGrid& grid, const VolumeAddress& address) {
 
 namespace {
 
+double radiusOnRay(const WorldGrid& grid, double index, double rayLength) {
+    const auto [plane, sphere] = radialCoefficients(grid, index);
+    return plane * rayLength + sphere;
+}
+
 std::array<double, 2> rayExtent(const WorldGrid& grid, const VolumeAddress& address, Vector3Double direction,
                                 double rayLength) {
     const auto bounds = metricBounds(grid, address.block, volumeBounds(address));
     if (address.block != centerBlock) {
-        const auto radius = [&](double index) {
-            const auto [plane, sphere] = radialCoefficients(grid, index);
-            return plane * rayLength + sphere;
-        };
-        return {radius(bounds.lower[2]), radius(bounds.upper[2])};
+        return {radiusOnRay(grid, bounds.lower[2], rayLength), radiusOnRay(grid, bounds.upper[2], rayLength)};
     }
     double inner = 0., outer = grid.outerRadiusMeters;
     for (unsigned axis = 0; axis < 3; ++axis) {
@@ -146,12 +147,19 @@ std::array<double, 2> rayExtent(const WorldGrid& grid, const VolumeAddress& addr
     return {inner, outer};
 }
 
-double radialIndex(const WorldGrid& grid, double radius, double cubeRadius) {
+double radialIndex(const WorldGrid& grid, double radius, double rayLength) {
     const auto& radii = grid.sphericalRadiiMeters;
-    const double distanceError = projectionRoundoff * grid.outerRadiusMeters;
+    // Compare the distance in metres. Dividing by the local spacing first
+    // can round the same spherical cut to different sides on different rays.
+    const auto resolveRadialCut = [&](double index) {
+        const double cut = nearestCut(index);
+        const double distance = radiusOnRay(grid, cut, rayLength) - radius;
+        return std::abs(distance) <= projectionRoundoff * grid.outerRadiusMeters ? cut : index;
+    };
     if (radius < radii.front()) {
+        const double cubeRadius = grid.centerHalfWidthMeters * rayLength;
         const double spacing = (radii.front() - cubeRadius) / grid.transitionIntervals;
-        return resolveCut((radius - cubeRadius) / spacing, distanceError / spacing);
+        return resolveRadialCut((radius - cubeRadius) / spacing);
     }
     const auto upper = std::upper_bound(radii.begin(), radii.end(), radius);
     if (upper == radii.end()) {
@@ -159,8 +167,7 @@ double radialIndex(const WorldGrid& grid, double radius, double cubeRadius) {
     }
     const auto lower = upper - 1;
     const double spacing = *upper - *lower;
-    return resolveCut(grid.transitionIntervals + (lower - radii.begin()) + (radius - *lower) / spacing,
-                      distanceError / spacing);
+    return resolveRadialCut(grid.transitionIntervals + (lower - radii.begin()) + (radius - *lower) / spacing);
 }
 
 } // namespace
@@ -194,7 +201,7 @@ std::optional<VolumeSample> sampleVolume(const WorldGrid& grid, const VolumePart
         for (unsigned axis = 0; axis < 2; ++axis) {
             coordinates[axis] = angularIndex(projectAxis(ray, axes[axis]), grid.panelWidth);
         }
-        coordinates[2] = radialIndex(grid, std::max(radius, cubeRadius), cubeRadius);
+        coordinates[2] = radialIndex(grid, std::max(radius, cubeRadius), rayLength);
     }
     for (unsigned axis = 0; axis < 3; ++axis) {
         root.root[axis] =
