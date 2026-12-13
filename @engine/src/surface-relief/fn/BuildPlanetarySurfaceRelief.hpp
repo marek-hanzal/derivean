@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-terrain/fn/TerrainColumn.hpp"
@@ -96,10 +97,11 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     relief.minimumTopLayer = relief.cellColumns[0U].topLayer;
     relief.maximumTopLayer = relief.cellColumns[0U].topLayer;
     for (const SurfaceVoxelColumn& column : relief.cellColumns) {
-        relief.minimumTopLayer = std::min(relief.minimumTopLayer, column.topLayer);
+        const auto lowest = hasSurfaceGap(column) ? column.floorLayer : column.topLayer;
+        relief.minimumTopLayer = std::min(relief.minimumTopLayer, lowest);
         relief.maximumTopLayer = std::max(relief.maximumTopLayer, column.topLayer);
     }
-    relief.isUniformElevation = relief.minimumTopLayer == relief.maximumTopLayer;
+    relief.isUniformElevation = !relief.terrain && relief.minimumTopLayer == relief.maximumTopLayer;
     if (relief.cellSurfaceTemperaturesKelvin.empty()) {
         relief.isUniformTemperature = true;
     } else {

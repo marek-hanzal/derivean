@@ -1,5 +1,6 @@
 #include "HydrostaticSectionChecks.hpp"
 #include "MaterialSliceChecks.hpp"
+#include "SurfaceIntervalChecks.hpp"
 #include "SurfaceInventoryChecks.hpp"
 #include "SurfaceVoxelChecks.hpp"
 #include "gravity/constant/StandardGravity.hpp"
@@ -132,6 +133,9 @@ bool rejectedInputIsRetryable() {
 } // namespace
 
 int main() try {
+    if (!engine::test::verifySurfaceIntervals()) {
+        return 1;
+    }
     if (!engine::test::verifyHydrostaticSection()) {
         std::fputs("Hydrostatic section failed\n", stderr);
         return 1;
