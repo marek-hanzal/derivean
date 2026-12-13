@@ -53,6 +53,32 @@ std::optional<ReliefChange> reliefChange(const IsostaticProfile& reference, cons
     if (!basalRise) {
         return {};
     }
+    // The displaced basal mass includes the return of the connected sheet.
+    // Isolate both normal transfers in counts. Apply the sheet as a single
+    // volume contrast, avoiding subtraction of two nearly equal heights.
+    world::QuantityCount upperAdjustment{}, compensation{};
+    if (__builtin_sub_overflow(transfers->surfaceMassGainCounts, transfers->sheetMassGainCounts, &upperAdjustment) ||
+        __builtin_add_overflow(transfers->basalMassGainCounts, transfers->sheetMassGainCounts, &compensation)) {
+        return {};
+    }
+    const double upperDensity = reference.surfaceDensityKilogramsPerCubicMeter;
+    const double lowerDensity = reference.basalDensityKilogramsPerCubicMeter;
+    const double sheetMass = world::massKilograms({.mass = transfers->sheetMassGainCounts});
+    const auto sheetRise =
+        rise(openingHeight, upperDensity, sheetMass * ((lowerDensity - upperDensity) / lowerDensity));
+    if (!sheetRise) {
+        return {};
+    }
+    const double afterSheet = openingHeight + *sheetRise;
+    const auto adjustmentRise = rise(afterSheet, upperDensity, world::massKilograms({.mass = upperAdjustment}));
+    if (!adjustmentRise) {
+        return {};
+    }
+    const auto compensationRise =
+        rise(afterSheet + *adjustmentRise, lowerDensity, world::massKilograms({.mass = compensation}));
+    if (!compensationRise) {
+        return {};
+    }
     return ReliefChange{.durationSeconds = flow.durationSeconds,
                         .openingSurfaceHeightMeters = openingHeight,
                         .openingBasalDisplacementMeters = openingBase,
@@ -61,7 +87,12 @@ std::optional<ReliefChange> reliefChange(const IsostaticProfile& reference, cons
                         .surfaceMassGainKilograms = surfaceGain,
                         .basalMassGainKilograms = basalGain,
                         .surfaceHeightGainMeters = *surfaceRise,
-                        .compensationHeightGainMeters = *basalRise,
+                        .basalHeightGainMeters = *basalRise,
+                        .sheetHeightGainMeters = *sheetRise,
+                        .upperAdjustmentHeightGainMeters = *adjustmentRise,
+                        .compensationHeightGainMeters = *compensationRise,
+                        .upperAdjustmentMassGainCounts = upperAdjustment,
+                        .compensationMassGainCounts = compensation,
                         .sheetMassGainCounts = transfers->sheetMassGainCounts,
                         .surfaceMassGainCounts = transfers->surfaceMassGainCounts,
                         .basalMassGainCounts = transfers->basalMassGainCounts};

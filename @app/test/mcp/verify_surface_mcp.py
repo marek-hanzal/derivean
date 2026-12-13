@@ -65,7 +65,7 @@ def verify_relief(cell):
         assert (opening, base) == (height, basal)
     # Integrate each increment directly, even below one rounding step of the accumulated displacement.
     for layer, field, density in (("surface", "surfaceHeightGainMeters", DENSITY["silicate"]),
-                                  ("basal", "compensationHeightGainMeters", BASAL_DENSITY)):
+                                  ("basal", "basalHeightGainMeters", BASAL_DENSITY)):
         mass = signed_count(change[layer + "MassGainCounts"]) / 2**50
         assert mass == change[layer + "MassGainKilograms"]
         require_match(layer + " transfer (kg)", mass,

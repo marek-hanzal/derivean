@@ -137,6 +137,26 @@ def verify_column(column, initial, anchor, opening):
     rise = displacement(radius, solid_angle, surface_gain / COUNTS_PER_KILOGRAM / SURFACE_DENSITY)
     adjustment = displacement(radius + rise, solid_angle, basal_gain / COUNTS_PER_KILOGRAM / BASAL_DENSITY)
     check(site, "upper gain m", change["surfaceHeightGainMeters"], rise, abs(rise))
-    check(site, "basal gain m", change["compensationHeightGainMeters"], adjustment, abs(adjustment))
-    combined = math.fsum((opening_height, change["surfaceHeightGainMeters"], change["compensationHeightGainMeters"]))
+    check(site, "basal gain m", change["basalHeightGainMeters"], adjustment, abs(adjustment))
+    combined = math.fsum((opening_height, change["surfaceHeightGainMeters"], change["basalHeightGainMeters"]))
     check(site, "combined height m", combined, height, max(scale, abs(opening_height), abs(rise), abs(adjustment)))
+
+    sheet = signed_count(change["sheetMassGainCounts"])
+    upper_adjustment = surface_gain - sheet
+    compensation = basal_gain + sheet
+    assert signed_count(change["upperAdjustmentMassGainCounts"]) == upper_adjustment, site
+    assert signed_count(change["compensationMassGainCounts"]) == compensation, site
+    exchanged = sheet / COUNTS_PER_KILOGRAM
+    upper_volume = exchanged / SURFACE_DENSITY
+    lower_volume = exchanged / BASAL_DENSITY
+    sheet_rise = displacement(radius, solid_angle, upper_volume - lower_volume)
+    upper_rise = displacement(radius + sheet_rise, solid_angle,
+                              upper_adjustment / COUNTS_PER_KILOGRAM / SURFACE_DENSITY)
+    lower_rise = displacement(radius + sheet_rise + upper_rise, solid_angle,
+                              compensation / COUNTS_PER_KILOGRAM / BASAL_DENSITY)
+    check(site, "connected sheet m", change["sheetHeightGainMeters"], sheet_rise,
+          abs(displacement(radius, solid_angle, upper_volume)))
+    check(site, "upper adjustment m", change["upperAdjustmentHeightGainMeters"], upper_rise, abs(upper_rise))
+    check(site, "basal compensation m", change["compensationHeightGainMeters"], lower_rise, abs(lower_rise))
+    check(site, "processes m", math.fsum((sheet_rise, upper_rise, lower_rise)), math.fsum((rise, adjustment)),
+          max(abs(displacement(radius, solid_angle, upper_volume)), abs(upper_rise), abs(lower_rise), abs(adjustment)))
