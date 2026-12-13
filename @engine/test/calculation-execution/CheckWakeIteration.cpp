@@ -68,9 +68,94 @@ struct LateBindings : ControlBindings {
         return {};
     }
 };
+
+using Echo = Field<"echo", Quantity::changes, Scope::region>;
+
+template <bool returnToRoot> auto initiate(const Previous& previous, const Context& context) {
+    Arrival toRelay;
+    Withdrawn toReceiver;
+    const auto position = interval::bindPosition(context.value.interval, {1, 4}).value();
+    if (!returnToRoot || previous.value == 0) {
+        toRelay.value.push_back({8, position});
+    }
+    if constexpr (!returnToRoot) {
+        toReceiver.value.push_back({9, position});
+    }
+    return std::tuple{toRelay, toReceiver, Next{1}};
+}
+
+template <bool returnToRoot> Echo respond(const Context& context) {
+    return {{{returnToRoot ? 7U : 9U, interval::bindPosition(context.value.interval, {1, 2}).value()}}};
+}
+
+template <bool returnToRoot>
+using Relayed = Graph<Source<Context>, Source<Initial>, Iteration<Previous, Initial, Next>,
+                      Node<"initiate", "start", initiate<returnToRoot>>, Node<"relay", "relay", respond<returnToRoot>>,
+                      Node<"receive", "receiver", independent>, Publish<Arrival>, Wake<Arrival, "relay">,
+                      Publish<Withdrawn>, Wake<Withdrawn, "receiver">, Publish<Echo>,
+                      std::conditional_t<returnToRoot, Wake<Echo, "start">, Wake<Echo, "receiver">>>;
+
+struct RelayBindings : ControlBindings {
+    std::vector<std::pair<execution::Occurrence, execution::Occurrence>>& deliveries;
+
+    void woke(const execution::Occurrence& sender, const execution::Occurrence& target,
+              const interval::IntervalPosition& position) const {
+        if (position.coordinate == interval::LocalCoordinate{1, 2}) {
+            deliveries.emplace_back(sender, target);
+        }
+    }
+};
+
+template <bool returnToRoot> bool checkRelay(WorkQueue& workers) {
+    using Plan = Relayed<returnToRoot>;
+    Store store(initialSample());
+    const auto base = store.read();
+    const auto prepared = chronology::prepareDayTimeSample(base->time, 1).value();
+    const auto root = interval::rootInterval(1);
+    Trace trace;
+    std::vector<std::pair<execution::Occurrence, execution::Occurrence>> deliveries;
+    auto attempt = execution::beginSample<Plan>(
+        store, base, prepared, RelayBindings{{prepared.physical, trace}, deliveries}, {{2, "start", 7, root}}, {2, 0});
+    const auto result = execution::executeSample(attempt, workers);
+    if (deliveries.size() == 1) {
+        const auto& [sender, target] = deliveries.front();
+        const bool origin = sender.interval == root && sender.group == 2 && sender.area == 8 &&
+                            sender.node < Plan::plan.nodes.size() && Plan::plan.nodes[sender.node].name == "relay" &&
+                            sender.generation == 1 && sender.iteration == 1 && sender.arrivals.size() == 1 &&
+                            sender.arrivals.front().coordinate == interval::LocalCoordinate{1, 4};
+        const bool arrival =
+            target.interval == root && target.group == 2 && target.iteration == 2 && target.generation == 2;
+        if constexpr (returnToRoot) {
+            if (origin && arrival && target.area == 7 && !result && result.error().reason.contains("feedback limit") &&
+                store.read() == base) {
+                const auto& failure = result.error().occurrence;
+                if (failure.node == target.node && failure.area == target.area && failure.interval == root &&
+                    failure.group == 2 && failure.iteration == 2 && failure.generation == 2) {
+                    return true;
+                }
+            }
+        } else if (origin && arrival && target.area == 9 && target.arrivals.size() == 2 &&
+                   result == execution::ExecutionStatus::committed && attempt.counts.repetitions == 1 &&
+                   store.read()->continuation.separateJoules == 3) {
+            return true;
+        }
+    }
+    std::fprintf(stderr, "Expected one feedback delivery from area 8 in group 2 to %s on pass 2, got %zu (%s)\n",
+                 returnToRoot ? "root at limit" : "automatic receiver", deliveries.size(),
+                 result ? "committed" : result.error().reason.c_str());
+    return false;
+}
 } // namespace
 
 bool checkWakeIteration() {
+    for (const auto threads : {1U, 4U}) {
+        WorkQueue workers(threads);
+        const bool committed = checkRelay<false>(workers);
+        const bool limited = checkRelay<true>(workers);
+        if (!committed || !limited) {
+            return false;
+        }
+    }
     Store store(initialSample());
     const auto base = store.read();
     const auto prepared = chronology::prepareDayTimeSample(base->time, 1).value();
