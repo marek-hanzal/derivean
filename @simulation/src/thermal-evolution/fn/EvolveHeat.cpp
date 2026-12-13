@@ -44,7 +44,8 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     std::vector<MantleResponse> responses;
     std::vector<double> conductances;
     std::shared_ptr<MantleFlow> flow;
-    insolation::SpinProjection spin;
+    auto& spin = candidate.spinProjection;
+    spin = confirmed.spinProjection;
     const auto target = candidate.clock;
     auto& history = candidate.thermal;
     history.anchor = confirmed.thermal.anchor;

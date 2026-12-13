@@ -1,6 +1,7 @@
 #pragma once
 
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
+#include "insolation-mean/schema/SpinProjection.hpp"
 #include "insolation/schema/IncidentSolarEnergy.hpp"
 #include "planet/schema/PlanetConfiguration.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
@@ -23,6 +24,8 @@ struct PlanetState {
     std::vector<double> incidentSolarIrradianceWattsPerSquareMeter; // Whole-cell means at clock, before attenuation.
     std::optional<insolation::IncidentSolarEnergy> incidentSolarEnergy;
     ThermalHistory thermal{};
+    // Derived quadrature for this grid and tilt. A cold load starts empty.
+    insolation::SpinProjection spinProjection{};
 };
 
 } // namespace derivean::simulation::planet
