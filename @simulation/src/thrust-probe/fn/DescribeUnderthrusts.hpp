@@ -6,11 +6,13 @@
 #include "thrust-profile/fn/ThrustProfiles.hpp"
 #include "world-balance/fn/Encoding.hpp"
 #include "world-balance/fn/Quantities.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-underthrust/fn/UnderthrustSection.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 namespace derivean::simulation::planet {
@@ -35,7 +37,13 @@ namespace derivean::simulation::planet {
             {"bendingResistanceNewtonsPerMeter", transfer.bendingResistanceNewtonsPerMeter}};
 }
 
-[[nodiscard]] inline nlohmann::json describeThrustProfile(const ThrustProfile& profile) {
+[[nodiscard]] inline nlohmann::json describeThrustProfile(const ThrustProfile& profile,
+                                                          const world::MaterialInventory& inventory) {
+    const auto& body = profile.body;
+    const auto section = inventory.terrain ? world::underthrustSection(inventory, body) : std::nullopt;
+    if (inventory.terrain && !section) {
+        return nullptr;
+    }
     auto stations = nlohmann::json::array();
     for (const auto& station : profile.stations) {
         const auto coordinates = sphere::computeGeographicCoordinatesDegrees(station.direction);
@@ -45,8 +53,25 @@ namespace derivean::simulation::planet {
                             {"directionUnit", describeCoordinates(station.direction)},
                             {"latitudeDegrees", coordinates.latitudeDegrees},
                             {"longitudeDegrees", coordinates.longitudeDegrees}});
+        // Preserve the coarse bending profile used by Relief. The local
+        // intervals are the same rock, ordered from shallowest to deepest.
+        if (section) {
+            const auto terrain = world::terrainColumn(*inventory.terrain, station.direction);
+            const auto column = world::underthrustColumn(*section, station.distanceMeters, terrain);
+            if (!column) {
+                return nullptr;
+            }
+            const auto depths = [&](world::UnderthrustSpan span) {
+                return nlohmann::json{{"topDepthMeters", section->referenceRadiusMeters - span.topRadiusMeters},
+                                      {"bottomDepthMeters", section->referenceRadiusMeters - span.bottomRadiusMeters}};
+            };
+            auto spans = nlohmann::json::array({depths(column->outer)});
+            if (column->inner) {
+                spans.push_back(depths(*column->inner));
+            }
+            stations.back()["localSpans"] = std::move(spans);
+        }
     }
-    const auto& body = profile.body;
     return {{"sourceCellIndex", body.sourceCellIndex},
             {"hostCellIndex", body.hostCellIndex},
             {"hostSide", body.hostSide},
@@ -79,7 +104,10 @@ namespace derivean::simulation::planet {
     auto entries = nlohmann::json::array();
     bool hasHost = false;
     for (const auto& profile : *profiles) {
-        auto entry = describeThrustProfile(profile);
+        auto entry = describeThrustProfile(profile, *materials.inventory);
+        if (entry.is_null()) {
+            return false;
+        }
         if (profile.transfer) {
             entry["transfer"] = describeThrustTransfer(*profile.transfer, *materials.mantleFlow);
         }

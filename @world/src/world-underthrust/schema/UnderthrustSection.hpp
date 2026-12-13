@@ -12,6 +12,7 @@ struct UnderthrustSection {
     double equivalentThicknessMeters{};
     double surfaceRadiusMeters{};
     double referenceRadiusMeters{};
+    double baseRadiusMeters{};
 };
 
 } // namespace derivean::world

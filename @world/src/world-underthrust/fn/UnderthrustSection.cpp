@@ -2,24 +2,21 @@
 
 #include "world-body/fn/Surface.hpp"
 #include "world-face/fn/FaceParts.hpp"
-#include "world-grid/fn/Panel.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-interface-sector/fn/InterfaceSector.hpp"
 #include "world-material/fn/Inventory.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "world-terrain/fn/BuildTerrain.hpp"
+#include "world-terrain/fn/EquivalentHeight.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
+#include "world-underthrust/fn/UnderthrustKey.hpp"
 #include "world-volume/fn/SectorVolume.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <exception>
-#include <utility>
 
 namespace derivean::world {
 namespace {
-
-auto hostKey(const Underthrust& part) noexcept {
-    return std::pair{part.hostCellIndex, part.hostSide};
-}
 
 bool positive(double value) noexcept {
     return value > 0. && std::isfinite(value);
@@ -73,6 +70,31 @@ std::optional<MaterialView> upperStock(const MaterialInventory& inventory, const
                         .inventory = &inventory};
 }
 
+// Prove that the marked thickness fits even on the lowest ray. The host
+// patch is bilinear plus a bounded [0,1] correction. Rifts are disjoint,
+// and their floor bounds the solid column from below even under a roof.
+bool fitsTerrain(const Terrain& terrain, const WorldGrid& grid, std::uint32_t host,
+                 const UnderthrustSection& section) noexcept {
+    if (terrain.radiusMeters != grid.planetRadiusMeters || terrain.base.panelWidth != grid.panelWidth ||
+        terrain.offsets.size() != grid.totalCellCount + 1 ||
+        (!terrain.base.patches.empty() && terrain.base.patches.size() != grid.totalCellCount)) {
+        return false;
+    }
+    const double reference = section.referenceRadiusMeters;
+    const double base = equivalentHeightMeters(reference, section.baseRadiusMeters - reference);
+    double minimum = 0.;
+    if (!terrain.base.patches.empty()) {
+        const auto& patch = terrain.base.patches[host];
+        minimum = std::ranges::min(patch.cornerThicknessMeters) + std::min(0., patch.correctionMeters);
+    }
+    double fall = 0.;
+    for (const auto index : terrainRiftIndices(terrain, host)) {
+        const auto& rift = terrain.rifts[index];
+        fall = std::max(fall, rift.overlapMeters + std::abs(rift.halfStepMeters));
+    }
+    return section.equivalentThicknessMeters <= minimum - fall - base;
+}
+
 std::optional<UnderthrustSection> resolveSection(const MaterialInventory& inventory, const Underthrust& part,
                                                  QuantityCount claimedMassCounts) noexcept try {
     if (!inventory.grid || part.hostSide >= 4 || part.massCounts <= 0 || !positive(part.footprintSquareMeters) ||
@@ -124,10 +146,12 @@ std::optional<UnderthrustSection> resolveSection(const MaterialInventory& invent
                                          capacity * fraction *
                                          (grid.cellAreasSquareMeters[host] / part.footprintSquareMeters),
                                      .surfaceRadiusMeters = surface,
-                                     .referenceRadiusMeters = reference};
+                                     .referenceRadiusMeters = reference,
+                                     .baseRadiusMeters = base};
     // The deepest point is at full reach. Check before rounding back to absolute radii.
     if (!validDimensions(section) || !positive(capacity) ||
-        section.equivalentThicknessMeters > capacity - coverMeters(section, section.reachMeters)) {
+        section.equivalentThicknessMeters > capacity - coverMeters(section, section.reachMeters) ||
+        (inventory.terrain && !fitsTerrain(*inventory.terrain, grid, host, section))) {
         return {};
     }
     return section;
@@ -156,56 +180,56 @@ std::optional<UnderthrustSpan> underthrustSpan(const UnderthrustSection& section
     return UnderthrustSpan{top, bottom};
 }
 
-const Underthrust* underthrustAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters) noexcept {
-    if (!inventory.grid || inventory.underthrusts.empty()) {
-        return nullptr;
+std::optional<UnderthrustColumn> underthrustColumn(const UnderthrustSection& section, double distanceMeters,
+                                                   const TerrainColumn& terrain) noexcept {
+    if (!validDimensions(section) || !(distanceMeters >= 0. && distanceMeters <= section.reachMeters) ||
+        !positive(section.baseRadiusMeters)) {
+        return {};
     }
-    const auto& grid = *inventory.grid;
-    const auto host = locateSurfaceCell(grid, positionMeters);
-    const double radius = computeVectorLength(positionMeters);
-    if (host >= grid.totalCellCount || !positive(radius)) {
-        return nullptr;
+    // Hemingway & Matsuyama (2017), equation 9 (docs/credits.md). In
+    // volume per reference area a gap can be removed and reinserted by
+    // translation alone. The local cover yields first at the moving base.
+    const double reference = section.referenceRadiusMeters;
+    const auto height = [reference](double radial) {
+        return equivalentHeightMeters(reference, radial);
+    };
+    const auto radius = [&](double equivalent) {
+        // Inversion and addition at planetary radius can round an exact
+        // contact one binary64 spacing below the known basal radius.
+        return std::max(section.baseRadiusMeters, reference + radialHeightMeters(reference, equivalent));
+    };
+    const double surface = height(terrain.surfaceHeightMeters);
+    const double base = height(section.baseRadiusMeters - reference);
+    const bool separated = hasTerrainGap(terrain);
+    if (separated && (!(terrain.ceilingHeightMeters <= terrain.surfaceHeightMeters) ||
+                      terrain.floorHeightMeters < section.baseRadiusMeters - reference)) {
+        return {};
     }
-    const auto position = interfacePosition(grid, host, positionMeters);
-    if (!position) {
-        return nullptr;
+    const double ceiling = separated ? height(terrain.ceilingHeightMeters) : 0.;
+    const double gap = separated ? ceiling - height(terrain.floorHeightMeters) : 0.;
+    const double thickness = section.equivalentThicknessMeters;
+    const double capacity = surface - gap - base;
+    if (!(capacity >= thickness) || !std::isfinite(capacity)) {
+        return {};
     }
-    const auto key = std::pair{host, position->side};
-    const auto found = std::ranges::lower_bound(inventory.underthrusts, key, {}, hostKey);
-    if (found == inventory.underthrusts.end() || hostKey(*found) != key) {
-        return nullptr;
+    const double cover = std::min(coverMeters(section, distanceMeters), capacity - thickness);
+    const double top = surface - cover;
+    const double bottom = top - thickness;
+    if (!separated || bottom >= ceiling) {
+        return UnderthrustColumn{{radius(top), radius(bottom)}};
     }
-    const auto section = underthrustSection(inventory, *found);
-    if (!section) {
-        return nullptr;
+    if (top <= ceiling) {
+        return UnderthrustColumn{{radius(top - gap), radius(bottom - gap)}};
     }
-    // A unit ray scaled by a planetary radius can round across the tip or either
-    // cap. Resolve ties only when the two uncertainty bands are disjoint.
-    const double uncertainty = projectionRoundoff * grid.outerRadiusMeters;
-    double distance = position->coveredAreaSquareMeters / section->edgeLengthMeters;
-    if (section->reachMeters > 2. * uncertainty && std::abs(distance - section->reachMeters) <= uncertainty) {
-        distance = section->reachMeters;
-    }
-    const auto span = underthrustSpan(*section, distance);
-    if (!span) {
-        return nullptr;
-    }
-    if (span->topRadiusMeters - span->bottomRadiusMeters > 2. * uncertainty) {
-        if (std::abs(radius - span->topRadiusMeters) <= uncertainty) {
-            return nullptr;
-        }
-        if (std::abs(radius - span->bottomRadiusMeters) <= uncertainty) {
-            return &*found;
-        }
-    }
-    return radius >= span->bottomRadiusMeters && radius < span->topRadiusMeters ? &*found : nullptr;
+    return UnderthrustColumn{{radius(top), reference + terrain.ceilingHeightMeters},
+                             UnderthrustSpan{reference + terrain.floorHeightMeters, radius(bottom - gap)}};
 }
 
 bool validUnderthrusts(const MaterialInventory& inventory) noexcept {
     const Underthrust* previous = nullptr;
     QuantityCount claimed{};
     for (const auto& part : inventory.underthrusts) {
-        if (previous && hostKey(*previous) >= hostKey(part)) {
+        if (previous && underthrustKey(*previous) >= underthrustKey(part)) {
             return false;
         }
         if (!previous || previous->hostCellIndex != part.hostCellIndex) {
