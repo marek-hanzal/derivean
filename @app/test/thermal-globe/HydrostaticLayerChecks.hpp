@@ -16,7 +16,7 @@ bool verifyHydrostaticLayers(render::world::PlanetSurfaceMap& map, const CheckPi
     PlanetState planet;
     planet.grid = world::buildWorldGrid(10, referenceRadiiMeters, planetReferenceRadiusMeters);
     planet.incidentSolarIrradianceWattsPerSquareMeter.resize(planet.grid->totalCellCount);
-    auto inventory = makeInitialInventory(planet.grid);
+    auto inventory = makeInitialInventory(planet.grid, std::nullopt);
     auto profile = inventory ? deriveHydrostaticProfile(*inventory) : std::nullopt;
     if (!profile) {
         return false;

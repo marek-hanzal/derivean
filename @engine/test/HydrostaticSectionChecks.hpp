@@ -13,7 +13,7 @@ namespace derivean::engine::test {
 inline bool verifyHydrostaticSection() {
     using namespace simulation::planet;
     const auto grid = world::buildWorldGrid(10, referenceRadiiMeters, planetReferenceRadiusMeters);
-    const auto inventory = makeInitialInventory(grid);
+    const auto inventory = makeInitialInventory(grid, std::nullopt);
     const auto profile = inventory ? deriveHydrostaticProfile(*inventory) : std::nullopt;
     if (!profile || readHydrostaticSection(*grid, {}, 0.) ||
         readHydrostaticSection(*grid, *profile, planetReferenceRadiusMeters + 1.) ||
