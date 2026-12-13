@@ -4,11 +4,11 @@ import sys
 import time
 
 from mcp_client import discover, open_game
-from verify_planet_material_mcp import verify_volume_profiles
-from verify_thermal_evolution import verify_surface_cooling
+from verify_planet_material_mcp import COOLING_DEPTH_METERS
+from verify_thermal_evolution import verify_cell_profiles, verify_surface_cooling
 
 GEOMETRY = ("planetRadiusMeters", "outerRadiusMeters", "panelWidth", "cellCount", "totalSurfaceAreaSquareMeters")
-SITE = {"cellIndex": 2681, "depthMeters": 750}
+SITE = {"cellIndex": 2681, "depthMeters": COOLING_DEPTH_METERS}
 VIEW = {"projection": "flat", "layer": "temperature", "probeCellIndex": SITE["cellIndex"],
         "depthMeters": SITE["depthMeters"]}
 
@@ -20,8 +20,8 @@ def observe_surface(client, state):
     assert cell["worldRunIdentifier"] == state["worldRunIdentifier"] and cell["seed"] == state["seed"]
     assert probe["gridCellIndex"] == cell["cellIndex"] == SITE["cellIndex"]
     assert probe["voxel"] == cell["volume"]["voxel"]
-    verify_volume_profiles(cell["volume"], SITE["depthMeters"], probe, initial=state["completedTicks"] == 0)
-    return cell["volume"]
+    verify_cell_profiles(cell, SITE["depthMeters"], probe)
+    return cell
 
 
 def verify_pending(queued, previous):
@@ -29,7 +29,8 @@ def verify_pending(queued, previous):
     assert queued["acceptedTicks"] == previous["completedTicks"] + 1
     assert 0 <= queued["pendingStepProgressFraction"] <= 1
     for field in ("worldRunIdentifier", "snapshotRevision", "completedTicks", "elapsedClock",
-                  "generationProgressFraction", "solarEnergyIntervalSeconds", "probedCell", "sun", "moon", *GEOMETRY):
+                  "generationProgressFraction", "solarEnergyIntervalSeconds", "thermalBudget",
+                  "probedCell", "sun", "moon", *GEOMETRY):
         assert queued[field] == previous[field], field
 
 
@@ -90,7 +91,7 @@ def verify_atomic_ticks(binary):
         # Globe observations move with the camera. Use the same surface observer across reset.
         client.call("game_set_view", VIEW)
         previous = client.call("game_set_running", {"running": False})
-        previous_volume = observe_surface(client, previous)
+        previous_cell = observe_surface(client, previous)
         assert previous["acceptedTicks"] == previous["completedTicks"] == 0
         for invalid in (0, -1, 1e-11, True, "4"):
             client.call("game_step", {"seconds": invalid}, expect_error=True)
@@ -109,9 +110,9 @@ def verify_atomic_ticks(binary):
             assert current["sun"]["directionUnit"] != previous["sun"]["directionUnit"]
             for field in GEOMETRY:
                 assert current[field] == previous[field]
-            current_volume = observe_surface(client, current)
-            verify_surface_cooling(previous_volume, current_volume)
-            previous_volume = current_volume
+            current_cell = observe_surface(client, current)
+            verify_surface_cooling(previous_cell, current_cell)
+            previous_cell = current_cell
             assert client.call("game_get_state") == current
             previous = current
 
@@ -121,13 +122,13 @@ def verify_atomic_ticks(binary):
         client.call("game_set_view", VIEW)
         direct = client.step(2 * duration)
         assert direct["completedTicks"] == 1
-        for field in ("elapsedClock", "sun", "moon", "eclipse", *GEOMETRY):
+        for field in ("elapsedClock", "sun", "moon", "eclipse", "thermalBudget", *GEOMETRY):
             assert direct[field] == previous[field], field
         # The integrated energy belongs to the last request, unlike instantaneous irradiance.
         assert direct["solarEnergyIntervalSeconds"] == 2 * duration and previous["solarEnergyIntervalSeconds"] == duration
         irradiance = "incidentSolarIrradianceWattsPerSquareMeter"
         assert direct["probedCell"][irradiance] == previous["probedCell"][irradiance]
-        assert observe_surface(client, direct) == previous_volume
+        assert observe_surface(client, direct)["volume"] == previous_cell["volume"]
         client.call("game_set_view", {"projection": "globe"})
         globe = client.call("game_get_state")
         assert globe["snapshotRevision"] == direct["snapshotRevision"]
