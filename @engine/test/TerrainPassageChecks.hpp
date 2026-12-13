@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
@@ -31,7 +32,8 @@ inline bool verifyTerrainPassageSide(const surfaceExplorer::SurfaceRelief& relie
     // columns straddling |x| = 3.375 admit and reject the standing cylinder respectively.
     const auto checkOpening = [&](double distanceMeters, double expectedHeightMeters) {
         const double transverse = side * distanceMeters / radiusMeters;
-        const auto column = sampleSurfaceVoxelColumn(relief, {transverse, std::sqrt(1. - transverse * transverse), 0.});
+        const auto column =
+            sampleSurfaceVoxelColumn(relief, {0., std::sqrt(1. - transverse * transverse), -transverse});
         const double floor = column.floorLayer * surfaceVoxelHeightMeters;
         const double height = column.ceilingLayer * surfaceVoxelHeightMeters - floor;
         if (hasSurfaceGap(column) && floor == floorMeters && height == expectedHeightMeters &&
@@ -49,7 +51,7 @@ inline bool verifyTerrainPassageSide(const surfaceExplorer::SurfaceRelief& relie
 
     SurfacePlayerCollision collision;
     SurfaceMotionTimeline timeline;
-    SurfaceExplorer explorer;
+    auto explorer = placeSurfaceExplorer({0., 1., 0.});
     explorer.chartMeters.y = side * 491.5;
     settleSurfaceLanding(explorer, radiusMeters, relief);
 
@@ -132,7 +134,10 @@ inline bool verifyLevelTileTravel(const surfaceExplorer::SurfaceRelief& terrain,
     SurfacePlayerCollision collision;
     const auto walk = [&](const SurfaceRelief& relief, glm::dvec2 start, double groundMeters, double yawRadians,
                           glm::dvec2 direction, unsigned steps) {
-        SurfaceExplorer explorer{.chartMeters = start, .yawRadians = yawRadians, .pitchRadians = 0.};
+        auto explorer = placeSurfaceExplorer({0., 1., 0.});
+        explorer.chartMeters = start;
+        explorer.yawRadians = yawRadians;
+        explorer.pitchRadians = 0.;
         settleSurfaceLanding(explorer, radiusMeters, relief);
         constexpr double seconds = 1. / 128.;
         for (unsigned step = 1; step <= steps; ++step) {
@@ -173,7 +178,7 @@ inline bool verifyTerrainPassage(double radiusMeters, double gravityMetersPerSec
         std::fputs("Rift grid construction failed\n", stderr);
         return false;
     }
-    const world::MaterialFrame frame{{0., radiusMeters, 0.}, {{{1., 0., 0.}, {0., 0., -1.}, {0., 1., 0.}}}};
+    const world::MaterialFrame frame{{0., radiusMeters, 0.}, {{{0., 0., -1.}, {-1., 0., 0.}, {0., 1., 0.}}}};
     const world::TerrainRift rift{17, frame, 500., 1., 4., 8., 1., 12.};
     const std::vector<double> displacementsMeters(grid->totalCellCount);
     SurfaceRelief relief;

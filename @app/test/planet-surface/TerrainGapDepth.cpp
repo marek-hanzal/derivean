@@ -7,6 +7,7 @@
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -41,7 +42,7 @@ enum ChartAxis { east, elevation, south };
     const auto grid = buildSurfaceTestGrid(radiusMeters);
     const world::MaterialFrame frame{
         .originMeters = {0., radiusMeters, 0.},
-        .axes = {{{1., 0., 0.}, {0., 0., -1.}, {0., 1., 0.}}},
+        .axes = {{{0., 0., -1.}, {-1., 0., 0.}, {0., 1., 0.}}},
     };
     const world::TerrainRift rift{17U, frame, -passageEndSouthMeters, 1., 4., 8., 1., 12.};
     const std::vector<double> displacementsMeters(grid->totalCellCount, 0.);
@@ -92,7 +93,7 @@ bool verifyTerrainGapDepth(render::device::GraphicsDevice& graphicsDevice,
 
     // Enter from the open slot so the player carries the real support below the roof.
     SurfacePlayerCollision collision;
-    SurfaceExplorer explorer;
+    auto explorer = placeSurfaceExplorer({0., 1., 0.});
     explorer.chartMeters = {halfVoxelMeters, -480. + halfVoxelMeters};
     explorer.flying = true;
     explorer.altitudeMeters = 1.1;

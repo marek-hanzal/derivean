@@ -136,7 +136,9 @@ inline bool verifyPlayerTerrainHistory(const simulation::planet::PlanetState& pl
             !session.motion.inputs.empty()) {
             return false;
         }
-        const auto positionMeters = session.explorer.chartMeters.x;
+        // Project both charts back to the original tangent plane.
+        const auto direction = surfaceExplorerDirection(session.explorer, planet.grid->planetRadiusMeters);
+        const auto positionMeters = planet.grid->planetRadiusMeters * direction.x / direction.y;
         if (dispatch == Dispatch::Serial) {
             referenceMeters = positionMeters;
         }

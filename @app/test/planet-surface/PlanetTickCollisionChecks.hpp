@@ -60,7 +60,12 @@ inline bool verifyJumpPreservesPlayer(bool highFall) {
     }
     return drainPlanet(session) && session.timeline.completedTicks == 1 && session.snapshotRevision == 2 &&
            areSimulationClocksEqual(session.timeline.confirmedClock, {jumpSeconds}) &&
-           session.explorer.chartMeters == initial.chartMeters &&
+           // First publication of detailed terrain can replace the temporary chart.
+           // Allow a few binary64 ulps at the planet radius for the basis change.
+           glm::length(surfaceExplorerDirection(session.explorer, grid->planetRadiusMeters) -
+                       surfaceExplorerDirection(initial, grid->planetRadiusMeters)) *
+                   grid->planetRadiusMeters <
+               1.e-8 &&
            session.explorer.altitudeMeters == initial.altitudeMeters &&
            session.explorer.radialVelocityMetersPerSecond == initial.radialVelocityMetersPerSecond;
 }
