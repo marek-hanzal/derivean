@@ -2,8 +2,8 @@
 
 #include "mantle-rheology/fn/MantleRheology.hpp"
 #include "silicate-strength/fn/CrystalContactFractions.hpp"
+#include "silicate-strength/fn/ShearStrength.hpp"
 
-#include <algorithm>
 #include <cmath>
 
 namespace derivean::simulation::planet {
@@ -12,19 +12,12 @@ namespace {
 // Schultz (1994), Table 1, docs/credits.md. Use rock-mass range midpoints for
 // macroscopic failure, even though elastic strain acts on intact crystals.
 constexpr double tensileStrengthPascals = (0.2e6 + 2.e6) / 2.;
-constexpr double cohesionPascals = (1.e6 + 4.e6) / 2.;
-
-// Foley & Becker (2009), section 2.1, equation 6. Approximate their 150 km
-// gradient scale by the reference planet's overburden there (6.435 GPa).
-// The cap is a game choice in their constant-yield range, not a measured limit.
-constexpr double ductileLimitPascals = 100.e6;
-constexpr double pressureSlope = ductileLimitPascals / 6.5e9;
 
 } // namespace
 
 std::optional<SilicateStrength> silicateStrength(const SilicateThermalState& thermal, double pressurePascals,
                                                  double durationSeconds) noexcept {
-    if (!(pressurePascals >= 0. && pressurePascals <= 140.e9 && durationSeconds >= 0. &&
+    if (!(pressurePascals >= 0. && pressurePascals <= silicate::maximumPressurePascals && durationSeconds >= 0. &&
           std::isfinite(durationSeconds) && thermal.liquidusKelvin > thermal.solidusKelvin &&
           std::isfinite(thermal.liquidusKelvin))) {
         return {};
@@ -37,7 +30,7 @@ std::optional<SilicateStrength> silicateStrength(const SilicateThermalState& the
 
     const double connected = crystalContactFractions(thermal.meltMassFraction).connected;
     const double modulus = intactShearModulusPascals * connected;
-    const double shear = std::min(cohesionPascals + pressureSlope * pressurePascals, ductileLimitPascals) * connected;
+    const double shear = silicate::shearStrengthPascals(pressurePascals, connected);
 
     // Head et al. (2019), Table 1, Maxwell relaxation at fixed strain.
     // The retained strength is the stress left after starting at the shear limit.
