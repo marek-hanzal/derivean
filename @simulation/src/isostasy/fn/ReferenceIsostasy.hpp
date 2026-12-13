@@ -9,6 +9,12 @@
 
 namespace derivean::simulation::planet {
 
+struct PlanetMaterials;
+struct SilicateColumnState;
+
+// Reconstruct both interfaces from the exact anchor stocks, including at a closed checkpoint.
+[[nodiscard]] bool restoreSurfaceColumns(const PlanetMaterials& materials, SilicateColumnState& columns);
+
 // The last interval is vacuum. Use the same radii as initial mass allocation.
 [[nodiscard]] inline IsostaticProfile referenceIsostasy(const world::WorldGrid& grid, const MantleNetwork& network) {
     return {grid.planetRadiusMeters,
