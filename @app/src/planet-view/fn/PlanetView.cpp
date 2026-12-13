@@ -153,6 +153,9 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
     if (view.layer == Mode::Relief && !render::world::hasRelief(session.surfaceMap)) {
         return "Surface or basal relief unavailable.";
     }
+    if (view.layer == Mode::Magma && !render::world::hasMagmaPaths(session.surfaceMap)) {
+        return "Magma transport requires a thermal interval. Advance the planet first.";
+    }
     if (view.layer == Mode::Plates && !render::world::hasPlateSurvey(session.surfaceMap)) {
         return "Plates require a surveyed thermal interval. Advance the planet first.";
     }

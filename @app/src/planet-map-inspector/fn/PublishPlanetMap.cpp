@@ -51,13 +51,18 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
     const bool showsFaults = navigationOpen && mode == Mode::Faults && render::world::hasFaultSurvey(map);
     const bool showsPlates = navigationOpen && mode == Mode::Plates && render::world::hasPlateSurvey(map);
+    const bool magmaAvailable = navigationOpen && render::world::hasMagmaPaths(map);
+    const bool showsMagma = mode == Mode::Magma && magmaAvailable && localCellIndex < map.grid->totalCellCount;
+    publishMagmaReadings(map, showsMagma ? std::optional{static_cast<std::uint32_t>(localCellIndex)} : std::nullopt);
+    setElementVisibility("magma-legend", showsMagma);
+    setElementVisibility("probe-magma", showsMagma);
     setElementVisibility("relief-legend", showsRelief);
     setElementVisibility("probe-relief", showsRelief);
     setElementVisibility("plate-legend", showsPlates);
     setElementVisibility("probe-plates", showsPlates);
     setElementVisibility("fault-legend", showsFaults);
     setElementVisibility("probe-faults", showsFaults);
-    setElementVisibility("surface-map-scale", navigationOpen && (layer || showsFaults || showsPlates));
+    setElementVisibility("surface-map-scale", navigationOpen && (layer || showsFaults || showsPlates || showsMagma));
     const bool showsDepth =
         showsFaults || showsPlates || (navigationOpen && render::world::usesVolumeDepth(mode) && layer);
     const bool showsHeight = showsRelief || (navigationOpen && mode == Mode::SurfaceHeight && layer);
@@ -67,19 +72,19 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const bool showsSilicate = showsDepth && render::world::isSilicateLayer(mode);
     const bool showsMantle = showsDepth && render::world::isMantleLayer(mode);
     const bool shortLegend = showsHeight || showsShell || showsProfile || showsDeviation || showsSilicate ||
-                             showsMantle || showsFaults || showsPlates;
+                             showsMantle || showsFaults || showsPlates || showsMagma;
     const bool showsVoxel = showsDepth && !shortLegend;
     if (auto* header = document.GetElementById("surface-hud")) {
         header->SetClass("has-short-legend", shortLegend);
-        header->SetClass("has-tall-legend", showsMantle || showsPlates || showsRelief);
+        header->SetClass("has-tall-legend", showsMantle || showsPlates || showsRelief || showsMagma);
     }
     setElementVisibility("support-read-error", navigationOpen && map.supportReadFailed);
     setElementVisibility("mantle-reading", showsMantle);
     if (showsMantle) {
         setDocumentElementText(document, "mantle-reading", formatMantleReading(map, mode, localCellIndex).c_str());
     }
-    const bool hint =
-        navigationOpen && !showsPlates && !showsRelief && map.mantleFlow && !render::world::hasMantleLayers(map);
+    const bool hint = navigationOpen && !showsPlates && !showsRelief && !showsMagma && map.mantleFlow &&
+                      !render::world::hasMantleLayers(map);
     setElementVisibility("mantle-depth-hint", hint);
     if (hint) {
         const auto* instruction = !showsDepth ? "Select Material and a silicate depth to see mantle flow and mixing."
@@ -146,7 +151,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             setDocumentElementText(document, "surface-map-scale-title", selector.legendTitle);
         }
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
-            if (selector.overlayMode == Mode::Relief) {
+            if (selector.overlayMode == Mode::Magma) {
+                button->SetProperty("display", magmaAvailable ? "block" : "none");
+            } else if (selector.overlayMode == Mode::Relief) {
                 button->SetProperty("display", render::world::hasRelief(map) ? "block" : "none");
             } else if (selector.overlayMode == Mode::Plates) {
                 button->SetProperty("display", render::world::hasPlateSurvey(map) ? "block" : "none");
@@ -162,12 +169,12 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             button->SetClass("is-active", mode == selector.overlayMode);
         }
     }
-    if (showsFaults || showsPlates) {
+    if (showsFaults || showsPlates || showsMagma) {
         setElementVisibility("surface-map-ramp", false);
         setElementVisibility("material-legend", false);
         if (showsPlates) {
             publishPlateReadings(map, localCellIndex);
-        } else {
+        } else if (showsFaults) {
             publishFaultReadings(map, localCellIndex);
         }
         return;
