@@ -2,6 +2,7 @@
 
 #include "planet-session/fn/PlanetSessionMap.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
+#include "planet-surface-input/constant/PlayerMotionBudget.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface/fn/PlanetPacing.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
@@ -48,6 +49,7 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         projection.worldRunIdentifier != session.worldRunIdentifier ||
         projection.snapshotRevision != session.snapshotRevision + 1 ||
         projection.hydrostaticProfile != map.hydrostaticProfile || !matchesPlanetGeometry(next, projection) ||
+        result.terrain->planetaryCells->terrain != projection.inventory->terrain ||
         !matchesPlanetSunlight(next, projection.solarIrradiance, projection.solarEnergy) ||
         (next.incidentSolarEnergy && projection.solarEnergy.durationSeconds !=
                                          computeSimulationClockDifferenceSeconds(target, result.inputClock))) {
@@ -76,9 +78,34 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         }
         keepGlobeCameraOutsideMoon(navigation.camera, next.astronomy.moon, next.grid->planetRadiusMeters);
     }
+    // The new terrain owns the interval this tick grants. Earlier grants must
+    // finish on their own terrain, even if a movement result is already in flight.
+    auto explorer = session.explorer;
+    auto& history = session.playerTerrainHistory;
+    const bool changingTerrain = result.terrain != session.terrain;
+    const bool pendingInput = !session.steppingPlayer && hasDuePlayerInput(session.motion, session.playerTargetClock);
+    const bool retainTerrain =
+        changingTerrain && (!history.empty() || pendingInput ||
+                            !areSimulationClocksEqual(session.motion.confirmed, session.playerTargetClock));
+    if (retainTerrain) {
+        if (history.size() >= playerMotionStepsPerWake) {
+            return false;
+        }
+        history.reserve(playerMotionStepsPerWake);
+    }
+    if (changingTerrain) {
+        engine::surfaceExplorer::reconcileSurfaceSupport(explorer, next.grid->planetRadiusMeters, *session.terrain,
+                                                         *result.terrain);
+    }
     const bool generating = !isPlanetGenerationComplete(timeline.confirmedClock);
     const bool enteringLivePlay = generating && isPlanetGenerationComplete(target);
     const bool committed = engine::commitSimulationTick(session.timeline, target, [&]() noexcept {
+        if (retainTerrain) {
+            if (history.empty()) {
+                session.playerBeforeTerrainChanges = session.explorer;
+            }
+            history.push_back({session.playerTargetClock, session.terrain});
+        }
         session.playerTargetClock = reservedPlayerClock(session);
         if (session.steppingPlayer) {
             // A paused keyboard jump must not carry into the first interval of the exclusive command.
@@ -86,13 +113,8 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         }
         session.navigation = navigation;
         session.planetState = std::move(next);
-        // Landing and movement can finish after admission. Only the current pose
-        // belongs to this publication, and only a new voxel profile changes its support.
-        if (result.terrain != session.terrain) {
-            engine::surfaceExplorer::reconcileSurfaceSupport(
-                session.explorer, session.planetState.grid->planetRadiusMeters, *session.terrain, *result.terrain);
-            session.terrain = std::move(result.terrain);
-        }
+        session.explorer = explorer;
+        session.terrain = std::move(result.terrain);
         projection.visualRevision = session.nextSurfaceMapRevision++;
         projection.depthReadFailed = map.depthReadFailed;
         session.snapshotRevision = projection.snapshotRevision;

@@ -132,7 +132,6 @@ inline bool verifyMovementBudget() {
 
 inline bool verifyRejectedMotion(const simulation::planet::PlanetState& planet) {
     using namespace simulation::time;
-    using namespace engine::surfaceExplorer;
     using Action = orbit::DesktopTimeControl::Action;
     PlanetStepWorker worker;
     PlayerMotionWorker playerWorker;
@@ -146,13 +145,9 @@ inline bool verifyRejectedMotion(const simulation::planet::PlanetState& planet) 
     }
     // A backwards motion request must fail. A release arriving during the failed
     // solve must remain ordered after the press and survive a subsequent retry.
-    playerWorker.request({session.terrain,
-                          planet.grid->planetRadiusMeters,
-                          session.playerPlacementRevision,
-                          session.explorer,
-                          beginSurfaceMotion(session.motion),
-                          {-1.0},
-                          MotionBoundary::TickEndpoint});
+    auto step = preparePlayerMotionStep(session);
+    step.target = {-1.0};
+    playerWorker.request(std::move(step));
     session.controls.heldKeys.reset();
     queuePlanetSurfaceMotion(session, session.liveOriginNanoseconds + 1, session.explorer);
     if (!collectPlayerStep(session) || !session.playerMotionFailed || !playerStopped(session) ||
