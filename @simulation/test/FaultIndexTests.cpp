@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "fault-probe/fn/DescribeFaults.hpp"
 #include "fault-survey/fn/IndexFaults.hpp"
 #include "fault-survey/schema/FaultSurvey.hpp"
 #include "world-grid/fn/Panel.hpp"
@@ -6,6 +7,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <numbers>
 
 namespace derivean::simulation::test {
 namespace {
@@ -123,6 +125,71 @@ void checkTouches(int& failures, const world::WorldGrid& grid) {
                                "Touching the center does not grant ownership");
 }
 
+void checkOpeningAcrossSeam(int& failures, const world::WorldGrid& grid) {
+    FaultSurvey survey;
+    const double angle = std::numbers::pi / 4. - 1.e-6;
+    appendTrace(grid, survey, {std::cos(angle), std::sin(angle), 0.}, {0., 0., 1.}, 40.);
+    auto& trace = survey.traces.front();
+    trace.depthMeters = 30.;
+    trace.openingMeters = 4.;
+    const auto point = world::addVectors(trace.frame.originMeters, world::scaleVector(trace.frame.axes[0], 1.5));
+    const auto cell = world::locateSurfaceCell(grid, point);
+    requireSimulationCondition(failures,
+                               trace.cellIndex / 16 == 0 && cell / 16 == 2 &&
+                                   planet::describeFaultTrace(trace, point, 10.).at("insideOpening"),
+                               "Point on +Y is 0.5 m inside a 4 m opening centred on +X at 10 m depth");
+    const bool built = planet::indexFaults(grid, survey);
+    const auto reading = planet::describeFaults(survey, grid.totalCellCount, cell, point, 10.);
+    requireSimulationCondition(failures,
+                               built && !reading.is_null() && reading.at("traces").size() == 1 &&
+                                   reading.at("traces").at(0).at("insideOpening"),
+                               "Probe finds the opening across the seam away from the centreline");
+
+    // The line traverses +X and +Y below the corner. Only the gap can reach +Z.
+    survey.traces.clear();
+    appendTrace(grid, survey, {1., 1., 1. - 1.e-6}, {1., -1., 0.}, 40.);
+    survey.traces.front().openingMeters = 4.;
+    requireSimulationCondition(failures,
+                               planet::indexFaults(grid, survey) && survey.tracesByCell[15].size() == 1 &&
+                                   survey.tracesByCell[47].size() == 1 && survey.tracesByCell[79].size() == 1,
+                               "Opening crosses the cube corner onto a third panel");
+    survey.traces.front().openingMeters = .5;
+    requireSimulationCondition(failures, planet::indexFaults(grid, survey) && survey.tracesByCell[79].empty(),
+                               "Narrowing the opening removes the third panel");
+}
+
+void checkWallOverlap(int& failures) {
+    const auto grid = world::buildWorldGrid(6, std::array{1.e6, 2.e6}, 1.e6);
+    if (!grid) {
+        requireSimulationCondition(failures, false, "Six by six panel fixture");
+        return;
+    }
+    FaultSurvey survey;
+    const auto append = [&](double opening, double strikeSlip, double verticalSlip) {
+        appendTrace(*grid, survey, {1., 0., 0.}, {0., 0., 1.}, 1.6e6);
+        auto& trace = survey.traces.back();
+        trace.openingMeters = opening;
+        trace.strikeSlipMeters = strikeSlip;
+        trace.verticalSlipMeters = verticalSlip;
+    };
+    append(1.6e6, 0., 0.);
+    append(1.6e6, -1.4e6, 499.);
+    append(1.6e6, 1.6e6, 0.);
+    append(1.6e6, 0., -500.);
+    append(0., 0., 0.);
+    // The outermost internal cut is tan(pi/6) < 0.8, the innermost
+    // tan(pi/12) > 0.1. Cell 7 is wholly inside the first gap, off its line.
+    const std::vector<std::uint32_t> all{0, 1, 2, 3, 4}, both{0, 1}, full{0}, none{};
+    bool matches = planet::indexFaults(*grid, survey);
+    for (unsigned cell = 0; matches && cell < grid->totalCellCount; ++cell) {
+        const bool line = cell % 6 == 2 || cell % 6 == 3;
+        const bool shortOverlap = cell / 6 == 2 || cell / 6 == 3;
+        const auto& expected = cell >= 36 ? none : line ? all : shortOverlap ? both : full;
+        matches = survey.tracesByCell[cell] == expected;
+    }
+    requireSimulationCondition(failures, matches, "Exact footprint in marker order for partial, lost and zero gaps");
+}
+
 void checkRebuild(int& failures, const world::WorldGrid& grid) {
     FaultSurvey survey;
     checkAllPairs(failures, grid, survey);
@@ -172,7 +239,9 @@ int runFaultIndexTests() {
     requireSimulationCondition(failures, grid != nullptr, "Four by four panel fixture");
     if (grid) {
         checkTouches(failures, *grid);
+        checkOpeningAcrossSeam(failures, *grid);
         checkRebuild(failures, *grid);
+        checkWallOverlap(failures);
     }
     return failures;
 }
