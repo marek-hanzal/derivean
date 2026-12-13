@@ -8,8 +8,11 @@
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "world-grid/fn/Panel.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <numbers>
@@ -51,20 +54,71 @@ bool reanchorSurfaceExplorer(SurfaceExplorer& explorer, double radiusMeters, con
     return true;
 }
 
-bool acceptSurfaceStep(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief,
-                       const SurfacePlayerCollisionResult& resolved) noexcept {
-    auto candidate = explorer;
+// A blocked chart cut is a line in the outgoing gnomonic chart (Putman & Lin, §3.1).
+// Across panels it bisects the panel normals. Within a panel it bisects the projected
+// centre angles in each changing axis. At a corner both cuts can constrain motion.
+[[nodiscard]] std::array<glm::dvec2, 2> chartSlideVelocities(const SurfaceExplorer& from, const SurfaceExplorer& to,
+                                                             glm::dvec2 velocity) noexcept {
+    const auto axes = [](glm::dvec3 up) {
+        return world::frameAxes(world::dominantPanel({up.x, up.y, up.z}));
+    };
+    const auto axisVector = [](int axis) {
+        glm::dvec3 vector{0.};
+        vector[std::abs(axis) - 1] = axis > 0 ? 1. : -1.;
+        return vector;
+    };
+    const auto slide = [&](glm::dvec3 normal) {
+        const auto tangent = glm::normalize(glm::dvec2{glm::dot(normal, from.south), -glm::dot(normal, from.east)});
+        return glm::dot(velocity, tangent) * tangent;
+    };
+    const auto first = axes(from.up);
+    const auto last = axes(to.up);
+    if (first != last) {
+        return {slide(axisVector(first[2]) - axisVector(last[2])), glm::dvec2{0.}};
+    }
+    const auto along = [&](int axis) {
+        const auto parallel = axisVector(axis);
+        const auto projected = [&](glm::dvec3 up) {
+            return glm::normalize(up - glm::dot(up, parallel) * parallel);
+        };
+        return slide(projected(from.up) - projected(to.up));
+    };
+    return {from.surfaceGridOriginCells.x != to.surfaceGridOriginCells.x ? along(first[1]) : glm::dvec2{0.},
+            from.surfaceGridOriginCells.y != to.surfaceGridOriginCells.y ? along(first[0]) : glm::dvec2{0.}};
+}
+
+bool resolveSurfaceStep(const SurfaceExplorer& explorer, SurfaceExplorer& candidate, double radiusMeters,
+                        const SurfaceRelief* relief, double startFeetMeters, bool jumping,
+                        const SurfacePlayerCollisionResult& resolved) noexcept {
+    candidate = explorer;
     candidate.chartMeters = {resolved.feetMeters.x, resolved.feetMeters.z};
     candidate.radialVelocityMetersPerSecond = resolved.verticalMetersPerSecond;
     const bool changed = reanchorSurfaceExplorer(candidate, radiusMeters, relief);
-    // Two tangent lattices can sample opposite sides of a sharp wall. A successful sweep in
-    // the outgoing chart cannot grant a jump through a roof in the receiving chart.
     const bool crossing = changed && hasDetailedTerrain(relief);
-    if (crossing && !fitsSurfaceFootprint(candidate, radiusMeters, *relief, resolved.feetMeters.y)) {
-        return false;
+    double feet = resolved.feetMeters.y;
+    if (crossing) {
+        const double fitted = fitSurfaceFootprintMeters(candidate, radiusMeters, *relief, feet);
+        if (std::abs(fitted - feet) > surfacePlayerContactToleranceMeters) {
+            // The outgoing sweep may finish just short of a stair which the new lattice already
+            // touches. Spend only the unused part of Jolt's grounded step at this same position.
+            constexpr double limit =
+                maximumWalkingStepLayers * surfaceVoxelHeightMeters + surfacePlayerContactToleranceMeters;
+            if (explorer.flying || jumping || explorer.radialVelocityMetersPerSecond != 0. || !resolved.onGround ||
+                fitted < feet || fitted - std::min(startFeetMeters, feet) > limit) {
+                return false;
+            }
+            // The lift is shorter than the body, so the two overlapping cylinders cover its
+            // entire vertical sweep. A ceiling in either chart must leave the raised cylinder free.
+            static_assert(limit < surfacePlayerClearanceMeters);
+            auto outgoing = explorer;
+            outgoing.chartMeters = {resolved.feetMeters.x, resolved.feetMeters.z};
+            if (!fitsSurfaceFootprint(outgoing, radiusMeters, *relief, fitted)) {
+                return false;
+            }
+            feet = fitted;
+        }
     }
-    applySurfaceContact(candidate, radiusMeters, relief, resolved.feetMeters.y, changed && !crossing);
-    explorer = candidate;
+    applySurfaceContact(candidate, radiusMeters, relief, feet, changed && !crossing);
     return true;
 }
 
@@ -153,20 +207,32 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
         remaining -= step;
         const auto feet =
             glm::dvec3{explorer.chartMeters.x, groundElevation + explorer.altitudeMeters, explorer.chartMeters.y};
-        auto resolved =
-            collision.move(explorer, relief, radiusMeters, feet, {projectedVelocity.x, 0.0, projectedVelocity.y},
-                           radialMotion, verticalSpeed, motion.jump, surfaceGravityMetersPerSecondSquared, step);
-        if (!acceptSurfaceStep(explorer, radiusMeters, relief, resolved)) {
-            // Keep gravity, jump and vertical flight while blocked. Pitch lift needs forward travel.
-            resolved = collision.move(explorer, relief, radiusMeters, feet, {}, 0., verticalSpeed, motion.jump,
-                                      surfaceGravityMetersPerSecondSquared, step);
-            if (!acceptSurfaceStep(explorer, radiusMeters, relief, resolved)) {
+        SurfaceExplorer candidate;
+        SurfacePlayerCollisionResult resolved;
+        const auto attempt = [&](glm::dvec2 velocity, double pitchSpeed) {
+            resolved = collision.move(explorer, relief, radiusMeters, feet, {velocity.x, 0., velocity.y}, pitchSpeed,
+                                      verticalSpeed, motion.jump, surfaceGravityMetersPerSecondSquared, step);
+            return resolveSurfaceStep(explorer, candidate, radiusMeters, relief, feet.y, motion.jump, resolved);
+        };
+        if (!attempt(projectedVelocity, radialMotion)) {
+            const double speedSquared = glm::dot(projectedVelocity, projectedVelocity);
+            const auto slide = [&](glm::dvec2 velocity) {
+                if (speedSquared == 0. || glm::length(velocity) * step <= world::projectionRoundoff * radiusMeters) {
+                    return false;
+                }
+                // Jolt applies pitch in proportion to travel along the original command.
+                const double fraction = std::clamp(glm::dot(velocity, projectedVelocity) / speedSquared, 0., 1.);
+                return attempt(velocity, radialMotion * fraction);
+            };
+            const auto directions = chartSlideVelocities(explorer, candidate, projectedVelocity);
+            if (!slide(directions[0]) && !slide(directions[1]) && !attempt({}, 0.)) {
                 // Even a vertical sweep can slide sideways into the blocked footprint.
                 explorer.radialVelocityMetersPerSecond = 0.;
                 motion.jump = false;
                 continue;
             }
         }
+        explorer = candidate;
         // Crossing a higher floor in level flight must not lose height to a contact tolerance.
         const bool landing = !explorer.flying || (resolved.onGround && resolved.feetMeters.y < feet.y);
         explorer.altitudeMeters = landing && explorer.radialVelocityMetersPerSecond == 0.0 &&

@@ -1,25 +1,15 @@
 #pragma once
 
+#include "SurfaceChartContactChecks.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
-#include "planet/constant/PlanetConstants.hpp"
-#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
-#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
-#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
-#include "world-terrain/fn/BuildTerrain.hpp"
 
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <glm/geometric.hpp>
-#include <stdexcept>
-#include <utility>
-#include <vector>
 
 namespace derivean::engine::test::surfaceChart {
 
-using namespace surfaceExplorer;
-constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
 // Allow a few binary64 ulps at the planet radius for rotations and normalizations.
 constexpr double positionToleranceMeters = 1.e-8;
 constexpr double directionTolerance = 1.e-12;
@@ -31,20 +21,6 @@ inline glm::dvec3 geographic(double latitude, double longitude) {
 
 inline glm::dvec3 look(const SurfaceExplorer& explorer) {
     return surfaceDirectionToWorld(explorer, readSurfaceExplorerView(explorer, radius).look);
-}
-
-inline SurfaceRelief terrain(std::vector<world::TerrainRift> rifts = {}) {
-    const auto grid = world::buildWorldGrid(4, std::array{radius * .5, radius, radius + 100.}, radius);
-    if (!grid) {
-        throw std::runtime_error("Cannot build chart test grid");
-    }
-    auto planetary = buildPlanetarySurfaceRelief(grid);
-    planetary.terrain = world::buildTerrain(*grid, {}, std::move(rifts));
-    if (!planetary.terrain) {
-        throw std::runtime_error("Cannot build chart test terrain");
-    }
-    refreshPlanetarySurfaceReliefBounds(planetary);
-    return {.planetaryCells = std::move(planetary)};
 }
 
 inline bool sameColumn(const SurfaceExplorer& explorer, const SurfaceExplorer& expected, glm::dvec3 target) {
@@ -109,19 +85,6 @@ inline bool arrivals(const SurfaceRelief& relief, SurfacePlayerCollision& collis
     return true;
 }
 
-// Cross from the north pole's chart towards 90° east. Adjacent geographic bases turn by a quarter turn.
-inline glm::dvec3 route(double meters) {
-    return glm::normalize(glm::dvec3{700., radius, -meters});
-}
-
-inline SurfaceExplorer approach(double meters, const SurfaceRelief& relief) {
-    auto traveler = placeSurfaceExplorer(route(meters));
-    traveler.pitchRadians = 0.;
-    traveler.yawRadians = std::atan2(-traveler.east.z, traveler.south.z);
-    settleSurfaceLanding(traveler, radius, relief);
-    return traveler;
-}
-
 inline bool crossWithQueuedInput(const SurfaceRelief& relief, SurfacePlayerCollision& collision, double boundary,
                                  bool flying) {
     auto traveler = approach(boundary - .02, relief);
@@ -162,72 +125,6 @@ inline bool crossWithQueuedInput(const SurfaceRelief& relief, SurfacePlayerColli
     return false;
 }
 
-inline world::Vector3Double vector(glm::dvec3 value) {
-    return {value.x, value.y, value.z};
-}
-
-inline bool coveredCrossing(SurfacePlayerCollision& collision, double boundary) {
-    // Tighten the mouth around an occupied floor, then walk along the strike through the chart cut.
-    const auto center = glm::normalize(route(boundary) + glm::dvec3{1. / radius, 0., 0.});
-    const auto normal = glm::normalize(glm::cross(glm::dvec3{0., 0., -1.}, center));
-    const auto profile = [&](double mouth) {
-        return terrain(
-            {{.frame = {vector(radius * center), {vector(normal), vector(glm::cross(center, normal)), vector(center)}},
-              .halfLengthMeters = 15.,
-              .halfMouthMeters = mouth,
-              .halfBaseMeters = 3.,
-              .overlapMeters = 6.,
-              .flankWidthMeters = 50.}});
-    };
-    const auto open = profile(2.), narrowed = profile(.25);
-    auto traveler = approach(boundary - .02, open);
-    const auto start = traveler;
-    reconcileSurfaceSupport(traveler, radius, open, narrowed);
-    advanceSurfaceExplorer(collision, traveler, {.forward = 1.}, radius, 9.81, 100000., 1. / 128., &narrowed);
-    const auto floor = readSurfaceExplorerGroundElevationMeters(traveler, radius, &narrowed);
-    if (traveler.up != start.up && traveler.insideSurfaceGap && floor == -6. && traveler.altitudeMeters == 0.) {
-        return true;
-    }
-    std::fprintf(stderr, "Covered crossing floor %.17g m, altitude %.17g m, expected -6 and 0 m\n", floor,
-                 traveler.altitudeMeters);
-    return false;
-}
-
-inline bool blockedCrossing(SurfacePlayerCollision& collision, double boundary) {
-    // The lip 31 cm beyond this cut misses the outgoing footprint but intersects the receiving one.
-    // The same 2 cm horizontal flight must not lift the player across the four-metre step.
-    const auto center = route(boundary + .31);
-    const auto strike = glm::normalize(glm::cross(center, glm::dvec3{0., 0., -1.}));
-    const auto rock = terrain(
-        {{.frame = {vector(radius * center), {vector(glm::cross(strike, center)), vector(strike), vector(center)}},
-          .halfLengthMeters = 15.,
-          .halfStepMeters = 2.,
-          .flankWidthMeters = 50.}});
-    auto traveler = approach(boundary - .01, rock);
-    traveler.flying = true;
-    const auto feet = [&](const SurfaceExplorer& pose) {
-        return readSurfaceExplorerGroundElevationMeters(pose, radius, &rock) + pose.altitudeMeters;
-    };
-    const auto start = traveler;
-    const auto across = approach(boundary + .01, rock);
-    const auto fly = [&] {
-        advanceSurfaceExplorer(collision, traveler, {.forward = 1.}, radius, 9.81, 100000., .02 / flightMetersPerSecond,
-                               &rock);
-    };
-    fly();
-    const double stopped = feet(traveler);
-    const bool blocked = traveler.chartMeters == start.chartMeters && traveler.up == start.up;
-    traveler.altitudeMeters += 5.;
-    fly();
-    if (feet(start) == -2. && feet(across) == 2. && blocked && stopped == -2. && traveler.up == across.up &&
-        feet(traveler) == 3.) {
-        return true;
-    }
-    std::fprintf(stderr, "Seam contact at %.17g m, feet %.17g/%.17g/%.17g/%.17g m, expected -2/2/-2/3 m\n", boundary,
-                 feet(start), feet(across), stopped, feet(traveler));
-    return false;
-}
-
 } // namespace derivean::engine::test::surfaceChart
 
 namespace derivean::engine::test {
@@ -243,8 +140,7 @@ inline bool verifySurfaceChart() {
         (approach(middle, relief).up == polar.up ? lower : upper) = middle;
     }
     return arrivals(relief, collision) && crossWithQueuedInput(relief, collision, upper, false) &&
-           crossWithQueuedInput(relief, collision, upper, true) && blockedCrossing(collision, upper) &&
-           coveredCrossing(collision, upper);
+           crossWithQueuedInput(relief, collision, upper, true) && verifyChartContacts(collision, upper);
 }
 
 } // namespace derivean::engine::test

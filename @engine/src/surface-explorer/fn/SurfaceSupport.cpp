@@ -184,9 +184,14 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
     }
 }
 
+double fitSurfaceFootprintMeters(const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief,
+                                 double feetElevationMeters) noexcept {
+    return fitFeetMeters(explorer, radiusMeters, relief, feetElevationMeters);
+}
+
 bool fitsSurfaceFootprint(const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief,
                           double feetElevationMeters) noexcept {
-    const double fitted = fitFeetMeters(explorer, radiusMeters, relief, feetElevationMeters);
+    const double fitted = fitSurfaceFootprintMeters(explorer, radiusMeters, relief, feetElevationMeters);
     return std::abs(fitted - feetElevationMeters) <= surfacePlayerContactToleranceMeters;
 }
 
@@ -196,7 +201,7 @@ void applySurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const S
                                : SurfaceVoxelColumn{};
     double fitted = feetElevationMeters;
     if (refitFootprint && relief) {
-        fitted = fitFeetMeters(explorer, radiusMeters, *relief, feetElevationMeters);
+        fitted = fitSurfaceFootprintMeters(explorer, radiusMeters, *relief, feetElevationMeters);
     } else if (hasSurfaceGap(column) && fitted < column.ceilingLayer * surfaceVoxelHeightMeters) {
         // The swept contact permits a small penetration. Keep the published head on the free side.
         fitted = std::min(fitted, highestFeetInGapMeters(column));
