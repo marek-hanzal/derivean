@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 namespace derivean::simulation::transfer::detail {
 namespace {
@@ -121,11 +122,47 @@ double relativeMomentum(double momentum, double mass, double frameMomentum, doub
     }
     return std::fma(-mass, velocity, momentum) - correction;
 }
+
+world::Vector3Double relativeMomentum(const StockChange& change, const TransferAmount& amount, double mass) {
+    const auto frame = change.frameMomentum;
+    const auto momentum = amount.momentumKilogramMetersPerSecond;
+    return {relativeMomentum(momentum.coordinateX, mass, frame.coordinateX, change.frameKilograms),
+            relativeMomentum(momentum.coordinateY, mass, frame.coordinateY, change.frameKilograms),
+            relativeMomentum(momentum.coordinateZ, mass, frame.coordinateZ, change.frameKilograms)};
+}
 } // namespace
 
 void addAmount(TransferSums& sums, const TransferAmount& amount, double direction) {
     addInventory(sums, amount, direction);
     world::accumulate(sums.kineticEnergy, direction * kineticEnergyJoules(amount));
+}
+
+void considerArrival(StockChange& change, const TransferAmount& initial, const TransferAmount& parcel) {
+    // Mass withdrawals already have kinetic terms in the initial frame. For a receiving stock
+    // use its own frame unless a heavier parcel arrives, to avoid subtracting two bulk energies.
+    const auto initialMass = world::componentMassKilograms(initial.components);
+    const auto mass = world::componentMassKilograms(parcel.components);
+    if (mass <= initialMass || std::ranges::any_of(change.amounts.components, [](const auto& component) {
+            return component.second.sum < 0;
+        })) {
+        return;
+    }
+    const auto momentum = parcel.momentumKilogramMetersPerSecond;
+    const auto frame = change.frameMomentum;
+    if (std::tie(mass, momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ) <=
+        std::tie(change.frameKilograms, frame.coordinateX, frame.coordinateY, frame.coordinateZ)) {
+        return;
+    }
+    change.frameKilograms = mass;
+    change.frameMomentum = momentum;
+    if (initialMass > 0) {
+        // Only the initial stock contributes so far. Re-express it in the chosen parcel frame.
+        const auto local = relativeMomentum(change, initial, initialMass);
+        change.relativeMomentumX = {local.coordinateX};
+        change.relativeMomentumY = {local.coordinateY};
+        change.relativeMomentumZ = {local.coordinateZ};
+        change.amounts.kineticEnergy = {kineticEnergy(initialMass, local)};
+    }
 }
 
 void addChange(StockChange& change, const TransferAmount& initial, const TransferAmount& amount, double direction) {
@@ -141,12 +178,7 @@ void addChange(StockChange& change, const TransferAmount& initial, const Transfe
         change.frameMomentum =
             initialMass > 0 ? initial.momentumKilogramMetersPerSecond : amount.momentumKilogramMetersPerSecond;
     }
-    const auto frame = change.frameMomentum;
-    const auto momentum = amount.momentumKilogramMetersPerSecond;
-    const world::Vector3Double local{
-        relativeMomentum(momentum.coordinateX, mass, frame.coordinateX, change.frameKilograms),
-        relativeMomentum(momentum.coordinateY, mass, frame.coordinateY, change.frameKilograms),
-        relativeMomentum(momentum.coordinateZ, mass, frame.coordinateZ, change.frameKilograms)};
+    const auto local = relativeMomentum(change, amount, mass);
     world::accumulate(change.relativeMomentumX, direction * local.coordinateX);
     world::accumulate(change.relativeMomentumY, direction * local.coordinateY);
     world::accumulate(change.relativeMomentumZ, direction * local.coordinateZ);
@@ -177,8 +209,8 @@ std::expected<TransferAmount, std::string> changedAmount(const TransferAmount& i
         return std::unexpected("unrepresentable stock momentum change");
     }
     updated.momentumKilogramMetersPerSecond = momentum;
-    // In the stock frame K starts at zero. The common translation cancels by mass and momentum
-    // conservation. U' = U + sum(signed parcel energies in this frame) - K' in this frame.
+    // The common translation cancels by mass and momentum conservation. All kinetic terms
+    // use the same local frame: U' = U + K + sum(signed parcel energies) - K'.
     auto energy = change.internalEnergy;
     world::accumulate(energy, change.kineticEnergy.sum);
     world::accumulate(energy, change.kineticEnergy.remainder);
