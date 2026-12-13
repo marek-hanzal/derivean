@@ -7,6 +7,7 @@
 #include "planet-session/schema/ProbedPlanetCell.hpp"
 #include "planet-surface-astronomy/schema/SurfaceSkyObservation.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
+#include "thermal-history/schema/ThermalBudget.hpp"
 #include "time/schema/SimulationClock.hpp"
 #include "world-grid/schema/WorldGrid.hpp"
 
@@ -25,6 +26,7 @@ struct PlanetMcpStateInput {
     const ProbedPlanetCell& probedCell;
     const world::WorldGrid& grid;
     const simulation::planet::PlanetMaterials& materials;
+    const simulation::planet::ThermalBudget& thermalBudget;
     std::optional<double> solarEnergyIntervalSeconds{};
     PlanetLaunchMode launchMode = PlanetLaunchMode::Player;
     PlanetSessionStage sessionStage = PlanetSessionStage::Generating;

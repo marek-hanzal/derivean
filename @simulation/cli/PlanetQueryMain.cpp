@@ -25,6 +25,8 @@ Defaults to seed 42, cell 0 at the surface and time zero.
 A checkpoint supplies the seed and starting time. Omit --at to inspect that instant.
 Save writes the final confirmed planet after all requested operations succeed.
 Depth is positive inward and negative above the surface. The outer interval owns each internal spherical boundary.
+thermalBudget reports cumulative absorbed mean sunlight, emission, radiogenic heat and net input in joules.
+The exact terms use signed hexadecimal 128-bit wholeJoules plus fractionalCounts times 2^-fractionBits.
 volume.materialProfile reports owner portions, density in kg/m³ and point specific internal energy in J/kg.
 For a single known material, specificEnergyDeviationJoulesPerKilogram is the signed point energy
 difference from the material's initial mean, in J/kg.

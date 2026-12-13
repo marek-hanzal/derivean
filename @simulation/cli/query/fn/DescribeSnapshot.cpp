@@ -1,6 +1,7 @@
 #include "query/fn/DescribeSnapshot.hpp"
 
 #include "planet-probe/fn/DescribeFrame.hpp"
+#include "planet-probe/fn/DescribeThermalBudget.hpp"
 #include "planet-probe/fn/DescribeVolume.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 
@@ -22,6 +23,7 @@ nlohmann::json describeSnapshot(const planet::PlanetState& state, const PlanetQu
     const auto& interval = state.incidentSolarEnergy;
     return {
         {"seed", std::to_string(state.configuration.seed)},
+        {"thermalBudget", planet::describeThermalBudget(state.thermal.budget)},
         {"snapshotRevision", revision},
         {"observedClock", {{"epochSeconds", state.clock.epochSeconds}, {"localSeconds", state.clock.localSeconds}}},
         {"totalCellCount", grid.totalCellCount},

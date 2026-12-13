@@ -5,6 +5,7 @@
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
+#include "planet-probe/fn/DescribeThermalBudget.hpp"
 #include "planet-probe/fn/DescribeVolume.hpp"
 #include "planet-session/fn/PlanetSessionStageName.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
@@ -49,6 +50,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"completedTicks", input.completedTicks},
         {"pendingStepProgressFraction", input.pendingStepProgressFraction},
         {"seed", std::to_string(input.seed)},
+        {"thermalBudget", simulation::planet::describeThermalBudget(input.thermalBudget)},
         {"cellCount", input.grid.totalCellCount},
         {"planetRadiusMeters", input.grid.planetRadiusMeters},
         {"outerRadiusMeters", input.grid.outerRadiusMeters},

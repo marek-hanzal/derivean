@@ -49,6 +49,9 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "incident solar irradiance (W/m²) and energy (J/m²) integrated over the last committed interval "
             "before eclipses. Energy and solarEnergyIntervalSeconds are null at initialization, "
             "on reset and after steps longer than one mean solar day measured at the start of the step. "
+            "thermalBudget tracks cumulative absorbed annual-mean sunlight, emission, radiogenic heat and net input "
+            "in joules from the start, including long steps. Its exact wholeJoules are signed 128-bit hexadecimal "
+            "floors with a nonnegative fractionalCounts tail scaled by 2^-fractionBits. "
             "probedCell.materialProfile, probedCell.voxel and probedCell.hydrostatics use the selected cell center "
             "and map depth. The radial hydrostatic reference is omitted when no profile exists. "
             "An unavailable material profile means no inventory has been assigned at this point. "
@@ -86,6 +89,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                         .probedCell = *probed,
                         .grid = *session.planetState.grid,
                         .materials = *session.planetState.materials,
+                        .thermalBudget = session.planetState.thermal.budget,
                         .solarEnergyIntervalSeconds = readSolarEnergyIntervalSeconds(session.planetState),
                         .launchMode = session.launchMode,
                         .sessionStage = sessionStage,
