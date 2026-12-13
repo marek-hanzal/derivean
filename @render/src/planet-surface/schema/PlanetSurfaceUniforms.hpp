@@ -18,6 +18,7 @@ struct alignas(16) PlanetSurfaceUniforms {
                                    // Offsets count float4 words.
     EclipseGeometry localEclipseGeometry{};
     std::uint32_t voxelGridVisible = 0U;
+    std::uint32_t gapOffset = 0U;
 };
 
 static_assert(sizeof(PlanetSurfaceUniforms) == 192U);

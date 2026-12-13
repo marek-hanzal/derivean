@@ -206,6 +206,12 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
             uploadSurfaceUniforms();
             SDL_DrawGPUPrimitives(pass, transitionVertexCount, regionalGeometry_.mixedChunkCount, 0U, 0U);
         }
+        if (regionalGeometry_.gapCount != 0U) {
+            surface.surfaceGrid.w = 1U;
+            uploadSurfaceUniforms();
+            // Each face has two base triangles and up to two split edges at a finer neighbor.
+            SDL_DrawGPUPrimitives(pass, 24U, regionalGeometry_.gapCount, 0U, 0U);
+        }
         if (regionalGeometry_.wallCount != 0U) {
             surface.surfaceGrid.w = 2U;
             uploadSurfaceUniforms();

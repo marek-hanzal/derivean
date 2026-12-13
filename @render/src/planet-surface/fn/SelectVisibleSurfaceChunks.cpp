@@ -4,6 +4,7 @@
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,6 +33,9 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
         using engine::surfaceExplorer::surfaceVoxelColumnElevationMeters;
         using engine::surfaceExplorer::surfaceVoxelHeightMeters;
         minimumElevation = maximumElevation = surfaceVoxelColumnElevationMeters(relief->reference);
+        if (engine::surfaceExplorer::hasSurfaceGap(relief->reference)) {
+            minimumElevation = relief->reference.floorLayer * surfaceVoxelHeightMeters;
+        }
         if (relief->planetaryCells &&
             engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
             minimumElevation =
