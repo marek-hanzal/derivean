@@ -148,7 +148,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         }},
     };
     for (const auto* field :
-         {"faults", "hydrostatics", "supportDurationSeconds", "shellThicknessMeters", "silicateStrength"}) {
+         {"faults", "hydrostatics", "plates", "supportDurationSeconds", "shellThicknessMeters", "silicateStrength"}) {
         if (auto reading = volume.find(field); reading != volume.end()) {
             state.at("probedCell")[field] = std::move(*reading);
         }
