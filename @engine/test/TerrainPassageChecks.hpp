@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <numbers>
 #include <vector>
 
 namespace derivean::engine::test {
@@ -125,6 +126,45 @@ inline bool verifyTerrainPassageSide(const surfaceExplorer::SurfaceRelief& relie
            drive({.forward = side}, 256) && drive({.lateral = side}, 48) && drive({.lateral = -side}, 85);
 }
 
+inline bool verifyLevelTileTravel(const surfaceExplorer::SurfaceRelief& terrain, double radiusMeters,
+                                  double gravityMetersPerSecondSquared) {
+    using namespace surfaceExplorer;
+    SurfacePlayerCollision collision;
+    const auto walk = [&](const SurfaceRelief& relief, glm::dvec2 start, double groundMeters, double yawRadians,
+                          glm::dvec2 direction, unsigned steps) {
+        SurfaceExplorer explorer{.chartMeters = start, .yawRadians = yawRadians, .pitchRadians = 0.};
+        settleSurfaceLanding(explorer, radiusMeters, relief);
+        constexpr double seconds = 1. / 128.;
+        for (unsigned step = 1; step <= steps; ++step) {
+            advanceSurfaceExplorer(collision, explorer, {.forward = 1.}, radiusMeters, gravityMetersPerSecondSquared,
+                                   100000., seconds, &relief);
+            // Convert tangent chart travel to the occupied radius. At these sites the remaining
+            // projection error is below a micrometre. A flat join must stay within one contact tolerance.
+            const auto travel = (explorer.chartMeters - start) * (1. + groundMeters / radiusMeters);
+            const auto expected = direction * (walkMetersPerSecond * step * seconds);
+            const double ground = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &relief);
+            if (!(glm::length(travel - expected) <= surfacePlayerContactToleranceMeters && ground == groundMeters &&
+                  explorer.altitudeMeters == 0. && explorer.radialVelocityMetersPerSecond == 0.)) {
+                std::fprintf(stderr,
+                             "Level travel from (%g, %g) m step %u: got (%.9g, %.9g) m, expected (%.9g, %.9g) m, "
+                             "ground %g m (expected %g m), altitude %g m, vertical speed %g m/s\n",
+                             start.x, start.y, step, travel.x, travel.y, expected.x, expected.y, ground, groundMeters,
+                             explorer.altitudeMeters, explorer.radialVelocityMetersPerSecond);
+                return false;
+            }
+        }
+        return true;
+    };
+
+    // The 1 s eastward walk at the measured ground elevation of seed 42, cell 2681.
+    const SurfaceRelief flat{.reference = makeSurfaceVoxelColumn(34.125)};
+    // Outside the closed end, the tile bordering the rift has a mixed halo. At 502 m
+    // its level floor meets a uniform tile. Cross that join in both directions.
+    return walk(flat, {0., 0.}, 34.125, std::numbers::pi / 2., {1., 0.}, 128) &&
+           walk(terrain, {2.75, 501.}, 0., std::numbers::pi, {0., 1.}, 64) &&
+           walk(terrain, {2.75, 503.}, 0., 0., {0., -1.}, 64);
+}
+
 inline bool verifyTerrainPassage(double radiusMeters, double gravityMetersPerSecondSquared) {
     using namespace surfaceExplorer;
     const auto grid =
@@ -146,7 +186,8 @@ inline bool verifyTerrainPassage(double radiusMeters, double gravityMetersPerSec
     planetary.minimumTopLayer = makeSurfaceVoxelColumn(planetary.terrain->minimumHeightMeters).topLayer;
     planetary.maximumTopLayer = makeSurfaceVoxelColumn(planetary.terrain->maximumHeightMeters).topLayer;
     planetary.isUniformElevation = false;
-    return verifyTerrainPassageSide(relief, radiusMeters, gravityMetersPerSecondSquared, -1.) &&
+    return verifyLevelTileTravel(relief, radiusMeters, gravityMetersPerSecondSquared) &&
+           verifyTerrainPassageSide(relief, radiusMeters, gravityMetersPerSecondSquared, -1.) &&
            verifyTerrainPassageSide(relief, radiusMeters, gravityMetersPerSecondSquared, 1.);
 }
 
