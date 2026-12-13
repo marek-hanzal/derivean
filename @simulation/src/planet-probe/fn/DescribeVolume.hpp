@@ -4,6 +4,7 @@
 #include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
+#include "silicate-sample/fn/SampleSilicate.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-face/fn/FaceParts.hpp"
 #include "world-volume/fn/Partition.hpp"
@@ -83,6 +84,12 @@ namespace derivean::simulation::planet {
         const auto hydrostatics = sampleHydrostaticProfile(*materials.hydrostaticProfile, radiusMeters);
         if (!hydrostatics) {
             return nullptr;
+        }
+        if (const auto silicate = sampleSilicate(inventory, center, hydrostatics->pressurePascals)) {
+            volume.at("materialProfile")["silicate"] = {{"temperatureKelvin", silicate->temperatureKelvin},
+                                                        {"meltMassFraction", silicate->meltMassFraction},
+                                                        {"solidusKelvin", silicate->solidusKelvin},
+                                                        {"liquidusKelvin", silicate->liquidusKelvin}};
         }
         volume["hydrostatics"] = {
             {"enclosedMassKilograms", hydrostatics->enclosedMassKilograms},

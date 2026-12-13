@@ -29,6 +29,9 @@ volume.materialProfile reports owner portions, density in kg/m³ and point speci
 For a single known material, specificEnergyDeviationJoulesPerKilogram is the signed point energy
 difference from the material's initial mean, in J/kg.
 Empty has zero density. Unavailable omits density. Both omit specific energy and its deviation.
+volume.materialProfile.silicate is present only for known dry silicate at the probe point
+with hydrostatic pressure in [0, 140] GPa. It reports temperatureKelvin and meltMassFraction
+(0 to 1), mass-weighted after evaluating each portion, plus local solidusKelvin and liquidusKelvin.
 volume.hydrostatics gives enclosedMassKilograms, gravityMetersPerSecondSquared (magnitude),
 pressurePascals and referenceDensityKilogramsPerCubicMeter when a radial reference exists.
 At and above the surface pressure and reference density vanish. Gravity still acts in empty space.
