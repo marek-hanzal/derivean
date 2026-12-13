@@ -132,8 +132,13 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
     if (!sample) {
         return {};
     }
-    return materialWithinView(materialAt(inventory, displacedOwner(inventory, sample->address, radius)),
-                              positionMeters);
+    const auto& root = sample->address;
+    if (surfaceSide(*inventory.grid, root) &&
+        !validColumnDisplacements(inventory,
+                                  surfaceIndex(inventory.grid->panelWidth, root.block, root.root[0], root.root[1]))) {
+        return {};
+    }
+    return materialWithinView(materialAt(inventory, displacedOwner(inventory, root, radius)), positionMeters);
 }
 
 MaterialRegion materialWithinView(const MaterialView& view, Vector3Double positionMeters) {

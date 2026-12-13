@@ -6,38 +6,106 @@
 #include <cmath>
 
 namespace derivean::world {
+namespace {
 
-bool validSurfaceDisplacements(const MaterialInventory& inventory) {
-    const auto& shifts = inventory.surfaceDisplacementsMeters;
-    if (shifts.empty()) {
-        return true;
-    }
-    if (!inventory.grid || shifts.size() != inventory.grid->totalCellCount) {
-        return false;
+bool validWidths(const MaterialInventory& inventory) {
+    const auto count = inventory.grid->totalCellCount;
+    return (inventory.surfaceDisplacementsMeters.empty() || inventory.surfaceDisplacementsMeters.size() == count) &&
+           (inventory.basalDisplacementsMeters.empty() || inventory.basalDisplacementsMeters.size() == count);
+}
+
+std::optional<std::size_t> surfaceFace(const MaterialInventory& inventory) {
+    if (!inventory.grid || !validWidths(inventory)) {
+        return {};
     }
     const auto& grid = *inventory.grid;
     const auto& radii = grid.sphericalRadiiMeters;
     const auto surface = std::ranges::find(radii, grid.planetRadiusMeters);
-    if (surface == radii.begin() || surface == radii.end() || std::next(surface) == radii.end()) {
+    if (surface == radii.end() || std::next(surface) == radii.end() ||
+        surface - radii.begin() < (inventory.basalDisplacementsMeters.empty() ? 1 : 2)) {
+        return {};
+    }
+    return surface - radii.begin();
+}
+
+bool validColumn(const MaterialInventory& inventory, std::size_t surface, std::size_t column) {
+    const auto& grid = *inventory.grid;
+    const auto& radii = grid.sphericalRadiiMeters;
+    const double shift = surfaceDisplacementMeters(inventory, column);
+    const double top = radii[surface] + shift;
+    if (!inventory.basalDisplacementsMeters.empty()) {
+        // Compare rounded world coordinates. Only these two faces may move.
+        const double base = radii[surface - 1] + basalDisplacementMeters(inventory, column);
+        return radii[surface - 2] < base && base < top && top < radii[surface + 1];
+    }
+    if (!(top > radii.front() && top < radii.back())) {
         return false;
     }
-    for (double shift : shifts) {
-        if (!std::isfinite(shift) || !(*surface + shift > radii.front() && *surface + shift < radii.back())) {
-            return false;
-        }
-        // Reject faces that would coincide after rounding to world coordinates.
-        if (2. * std::abs(shift) >= std::min(*surface - radii.front(), radii.back() - *surface)) {
-            double previous = radii.front();
-            for (std::size_t index = 1; index < radii.size(); ++index) {
-                const double current = radii[index] + faceDisplacementMeters(grid, radii[index], shift);
-                if (!(current > previous)) {
-                    return false;
-                }
-                previous = current;
+    // A single large displacement can contract several reference intervals.
+    if (2. * std::abs(shift) >=
+        std::min(grid.planetRadiusMeters - radii.front(), radii.back() - grid.planetRadiusMeters)) {
+        double previous = radii.front();
+        for (std::size_t index = 1; index < radii.size(); ++index) {
+            const double current = radii[index] + faceDisplacementMeters(grid, radii[index], shift);
+            if (!(current > previous)) {
+                return false;
             }
+            previous = current;
         }
     }
     return true;
+}
+
+std::optional<std::size_t> displacedColumn(const MaterialInventory& inventory, const VolumeAddress& root) {
+    if ((inventory.surfaceDisplacementsMeters.empty() && inventory.basalDisplacementsMeters.empty()) ||
+        !inventory.grid || !validWidths(inventory) || !surfaceSide(*inventory.grid, root)) {
+        return {};
+    }
+    return surfaceIndex(inventory.grid->panelWidth, root.block, root.root[0], root.root[1]);
+}
+
+double displacementAtFace(const MaterialInventory& inventory, std::size_t column, std::size_t face) {
+    const auto& grid = *inventory.grid;
+    const auto& radii = grid.sphericalRadiiMeters;
+    const double shift = surfaceDisplacementMeters(inventory, column);
+    if (inventory.basalDisplacementsMeters.empty()) {
+        return faceDisplacementMeters(grid, radii[face], shift);
+    }
+    if (radii[face] == grid.planetRadiusMeters) {
+        return shift;
+    }
+    return face + 1 < radii.size() && radii[face + 1] == grid.planetRadiusMeters
+               ? basalDisplacementMeters(inventory, column)
+               : 0.;
+}
+
+} // namespace
+
+bool validSurfaceDisplacements(const MaterialInventory& inventory) {
+    if (inventory.surfaceDisplacementsMeters.empty() && inventory.basalDisplacementsMeters.empty()) {
+        return true;
+    }
+    const auto surface = surfaceFace(inventory);
+    if (!surface) {
+        return false;
+    }
+    for (std::size_t column = 0; column < inventory.grid->totalCellCount; ++column) {
+        if (!validColumn(inventory, *surface, column)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool validColumnDisplacements(const MaterialInventory& inventory, std::size_t column) {
+    if (!inventory.grid || column >= inventory.grid->totalCellCount) {
+        return false;
+    }
+    if (inventory.surfaceDisplacementsMeters.empty() && inventory.basalDisplacementsMeters.empty()) {
+        return true;
+    }
+    const auto surface = surfaceFace(inventory);
+    return surface && validColumn(inventory, *surface, column);
 }
 
 int surfaceSide(const WorldGrid& grid, const VolumeAddress& root) {
@@ -50,52 +118,43 @@ int surfaceSide(const WorldGrid& grid, const VolumeAddress& root) {
 }
 
 double surfaceDisplacementMeters(const MaterialInventory& inventory, const VolumeAddress& root) {
-    if (!inventory.grid || inventory.surfaceDisplacementsMeters.size() != inventory.grid->totalCellCount ||
-        !surfaceSide(*inventory.grid, root)) {
-        return 0.;
-    }
-    return inventory
-        .surfaceDisplacementsMeters[surfaceIndex(inventory.grid->panelWidth, root.block, root.root[0], root.root[1])];
+    const auto column = displacedColumn(inventory, root);
+    return column ? surfaceDisplacementMeters(inventory, *column) : 0.;
 }
 
 double radialDisplacementMeters(const MaterialInventory& inventory, const VolumeAddress& root, bool outer) {
-    const double shift = surfaceDisplacementMeters(inventory, root);
-    if (!shift) {
-        return 0.;
-    }
-    const auto& grid = *inventory.grid;
-    return faceDisplacementMeters(grid, grid.sphericalRadiiMeters[root.root[2] - grid.transitionIntervals + outer],
-                                  shift);
+    const auto column = displacedColumn(inventory, root);
+    return column ? displacementAtFace(inventory, *column, root.root[2] - inventory.grid->transitionIntervals + outer)
+                  : 0.;
 }
 
 double surfaceVolumeChangeCubicMeters(const MaterialInventory& inventory, const VolumeAddress& root) {
-    const double shift = surfaceDisplacementMeters(inventory, root);
-    if (!shift) {
+    const auto column = displacedColumn(inventory, root);
+    if (!column) {
         return 0.;
     }
     const auto& grid = *inventory.grid;
     const auto interval = root.root[2] - grid.transitionIntervals;
-    const double inner = grid.sphericalRadiiMeters[interval];
-    const double outer = grid.sphericalRadiiMeters[interval + 1];
-    const double innerShift = faceDisplacementMeters(grid, inner, shift);
-    const double outerShift = faceDisplacementMeters(grid, outer, shift);
+    const double innerShift = displacementAtFace(inventory, *column, interval);
+    const double outerShift = displacementAtFace(inventory, *column, interval + 1);
     if (!innerShift && !outerShift) {
         return 0.;
     }
-    const auto index = surfaceIndex(grid.panelWidth, root.block, root.root[0], root.root[1]);
+    const double inner = grid.sphericalRadiiMeters[interval];
+    const double outer = grid.sphericalRadiiMeters[interval + 1];
     const double radius = grid.planetRadiusMeters;
-    const double solidAngle = grid.cellAreasSquareMeters[index] / (radius * radius);
+    const double solidAngle = grid.cellAreasSquareMeters[*column] / (radius * radius);
     return integratedVolumeCubicMeters(solidAngle, outer, outer + outerShift, outerShift) -
            integratedVolumeCubicMeters(solidAngle, inner, inner + innerShift, innerShift);
 }
 
 VolumeAddress displacedOwner(const MaterialInventory& inventory, VolumeAddress root, double radiusMeters) {
-    const double shift = surfaceDisplacementMeters(inventory, root);
-    if (shift) {
+    const auto column = displacedColumn(inventory, root);
+    if (column && (surfaceDisplacementMeters(inventory, *column) || basalDisplacementMeters(inventory, *column))) {
         const auto& grid = *inventory.grid;
         const auto& radii = grid.sphericalRadiiMeters;
         const auto atOrAbove = [&](std::size_t index) {
-            const double displacement = faceDisplacementMeters(grid, radii[index], shift);
+            const double displacement = displacementAtFace(inventory, *column, index);
             // Stationary cuts keep the same rounding convention as sampleVolume.
             if (!displacement) {
                 return radii[index] - radiusMeters <= projectionRoundoff * grid.outerRadiusMeters;
