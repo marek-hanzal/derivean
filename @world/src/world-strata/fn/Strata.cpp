@@ -3,64 +3,12 @@
 #include "world-body/fn/Ownership.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-material/fn/TransportedStock.hpp"
+#include "world-strata/fn/FaceStrata.hpp"
 #include "world-volume/fn/Coordinates.hpp"
-#include "world-volume/fn/SectorVolume.hpp"
 #include "world-volume/fn/Volume.hpp"
-#include <limits>
-#include <numeric>
 
 namespace derivean::world {
 namespace {
-
-// Van Oosterom & Strackee (1983), see docs/credits.md. Both triangles of the
-// projected rectangle have the same unnormalised determinant. Factor it
-// before normalisation so a very thin strip keeps its solid angle.
-double rectangleSolidAngle(const VolumeBounds& bounds) {
-    const auto& lower = bounds.lower;
-    const auto& upper = bounds.upper;
-    const double determinant = (upper[0] - lower[0]) * (upper[1] - lower[1]);
-    const Vector3Double first{lower[0], lower[1], 1.};
-    const Vector3Double opposite{upper[0], upper[1], 1.};
-    const double firstLength = computeVectorLength(first);
-    const double oppositeLength = computeVectorLength(opposite);
-    const auto triangle = [&](Vector3Double corner) {
-        const double denominator =
-            (firstLength * oppositeLength + computeDotProduct(first, opposite)) * computeVectorLength(corner) +
-            computeDotProduct(first, corner) * oppositeLength + computeDotProduct(opposite, corner) * firstLength;
-        return 2. * std::atan2(determinant, denominator);
-    };
-    return triangle({lower[0], upper[1], 1.}) + triangle({upper[0], lower[1], 1.});
-}
-
-// Stop at adjacent representable positions, including a zero-width result
-// when the physical stock is too thin to resolve at the face coordinate.
-double cutPosition(const VolumeBounds& bounds, unsigned side, double volume) {
-    const auto axis = side / 2;
-    const bool positive = side % 2;
-    const double angle = rectangleSolidAngle(bounds);
-    auto slab = bounds;
-    const auto enclosed = [&](double position) {
-        (positive ? slab.lower : slab.upper)[axis] = position;
-        return sectorVolumeCubicMeters(axis == 2 ? angle : rectangleSolidAngle(slab), slab.lower[2], slab.upper[2]);
-    };
-    double near = (positive ? bounds.upper : bounds.lower)[axis];
-    double far = (positive ? bounds.lower : bounds.upper)[axis];
-    for (;;) {
-        const double middle = std::midpoint(near, far);
-        if (middle == near || middle == far) {
-            return std::abs(enclosed(near) - volume) <= std::abs(enclosed(far) - volume) ? near : far;
-        }
-        const auto measure = enclosed(middle);
-        if (measure == volume) {
-            return middle;
-        }
-        if (measure < volume) {
-            near = middle;
-        } else {
-            far = middle;
-        }
-    }
-}
 
 bool validHost(const MaterialView& view) {
     if (!view.inventory || !view.inventory->grid || view.state != MaterialState::Separate || view.portions.empty() ||
@@ -147,35 +95,11 @@ std::optional<std::vector<MaterialStratum>> materialStrata(const MaterialView& v
     if (!validHost(view)) {
         return {};
     }
-    const auto& inventory = *view.inventory;
-    auto remaining = sphericalBounds(inventory, view.owner);
+    auto remaining = sphericalBounds(*view.inventory, view.owner);
     strata.reserve(view.portions.size());
     for (unsigned side : {4u, 5u, 0u, 1u, 2u, 3u}) {
-        const auto initial = remaining;
-        const auto axis = side / 2;
-        double volume = 0.;
-        for (std::size_t ordinal = view.portions.size() - 1; ordinal > 0; --ordinal) {
-            if (view.portions[ordinal].entrySide != side) {
-                continue;
-            }
-            const double support = portionSupportCubicMeters(inventory, {view.owner, ordinal});
-            if (!(support > 0.) || !std::isfinite(support)) {
-                return {};
-            }
-            // Accumulate before rounding the coordinate so adjacent unresolved
-            // portions do not repeatedly discard the same fractional width.
-            volume += support;
-            auto slab = remaining;
-            auto& front = (side % 2 ? remaining.upper : remaining.lower)[axis];
-            const auto position = cutPosition(initial, side, volume);
-            // The panel ray is (across, up, 1). Resolve its displacement
-            // at unit scale even when a component happens to be zero. A
-            // tiny tangent must not occlude the adjacent root's wall.
-            if (axis == 2 || std::abs(position - front) >= std::numeric_limits<double>::epsilon()) {
-                front = position;
-            }
-            (side % 2 ? slab.lower : slab.upper)[axis] = front;
-            strata.push_back({ordinal, slab});
+        if (!appendFaceStrata(view, side, remaining, strata)) {
+            return {};
         }
     }
     strata.push_back({0, remaining});
@@ -197,6 +121,7 @@ std::optional<std::size_t> stratumAtPoint(const MaterialView& view, Vector3Doubl
     // Each cut peels one side from the remaining host. As for grid roots,
     // a point on an internal wall belongs to the greater coordinate.
     const auto axes = frameAxes(view.owner.block);
+    const auto whole = sphericalBounds(*view.inventory, view.owner);
     for (const auto& stratum : *strata) {
         if (!stratum.ordinal) {
             return 0;
@@ -204,7 +129,11 @@ std::optional<std::size_t> stratumAtPoint(const MaterialView& view, Vector3Doubl
         const auto side = view.portions[stratum.ordinal].entrySide;
         const auto axis = side / 2;
         const auto& bounds = stratum.bounds;
-        if (bounds.upper[axis] == bounds.lower[axis]) {
+        // Preserve the root locator's boundary convention. Only radial
+        // cuts internal to this column can exclude an angular donor band.
+        if (bounds.upper[axis] == bounds.lower[axis] || bounds.lower[2] == bounds.upper[2] ||
+            (axis != 2 && ((bounds.lower[2] > whole.lower[2] && radius < bounds.lower[2]) ||
+                           (bounds.upper[2] < whole.upper[2] && radius >= bounds.upper[2])))) {
             continue;
         }
         const auto cut = (side % 2 ? bounds.lower : bounds.upper)[axis];

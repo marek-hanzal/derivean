@@ -1,4 +1,5 @@
 #include "insert-motion/fn/FaceMotion.hpp"
+#include "insert-motion/fn/ReceiverAperture.hpp"
 #include "world-cut/fn/CarriedCut.hpp"
 #include "world-grid/fn/Panel.hpp"
 #include "world-layout/fn/PulseSupport.hpp"
@@ -17,7 +18,7 @@ world::Vector3Double mirror(world::Vector3Double value, world::Vector3Double nor
 }
 
 bool scatter(Pulses& pulses, world::FacePulse transmitted, const InsertSystem& system, const InsertContact& contact,
-             double wall, unsigned remaining) {
+             const InsertBody& receiver, double wall, unsigned remaining) {
     if (!remaining) {
         return false;
     }
@@ -87,6 +88,9 @@ bool scatter(Pulses& pulses, world::FacePulse transmitted, const InsertSystem& s
         cut = world::positionedCut(
             cut, {world::scaleVector(normal, shift), {{{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}}}}, {});
     }
+    if (receiver.cut && !supportedPath(receiver, transmitted)) {
+        return false;
+    }
     pulses.push_back(std::move(transmitted));
     return true;
 }
@@ -94,16 +98,14 @@ bool scatter(Pulses& pulses, world::FacePulse transmitted, const InsertSystem& s
 bool contactPulse(Pulses& pulses, world::FacePulse pulse, const InsertSystem& system, const InsertBody& body,
                   std::size_t host, double wall, unsigned remaining) {
     if (body.cut) {
-        const auto cut = world::positionedCut(*body.cut, {body.cube.centerMeters, body.cube.axes}, pulse.originMeters);
-        std::optional<world::FacePulse> inside;
-        Pulses outside;
-        return world::splitPulse(pulse, cut, outside, inside) &&
-               (!inside || scatter(pulses, std::move(*inside), system, body.contacts.front(), wall, remaining)) &&
-               (outside.empty() ||
-                scatter(pulses, std::move(outside.front()), system, body.contacts.back(), wall, remaining));
+        std::optional<world::FacePulse> first;
+        std::optional<world::FacePulse> second;
+        return receiverAperture(body, pulse, first, second) &&
+               (!first || scatter(pulses, std::move(*first), system, body.contacts.front(), body, wall, remaining)) &&
+               (!second || scatter(pulses, std::move(*second), system, body.contacts.back(), body, wall, remaining));
     }
     const auto contact = std::ranges::find(body.contacts, host, &InsertContact::host);
-    return contact != body.contacts.end() && scatter(pulses, std::move(pulse), system, *contact, wall, remaining);
+    return contact != body.contacts.end() && scatter(pulses, std::move(pulse), system, *contact, body, wall, remaining);
 }
 
 bool encounter(Pulses& pulses, world::FacePulse pulse, const InsertSystem& system, std::size_t host, double start,
@@ -120,7 +122,8 @@ bool encounter(Pulses& pulses, world::FacePulse pulse, const InsertSystem& syste
         const auto& cube = body.cube;
         const auto offset = world::subtractVectors(cube.centerMeters, incoming.originMeters);
         const double wall = world::computeDotProduct(offset, incoming.normal) - .5 * cube.edgeMeters;
-        if (wall < start || wall >= incoming.reachMeters ||
+        if (wall <= 0. || (wall <= start && (!body.cut || wall + cube.edgeMeters <= start)) ||
+            wall >= incoming.reachMeters ||
             world::computeVectorLength(offset) > 2. * incoming.reachMeters + cube.edgeMeters) {
             continue;
         }
@@ -131,6 +134,15 @@ bool encounter(Pulses& pulses, world::FacePulse pulse, const InsertSystem& syste
                 continue;
             }
             std::optional<world::FacePulse> crossing;
+            if (wall <= start) {
+                Pulses outside;
+                if (!world::splitPulse(piece, cube, outside, crossing) ||
+                    (crossing && !supportedPath(body, *crossing))) {
+                    return false;
+                }
+                retained.push_back(std::move(piece));
+                continue;
+            }
             if (!world::splitPulse(std::move(piece), cube, retained, crossing)) {
                 return false;
             }
@@ -157,7 +169,22 @@ bool encounter(Pulses& pulses, world::FacePulse pulse, const InsertSystem& syste
 bool travel(Pulses& pulses, world::FacePulse pulse, double seconds, const InsertSystem& system, std::size_t host) {
     const double distance = pulse.soundSpeedMetersPerSecond * seconds;
     const double start = pulse.innerMeters;
-    if (start + distance >= pulse.reachMeters || !(pulse.outerMeters > start)) {
+    if (!(pulse.outerMeters > start)) {
+        return true;
+    }
+    // A long observation cannot erase a second contact by coarsening
+    // the front before checking the last fully resolved incident slice.
+    if (pulse.outerMeters + distance > pulse.reachMeters && std::ranges::any_of(system.bodies, [](const auto& body) {
+            return body.cut.has_value();
+        })) {
+        auto terminal = pulse;
+        world::translatePulse(terminal, std::max(0., pulse.reachMeters - pulse.outerMeters));
+        Pulses discarded;
+        if (!encounter(discarded, std::move(terminal), system, host, start, 64)) {
+            return false;
+        }
+    }
+    if (start + distance >= pulse.reachMeters) {
         return true;
     }
     // Preserve each characteristic up to one half-width beyond its emitting
@@ -177,6 +204,11 @@ bool travel(Pulses& pulses, world::FacePulse pulse, double seconds, const Insert
     }
     world::translatePulse(pulse, distance);
     pulse.outerMeters = std::min(pulse.reachMeters, pulse.outerMeters);
-    return encounter(pulses, std::move(pulse), system, host, start, 64);
+    const auto prior = pulses.size();
+    if (!encounter(pulses, std::move(pulse), system, host, start, 64)) {
+        pulses.resize(prior);
+        return false;
+    }
+    return true;
 }
 } // namespace derivean::simulation::magma::inserts

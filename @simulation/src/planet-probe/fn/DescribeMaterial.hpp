@@ -72,6 +72,8 @@ namespace derivean::simulation::planet {
     }
     return {{"identifier", std::to_string(portion.identifier)},
             {"entrySide", world::isAdvected(portion) ? nlohmann::json(portion.entrySide) : nlohmann::json(nullptr)},
+            {"entryRadialIndex",
+             portion.entrySide < 4 ? nlohmann::json(portion.entryRadialIndex) : nlohmann::json(nullptr)},
             {"material", identity.name},
             {"version", identity.version},
             {"originEvent", inventory.events.at(portion.originEvent)},

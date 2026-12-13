@@ -15,6 +15,7 @@ constexpr VolumeAddress exterior{0, {1, 1, 4}};
 inline MaterialContribution arriving(VolumeAddress origin, std::uint8_t side, double volumeCubicMeters) {
     auto entry = portion(origin, 1., 2.);
     entry.portion.entrySide = side;
+    entry.portion.entryRadialIndex = side < 4 ? origin.root[2] : 0;
     entry.portion.transportedVolumeCubicMeters = volumeCubicMeters;
     return entry;
 }

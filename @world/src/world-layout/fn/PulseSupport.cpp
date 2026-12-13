@@ -153,4 +153,9 @@ bool splitPulse(const FacePulse& pulse, CarriedCut cut, std::vector<FacePulse>& 
                 std::optional<FacePulse>& inside) {
     return divide(pulse, cut, outside, inside);
 }
+
+bool splitPulse(const FacePulse& pulse, CutPlane cut, std::vector<FacePulse>& outside,
+                std::optional<FacePulse>& inside) {
+    return divide(pulse, cut, outside, inside);
+}
 } // namespace derivean::world

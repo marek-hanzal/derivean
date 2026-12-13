@@ -13,6 +13,9 @@ namespace derivean::world {
                               std::optional<FacePulse>& inside);
 [[nodiscard]] bool splitPulse(const FacePulse& pulse, CarriedCut cut, std::vector<FacePulse>& outside,
                               std::optional<FacePulse>& inside);
+
+[[nodiscard]] bool splitPulse(const FacePulse& pulse, CutPlane cut, std::vector<FacePulse>& outside,
+                              std::optional<FacePulse>& inside);
 [[nodiscard]] FacePulse pulseShare(const FacePulse& pulse, double fraction);
 void translatePulse(FacePulse& pulse, double distanceMeters);
 

@@ -38,8 +38,8 @@ std::optional<world::MaterialBalance> advect(Transport& transport, FlowCell& don
     } else if (found != tails.end()) {
         tails.erase(found);
     }
-    if (amount->mass &&
-        !world::dispatch(donor.stock, exitSide, entrySide, amount->mass, batch.deliveries, first, moved)) {
+    if (amount->mass && !world::dispatch(donor.stock, donor.address, receiver.address, exitSide, entrySide,
+                                         amount->mass, batch.deliveries, first, moved)) {
         return {};
     }
     return moved;

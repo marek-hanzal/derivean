@@ -24,7 +24,7 @@ inline void publishAdvectedMass(Rml::ElementDocument& document, const world::Mat
     for (const auto& portion : view.portions) {
         const double mass = world::massKilograms(portion.balance);
         totalKilograms += mass;
-        if (world::isAdvected(portion)) {
+        if (world::transportedStock(view, portion)) {
             origins[{portion.origin, portion.originEvent}] += mass;
             advectedKilograms += mass;
         }

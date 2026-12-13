@@ -30,7 +30,7 @@ def advected_stocks(portions):
     masses = {}
     for stock in portions.values():
         if stock["entrySide"] is not None:
-            route = (stock["ownerAddress"], stock["entrySide"], stock["originAddress"], stock["originEvent"])
+            route = (stock["ownerAddress"], stock["entrySide"], stock["entryRadialIndex"], stock["originAddress"], stock["originEvent"])
             key = json.dumps(route, sort_keys=True)
             masses[key] = masses.get(key, 0) + quantities(stock)[0]
     return masses

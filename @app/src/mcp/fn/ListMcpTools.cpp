@@ -141,7 +141,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "effectiveViscosityPascalSeconds "
             "and limits of the dry model. specificInternalEnergyJoulesPerKilogram samples "
             "the centre. ownerSpecificInternalEnergyJoulesPerKilogram covers all stock in ownerAddress. "
-            "advectedMassFraction divides mass entering via a face (entrySide 0 to 5) by total owner mass "
+            "advectedMassFraction divides face arrivals and a replacement host of foreign origin by total mass "
             "including inserts. A refined query returns the containing volume's stock and ownerAddress. "
             "An unavailable profile is distinct from empty "
             "space. accounting gives storage quanta and pendingRemainders outside stock. exactBalance v2 encodes "

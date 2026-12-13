@@ -124,5 +124,43 @@ inline void checkContact(int& failures) {
     requireSimulationNear(failures, "Threefold impedance", lower.first, 3000., 1.e-9, "Pa");
     requireSimulationNear(failures, "One-third impedance", upper.first, 1000., 1.e-9, "Pa");
     requireSimulationNear(failures, "Transmitted normal velocity", upper.second, 1.5, 1.e-12, "m/s");
+    // The entire face at x=.09 belongs to the denser owner. At 7 us
+    // the front has reached x=.094, just short of the buried x=.095 cut.
+    body.cut = CarriedCut{{6000., 0., 0.}, 6000. * 6000. - 5999.955 * 5999.955, true};
+    pulses.clear();
+    requireSimulationCondition(failures, travel(pulses, incident(), 7.e-6, system, 0), "Resolve the front owner only");
+    const auto earlier = sample({.088, 0., 0.});
+    requireSimulationNear(failures, "Reflection before reaching the buried cut", earlier.first, 3000., 1.e-9, "Pa");
+    requireSimulationNear(failures, "Normal velocity before reaching the buried cut", earlier.second, .5, 1.e-12,
+                          "m/s");
+    const auto into = std::ranges::find_if(pulses, [](const auto& pulse) {
+        return containsPulsePoint(pulse, {.093, 0., 0.});
+    });
+    std::vector<FacePulse> continued;
+    requireSimulationCondition(failures,
+                               into != pulses.end() && !travel(continued, *into, 3.e-6, system, 0) && continued.empty(),
+                               "Continuing a transmitted ray cannot skip its internal interface");
+    pulses.clear();
+    requireSimulationCondition(failures, !travel(pulses, incident(), 1.e-5, system, 0) && pulses.empty(),
+                               "Reject a second scattering instead of reflecting a buried impedance at the front");
+    requireSimulationCondition(failures, !travel(pulses, incident(), 1.e-3, system, 0) && pulses.empty(),
+                               "A long observation cannot skip a buried interface before coarsening");
+    body.cut->inside = false;
+    requireSimulationCondition(failures, travel(pulses, incident(), 7.e-6, system, 0), "Reverse the buried cut");
+    requireSimulationNear(failures, "Reversed owner on the entire entrance face", sample({.088, 0., 0.}).first, 1000.,
+                          1.e-9, "Pa");
+    body.cut->inside = true;
+    pulses.clear();
+    // With c2 two fifths of c1 the same first impedance gives the same
+    // reflection, but transmission has only reached x=.094 at 10 us.
+    first.densityKilogramsPerCubicMeter = 7.5;
+    first.soundSpeedMetersPerSecond = 800.;
+    requireSimulationCondition(failures, travel(pulses, incident(), 1.e-5, system, 0),
+                               "Use the transmitted speed to decide whether the hidden interface was reached");
+    const auto axial = sample({.082, 0., 0.});
+    requireSimulationNear(failures, "Reflection at x=.082 before the first internal return", axial.first, 3000., 1.e-9,
+                          "Pa");
+    requireSimulationNear(failures, "Normal velocity at x=.082 before the first internal return", axial.second, .5,
+                          1.e-12, "m/s");
 }
 } // namespace derivean::simulation::test::pulses

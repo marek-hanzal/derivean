@@ -59,7 +59,9 @@ bool launch(std::vector<world::FacePulse>& pulses, const InsertBody& body, const
     if (std::abs(velocity) >= speed) {
         return false;
     }
-    if (speed * remaining >= .5 * edge) {
+    if (speed * remaining >= .5 * edge && std::ranges::none_of(midpoint.bodies, [&](const auto& other) {
+            return &body != &other && other.cut.has_value();
+        })) {
         return true;
     }
     double sweep = 0.;

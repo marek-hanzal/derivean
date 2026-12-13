@@ -25,7 +25,8 @@ bool attach(MaterialInventory& inventory, std::vector<MaterialPortion>& stock, s
     // Only the adjacent stratum can coalesce. Never jump across another origin.
     for (auto index = stock.size(); index > start; --index) {
         auto& surface = stock[index - 1];
-        if (index != start + 1 && surface.entrySide != parcel.entrySide) {
+        if (index != start + 1 &&
+            (surface.entrySide != parcel.entrySide || surface.entryRadialIndex != parcel.entryRadialIndex)) {
             continue;
         }
         if (surface.origin == parcel.origin && surface.originEvent == parcel.originEvent &&
@@ -42,37 +43,53 @@ bool attach(MaterialInventory& inventory, std::vector<MaterialPortion>& stock, s
     return true;
 }
 
-bool remapInserts(MaterialLayout& layout, std::span<const MaterialPortion> previous, std::size_t count) {
+void becomeHost(MaterialPortion& portion) {
+    portion.entrySide = 6;
+    portion.entryRadialIndex = 0;
+    portion.transportedVolumeCubicMeters = 0.;
+}
+
+bool remapInserts(MaterialLayout& layout, std::span<const MaterialPortion> previous, std::size_t promoted,
+                  std::size_t count) {
     if (layout.supportCubicMeters.size() != previous.size() || !layout.patches.empty()) {
         return false;
     }
     auto& support = layout.supportCubicMeters;
     const auto compact = [&](MaterialFill& fill) {
         for (auto& ordinal : fill.ordinals) {
-            ordinal -= std::ranges::count_if(previous.first(ordinal), [](const auto& portion) {
-                return !portion.balance.mass;
-            });
+            if (!ordinal || ordinal >= previous.size() || isAdvected(previous[ordinal])) {
+                return false;
+            }
+            const auto prior = previous.subspan(1, ordinal - 1);
+            ordinal -= std::ranges::count_if(prior,
+                                             [](const auto& portion) {
+                                                 return !portion.balance.mass;
+                                             }) +
+                       (promoted > 0 && promoted < ordinal);
         }
+        return true;
     };
     for (auto& insert : layout.inserts) {
-        compact(insert.fill);
-        compact(insert.other);
+        if (!compact(insert.fill) || !compact(insert.other)) {
+            return false;
+        }
     }
-    std::size_t next = 0;
-    for (std::size_t index = 0; index < previous.size(); ++index) {
-        if (previous[index].balance.mass) {
+    // The host entry holds the shared support even if a new stock now owns it.
+    std::size_t next = 1;
+    for (std::size_t index = 1; index < previous.size(); ++index) {
+        if (previous[index].balance.mass && index != promoted) {
             support[next++] = support[index];
         }
     }
-    // The host entry holds the shared support. Individual volumes follow the live mass split.
     support.resize(next);
     support.resize(count, support.front());
     return true;
 }
 } // namespace
 
-bool dispatch(std::span<MaterialPortion> source, unsigned exitSide, unsigned entrySide, QuantityCount mass,
-              std::vector<Delivery>& deliveries, std::size_t& first, MaterialBalance& moved) {
+bool dispatch(std::span<MaterialPortion> source, const VolumeAddress& donor, const VolumeAddress& receiver,
+              unsigned exitSide, unsigned entrySide, QuantityCount mass, std::vector<Delivery>& deliveries,
+              std::size_t& first, MaterialBalance& moved) {
     if (source.empty() || exitSide >= 6 || entrySide >= 6 || mass <= 0) {
         return false;
     }
@@ -85,6 +102,7 @@ bool dispatch(std::span<MaterialPortion> source, unsigned exitSide, unsigned ent
         }
         auto parcel = portion;
         parcel.entrySide = static_cast<std::uint8_t>(entrySide);
+        parcel.entryRadialIndex = entrySide < 4 ? donor.root[2] : 0;
         parcel.balance = split(portion.balance, amount);
         if (!postChange(portion.balance, parcel.balance, true) || !postChange(moved, parcel.balance)) {
             return false;
@@ -101,34 +119,74 @@ bool dispatch(std::span<MaterialPortion> source, unsigned exitSide, unsigned ent
     };
     for (auto index = source.size(); index > 1 && mass; --index) {
         auto& portion = source[index - 1];
-        if (portion.entrySide == exitSide && !take(portion)) {
+        if (portion.entrySide == exitSide && (exitSide >= 4 || portion.entryRadialIndex == receiver.root[2]) &&
+            !take(portion)) {
             return false;
         }
     }
-    return !mass || (take(source.front()) && !mass);
+    if (mass && !take(source.front())) {
+        return false;
+    }
+    // A front can sweep the whole host. Its oldest stock is nearest the
+    // exposed outlet. Keep transverse fronts until the opposite one runs out.
+    for (const bool opposite : {true, false}) {
+        if (!mass) {
+            break;
+        }
+        for (auto& portion : source.subspan(1)) {
+            if (isAdvected(portion) && ((portion.entrySide == (exitSide ^ 1U)) == opposite) && !take(portion)) {
+                return false;
+            }
+            if (!mass) {
+                break;
+            }
+        }
+    }
+    return mass == 0;
 }
 
 bool receiveStock(MaterialInventory& inventory, const VolumeAddress& owner, std::span<const MaterialPortion> previous,
                   std::initializer_list<DeliveryList> deliveries, std::vector<MaterialPortion>& destination) {
-    if (previous.empty() || previous.front().balance.mass <= 0) {
+    if (previous.empty()) {
         return false;
     }
     const auto start = destination.size();
-    for (const auto& portion : previous) {
-        if (portion.balance.mass > 0) {
+    destination.push_back(previous.front());
+    std::size_t promoted = 0;
+    for (std::size_t index = 1; index < previous.size(); ++index) {
+        const auto& portion = previous[index];
+        if (!portion.balance.mass) {
+            if (portion.balance != MaterialBalance{} || !isAdvected(portion)) {
+                return false;
+            }
+        } else if (!destination[start].balance.mass && isAdvected(portion)) {
+            promoted = index;
+            destination[start] = portion;
+            becomeHost(destination[start]);
+        } else {
             destination.push_back(portion);
-        } else if (portion.balance != MaterialBalance{} || !isAdvected(portion)) {
-            return false;
         }
     }
     for (const auto& list : deliveries) {
         for (auto next = list.first; next; next = list.entries[next - 1].next) {
-            if (!attach(inventory, destination, start, list.entries[next - 1].portion)) {
+            const auto& arrival = list.entries[next - 1].portion;
+            if (!destination[start].balance.mass) {
+                if (inventory.nextIdentifier == std::numeric_limits<std::uint64_t>::max()) {
+                    return false;
+                }
+                destination[start] = arrival;
+                destination[start].identifier = inventory.nextIdentifier++;
+                becomeHost(destination[start]);
+            } else if (!attach(inventory, destination, start, arrival)) {
                 return false;
             }
         }
     }
+    if (destination[start].balance.mass <= 0) {
+        return false;
+    }
     const auto layout = inventory.layouts.find(owner);
-    return layout == inventory.layouts.end() || remapInserts(layout->second, previous, destination.size() - start);
+    return layout == inventory.layouts.end() ||
+           remapInserts(layout->second, previous, promoted, destination.size() - start);
 }
 } // namespace derivean::world

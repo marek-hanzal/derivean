@@ -31,6 +31,9 @@ def verify_advected_fraction(profile):
         side = portion["entrySide"]
         if side is not None:
             assert type(side) is int and 0 <= side < 6, side
+            assert (portion["entryRadialIndex"] is not None) == (side < 4)
+            advected += mass
+        elif portion is profile["portions"][0] and portion["originAddress"] != profile["ownerAddress"]:
             advected += mass
     expected = advected / total
     actual = profile["advectedMassFraction"]

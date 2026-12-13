@@ -11,7 +11,7 @@ template <class Stream, class Value> void inventoryFields(Stream& stream, Value&
         stream(value.block, value.root, value.offset, value.horizontalLevel, value.depthLevel);
     } else if constexpr (std::is_same_v<Type, MaterialPortion>) {
         stream(value.balance, value.composition, value.originEvent, value.origin, value.identifier, value.entrySide,
-               value.transportedVolumeCubicMeters);
+               value.entryRadialIndex, value.transportedVolumeCubicMeters);
     } else if constexpr (std::is_same_v<Type, MaterialBalance>) {
         stream(value.mass, value.internalEnergy, value.momentum);
     } else if constexpr (std::is_same_v<Type, MaterialRange>) {

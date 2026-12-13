@@ -1,6 +1,7 @@
 #include "MovingSurfaceChecks.hpp"
 #include "SeparatedTransportChecks.hpp"
 #include "SimulationTestSupport.hpp"
+#include "ThroughFlowChecks.hpp"
 #include "magma/fn/SilicateInventory.hpp"
 #include "silicate-motion/fn/Acoustics.hpp"
 #include "silicate-motion/fn/ApplyTransport.hpp"
@@ -116,6 +117,7 @@ int runSilicateMotionTests() {
     checkLayerCrossings(failures, 2);
     checkLayerCrossings(failures, 5);
     checkReference(failures);
+    separated::checkThroughFlow(failures);
     separated::checkRemainders(failures);
     separated::checkRoundTrip(failures, 2);
     separated::checkRoundTrip(failures, 5);

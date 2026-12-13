@@ -15,6 +15,7 @@ struct MaterialPortion {
     VolumeAddress origin{};
     std::uint64_t identifier{};
     std::uint8_t entrySide{6};
+    std::uint32_t entryRadialIndex{};
     double transportedVolumeCubicMeters{};
 };
 
