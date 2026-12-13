@@ -5,7 +5,9 @@
 #include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
+#include "shell-support/fn/ShellThickness.hpp"
 #include "silicate-sample/fn/SampleSilicate.hpp"
+#include "silicate-strength/fn/SilicateStrength.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-face/fn/FaceParts.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
@@ -98,6 +100,29 @@ namespace derivean::simulation::planet {
                                                         {"meltMassFraction", silicate->meltMassFraction},
                                                         {"solidusKelvin", silicate->solidusKelvin},
                                                         {"liquidusKelvin", silicate->liquidusKelvin}};
+            // A mean phase fraction of distinct owners is not a mechanical contact law.
+            if (center.owners.size() == 1) {
+                const auto strength = silicateStrength(*silicate, hydrostatics->pressurePascals);
+                if (!strength) {
+                    return nullptr;
+                }
+                volume["supportDurationSeconds"] = supportDurationSeconds;
+                volume["silicateStrength"] = {
+                    {"dynamicViscosityPascalSeconds", strength->dynamicViscosityPascalSeconds},
+                    {"shearModulusPascals", strength->shearModulusPascals},
+                    {"tensileStrengthPascals", strength->tensileStrengthPascals},
+                    {"shearStrengthPascals", strength->shearStrengthPascals},
+                    {"retainedShearModulusPascals", strength->retainedShearModulusPascals},
+                    {"retainedShearStrengthPascals", strength->retainedShearStrengthPascals},
+                };
+            }
+        }
+        // The entire column supports the surface, even if the selected point is in space or metal.
+        if (const auto thickness = shellThicknessMeters(inventory, *materials.hydrostaticProfile, column)) {
+            volume["supportDurationSeconds"] = supportDurationSeconds;
+            volume["shellThicknessMeters"] = *thickness;
+        } else if (materials.network) {
+            return nullptr;
         }
         volume["hydrostatics"] = {
             {"enclosedMassKilograms", hydrostatics->enclosedMassKilograms},

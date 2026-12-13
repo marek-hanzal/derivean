@@ -1,3 +1,4 @@
+#include "ProbeStrengthChecks.hpp"
 #include "SimulationTestSupport.hpp"
 #include "planet-probe/fn/DescribeVolume.hpp"
 #include "planet/fn/PlanetState.hpp"
@@ -148,6 +149,7 @@ int runPlanetProbeTests() {
     const auto& grid = *initial.grid;
     checkRadialCuts(failures, grid);
     checkLocalSilicate(failures, source);
+    checkProbeStrength(failures, source);
     const auto direction = grid.cellDirections.at(2681);
     constexpr double depthMeters = 750.;
     const auto sample = world::sampleVolume(grid, source.inventory->partition, direction, depthMeters).value();
