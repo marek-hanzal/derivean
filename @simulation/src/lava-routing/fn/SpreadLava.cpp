@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <numeric>
 
 namespace derivean::simulation::planet {
 namespace {
@@ -32,7 +33,7 @@ double height(const world::Terrain& terrain, const world::TerrainRift& rift, std
 bool split(QuantityCount available, std::span<const LavaFace> faces, std::array<QuantityCount, lavaSectors>& amounts) {
     double total = 0.;
     for (const auto& face : faces) {
-        total += face.fluxSquareMetersPerSecond;
+        total += face.fluxSquareMetersPerSecond * face.widthScale;
     }
     if (!available) {
         return true;
@@ -42,8 +43,8 @@ bool split(QuantityCount available, std::span<const LavaFace> faces, std::array<
     }
     double through = 0.;
     QuantityCount previous{};
-    for (std::size_t sector = 0; sector < lavaSectors; ++sector) {
-        through += faces[sector].fluxSquareMetersPerSecond;
+    for (std::size_t sector = 0; sector < faces.size(); ++sector) {
+        through += faces[sector].fluxSquareMetersPerSecond * faces[sector].widthScale;
         QuantityCount cumulative = available;
         if (through < total &&
             !world::quantizeMass(world::massKilograms({.mass = available}) * (through / total), cumulative)) {
@@ -64,42 +65,92 @@ bool storeMass(QuantityCount incoming, double depth, double massPerMeter, Quanti
     return true;
 }
 
-bool spreadSector(const world::Terrain& terrain, const world::TerrainRift& rift, std::size_t sector,
-                  double coolingDepth, QuantityCount incoming, LavaPulse& pulse) {
-    double bed = pulse.receivingHeightMeters[sector];
+using SectorMass = std::array<QuantityCount, lavaSectors>;
+
+bool spreadRings(const world::Terrain& terrain, const world::TerrainRift& rift, double coolingDepth,
+                 SectorMass incoming, LavaPulse& pulse) {
+    auto elevations = pulse.receivingHeightMeters;
     double radius = spacing;
-    for (std::size_t ring = 0; ring < lavaRings && incoming > 0; ++ring, radius *= 2.) {
-        const auto station = 1 + ring * lavaSectors + sector;
+    for (std::size_t ring = 0; ring < lavaRings; ++ring, radius *= 2.) {
         const double inner = ring == 0 ? .5 * radius : .75 * radius;
         const double outer = 1.5 * radius;
         const double area = .5 * angle * (outer - inner) * (outer + inner);
         const double massPerMeter = pulse.densityKilogramsPerCubicMeter * area;
-        const double depth = world::massKilograms({.mass = incoming}) / massPerMeter;
-        auto& stored = pulse.stationMass[station];
-        if (depth <= coolingDepth) {
-            stored = incoming;
+        const double width = angle * outer;
+        // A drop along a ring can divert the current around a high bank.
+        // Freeze the bed for this event. Strictly downhill transverse
+        // edges form a directed acyclic graph even at a flat saddle.
+        std::array<std::size_t, lavaSectors> order;
+        std::iota(order.begin(), order.end(), 0);
+        std::ranges::sort(order, std::greater{}, [&](auto sector) {
+            return elevations[sector];
+        });
+        SectorMass onward{};
+        std::array<double, lavaSectors> nextBed{};
+        bool moving = false;
+        for (const auto sector : order) {
+            const auto supply = incoming[sector];
+            if (!supply) {
+                continue;
+            }
+            const auto station = 1 + ring * lavaSectors + sector;
+            const double depth = world::massKilograms({.mass = supply}) / massPerMeter;
+            auto& stored = pulse.stationMass[station];
+            if (depth <= coolingDepth) {
+                stored = supply;
+                continue;
+            }
+            if (ring + 1 == lavaRings) {
+                return false;
+            }
+            const double bed = elevations[sector];
+            std::array<LavaFace, 3> faces{{{height(terrain, rift, station + lavaSectors)}}};
+            nextBed[sector] = faces.front().receivingHeightMeters;
+            std::array<std::size_t, 3> receivers{sector};
+            std::size_t count = 1;
+            for (const auto neighbor : {(sector + 1) % lavaSectors, (sector + lavaSectors - 1) % lavaSectors}) {
+                if (elevations[neighbor] < bed) {
+                    receivers[count] = neighbor;
+                    faces[count++] = {.receivingHeightMeters = elevations[neighbor] + coolingDepth,
+                                      .widthScale = (outer - inner) / width,
+                                      .distanceScale = 2. * std::sin(.5 * angle),
+                                      .transverse = true};
+                }
+            }
+            auto active = std::span{faces}.first(count);
+            const auto residual =
+                routeLava(pulse, active, bed + coolingDepth, depth - coolingDepth, radius, width / area);
+            if (!residual) {
+                return false;
+            }
+            if (*residual == depth - coolingDepth) {
+                stored = supply;
+                continue;
+            }
+            SectorMass shares{};
+            if (!storeMass(supply, *residual + coolingDepth, massPerMeter, stored) ||
+                !split(supply - stored, active, shares)) {
+                return false;
+            }
+            onward[sector] = shares[0];
+            moving |= shares[0] > 0;
+            for (std::size_t index = 1; index < count; ++index) {
+                incoming[receivers[index]] += shares[index];
+            }
+        }
+        if (!moving) {
             return true;
         }
-        if (ring + 1 == lavaRings) {
-            return false;
+        // A neighbor that received nothing radially can still be lower.
+        for (std::size_t sector = 0; sector < lavaSectors; ++sector) {
+            if (!onward[sector]) {
+                nextBed[sector] = height(terrain, rift, 1 + (ring + 1) * lavaSectors + sector);
+            }
         }
-        LavaFace face{height(terrain, rift, station + lavaSectors)};
-        const auto residual =
-            routeLava(pulse, {&face, 1}, bed + coolingDepth, depth - coolingDepth, radius, angle * outer / area);
-        if (!residual) {
-            return false;
-        }
-        if (face.fluxSquareMetersPerSecond == 0.) {
-            stored = incoming;
-            return true;
-        }
-        if (!storeMass(incoming, *residual + coolingDepth, massPerMeter, stored)) {
-            return false;
-        }
-        incoming -= stored;
-        bed = face.receivingHeightMeters;
+        elevations = nextBed;
+        incoming = onward;
     }
-    return !incoming;
+    return false;
 }
 
 } // namespace
@@ -154,12 +205,7 @@ bool spreadLava(const world::Terrain& terrain, const world::TerrainRift& rift, L
     if (!split(supply - stored, faces, sent)) {
         return false;
     }
-    for (std::size_t sector = 0; sector < lavaSectors; ++sector) {
-        if (!spreadSector(terrain, rift, sector, coolingDepthMeters, sent[sector], pulse)) {
-            return false;
-        }
-    }
-    return true;
+    return spreadRings(terrain, rift, coolingDepthMeters, sent, pulse);
 }
 
 } // namespace derivean::simulation::planet

@@ -142,6 +142,28 @@ void checkBalance(int& failures, const std::array<double, count>& heights, doubl
                           tolerance * supply + rounding, "m");
 }
 
+void checkCrossSlope(int& failures) {
+    // At 0.5 m depth, a 16 m transverse path costs 0.5 v + v²/2.
+    // A 0.375 m drop drives 2 m/s, 2 m³/s over the 2 m side.
+    // A higher forward sill and a level neighbor must remain dry.
+    const LavaPulse pulse{.durationSeconds = 8.,
+                          .densityKilogramsPerCubicMeter = 3072.,
+                          .gravityMetersPerSecondSquared = 8.,
+                          .viscosityPascalSeconds = 8.};
+    std::array<LavaFace, 3> faces{{{12.}, {9.625, 0., 0., 2., .5, true}, {10., 0., 0., 2., .5, true}}};
+    const auto retained = routeLava(pulse, faces, 10., .75, 32., 1. / 64.);
+    requireSimulationNear(failures, "Depth after 16 m³ turn sideways on 64 m²", retained.value_or(NAN), .5, tolerance,
+                          "m");
+    requireSimulationNear(failures, "Across half the distance at twice the width", faces[1].velocityMetersPerSecond, 2.,
+                          6. * tolerance, "m/s");
+    requireSimulationCondition(failures,
+                               faces[0].fluxSquareMetersPerSecond == 0. && faces[2].fluxSquareMetersPerSecond == 0.,
+                               "No flow across a level side or raised lip");
+    faces[1].receivingHeightMeters = 11.;
+    requireSimulationCondition(failures, !routeLava(pulse, faces, 10., .75, 32., 1. / 64.),
+                               "Uphill edges would break the one-way transverse solve");
+}
+
 void checkResponse(int& failures) {
     const auto retained = [](double fall, double viscosity, double distance, double seconds) {
         const auto pulse = makePulse(seconds, viscosity);
@@ -183,6 +205,7 @@ void checkClosure(int& failures) {
 int runLavaRoutingTests() {
     int failures{};
     checkKnownFlow(failures);
+    checkCrossSlope(failures);
     checkResponse(failures);
     checkClosure(failures);
     constexpr std::array mixed{-3., -2., -1., 0., 0.125, 0.5, 1., 2.};

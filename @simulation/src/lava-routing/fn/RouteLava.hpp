@@ -8,7 +8,7 @@
 
 namespace derivean::simulation::planet {
 
-// All faces have the same width. Distance and height are in metres.
+// Each face scales the reference width and station distance. Heights are in metres.
 // The returned mobile depth stays in the source at the end of the pulse.
 [[nodiscard]] std::optional<double> routeLava(const LavaPulse& pulse, std::span<LavaFace> faces, double bedMeters,
                                               double mobileMeters, double distanceMeters,

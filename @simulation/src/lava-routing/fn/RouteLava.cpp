@@ -21,7 +21,8 @@ std::optional<double> routeLava(const LavaPulse& pulse, std::span<LavaFace> face
     }
     double pond = mobileMeters;
     for (auto& face : faces) {
-        if (!std::isfinite(face.receivingHeightMeters)) {
+        if (!std::isfinite(face.receivingHeightMeters) || !(face.widthScale > 0. && face.distanceScale > 0.) ||
+            (face.transverse && face.receivingHeightMeters > bedMeters)) {
             return {};
         }
         face.velocityMetersPerSecond = 0.;
@@ -48,18 +49,21 @@ std::optional<double> routeLava(const LavaPulse& pulse, std::span<LavaFace> face
                 face.fluxSquareMetersPerSecond = 0.;
                 continue;
             }
-            const double head = film + std::max(0., fall);
-            const auto speed =
-                lavaVelocityMetersPerSecond(film, distanceMeters, head, gravity, density, viscosity, false);
+            // Approximate the transverse surface gradient with the bed gradient
+            // at equal depth. Equal elevations produce zero lateral flux.
+            const double head = face.transverse ? fall : film + std::max(0., fall);
+            const auto speed = lavaVelocityMetersPerSecond(film, distanceMeters * face.distanceScale, head, gravity,
+                                                           density, viscosity, false);
             if (!speed) {
                 return {};
             }
             face.velocityMetersPerSecond = *speed;
             face.fluxSquareMetersPerSecond = film * *speed;
-            flux += face.fluxSquareMetersPerSecond;
+            flux += face.widthScale * face.fluxSquareMetersPerSecond;
             // Implicit differentiation of v²/2 + drag*v/h² = g * head.
-            const double resistance = drag / (film * film);
-            slope += *speed + (gravity * film + 2. * resistance * *speed) / (*speed + resistance);
+            const double resistance = drag * face.distanceScale / (film * film);
+            const double change = face.transverse ? 0. : gravity * film;
+            slope += face.widthScale * (*speed + (change + 2. * resistance * *speed) / (*speed + resistance));
         }
         const double residual = depth + exposure * flux - supplied;
         if (!std::isfinite(residual) || !std::isfinite(slope)) {
