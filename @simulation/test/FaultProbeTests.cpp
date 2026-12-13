@@ -1,4 +1,6 @@
+// 284 lines. One shared planet fixture checks the fault probe from material ownership to displaced wall rays.
 #include "SimulationTestSupport.hpp"
+#include "fault-survey/fn/IndexFaults.hpp"
 #include "fault-survey/schema/FaultSurvey.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "mantle-transport/fn/BuildMantleNetwork.hpp"
@@ -6,11 +8,28 @@
 #include "planet-probe/fn/DescribeVolume.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 
+#include <limits>
 #include <memory>
 #include <utility>
 
 namespace derivean::simulation::test {
 namespace {
+
+void checkInvalidRays(int& failures, const planet::FaultSurvey& survey, std::uint32_t cell) {
+    const auto unavailable = [&](world::Vector3Double point, double depth = 1.) {
+        return planet::describeFaults(survey, survey.tracesByCell.size(), cell, point, depth).is_null();
+    };
+    if (!survey.tracesByCell.at(cell).empty()) {
+        requireSimulationCondition(failures,
+                                   unavailable({0., 1., 0.}) && unavailable({-1., 0., 0.}) &&
+                                       unavailable({std::numeric_limits<double>::epsilon(), 1., 0.}),
+                                   "Parallel, opposite and unresolved grazing rays have no tangent intersection");
+    }
+    requireSimulationCondition(failures,
+                               unavailable({}) && unavailable({std::numeric_limits<double>::infinity(), 0., 0.}) &&
+                                   unavailable({1., 0., 0.}, std::numeric_limits<double>::quiet_NaN()),
+                               "Zero rays and non-finite points or depths invalidate even an empty column reading");
+}
 
 void checkOpening(int& failures, const planet::PlanetMaterials& source) {
     const auto& grid = *source.inventory->grid;
@@ -44,6 +63,8 @@ void checkOpening(int& failures, const planet::PlanetMaterials& source) {
     auto survey = std::make_shared<planet::FaultSurvey>(*source.faultSurvey);
     survey->traces = {closed, opened};
     survey->tracesByCell.at(cell) = {1, 0};
+    checkInvalidRays(failures, *survey, cell);
+    checkInvalidRays(failures, *source.faultSurvey, cell);
     auto fractured = source;
     fractured.faultSurvey = survey;
     const auto intact = planet::describeVolume(source, up, 10.);
@@ -84,6 +105,14 @@ void checkOpening(int& failures, const planet::PlanetMaterials& source) {
             first.at("firstWallTopMeters") == nlohmann::json{{radius - 3., -1., -18.}, {radius - 3., -1., 22.}} &&
             first.at("secondWallTopMeters") == nlohmann::json{{radius + 3., 1., -22.}, {radius + 3., 1., 18.}},
         "Planet axes carry the signed relative wall shift (+6, +2, -4) m");
+    const auto direction = [&](double normal, double strike) {
+        return planet::describeCoordinates(world::normalizeVector({radius, normal, strike}));
+    };
+    requireSimulationCondition(
+        failures,
+        first.at("firstWallTopDirections") == nlohmann::json{direction(-1., -18.), direction(-1., 22.)} &&
+            first.at("secondWallTopDirections") == nlohmann::json{direction(1., -22.), direction(1., 18.)},
+        "The wall rays include the strike and opening, with the six-metre vertical slip carried only by depth");
     requireSimulationCondition(failures,
                                second.at("normalStressPascals") == 2500. && second.at("atDepth") &&
                                    second.at("firstWallTopMeters") == second.at("secondWallTopMeters") &&
@@ -97,9 +126,10 @@ void checkOpening(int& failures, const planet::PlanetMaterials& source) {
         const auto beside = probe(offset, 0., 10.);
         requireSimulationCondition(failures, beside.at("atDepth") && !beside.at("insideOpening"),
                                    "The same cell contains rays outside the two-metre opening");
-        // Projecting the ray back onto the sphere shortens 2 m by less than 1 pm.
-        requireSimulationNear(failures, "Signed normal offset at depth 10 m", beside.at("signedPlaneDistanceMeters"),
-                              offset, 1.e-12, "m");
+        // Similar triangles from radius - 10 m to the tangent plane. The axis-aligned
+        // normal has no large components to cancel, so 1 pm covers binary64 rounding.
+        requireSimulationNear(failures, "Signed tangent offset at depth 10 m", beside.at("signedPlaneDistanceMeters"),
+                              offset * radius / (radius - 10.), 1.e-12, "m");
     }
     requireSimulationCondition(failures,
                                !probe(0., 19., 10.).at("insideOpening") && !probe(0., 0., 1.).at("insideOpening"),
@@ -120,6 +150,11 @@ void checkOpening(int& failures, const planet::PlanetMaterials& source) {
     requireSimulationCondition(failures, unavailable(damaged) && unavailable({}),
                                "An invalid index or incomplete survey gives neither intact rock nor a partial list");
     damaged = *survey;
+    damaged.traces.at(0).frame.originMeters = {};
+    requireSimulationCondition(failures, unavailable(damaged), "A tangent plane at the planet centre has no inverse");
+    damaged.traces.at(0).frame.originMeters = {0., radius, 0.};
+    requireSimulationCondition(failures, unavailable(damaged), "The material up axis must point out along the marker");
+    damaged = *survey;
     damaged.traces.at(0).openingMeters = -1.;
     requireSimulationCondition(failures, unavailable(damaged),
                                "A negative opening rejects the local fault reading without losing the voxel");
@@ -131,13 +166,13 @@ void checkSeam(int& failures, const planet::PlanetMaterials& source) {
     const auto up = world::normalizeVector({1., 1., 0.});
     const world::Vector3Double strike{-up.coordinateY, up.coordinateX, 0.};
     const auto origin = world::scaleVector(up, grid.planetRadiusMeters + 3.);
-    const auto before = world::subtractVectors(origin, world::scaleVector(strike, 8.));
-    const auto after = world::addVectors(origin, world::scaleVector(strike, 8.));
+    const auto before = world::subtractVectors(origin, world::scaleVector(strike, 100000.));
+    const auto after = world::addVectors(origin, world::scaleVector(strike, 100000.));
     const auto first = world::locateSurfaceCell(grid, before);
     const auto second = world::locateSurfaceCell(grid, after);
     const auto panelSize = grid.panelWidth * grid.panelWidth;
     requireSimulationCondition(failures, first / panelSize == 0 && second / panelSize == 2,
-                               "Eight metres either side of the positive X to positive Y panel seam");
+                               "100 km either side of the positive X to positive Y panel seam");
     inventory->surfaceDisplacementsMeters.resize(grid.totalCellCount);
     inventory->surfaceDisplacementsMeters.at(first) = 3.;
     inventory->surfaceDisplacementsMeters.at(second) = -3.;
@@ -152,12 +187,11 @@ void checkSeam(int& failures, const planet::PlanetMaterials& source) {
     survey->traces.push_back({.markerIndex = 4,
                               .cellIndex = first,
                               .frame = {origin, {{{0., 0., -1.}, strike, up}}},
-                              .lengthMeters = 40.,
-                              .depthMeters = 30.,
-                              .openingMeters = 2.,
+                              .lengthMeters = 207307.,
+                              .depthMeters = 25.193,
+                              .openingMeters = 11.605,
                               .tensileFailure = true});
-    survey->tracesByCell.at(first) = {0};
-    survey->tracesByCell.at(second) = {0};
+    requireSimulationCondition(failures, planet::indexFaults(grid, *survey), "Index the long trace across the seam");
     slipped.faultSurvey = survey;
     const auto left = planet::describeVolume(slipped, before, 10.).at("faults");
     const auto right = planet::describeVolume(slipped, after, 10.).at("faults");
@@ -165,19 +199,39 @@ void checkSeam(int& failures, const planet::PlanetMaterials& source) {
         failures,
         left.at("cellIndex") == first && right.at("cellIndex") == second && left.at("depthBelowSurfaceMeters") == 13. &&
             right.at("depthBelowSurfaceMeters") == 7. && left.at("traces") == right.at("traces") &&
-            right.at("traces").at(0).at("cellIndex") == first && right.at("traces").at(0).at("insideOpening"),
-        "The same open trace reaches two exact seam rays, 13 m and 7 m below their own surfaces");
-    const auto slice = [&](world::Vector3Double direction, double depth) {
-        return planet::describeVolume(slipped, direction, depth)
-            .at("faults")
-            .at("traces")
-            .at(0)
-            .at("atDepth")
-            .get<bool>();
+            right.at("traces").at(0).at("cellIndex") == first,
+        "The same trace reaches two exact seam rays, 13 m and 7 m below their own surfaces");
+    requireSimulationCondition(failures, left.at("traces").at(0).at("insideOpening"),
+                               "At strike -100 km and depth 13 m the ray is inside the 11.605 m gap");
+    requireSimulationCondition(failures, right.at("traces").at(0).at("insideOpening"),
+                               "At strike +100 km and depth 7 m the ray is inside the 11.605 m gap");
+    const auto probe = [&](world::Vector3Double direction, double depth) {
+        return planet::describeVolume(slipped, direction, depth).at("faults").at("traces").at(0);
     };
-    requireSimulationCondition(failures,
-                               slice(before, 0.) && !slice(after, 0.) && !slice(before, 30.) && slice(after, 30.),
-                               "Both depth limits follow local relief in the crossed column");
+    for (const auto* field : {"atDepth", "insideOpening"}) {
+        requireSimulationCondition(failures,
+                                   probe(before, 0.).at(field) && !probe(after, 0.).at(field) &&
+                                       !probe(before, 25.).at(field) && probe(after, 25.).at(field),
+                                   "Both slice and clearance follow local relief above and below the seam");
+    }
+    const auto& trace = survey->traces.front();
+    const auto inside = [&](double along, double across) {
+        const auto ray = world::addVectors(origin, world::scaleVector(strike, along));
+        return probe(world::addVectors(ray, {0., 0., -across}), 10.).at("insideOpening").get<bool>();
+    };
+    const double halfLength = trace.lengthMeters * .5;
+    const double halfOpening = trace.openingMeters * .5;
+    for (double sign : {-1., 1.}) {
+        requireSimulationCondition(failures,
+                                   inside(sign * (halfLength - .01), 0.) && !inside(sign * halfLength, 0.) &&
+                                       !inside(sign * (halfLength + .01), 0.),
+                                   "The finite wall ends exclude the rim and points one centimetre past it");
+        requireSimulationCondition(failures,
+                                   inside(100000., sign * (halfOpening - .01)) &&
+                                       !inside(100000., sign * halfOpening) &&
+                                       !inside(100000., sign * (halfOpening + .01)),
+                                   "At 100 km the surface rays resolve one centimetre on either side of each wall");
+    }
 }
 
 void checkUnavailableSupport(int& failures, const planet::PlanetMaterials& source) {

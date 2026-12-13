@@ -3,6 +3,7 @@
 #include "fault-survey/schema/FaultSurvey.hpp"
 #include "planet-probe/fn/DescribeFrame.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include "world-fracture/fn/FaultProjection.hpp"
 #include "world-fracture/fn/FaultSection.hpp"
 #include "world-frame/fn/Transform.hpp"
 
@@ -22,10 +23,16 @@ namespace derivean::simulation::planet {
                                       .openingMeters = trace.openingMeters,
                                       .strikeSlipMeters = trace.strikeSlipMeters,
                                       .verticalSlipMeters = trace.verticalSlipMeters};
+    const auto tangentPoint = world::faultTangentPointMeters(section, pointMeters, depthBelowSurfaceMeters);
     const auto geometry = world::faultGeometry(section);
-    const auto clearance = world::faultClearance(section, pointMeters);
+    if (!geometry || !tangentPoint) {
+        return nullptr;
+    }
+    const auto clearance = world::faultClearance(section, *tangentPoint);
+    const auto firstDirections = world::faultWallTopDirections(section.frame, geometry->first);
+    const auto secondDirections = world::faultWallTopDirections(section.frame, geometry->second);
     const auto& clock = trace.firstFailure;
-    if (!geometry || !clearance || !time::isFiniteSimulationClock(clock) ||
+    if (!firstDirections || !secondDirections || !clearance || !time::isFiniteSimulationClock(clock) ||
         !std::isfinite(trace.accumulatedSlipMeters) || !std::isfinite(trace.normalStressPascals) ||
         !std::isfinite(trace.strikeStressPascals) || !std::isfinite(trace.verticalStressPascals)) {
         return nullptr;
@@ -33,7 +40,10 @@ namespace derivean::simulation::planet {
     const auto topEdge = [](const world::FaultWall& wall) {
         return nlohmann::json{describeCoordinates(wall.topStartMeters), describeCoordinates(wall.topEndMeters)};
     };
-    // A slice follows local relief. Clearance instead tests the Cartesian point against both finite walls.
+    const auto topDirections = [](const auto& directions) {
+        return nlohmann::json{describeCoordinates(directions[0]), describeCoordinates(directions[1])};
+    };
+    // Top vertices retain their planar material coordinates. The rays follow local relief.
     return {{"markerIndex", trace.markerIndex},
             {"cellIndex", trace.cellIndex},
             {"firstFailure", {{"epochSeconds", clock.epochSeconds}, {"localSeconds", clock.localSeconds}}},
@@ -41,6 +51,8 @@ namespace derivean::simulation::planet {
             {"axes", describeColumns(trace.frame.axes)},
             {"firstWallTopMeters", topEdge(geometry->first)},
             {"secondWallTopMeters", topEdge(geometry->second)},
+            {"firstWallTopDirections", topDirections(*firstDirections)},
+            {"secondWallTopDirections", topDirections(*secondDirections)},
             {"lengthMeters", trace.lengthMeters},
             {"depthMeters", trace.depthMeters},
             {"openingMeters", trace.openingMeters},
@@ -54,7 +66,7 @@ namespace derivean::simulation::planet {
             {"shearFailure", trace.shearFailure},
             {"atDepth", depthBelowSurfaceMeters >= 0. && depthBelowSurfaceMeters <= trace.depthMeters},
             {"insideOpening", clearance->insideOpening},
-            {"signedPlaneDistanceMeters", world::localPosition(section.frame, pointMeters).coordinateX}};
+            {"signedPlaneDistanceMeters", world::localPosition(section.frame, *tangentPoint).coordinateX}};
 }
 
 // Index membership covers the cell footprint. Only the exact probe point can be inside an opening.
@@ -62,7 +74,8 @@ namespace derivean::simulation::planet {
 [[nodiscard]] inline nlohmann::json describeFaults(const FaultSurvey& survey, std::uint32_t totalCellCount,
                                                    std::uint32_t cellIndex, world::Vector3Double pointMeters,
                                                    double depthBelowSurfaceMeters) {
-    if (survey.tracesByCell.size() != totalCellCount || cellIndex >= totalCellCount) {
+    if (survey.tracesByCell.size() != totalCellCount || cellIndex >= totalCellCount ||
+        !std::isfinite(depthBelowSurfaceMeters) || !std::isnormal(world::computeVectorLengthSquared(pointMeters))) {
         return nullptr;
     }
     auto traces = nlohmann::json::array();
