@@ -6,6 +6,7 @@
 #include "math/schema/Vector3Double.hpp"
 
 #include <cmath>
+#include <initializer_list>
 
 namespace derivean::simulation::test {
 namespace {
@@ -120,6 +121,21 @@ void verifyGeographicLongitudeConventionAndRoundTrip(int& failureCount) {
 int runGeographicCoordinatesTests() {
     int failureCount = 0;
     verifyGeographicLongitudeConventionAndRoundTrip(failureCount);
+    // The centre of the adjacent voxel is 6.25 cm off each pole axis.
+    // The vertical component alone can already round to unity.
+    constexpr double radiusMeters = 6371000.;
+    constexpr double offset = .0625 / radiusMeters;
+    for (double sign : {-1., 1.}) {
+        const math::Vector3Double point{offset, sign * std::sqrt(1. - 2. * offset * offset), -offset};
+        const auto coordinates = sphere::computeGeographicCoordinatesDegrees(point);
+        const auto recovered =
+            sphere::computeDirectionFromGeographicDegrees(coordinates.latitudeDegrees, coordinates.longitudeDegrees);
+        // Allow several ulps of angular conversion at the planet radius.
+        requireSimulationNear(failureCount, "Polar voxel horizontal round trip", recovered.coordinateX * radiusMeters,
+                              .0625, 1.e-8, "m");
+        requireSimulationNear(failureCount, "Polar voxel eastward round trip", recovered.coordinateZ * radiusMeters,
+                              -.0625, 1.e-8, "m");
+    }
     return failureCount;
 }
 

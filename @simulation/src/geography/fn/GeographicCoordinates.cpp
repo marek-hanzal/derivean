@@ -4,7 +4,6 @@
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -12,8 +11,9 @@ namespace derivean::simulation::sphere {
 
 GeographicCoordinatesDegrees computeGeographicCoordinatesDegrees(const math::Vector3Double& unitDirection) noexcept {
     constexpr double radiansToDegrees = 180.0 / std::numbers::pi;
-    const double clampedY = std::clamp(unitDirection.coordinateY, -1.0, 1.0);
-    const double latitudeDegrees = std::asin(clampedY) * radiansToDegrees;
+    // Near a pole the vertical projection loses a voxel's horizontal offset to rounding.
+    const double horizontal = std::hypot(unitDirection.coordinateX, unitDirection.coordinateZ);
+    const double latitudeDegrees = std::atan2(unitDirection.coordinateY, horizontal) * radiansToDegrees;
     // East-positive ECEF convention matching local ENU (east = cross(+Y, up)) and the orbital flat map:
     // +X is 0 deg, -Z is +90 deg East, +Z is -90 deg (90 deg West), and -X is +/-180 deg.
     const double eastSineComponent = (unitDirection.coordinateZ == 0.0) ? 0.0 : -unitDirection.coordinateZ;
