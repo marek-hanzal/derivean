@@ -23,6 +23,6 @@ struct WorldGrid;
                                          double referenceRadiusMeters, double radiusMeters) noexcept;
 
 [[nodiscard]] bool excludesLava(const LavaRelief& relief, std::uint32_t cell, double referenceRadiusMeters,
-                                 const std::array<Vector3Double, 4>& corners) noexcept;
+                                const std::array<Vector3Double, 4>& corners) noexcept;
 
 } // namespace derivean::world

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "world-lava/schema/LavaChannel.hpp"
 #include "world-frame/schema/MaterialFrame.hpp"
+#include "world-lava/schema/LavaChannel.hpp"
 
 #include <cstdint>
 

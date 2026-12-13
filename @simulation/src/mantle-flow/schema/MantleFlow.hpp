@@ -1,5 +1,6 @@
 #pragma once
 
+#include "lava-transport/schema/LavaPulse.hpp"
 #include "magma-transport/schema/MagmaPath.hpp"
 #include "mantle-flow/schema/MantleMotion.hpp"
 #include "mantle-flow/schema/MantleResponse.hpp"
@@ -55,6 +56,7 @@ struct MantleFlow {
     std::vector<ThrustTransfer> thrustTransfers;
     world::MagmaInventory openingMagma{};
     std::vector<MagmaPath> magmaPaths{};
+    std::vector<LavaPulse> lavaPulses{};
 };
 
 } // namespace derivean::simulation::planet
