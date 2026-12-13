@@ -110,8 +110,8 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
             view.layer = found->overlayMode;
             mapSetting = true;
         } else if (key == "probeCellIndex") {
-            if (session.launchMode != PlanetLaunchMode::GenerationInspector || !session.navigation.opened) {
-                return {.errorMessage = "A probe pick requires the open generation inspector map."};
+            if (session.launchMode != PlanetLaunchMode::GenerationInspector) {
+                return {.errorMessage = "A probe pick requires the generation inspector."};
             }
             if (!value.is_null()) {
                 const auto& directions = session.planetState.grid->cellDirections;

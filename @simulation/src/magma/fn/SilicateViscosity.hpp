@@ -11,7 +11,8 @@ namespace derivean::simulation::magma {
 
 // Karki & Stixrude (2010), figure 2. Dry MgSiO3 liquid, pressure in GPa.
 // Use the liquid endmember at the local liquidus in a crystal-bearing mixture.
-[[nodiscard]] inline double liquidLogViscosity(double pressurePascals, double liquidTemperatureKelvin) noexcept {
+[[nodiscard]] inline double naturalLogarithmOfLiquidViscosity(double pressurePascals,
+                                                              double liquidTemperatureKelvin) noexcept {
     const double pressure = pressurePascals * 1.0e-9;
     return -7.75 + pressure * (0.005 - 0.00015 * pressure) +
            (5000.0 + pressure * (135.0 + 0.23 * pressure)) / (liquidTemperatureKelvin - 1000.0);
@@ -24,13 +25,14 @@ namespace derivean::simulation::magma {
     return std::exp(std::lerp(std::log(1.0e21), liquidLogarithm, liquidWeight));
 }
 
-// Evaluate after volume closure. In a partially molten parcel the liquid
-// endpoint describes the same material at complete melting. Its temperature
-// does not replace the parcel temperature or alter the phase balance.
+// Bower equation 10 uses the thermal lever rule on specific entropy.
+// Use the corresponding mass fraction here. Volume fraction describes
+// occupied space and would shift the transition. The fixed solid endpoint
+// has no temperature or strain history. The flag refers to the liquid endpoint.
 [[nodiscard]] inline SilicateViscosity silicateViscosity(double pressurePascals, const SilicateReading& phase,
                                                          MeltingInterval interval) noexcept {
     const double liquidTemperature = std::max(interval.liquidusKelvin, phase.temperatureKelvin);
-    const double logarithm = liquidLogViscosity(pressurePascals, liquidTemperature);
+    const double logarithm = naturalLogarithmOfLiquidViscosity(pressurePascals, liquidTemperature);
     return {dynamicViscosityPascalSeconds(phase.meltFraction, logarithm),
             liquidTemperature < 3000. || liquidTemperature > 6000. || pressurePascals > 135.e9};
 }

@@ -64,6 +64,9 @@ bool settleProfile(MantleProfile& trial, const MantleProfile& initial, double ra
             return false;
         }
         reference = compressReference(reference, shell.samplePressurePascals - previousPressure);
+        if (!(reference.densityKilogramsPerCubicMeter > 0. && reference.temperatureKelvin > 0.)) {
+            return false;
+        }
         const auto properties = evaluateMelt(reference.densityKilogramsPerCubicMeter, reference.temperatureKelvin);
         shell.referenceTemperatureKelvin = reference.temperatureKelvin;
         shell.temperatureResponseToPotentialTemperature =

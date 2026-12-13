@@ -167,6 +167,13 @@ def verify_probe_focus(client, state):
     for invalid in (-1, 0.1, True, 2**40):
         client.call("game_set_view", {"probeCellIndex": invalid, "depthMeters": 100}, expect_error=True)
     assert client.call("game_get_state") == state
+    for projection in ("flat", "globe"):
+        surface = client.call("game_set_view", {"projection": "surface"})
+        client.call("game_set_view", {"projection": "surface", "probeCellIndex": 0}, expect_error=True)
+        assert client.call("game_get_state")["view"] == surface
+        view = client.call("game_set_view", {"projection": projection, "probeCellIndex": 0})
+        assert view["projection"] == projection
+        assert client.call("game_get_state")["probedCell"]["gridCellIndex"] == 0
     for selection in (0, 1, None):
         client.call("game_set_view", {"probeCellIndex": selection})
         selected = client.call("game_get_state")
