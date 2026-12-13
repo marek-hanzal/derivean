@@ -8,6 +8,7 @@
 #include <limits>
 #include <numeric>
 #include <span>
+#include <vector>
 
 namespace derivean::simulation::planet {
 namespace {
@@ -20,7 +21,7 @@ double intactFraction(const PlateColumn& column) {
     return column.connectedFraction * (1. - column.fracturedThicknessFraction);
 }
 
-std::uint32_t root(std::span<std::uint32_t> parents, std::uint32_t cell) {
+std::uint32_t componentRoot(std::span<std::uint32_t> parents, std::uint32_t cell) {
     while (parents[cell] != cell) {
         parents[cell] = parents[parents[cell]];
         cell = parents[cell];
@@ -67,22 +68,24 @@ bool identifyPlateRegions(PlateSurvey& survey) {
         const auto& right = surface[second];
         const auto firstRotation = left.angularVelocityRadiansPerSecond;
         const auto secondRotation = right.angularVelocityRadiansPerSecond;
-        const double common = 0.5 * magnitude(world::addVectors(firstRotation, secondRotation));
+        const double commonRotationPerSecond = 0.5 * magnitude(world::addVectors(firstRotation, secondRotation));
         // Midpoint slip alone misses a difference of spin about the contact radius.
         // Conversely a common pole at the midpoint has zero speed but nonzero rotation.
-        const double differential = magnitude(world::subtractVectors(firstRotation, secondRotation));
-        const double relative =
+        const double relativeRotationPerSecond = magnitude(world::subtractVectors(firstRotation, secondRotation));
+        const double contactRatePerSecond =
             std::hypot(contact.motion.separationMetersPerSecond, contact.motion.slidingMetersPerSecond) / spacing;
-        if (!std::isfinite(common) || !std::isfinite(differential) || !std::isfinite(relative)) {
+        if (!std::isfinite(commonRotationPerSecond) || !std::isfinite(relativeRotationPerSecond) ||
+            !std::isfinite(contactRatePerSecond)) {
             return false;
         }
         // The weaker intact section limits the shared motion. These are overlapping
         // measures of distortion, so test each separately without adding them.
-        const double cohesion = std::min(intactFraction(survey.columns[first]), intactFraction(survey.columns[second]));
-        if (cohesion * common >
-            std::max({left.strainRatePerSecond, right.strainRatePerSecond, differential, relative})) {
-            const auto firstRoot = root(parents, first);
-            const auto secondRoot = root(parents, second);
+        const double sharedFraction =
+            std::min(intactFraction(survey.columns[first]), intactFraction(survey.columns[second]));
+        if (sharedFraction * commonRotationPerSecond > std::max({left.strainRatePerSecond, right.strainRatePerSecond,
+                                                                 relativeRotationPerSecond, contactRatePerSecond})) {
+            const auto firstRoot = componentRoot(parents, first);
+            const auto secondRoot = componentRoot(parents, second);
             parents[std::max(firstRoot, secondRoot)] = std::min(firstRoot, secondRoot);
         }
     }
@@ -91,7 +94,7 @@ bool identifyPlateRegions(PlateSurvey& survey) {
         column.region.reset();
     }
     for (std::uint32_t cell = 0; cell < count; ++cell) {
-        const auto label = root(parents, cell);
+        const auto label = componentRoot(parents, cell);
         if (cell != label) {
             survey.columns[cell].region = label;
             survey.columns[label].region = label;
