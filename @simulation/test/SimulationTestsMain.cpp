@@ -15,7 +15,9 @@ int runAstronomyOrbitalAndTidalSpinTests();
 int runCalculationGraphTests();
 int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
+int runGraphRejectionTests();
 int runInsolationTests();
+int runIntervalTests();
 int runLunarAstronomyTests();
 int runOwnershipTests();
 int runSpatialIndexTests();
@@ -57,7 +59,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "calculationGraph", .core = runCalculationGraphTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
+    {.name = "graphRejection", .core = runGraphRejectionTests},
     {.name = "insolation", .core = runInsolationTests},
+    {.name = "intervals", .core = runIntervalTests},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
     {.name = "matterOwnership", .integration = runOwnershipTests},
     {.name = "spatialIndex", .integration = runSpatialIndexTests},
