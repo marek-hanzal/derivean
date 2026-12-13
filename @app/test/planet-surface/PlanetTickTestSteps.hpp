@@ -6,6 +6,7 @@
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -25,13 +26,16 @@ inline void prepareTickMap(PlanetSurfaceSessionState& session) {
 }
 
 inline bool surfaceObserverMatchesGrid(const PlanetSurfaceSessionState& session) {
-    // Reconstruct the camera from the geocentric and apparent Moon at a flat landing site.
+    // Reconstruct the camera from the geocentric and apparent Moon at the occupied landing site.
     const auto& center = session.planetState.astronomy.moon.earthCenteredPositionMeters;
     const auto moon = readPlanetSurfaceSky(session).moon;
     const double observedMeters = std::hypot(center.coordinateX - moon.distanceMeters * moon.directionUnit.coordinateX,
                                              center.coordinateY - moon.distanceMeters * moon.directionUnit.coordinateY,
                                              center.coordinateZ - moon.distanceMeters * moon.directionUnit.coordinateZ);
-    const double expectedMeters = session.planetState.grid->planetRadiusMeters + session.explorer.altitudeMeters +
+    const auto radiusMeters = session.planetState.grid->planetRadiusMeters;
+    const auto groundMeters = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
+        session.explorer, radiusMeters, session.terrain.get());
+    const double expectedMeters = radiusMeters + groundMeters + session.explorer.altitudeMeters +
                                   engine::surfaceExplorer::eyeHeightMeters;
     // Allow roundoff from subtracting lunar distances in double precision.
     constexpr double toleranceMeters = 1.0e-6;
