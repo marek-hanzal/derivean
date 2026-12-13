@@ -5,6 +5,7 @@
 #include "silicate-thermal/fn/SilicateThermalState.hpp"
 #include "world-balance/fn/Quantities.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <span>
@@ -71,11 +72,17 @@ std::optional<MagmaAmount> remainingLiquid(const MagmaOutlet& outlet, double wal
                                            double seconds) {
     auto retained = outlet.liquid;
     const double specificEnergy = world::specificEnergyJoulesPerKilogram(retained.internalEnergy, retained.mass);
-    const auto state = silicateThermalState(specificEnergy, 0.);
-    if (!state || !(wallKelvin >= 0.) || !std::isfinite(wallKelvin)) {
+    auto interval = silicateMeltingInterval(0.);
+    if (!interval || !(wallKelvin >= 0.) || !std::isfinite(wallKelvin)) {
         return {};
     }
-    if (wallKelvin >= state->temperatureKelvin || seconds == 0. || conductivityWattsPerMeterKelvin == 0.) {
+
+    // The outlet holds only liquid, carrying the full latent term (Spencer et al., 2020, equation 5).
+    // For a small batch, rounding one energy count can place its inferred temperature below onset.
+    const double temperatureKelvin =
+        std::max(interval->solidusKelvin, (specificEnergy - silicateFusionEnergyJoulesPerKilogram) /
+                                              silicateHeatCapacityJoulesPerKilogramKelvin);
+    if (wallKelvin >= temperatureKelvin || seconds == 0. || conductivityWattsPerMeterKelvin == 0.) {
         return retained;
     }
 
@@ -83,7 +90,7 @@ std::optional<MagmaAmount> remainingLiquid(const MagmaOutlet& outlet, double wal
     // capacity by one secant of the dry silicate energy law down to the solid wall.
     const double wallEnergy = silicateHeatCapacityJoulesPerKilogramKelvin * wallKelvin;
     const double excess = specificEnergy - wallEnergy;
-    const double capacity = excess / (state->temperatureKelvin - wallKelvin);
+    const double capacity = excess / (temperatureKelvin - wallKelvin);
     const double diffusivity = conductivityWattsPerMeterKelvin / (densityKilogramsPerCubicMeter * capacity);
     if (!(diffusivity > 0.) || !std::isfinite(diffusivity)) {
         return {};
@@ -109,7 +116,11 @@ std::optional<MagmaAmount> remainingLiquid(const MagmaOutlet& outlet, double wal
     if (retained.internalEnergy == outlet.liquid.internalEnergy) {
         return retained;
     }
-    const auto source = separateMagma(retained, 0.);
+    // Normalize the linear melt fraction (Nikolaou et al., 2019, equation 1) by its value at
+    // separation. The effective liquidus is the initial temperature up to the bulk liquidus.
+    // At the solidus only the latent term spans the phase change.
+    interval->liquidusKelvin = std::min(interval->liquidusKelvin, temperatureKelvin);
+    const auto source = separateMagma(retained, *interval);
     if (!source) {
         return {};
     }

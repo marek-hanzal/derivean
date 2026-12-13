@@ -60,14 +60,20 @@ std::optional<QuantityCount> latentEnergyCounts(QuantityCount liquidMass) noexce
 
 std::optional<MagmaSource> separateMagma(MagmaAmount retained, double pressurePascals) noexcept {
     const auto interval = silicateMeltingInterval(pressurePascals);
-    if (!interval || retained.mass < 0 || retained.internalEnergy < 0 || (!retained.mass && retained.internalEnergy)) {
+    return interval ? separateMagma(retained, *interval) : std::nullopt;
+}
+
+std::optional<MagmaSource> separateMagma(MagmaAmount retained, const SilicateMeltingInterval& interval) noexcept {
+    if (!(interval.solidusKelvin >= 0. && interval.solidusKelvin <= interval.liquidusKelvin) ||
+        !std::isfinite(interval.liquidusKelvin) || retained.mass < 0 || retained.internalEnergy < 0 ||
+        (!retained.mass && retained.internalEnergy)) {
         return {};
     }
     if (!retained.mass) {
-        return MagmaSource{.solidusKelvin = interval->solidusKelvin};
+        return MagmaSource{.solidusKelvin = interval.solidusKelvin};
     }
     const auto state =
-        silicateThermalState(world::specificEnergyJoulesPerKilogram(retained.internalEnergy, retained.mass), *interval);
+        silicateThermalState(world::specificEnergyJoulesPerKilogram(retained.internalEnergy, retained.mass), interval);
     if (!state) {
         return {};
     }
