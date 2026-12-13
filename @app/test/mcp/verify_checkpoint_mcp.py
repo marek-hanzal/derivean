@@ -8,7 +8,7 @@ import tempfile
 import time
 
 from mcp_client import discover, open_game
-from verify_planet_material_mcp import CORE_DEPTH_METERS, RADIUS_METERS, verify_material_profile
+from verify_planet_material_mcp import CORE_DEPTH_METERS, RADIUS_METERS, SHELL_DEPTH_METERS, verify_volume_profiles
 
 SITES = (dict(cellIndex=2681, depthMeters=750),
          dict(latitudeDegrees=13, longitudeDegrees=45, depthMeters=0, voxelEdgeMeters=0.25,
@@ -17,6 +17,7 @@ SITES = (dict(cellIndex=2681, depthMeters=750),
          dict(cellIndex=2681, depthMeters=-0.125),
          dict(cellIndex=2681, depthMeters=0),
          dict(cellIndex=2681, depthMeters=0.125),
+         dict(cellIndex=2681, depthMeters=SHELL_DEPTH_METERS),
          dict(cellIndex=2681, depthMeters=2_000_000),
          dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS),
          dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS + 0.125),
@@ -58,7 +59,7 @@ def save(client, state):
 
 def probe(client, site):
     volume = client.call("game_get_planet_cell", site)["volume"]
-    verify_material_profile(volume)
+    verify_volume_profiles(volume, site["depthMeters"])
     return volume
 
 
@@ -103,14 +104,17 @@ def verify_restart(binary, path, seed, duration):
         assert not state["running"] and state["checkpoint"]["residentLimit"] == 1
         for site, reading in reversed(list(zip(SITES, readings, strict=True))):
             assert probe(restored, site) == reading
-        for depth in (0.125, CORE_DEPTH_METERS + 0.125, RADIUS_METERS):
-            restored.call("game_set_view", {"layer": "density", "depthMeters": depth})
+        for layer, depth in (("gravity", -RADIUS_METERS / 4), ("gravity", 0), ("density", 0.125),
+                             ("pressure", SHELL_DEPTH_METERS), ("gravity", CORE_DEPTH_METERS),
+                             ("density", CORE_DEPTH_METERS + 0.125), ("pressure", RADIUS_METERS)):
+            restored.call("game_set_view", {"layer": layer, "depthMeters": depth})
             current = restored.call("game_get_state")
             assert identify(current) == identify(state) and current["elapsedClock"] == state["elapsedClock"]
             sample = current["probedCell"]
-            volume = probe(restored, {"cellIndex": sample["gridCellIndex"]})
-            assert sample["volumeDepthMeters"] == volume["depthMeters"] == depth
-            assert sample["materialProfile"] == volume["materialProfile"]
+            assert current["view"]["layer"] == layer
+            cell = restored.call("game_get_planet_cell", {"cellIndex": sample["gridCellIndex"]})
+            assert identify(cell) == identify(state) and cell["observedClock"] == state["elapsedClock"]
+            verify_volume_profiles(cell["volume"], depth, sample)
         restored.call("game_set_view", state["view"])
         cache = restored.call("game_get_state")["checkpoint"]
         assert cache["cachedBlocks"] == 1 and cache["blockReads"] > state["checkpoint"]["blockReads"]

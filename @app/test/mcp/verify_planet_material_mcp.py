@@ -1,11 +1,16 @@
-"""Check the initial metal and silicate stocks, point probes and metric voxel projections."""
+"""Check the initial stocks, hydrostatic reference, point probes and metric voxel projections."""
 
 import math
+import sys
 
 RADIUS_METERS = 6_371_000
 CORE_RADIUS_METERS = 3_480_000
 CORE_DEPTH_METERS = RADIUS_METERS - CORE_RADIUS_METERS
+SHELL_DEPTH_METERS = RADIUS_METERS / 4
+OUTER_RADIUS_METERS = 1.25 * RADIUS_METERS
 PLANET_MASS_KILOGRAMS = 5.9722e24
+# Nominal SI value from CODATA 2022 (docs/credits.md), independent of the sampled gravity.
+GRAVITATIONAL_CONSTANT = 6.67430e-11
 # Independent analytic shell volumes, including the Cartesian center in the inner sphere.
 DENSITY = {
     "metal": 0.325 * PLANET_MASS_KILOGRAMS / (4 * math.pi * CORE_RADIUS_METERS**3 / 3),
@@ -13,16 +18,59 @@ DENSITY = {
 }
 SPECIFIC_ENERGY = {"metal": 4.5e6, "silicate": 4e6}
 MATERIAL_LAYERS = ("material", "density", "specific-internal-energy")
+PROFILE_LAYERS = (*MATERIAL_LAYERS, "gravity", "pressure")
 
 
 def require_match(quantity, actual, expected):
     # Allow roundoff from integrating the grid and summing projected binary64 amounts.
-    assert math.isclose(actual, expected, rel_tol=1e-11), (quantity, actual, expected)
+    assert type(actual) in (int, float) and math.isclose(actual, expected, rel_tol=1e-11), (
+        quantity, actual, expected, "relative tolerance 1e-11")
+
+
+def reference_radius(depth_meters):
+    # Compare radii after conversion to binary64 metres, as specified by the spatial query contract.
+    radius = RADIUS_METERS - depth_meters
+    for boundary in (CORE_RADIUS_METERS, RADIUS_METERS - SHELL_DEPTH_METERS, RADIUS_METERS):
+        if abs(boundary - radius) <= 16 * sys.float_info.epsilon * OUTER_RADIUS_METERS:
+            return boundary
+    return radius
+
+
+def verify_hydrostatics(sample, depth):
+    radius = reference_radius(depth)
+    # Superpose a silicate sphere and the excess density of the metal core.
+    # This two-material solution is independent of the grid's subdivision of the mantle.
+    silicate_factor = 4 * math.pi * DENSITY["silicate"] / 3
+    metal_factor = 4 * math.pi * DENSITY["metal"] / 3
+    excess_factor = metal_factor - silicate_factor
+    mass = (silicate_factor * min(radius, RADIUS_METERS)**3
+            + excess_factor * min(radius, CORE_RADIUS_METERS)**3)
+    gravity = GRAVITATIONAL_CONSTANT * mass / radius**2 if radius else 0
+    pressure = density = 0
+    if radius < RADIUS_METERS:
+        density = DENSITY["silicate"]
+        # Average gravity over [inner, R] uses mean(r) = (inner + R)/2 and mean(1/r²) = 1/(inner R).
+        # Multiply by the thickness directly to retain nanometre-scale overburden.
+        inner = max(radius, CORE_RADIUS_METERS)
+        mean_gravity = GRAVITATIONAL_CONSTANT * (silicate_factor * (inner + RADIUS_METERS) / 2
+                                                + excess_factor * CORE_RADIUS_METERS**3 / (inner * RADIUS_METERS))
+        pressure = density * (RADIUS_METERS - inner) * mean_gravity
+        if radius < CORE_RADIUS_METERS:
+            density = DENSITY["metal"]
+            mean_gravity = GRAVITATIONAL_CONSTANT * metal_factor * (radius + CORE_RADIUS_METERS) / 2
+            pressure += density * (CORE_RADIUS_METERS - radius) * mean_gravity
+
+    expected = {"enclosedMassKilograms": mass, "gravityMetersPerSecondSquared": gravity,
+                "pressurePascals": pressure, "referenceDensityKilogramsPerCubicMeter": density}
+    assert sample.keys() == expected.keys(), (depth, sample)
+    for field, value in expected.items():
+        require_match(f"{field} at depth {depth} m", sample[field], value)
 
 
 def verify_material_profile(volume):
-    depth = volume["depthMeters"]
+    radius = reference_radius(volume["depthMeters"])
     assert volume["planetRadiusMeters"] == RADIUS_METERS
+    assert volume["outerBoundaryRadiusMeters"] == OUTER_RADIUS_METERS
     profile = volume["materialProfile"]
     address = volume["address"]
     owner = profile["ownerAddress"]
@@ -34,7 +82,7 @@ def verify_material_profile(volume):
         assert profile["ownerVolumeCubicMeters"] > volume["volumeCubicMeters"]
     voxel = volume["voxel"]
     center = voxel["centerMaterial"]
-    if depth <= 0:
+    if radius >= RADIUS_METERS:
         assert profile["state"] == "empty" and profile["portions"] == []
         assert profile["densityKilogramsPerCubicMeter"] == 0
         assert "specificInternalEnergyJoulesPerKilogram" not in profile
@@ -44,7 +92,7 @@ def verify_material_profile(volume):
         return
 
     # At a cut the outward interval owns the exact point.
-    material = "metal" if depth > CORE_DEPTH_METERS else "silicate"
+    material = "metal" if radius < CORE_RADIUS_METERS else "silicate"
     assert profile["state"] == center["state"] == "single"
     portion, = profile["portions"]
     point, = center["owners"]
@@ -62,6 +110,16 @@ def verify_material_profile(volume):
     assert voxel["centerSpecificInternalEnergyJoulesPerKilogram"] == energy
     assert point["specificInternalEnergyJoulesPerKilogram"] == energy
     assert profile["specificInternalEnergyJoulesPerKilogram"] == energy
+
+
+def verify_volume_profiles(volume, depth, probe=None):
+    assert volume["depthMeters"] == depth, (volume["depthMeters"], depth)
+    verify_material_profile(volume)
+    verify_hydrostatics(volume["hydrostatics"], depth)
+    if probe is not None:
+        assert probe["volumeDepthMeters"] == depth
+        assert probe["materialProfile"] == volume["materialProfile"]
+        assert probe["hydrostatics"] == volume["hydrostatics"]
 
 
 def verify_voxel_material(voxel):

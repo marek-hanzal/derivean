@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
@@ -42,8 +43,9 @@ namespace derivean::simulation::planet {
     const auto cube = world::probeCube(grid, direction, depthMeters, probe);
     const auto& inventory = *materials.inventory;
     const auto root = world::baseVolume(sample->address);
-    const auto view =
-        world::materialAt(inventory, world::displacedOwner(inventory, root, grid.planetRadiusMeters - depthMeters));
+    // Use the requested radius for both probes. The norm of the projected centre can cross a radial cut.
+    const double radiusMeters = grid.planetRadiusMeters - depthMeters;
+    const auto view = world::materialAt(inventory, world::displacedOwner(inventory, root, radiusMeters));
     const auto center = world::materialWithinView(view, cube.centerMeters);
     const auto specificEnergy = world::specificInternalEnergyInRegion(inventory, center);
     auto voxel = describeVoxel(inventory, partition, cube, center, specificEnergy);
@@ -65,17 +67,30 @@ namespace derivean::simulation::planet {
              {"outwardAreaVectorSquareMeters", {vector.coordinateX, vector.coordinateY, vector.coordinateZ}},
              {"neighbor", std::move(neighbor)}});
     }
-    return {{"address", describeAddress(sample->address)},
-            {"volumeCubicMeters", sample->volumeCubicMeters},
-            {"depthMeters", depthMeters},
-            {"innerRadiusOnRayMeters", sample->innerRadiusOnRayMeters},
-            {"outerRadiusOnRayMeters", sample->outerRadiusOnRayMeters},
-            {"planetRadiusMeters", grid.planetRadiusMeters},
-            {"outerBoundaryRadiusMeters", grid.outerRadiusMeters},
-            {"panelWidth", grid.panelWidth},
-            {"voxel", std::move(voxel)},
-            {"faceParts", std::move(faces)},
-            {"materialProfile", describeMaterial(view, sample->address, specificEnergy)}};
+    nlohmann::json volume{{"address", describeAddress(sample->address)},
+                          {"volumeCubicMeters", sample->volumeCubicMeters},
+                          {"depthMeters", depthMeters},
+                          {"innerRadiusOnRayMeters", sample->innerRadiusOnRayMeters},
+                          {"outerRadiusOnRayMeters", sample->outerRadiusOnRayMeters},
+                          {"planetRadiusMeters", grid.planetRadiusMeters},
+                          {"outerBoundaryRadiusMeters", grid.outerRadiusMeters},
+                          {"panelWidth", grid.panelWidth},
+                          {"voxel", std::move(voxel)},
+                          {"faceParts", std::move(faces)},
+                          {"materialProfile", describeMaterial(view, sample->address, specificEnergy)}};
+    if (materials.hydrostaticProfile) {
+        const auto hydrostatics = sampleHydrostaticProfile(*materials.hydrostaticProfile, radiusMeters);
+        if (!hydrostatics) {
+            return nullptr;
+        }
+        volume["hydrostatics"] = {
+            {"enclosedMassKilograms", hydrostatics->enclosedMassKilograms},
+            {"gravityMetersPerSecondSquared", hydrostatics->gravityMetersPerSecondSquared},
+            {"pressurePascals", hydrostatics->pressurePascals},
+            {"referenceDensityKilogramsPerCubicMeter", hydrostatics->referenceDensityKilogramsPerCubicMeter},
+        };
+    }
+    return volume;
 }
 
 } // namespace derivean::simulation::planet

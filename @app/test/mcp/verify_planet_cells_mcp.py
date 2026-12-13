@@ -3,8 +3,9 @@
 import math
 
 from mcp_client import discover, open_game
-from verify_planet_material_mcp import verify_material_profile
-from verify_planet_geometry_mcp import verify_grid_geometry, verify_volume_round_trip, verify_volume_slices
+from verify_planet_material_mcp import verify_volume_profiles
+from verify_planet_geometry_mcp import (verify_grid_geometry, verify_radial_cuts, verify_volume_round_trip,
+                                        verify_volume_slices)
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
 ENERGY_FIELD = "incidentSolarEnergyJoulesPerSquareMeter"
@@ -26,8 +27,7 @@ def verify_interval_energy(client):
     probe = state["probedCell"]
     cell = client.call("game_get_planet_cell", {"cellIndex": probe["gridCellIndex"]})
     assert cell[ENERGY_FIELD] == probe[ENERGY_FIELD] >= 0
-    assert cell["volume"]["materialProfile"] == probe["materialProfile"]
-    verify_material_profile(cell["volume"])
+    verify_volume_profiles(cell["volume"], state["view"]["depthMeters"], probe)
     neighbor = cell["neighbors"][0]
     adjacent = client.call("game_get_planet_cell", {"cellIndex": neighbor["cellIndex"]})
     assert adjacent[ENERGY_FIELD] == neighbor[ENERGY_FIELD] >= 0
@@ -103,8 +103,7 @@ def verify_grid(client, state, seed, count):
     assert all(probed[field] == probe[field] for field in (IRRADIANCE_FIELD, ENERGY_FIELD))
     assert math.isclose(probe["gridCellAreaSquareKilometers"], probed[AREA_FIELD] * 1e-6, rel_tol=1e-15)
     assert probe["voxel"] == probed["volume"]["voxel"]
-    assert probe["materialProfile"] == probed["volume"]["materialProfile"]
-    verify_material_profile(probed["volume"])
+    verify_volume_profiles(probed["volume"], state["view"]["depthMeters"], probe)
     incident = observe("game_query_planet_cells", field=IRRADIANCE_FIELD, limit=1)
     assert incident["matchingCellCount"] == count and incident["unit"] == "W/m^2"
     # The illuminated disk projects one quarter of the sphere's area. Allow summation over the full grid.
@@ -161,6 +160,7 @@ def verify_planet_cells_and_snapshot_identity(binary, *, solar_day=False):
         count = 6 * state["panelWidth"] ** 2
         verify_probe_focus(client, state)
         verify_grid(client, state, "42", count)
+        verify_radial_cuts(client, state)
         for arguments in ({"seed": 73}, {"seed": "18446744073709551616"},
                           {"seed": "73", "cellCount": 2646}, {"cellCount": count}):
             client.call("game_reset", arguments, expect_error=True)

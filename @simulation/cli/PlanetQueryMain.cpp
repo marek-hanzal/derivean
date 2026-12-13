@@ -27,6 +27,9 @@ Save writes the final confirmed planet after all requested operations succeed.
 Depth is positive inward and negative above the surface. The outer interval owns each internal spherical boundary.
 volume.materialProfile reports owner portions, density in kg/m³ and point specific internal energy in J/kg.
 Empty has zero density and no specific energy. Unavailable has neither.
+volume.hydrostatics gives enclosedMassKilograms, gravityMetersPerSecondSquared (magnitude),
+pressurePascals and referenceDensityKilogramsPerCubicMeter when a radial reference exists.
+At and above the surface pressure and reference density vanish. Gravity still acts in empty space.
 Supply increasing absolute times in decimal seconds. Each produces one JSON line.
 )";
 
