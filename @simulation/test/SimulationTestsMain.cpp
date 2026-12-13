@@ -35,6 +35,8 @@ int runMantleCirculationTests();
 int runMantleExchangeTests();
 int runUniformTransportTests();
 int runMantleTransportTests();
+int runIsostasyTests();
+int runBasalSettlementTests();
 int runSilicateStrengthTests();
 int runFractureSectionTests();
 int runFaultProbeTests();
@@ -94,6 +96,8 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "mantleExchange", .core = runMantleExchangeTests},
     {.name = "uniformTransport", .core = runUniformTransportTests},
     {.name = "mantleTransport", .core = runMantleTransportTests},
+    {.name = "isostasy", .core = runIsostasyTests},
+    {.name = "basalSettlement", .core = runBasalSettlementTests},
     {.name = "silicateStrength", .core = runSilicateStrengthTests},
     {.name = "fractureSection", .core = runFractureSectionTests},
     {.name = "faultProbe", .core = runFaultProbeTests},
