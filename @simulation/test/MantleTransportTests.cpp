@@ -26,7 +26,7 @@ int runMantleTransportTests() {
 
     // Four 4 kg stocks, 4 kg/s, one second. Backward Euler replaces
     // half of each stock. Neither a lateral nor a radial face is double used.
-    constexpr world::QuantityCount unit = world::UnsignedCount{1} << world::massFractionBits;
+    constexpr world::QuantityCount unit = world::UnsignedCount{1} << static_cast<unsigned>(world::massFractionBits);
     const auto half = 2 * unit;
     for (int direction : {1, -1}) {
         const auto amount = direction * half;
