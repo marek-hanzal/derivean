@@ -1,0 +1,239 @@
+#include "SimulationTestSupport.hpp"
+#include "hydrostatics/fn/Hydrostatics.hpp"
+#include "mantle-transport/fn/BuildMantleNetwork.hpp"
+#include "planet-material/fn/InitialInventory.hpp"
+#include "planet-probe/fn/DescribeVolume.hpp"
+#include "planet/constant/PlanetConstants.hpp"
+#include "world-archive/fn/InventoryCheckpoint.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <limits>
+#include <stdexcept>
+
+namespace derivean::simulation::test {
+namespace {
+
+constexpr unsigned panelWidth = 11;
+constexpr double radius = planet::planetReferenceRadiusMeters;
+constexpr double base = radius * 63. / 64.;
+
+world::MaterialInventory smallPlanet() {
+    const auto grid = world::buildWorldGrid(panelWidth, planet::referenceRadiiMeters, radius);
+    return planet::makeInitialInventory(grid, std::nullopt).value();
+}
+
+// Independently integrate (r / R)^2 from each reference boundary. Units are m³ per m².
+double sweptDepth(double boundary, double shift) {
+    return shift * (boundary * boundary + boundary * shift + shift * shift / 3.) / (radius * radius);
+}
+
+world::QuantityCount counts(double kilograms) {
+    world::QuantityCount result{};
+    if (!world::quantizeMass(kilograms, result)) {
+        throw std::runtime_error("Relief fixture exceeds the count range");
+    }
+    return result;
+}
+
+void checkProbe(int& failures, const planet::PlanetMaterials& materials, std::uint32_t cell, unsigned side,
+                world::QuantityCount surfaceGain, world::QuantityCount basalGain) {
+    const auto direction = materials.inventory->grid->cellDirections.at(cell);
+    const auto upper = planet::describeVolume(materials, direction, 750.);
+    const auto lower = planet::describeVolume(materials, direction, 120000.);
+    const auto cut = planet::describeVolume(materials, direction, 750., 1, 1);
+    const auto& relief = upper.at("relief");
+    const auto& change = relief.at("change");
+    requireSimulationCondition(
+        failures,
+        relief == lower.at("relief") && relief == cut.at("relief") && !cut.contains("mantleFlow") &&
+            relief.at("surfaceHeightMeters") == upper.at("surfaceHeightMeters") &&
+            relief.at("basalDisplacementMeters") == materials.inventory->basalDisplacementsMeters.at(cell),
+        "Both stocks and a private cut share the column profile without invented rates on the cut");
+    const auto& top = upper.at("mantleFlow");
+    const auto& bottom = lower.at("mantleFlow");
+    requireSimulationCondition(
+        failures,
+        change.at("surfaceMassGainCounts") == world::encodeCount(surfaceGain) &&
+            change.at("basalMassGainCounts") == world::encodeCount(basalGain) &&
+            change.at("massFractionBits") == world::massFractionBits &&
+            top.at("massGainCounts") == change.at("surfaceMassGainCounts") &&
+            bottom.at("massGainCounts") == change.at("basalMassGainCounts") &&
+            bottom.at("openingBasalDisplacementMeters") == change.at("openingBasalDisplacementMeters") &&
+            top.at("openingHeightMeters") == change.at("openingSurfaceHeightMeters"),
+        "Both exact gains on this side of the panel seam agree with the six net faces including circulation");
+    requireSimulationCondition(failures,
+                               top.at("outwardSurfaceMassCounts").at(side) == world::encodeCount(-surfaceGain) &&
+                                   bottom.at("outwardBasalMassCounts").at(side) == world::encodeCount(-basalGain) &&
+                                   top.at("outwardBasalMassCounts").at(side) == world::encodeCount(0) &&
+                                   bottom.at("outwardSurfaceMassCounts").at(side) == world::encodeCount(0),
+                               "Each adjustment appears only on its own layer and points out of the selected cell");
+}
+
+} // namespace
+
+int runReliefProfileTests() {
+    int failures{};
+    auto inventory = std::make_shared<world::MaterialInventory>(smallPlanet());
+    const auto& grid = *inventory->grid;
+    const auto network = planet::buildMantleNetwork(grid, planet::deriveHydrostaticProfile(*inventory).value());
+    const auto width = grid.totalCellCount;
+    const auto cell = world::surfaceIndex(panelWidth, 0, panelWidth - 1, panelWidth / 2);
+    planet::PlanetMaterials materials{.inventory = inventory, .network = network};
+    const auto initial = planet::reliefProfile(materials, cell).value();
+    const auto volume = planet::describeVolume(materials, grid.cellDirections.at(cell), 750.);
+    requireSimulationCondition(failures,
+                               initial.thicknessMeters == radius - base && initial.surfaceHeightMeters == 0. &&
+                                   initial.basalDisplacementMeters == 0. &&
+                                   initial.compensationRadiusMeters == radius * 15. / 16. &&
+                                   initial.pressureAnomalyPascals == 0. && !initial.change &&
+                                   !volume.at("relief").contains("change") && !volume.contains("mantleFlow"),
+                               "At assembly the complete upper stock is present without motion");
+    requireSimulationCondition(
+        failures,
+        !planet::reliefProfile({}, 0) && !planet::reliefProfile({inventory}, cell) &&
+            !planet::reliefProfile(materials, width) &&
+            !planet::describeVolume({inventory}, grid.cellDirections.at(cell), 750.).contains("relief"),
+        "No relief outside the grid or without the inventory and physical reference");
+
+    const auto index = network->edgeBySide.at(cell)[1];
+    const auto& edge = network->edges.at(index);
+    const auto edges = network->edges.size();
+    auto flow = std::make_shared<planet::MantleFlow>();
+    flow->durationSeconds = 12.5;
+    flow->responses = std::make_shared<std::vector<planet::MantleResponse>>(4 * width);
+    flow->motions = std::make_shared<std::vector<planet::MantleMotion>>(4 * width);
+    flow->outwardHeatCounts.resize(4 * width);
+    flow->transfers.resize(network->faces.size());
+    flow->surfaceTransfers.resize(edges);
+    flow->basalTransfers.resize(edges);
+    flow->openingHeightsMeters.resize(width);
+    flow->openingBasalDisplacementsMeters.resize(width);
+    inventory->surfaceDisplacementsMeters.resize(width);
+    inventory->basalDisplacementsMeters.resize(width);
+    materials.mantleFlow = flow;
+
+    // Exchange the two elevations across a seam, growing a root at the first cell.
+    constexpr double opening = 25.75, closing = 30.25, openingBase = -32.25, closingBase = -36.5;
+    flow->openingHeightsMeters[edge.first] = inventory->surfaceDisplacementsMeters[edge.second] = opening;
+    flow->openingHeightsMeters[edge.second] = inventory->surfaceDisplacementsMeters[edge.first] = closing;
+    flow->openingBasalDisplacementsMeters[edge.first] = inventory->basalDisplacementsMeters[edge.second] = openingBase;
+    flow->openingBasalDisplacementsMeters[edge.second] = inventory->basalDisplacementsMeters[edge.first] = closingBase;
+    const double area = grid.cellAreasSquareMeters.at(cell);
+    const double basalDepth = sweptDepth(base, closingBase) - sweptDepth(base, openingBase);
+    const double surfaceDepth = sweptDepth(radius, closing) - sweptDepth(radius, opening) - basalDepth;
+    // Keep distinct low bits below the spacing of the floating point projections.
+    const auto surfaceGain = counts(surfaceDepth * area * network->densityKilogramsPerCubicMeter) + 3;
+    const auto basalGain = counts(basalDepth * area * network->basalDensityKilogramsPerCubicMeter) - 5;
+    flow->surfaceTransfers[index] = -surfaceGain;
+    flow->basalTransfers[index] = -basalGain;
+    constexpr world::QuantityCount loop = 17;
+    flow->transfers[3 * edges + index].mass = -surfaceGain + loop;
+    flow->transfers[2 * edges + index].mass = -basalGain - loop;
+    flow->transfers[4 * edges + 2 * width + edge.first].mass = loop;
+    flow->transfers[4 * edges + 2 * width + edge.second].mass = -loop;
+    checkProbe(failures, materials, edge.first, edge.firstSide, surfaceGain, basalGain);
+    checkProbe(failures, materials, edge.second, edge.secondSide, -surfaceGain, -basalGain);
+
+    const auto profile = planet::reliefProfile(materials, cell).value();
+    const auto& change = profile.change.value();
+    requireSimulationCondition(failures,
+                               profile.thicknessMeters == radius - base + closing - closingBase &&
+                                   change.durationSeconds == 12.5 && change.surfaceMassGainCounts == surfaceGain &&
+                                   change.basalMassGainCounts == basalGain && change.surfaceMassGainKilograms > 0. &&
+                                   change.basalMassGainKilograms < 0.,
+                               "A gain of upper material and loss of underlying material thicken the upper stock");
+    // Up to 32 binary64 roundings in the forward and inverse sector calculations at a scale of 70 m.
+    constexpr double tolerance = 32. * 70. * std::numeric_limits<double>::epsilon();
+    requireSimulationNear(failures, "Surface-only change at opening base -32.25 m",
+                          sweptDepth(radius, opening + change.surfaceHeightGainMeters) - sweptDepth(radius, opening),
+                          surfaceDepth, tolerance, "m");
+    requireSimulationNear(failures, "Surface and compensation together",
+                          change.surfaceHeightGainMeters + change.compensationHeightGainMeters, closing - opening,
+                          tolerance, "m");
+    requireSimulationNear(failures, "Closing stock at the reference base",
+                          sweptDepth(radius, profile.uncompensatedHeightMeters),
+                          sweptDepth(radius, closing) - sweptDepth(base, closingBase), tolerance, "m");
+    const auto pressure = [&](double height, double displacement) {
+        const double lowerHead = network->basalGravityMetersPerSecondSquared * displacement;
+        const double upperHead = network->gravityMetersPerSecondSquared * height - lowerHead;
+        return network->densityKilogramsPerCubicMeter * upperHead +
+               network->basalDensityKilogramsPerCubicMeter * lowerHead;
+    };
+    // Two rounded pressure terms below 2 MPa, including their subtraction.
+    requireSimulationNear(failures, "Pressure before the interval", change.openingPressureAnomalyPascals,
+                          pressure(opening, openingBase), 2.e-9, "Pa");
+    requireSimulationNear(failures, "Pressure at the confirmed interfaces", profile.pressureAnomalyPascals,
+                          pressure(closing, closingBase), 2.e-9, "Pa");
+
+    // Two individually large transfers leave a single count, too small to change a rounded elevation.
+    const auto other = network->edgeBySide.at(cell)[0];
+    const auto large = counts(0x1p40);
+    flow->surfaceTransfers[other] = network->edges.at(other).first == cell ? large : -large;
+    flow->surfaceTransfers[index] = -large - 1;
+    flow->basalTransfers[index] = 1;
+    inventory->surfaceDisplacementsMeters[cell] = opening;
+    inventory->basalDisplacementsMeters[cell] = openingBase;
+    const auto tiny = planet::reliefProfile(materials, cell).value().change.value();
+    requireSimulationCondition(failures,
+                               tiny.surfaceMassGainCounts == 1 && tiny.basalMassGainCounts == -1 &&
+                                   tiny.surfaceHeightGainMeters > 0. && tiny.compensationHeightGainMeters < 0.,
+                               "Opposing transfers retain both signs after cancellation to one mass count");
+
+    flow->basalTransfers[index] = std::numeric_limits<world::QuantityCount>::min();
+    requireSimulationCondition(failures, !planet::reliefProfile(materials, edge.second),
+                               "Reject an unrepresentable outward transfer");
+    flow->basalTransfers.pop_back();
+    requireSimulationCondition(
+        failures,
+        !planet::reliefProfile(materials, cell) &&
+            !planet::describeVolume(materials, grid.cellDirections.at(cell), 750.).contains("relief"),
+        "A short transfer array cannot provide a confirmed change");
+    materials.mantleFlow.reset();
+    inventory->surfaceDisplacementsMeters[cell] = 30000.;
+    inventory->basalDisplacementsMeters[cell] = -30000.;
+    requireSimulationCondition(failures, !planet::reliefProfile(materials, cell),
+                               "Reject displacements outside the resolved thickness range");
+    inventory->basalDisplacementsMeters[cell] = -radius;
+    requireSimulationCondition(failures, !planet::reliefProfile(materials, cell),
+                               "Reject a base below the compensation radius");
+    inventory->basalDisplacementsMeters.pop_back();
+    requireSimulationCondition(failures, !planet::reliefProfile(materials, cell),
+                               "Reject a truncated basal displacement field");
+    return failures;
+}
+
+int runReliefArchiveTests() {
+    int failures{};
+    auto directory = std::filesystem::current_path();
+    if (directory.filename() == "@simulation") {
+        directory = directory.parent_path();
+    }
+    directory /= ".out/simulation";
+    std::filesystem::create_directories(directory);
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path = directory / ("relief-" + std::to_string(stamp) + ".world");
+    {
+        auto inventory = smallPlanet();
+        const auto network =
+            planet::buildMantleNetwork(*inventory.grid, planet::deriveHydrostaticProfile(inventory).value());
+        const auto width = inventory.grid->totalCellCount;
+        inventory.surfaceDisplacementsMeters.resize(width, 1.e-12);
+        inventory.basalDisplacementsMeters.resize(width, -1.e-12);
+        const auto stored = world::saveInventory(path, inventory, {}, 1);
+        const planet::PlanetMaterials materials{.inventory = stored, .network = network};
+        bool valid = true;
+        for (std::uint32_t cell = 0; cell < width; ++cell) {
+            const auto profile = planet::reliefProfile(materials, cell);
+            valid = valid && profile && profile->uncompensatedHeightMeters > 1.e-12;
+        }
+        const auto residency = world::blockResidency(*stored);
+        requireSimulationCondition(
+            failures, valid && residency.stored && !residency.reads && !residency.cached,
+            "The whole map retains shifts smaller than the radius spacing without fetching any cold blocks");
+    }
+    std::filesystem::remove(path);
+    return failures;
+}
+
+} // namespace derivean::simulation::test
