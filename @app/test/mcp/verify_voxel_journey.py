@@ -9,7 +9,7 @@ import tempfile
 from mcp_client import discover, open_game
 from verify_checkpoint_mcp import SITES, compare, save
 from verify_planet_geometry_mcp import verify_intersection
-from verify_planet_material_mcp import verify_material_profile
+from verify_planet_material_mcp import verify_volume_profiles
 
 OPTIONS = {"cellIndex": "--cell", "latitudeDegrees": "--latitude", "longitudeDegrees": "--longitude",
            "depthMeters": "--depth", "voxelEdgeMeters": "--voxel-edge", "voxelYawDegrees": "--voxel-yaw",
@@ -23,8 +23,7 @@ def observe(client, state, site):
     assert cell["snapshotRevision"] == state["snapshotRevision"] and cell["observedClock"] == state["elapsedClock"]
     assert cell["seed"] == state["seed"] and cell["totalCellCount"] == state["cellCount"]
     assert cell["solarEnergyIntervalSeconds"] == state["solarEnergyIntervalSeconds"]
-    assert cell["volume"]["depthMeters"] == site["depthMeters"]
-    verify_material_profile(cell["volume"])
+    verify_volume_profiles(cell["volume"], site["depthMeters"])
     verify_intersection(cell["volume"]["voxel"], site.get("voxelEdgeMeters", 0.125))
     # Run identifiers belong to one process. Compare the saved revision across restarts.
     return {field: value for field, value in cell.items() if field != "worldRunIdentifier"}
@@ -35,6 +34,7 @@ def compare_query(simulation, arguments, site, expected):
     output = subprocess.check_output([simulation, *arguments, *options], timeout=60, text=True)
     for record, cell in zip(output.splitlines(), expected, strict=True):
         snapshot = json.loads(record)
+        verify_volume_profiles(snapshot["volume"], site["depthMeters"])
         for field in ("seed", "observedClock", "snapshotRevision", "totalCellCount", "cellIndex", "areaSquareMeters",
                       "incidentSolarIrradianceWattsPerSquareMeter", "incidentSolarEnergyJoulesPerSquareMeter",
                       "solarEnergyIntervalSeconds", "volume"):

@@ -11,7 +11,7 @@ import time
 
 from mcp_client import connected, discover, game_process
 from mcp_bridge import connect, select_instance
-from verify_planet_material_mcp import MATERIAL_LAYERS
+from verify_planet_material_mcp import PROFILE_LAYERS
 from window_count import window_count
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
@@ -123,7 +123,7 @@ def verify_frames(binary, headless):
             tools = discover(client)
             assert "game_screenshot" in tools
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
-            assert set(layers) == {*MATERIAL_LAYERS, "cell-area", "cell-volume", "natural-surface",
+            assert set(layers) == {*PROFILE_LAYERS, "cell-area", "cell-volume", "natural-surface",
                                    "solar-irradiance", "solar-energy"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
@@ -146,7 +146,7 @@ def verify_frames(binary, headless):
                           {"projection": "flat", "layer": "cell-area"}, {"layer": "solar-irradiance"},
                           {"layer": "solar-energy"}, {"layer": "cell-volume", "depthMeters": 0},
                           {"depthMeters": state["planetRadiusMeters"]}, {"layer": "natural-surface"}]
-            variations.extend({"layer": layer, "depthMeters": depth} for layer in MATERIAL_LAYERS
+            variations.extend({"layer": layer, "depthMeters": depth} for layer in PROFILE_LAYERS
                               for depth in (0.125, state["planetRadiusMeters"], -0.125))
             if headless:
                 client.call("game_set_view", {"inspectorPage": "planet"}, expect_error=True)

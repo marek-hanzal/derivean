@@ -81,6 +81,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "cell-volume samples the world grid at depthMeters along each surface cell center ray (km³). "
             "cell-area shows each surface cell in km². At depthMeters, material identifies the stock, "
             "density shows mass per owner volume (kg/m³) and specific-internal-energy shows energy per mass (J/kg). "
+            "gravity shows radial acceleration magnitude (m/s²) and pressure shows hydrostatic pressure (Pa). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
     }
@@ -108,7 +109,10 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "as on the map. volume.voxel reports cube geometry, leaf intersections and exterior in cubic meters. "
             "volume.materialProfile reports owner portions, densityKilogramsPerCubicMeter and point "
             "specificInternalEnergyJoulesPerKilogram. Empty has zero density and no specific energy. "
-            "Unavailable has neither. Solar irradiance (W/m²) and last-step energy (J/m²) precede eclipses. "
+            "Unavailable has neither. When a radial reference exists, volume.hydrostatics gives "
+            "enclosedMassKilograms, gravityMetersPerSecondSquared (magnitude), pressurePascals and "
+            "referenceDensityKilogramsPerCubicMeter. Gravity persists in vacuum at and above the surface. "
+            "Solar irradiance (W/m²) and last-step energy (J/m²) precede eclipses. "
             "Solar energy is null when solarEnergyIntervalSeconds is null.",
             {{"depthMeters",
               {{"type", "number"},

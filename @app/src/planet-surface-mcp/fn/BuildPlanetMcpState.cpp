@@ -40,7 +40,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);
     const double progressFraction = computePlanetGenerationProgressFraction(input.confirmedClock);
 
-    return nlohmann::json{
+    nlohmann::json state{
         {"scene", "planet_surface"},
         {"status", input.failed ? "failed" : input.computing ? "computing" : "ready"},
         {"worldRunIdentifier", input.worldRunIdentifier},
@@ -144,6 +144,10 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"moonAboveHorizon", input.skyObservation.moonAboveHorizon},
         }},
     };
+    if (auto hydrostatics = volume.find("hydrostatics"); hydrostatics != volume.end()) {
+        state.at("probedCell")["hydrostatics"] = std::move(*hydrostatics);
+    }
+    return state;
 }
 
 } // namespace derivean::application

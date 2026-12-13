@@ -2,8 +2,8 @@
 
 import math
 
-from verify_planet_material_mcp import (CORE_DEPTH_METERS, require_match, verify_material_profile,
-                                        verify_voxel_material)
+from verify_planet_material_mcp import (CORE_DEPTH_METERS, SHELL_DEPTH_METERS, require_match,
+                                        verify_volume_profiles, verify_voxel_material)
 
 
 def verify_grid_geometry(state):
@@ -47,16 +47,39 @@ def verify_volume_round_trip(located, indexed):
         assert abs(part["volumeCubicMeters"] - reference["volumeCubicMeters"]) <= 4e-8 * 0.125**3
 
 
+def verify_radial_cuts(client, state):
+    # The first sphere follows 21 transition intervals. Both mantle planes contain silicate.
+    # Check the owner plane explicitly, including the cut with no material contrast.
+    for outer_plane, cut in enumerate((CORE_DEPTH_METERS, SHELL_DEPTH_METERS, 0), start=21):
+        # At 28.4 nm, the represented radius lies 28.405 nm below the core cut but only
+        # 27.940 nm below the other two. Comparing depth differences misses that distinction.
+        middle_plane = outer_plane - 1 if cut == CORE_DEPTH_METERS else outer_plane
+        for offset, plane in ((28e-9, outer_plane), (28.4e-9, middle_plane), (30e-9, outer_plane - 1)):
+            depth = cut + offset
+            samples = []
+            for index in (11, 2681):
+                cell = client.call("game_get_planet_cell", {"cellIndex": index, "depthMeters": depth})
+                assert cell["worldRunIdentifier"] == state["worldRunIdentifier"]
+                assert cell["snapshotRevision"] == state["snapshotRevision"]
+                assert cell["observedClock"] == state["elapsedClock"]
+                volume = cell["volume"]
+                assert volume["address"]["root"][2] == plane, (index, depth, volume["address"], plane)
+                verify_volume_profiles(volume, depth)
+                samples.append(volume["hydrostatics"])
+            assert samples[0] == samples[1], (depth, samples)
+
+
 def verify_volume_slices(client, state):
     radius = state["planetRadiusMeters"]
     top = radius - state["outerRadiusMeters"]
     initial = state["view"]
     verify_intersection(state["player"]["footVoxel"], 0.125)
     cell_index = state["probedCell"]["gridCellIndex"]
-    for layer, depth in (("cell-volume", top), ("cell-volume", top / 2), ("material", -0.125),
+    for layer, depth in (("cell-volume", top), ("gravity", top / 2), ("material", -0.125),
                          ("density", 0.0), ("specific-internal-energy", 0.125), ("cell-volume", 100.0),
-                         ("density", radius / 4), ("material", 2_000_000), ("density", CORE_DEPTH_METERS - 0.125),
-                         ("material", CORE_DEPTH_METERS), ("density", CORE_DEPTH_METERS + 0.125),
+                         ("pressure", SHELL_DEPTH_METERS), ("material", 2_000_000),
+                         ("density", CORE_DEPTH_METERS - 0.125), ("material", CORE_DEPTH_METERS),
+                         ("density", CORE_DEPTH_METERS + 0.125),
                          ("specific-internal-energy", radius - 1_000_000), ("cell-volume", radius)):
         view = client.call("game_set_view", {"layer": layer, "depthMeters": depth})
         current = client.call("game_get_state")
@@ -67,7 +90,7 @@ def verify_volume_slices(client, state):
         assert current["snapshotRevision"] == cell["snapshotRevision"] == state["snapshotRevision"]
         assert current["elapsedClock"] == cell["observedClock"] == state["elapsedClock"]
         volume = cell["volume"]
-        assert probe["volumeDepthMeters"] == volume["depthMeters"] == depth
+        verify_volume_profiles(volume, depth, probe)
         assert probe["gridCellVolumeCubicMeters"] == volume["volumeCubicMeters"] > 0
         voxel = volume["voxel"]
         assert voxel == probe["voxel"]
@@ -79,8 +102,6 @@ def verify_volume_slices(client, state):
             for part in voxel["parts"]:
                 # Geographic projection rounds the centre position by a few nanometres.
                 assert math.isclose(part["volumeCubicMeters"] / 0.125**3, 0.5, abs_tol=4e-8)
-        assert probe["materialProfile"] == volume["materialProfile"]
-        verify_material_profile(volume)
         if depth in (0, CORE_DEPTH_METERS):
             materials = {stock["material"] for stock in voxel["ownerStocks"]}
             assert materials == ({"silicate"} if depth == 0 else {"metal", "silicate"})
@@ -90,6 +111,7 @@ def verify_volume_slices(client, state):
             assert len(voxel["contacts"]) == 12
             another_ray = client.call("game_get_planet_cell", {"cellIndex": state["cellCount"] - 1})
             assert another_ray["volume"]["materialProfile"] == volume["materialProfile"]
+            assert another_ray["volume"]["hydrostatics"] == volume["hydrostatics"]
         faces = volume["faceParts"]
         assert len(faces) == len({face["side"] for face in faces}) == 6
         assert all(face["areaSquareMeters"] > 0 for face in faces)
@@ -108,8 +130,9 @@ def verify_volume_slices(client, state):
     refined = dict(location, horizontalRefinements=3, depthRefinements=2)
     detail = client.call("game_get_planet_cell", refined)["volume"]
     assert detail["address"]["horizontalLevel"] == 3 and detail["address"]["depthLevel"] == 2
-    verify_material_profile(original)
-    verify_material_profile(detail)
+    verify_volume_profiles(original, location["depthMeters"])
+    verify_volume_profiles(detail, location["depthMeters"])
+    assert detail["hydrostatics"] == original["hydrostatics"]
     assert detail["materialProfile"] == dict(original["materialProfile"], scope="containing-volume")
     assert 0 < detail["volumeCubicMeters"] < original["volumeCubicMeters"]
     assert client.call("game_get_planet_cell", location)["volume"] == original
