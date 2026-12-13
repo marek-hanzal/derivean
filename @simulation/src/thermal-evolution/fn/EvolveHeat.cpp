@@ -11,11 +11,16 @@ namespace derivean::simulation::planet {
 namespace {
 
 bool stableConduction(const SilicateColumnState& columns, std::span<const ThermalContact> contacts) {
+    if (columns.conductivityWattsPerMeterKelvin < 0. || !std::isfinite(columns.conductivityWattsPerMeterKelvin)) {
+        return false;
+    }
     std::vector<double> conductance(columns.massKilograms.size());
     for (const auto& face : contacts) {
         const double value = columns.conductivityWattsPerMeterKelvin * face.areaOverDistanceMeters;
-        conductance[face.first] += value;
-        conductance[face.second] += value;
+        // Assembly has checked all off-diagonal weights. Each row
+        // loses only its own share of the reconstructed face sample.
+        conductance[face.first] += value * (1. - face.firstFraction);
+        conductance[face.second] += value * (1. - face.secondFraction);
     }
     // A convex temperature update even at the largest step and smallest
     // heat capacity. Latent heat can only reduce the temperature response.

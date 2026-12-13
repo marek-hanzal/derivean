@@ -26,7 +26,10 @@ namespace derivean::simulation::planet {
         }
     }
     for (const auto& face : contacts) {
-        if (!conductHeat(temperature[face.first], temperature[face.second],
+        const double first = temperature[face.first];
+        const double second = temperature[face.second];
+        if (!conductHeat(first + face.firstFraction * (temperature[face.firstSupport] - first),
+                         second + face.secondFraction * (temperature[face.secondSupport] - second),
                          columns.conductivityWattsPerMeterKelvin * face.areaOverDistanceMeters, seconds,
                          energy[face.first], energy[face.second])) {
             return false;
