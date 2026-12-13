@@ -29,11 +29,13 @@ std::optional<double> readShearStrengthPascals(const PlanetSurfaceMap& map, std:
     if (cell < map.shearStrength.values.size()) {
         return measuredValue(map.shearStrength.values[cell]);
     }
-    const auto thermal = readMapSilicate(map, cell);
-    if (!thermal) {
+    // A thermal mean across owners does not resolve mechanical contacts.
+    const auto reading = readMapMaterial(map, cell);
+    if (reading.state != ::derivean::world::MaterialState::Single || !reading.silicate) {
         return std::nullopt;
     }
-    const auto strength = simulation::planet::silicateStrength(*thermal, map.hydrostatics->selected.pressurePascals);
+    const auto strength =
+        simulation::planet::silicateStrength(*reading.silicate, map.hydrostatics->selected.pressurePascals);
     return strength ? measuredValue(strength->retainedShearStrengthPascals) : std::nullopt;
 }
 
