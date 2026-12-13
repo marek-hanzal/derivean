@@ -1,9 +1,9 @@
 #pragma once
 
+#include "counterflow-heat/fn/TransportCounterflowHeat.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
 #include "plate-transport/fn/PlateTransport.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
-#include "world-flux/fn/UniformTransport.hpp"
 
 namespace derivean::simulation::planet {
 
@@ -25,8 +25,7 @@ namespace derivean::simulation::planet {
         workspace.opening[index].mass = columns.massCounts[index];
         workspace.opening[index].internalEnergy = columns.energyCounts[index];
     }
-    if (!world::transportUniformStocks(network.faces, workspace.faceMassCounts, workspace.opening, workspace.result,
-                                       flow ? &flow->transfers : nullptr)) {
+    if (!transportCounterflowHeat(network, workspace, flow)) {
         return false;
     }
     for (std::size_t index = 0; index < count; ++index) {
