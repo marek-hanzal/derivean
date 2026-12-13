@@ -1,6 +1,6 @@
 #include "isostatic-transfer/fn/IsostaticTransfer.hpp"
 
-#include "buoyancy-load/fn/BuoyancyLoad.hpp"
+#include "buoyancy-load/fn/LoadProjection.hpp"
 #include "free-surface/fn/SurfaceInputs.hpp"
 #include "layered-relaxation/fn/LayeredResponse.hpp"
 #include "mantle-circulation/fn/FaceNormalStencil.hpp"
@@ -27,27 +27,30 @@ bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& referenc
     const double basalWeight =
         (reference.basalDensityKilogramsPerCubicMeter - reference.surfaceDensityKilogramsPerCubicMeter) *
         reference.basalGravityMetersPerSecondSquared;
-    // Unit vertical speeds of the two cuts interpolate through the lid.
-    // Below it use the normal pressure on the base, without a second
-    // tangential forcing (Eksinchol et al., Appendix A, equation 2).
     static_assert(mantleLayers == surfaceLoadLayers);
     constexpr auto upper = mantleLayers - 1;
-    const double halfThickness = 0.5 * (reference.surfaceRadiusMeters - reference.basalRadiusMeters);
-    std::array<double, upper> massPerArea{};
-    for (unsigned layer = 0; layer < upper; ++layer) {
-        const double depth = reference.basalRadiusMeters - radii[layer + 1];
-        const double thickness = radii[layer + 1] - radii[layer];
-        massPerArea[layer] =
-            reference.basalDensityKilogramsPerCubicMeter * buoyancyDepthMeters(depth, thickness, (*waveNumbers)[layer]);
+    const double thickness = reference.surfaceRadiusMeters - reference.basalRadiusMeters;
+    std::array<LoadProjection, mantleLayers> projections{};
+    for (unsigned layer = 0; layer < mantleLayers; ++layer) {
+        const double density = layer == upper ? reference.surfaceDensityKilogramsPerCubicMeter
+                                              : reference.basalDensityKilogramsPerCubicMeter;
+        projections[layer] =
+            loadProjection(thickness, (*waveNumbers)[layer], reference.surfaceRadiusMeters - radii[layer + 1],
+                           radii[layer + 1] - radii[layer], density);
     }
     for (std::size_t cell = 0; cell < count; ++cell) {
         const double openingHeight = columns.heightMeters[cell];
         const double openingBase = columns.basalDisplacementsMeters[cell];
         if (!validSurfaceColumn(grid, cell, openingHeight) || !(openingBase > -reference.basalRadiusMeters) ||
-            !(openingBase - openingHeight < 2. * halfThickness)) {
+            !(openingBase - openingHeight < thickness)) {
             return false;
         }
-        double pressure = 0.;
+        const double upperViscosity = responses[upper * count + cell].dynamicViscosityPascalSeconds;
+        if (!positiveFinite(upperViscosity)) {
+            return false;
+        }
+        const double ratio = responses[(upper - 1) * count + cell].dynamicViscosityPascalSeconds / upperViscosity;
+        double surfaceForce{}, basalForce{};
         for (unsigned layer = 0; layer < mantleLayers; ++layer) {
             const auto& response = responses[layer * count + cell];
             if (!positiveFinite(response.dynamicViscosityPascalSeconds) ||
@@ -55,14 +58,15 @@ bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& referenc
                 !std::isfinite(response.expansivityPerKelvin)) {
                 return false;
             }
-            if (layer < upper) {
-                pressure += massPerArea[layer] * response.buoyancyMetersPerSecondSquared;
-            }
+            const auto& projection = projections[layer];
+            const double acceleration = response.buoyancyMetersPerSecondSquared;
+            const double scaled = acceleration / (projection.freeDenominator + ratio * projection.mixedDenominator);
+            surfaceForce += scaled * (projection.surface + ratio * projection.mixedSurface);
+            basalForce += scaled * (projection.base + ratio * projection.mixedBase) + acceleration * projection.normal;
         }
-        const double upperSupport =
-            halfThickness * responses[upper * count + cell].buoyancyMetersPerSecondSquared / gravity;
-        const double totalSupport = 2. * upperSupport + pressure / surfaceWeight;
-        const double basalLoad = basalWeight * openingBase - (pressure + surfaceWeight * upperSupport);
+        const double upperSupport = surfaceForce / surfaceWeight;
+        const double totalSupport = (surfaceForce + basalForce) / surfaceWeight;
+        const double basalLoad = basalWeight * openingBase - basalForce;
         if (!std::isfinite(totalSupport) || !std::isfinite(basalLoad)) {
             return false;
         }
