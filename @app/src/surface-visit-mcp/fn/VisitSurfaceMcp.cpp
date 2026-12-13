@@ -6,6 +6,7 @@
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/schema/PlanetSurfaceSessionState.hpp"
+#include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-control-mcp/fn/SurfaceCommand.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 
@@ -40,8 +41,9 @@ nlohmann::json surfaceVisitProperties() {
 
 const char* visitSurfaceMcp(PlanetSurfaceSessionState& session, const nlohmann::json& arguments) {
     if (session.launchMode != PlanetLaunchMode::GenerationInspector ||
-        !simulation::chronology::isPlanetGenerationComplete(session.timeline.confirmedClock)) {
-        return "Use --generation-inspector and finish generation before visiting the surface.";
+        !(simulation::chronology::isPlanetGenerationComplete(session.timeline.confirmedClock) ||
+          engine::surfaceExplorer::hasDetailedTerrain(session.terrain.get()))) {
+        return "Use --generation-inspector and wait for committed terrain or the end of generation.";
     }
     if (const auto* error = checkSurfaceCommand(session, arguments)) {
         return error;

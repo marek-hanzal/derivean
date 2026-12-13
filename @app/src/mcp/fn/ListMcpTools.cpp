@@ -82,7 +82,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
     if (tools.visitSurface) {
         definitions.push_back(buildToolDefinition(
             "game_visit_surface",
-            "In --generation-inspector after generation, move the player from the current site to an exact "
+            "In --generation-inspector with terrain or after generation, move the player to an exact "
             "geographic point on the occupied voxel ground and enter 3D without advancing time. "
             "Pause and wait for ready and player.stopped. Use the identifiers from game_get_state. "
             "Returns the resulting state. Loading a checkpoint starts the player at the default spawn.",

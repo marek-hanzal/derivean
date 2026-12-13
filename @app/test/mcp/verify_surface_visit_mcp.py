@@ -116,7 +116,34 @@ def verify_surface_visits(client):
     print("Surface visits passed across a 12 m transect, both poles, invalid inputs, live time, tick and reset")
 
 
+def verify_early_visit(client, state):
+    # Halfway through seed 47 the carried joint 4968 crosses the air at 80 m depth.
+    assert state["seed"] == "47" and state["generationProgressFraction"] == .5
+    location = dict(latitudeDegrees=59.26803137844041, longitudeDegrees=30.38783223258439)
+    reading = client.call("game_get_planet_cell", dict(location, depthMeters=80))
+    terrain = reading["volume"]["terrain"]
+    assert terrain["faultMarkerIndex"] == 4968 and not terrain["containsPoint"]
+    identity = identify(state)
+    visited = client.call(TOOL, dict(identity, **location, yawDegrees=-138, pitchDegrees=37))
+    assert visited["view"]["projection"] == "surface" and visited["player"]["stopped"]
+    assert visited["player"]["groundCellIndex"] == reading["cellIndex"]
+    assert abs(visited["player"]["groundElevationMeters"] - terrain["surfaceHeightMeters"]) < .0625
+    verify_player_ground(client, visited)
+    client.call("game_control_player", dict(identity, seconds=.125, forward=1), expect_error=True)
+    client.call("game_set_view", state["view"])
+    returned = client.call("game_get_state")
+    for field in (*identity, "elapsedClock", "targetClock", "acceptedTicks", "completedTicks", "phase",
+                  "generationProgressFraction", "thermalBudget", "running"):
+        assert state[field] == visited[field] == returned[field], field
+    assert returned["sessionStage"] == state["sessionStage"] == "generation_inspector"
+    print("Paused visit to seed 47 joint 4968 preserves the unfinished world")
+
+
 if __name__ == "__main__":
     with open_game(sys.argv[1], "--generation-inspector", "--load-checkpoint", sys.argv[2]) as game:
         discover(game)
-        verify_surface_visits(game)
+        current = game.call("game_get_state")
+        if current["phase"] == "generation":
+            verify_early_visit(game, current)
+        else:
+            verify_surface_visits(game)
