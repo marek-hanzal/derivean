@@ -3,6 +3,7 @@
 #include "PlanetTickCollisionChecks.hpp"
 #include "PlanetTickPacingChecks.hpp"
 #include "PlanetTickPublicationChecks.hpp"
+#include "ThermalTickChecks.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
@@ -214,16 +215,17 @@ bool verifyPlanetPacingAndRollback(const PlanetState& planet) {
 } // namespace
 
 bool verifyPlanetTicks() {
-    const auto planet = livePlanetAtHandoff();
+    const auto planet = planetAtHandoff(0.);
     if (!planet) {
         return false;
     }
     SurfaceExplorer slow, regular, fast;
     const bool synchronized = verifySlowPlanetTick() && verifyBoundedPacing(*planet) &&
-                              verifyLandingDuringBatch(*planet) && verifyMovementBudget(*planet) &&
-                              verifyFinalGenerationPulse(*planet);
-    const bool atomic = verifyMaterialProbe() && verifyPlanetPublication() && verifyPlanetPacingAndRollback(*planet) &&
-                        verifyRejectedMotion(*planet) && verifyResetLocation();
+                              verifyLandingDuringBatch(*planet) && verifyMovementBudget() &&
+                              verifyFinalGenerationPulse();
+    const bool atomic = verifyMaterialProbe() && verifyThermalTick() && verifyPlanetPublication() &&
+                        verifyPlanetPacingAndRollback(*planet) && verifyRejectedMotion(*planet) &&
+                        verifyResetLocation();
     const bool gravity = verifySurfaceFreeFall();
     const bool replay = verifyLiveSource(*planet, 30, slow) && verifyLiveSource(*planet, 60, regular) &&
                         verifyLiveSource(*planet, 144, fast) && slow.chartMeters == regular.chartMeters &&

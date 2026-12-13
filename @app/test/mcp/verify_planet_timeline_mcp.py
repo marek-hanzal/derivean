@@ -2,6 +2,7 @@
 
 from mcp_client import discover, open_game
 from verify_planet_material_mcp import verify_volume_profiles
+from verify_thermal_evolution import verify_surface_cooling
 
 
 def verify_planet_generation_boundary(binary, *, evolve=True):
@@ -28,7 +29,7 @@ def verify_planet_generation_boundary(binary, *, evolve=True):
         def step(seconds):
             state = client.step(seconds)
             assert state["planetRadiusMeters"] == origin["planetRadiusMeters"]
-            assert read_volume(state) == volumes[state["seed"]]
+            verify_surface_cooling(volumes[state["seed"]], read_volume(state))
             return state
 
         # Exercise the split-clock API even on short runs. The native planet-ticks suite
@@ -44,6 +45,7 @@ def verify_planet_generation_boundary(binary, *, evolve=True):
             return
 
         direct = step(generation_end)
+        direct_volume = read_volume(direct)
         assert direct["solarEnergyIntervalSeconds"] is None
         assert direct["sun"]["directionUnit"] != origin["sun"]["directionUnit"]
         assert direct["moon"]["earthCenteredPositionMeters"] != origin["moon"]["earthCenteredPositionMeters"]
@@ -54,6 +56,7 @@ def verify_planet_generation_boundary(binary, *, evolve=True):
         assert before["phase"] == "generation" and before["generationProgressFraction"] < 1
         assert before["elapsedClock"] == {"epochSeconds": generation_end - 32, "localSeconds": 31}
         boundary = step(10)
+        assert read_volume(boundary) == direct_volume
         assert boundary["solarEnergyIntervalSeconds"] == 1  # Only the remaining second was committed.
         assert boundary["phase"] == "live" and boundary["generationProgressFraction"] == 1
         assert boundary["elapsedClock"] == {"epochSeconds": generation_end, "localSeconds": 0}

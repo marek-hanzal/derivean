@@ -9,7 +9,8 @@ import time
 
 from mcp_client import discover, open_game
 from verify_planet_material_mcp import (CORE_DEPTH_METERS, PARTIAL_MELT_DEPTH_METERS, RADIUS_METERS, SHELL_DEPTH_METERS,
-                                        verify_volume_profiles)
+                                        SILICATE_CUTS_METERS, verify_volume_profiles)
+from verify_thermal_evolution import verify_fixed_inventory
 
 SITES = (dict(cellIndex=2681, depthMeters=750),
          dict(latitudeDegrees=13, longitudeDegrees=45, depthMeters=0, voxelEdgeMeters=0.25,
@@ -20,7 +21,7 @@ SITES = (dict(cellIndex=2681, depthMeters=750),
          dict(cellIndex=2681, depthMeters=0),
          dict(cellIndex=2681, depthMeters=0.125),
          dict(cellIndex=2681, depthMeters=PARTIAL_MELT_DEPTH_METERS),
-         dict(cellIndex=2681, depthMeters=SHELL_DEPTH_METERS),
+         *(dict(cellIndex=2681, depthMeters=depth) for depth in SILICATE_CUTS_METERS),
          dict(cellIndex=2681, depthMeters=2_000_000),
          dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS - 0.125),
          dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS),
@@ -44,12 +45,7 @@ def compare(first, second):
     assert first["moon"]["earthCenteredPositionMeters"] == second["moon"]["earthCenteredPositionMeters"]
 
 
-def save(client, state):
-    assert state["checkpoint"]["canSave"]
-    identity = identify(state)
-    for field in identity:
-        client.call("game_save_checkpoint", {**identity, field: identity[field] + 1}, expect_error=True)
-    result = client.call("game_save_checkpoint", identity)
+def wait_for_save(client, identity, result):
     deadline = time.monotonic() + 60
     while result["checkpoint"]["writing"]:
         assert time.monotonic() < deadline
@@ -57,9 +53,21 @@ def save(client, state):
         result = client.call("game_get_state")
     checkpoint = result["checkpoint"]
     assert not checkpoint["error"] and identify(checkpoint) == identity, checkpoint
+    return result
+
+
+def save(client, state):
+    assert state["checkpoint"]["canSave"]
+    identity = identify(state)
+    for field in identity:
+        client.call("game_save_checkpoint", {**identity, field: identity[field] + 1}, expect_error=True)
+    result = wait_for_save(client, identity, client.call("game_save_checkpoint", identity))
+    checkpoint = result["checkpoint"]
     previous = state["checkpoint"]
     assert checkpoint["memoryOnlyBlocks"] == 0
-    assert checkpoint["storedBlocks"] == previous["memoryOnlyBlocks"] + previous["storedBlocks"]
+    # Dirty silicate planes override their stored counterparts. The archive still holds exactly one of each.
+    expected_blocks = previous["storedBlocks"] or previous["memoryOnlyBlocks"]
+    assert checkpoint["storedBlocks"] == expected_blocks and previous["memoryOnlyBlocks"] <= expected_blocks
     assert 0 < checkpoint["cachedBlocks"] <= checkpoint["residentLimit"] < checkpoint["storedBlocks"]
     compare(state, result)
 
@@ -84,11 +92,45 @@ def verify_read_failure(client, path, state):
         assert current["probeError"] and "probedCell" not in current
         assert identify(current) == identify(state) and current["elapsedClock"] == state["elapsedClock"]
         assert current["view"] == state["view"] and current["checkpoint"]["memoryOnlyBlocks"] == 0
+        # An unreadable plane must reject the tick as well as the new cut. A failed disk probe
+        # returns only clocks, counters and view, so poll those fields while the file is truncated.
+        failed = client.call("game_step", {"seconds": 0.25})
+        deadline = time.monotonic() + 10
+        while failed["status"] == "computing":
+            assert time.monotonic() < deadline
+            failed = client.call("game_get_state")
+        assert failed["status"] == "failed" and failed["pendingStepProgressFraction"] is None
+        for field in ("snapshotRevision", "worldRunIdentifier", "elapsedClock",
+                      "acceptedTicks", "completedTicks", "view"):
+            assert failed[field] == state[field], (field, state[field], failed[field])
     finally:
         shutil.copyfile(backup, path)
         backup.unlink()
     compare(state, client.call("game_get_state"))
     probe(client, {"cellIndex": 0, "depthMeters": depth})
+    retry = client.step(0.25)
+    assert retry["snapshotRevision"] == state["snapshotRevision"] + 1
+
+
+def verify_overlapping_save(binary, path):
+    with open_game(binary, "--generation-inspector", "--save-checkpoint", path) as client:
+        discover(client)
+        first = client.step(2)
+        identity = identify(first)
+        saved = probe(client, SITES[0])
+        client.call("game_save_checkpoint", identity)
+        # Both orderings are valid. A late save must not rebind the newer map to its old inventory.
+        second = client.step(2)
+        finished = wait_for_save(client, identity, second)
+        compare(second, finished)
+        latest = probe(client, SITES[0])
+        verify_fixed_inventory(saved, latest)
+    with open_game(binary, "--generation-inspector", "--load-checkpoint", path) as restored:
+        discover(restored)
+        compare(first, restored.call("game_get_state"))
+        assert probe(restored, SITES[0]) == saved
+        compare(second, restored.step(2))
+        assert probe(restored, SITES[0]) == latest
 
 
 def verify_restart(binary, path, seed, duration):
@@ -101,7 +143,9 @@ def verify_restart(binary, path, seed, duration):
         save(client, halfway)
         assert [probe(client, site) for site in SITES] == readings
         expected = client.step(duration)
-        assert [probe(client, site) for site in SITES] == readings
+        evolved = [probe(client, site) for site in SITES]
+        for before, after in zip(readings, evolved, strict=True):
+            verify_fixed_inventory(before, after)
 
     with open_game(binary, "--generation-inspector", "--load-checkpoint", path, "--resident-blocks", "1",
                    "--save-checkpoint", path) as restored:
@@ -130,6 +174,7 @@ def verify_restart(binary, path, seed, duration):
         assert cache["evictions"] > state["checkpoint"]["evictions"]
         actual = restored.step(duration)
         compare(expected, actual)
+        assert [probe(restored, site) for site in SITES] == evolved
         save(restored, actual)
         save(restored, restored.call("game_get_state"))
 
@@ -137,7 +182,7 @@ def verify_restart(binary, path, seed, duration):
         discover(reopened)
         state = reopened.call("game_get_state")
         compare(expected, state)
-        assert [probe(reopened, site) for site in SITES] == readings
+        assert [probe(reopened, site) for site in SITES] == evolved
         assert not state["checkpoint"]["canSave"]
         reopened.call("game_save_checkpoint", identify(state), expect_error=True)
 
@@ -156,6 +201,7 @@ def verify_restart(binary, path, seed, duration):
 def verify_checkpoints(binary, *, generation=False):
     with tempfile.TemporaryDirectory(dir=Path(binary).resolve().parent) as directory:
         path = Path(directory) / "planet.world"
+        verify_overlapping_save(binary, path)
         verify_restart(binary, path, "47", 2)
         if generation:
             verify_restart(binary, path, "42", 4_568_000_000 * 31_557_600 // 2)

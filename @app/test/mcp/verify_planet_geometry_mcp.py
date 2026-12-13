@@ -2,8 +2,8 @@
 
 import math
 
-from verify_planet_material_mcp import (CORE_DEPTH_METERS, PARTIAL_MELT_DEPTH_METERS, SHELL_DEPTH_METERS, require_match,
-                                        verify_volume_profiles, verify_voxel_material)
+from verify_planet_material_mcp import (CORE_DEPTH_METERS, PARTIAL_MELT_DEPTH_METERS, SHELL_DEPTH_METERS,
+                                        SILICATE_CUTS_METERS, require_match, verify_volume_profiles, verify_voxel_material)
 
 
 def verify_grid_geometry(state):
@@ -48,11 +48,10 @@ def verify_volume_round_trip(located, indexed):
 
 
 def verify_radial_cuts(client, state):
-    # The first sphere follows 21 transition intervals. Both mantle planes contain silicate.
-    # Check the owner plane explicitly, including the cut with no material contrast.
-    for outer_plane, cut in enumerate((CORE_DEPTH_METERS, SHELL_DEPTH_METERS, 0), start=21):
+    # The first sphere follows 21 transition intervals. Check every mantle cut even without material contrast.
+    for outer_plane, cut in enumerate((CORE_DEPTH_METERS, *SILICATE_CUTS_METERS, 0), start=21):
         # At 28.4 nm, the represented radius lies 28.405 nm below the core cut but only
-        # 27.940 nm below the other two. Comparing depth differences misses that distinction.
+        # 27.940 nm below the remaining cuts. Comparing depth differences misses that distinction.
         middle_plane = outer_plane - 1 if cut == CORE_DEPTH_METERS else outer_plane
         for offset, plane in ((-0.125, outer_plane), (0, outer_plane), (28e-9, outer_plane),
                               (28.4e-9, middle_plane), (30e-9, outer_plane - 1)):
@@ -65,7 +64,7 @@ def verify_radial_cuts(client, state):
                 assert cell["observedClock"] == state["elapsedClock"]
                 volume = cell["volume"]
                 assert volume["address"]["root"][2] == plane, (index, depth, volume["address"], plane)
-                verify_volume_profiles(volume, depth)
+                verify_volume_profiles(volume, depth, initial=True)
                 samples.append(volume["hydrostatics"])
             assert samples[0] == samples[1], (depth, samples)
 
@@ -74,7 +73,7 @@ def read_seed_profiles(client, state, *, reverse=False):
     # Cross the same panel seam at several mantle depths and just inside the core.
     longitudes = (44.9999, 45.0001)
     sites = [(longitude, depth) for longitude in longitudes
-             for depth in (750, PARTIAL_MELT_DEPTH_METERS, 2_000_000, CORE_DEPTH_METERS + 0.125)]
+             for depth in (750, 150_000, 400_000, PARTIAL_MELT_DEPTH_METERS, 2_000_000, CORE_DEPTH_METERS + 0.125)]
     profiles = {}
     for longitude, depth in (reversed(sites) if reverse else sites):
         samples = {}
@@ -86,7 +85,7 @@ def read_seed_profiles(client, state, *, reverse=False):
             assert cell["snapshotRevision"] == state["snapshotRevision"]
             assert cell["observedClock"] == state["elapsedClock"]
             volume = cell["volume"]
-            verify_volume_profiles(volume, depth)
+            verify_volume_profiles(volume, depth, initial=True)
             assert volume["address"]["horizontalLevel"] == query.get("horizontalRefinements", 0)
             assert volume["address"]["depthLevel"] == query.get("depthRefinements", 0)
             profile = volume["materialProfile"]
@@ -94,8 +93,10 @@ def read_seed_profiles(client, state, *, reverse=False):
         assert samples["containing-volume"] == dict(samples["volume"], scope="containing-volume")
         profiles[longitude, depth] = samples["volume"]
     for longitude in longitudes:
-        # Both depths lie in a single outer mantle owner. Only the local pressure changes.
-        shallow = profiles[longitude, 750]
+        assert len({profiles[longitude, depth]["portions"][0]["identifier"]
+                    for depth in (750, 150_000, 400_000, 2_000_000)}) == 4
+        # Both samples lie between the 1/16 and 1/4 radius cuts. Only the local pressure changes.
+        shallow = profiles[longitude, 400_000]
         deep = profiles[longitude, PARTIAL_MELT_DEPTH_METERS]
         assert shallow["ownerAddress"] == deep["ownerAddress"] and shallow["portions"] == deep["portions"]
         upper, lower = shallow["silicate"], deep["silicate"]
@@ -131,7 +132,7 @@ def verify_volume_slices(client, state):
         assert current["snapshotRevision"] == cell["snapshotRevision"] == state["snapshotRevision"]
         assert current["elapsedClock"] == cell["observedClock"] == state["elapsedClock"]
         volume = cell["volume"]
-        verify_volume_profiles(volume, depth, probe)
+        verify_volume_profiles(volume, depth, probe, initial=True)
         assert probe["gridCellVolumeCubicMeters"] == volume["volumeCubicMeters"] > 0
         voxel = volume["voxel"]
         assert voxel == probe["voxel"]

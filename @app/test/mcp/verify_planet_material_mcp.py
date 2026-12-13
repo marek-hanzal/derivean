@@ -1,4 +1,4 @@
-"""Check the initial stocks, hydrostatic reference, point probes and metric voxel projections."""
+"""Check confirmed stocks, hydrostatic reference, point probes and metric voxel projections."""
 
 import math
 import sys
@@ -7,6 +7,7 @@ RADIUS_METERS = 6_371_000
 CORE_RADIUS_METERS = 3_480_000
 CORE_DEPTH_METERS = RADIUS_METERS - CORE_RADIUS_METERS
 SHELL_DEPTH_METERS = RADIUS_METERS / 4
+SILICATE_CUTS_METERS = (SHELL_DEPTH_METERS, RADIUS_METERS / 16, RADIUS_METERS / 64)
 PARTIAL_MELT_DEPTH_METERS = 1_400_000
 OUTER_RADIUS_METERS = 1.25 * RADIUS_METERS
 PLANET_MASS_KILOGRAMS = 5.9722e24
@@ -32,7 +33,8 @@ def require_match(quantity, actual, expected):
 def reference_radius(depth_meters):
     # Compare radii after conversion to binary64 metres, as specified by the spatial query contract.
     radius = RADIUS_METERS - depth_meters
-    for boundary in (CORE_RADIUS_METERS, RADIUS_METERS - SHELL_DEPTH_METERS, RADIUS_METERS):
+    for cut in (CORE_DEPTH_METERS, *SILICATE_CUTS_METERS, 0):
+        boundary = RADIUS_METERS - cut
         if abs(boundary - radius) <= 16 * sys.float_info.epsilon * OUTER_RADIUS_METERS:
             return boundary
     return radius
@@ -69,18 +71,23 @@ def verify_hydrostatics(sample, depth):
         require_match(f"{field} at depth {depth} m", sample[field], value)
 
 
-def verify_stock(stock):
-    # Balance v2 stores five signed 128-bit words. Compare the bound before rounding either SI projection.
+def balance_counts(stock):
+    # Balance v2 stores five signed 128-bit words.
     version, payload = stock["exactBalance"].split(":")
     assert version == "2" and len(payload) == 160
-    mass_count, energy_count, *momentum = (
-        int.from_bytes(bytes.fromhex(payload[start:start + 32]), "big", signed=True) for start in range(0, 160, 32))
-    assert mass_count > 0 and momentum == stock["momentumKilogramMetersPerSecond"] == [0, 0, 0]
+    return tuple(int.from_bytes(bytes.fromhex(payload[start:start + 32]), "big", signed=True)
+                 for start in range(0, 160, 32))
+
+
+def verify_stock(stock, *, initial=False):
+    mass_count, energy_count, *momentum = balance_counts(stock)
+    assert mass_count > 0 and energy_count > 0 and momentum == stock["momentumKilogramMetersPerSecond"] == [0, 0, 0]
     material = stock["material"]
-    reference = REFERENCE_ENERGY[material]
-    # One joule count is 2^-32 J. Express it in units of 2^-50 J to match the mass precision.
-    difference = (energy_count << 18) - reference * mass_count
-    assert abs(difference) <= 131_072 * mass_count, (material, difference / mass_count, "outside ±131072 J/kg")
+    if initial or material == "metal":
+        # The initial perturbation bound applies to the isolated metal throughout the run.
+        # Express 2^-32 J counts in units of 2^-50 J before comparing the exact ratio.
+        difference = (energy_count << 18) - REFERENCE_ENERGY[material] * mass_count
+        assert abs(difference) <= 131_072 * mass_count, (material, difference / mass_count, "outside ±131072 J/kg")
     mass = mass_count / 2**50
     energy = energy_count / 2**32
     assert stock["massKilograms"] == mass and stock["internalEnergyJoules"] == energy
@@ -104,7 +111,7 @@ def verify_silicate(reading, energy, depth):
         depth, fraction, expected, reading)
 
 
-def verify_material_profile(volume):
+def verify_material_profile(volume, *, initial=False):
     radius = reference_radius(volume["depthMeters"])
     assert volume["planetRadiusMeters"] == RADIUS_METERS
     assert volume["outerBoundaryRadiusMeters"] == OUTER_RADIUS_METERS
@@ -137,7 +144,7 @@ def verify_material_profile(volume):
     assert portion["material"] == point["name"] == material and portion["version"] == point["version"] == 1
     assert portion["originAddress"] == point["volume"] == owner
     assert portion["identifier"] == point["identifier"] and point["ordinal"] == 0
-    energy = verify_stock(portion)
+    energy = verify_stock(portion, initial=initial)
     if material == "silicate":
         verify_silicate(profile["silicate"], energy, volume["depthMeters"])
     else:
@@ -153,9 +160,9 @@ def verify_material_profile(volume):
     assert profile["specificInternalEnergyJoulesPerKilogram"] == energy
 
 
-def verify_volume_profiles(volume, depth, probe=None):
+def verify_volume_profiles(volume, depth, probe=None, *, initial=False):
     assert volume["depthMeters"] == depth, (volume["depthMeters"], depth)
-    verify_material_profile(volume)
+    verify_material_profile(volume, initial=initial)
     verify_hydrostatics(volume["hydrostatics"], depth)
     if probe is not None:
         assert probe["volumeDepthMeters"] == depth
