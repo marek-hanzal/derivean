@@ -53,7 +53,7 @@ constexpr auto metalVolume = 4. * std::numbers::pi / 3. * 3'480'000. * 3'480'000
 constexpr auto sphereVolume = 4. * std::numbers::pi / 3. * 6'371'000. * 6'371'000. * 6'371'000.;
 constexpr std::array expectedDensity{1.940965e24 / metalVolume, 4.031235e24 / (sphereVolume - metalVolume)};
 
-void checkRegion(int& failures, const Region& region, std::size_t material) {
+void checkRegion(int& failures, const Region& region, std::size_t material, bool varied) {
     const bool metal = material == 0;
     requireSimulationCondition(failures, region.minimumVolume < region.maximumVolume,
                                "The control exercises unequal cell volumes");
@@ -68,13 +68,19 @@ void checkRegion(int& failures, const Region& region, std::size_t material) {
     // spheres. Specific energy only rounds two projections and their quotient.
     requireSimulationNear(failures, metal ? "Metal density maximum error" : "Silicate density maximum error",
                           region.maximumDensityError, 0., expectedDensity[material] * 1.e-12, "kg/m³");
+    if (varied) {
+        requireSimulationCondition(
+            failures, region.maximumSpecificEnergyError > 0. && region.maximumSpecificEnergyError <= 131'072. + 4.e-9,
+            metal ? "Bounded, nonuniform metal energy (J/kg)" : "Bounded, nonuniform silicate energy (J/kg)");
+        return;
+    }
     requireSimulationNear(failures,
                           metal ? "Metal specific energy maximum error" : "Silicate specific energy maximum error",
                           region.maximumSpecificEnergyError, 0.,
                           3. * std::numeric_limits<double>::epsilon() * expectedSpecificEnergy[material], "J/kg");
 }
 
-void checkOwners(int& failures, const world::MaterialInventory& inventory) {
+void checkOwners(int& failures, const world::MaterialInventory& inventory, bool varied) {
     const auto& grid = *inventory.grid;
     std::array<Region, 2> regions{};
     std::set<std::uint64_t> identifiers;
@@ -135,7 +141,7 @@ void checkOwners(int& failures, const world::MaterialInventory& inventory) {
                                        grid.totalCellCount * (grid.transitionIntervals + 2) + width * width * width,
                                "Every root is explicitly empty or has one distinct, stationary owner and one recipe");
     for (std::size_t material = 0; material < regions.size(); ++material) {
-        checkRegion(failures, regions[material], material);
+        checkRegion(failures, regions[material], material, varied);
     }
 }
 } // namespace
@@ -144,8 +150,13 @@ int runInitialInventoryTests() {
     int failures = 0;
     constexpr std::array radii{3'480'000., 4'778'250., 6'371'000., 7'963'750.};
     const auto grid = world::buildWorldGrid(10, radii, 6'371'000.);
-    const auto inventory = planet::makeInitialInventory(grid).value();
-    checkOwners(failures, inventory);
+    const auto inventory = planet::makeInitialInventory(grid, std::nullopt).value();
+    checkOwners(failures, inventory, false);
+    const auto seeded = planet::makeInitialInventory(grid, 42).value();
+    checkOwners(failures, seeded, true);
+    const auto reference = planet::validatedInitialProfile(inventory).value();
+    requireSimulationCondition(failures, planet::validatedInitialProfile(seeded).value().shells == reference.shells,
+                               "An energy redistribution leaves each shell's hydrostatics intact");
 
     auto changed = inventory;
     changed.compositions.front().massFractions.front().first = "silicate";
@@ -161,7 +172,30 @@ int runInitialInventoryTests() {
                                "Reject one spurious momentum count");
     requireSimulationCondition(failures, planet::validatedInitialProfile(inventory).has_value(),
                                "Private edits preserve the original profile");
-    requireSimulationCondition(failures, !planet::makeInitialInventory(world::buildWorldGrid(1, radii, 6'371'000.)),
+    // The stored distribution is authoritative. A balanced edit smaller than
+    // a binary64 unit survives validation, but cannot move between materials.
+    auto shifted = inventory;
+    const auto core = world::columnAddress(*grid, 0, 0);
+    const auto mantle = world::columnAddress(*grid, grid->transitionIntervals, 0);
+    auto& metalPortions = world::writableBlock(shifted, core).portions;
+    ++metalPortions[0].balance.internalEnergy;
+    --metalPortions[1].balance.internalEnergy;
+    requireSimulationCondition(failures, planet::validatedInitialProfile(shifted).has_value(),
+                               "Accept an exact within-material redistribution of one energy count");
+    ++metalPortions[1].balance.internalEnergy;
+    --world::writableBlock(shifted, mantle).portions[0].balance.internalEnergy;
+    requireSimulationCondition(failures, !planet::validatedInitialProfile(shifted),
+                               "Detect a one-count transfer between the two separate budgets");
+    auto excess = inventory;
+    auto& nearCenter = world::writableBlock(excess, core).portions;
+    // 2^50 mass counts per kg and 2^32 energy counts per joule.
+    const auto limit = (nearCenter[0].balance.mass >> 18) * 131'072;
+    nearCenter[0].balance.internalEnergy += limit + 1;
+    nearCenter[1].balance.internalEnergy -= limit + 1;
+    requireSimulationCondition(failures, !planet::validatedInitialProfile(excess),
+                               "Reject one count outside the energy envelope even when the sum is exact");
+    requireSimulationCondition(failures,
+                               !planet::makeInitialInventory(world::buildWorldGrid(1, radii, 6'371'000.), std::nullopt),
                                "Reject a grid too coarse to represent the local energy instead of overflowing");
     return failures;
 }

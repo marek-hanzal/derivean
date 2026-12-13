@@ -50,7 +50,7 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     PlanetState initial{};
     initial.configuration = configuration;
     initial.grid = world::buildWorldGrid(world::planetPanelWidth, referenceRadiiMeters, planetReferenceRadiusMeters);
-    auto inventory = makeInitialInventory(initial.grid);
+    auto inventory = makeInitialInventory(initial.grid, configuration.seed);
     if (!inventory) {
         return std::nullopt;
     }
