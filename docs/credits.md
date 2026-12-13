@@ -91,7 +91,7 @@ The [previous implementation and its sources](https://github.com/marek-hanzal/de
 - **Shader Slang** (`slangc`, Apache-2.0 with LLVM Exception) — Build-time compilation of `.slang` shaders to Metal libraries and DXIL. https://shader-slang.org/
 - **Apple Inc.** [Building a shader library by precompiling source files](https://developer.apple.com/documentation/metal/building-a-shader-library-by-precompiling-source-files) — Precompiled Metal library generation embedded directly in binary memory.
 - **The FreeType Project (2025).** [FreeType 2.14.1](https://freetype.org/). RmlUi uses the static library to rasterize embedded fonts.
-- **RmlUi** (MIT License) — Embedded HTML/CSS-style C++ diagnostic HUD. [Documentation](https://mikke89.github.io/RmlUiDoc/).
+- **RmlUi contributors (2026).** [RmlUi 6.3](https://github.com/mikke89/RmlUi/releases/tag/6.3), MIT license. [Interface documentation](https://mikke89.github.io/RmlUiDoc/) for the diagnostic HUD. The [callback texture cache](https://github.com/mikke89/RmlUi/blob/6.3/Source/Core/TextureDatabase.cpp#L41-L54) remembers a failed generation. [ReleaseFontResources](https://github.com/mikke89/RmlUi/blob/6.3/Include/RmlUi/Core/Core.h#L151-L154) regenerates active font resources after a failed glyph texture allocation.
 - **GLM** (MIT License) — Graphics vector and matrix math. https://github.com/g-truc/glm
 - **Inter** (Rasmus Andersson, SIL OFL 1.1) and **JetBrains Mono** (JetBrains, SIL OFL 1.1) — Embedded HUD typefaces.
 - **LLVM Project contributors (2026).** *LLVM 23.1.5 (`clang-format`, `clang-tidy`, AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer)* (Apache-2.0 with LLVM Exception). https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.5

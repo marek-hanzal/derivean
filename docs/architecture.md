@@ -38,7 +38,7 @@ Windowed capture retains the submitted interface target and blits it to the writ
 
 ## HUD GPU uploads
 
-RmlUi geometry and textures keep their source bytes until the frame containing their copy pass is submitted. The same command buffer can draw the copies after that pass. If staging fails, the HUD draws its resident resources and retries live pending uploads in a later frame. Deferred releases keep resources referenced by that frame alive through submission or cancellation. Any retry drops the released resources and their source bytes. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the upload and release contracts.
+RmlUi geometry and textures keep their source bytes until the frame containing their copy pass is submitted. The same command buffer can draw the copies after that pass. If staging fails, the HUD draws its resident resources and retries live pending uploads in a later frame. Failed geometry or glyph texture allocations also invalidate the capture. After a glyph allocation failure the HUD releases [RmlUi font resources](credits.md#third-party-libraries--fonts) so the failed callback is rebuilt on retry. Deferred releases keep resources referenced by that frame alive through submission or cancellation. Any retry drops the released resources and their source bytes. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the upload and release contracts.
 
 ## CPU simulation contract
 

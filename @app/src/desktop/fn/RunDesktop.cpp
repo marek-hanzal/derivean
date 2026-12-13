@@ -64,6 +64,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     }
     std::fprintf(stderr, "[desktop] No planet available. This build has no planetary simulation.\n");
     bool redraw = window != nullptr;
+    bool retryPending = false;
     const McpTools tools{
         .readState =
             [&] {
@@ -106,6 +107,10 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 return 1;
             }
             redraw = outcome == DesktopFrameResult::Retry;
+            if (redraw && !retryPending) {
+                std::fprintf(stderr, "[desktop] Frame incomplete. Retrying before publishing a capture.\n");
+            }
+            retryPending = redraw;
         }
         if (connection) {
             connection->poll(tools);

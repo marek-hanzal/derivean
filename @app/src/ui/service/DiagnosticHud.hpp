@@ -13,9 +13,7 @@ namespace derivean::application::ui {
 
 class DiagnosticHud final : public Rml::EventListener {
   public:
-    explicit DiagnosticHud(
-        InterfaceRenderBackend::TransferBufferMapper& mapTransferBuffer = SDL_MapGPUTransferBuffer) noexcept
-        : renderBackend_(mapTransferBuffer) {
+    explicit DiagnosticHud(InterfaceResourceFunctions resources = {}) noexcept : renderBackend_(resources) {
     }
 
     ~DiagnosticHud() override;

@@ -55,7 +55,8 @@ bool InterfaceRenderBackend::recordPendingUploads(SDL_GPUCommandBuffer* commandB
         stagingCapacityBytes_ = allocatedBytes;
     }
 
-    auto* mappedBytes = static_cast<std::uint8_t*>(mapTransferBuffer_(gpuDevice_, stagingTransferBuffer_, true));
+    auto* mappedBytes =
+        static_cast<std::uint8_t*>(resources_.mapTransferBuffer(gpuDevice_, stagingTransferBuffer_, true));
     if (mappedBytes == nullptr) {
         return false;
     }
@@ -117,6 +118,8 @@ void InterfaceRenderBackend::finishFrameSubmission(bool wasSubmitted) noexcept {
     }
 
     uploadBatchRecorded_ = false;
+    textureGenerationFailed_ = false;
+    geometryCompilationFailed_ = false;
     recordedDrawCommands_.clear();
     releaseDeferredResources();
 }

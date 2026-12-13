@@ -7,11 +7,13 @@ namespace derivean::application::ui {
 Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
                                                                     Rml::Span<const int> indices) {
     if (gpuDevice_ == nullptr || vertices.empty() || indices.empty()) {
+        geometryCompilationFailed_ = true;
         return 0;
     }
     const std::size_t vertexSize = vertices.size() * sizeof(Rml::Vertex);
     const std::size_t indexSize = indices.size() * sizeof(int);
     if (!canQueueUpload(vertexSize + indexSize)) {
+        geometryCompilationFailed_ = true;
         return 0;
     }
     const auto vertexByteCount = static_cast<std::uint32_t>(vertexSize);
@@ -19,8 +21,8 @@ Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(Rml::Span<co
 
     SDL_GPUBufferCreateInfo vertexInfo{SDL_GPU_BUFFERUSAGE_VERTEX, vertexByteCount, 0};
     SDL_GPUBufferCreateInfo indexInfo{SDL_GPU_BUFFERUSAGE_INDEX, indexByteCount, 0};
-    SDL_GPUBuffer* vertexBuffer = SDL_CreateGPUBuffer(gpuDevice_, &vertexInfo);
-    SDL_GPUBuffer* indexBuffer = SDL_CreateGPUBuffer(gpuDevice_, &indexInfo);
+    SDL_GPUBuffer* vertexBuffer = resources_.createBuffer(gpuDevice_, &vertexInfo);
+    SDL_GPUBuffer* indexBuffer = resources_.createBuffer(gpuDevice_, &indexInfo);
     if (vertexBuffer == nullptr || indexBuffer == nullptr) {
         if (vertexBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(gpuDevice_, vertexBuffer);
@@ -28,6 +30,7 @@ Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(Rml::Span<co
         if (indexBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(gpuDevice_, indexBuffer);
         }
+        geometryCompilationFailed_ = true;
         return 0;
     }
 

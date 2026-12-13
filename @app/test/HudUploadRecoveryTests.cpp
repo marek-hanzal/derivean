@@ -97,7 +97,7 @@ bool matchPixels(const std::optional<PixelSamples>& actual, const PixelSamples& 
 bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice) {
     auto* device = graphicsDevice.deviceHandle();
     OffscreenGpuReadbackTarget readbackTarget;
-    ui::InterfaceRenderBackend backend(mapUploadTransferBuffer);
+    ui::InterfaceRenderBackend backend({.mapTransferBuffer = mapUploadTransferBuffer});
     if (!readbackTarget.initialize(graphicsDevice, targetWidthPixels, targetHeightPixels) ||
         !backend.initialize(graphicsDevice)) {
         return false;

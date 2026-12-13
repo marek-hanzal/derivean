@@ -112,6 +112,8 @@ void InterfaceRenderBackend::shutdown() noexcept {
     recordedDrawCommands_.clear();
     releaseDeferredResources();
     uploadBatchRecorded_ = false;
+    textureGenerationFailed_ = false;
+    geometryCompilationFailed_ = false;
     if (stagingTransferBuffer_ != nullptr) {
         SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
         stagingTransferBuffer_ = nullptr;

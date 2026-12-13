@@ -62,7 +62,8 @@ void InterfaceRenderBackend::SetTransform(const Rml::Matrix4f* transform) {
 
 bool InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer,
                                                 SDL_GPUTexture* colorTargetTexture) {
-    if (gpuDevice_ == nullptr || commandBuffer == nullptr || colorTargetTexture == nullptr) {
+    if (gpuDevice_ == nullptr || commandBuffer == nullptr || colorTargetTexture == nullptr ||
+        geometryCompilationFailed_ || textureGenerationFailed_) {
         return false;
     }
 

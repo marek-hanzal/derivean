@@ -189,7 +189,13 @@ bool DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commands, SDL_GPUTexture
         return false;
     }
     renderBackend_.beginFrameRecording(viewportWidthPixels_, viewportHeightPixels_);
-    if (!context_->Render()) {
+    const bool rendered = context_->Render();
+    if (renderBackend_.textureGenerationFailed()) {
+        // RmlUi retains a failed glyph callback. Recreate font resources so the next frame can request it again.
+        Rml::ReleaseFontResources();
+        return false;
+    }
+    if (!rendered) {
         return false;
     }
     return renderBackend_.uploadAndDrawFrame(commands, target);

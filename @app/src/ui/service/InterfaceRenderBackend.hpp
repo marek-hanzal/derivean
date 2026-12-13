@@ -1,6 +1,7 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
+#include "ui/schema/InterfaceResourceFunctions.hpp"
 
 #include <RmlUi/Core/RenderInterface.h>
 #include <SDL3/SDL.h>
@@ -16,10 +17,7 @@ namespace derivean::application::ui {
 // RAII SDL_GPU backend implementing Rml::RenderInterface with batched pre-pass uploads.
 class InterfaceRenderBackend final : public Rml::RenderInterface {
   public:
-    using TransferBufferMapper = decltype(SDL_MapGPUTransferBuffer);
-
-    explicit InterfaceRenderBackend(TransferBufferMapper& mapTransferBuffer = SDL_MapGPUTransferBuffer) noexcept
-        : mapTransferBuffer_(mapTransferBuffer) {
+    explicit InterfaceRenderBackend(InterfaceResourceFunctions resources = {}) noexcept : resources_(resources) {
     }
 
     ~InterfaceRenderBackend() override;
@@ -29,6 +27,10 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
 
     bool initialize(const render::device::GraphicsDevice& graphicsDevice);
     void shutdown() noexcept;
+
+    [[nodiscard]] bool textureGenerationFailed() const noexcept {
+        return textureGenerationFailed_;
+    }
 
     void beginFrameRecording(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels);
     // A partial draw may still contain resident resources. Only complete frames may be captured.
@@ -97,7 +99,7 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     void clearPendingUploads() noexcept;
     void releaseDeferredResources() noexcept;
 
-    TransferBufferMapper& mapTransferBuffer_;
+    InterfaceResourceFunctions resources_;
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUGraphicsPipeline* interfacePipeline_ = nullptr;
     SDL_GPUSampler* linearSampler_ = nullptr;
@@ -105,6 +107,8 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     SDL_GPUTransferBuffer* stagingTransferBuffer_ = nullptr;
     std::uint32_t stagingCapacityBytes_ = 0;
     bool uploadBatchRecorded_ = false;
+    bool textureGenerationFailed_ = false;
+    bool geometryCompilationFailed_ = false;
 
     std::vector<std::uint8_t> pendingBufferBytes_;
     std::vector<PendingBufferUpload> pendingBufferUploads_;
