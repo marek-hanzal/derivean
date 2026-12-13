@@ -54,7 +54,7 @@ bool drawSection(ui::InterfaceRenderBackend& backend, const world::SectionReadin
 
 // Independent interior witnesses, away from triangle edges. The two
 // fixtures have the same front and mid-plane profiles. Allow one channel step for UNORM conversion.
-bool checkWitnessPixels(SDL_Surface* pixels) {
+bool checkWitnessPixels(SDL_Surface* pixels, bool includeBand) {
     const auto matches = [&](int column, int row, int red, int green, int blue) {
         Uint8 actualRed = 0, actualGreen = 0, actualBlue = 0, alpha = 0;
         if (!SDL_ReadSurfacePixel(pixels, column, row, &actualRed, &actualGreen, &actualBlue, &alpha) ||
@@ -67,16 +67,17 @@ bool checkWitnessPixels(SDL_Surface* pixels) {
         return true;
     };
     return matches(189, 274, 132, 198, 169) && matches(189, 436, 12, 16, 21) && matches(189, 625, 132, 198, 169) &&
-           matches(654, 577, 255, 179, 90) && matches(1273, 424, 255, 179, 90) && matches(1273, 300, 101, 203, 189);
+           (!includeBand ||
+            (matches(654, 577, 255, 179, 90) && matches(1273, 424, 255, 179, 90) && matches(1273, 300, 101, 203, 189)));
 }
 
 bool renderReport(render::device::GraphicsDevice& graphics, ui::InterfaceRenderBackend& backend,
-                  const SectionReport& report, const char* destination) {
+                  const SectionReport& report, const char* destination, const LayerEvidence* evidence) {
     if (!Rml::LoadFontFace("fonts/Inter.ttf", true) || !Rml::LoadFontFace("fonts/JetBrainsMono-Medium.ttf", false)) {
         return false;
     }
     auto* context = Rml::CreateContext("matter-sections", {widthPixels, heightPixels});
-    auto* document = context ? context->LoadDocumentFromMemory(sectionLabels(report)) : nullptr;
+    auto* document = context ? context->LoadDocumentFromMemory(sectionLabels(report, evidence)) : nullptr;
     if (!document) {
         return false;
     }
@@ -92,7 +93,7 @@ bool renderReport(render::device::GraphicsDevice& graphics, ui::InterfaceRenderB
     }
     backend.beginFrameRecording(widthPixels, heightPixels);
     if (!drawSection(backend, report.layers, {104, 254, 392, 392}) ||
-        !drawSection(backend, report.band, {580, 254, 784, 392}) || !context->Render()) {
+        (!evidence && !drawSection(backend, report.band, {580, 254, 784, 392})) || !context->Render()) {
         return false;
     }
     auto* commands = SDL_AcquireGPUCommandBuffer(device);
@@ -120,7 +121,7 @@ bool renderReport(render::device::GraphicsDevice& graphics, ui::InterfaceRenderB
     }
     frame.publish({});
     const auto pixels = frame.download();
-    if (!pixels || !checkWitnessPixels(pixels.get()) || !SDL_SavePNG(pixels.get(), destination)) {
+    if (!pixels || !checkWitnessPixels(pixels.get(), !evidence) || !SDL_SavePNG(pixels.get(), destination)) {
         return false;
     }
     std::printf("Rendered %s with %s\n", destination, SDL_GetGPUDeviceDriver(device));
@@ -128,7 +129,11 @@ bool renderReport(render::device::GraphicsDevice& graphics, ui::InterfaceRenderB
 }
 } // namespace
 
-bool saveSections(const SectionReport& report, const char* destination) {
+bool saveSections(const SectionReport& report, const char* destination, const LayerEvidence* evidence) {
+    if (evidence && evidence->fields != report.layers.fields) {
+        std::fprintf(stderr, "Cannot render a graph and section from different material snapshots.\n");
+        return false;
+    }
     render::device::GraphicsDevice graphics;
     ui::InterfaceSystemBackend system;
     ui::InterfaceFileBackend files;
@@ -146,7 +151,7 @@ bool saveSections(const SectionReport& report, const char* destination) {
         Rml::Shutdown();
     };
     const std::unique_ptr<void, decltype(shutdown)> interfaceLifetime(&backend, shutdown);
-    const bool rendered = renderReport(graphics, backend, report, destination);
+    const bool rendered = renderReport(graphics, backend, report, destination, evidence);
     if (!rendered) {
         std::fprintf(stderr, "Could not render %s: %s\n", destination, SDL_GetError());
     }

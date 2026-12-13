@@ -4,6 +4,7 @@
 #include <SDL3/SDL_main.h>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <string_view>
 
 int main(int count, char** arguments) {
@@ -18,8 +19,13 @@ int main(int count, char** arguments) {
             return 1;
         }
         checkSectionProjection();
-        const bool passed =
-            saveSections(measureSections(0.5), arguments[1]) && saveSections(measureSections(0), arguments[2]);
+        const auto layers = buildSeparatedLayers();
+        const auto section = measureSections(layers, 0.5);
+        const auto evidence = checkLayerGraph(layers, section.layers);
+        const auto graphPath = std::filesystem::path(arguments[1]).replace_extension("graph.png").string();
+        const bool passed = saveSections(section, arguments[1]) &&
+                            saveSections(measureSections(layers, 0), arguments[2]) &&
+                            saveSections(section, graphPath.c_str(), &evidence);
         SDL_Quit();
         return passed ? 0 : 1;
     } catch (const std::exception& failure) {

@@ -4,6 +4,7 @@
 #include "calculation-graph/fn/Describe.hpp"
 #include "calculation-graph/fn/Order.hpp"
 #include "calculation-graph/schema/Compilation.hpp"
+#include "calculation-graph/schema/Connection.hpp"
 
 namespace derivean::simulation::graph {
 namespace detail {
@@ -58,14 +59,17 @@ template <typename... Entries> consteval Diagnostic diagnose() {
     return detail::compilation<Entries...>.error;
 }
 
-// The constraint includes both names so compilers show the failing connection in their diagnostic.
-template <Problem reason, Name node, Name field>
-concept validGraph = reason == Problem::none;
+// Give the constraint a concrete type so compiler diagnostics retain the reason and both connection names.
+template <typename... Entries>
+using GraphCheck = detail::Connection<diagnose<Entries...>().reason,
+                                      Name<diagnose<Entries...>().node.size() + 1>{diagnose<Entries...>().node},
+                                      Name<diagnose<Entries...>().field.size() + 1>{diagnose<Entries...>().field}>;
 
 template <typename... Entries>
-    requires validGraph<diagnose<Entries...>().reason,
-                        Name<diagnose<Entries...>().node.size() + 1>{diagnose<Entries...>().node},
-                        Name<diagnose<Entries...>().field.size() + 1>{diagnose<Entries...>().field}>
+concept validGraph = requires { typename GraphCheck<Entries...>::Accepted; };
+
+template <typename... Entries>
+    requires validGraph<Entries...>
 struct Graph {
     static constexpr auto plan = detail::compilation<Entries...>.plan;
 

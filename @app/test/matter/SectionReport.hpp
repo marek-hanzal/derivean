@@ -1,6 +1,6 @@
 #pragma once
 
-#include "matter-section/schema/SectionReading.hpp"
+#include "LayerEvidence.hpp"
 #include <string>
 
 namespace derivean::application::test {
@@ -14,9 +14,11 @@ struct SectionReport {
     std::string voxelTotals;
 };
 
-[[nodiscard]] SectionReport measureSections(double depth);
-[[nodiscard]] bool saveSections(const SectionReport& report, const char* destination);
-[[nodiscard]] std::string sectionLabels(const SectionReport& report);
+[[nodiscard]] world::MatterView buildSeparatedLayers();
+[[nodiscard]] SectionReport measureSections(const world::MatterView& layers, double depth);
+[[nodiscard]] bool saveSections(const SectionReport& report, const char* destination,
+                                const LayerEvidence* evidence = nullptr);
+[[nodiscard]] std::string sectionLabels(const SectionReport& report, const LayerEvidence* evidence);
 void measureIndex();
 void checkSectionProjection();
 } // namespace derivean::application::test
