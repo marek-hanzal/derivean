@@ -16,7 +16,7 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 13;
+constexpr std::uint32_t physicsVersion = 14;
 
 // Keep both directions on the same field order. The interval's signed changes
 // and all fractional tails use the world's exact quantity representation.
@@ -29,7 +29,11 @@ void thermalFields(auto& stream, auto& history) {
     budgetFields(stream, history.budget);
     stream(history.anchor.epochSeconds, history.anchor.localSeconds);
     budgetFields(stream, history.anchorBudget);
-    stream(history.appliedEnergyCounts);
+    stream(history.appliedSurfaceMassCounts, history.appliedEnergyCounts);
+}
+
+bool sameSamples(const auto& first, const auto& second) {
+    return first && second && *first == *second;
 }
 
 void validate(const PlanetState& state, std::uint64_t revision, std::uint64_t ticks) {
@@ -67,15 +71,19 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
     require(static_cast<bool>(flow) == !time::areSimulationClocksEqual(state.clock, {}),
             "Missing or unexpected mantle interval");
     if (flow) {
-        const auto verified =
-            recoverFlow(state, flow->start, flow->closedIntervalInputCounts, flow->closedIntervalInputBudget);
+        const auto verified = recoverFlow(state, flow->start, flow->closedIntervalInputCounts,
+                                          flow->closedIntervalSurfaceMassCounts, flow->closedIntervalInputBudget);
         require(verified->durationSeconds == flow->durationSeconds &&
-                    verified->outwardHeatCounts == flow->outwardHeatCounts && flow->responses && flow->motions &&
-                    flow->conductanceWattsPerKelvin && *verified->responses == *flow->responses &&
-                    *verified->motions == *flow->motions &&
-                    *verified->conductanceWattsPerKelvin == *flow->conductanceWattsPerKelvin,
+                    verified->outwardHeatCounts == flow->outwardHeatCounts && verified->transfers == flow->transfers &&
+                    verified->surfaceTransfers == flow->surfaceTransfers &&
+                    verified->openingHeightsMeters == flow->openingHeightsMeters &&
+                    sameSamples(verified->responses, flow->responses) &&
+                    sameSamples(verified->motions, flow->motions) &&
+                    sameSamples(verified->loopRatesCubicMetersPerSecond, flow->loopRatesCubicMetersPerSecond) &&
+                    sameSamples(verified->conductanceWattsPerKelvin, flow->conductanceWattsPerKelvin),
                 "Mismatched mantle interval");
-        encoder(flow->start.epochSeconds, flow->start.localSeconds, flow->closedIntervalInputCounts);
+        encoder(flow->start.epochSeconds, flow->start.localSeconds, flow->closedIntervalInputCounts,
+                flow->closedIntervalSurfaceMassCounts);
         budgetFields(encoder, flow->closedIntervalInputBudget);
     }
     thermalFields(encoder, state.thermal);
@@ -100,9 +108,10 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     }
     time::SimulationClock start{};
     std::vector<world::QuantityCount> input;
+    std::vector<world::QuantityCount> surfaceMass;
     ThermalBudget inputBudget{};
     if (!time::areSimulationClocksEqual(state.clock, {})) {
-        decoder(start.epochSeconds, start.localSeconds, input);
+        decoder(start.epochSeconds, start.localSeconds, input, surfaceMass);
         budgetFields(decoder, inputBudget);
     }
     thermalFields(decoder, state.thermal);
@@ -111,7 +120,7 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     state.materials = buildPlanetMaterials(std::move(inventory), std::move(profile));
     require(state.materials != nullptr, "Invalid checkpoint materials or thermal history");
     validate(state, checkpoint.revision, checkpoint.completedTicks);
-    if (auto flow = recoverFlow(state, start, std::move(input), inputBudget)) {
+    if (auto flow = recoverFlow(state, start, std::move(input), std::move(surfaceMass), inputBudget)) {
         auto materials = std::make_shared<PlanetMaterials>(*state.materials);
         materials->mantleFlow = std::move(flow);
         state.materials = std::move(materials);
