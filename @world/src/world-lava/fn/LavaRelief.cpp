@@ -5,6 +5,7 @@
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-lava-balance/fn/DistributeLava.hpp"
 #include "world-lava/fn/LavaProfile.hpp"
+#include "world-lava/fn/LavaStencil.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -102,6 +103,7 @@ bool indexLava(LavaRelief& relief, const WorldGrid& grid, std::span<double> volu
     std::vector<double> maximumThickness(count);
     if (relief.lobes.empty()) {
         relief.indices.clear();
+        indexLavaStencils(relief);
         relief.offsets = std::move(offsets);
         relief.maximumThicknessMeters = std::move(maximumThickness);
         return true;
@@ -150,12 +152,16 @@ bool indexLava(LavaRelief& relief, const WorldGrid& grid, std::span<double> volu
     }
     relief.offsets = std::move(offsets);
     relief.maximumThicknessMeters = std::move(maximumThickness);
+    indexLavaStencils(relief);
     std::ranges::copy(volumes, volumesCubicMeters.begin());
     return true;
 }
 
 double lavaThicknessMeters(const LavaRelief& relief, std::uint32_t cell, Vector3Double direction,
                            double referenceRadiusMeters) noexcept {
+    if (std::size_t{cell} + 1 < relief.stencilOffsets.size()) {
+        return sampleLavaStencils(relief, cell, direction, referenceRadiusMeters * referenceRadiusMeters);
+    }
     double thickness = 0.;
     Vector3Double unused{};
     for (const auto index : localLobes(relief, cell)) {

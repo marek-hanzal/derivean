@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "world-lava/fn/LavaRelief.hpp"
+#include "world-lava/fn/LavaStencil.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -75,6 +76,36 @@ void checkSample(int& failures, const world::LavaRelief& relief, double chordMet
     requireSimulationNear(failures, inputs, height, heightMeters, 1.e-9, "m");
     requireSimulationNear(failures, inputs, world::computeVectorLength(world::subtractVectors(gradient, expected)), 0.,
                           1.e-9 / relief.lobes.front().radiusMeters, "m/m");
+}
+
+void checkSharedWeights(int& failures) {
+    world::LavaRelief source;
+    for (unsigned index = 0; index < 11; ++index) {
+        source.lobes.push_back({vent, 32., 12. + index});
+    }
+    for (unsigned station = 32; station <= 256; station *= 2) {
+        for (unsigned index = 0; index < 11; ++index) {
+            auto contribution = sector(station, index * pi / 6.);
+            contribution.volumeCubicMeters *= 1. / (index + 1.);
+            source.lobes.push_back(contribution);
+        }
+    }
+    source.lobes.push_back({direction(16., .8), 48., 800.});
+    selectAll(source);
+    source.offsets.push_back(source.offsets.back());
+    auto indexed = source;
+    world::indexLavaStencils(indexed);
+    for (double distance : {0., 1., 16., 32., 96., 4096.}) {
+        for (unsigned index = 0; index < 16; ++index) {
+            const auto ray = direction(distance, pi * index / 8.);
+            const auto sample = [&](const auto& relief, unsigned cell) {
+                return world::lavaThicknessMeters(relief, cell, ray, referenceRadiusMeters);
+            };
+            requireSimulationCondition(
+                failures, sample(source, 0) == sample(indexed, 0) && sample(indexed, 1) == 0.,
+                "Repeated radii, stencil overflow, changing vents and an empty cell preserve summation order");
+        }
+    }
 }
 
 void checkUniformLayer(int& failures) {
@@ -192,6 +223,7 @@ void checkSingleSector(int& failures, double stationMeters) {
 
 int runLavaPartitionTests() {
     int failures{};
+    checkSharedWeights(failures);
     checkUniformLayer(failures);
     checkSingleSector(failures, 32.);
     checkSingleSector(failures, 8192.);
