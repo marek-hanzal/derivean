@@ -44,14 +44,17 @@ struct Region {
     double maximumVolume{};
 };
 
-// Independent decimal scenario budgets. Geometric references use the exact
-// sphere and shell instead of summing the grid's own integration weights.
+// Independent decimal budgets and analytic shells. Use the midpoint densities
+// in g/cm³ from Dziewonski & Anderson (1981), Table I, only for their ratio.
 constexpr std::array expectedMass{QuantityCount{1'940'965} * 1'000'000'000'000'000'000,
                                   QuantityCount{4'031'235} * 1'000'000'000'000'000'000};
 constexpr std::array expectedSpecificEnergy{4'500'000, 4'000'000};
 constexpr auto metalVolume = 4. * std::numbers::pi / 3. * 3'480'000. * 3'480'000. * 3'480'000.;
 constexpr auto sphereVolume = 4. * std::numbers::pi / 3. * 6'371'000. * 6'371'000. * 6'371'000.;
-constexpr std::array expectedDensity{1.940965e24 / metalVolume, 4.031235e24 / (sphereVolume - metalVolume)};
+constexpr auto surfaceVolume = sphereVolume * (1. - 63. * 63. * 63. / (64. * 64. * 64.));
+constexpr auto densityRatio = (2.6910 + 0.6924 * 127. / 128.) / (7.1089 - 3.8045 * 123. / 128.);
+constexpr auto basalDensity = 4.031235e24 / (sphereVolume - metalVolume - surfaceVolume * (1. - densityRatio));
+constexpr std::array bulkDensity{1.940965e24 / metalVolume, basalDensity};
 
 void checkRegion(int& failures, const Region& region, std::size_t material, bool varied) {
     const bool metal = material == 0;
@@ -67,7 +70,7 @@ void checkRegion(int& failures, const Region& region, std::size_t material, bool
     // Include the grid's projection and quadrature error against the analytic
     // spheres. Specific energy only rounds two projections and their quotient.
     requireSimulationNear(failures, metal ? "Metal density maximum error" : "Silicate density maximum error",
-                          region.maximumDensityError, 0., expectedDensity[material] * 1.e-12, "kg/m³");
+                          region.maximumDensityError, 0., bulkDensity[material] * 1.e-12, "kg/m³");
     const double projectionTolerance = 3. * std::numeric_limits<double>::epsilon() * expectedSpecificEnergy[material];
     if (varied) {
         requireSimulationCondition(failures,
@@ -113,8 +116,9 @@ void checkOwners(int& failures, const world::MaterialInventory& inventory, bool 
         const auto volume = world::volumeCubicMeters(grid, address);
         const auto density = world::massKilograms(balance) / volume;
         const auto specificEnergy = world::specificInternalEnergyJoulesPerKilogram(view).value();
-        region.maximumDensityError =
-            std::max(region.maximumDensityError, std::abs(density - expectedDensity[material]));
+        const bool surface = material == 1 && address.root[2] == grid.transitionIntervals + 3;
+        const auto expectedDensity = surface ? basalDensity * densityRatio : bulkDensity[material];
+        region.maximumDensityError = std::max(region.maximumDensityError, std::abs(density - expectedDensity));
         region.maximumSpecificEnergyError =
             std::max(region.maximumSpecificEnergyError, std::abs(specificEnergy - expectedSpecificEnergy[material]));
         region.minimumVolume = std::min(region.minimumVolume, volume);
@@ -146,6 +150,23 @@ void checkOwners(int& failures, const world::MaterialInventory& inventory, bool 
         checkRegion(failures, regions[material], material, varied);
     }
 }
+
+void checkInertia(int& failures, const planet::HydrostaticProfile& profile) {
+    // Integrate 8πρr⁴/3 over the stored shells. Independently, the three
+    // uniform regions contribute 2/5 times the mass fraction times
+    // (outer⁵ - inner⁵)/(outer³ - inner³) with radii in units of R.
+    double previousFifthPower = 0.;
+    double moment = 0.;
+    for (const auto& shell : profile.shells) {
+        const double fifthPower = std::pow(shell.outerRadiusMeters, 5);
+        moment += shell.referenceDensityKilogramsPerCubicMeter * (fifthPower - previousFifthPower);
+        previousFifthPower = fifthPower;
+    }
+    const double coefficient = 8. * std::numbers::pi / 15. * moment / (5.9722e24 * 6'371'000. * 6'371'000.);
+    // Allow binary64 mass projection and products across five occupied shells.
+    requireSimulationNear(failures, "Initial spherical inertia", coefficient, 0.34550896284613947,
+                          16. * std::numeric_limits<double>::epsilon(), "I/(MR²)");
+}
 } // namespace
 
 int runInitialInventoryTests() {
@@ -157,6 +178,7 @@ int runInitialInventoryTests() {
     const auto seeded = planet::makeInitialInventory(grid, 42).value();
     checkOwners(failures, seeded, true);
     const auto reference = planet::validatedInitialProfile(inventory).value();
+    checkInertia(failures, reference);
     requireSimulationCondition(failures, planet::validatedInitialProfile(seeded).value().shells == reference.shells,
                                "An energy redistribution leaves each shell's hydrostatics intact");
 
@@ -172,6 +194,13 @@ int runInitialInventoryTests() {
     world::writableBlock(changed, {0, {0, 0, 0}}).portions.front().balance.momentum[1] = 1;
     requireSimulationCondition(failures, !planet::validatedInitialProfile(changed),
                                "Reject one spurious momentum count");
+    changed = inventory;
+    const auto basal = world::columnAddress(*grid, grid->transitionIntervals + 2, 0);
+    const auto surface = world::columnAddress(*grid, grid->transitionIntervals + 3, 0);
+    --world::writableBlock(changed, basal).portions.front().balance.mass;
+    ++world::writableBlock(changed, surface).portions.front().balance.mass;
+    requireSimulationCondition(failures, !planet::validatedInitialProfile(changed),
+                               "Reject one mass count moved across the initial silicate interface at fixed total");
     requireSimulationCondition(failures, planet::validatedInitialProfile(inventory).has_value(),
                                "Private edits preserve the original profile");
     // The stored distribution is authoritative. A balanced edit smaller than

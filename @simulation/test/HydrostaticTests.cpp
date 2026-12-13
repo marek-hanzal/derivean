@@ -1,5 +1,7 @@
 #include "SimulationTestSupport.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
+#include "planet-material/fn/InitialInventory.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/Panel.hpp"
@@ -58,8 +60,8 @@ void checkSample(int& failures, const planet::HydrostaticProfile& profile, const
     char inputs[128];
     std::snprintf(inputs, sizeof(inputs), "%s at radius %.17g m", model, radiusMeters);
     const auto actual = sampleHydrostaticProfile(profile, radiusMeters).value();
-    // Up to three integrated intervals, each with a handful of binary64 products
-    // and sums plus the original cube split. Expected zeros must be exact.
+    // Up to five occupied intervals with binary64 projections and products
+    // plus the original cube split. Expected zeros must be exact.
     const auto check = [&](double measured, double reference, const char* units) {
         const double tolerance = reference == 0. ? std::numeric_limits<double>::denorm_min()
                                                  : 32. * std::numeric_limits<double>::epsilon() * reference;
@@ -113,6 +115,26 @@ void checkLayeredSphere(int& failures, const planet::HydrostaticProfile& profile
     check(3.5, 82.625, 669. / 56., 3.);
     check(4., 146., 0., 0.);
     check(8., 146., 0., 0.);
+}
+
+void checkReferencePlanet(int& failures) {
+    const auto grid = world::buildWorldGrid(10, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
+    const auto profile = deriveHydrostaticProfile(planet::makeInitialInventory(grid, 42).value()).value();
+    // Three uniform regions with the PREM midpoint ratio and exact scenario masses.
+    // Independent decimal integral for m(r) = A r³ + B, A = 4πρ/3. Subtract
+    // Gρ(A r²/2 - B/r) at the endpoints of each interval. B vanishes in the core.
+    constexpr double basalDensity = 4451.51251580316;
+    constexpr double surfaceDensity = 4354.795745242469;
+    checkSample(failures, profile, "Centre", 0., {0., 0., 328189579827.64948, 10994.902006367591});
+    checkSample(failures, profile, "Core boundary", 3'480'000.,
+                {1.940965e24, 10.697072515771568, 123542500352.95486, basalDensity});
+    checkSample(failures, profile, "Compensation radius", 5'972'812.5,
+                {5.1282560521262062e24, 9.59439649298009, 17110145255.246136, basalDensity});
+    checkSample(failures, profile, "One metre below interface", 6'271'452.125,
+                {5.754518579547568e24, 9.765140531389163, 4245137402.182704, basalDensity});
+    checkSample(failures, profile, "Silicate interface", 6'271'453.125,
+                {5.754520779704983e24, 9.765141150793626, 4245093932.536031, surfaceDensity});
+    checkSample(failures, profile, "Surface", 6'371'000., {5.9722e24, 9.820302293385644, 0., 0.});
 }
 
 void checkCuts(int& failures, const world::MaterialInventory& inventory, const planet::HydrostaticProfile& profile) {
@@ -193,6 +215,7 @@ void checkStock(int& failures) {
 int runHydrostaticTests() {
     int failures = 0;
     checkHomogeneousSphere(failures);
+    checkReferencePlanet(failures);
     checkStock(failures);
     checkWideSum(failures);
     return failures;
