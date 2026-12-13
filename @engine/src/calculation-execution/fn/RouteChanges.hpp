@@ -1,5 +1,6 @@
 #pragma once
 #include "calculation-execution/fn/EvaluateNode.hpp"
+#include "calculation-execution/fn/InvalidateFeedback.hpp"
 #include "calculation-execution/schema/ExecutionCounts.hpp"
 #include "calculation-execution/schema/ExecutionFailure.hpp"
 #include "calculation-execution/schema/ExecutionGroup.hpp"
@@ -94,8 +95,14 @@ template <class Graph> bool canReplay(const ExecutionGroup<Graph>& group, const 
     const auto forward = [&](const Delivery& input) {
         return !input.feedback && input.recipient == delivery.recipient && input.area == delivery.area;
     };
-    return runnable && std::ranges::is_permutation(group.previousDeliveries | std::views::filter(forward),
-                                                   group.incoming | std::views::filter(forward));
+    if (!runnable) {
+        return false;
+    }
+    const bool unchanged = std::ranges::is_permutation(group.previousDeliveries | std::views::filter(forward),
+                                                       group.incoming | std::views::filter(forward));
+    // A changed forward set invalidates the receiver's own reaction. An independent late
+    // cause still has to be replayed and checked against its sender at the end of the pass.
+    return unchanged || !dependents(group, delivery.recipient)[delivery.source];
 }
 
 // A changed or withdrawn cause invalidates the old reaction, even if another cause reached the
