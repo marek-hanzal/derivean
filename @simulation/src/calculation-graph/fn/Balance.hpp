@@ -2,6 +2,32 @@
 #include "calculation-graph/fn/Connect.hpp"
 
 namespace derivean::simulation::graph::detail {
+// Only a stock's common balance may produce the settlement applied at a boundary.
+constexpr Diagnostic checkSettlement(const auto& plan, std::uint32_t index) {
+    const auto& field = plan.fields[index];
+    const auto owner = producerName(plan, field);
+    if (field.producer == noIndex || plan.nodes[field.producer].stock == noIndex) {
+        return {Problem::missingBalance, owner, field.name};
+    }
+    const auto& stock = plan.fields[plan.nodes[field.producer].stock];
+    if (stock.quantity != Quantity::transferStocks) {
+        return {Problem::invalidStock, owner, stock.name};
+    }
+    if (stock.scope != field.scope) {
+        return {Problem::incompatibleScope, owner, field.name};
+    }
+    if (field.origin != Origin::intermediate) {
+        return {Problem::incompatibleOrigin, owner, field.name};
+    }
+    for (std::uint32_t earlier = 0; earlier < index; ++earlier) {
+        const auto& output = plan.fields[earlier];
+        if (output.producer == field.producer && output.quantity == Quantity::settlement) {
+            return {Problem::duplicateBalance, owner, field.name};
+        }
+    }
+    return {};
+}
+
 constexpr Diagnostic checkBalances(const auto& plan) {
     for (std::uint32_t index = 0; index < plan.nodes.size(); ++index) {
         const auto& node = plan.nodes[index];
@@ -32,6 +58,11 @@ constexpr Diagnostic checkBalances(const auto& plan) {
     // A transfer can only enter its stock's single balance. Duplicate inputs were rejected at connection.
     for (std::uint32_t index = 0; index < plan.fields.size(); ++index) {
         const auto& field = plan.fields[index];
+        if (field.quantity == Quantity::settlement) {
+            if (const auto error = checkSettlement(plan, index)) {
+                return error;
+            }
+        }
         if (field.quantity == Quantity::requestedMass && field.origin == Origin::proposal &&
             field.shape != Shape::transfer) {
             return {Problem::invalidContribution, producerName(plan, field), field.name};
