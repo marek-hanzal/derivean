@@ -6,7 +6,8 @@
 namespace derivean::render::world {
 
 struct PlanetSurfaceMapLayer {
-    std::vector<double> values;
+    std::vector<double> values; // Nonfinite at unavailable samples in a partially resolved slice.
+    bool partialCoverage{};
     std::vector<glm::vec4> colors;
     double displayResolution{}; // Same units as values. Does not alter observations.
     double minimum = 0.0;

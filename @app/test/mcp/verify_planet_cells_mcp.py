@@ -13,7 +13,7 @@ IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
 ENERGY_FIELD = "incidentSolarEnergyJoulesPerSquareMeter"
 COLUMN_FIELDS = {"contactTemperatureKelvin": "K", "silicateVaporKilogramsPerSquareMeter": "kg/m^2",
                  "silicateMassKilograms": "kg", "internalEnergyJoules": "J", "potentialTemperatureKelvin": "K",
-                 "meltFraction": "1", BUOYANCY_FIELD: "m/s^2"}
+                 "meltFraction": "1", BUOYANCY_FIELD: "m/s^2", "surfaceDisplacementMeters": "m"}
 
 
 def verify_column_rankings(observe, state):
@@ -60,6 +60,8 @@ def verify_interval_energy(client):
     probe = state["probedCell"]
     cell = client.call("game_get_planet_cell", {"cellIndex": probe["gridCellIndex"]})
     assert cell[ENERGY_FIELD] == probe[ENERGY_FIELD] >= 0
+    assert cell["surfaceDisplacementMeters"] == probe["surfaceDisplacementMeters"]
+    verify_column(state, cell)
     neighbor = cell["neighbors"][0]
     adjacent = client.call("game_get_planet_cell", {"cellIndex": neighbor["cellIndex"]})
     assert adjacent[ENERGY_FIELD] == neighbor[ENERGY_FIELD] >= 0

@@ -26,6 +26,8 @@ namespace derivean::render::world {
     switch (mode) {
     case Mode::NaturalSurface:
         return nullptr;
+    case Mode::FreeSurface:
+        return selected(map.freeSurface);
     case Mode::CellArea:
         return selected(map.cellArea);
     case Mode::SpecificInternalEnergy:

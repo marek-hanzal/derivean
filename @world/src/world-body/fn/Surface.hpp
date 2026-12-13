@@ -1,10 +1,33 @@
 #pragma once
 #include "world-material/schema/MaterialInventory.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace derivean::world {
 
-// The physical interface moves between its two neighbouring grid cuts.
-// The reference surfaces and all spatial addresses remain fixed.
+// A column has a single displacement. Move as few material boundaries as
+// possible while sharing contraction over at least twice the displacement.
+// The two ends of the spherical domain remain fixed.
+[[nodiscard]] inline double faceDisplacementMeters(const WorldGrid& grid, double radius, double shift) {
+    if (radius == grid.planetRadiusMeters) {
+        return shift;
+    }
+    const double distance = std::abs(radius - grid.planetRadiusMeters);
+    if (distance >= 2. * std::abs(shift)) {
+        return 0.;
+    }
+    const double end = radius < grid.planetRadiusMeters ? grid.sphericalRadiiMeters.front() : grid.outerRadiusMeters;
+    const double extent = std::min(2. * std::abs(shift), std::abs(end - grid.planetRadiusMeters));
+    return distance >= extent ? 0. : shift * ((extent - distance) / extent);
+}
+
+// Index into a validated column field. The initial snapshot has no allocated shifts.
+[[nodiscard]] inline double surfaceDisplacementMeters(const MaterialInventory& inventory, std::size_t column) noexcept {
+    return inventory.surfaceDisplacementsMeters.empty() ? 0. : inventory.surfaceDisplacementsMeters[column];
+}
+
+[[nodiscard]] double radialDisplacementMeters(const MaterialInventory& inventory, const VolumeAddress& root,
+                                              bool outer);
 [[nodiscard]] bool validSurfaceDisplacements(const MaterialInventory& inventory);
 [[nodiscard]] int surfaceSide(const WorldGrid& grid, const VolumeAddress& root);
 [[nodiscard]] double surfaceDisplacementMeters(const MaterialInventory& inventory, const VolumeAddress& root);

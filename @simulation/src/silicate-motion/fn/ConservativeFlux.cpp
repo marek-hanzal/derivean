@@ -37,17 +37,23 @@ void receive(Transport& transport, FlowCell& receiver, const FlowCell& donor, do
 // The energy here includes transport of kinetic energy. Convert back to U only
 // after every face of the destination has contributed its impulse.
 bool transportAcross(Transport& transport, FlowCell& left, FlowCell& right, world::Vector3Double normal,
-                     double areaSeconds, double separation, double referencePressure, double potentialDrop) {
+                     double areaSeconds, double separation, double referencePressure, double potentialDrop,
+                     double sweptCubicMeters, double leftWallSeconds, double rightWallSeconds) {
     const auto contact =
         acousticContact(left.pressureDeviation, world::computeDotProduct(left.velocity, normal), left.impedance,
                         right.pressureDeviation, world::computeDotProduct(right.velocity, normal), right.impedance);
-    const auto& donor = contact.normalVelocity >= 0. ? left : right;
+    // Springel (2010), equation 10. Only advection is relative to the moving face.
     const double volume = areaSeconds * contact.normalVelocity;
-    const double mass = volume * donor.density;
+    const double relativeVolume = volume - sweptCubicMeters;
+    const auto& donor = relativeVolume >= 0. ? left : right;
+    const double mass = relativeVolume * donor.density;
     // Harmonic face viscosity, pairwise backward drag. Six incident faces
     // share each cell's available momentum so stiff pairs cannot overshoot.
     const double resistance = separation * .5 * (1. / left.viscosity + 1. / right.viscosity);
-    const double conductance = areaSeconds / (resistance + 6. * areaSeconds * (1. / left.mass + 1. / right.mass));
+    // When one side meets several layers, split its drag budget by overlap area.
+    const double budget =
+        std::max(leftWallSeconds, areaSeconds) / left.mass + std::max(rightWallSeconds, areaSeconds) / right.mass;
+    const double conductance = areaSeconds / (resistance + 6. * budget);
     const auto shear = world::scaleVector(world::subtractVectors(left.velocity, right.velocity), conductance);
     const auto impulse = world::addVectors(world::scaleVector(normal, areaSeconds * contact.pressureDeviation), shear);
     const auto momentum = world::addVectors(world::scaleVector(donor.velocity, mass), impulse);

@@ -3,6 +3,7 @@
 #include "world-body/fn/Ownership.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-layout/fn/PatchGeometry.hpp"
+#include "world-transfer/fn/InsertSupport.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include <algorithm>
 #include <cmath>
@@ -153,6 +154,7 @@ void validateMetadata(const MaterialInventory& inventory, RecordedOwners& owners
         const auto view = materialAt(inventory, root);
         require(view.state != MaterialState::Unavailable && root == view.owner, "Missing layout owner");
         checkLayout(layout, view.portions.size());
+        require(validInsertSupports(inventory, root, layout), "Stored insert no longer fits its material support");
     }
     for (const auto& [route, balance] : inventory.remainders) {
         const auto valid = [&](const PortionAddress& address) {

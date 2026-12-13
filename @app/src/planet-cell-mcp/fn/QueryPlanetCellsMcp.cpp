@@ -53,7 +53,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     if (request.minimumValue && request.maximumValue && *request.minimumValue > *request.maximumValue) {
         return {{}, std::string("minimumValue must not exceed maximumValue.")};
     }
-
     const auto& grid = *state.grid;
     const auto solarEnergyIntervalSeconds = readSolarEnergyIntervalSeconds(state);
     if (request.field == PlanetCellQueryField::IncidentSolarEnergyJoulesPerSquareMeter && !solarEnergyIntervalSeconds) {
@@ -74,11 +73,13 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     std::vector<MatchedPlanetCellSample> matchedSamples;
     matchedSamples.reserve(grid.totalCellCount);
     double matchingAreaSquareMeters = 0.0;
-
     for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
         const double areaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
         double fieldValue = 0.0;
         switch (request.field) {
+        case PlanetCellQueryField::SurfaceDisplacementMeters:
+            fieldValue = world::surfaceDisplacementMeters(*state.materials->inventory, cellIndex);
+            break;
         case PlanetCellQueryField::AreaSquareMeters:
             fieldValue = areaSquareMeters;
             break;

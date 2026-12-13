@@ -85,8 +85,8 @@ std::optional<InsertSystem> collect(const world::MaterialInventory& inventory, c
     return system;
 }
 
-std::optional<double> clippedVolume(const world::WorldGrid& grid, const InsertBody& body, const InsertPortion& portion,
-                                    const InsertContact& contact) {
+std::optional<double> clippedVolume(const world::MaterialInventory& inventory, const InsertBody& body,
+                                    const InsertPortion& portion, const InsertContact& contact) {
     const auto& cube = body.cube;
     if (body.contacts.size() == 1) {
         return cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
@@ -99,26 +99,25 @@ std::optional<double> clippedVolume(const world::WorldGrid& grid, const InsertBo
         const auto moments = world::cutMoments(cut, cube.edgeMeters);
         return moments ? std::optional{moments->volumeCubicMeters} : std::nullopt;
     }
-    return world::intersection::windowVolume(world::intersection::cellWindow(grid, cube, rootOf(portion)), cube);
+    return world::intersection::windowVolume(world::materialWindow(inventory, cube, rootOf(portion)), cube);
 }
 
 bool compatible(const world::MaterialInventory& inventory, const InsertSystem& system) {
     for (const auto& body : system.bodies) {
         const auto& cube = body.cube;
         const auto geometry = world::intersectCube(*inventory.grid, {}, cube);
-        if (!geometry || geometry->outsideCubicMeters ||
-            geometry->parts.size() != (body.cut ? 1 : body.contacts.size())) {
+        if (!geometry || geometry->outsideCubicMeters) {
             return false;
         }
         const auto parts = world::materialParts(inventory, cube, geometry->parts);
-        if (!parts || parts->size() != geometry->parts.size()) {
+        if (!parts || parts->size() != (body.cut ? 1 : body.contacts.size())) {
             return false;
         }
         for (const auto& contact : body.contacts) {
             const auto& stock = system.portions[contact.stock];
             const auto& root = rootOf(stock);
             const auto part = std::ranges::find(*parts, root, &world::VoxelPart::address);
-            const auto volume = clippedVolume(*inventory.grid, body, stock, contact);
+            const auto volume = clippedVolume(inventory, body, stock, contact);
             if (part == parts->end() || !volume ||
                 (!body.cut && std::abs(part->volumeCubicMeters - *volume) > 1.e-9 * *volume) || !(*volume > 0.) ||
                 std::abs(stock.supportCubicMeters - *volume) > 1.e-9 * *volume) {

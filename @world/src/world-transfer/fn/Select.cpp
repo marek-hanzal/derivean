@@ -1,13 +1,15 @@
 #include "world-balance/fn/Quantities.hpp"
 #include "world-body/fn/Ownership.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-cut/fn/CarriedCut.hpp"
+#include "world-layout/fn/MaterialWindow.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
 #include "world-transfer/fn/Parcel.hpp"
 #include "world-volume/fn/Coordinates.hpp"
 
 namespace derivean::world::transfer {
 namespace {
-bool capturedInterface(const MaterialInventory& inventory, Parcel& parcel, const VoxelIntersection& geometry) {
+bool capturedInterface(const MaterialInventory& inventory, Parcel& parcel) {
     const auto& cube = parcel.move.source;
     if (parcel.move.sourcePart) {
         const auto found = inventory.movingParts.find(*parcel.move.sourcePart);
@@ -27,7 +29,7 @@ bool capturedInterface(const MaterialInventory& inventory, Parcel& parcel, const
         parcel.spin = found->second.angularMomentum;
         return true;
     }
-    for (const auto& part : geometry.parts) {
+    for (const auto& part : parcel.sourceRoots) {
         const auto layout = inventory.layouts.find(part.address);
         if (layout == inventory.layouts.end()) {
             continue;
@@ -42,20 +44,21 @@ bool capturedInterface(const MaterialInventory& inventory, Parcel& parcel, const
             }
         }
     }
-    if (geometry.parts.size() == 1) {
+    if (parcel.sourceRoots.size() == 1) {
         return true;
     }
-    if (geometry.parts.size() != 2) {
+    if (parcel.sourceRoots.size() != 2) {
         return false;
     }
-    const auto& first = geometry.parts.front().address;
-    const auto& second = geometry.parts.back().address;
+    const auto& first = parcel.sourceRoots.front().address;
+    const auto& second = parcel.sourceRoots.back().address;
     if (first.block != second.block || first.block == centerBlock || first.root[0] != second.root[0] ||
         first.root[1] != second.root[1] || first.root[2] + 1 != second.root[2] ||
         second.root[2] < inventory.grid->transitionIntervals) {
         return false;
     }
-    const auto radius = radialCoefficients(*inventory.grid, second.root[2])[1];
+    const auto radius =
+        radialCoefficients(*inventory.grid, second.root[2])[1] + radialDisplacementMeters(inventory, second, false);
     const auto wall = sphericalCut(cube, radius, true);
     // A round trip retains the same polynomial in the same local axes.
     // Accept that one wall exactly once. A distinct second cut needs
@@ -68,8 +71,7 @@ bool capturedInterface(const MaterialInventory& inventory, Parcel& parcel, const
     return true;
 }
 
-bool otherSide(const MaterialInventory& inventory, const Parcel& parcel, const PortionAddress& address,
-               const VoxelIntersection& geometry) {
+bool otherSide(const MaterialInventory& inventory, const Parcel& parcel, const PortionAddress& address) {
     if (!parcel.cut) {
         return false;
     }
@@ -78,8 +80,8 @@ bool otherSide(const MaterialInventory& inventory, const Parcel& parcel, const P
         return std::ranges::find(fill.ordinals, address.ordinal) != fill.ordinals.end();
     }
     const auto& root = std::get<VolumeAddress>(address.owner);
-    if (geometry.parts.size() == 2) {
-        return root == geometry.parts.back().address;
+    if (parcel.sourceRoots.size() == 2) {
+        return root == parcel.sourceRoots.back().address;
     }
     for (const auto& insert : inventory.layouts.at(root).inserts) {
         if (sameSite(insert.cube, parcel.move.source)) {
@@ -123,15 +125,26 @@ std::optional<Parcel> select(const MaterialInventory& inventory, const MaterialM
         source->shares.empty()) {
         return {};
     }
+    const auto recipient = intersectCube(*inventory.grid, {}, move.recipient);
+    if (!recipient) {
+        return {};
+    }
+    auto outgoing = materialParts(inventory, move.source, source->geometry.parts);
+    auto incoming = materialParts(inventory, move.recipient, recipient->parts);
+    if (!outgoing || !incoming || outgoing->empty() || incoming->empty()) {
+        return {};
+    }
     Parcel parcel{move};
-    if (!capturedInterface(inventory, parcel, source->geometry) || source->shares.size() != (parcel.cut ? 2u : 1u)) {
+    parcel.sourceRoots = std::move(*outgoing);
+    parcel.recipientRoots = std::move(*incoming);
+    if (!capturedInterface(inventory, parcel) || source->shares.size() != (parcel.cut ? 2u : 1u)) {
         return {};
     }
     for (const auto& share : source->shares) {
         if (share.region.owners.empty() || share.region.poreHost) {
             return {};
         }
-        const bool other = otherSide(inventory, parcel, share.region.owners.front(), source->geometry);
+        const bool other = otherSide(inventory, parcel, share.region.owners.front());
         for (const auto& address : share.region.owners) {
             const auto* part = std::get_if<PartIdentity>(&address.owner);
             if (part ? move.sourcePart != *part : move.sourcePart.has_value()) {

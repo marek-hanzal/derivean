@@ -12,7 +12,8 @@
 namespace derivean::simulation::motion {
 namespace {
 
-bool gather(Transport& transport, world::MaterialInventory& inventory, const magma::MagmaOcean& ocean, double seconds) {
+bool gather(Transport& transport, world::MaterialInventory& inventory, const magma::MagmaOcean& ocean,
+            std::span<const ReferenceLayer> profile, double seconds) {
     const auto& grid = *inventory.grid;
     for (const auto& recipe : inventory.compositions) {
         const auto fractions = magma::silicateFractions(recipe);
@@ -23,7 +24,8 @@ bool gather(Transport& transport, world::MaterialInventory& inventory, const mag
     }
     transport.cells.reserve(ocean.layers.size() * grid.totalCellCount);
     const auto planeSize = grid.panelWidth * grid.panelWidth;
-    for (const auto& layer : ocean.layers) {
+    for (std::size_t depth = 0; depth < ocean.layers.size(); ++depth) {
+        const auto& layer = ocean.layers[depth];
         const auto& shell = layer.shell;
         for (std::uint32_t panel = 0; panel < world::centerBlock; ++panel) {
             auto& block = world::writableBlock(inventory, {panel, {0, 0, layer.radialIndex}});
@@ -58,12 +60,19 @@ bool gather(Transport& transport, world::MaterialInventory& inventory, const mag
                 cell.density = cell.mass / volume;
                 cell.impedance = cell.density * state.soundSpeedMetersPerSecond;
                 cell.viscosity = state.viscosityPascalSeconds;
-                cell.pressureDeviation = state.pressurePascals - shell.samplePressurePascals;
-                if (&layer == &ocean.layers.front()) {
-                    cell.pressureDeviation += sampleRise(shell, surfaceHeight(inventory, index)) *
-                                              shell.referenceDensityKilogramsPerCubicMeter *
-                                              shell.gravityMetersPerSecondSquared;
+                const double height = world::surfaceDisplacementMeters(inventory, index);
+                cell.innerRadius =
+                    shell.innerRadiusMeters + world::faceDisplacementMeters(grid, shell.innerRadiusMeters, height);
+                cell.outerRadius =
+                    shell.outerRadiusMeters + world::faceDisplacementMeters(grid, shell.outerRadiusMeters, height);
+                cell.sampleRadius = shell.sampleRadiusMeters;
+                cell.potential = profile[depth].samplePotential;
+                double pressure = shell.samplePressurePascals;
+                if (cell.outerRadius != shell.outerRadiusMeters || cell.innerRadius != shell.innerRadiusMeters) {
+                    cell.sampleRadius = interior::radialCentroidMeters(cell.outerRadius, cell.innerRadius);
+                    std::tie(pressure, cell.potential) = pressureAndPotential(profile, depth, cell.sampleRadius);
                 }
+                cell.pressureDeviation = state.pressurePascals - pressure;
                 const auto momentum = world::momentumKilogramMetersPerSecond(portion.balance);
                 cell.specificTotalEnergy =
                     (world::internalEnergyJoules(portion.balance) + kineticEnergy(cell.mass, momentum)) / cell.mass;
@@ -93,54 +102,107 @@ bool reflect(FlowCell& cell, world::Vector3Double areaSeconds) {
     return impulse && postChange(cell.change, *impulse, true);
 }
 
-bool fluxes(Transport& transport, planet::PlanetMaterials& materials, world::MaterialInventory& inventory,
-            std::span<const FlowSide> sides, double seconds) {
-    const auto& grid = *materials.inventory->grid;
-    const auto& layers = materials.magmaOcean.layers;
-    const auto& metal = materials.liquidCore.elements;
-    double enclosed = std::accumulate(metal.begin(), metal.end(), 0.);
-    double lowerRise = 0.;
+bool radialFluxes(Transport& transport, const world::MaterialInventory& inventory,
+                  const world::MaterialInventory& original, std::span<const ReferenceLayer> profile, double seconds) {
+    const auto& grid = *inventory.grid;
     const auto count = grid.totalCellCount;
-    for (std::size_t depth = layers.size(); depth-- > 0;) {
-        const auto& shell = layers[depth].shell;
-        const auto inner = shell.innerRadiusMeters, outer = shell.outerRadiusMeters;
-        const double span = (outer - inner) * (outer + inner);
-        const auto start = depth * count;
-        for (const auto& side : sides) {
-            if (depth == 0) {
-                if (!surfaceSide(materials, transport, side, seconds)) {
+    for (std::size_t depth = 0; depth < profile.size(); ++depth) {
+        const auto& shell = *profile[depth].shell;
+        for (std::uint32_t index = 0; index < count; ++index) {
+            const auto position = depth * count + index;
+            auto& cell = transport.cells[position];
+            const auto area =
+                world::scaleVector(grid.cellNormalIntegrals[index], -seconds * cell.innerRadius * cell.innerRadius);
+            if (depth + 1 == profile.size()) {
+                if (!reflect(cell, area)) {
                     return false;
                 }
                 continue;
             }
+            const auto height = world::surfaceDisplacementMeters(inventory, index);
+            const double shift = world::faceDisplacementMeters(grid, shell.innerRadiusMeters, height);
+            const double previous = world::faceDisplacementMeters(grid, shell.innerRadiusMeters,
+                                                                  world::surfaceDisplacementMeters(original, index));
+            const double angle =
+                grid.cellAreasSquareMeters[index] / (grid.planetRadiusMeters * grid.planetRadiusMeters);
+            // Positive transport points inward. A rising wall sweeps stock into the deeper cell.
+            const double swept = world::integratedVolumeCubicMeters(angle, shell.innerRadiusMeters + shift,
+                                                                    cell.innerRadius, previous - shift);
+            auto& lower = transport.cells[position + count];
+            const double reference = cell.innerRadius == shell.innerRadiusMeters
+                                         ? shell.innerPressurePascals
+                                         : pressureAndPotential(profile, depth, cell.innerRadius).first;
+            if (!transportAcross(transport, cell, lower, world::normalizeVector(area), world::computeVectorLength(area),
+                                 cell.sampleRadius - lower.sampleRadius, reference, cell.potential - lower.potential,
+                                 swept)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool fluxes(Transport& transport, planet::PlanetMaterials& materials, world::MaterialInventory& inventory,
+            std::span<const ReferenceLayer> profile, std::span<const FlowSide> sides, double seconds) {
+    const auto& grid = *inventory.grid;
+    const auto count = grid.totalCellCount;
+    double reach = 0.;
+    for (std::uint32_t index = 0; index < count; ++index) {
+        reach = std::max(reach, std::abs(world::surfaceDisplacementMeters(inventory, index)));
+        if (!moveSurface(materials, inventory, transport.cells[index], profile, index, seconds)) {
+            return false;
+        }
+    }
+    if (!world::validSurfaceDisplacements(inventory)) {
+        return false;
+    }
+    // Aligned deeper layers still share exactly one full side per neighbor.
+    std::size_t moving = 1;
+    while (moving < profile.size() && grid.planetRadiusMeters - profile[moving].shell->outerRadiusMeters < 2. * reach) {
+        ++moving;
+    }
+    for (const auto& side : sides) {
+        if (!surfaceSide(materials, transport, side, profile.first(moving), seconds)) {
+            return false;
+        }
+    }
+    for (std::size_t depth = moving; depth < profile.size(); ++depth) {
+        const auto& shell = *profile[depth].shell;
+        const double inner = shell.innerRadiusMeters, outer = shell.outerRadiusMeters;
+        const double span = (outer - inner) * (outer + inner);
+        const auto start = depth * count;
+        for (const auto& side : sides) {
             if (!transportAcross(transport, transport.cells[start + side.left], transport.cells[start + side.right],
                                  side.normal, seconds * span * side.areaPerSquaredRadiusDifference,
                                  shell.sampleRadiusMeters * side.angularDistance, shell.samplePressurePascals, 0.)) {
                 return false;
             }
         }
-        const double potentialDrop =
-            lowerRise + interior::shellPotentialDifference(shell, enclosed, inner, shell.sampleRadiusMeters);
-        lowerRise = interior::shellPotentialDifference(shell, enclosed, shell.sampleRadiusMeters, outer);
-        enclosed += shell.volumeCubicMeters * shell.referenceDensityKilogramsPerCubicMeter;
+    }
+    if (!radialFluxes(transport, inventory, *materials.inventory, profile, seconds)) {
+        return false;
+    }
+    for (double height : inventory.surfaceDisplacementsMeters) {
+        reach = std::max(reach, std::abs(height));
+    }
+    // Potential drops in flux packets use the old centres. Charge the shift of
+    // each centroid once to the mass remaining after all packets have arrived.
+    for (std::size_t depth = 0; depth < profile.size(); ++depth) {
+        const auto& shell = *profile[depth].shell;
+        if (grid.planetRadiusMeters - shell.outerRadiusMeters >= 2. * reach) {
+            break;
+        }
         for (std::uint32_t index = 0; index < count; ++index) {
-            auto& cell = transport.cells[start + index];
-            const auto integral = grid.cellNormalIntegrals[index];
-            const double elevation = depth == 0 ? sampleRise(shell, surfaceHeight(inventory, index)) : 0.;
-            const auto area = world::scaleVector(integral, -seconds * inner * inner);
-            if (depth + 1 == layers.size()) {
-                if (!reflect(cell, area)) {
-                    return false;
-                }
-            } else if (!transportAcross(transport, cell, transport.cells[start + index + count],
-                                        world::normalizeVector(area), world::computeVectorLength(area),
-                                        shell.sampleRadiusMeters - layers[depth + 1].shell.sampleRadiusMeters,
-                                        shell.innerPressurePascals,
-                                        potentialDrop + shell.gravityMetersPerSecondSquared * elevation)) {
-                return false;
-            }
-            if (depth == 0 && !moveSurface(materials, inventory, cell, index, seconds)) {
-                return false;
+            auto& cell = transport.cells[depth * count + index];
+            const auto height = world::surfaceDisplacementMeters(inventory, index);
+            const double inner =
+                shell.innerRadiusMeters + world::faceDisplacementMeters(grid, shell.innerRadiusMeters, height);
+            const double outer =
+                shell.outerRadiusMeters + world::faceDisplacementMeters(grid, shell.outerRadiusMeters, height);
+            if (cell.innerRadius != inner || cell.outerRadius != outer) {
+                const double next = interior::radialCentroidMeters(outer, inner);
+                const double change = pressureAndPotential(profile, depth, next).second - cell.potential;
+                cell.mechanicalWork -= (cell.mass + world::massKilograms(cell.change)) * change;
             }
         }
     }
@@ -150,12 +212,17 @@ bool fluxes(Transport& transport, planet::PlanetMaterials& materials, world::Mat
 
 bool advanceFlow(planet::PlanetMaterials& materials, world::MaterialInventory& inventory,
                  std::span<const FlowSide> sides, double seconds) {
+    if (&inventory == materials.inventory.get() || !world::validSurfaceDisplacements(inventory) ||
+        !world::validSurfaceDisplacements(*materials.inventory)) {
+        return false;
+    }
     if (inventory.surfaceDisplacementsMeters.empty()) {
         inventory.surfaceDisplacementsMeters.resize(inventory.grid->totalCellCount);
     }
+    const auto profile = referenceProfile(materials);
     Transport transport;
-    return gather(transport, inventory, materials.magmaOcean, seconds) &&
-           fluxes(transport, materials, inventory, sides, seconds) &&
+    return gather(transport, inventory, materials.magmaOcean, profile, seconds) &&
+           fluxes(transport, materials, inventory, profile, sides, seconds) &&
            applyTransport(transport, inventory, materials.magmaOcean.mechanicalChangeJoules);
 }
 } // namespace derivean::simulation::motion

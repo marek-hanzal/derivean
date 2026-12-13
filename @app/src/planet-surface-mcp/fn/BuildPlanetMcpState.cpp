@@ -137,6 +137,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"gridCellAreaSquareKilometers", input.probedCell.gridCellAreaSquareKilometers},
             {"gridCellVolumeCubicMeters", input.probedCell.gridCellVolumeCubicMeters},
             {"volumeDepthMeters", input.probedCell.volumeDepthMeters},
+            {"surfaceDisplacementMeters", input.probedCell.surfaceDisplacementMeters},
             {"materialProfile", std::move(materialProfile)},
             {"atmosphereColumn", simulation::planet::describeAtmosphereColumn(
                 atmosphere.columns.at(input.probedCell.gridCellIndex),

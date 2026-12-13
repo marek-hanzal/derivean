@@ -58,12 +58,11 @@ bool apply(MaterialInventory& working, const TransferInterval& interval, const P
         if (!parcel) {
             return false;
         }
-        const auto& receipt = parcel->components.front().receipt;
-        for (const auto& cell : receipt.sourceCells) {
-            modified.insert(baseVolume(cell));
+        for (const auto& part : parcel->sourceRoots) {
+            modified.insert(part.address);
         }
-        for (const auto& cell : receipt.recipientCells) {
-            modified.insert(baseVolume(cell));
+        for (const auto& part : parcel->recipientRoots) {
+            modified.insert(part.address);
         }
         parcels.push_back(std::move(*parcel));
     }

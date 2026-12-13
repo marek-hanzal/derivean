@@ -1,4 +1,5 @@
 #include "CheckpointOwnershipChecks.hpp"
+#include "DisplacedTransferChecks.hpp"
 #include "SurfaceDisplacementChecks.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
 #include "world-archive/service/CheckpointFile.hpp"
@@ -223,6 +224,7 @@ int runCheckpointTests() {
     const auto path =
         directory / ("checkpoint-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     checkAccountingVersion(failures, path);
+    checkDisplacedTransfer(failures, path);
     checkSurface(failures, path);
     checkTunnel(failures, path);
     checkContinuation(failures, path);

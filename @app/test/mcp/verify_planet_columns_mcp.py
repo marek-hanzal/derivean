@@ -150,15 +150,22 @@ def verify_column(state, cell):
     at_origin = state["elapsedClock"] == {"epochSeconds": 0, "localSeconds": 0}
     surface_radius = state["planetRadiusMeters"]
     assert math.isfinite(core["boundaryTemperatureKelvin"]) and core["boundaryTemperatureKelvin"] > 0
-    require_match("top depth", ocean["upperLayerDepthMeters"], surface_radius - layers[0]["sampleRadiusMeters"])
-    assert cell[BUOYANCY_FIELD] == layers[0]["buoyancyMetersPerSecondSquared"]
+    require_match("top depth", ocean["upperLayerDepthMeters"], surface_radius - layers[0]["referenceSampleRadiusMeters"])
+    assert cell["surfaceDisplacementMeters"] == cell["volume"]["surfaceDisplacementMeters"]
     angle = cell["areaSquareMeters"] / surface_radius**2
+    surface_radius += cell["surfaceDisplacementMeters"]
+    assert cell[BUOYANCY_FIELD] == layers[0]["buoyancyMetersPerSecondSquared"]
     previous_radius = surface_radius
+    previous_reference = state["planetRadiusMeters"]
     previous_pressure = atmosphere["surfacePressurePascals"]
     portions = []
     for layer in layers:
         outer, inner = layer["outerRadiusMeters"], layer["innerRadiusMeters"]
         require_match("shared face", outer, previous_radius)
+        require_match("shared reference face", layer["referenceOuterRadiusMeters"], previous_reference)
+        previous_reference = layer["referenceInnerRadiusMeters"]
+        # The integral of r over a spherical sector divided by its volume.
+        require_match("sample radius", layer["sampleRadiusMeters"], 0.75 * (outer**4 - inner**4) / (outer**3 - inner**3))
         assert outer > layer["sampleRadiusMeters"] > inner > 0
         require_match("shared pressure", layer["outerPressurePascals"], previous_pressure)
         assert previous_pressure < layer["samplePressurePascals"] < layer["innerPressurePascals"]

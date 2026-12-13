@@ -44,22 +44,44 @@ std::vector<FlowSide> panelSides(const world::WorldGrid& grid, const magma::Mant
 // surface column alone would miss the horizontal restriction in deeper shells.
 double stableSeconds(const planet::PlanetMaterials& materials) {
     const auto& grid = *materials.inventory->grid;
+    if (!world::validSurfaceDisplacements(*materials.inventory) ||
+        materials.atmosphere.columns.size() != grid.totalCellCount) {
+        return 0.;
+    }
     double rate = 0.;
     const double radius = grid.planetRadiusMeters;
+    const auto profile = referenceProfile(materials);
+    std::vector<double> wallSpeed(grid.totalCellCount);
     for (const auto& layer : materials.magmaOcean.layers) {
         const auto& shell = layer.shell;
-        const double inner = shell.innerRadiusMeters;
+
         for (std::uint32_t index = 0; index < grid.totalCellCount; ++index) {
             const auto& cell = layer.cells[index];
+            const double height = world::surfaceDisplacementMeters(*materials.inventory, index);
+            const double inner =
+                shell.innerRadiusMeters + world::faceDisplacementMeters(grid, shell.innerRadiusMeters, height);
             const double outer =
-                shell.outerRadiusMeters +
-                (&layer == &materials.magmaOcean.layers.front() ? surfaceHeight(*materials.inventory, index) : 0.);
+                shell.outerRadiusMeters + world::faceDisplacementMeters(grid, shell.outerRadiusMeters, height);
             const double thickness = outer - inner;
             const double angle = grid.cellAreasSquareMeters[index] / (radius * radius);
             const double volume = angle * thickness * (outer * outer + outer * inner + inner * inner) / 3.;
             const double area = angle * (outer * outer + inner * inner) +
                                 4. * (std::numbers::pi / 2.) / grid.panelWidth * thickness * (outer + inner) / 2.;
-            const double speed = cell.soundSpeedMetersPerSecond + cell.speedMetersPerSecond;
+            // A radial cut moves at most as fast as its column surface.
+            // Bound the outgoing characteristic including the half-step gravity predictor.
+            if (&layer == &materials.magmaOcean.layers.front()) {
+                const double middle = interior::radialCentroidMeters(outer, inner);
+                const double deviation = cell.pressurePascals - pressureAndPotential(profile, 0, middle).first;
+                const double load = materials.atmosphere.columns[index].surfacePressurePascals -
+                                    pressureAndPotential(profile, 0, outer).first;
+                const double density = cell.bulkDensityKilogramsPerCubicMeter;
+                const double sound = cell.soundSpeedMetersPerSecond;
+                const double acceleration = std::abs(shell.referenceDensityKilogramsPerCubicMeter / density - 1.) *
+                                            shell.gravityMetersPerSecondSquared;
+                wallSpeed[index] = cell.speedMetersPerSecond + std::abs(deviation - load) / (density * sound) +
+                                   .5 * acceleration * volume / (sound * area);
+            }
+            const double speed = cell.soundSpeedMetersPerSecond + cell.speedMetersPerSecond + wallSpeed[index];
             rate = std::max(rate, speed * area / volume);
         }
     }

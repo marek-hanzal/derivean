@@ -1,34 +1,19 @@
 #include "world-balance/fn/Quantities.hpp"
-#include "world-contact/fn/Window.hpp"
-#include "world-cut/fn/CarriedCut.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
 #include "world-transfer/fn/FixedStock.hpp"
+#include "world-transfer/fn/InsertSupport.hpp"
 
 namespace derivean::world::transfer {
 namespace {
 
-double occupied(const MaterialInventory& inventory, const Parcel& parcel, const VoxelPart& root, bool other) {
-    if (!parcel.cut) {
-        return root.volumeCubicMeters;
-    }
-    const auto& box = parcel.move.recipient;
-    auto window = intersection::cellWindow(*inventory.grid, box, root.address);
-    auto cut = *parcel.cut;
-    if (other) {
-        cut.inside = !cut.inside;
-    }
-    window.cuts.push_back(positionedCut(cut, {box.centerMeters, box.axes}, box.centerMeters));
-    return intersection::windowVolume(window, box);
-}
-
-bool placeComponent(MaterialInventory& inventory, const Parcel& parcel, const ParcelComponent& component,
-                    const std::vector<VoxelPart>& roots) {
+bool placeComponent(MaterialInventory& inventory, const Parcel& parcel, const ParcelComponent& component) {
     auto balance = component.contribution.portion.balance;
     auto remainingReceipt = component.receipt.amount;
     double remaining = 0.;
     std::vector<VoxelPart> fragments;
-    for (const auto& root : roots) {
-        const double volume = occupied(inventory, parcel, root, component.other);
+    for (const auto& root : parcel.recipientRoots) {
+        const double volume =
+            insertVolumeCubicMeters(inventory, parcel.move.recipient, root, parcel.cut, component.other);
         if (!(volume >= 0.)) {
             return false;
         }
@@ -110,7 +95,7 @@ bool deposit(MaterialInventory& inventory, Parcel& parcel) {
         return deliverPart(inventory, parcel);
     }
     for (const auto& component : parcel.components) {
-        if (!placeComponent(inventory, parcel, component, space->geometry.parts)) {
+        if (!placeComponent(inventory, parcel, component)) {
             return false;
         }
     }

@@ -1,6 +1,5 @@
 #include "world-layout/fn/PatchGeometry.hpp"
 #include "world-transfer/fn/FixedStock.hpp"
-#include "world-voxel/fn/IntersectCube.hpp"
 
 namespace derivean::world::transfer {
 namespace {
@@ -110,11 +109,7 @@ bool withdraw(MaterialInventory& candidate, Parcel& parcel) {
         candidate.movingParts.erase(found);
         return true;
     }
-    const auto geometry = intersectCube(*candidate.grid, {}, parcel.move.source);
-    if (!geometry) {
-        return false;
-    }
-    for (const auto& part : geometry->parts) {
+    for (const auto& part : parcel.sourceRoots) {
         if (!withdrawRoot(candidate, parcel, part.address)) {
             return false;
         }

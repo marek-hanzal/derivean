@@ -6,7 +6,8 @@
 
 namespace derivean::application {
 
-inline constexpr std::array<PlanetCellQueryFieldDescriptor, 15> planetCellQueryFieldDescriptors{{
+inline constexpr std::array<PlanetCellQueryFieldDescriptor, 16> planetCellQueryFieldDescriptors{{
+    {PlanetCellQueryField::SurfaceDisplacementMeters, "surfaceDisplacementMeters", "m"},
     {PlanetCellQueryField::AreaSquareMeters, "areaSquareMeters", "m^2"},
     {PlanetCellQueryField::IncidentSolarIrradianceWattsPerSquareMeter, "incidentSolarIrradianceWattsPerSquareMeter",
      "W/m^2"},

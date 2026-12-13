@@ -4,6 +4,7 @@ namespace derivean::application {
 
 enum class PlanetCellQueryField {
     AreaSquareMeters,
+    SurfaceDisplacementMeters,
     IncidentSolarIrradianceWattsPerSquareMeter,
     IncidentSolarEnergyJoulesPerSquareMeter,
     SilicateMassKilograms,

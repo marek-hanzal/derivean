@@ -1,5 +1,5 @@
 <rml>
-<!-- 274 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
+<!-- 277 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -78,6 +78,7 @@
                             <div class="metric-row"><span class="metric-label">Solar energy · last step</span><span id="probe-solar-energy" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Cell area</span><span id="probe-cell-area" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Sample depth</span><span id="probe-cell-depth" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Free surface height</span><span id="probe-surface-height" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Grid cell volume</span><span id="probe-cell-volume" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="probe-cell-solar-time" class="metric-value"></span></div>
@@ -146,6 +147,7 @@
                 <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
                     <div class="panel-heading">Map layers</div>
                     <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Reference sphere</button>
+                    <button id="overlay-free-surface" class="time-jump-button map-layer-button">Free surface height</button>
                     <button id="overlay-magma-temperature" class="time-jump-button map-layer-button">Potential temperature</button>
                     <button id="overlay-magma-buoyancy" class="time-jump-button map-layer-button">Magma buoyancy</button>
                     <button id="overlay-melt-fraction" class="time-jump-button map-layer-button">Melt fraction</button>
@@ -217,6 +219,7 @@
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
             </div>
+            <div id="missing-material-key" class="metric-label" style="display: none;">Gray cells · no material reading at this depth</div>
             <div id="voxel-transfers" class="metric-good" style="display: none;"></div>
             <div id="voxel-reading" style="display: none;">
                 <div id="voxel-summary" class="metric-value"></div>

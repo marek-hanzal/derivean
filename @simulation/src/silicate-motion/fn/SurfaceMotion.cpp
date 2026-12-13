@@ -1,73 +1,78 @@
 #include "silicate-motion/fn/SurfaceMotion.hpp"
+#include <numeric>
 
 namespace derivean::simulation::motion {
-namespace {
 
-// Linear continuation of the reference hydrostatic pressure to the moved face.
-double pressureDeviation(const planet::PlanetMaterials& materials, std::size_t index, double height) {
-    const auto& shell = materials.magmaOcean.layers.front().shell;
-    return materials.atmosphere.columns[index].surfacePressurePascals - shell.outerPressurePascals +
-           height * shell.referenceDensityKilogramsPerCubicMeter * shell.gravityMetersPerSecondSquared;
-}
-} // namespace
-
-bool surfaceSide(const planet::PlanetMaterials& materials, Transport& transport, const FlowSide& side, double seconds) {
-    const auto& shell = materials.magmaOcean.layers.front().shell;
-    const auto first = surfaceHeight(*materials.inventory, side.left);
-    const auto second = surfaceHeight(*materials.inventory, side.right);
-    const double height = std::min(first, second);
-    const double outer = shell.outerRadiusMeters + height;
-    const double inner = shell.innerRadiusMeters;
-    const double scale = seconds * side.areaPerSquaredRadiusDifference;
-    // The overlap exchanges matter. The remaining strip sees the adjacent gas load.
-    if (first != second) {
-        const auto higher = first > second ? side.left : side.right;
-        const auto lower = first > second ? side.right : side.left;
-        const double exposed = scale * (first - second) * (2. * shell.outerRadiusMeters + first + second);
-        const double pressure = pressureDeviation(materials, lower, .5 * (first + second));
-        const auto reaction = fluxPacket(0., 0., world::scaleVector(side.normal, exposed * pressure));
-        if (!reaction || !postChange(transport.cells[higher].change, *reaction, true)) {
+// Walk the union of both sets of heights, starting at their shared fixed base.
+// A horizontal wall has no normal mesh velocity. Each strip has exactly one
+// pressure load and either an opposite packet or a prescribed exterior state.
+bool surfaceSide(const planet::PlanetMaterials& materials, Transport& transport, const FlowSide& side,
+                 std::span<const ReferenceLayer> moving, double seconds) {
+    const auto count = materials.inventory->grid->totalCellCount;
+    auto first = moving.size(), second = first;
+    double inner = moving.back().shell->innerRadiusMeters;
+    while (first || second) {
+        auto* left = first ? &transport.cells[(first - 1) * count + side.left] : nullptr;
+        auto* right = second ? &transport.cells[(second - 1) * count + side.right] : nullptr;
+        const double outer =
+            left && right ? std::min(left->outerRadius, right->outerRadius) : (left ? left : right)->outerRadius;
+        if (!(outer > inner)) {
             return false;
         }
+        const double areaSeconds = seconds * side.areaPerSquaredRadiusDifference * (outer - inner) * (outer + inner);
+        const double middle = std::midpoint(inner, outer);
+        const double reference = pressureAndPotential(moving, std::max(first, second) - 1, middle).first;
+        if (left && right) {
+            const auto fullSide = [&](const FlowCell& cell) {
+                return seconds * side.areaPerSquaredRadiusDifference * (cell.outerRadius - cell.innerRadius) *
+                       (cell.outerRadius + cell.innerRadius);
+            };
+            if (!transportAcross(transport, *left, *right, side.normal, areaSeconds, middle * side.angularDistance,
+                                 reference, left->potential - right->potential, 0., fullSide(*left),
+                                 fullSide(*right))) {
+                return false;
+            }
+        } else {
+            const auto lower = left ? side.right : side.left;
+            const double deviation = materials.atmosphere.columns[lower].surfacePressurePascals - reference;
+            const auto impulse = fluxPacket(0., 0., world::scaleVector(side.normal, areaSeconds * deviation));
+            if (!impulse || !postChange((left ? left : right)->change, *impulse, left != nullptr)) {
+                return false;
+            }
+        }
+        if (left && outer == left->outerRadius) {
+            --first;
+        }
+        if (right && outer == right->outerRadius) {
+            --second;
+        }
+        inner = outer;
     }
-    const double drop = shell.gravityMetersPerSecondSquared * (sampleRise(shell, first) - sampleRise(shell, second));
-    const double middle = interior::radialCentroidMeters(outer, inner);
-    const double reference = shell.samplePressurePascals - shell.referenceDensityKilogramsPerCubicMeter *
-                                                               shell.gravityMetersPerSecondSquared *
-                                                               (middle - shell.sampleRadiusMeters);
-    return transportAcross(transport, transport.cells[side.left], transport.cells[side.right], side.normal,
-                           scale * (outer - inner) * (outer + inner), middle * side.angularDistance, reference, drop);
+    return true;
 }
 
 bool moveSurface(planet::PlanetMaterials& materials, world::MaterialInventory& inventory, FlowCell& cell,
-                 std::size_t index, double seconds) {
+                 std::span<const ReferenceLayer> profile, std::size_t index, double seconds) {
     const auto& grid = *inventory.grid;
-    const auto& shell = materials.magmaOcean.layers.front().shell;
-    const double height = surfaceHeight(inventory, index);
-    const double pressure = pressureDeviation(materials, index, height);
+    const double height = world::surfaceDisplacementMeters(inventory, index);
+    const double load = materials.atmosphere.columns[index].surfacePressurePascals;
+    const double pressure = load - pressureAndPotential(profile, 0, cell.outerRadius).first;
     const auto normal = world::normalizeVector(grid.cellNormalIntegrals[index]);
     // Match the outgoing silicate characteristic against a prescribed gas pressure.
-    // The surface follows the fluid. There is pressure work but zero mass crossing.
     const double speed =
         world::computeDotProduct(normal, cell.velocity) + (cell.pressureDeviation - pressure) / cell.impedance;
     const double next = height + seconds * speed;
     const double radius = grid.planetRadiusMeters;
-    const double inner = shell.innerRadiusMeters;
-    if (!(next > inner - radius && next < grid.sphericalRadiiMeters[materials.magmaOcean.layers.size() + 1] - radius)) {
-        return false;
-    }
     const double angle = grid.cellAreasSquareMeters[index] / (radius * radius);
     const double swept = world::integratedVolumeCubicMeters(angle, radius + height, radius + next, next - height);
     const auto areaSeconds =
-        world::scaleVector(grid.cellNormalIntegrals[index], seconds * (radius + height) * (radius + height));
+        world::scaleVector(grid.cellNormalIntegrals[index], seconds * cell.outerRadius * cell.outerRadius);
     const auto force = fluxPacket(0., 0., world::scaleVector(areaSeconds, pressure));
     if (!force || !postChange(cell.change, *force, true)) {
         return false;
     }
-    const double work = -materials.atmosphere.columns[index].surfacePressurePascals * swept;
-    const double rise = sampleRise(shell, next) - sampleRise(shell, height);
-    cell.mechanicalWork +=
-        work - (cell.mass + world::massKilograms(cell.change)) * shell.gravityMetersPerSecondSquared * rise;
+    const double work = -load * swept;
+    cell.mechanicalWork += work;
     materials.magmaOcean.gasBoundaryWorkJoules += work;
     inventory.surfaceDisplacementsMeters[index] = next;
     return true;

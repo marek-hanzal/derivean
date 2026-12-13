@@ -73,18 +73,21 @@ SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCub
         if (columns) {
             // Clip each vertical contact to the radial overlap. A step can
             // also expose a face between materials in different intervals.
-            const double overlap = firstSide * (surfaceDisplacementMeters(inventory, first.root) -
-                                                surfaceDisplacementMeters(inventory, second.root));
-            if (firstSide != secondSide && overlap <= 0.) {
+            const auto radius = [&](const VolumeAddress& root, bool outer) {
+                return grid.sphericalRadiiMeters[root.root[2] - grid.transitionIntervals + outer] +
+                       radialDisplacementMeters(inventory, root, outer);
+            };
+            const double lower = radius(first.root, false), upper = radius(first.root, true);
+            const double otherLower = radius(second.root, false), otherUpper = radius(second.root, true);
+            if (otherUpper <= lower || upper <= otherLower) {
                 return {};
             }
-            if (overlap > 0.) {
-                const auto other = materialWindow(inventory, cube, second.root);
-                if (secondSide > 0) {
-                    window.upper = other.upper;
-                } else {
-                    window.lower = other.lower;
-                }
+            const auto other = materialWindow(inventory, cube, second.root);
+            if (otherUpper < upper) {
+                window.upper = other.upper;
+            }
+            if (otherLower > lower) {
+                window.lower = other.lower;
             }
         }
         clipPiece(window, inventory, cube, first);

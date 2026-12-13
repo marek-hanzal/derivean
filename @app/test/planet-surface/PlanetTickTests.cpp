@@ -103,6 +103,7 @@ bool verifySlowPlanetTick() {
         !session.planetState.incidentSolarEnergy || session.planetState.materials == initialMaterials ||
         session.surfaceMap.materials != session.planetState.materials ||
         session.surfaceMap.inventory != session.planetState.materials->inventory ||
+        session.surfaceMap.freeSurface.values != session.planetState.materials->inventory->surfaceDisplacementsMeters ||
         session.surfaceMap.materialSlice.flowSpeed.maximum <= 0. ||
         session.surfaceMap.visualRevision <= selectedRevision ||
         session.surfaceMap.cellVolume.values != selectedVolumes ||

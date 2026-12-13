@@ -51,6 +51,7 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         result.inputMaterials != session.planetState.materials ||
         (materialsChanged &&
          (result.map.grid != next.grid || !render::world::coversPlanetGrid(result.map.magmaTemperature, *next.grid) ||
+          !render::world::coversPlanetGrid(result.map.freeSurface, *next.grid) ||
           !render::world::coversPlanetGrid(result.map.magmaBuoyancy, *next.grid) ||
           !render::world::coversPlanetGrid(result.map.surfaceContactTemperature, *next.grid) ||
           !render::world::coversPlanetGrid(result.map.silicateVapor, *next.grid) ||
@@ -92,6 +93,7 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
             session.surfaceMap.surfaceContactTemperature = std::move(result.map.surfaceContactTemperature);
             session.surfaceMap.silicateVapor = std::move(result.map.silicateVapor);
             session.surfaceMap.magmaTemperature = std::move(result.map.magmaTemperature);
+            session.surfaceMap.freeSurface = std::move(result.map.freeSurface);
             session.surfaceMap.magmaBuoyancy = std::move(result.map.magmaBuoyancy);
             session.surfaceMap.meltFraction = std::move(result.map.meltFraction);
             session.surfaceMap.upperLayerDepthMeters = result.map.upperLayerDepthMeters;

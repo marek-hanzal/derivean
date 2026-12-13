@@ -95,6 +95,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "game_set_view",
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
+            "free-surface shows surfaceDisplacementMeters relative to the reference sphere, positive outward. "
             "magma-temperature and melt-fraction show mass-weighted column means. "
             "surface-contact-temperature (K) and silicate-vapor (kg/m²) show the year-zero contact. "
             "specific-internal-energy samples local silicate internal energy (J/kg). "
@@ -213,7 +214,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "when game_get_state reports null solarEnergyIntervalSeconds. Ranked cells include current magma "
             "elementMassesKilograms. Use game_get_state.magmaOcean for mass and internal energy totals. "
             "Specific internal energy, pressure, pressure anomaly, density and speed use the currently selected "
-            "depthMeters. Set the depth with game_set_view before requesting these fields.",
+            "depthMeters. Set it with game_set_view. Cells without readings at that depth are excluded.",
             {
                 {"field",
                  {{"type", "string"},

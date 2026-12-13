@@ -1,3 +1,4 @@
+#include "MovingSurfaceChecks.hpp"
 #include "SimulationTestSupport.hpp"
 #include "magma/fn/SilicateInventory.hpp"
 #include "silicate-motion/fn/Acoustics.hpp"
@@ -98,6 +99,9 @@ int runSilicateMotionTests() {
     int failures = 0;
     checkAcoustics(failures);
     checkTransport(failures);
+    checkSweptVolume(failures);
+    checkLayerCrossings(failures, 2);
+    checkLayerCrossings(failures, 5);
     checkReference(failures);
     return failures;
 }

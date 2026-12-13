@@ -5,6 +5,7 @@
 #include "planet-probe/fn/VaporColumn.hpp"
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet/schema/PlanetState.hpp"
+#include "world-body/fn/Surface.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -21,6 +22,12 @@ namespace derivean::application {
     }
     if (!state.materials || state.materials->magmaOcean.cells.size() != state.grid->totalCellCount) {
         return "Magma ocean unavailable for the active grid.";
+    }
+    const auto& inventory = state.materials->inventory;
+    if (!inventory || inventory->grid != state.grid ||
+        (!inventory->surfaceDisplacementsMeters.empty() &&
+         inventory->surfaceDisplacementsMeters.size() != state.grid->totalCellCount)) {
+        return "Free surface unavailable for the active grid.";
     }
     if (state.materials->atmosphere.columns.size() != state.grid->totalCellCount) {
         return "Gas columns unavailable for the active grid.";
@@ -39,6 +46,7 @@ namespace derivean::application {
         {"latitudeDegrees", coordinates.latitudeDegrees},
         {"longitudeDegrees", coordinates.longitudeDegrees},
         {"areaSquareMeters", grid.cellAreasSquareMeters[cellIndex]},
+        {"surfaceDisplacementMeters", world::surfaceDisplacementMeters(*state.materials->inventory, cellIndex)},
         {"incidentSolarIrradianceWattsPerSquareMeter", state.incidentSolarIrradianceWattsPerSquareMeter[cellIndex]},
         {"incidentSolarEnergyJoulesPerSquareMeter", readIncidentSolarEnergyJoulesPerSquareMeter(state, cellIndex)},
         {"contactTemperatureKelvin", column.contactTemperatureKelvin},

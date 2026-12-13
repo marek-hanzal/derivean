@@ -26,6 +26,7 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer surfaceContactTemperature; // Initial local gas and surface equilibrium in kelvin.
     PlanetSurfaceMapLayer silicateVapor;             // Column vapor mass per square meter of footprint.
     PlanetSurfaceMapLayer magmaTemperature;          // Column potential temperature in kelvin.
+    PlanetSurfaceMapLayer freeSurface;               // Signed height in meters above the reference sphere.
     PlanetSurfaceMapLayer magmaBuoyancy; // Radial buoyancy in the top mantle layer in m/s², positive outward.
     double upperLayerDepthMeters = 0.0;
     PlanetSurfaceMapLayer meltFraction; // Column molten mass fraction, stored in [0, 1].

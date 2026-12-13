@@ -9,6 +9,10 @@ struct FlowCell {
     world::MaterialPortion* portion{};
     double mass{};
     double density{};
+    double innerRadius{};
+    double outerRadius{};
+    double sampleRadius{};
+    double potential{};
     double specificTotalEnergy{};
     double pressureDeviation{};
     double impedance{};

@@ -23,6 +23,7 @@ namespace derivean::render::world {
     const double magnitude = std::max(std::abs(minimum), std::abs(maximum));
     switch (mode) {
     case Mode::PressureAnomaly:
+    case Mode::FreeSurface:
     case Mode::MagmaBuoyancy: {
         // Equal magnitudes in either direction must be equally far from neutral.
         const double resolution = mode == Mode::PressureAnomaly ? displayResolution : columnRoundoff;
@@ -102,6 +103,7 @@ namespace derivean::render::world {
     case Mode::MagmaTemperature:
         return magmaColors;
     case Mode::PressureAnomaly:
+    case Mode::FreeSurface:
     case Mode::MagmaBuoyancy:
         return buoyancyColors;
     case Mode::MeltFraction:

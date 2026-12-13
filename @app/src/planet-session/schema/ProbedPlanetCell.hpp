@@ -12,6 +12,7 @@ struct ProbedPlanetCell {
     std::size_t gridCellIndex = 0U;
     std::size_t gridTotalCellCount = 0U;
     double volumeDepthMeters = 0.0;
+    double surfaceDisplacementMeters{};
     double gridCellVolumeCubicMeters = 0.0;
     double gridCellAreaSquareKilometers = 0.0;
     double incidentSolarIrradianceWattsPerSquareMeter = 0.0;

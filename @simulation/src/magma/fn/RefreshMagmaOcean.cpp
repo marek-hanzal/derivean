@@ -1,8 +1,6 @@
 #include "magma/fn/RefreshMagmaOcean.hpp"
-#include "world-body/fn/Surface.hpp"
-#include "world-layout/fn/MaterialWindow.hpp"
+#include "world-transfer/fn/InsertSupport.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
-#include "world-voxel/fn/IntersectCube.hpp"
 
 #include "magma/fn/SilicateInventory.hpp"
 #include "magma/fn/SilicateViscosity.hpp"
@@ -53,20 +51,8 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& invent
     }
     // Validate the final material boundary on advance, transfer and restore.
     for (const auto& [root, layout] : inventory.layouts) {
-        if (world::surfaceDisplacementMeters(inventory, root) >= 0.) {
-            continue;
-        }
-        for (const auto& insert : layout.inserts) {
-            const auto reference = world::intersectCube(grid, {}, insert.cube);
-            if (!reference) {
-                return false;
-            }
-            const auto parts = world::materialParts(inventory, insert.cube, reference->parts);
-            if (!parts || std::ranges::any_of(*parts, [&](const auto& part) {
-                    return world::surfaceSide(grid, part.address) < 0;
-                })) {
-                return false;
-            }
+        if (!world::validInsertSupports(inventory, root, layout)) {
+            return false;
         }
     }
     // Other parts of the world may use constituents outside the silicate law.

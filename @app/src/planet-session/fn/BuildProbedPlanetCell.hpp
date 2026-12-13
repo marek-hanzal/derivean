@@ -9,6 +9,7 @@
 #include "planet/schema/PlanetState.hpp"
 #include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
 #include "time/schema/SimulationClock.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-grid/schema/WorldGrid.hpp"
 
@@ -36,6 +37,12 @@ namespace derivean::application {
         gridCellIndex >= planet.incidentSolarIrradianceWattsPerSquareMeter.size()) {
         return {};
     }
+    const auto& inventory = planet.materials->inventory;
+    if (!inventory || inventory->grid != planet.grid ||
+        (!inventory->surfaceDisplacementsMeters.empty() &&
+         inventory->surfaceDisplacementsMeters.size() != grid.totalCellCount)) {
+        return {};
+    }
     const auto& magma = planet.materials->magmaOcean.cells[gridCellIndex];
     const auto& column = planet.materials->atmosphere.columns[gridCellIndex];
     const double area = grid.cellAreasSquareMeters[gridCellIndex];
@@ -52,6 +59,7 @@ namespace derivean::application {
         .unitDirection = normalizedDirection,
         .gridCellIndex = gridCellIndex,
         .gridTotalCellCount = grid.totalCellCount,
+        .surfaceDisplacementMeters = world::surfaceDisplacementMeters(*inventory, gridCellIndex),
         .gridCellAreaSquareKilometers = area * 1.0e-6,
         .incidentSolarIrradianceWattsPerSquareMeter = planet.incidentSolarIrradianceWattsPerSquareMeter[gridCellIndex],
         .incidentSolarEnergyJoulesPerSquareMeter = readIncidentSolarEnergyJoulesPerSquareMeter(planet, gridCellIndex),

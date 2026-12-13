@@ -10,6 +10,7 @@
 #include "world-voxel/fn/ProbeVoxel.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -46,72 +47,61 @@ MaterialSlice buildMaterialSlice(const PlanetSurfaceMap& map, double depthMeters
         return {};
     }
     const auto& grid = *map.grid;
-    const auto first = ::derivean::world::sampleVolume(grid, {}, grid.cellDirections.front(), depthMeters);
-    if (!first) {
-        return {};
-    }
     const auto& layers = map.materials->magmaOcean.layers;
-    const auto layer = std::ranges::find(layers, first->address.root[2], &simulation::magma::MantleLayer::radialIndex);
     MaterialSlice slice;
+    // Preserve cell indices when the selected sphere intersects the free surface.
+    // Unresolved space contributes neither to color bounds nor to query statistics.
     for (auto* field :
          {&slice.specificInternalEnergy, &slice.pressure, &slice.pressureAnomaly, &slice.flowSpeed, &slice.density}) {
-        field->values.reserve(grid.totalCellCount);
+        field->values.resize(grid.totalCellCount, std::numeric_limits<double>::quiet_NaN());
     }
+    double largestModulusPascals = 0.;
     for (std::size_t index = 0; index < grid.cellDirections.size(); ++index) {
         const auto direction = grid.cellDirections[index];
         const auto sample = ::derivean::world::sampleVolume(grid, {}, direction, depthMeters);
         if (!sample) {
             return {};
         }
-        const auto& address = sample->address;
+        const auto position = ::derivean::world::probeCube(grid, direction, depthMeters).centerMeters;
+        const auto address = ::derivean::world::displacedOwner(*map.inventory, sample->address,
+                                                               ::derivean::world::computeVectorLength(position));
+        const auto layer = std::ranges::find(layers, address.root[2], &simulation::magma::MantleLayer::radialIndex);
         std::optional<double> energy;
         std::optional<simulation::planet::PointMotion> motion;
-        if (map.inventory->layouts.contains(address) || map.inventory->partIndex.contains(address) ||
-            ::derivean::world::displacedOwner(*map.inventory, address, grid.planetRadiusMeters - depthMeters) !=
-                address) {
-            const auto position = ::derivean::world::probeCube(grid, direction, depthMeters).centerMeters;
+        if (map.inventory->layouts.contains(address) || map.inventory->partIndex.contains(address)) {
             energy = ::derivean::world::specificInternalEnergyAtPoint(*map.inventory, position);
             motion = simulation::planet::pointMotion(*map.materials, position);
         } else {
             energy = ::derivean::world::specificInternalEnergyJoulesPerKilogram(
                 ::derivean::world::materialAt(*map.inventory, address));
             // The committed cell is the point reading only for an unpartitioned homogeneous owner.
-            if (layer != layers.end() && layer->radialIndex == address.root[2] && index < layer->cells.size()) {
+            if (energy && layer != layers.end() && index < layer->cells.size()) {
                 const auto& cell = layer->cells[index];
                 motion = simulation::planet::PointMotion{
                     cell.pressurePascals, cell.pressurePascals - layer->shell.samplePressurePascals,
                     cell.speedMetersPerSecond, cell.bulkDensityKilogramsPerCubicMeter};
             }
         }
-        if (!energy) {
-            return {};
+        if (energy) {
+            slice.specificInternalEnergy.values[index] = *energy;
         }
-        slice.specificInternalEnergy.values.push_back(*energy);
-        if (motion) {
-            slice.pressure.values.push_back(motion->pressurePascals);
-            slice.pressureAnomaly.values.push_back(motion->pressureAnomalyPascals);
-            slice.flowSpeed.values.push_back(motion->speedMetersPerSecond);
-            slice.density.values.push_back(motion->densityKilogramsPerCubicMeter);
-        }
-    }
-    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    colorPlanetSurfaceMapLayer(slice.specificInternalEnergy, Mode::SpecificInternalEnergy);
-    // Never paint a missing point as zero or shift indices around a missing sample.
-    if (slice.pressure.values.size() != grid.totalCellCount) {
-        return MaterialSlice{std::move(slice.specificInternalEnergy), {}, {}, {}, {}};
-    }
-    // A relative density residual changes pressure on the scale of the bulk modulus, not the
-    // shell pressure. Avoid stretching inversion noise across the palette on an equilibrated slice.
-    if (layer != layers.end()) {
-        double largestModulusPascals = 0.;
-        for (const auto& cell : layer->cells) {
+        if (motion && layer != layers.end() && index < layer->cells.size()) {
+            slice.pressure.values[index] = motion->pressurePascals;
+            slice.pressureAnomaly.values[index] = motion->pressureAnomalyPascals;
+            slice.flowSpeed.values[index] = motion->speedMetersPerSecond;
+            slice.density.values[index] = motion->densityKilogramsPerCubicMeter;
+            const auto& cell = layer->cells[index];
             const double speed = cell.soundSpeedMetersPerSecond;
             largestModulusPascals =
                 std::max(largestModulusPascals, cell.bulkDensityKilogramsPerCubicMeter * speed * speed);
         }
-        slice.pressure.displayResolution = simulation::magma::silicateInversionTolerance * largestModulusPascals;
-        slice.pressureAnomaly.displayResolution = slice.pressure.displayResolution;
     }
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    colorPlanetSurfaceMapLayer(slice.specificInternalEnergy, Mode::SpecificInternalEnergy);
+    // A relative density residual changes pressure on the scale of the bulk modulus, not the
+    // shell pressure. Avoid stretching inversion noise across the palette on an equilibrated slice.
+    slice.pressure.displayResolution = simulation::magma::silicateInversionTolerance * largestModulusPascals;
+    slice.pressureAnomaly.displayResolution = slice.pressure.displayResolution;
     colorPlanetSurfaceMapLayer(slice.pressure, Mode::Pressure);
     colorPlanetSurfaceMapLayer(slice.pressureAnomaly, Mode::PressureAnomaly);
     colorPlanetSurfaceMapLayer(slice.flowSpeed, Mode::FlowSpeed);
@@ -161,6 +151,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
         .surfaceContactTemperature = {},
         .silicateVapor = {},
         .magmaTemperature = {},
+        .freeSurface = {},
         .magmaBuoyancy = {},
         .meltFraction = {},
     };
@@ -190,6 +181,14 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
     }
     const auto* magmaOcean = materials ? &materials->magmaOcean : nullptr;
     if (surfaceMap.grid && magmaOcean && magmaOcean->cells.size() == surfaceMap.grid->totalCellCount) {
+        if (surfaceMap.inventory && surfaceMap.inventory->grid == surfaceMap.grid) {
+            surfaceMap.freeSurface.values = surfaceMap.inventory->surfaceDisplacementsMeters;
+            if (surfaceMap.freeSurface.values.empty()) {
+                surfaceMap.freeSurface.values.resize(surfaceMap.grid->totalCellCount);
+            }
+            colorPlanetSurfaceMapLayer(surfaceMap.freeSurface,
+                                       engine::camera::OrbitalDiagnosticOverlayMode::FreeSurface);
+        }
         surfaceMap.upperLayerDepthMeters = magmaOcean->upperLayerDepthMeters;
         surfaceMap.magmaTemperature.values.reserve(magmaOcean->cells.size());
         surfaceMap.magmaBuoyancy.values.reserve(magmaOcean->cells.size());

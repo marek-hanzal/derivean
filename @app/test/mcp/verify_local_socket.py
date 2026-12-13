@@ -126,7 +126,7 @@ def verify_frames(binary, headless):
             assert "game_screenshot" in tools
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
             assert set(layers) == {"cell-area", "natural-surface", "solar-irradiance", "solar-energy",
-                                   "surface-contact-temperature", "silicate-vapor",
+                                   "surface-contact-temperature", "silicate-vapor", "free-surface",
                                    "pressure", "pressure-anomaly", "flow-speed", "density",
                                    "magma-temperature", "magma-buoyancy", "cell-volume", "specific-internal-energy", "melt-fraction"}
             first = client.call("game_screenshot")
@@ -150,7 +150,7 @@ def verify_frames(binary, headless):
                            "hudVisible": False},
                           {"grid": True}, {"layer": "cell-volume", "depthMeters": state["planetRadiusMeters"]},
                           {"projection": "flat", "layer": "cell-area"}, {"layer": "solar-irradiance"},
-                          {"layer": "solar-energy"}, {"layer": "magma-temperature"},
+                          {"layer": "solar-energy"}, {"layer": "free-surface"}, {"layer": "magma-temperature"},
                           {"layer": "specific-internal-energy", "depthMeters": state["magmaOcean"]["upperLayerDepthMeters"]},
                           {"layer": "pressure"}, {"layer": "pressure-anomaly"},
                           {"layer": "flow-speed"}, {"layer": "density"},

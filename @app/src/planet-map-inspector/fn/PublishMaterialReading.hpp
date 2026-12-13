@@ -34,7 +34,7 @@ inline std::string formatMajorElements(const world::MaterialComposition& composi
 }
 
 inline void publishMaterialReading(Rml::ElementDocument& document, const render::world::PlanetSurfaceMap& map,
-                                   std::size_t cellIndex, bool layerAvailable) {
+                                   std::size_t cellIndex, bool readingAvailable) {
     const auto clearDetails = [&] {
         setDocumentElementText(document, "material-oxygen", "");
         clearSilicateProfile(document);
@@ -60,26 +60,26 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
     if (!sample) {
         return unavailable("Sample outside grid");
     }
-    const auto root = world::displacedOwner(*map.inventory, world::baseVolume(sample->address),
-                                            map.grid->planetRadiusMeters - map.volumeDepthMeters);
+    const auto position =
+        world::probeCube(*map.grid, map.grid->cellDirections[cellIndex], map.volumeDepthMeters).centerMeters;
+    const auto root =
+        world::displacedOwner(*map.inventory, world::baseVolume(sample->address), world::computeVectorLength(position));
     const auto view = world::materialAt(*map.inventory, root);
     if (view.state == world::MaterialState::Unavailable) {
         if (sample->outerRadiusOnRayMeters <= map.grid->sphericalRadiiMeters.front()) {
             return unavailable("Metal is known only as a total. Move outward to sample silicates.");
         }
-        if (sample->innerRadiusOnRayMeters >= map.grid->planetRadiusMeters) {
+        if (world::surfaceSide(*map.grid, root) < 0) {
             return unavailable("Gas is known per column only. Move inward to sample silicates.");
         }
         return unavailable("Material profile unavailable");
     }
-    const auto position =
-        world::probeCube(*map.grid, map.grid->cellDirections[cellIndex], map.volumeDepthMeters).centerMeters;
     const auto region = world::materialAtPoint(*map.inventory, position);
     if (region.state == world::MaterialState::Empty) {
         return unavailable("Empty volume");
     }
-    if (!layerAvailable) {
-        return unavailable("Incomplete material coverage at this depth");
+    if (!readingAvailable) {
+        return unavailable("No material reading at this point");
     }
     if (region.owners.size() != 1) {
         setDocumentElementText(document, "material-summary",

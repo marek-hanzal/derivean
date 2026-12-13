@@ -18,11 +18,30 @@ def verify_depth_rankings(client, state):
         assert ranked["matchingCellCount"] == state["cellCount"]
         top = ranked["cells"][0]
         cell = client.call("game_get_planet_cell", {"cellIndex": top["cellIndex"]})
-        assert top["value"] == top[field] == cell["volume"]["materialProfile"][field]
+        measured = cell["volume"]["materialProfile"][field]
+        assert top["value"] == top[field] == measured, (field, top["value"], top[field], measured, top["cellIndex"])
         if field == "speedMetersPerSecond":
             assert (top["value"] > 0) == (state["elapsedSeconds"] > 0)
-    client.call("game_set_view", {"depthMeters": 0.0})
-    client.call("game_query_planet_cells", {"field": "pressurePascals"}, expect_error=True)
+    client.call("game_set_view", {"depthMeters": 0.0, "layer": "free-surface"})
+    field = "surfaceDisplacementMeters"
+    heights = client.call("game_query_planet_cells", {"field": field, "limit": 1})
+    assert heights["unit"] == "m" and heights["matchingCellCount"] == state["cellCount"]
+    if state["elapsedSeconds"] == 0:
+        assert heights["statistics"]["minimum"] == heights["statistics"]["maximum"] == 0
+        client.call("game_query_planet_cells", {"field": "pressurePascals"}, expect_error=True)
+    else:
+        highest = heights["cells"][0]
+        assert heights["statistics"]["minimum"] < 0 < highest["value"]
+        elevated = client.call("game_get_planet_cell", {"cellIndex": highest["cellIndex"]})
+        assert highest["value"] == highest[field] == elevated[field] == elevated["volume"][field]
+        assert elevated["interiorLayers"][0]["outerRadiusMeters"] == state["planetRadiusMeters"] + elevated[field]
+        low = client.call("game_query_planet_cells", {"field": field, "maximumValue": 0.0, "limit": 0})
+        client.call("game_set_view", {"layer": "pressure"})
+        pressure = client.call("game_query_planet_cells", {"field": "pressurePascals", "limit": 1})
+        assert 0 < pressure["matchingCellCount"] == state["cellCount"] - low["matchingCellCount"] < state["cellCount"]
+        peak = pressure["cells"][0]
+        detail = client.call("game_get_planet_cell", {"cellIndex": peak["cellIndex"]})
+        assert peak[field] > 0 and peak["value"] == detail["volume"]["materialProfile"]["pressurePascals"]
     client.call("game_set_view", {"depthMeters": original["depthMeters"], "layer": original["layer"]})
 
 

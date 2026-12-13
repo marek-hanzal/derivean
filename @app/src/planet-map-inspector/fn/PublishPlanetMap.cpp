@@ -51,7 +51,12 @@ const char* depthLayerTitle(Mode mode) {
 }
 
 std::string formatCellValue(Mode mode, double value) {
+    if (!std::isfinite(value)) {
+        return "Unavailable";
+    }
     switch (mode) {
+    case Mode::FreeSurface:
+        return std::format("{:+.5g} m", value);
     case Mode::SilicateVapor:
         return std::format("{:.4g} kg/m²", value);
     case Mode::SurfaceContactTemperature:
@@ -104,6 +109,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
     setElementVisibility("surface-map-scale", navigationOpen && layer);
     const bool showsMaterial = navigationOpen && isMaterialLayer(mode);
+    const bool measured =
+        layer && localCellIndex < layer->values.size() && std::isfinite(layer->values[localCellIndex]);
+    setElementVisibility("missing-material-key", showsMaterial && layer && layer->partialCoverage);
     setElementVisibility("volume-depth-controls",
                          showsMaterial || (navigationOpen && mode == Mode::CellVolume && layer));
     const bool showsVoxel = navigationOpen && mode == Mode::CellVolume && layer;
@@ -124,11 +132,11 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             displayedVoxelCell_ = localCellIndex;
             displayedVoxelDepthMeters_ = map.volumeDepthMeters;
         }
-        setElementVisibility("material-reading", showsMaterial && layer);
+        setElementVisibility("material-reading", showsMaterial && measured);
         setElementVisibility("material-unavailable", showsMaterial && !layer);
         if (showsMaterial) {
             setDocumentElementText(document, "material-unavailable-title", depthLayerTitle(mode));
-            publishMaterialReading(document, map, localCellIndex, layer != nullptr);
+            publishMaterialReading(document, map, localCellIndex, measured);
         }
     } catch (const world::BlockReadError& failure) {
         displayedInventory_.reset();
@@ -136,6 +144,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setElementVisibility("voxel-transfers", false);
         setElementVisibility("material-reading", false);
         setElementVisibility("material-unavailable", true);
+        setElementVisibility("surface-map-scale", false);
         setDocumentElementText(document, "material-unavailable-depth", "Checkpoint read failed");
         setDocumentElementText(document, "material-unavailable-message", failure.what());
     }
@@ -148,7 +157,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             if (selector.overlayMode == Mode::SurfaceContactTemperature ||
                 selector.overlayMode == Mode::SilicateVapor || selector.overlayMode == Mode::MagmaTemperature ||
                 selector.overlayMode == Mode::MeltFraction || selector.overlayMode == Mode::MagmaBuoyancy ||
-                selector.overlayMode == Mode::CellVolume) {
+                selector.overlayMode == Mode::FreeSurface || selector.overlayMode == Mode::CellVolume) {
                 const bool available = render::world::selectPlanetSurfaceMapLayer(map, selector.overlayMode) != nullptr;
                 button->SetProperty("display", available ? "block" : "none");
             }
@@ -161,9 +170,14 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
 
     const auto [lowerBound, upperBound] =
         render::world::surfaceMapScaleBounds(mode, layer->minimum, layer->maximum, layer->displayResolution);
-    if (mode == Mode::MagmaBuoyancy) {
+    if (mode == Mode::FreeSurface) {
+        setDocumentElementText(document, "surface-map-scale-title", "Free surface height");
+        setDocumentElementText(document, "surface-map-range", "Relative to reference sphere");
+        setDocumentElementText(document, "surface-map-minimum", formatCellValue(mode, lowerBound).c_str());
+        setDocumentElementText(document, "surface-map-maximum", formatCellValue(mode, upperBound).c_str());
+    } else if (mode == Mode::MagmaBuoyancy) {
         setDocumentElementText(document, "surface-map-scale-title", "Magma buoyancy · m/s²");
-        setDocumentElementNumber(document, "surface-map-range", "Depth %.0f m", map.upperLayerDepthMeters);
+        setDocumentElementNumber(document, "surface-map-range", "Reference depth %.0f m", map.upperLayerDepthMeters);
         setDocumentElementNumber(document, "surface-map-minimum", "Inward %+.3g", lowerBound);
         setDocumentElementNumber(document, "surface-map-maximum", "Outward %+.3g", upperBound);
     } else if (mode == Mode::SurfaceContactTemperature || mode == Mode::SilicateVapor) {

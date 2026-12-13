@@ -2,12 +2,14 @@
 
 #include "planet-probe/fn/PointMotion.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world-voxel/fn/ProbeVoxel.hpp"
 
 #include <RmlUi/Core/Core.h>
 #include <format>
+#include <limits>
 
 namespace derivean::application::test {
 
@@ -16,6 +18,15 @@ template <typename ElementLookup>
                                                 render::world::PlanetSurfaceMap& map, std::size_t selectedCell,
                                                 const ElementLookup& element) {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    render::world::PlanetSurfaceMapLayer partial;
+    const auto unavailable = std::numeric_limits<double>::quiet_NaN();
+    partial.values = {unavailable, 4., -3., unavailable};
+    render::world::colorPlanetSurfaceMapLayer(partial, Mode::PressureAnomaly);
+    if (!partial.partialCoverage || partial.minimum != -3. || partial.maximum != 4. || partial.colors.size() != 4 ||
+        partial.colors.front() != partial.colors.back() || partial.colors.front() == partial.colors[1] ||
+        partial.colors.front() == partial.colors[2]) {
+        return false;
+    }
     hud.publishPlanetMap(true, Mode::CellVolume, map, selectedCell);
     context.Update();
     if (!element("voxel-reading")->IsVisible(true) || !element("voxel-summary")->GetInnerRML().contains("2 cells") ||
@@ -73,9 +84,22 @@ template <typename ElementLookup>
         !verifyLayer(Mode::Density, "Bulk density", motion->densityKilogramsPerCubicMeter, "kg/m³")) {
         return false;
     }
+    auto& pressure = map.materialSlice.pressure;
+    pressure.values[selectedCell] = unavailable;
+    render::world::colorPlanetSurfaceMapLayer(pressure, Mode::Pressure);
+    hud.publishPlanetMap(true, Mode::Pressure, map, selectedCell);
+    context.Update();
+    if (!element("missing-material-key")->IsVisible(true) || !element("surface-map-scale")->IsVisible(true) ||
+        element("material-unavailable")->IsVisible(true) || element("material-reading")->IsVisible(true) ||
+        !element("surface-map-here")->GetInnerRML().ends_with("Unavailable")) {
+        return false;
+    }
+    pressure.values[selectedCell] = motion->pressurePascals;
+    render::world::colorPlanetSurfaceMapLayer(pressure, Mode::Pressure);
     hud.publishPlanetMap(true, Mode::SpecificInternalEnergy, map, selectedCell);
     context.Update();
-    if (!element("material-energy-reference")->GetInnerRML().contains("solidus at 0 Pa") ||
+    if (element("missing-material-key")->IsVisible(true) ||
+        !element("material-energy-reference")->GetInnerRML().contains("solidus at 0 Pa") ||
         !element("material-reading")->IsVisible(true) || element("material-unavailable")->IsVisible(true) ||
         element("surface-map-minimum")->GetInnerRML() !=
             std::format("{:.0f} J/kg", map.materialSlice.specificInternalEnergy.minimum) ||

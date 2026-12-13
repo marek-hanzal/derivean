@@ -49,6 +49,8 @@ template <typename ElementLookup, typename ClickElement>
     sample.values = {0.0};
     colorPlanetSurfaceMapLayer(sample, Mode::MagmaBuoyancy);
     if (sample.colors[0] != neutral || selectPlanetSurfaceMapLayer(map, Mode::MagmaBuoyancy) != &map.magmaBuoyancy ||
+        selectPlanetSurfaceMapLayer(map, Mode::FreeSurface) != &map.freeSurface || map.freeSurface.minimum != 0. ||
+        map.freeSurface.maximum != 0. || map.freeSurface.partialCoverage ||
         map.upperLayerDepthMeters != ocean.upperLayerDepthMeters ||
         selectPlanetSurfaceMapLayer(map, Mode::MagmaTemperature) != &map.magmaTemperature ||
         selectPlanetSurfaceMapLayer(map, Mode::SurfaceContactTemperature) != &map.surfaceContactTemperature ||
@@ -91,7 +93,11 @@ template <typename ElementLookup, typename ClickElement>
                element(identifier)->GetParentNode() == element("surface-map-layers");
     };
     const auto& cell = ocean.cells[selectedCell];
-    return selectLayer("overlay-magma-temperature", Mode::MagmaTemperature) &&
+    return selectLayer("overlay-free-surface", Mode::FreeSurface) &&
+           element("surface-map-scale-title")->GetInnerRML() == "Free surface height" &&
+           element("surface-map-here")->GetInnerRML() == std::format("Cell {} · +0 m", selectedCell) &&
+           element("probe-surface-height")->GetInnerRML() == "+0 m" &&
+           selectLayer("overlay-magma-temperature", Mode::MagmaTemperature) &&
            element("surface-map-range")->GetInnerRML().empty() &&
            element("surface-map-scale-title")->GetInnerRML() == "Potential temperature" &&
            element("surface-map-minimum")->GetInnerRML() == std::format("{:.1f} K", *coldest) &&
@@ -100,7 +106,8 @@ template <typename ElementLookup, typename ClickElement>
                std::format("Cell {} · {:.1f} K", selectedCell, cell.potentialTemperatureKelvin) &&
            selectLayer("overlay-magma-buoyancy", Mode::MagmaBuoyancy) &&
            element("surface-map-scale-title")->GetInnerRML() == "Magma buoyancy · m/s²" &&
-           element("surface-map-range")->GetInnerRML() == std::format("Depth {:.0f} m", ocean.upperLayerDepthMeters) &&
+           element("surface-map-range")->GetInnerRML() ==
+               std::format("Reference depth {:.0f} m", ocean.upperLayerDepthMeters) &&
            element("surface-map-here")->GetInnerRML() ==
                std::format("Cell {} · {:+.3g} m/s²", selectedCell, cell.upperLayerBuoyancyMetersPerSecondSquared) &&
            selectLayer("overlay-surface-contact-temperature", Mode::SurfaceContactTemperature) &&

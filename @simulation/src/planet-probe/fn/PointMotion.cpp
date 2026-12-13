@@ -32,8 +32,11 @@ std::optional<PointMotion> pointMotion(const PlanetMaterials& materials, world::
     const auto& balance = view.portions[address.ordinal].balance;
     double pressure = profile->pressurePascals;
     double density = *profile->storedDensityKilogramsPerCubicMeter;
-    auto velocity =
-        world::scaleVector(world::momentumKilogramMetersPerSecond(balance), 1. / world::massKilograms(balance));
+    const double mass = world::massKilograms(balance);
+    const auto momentum = world::momentumKilogramMetersPerSecond(balance);
+    // Keep the bulk reduction identical to refreshMagmaOcean. Only a local
+    // acoustic correction requires reconstructing the velocity vector.
+    std::optional<world::Vector3Double> velocity;
     const auto layout = inventory.layouts.find(*root);
     if (layout != inventory.layouts.end() && std::ranges::find(layout->second.background.ordinals, address.ordinal) !=
                                                  layout->second.background.ordinals.end()) {
@@ -43,11 +46,12 @@ std::optional<PointMotion> pointMotion(const PlanetMaterials& materials, world::
                 pressure += pulse->pressureChangePascals;
                 density += pulse->pressureChangePascals /
                            (pulse->soundSpeedMetersPerSecond * pulse->soundSpeedMetersPerSecond);
-                velocity = world::addVectors(velocity, world::scaleVector(normal, pulse->normalSpeedMetersPerSecond));
+                velocity = world::addVectors(velocity.value_or(world::scaleVector(momentum, 1. / mass)),
+                                             world::scaleVector(normal, pulse->normalSpeedMetersPerSecond));
             }
         }
     }
-    return PointMotion{pressure, pressure - layer->shell.samplePressurePascals, world::computeVectorLength(velocity),
-                       density};
+    const double speed = velocity ? world::computeVectorLength(*velocity) : world::computeVectorLength(momentum) / mass;
+    return PointMotion{pressure, pressure - layer->shell.samplePressurePascals, speed, density};
 }
 } // namespace derivean::simulation::planet

@@ -20,6 +20,7 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     PressureAnomaly = 12U,
     FlowSpeed = 13U,
     Density = 14U,
+    FreeSurface = 15U,
 };
 
 } // namespace derivean::engine::camera

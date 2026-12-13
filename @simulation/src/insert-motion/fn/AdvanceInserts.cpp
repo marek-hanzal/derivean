@@ -4,7 +4,7 @@
 #include "silicate-motion/fn/Acoustics.hpp"
 #include "silicate-motion/fn/ConservativeFlux.hpp"
 #include "silicate-stock/fn/LocalState.hpp"
-#include "world-contact/fn/Window.hpp"
+#include "world-layout/fn/MaterialWindow.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,13 +20,12 @@ double impedance(const SilicateState& state) {
 
 // Derivative of occupied volume with respect to the outward normal displacement.
 // A carried cut scales with the parcel. A stationary grid wall does not.
-double sweptArea(const world::WorldGrid& grid, const InsertBody& body, const InsertPortion& portion) {
+double sweptArea(const world::MaterialInventory& inventory, const InsertBody& body, const InsertPortion& portion) {
     const auto& cube = body.cube;
     if (body.cut || body.contacts.size() == 1) {
         return 6. * portion.supportCubicMeters / cube.edgeMeters;
     }
-    const auto window =
-        world::intersection::cellWindow(grid, cube, std::get<world::VolumeAddress>(portion.address.owner));
+    const auto window = world::materialWindow(inventory, cube, std::get<world::VolumeAddress>(portion.address.owner));
     double area = 0.;
     for (const auto& axis : cube.axes) {
         for (double direction : {-1., 1.}) {
@@ -38,7 +37,7 @@ double sweptArea(const world::WorldGrid& grid, const InsertBody& body, const Ins
     return area;
 }
 
-std::optional<double> evaluate(InsertSystem& system, const world::WorldGrid& grid, bool midpoint = false) {
+std::optional<double> evaluate(InsertSystem& system, const world::MaterialInventory& inventory, bool midpoint = false) {
     for (auto& portion : system.portions) {
         const auto state =
             localState(portion.balance, portion.supportCubicMeters, portion.formationJoulesPerKilogram, *portion.shell);
@@ -56,7 +55,7 @@ std::optional<double> evaluate(InsertSystem& system, const world::WorldGrid& gri
         for (auto& contact : body.contacts) {
             const auto& inner = system.portions[contact.stock];
             const auto& outer = system.portions[contact.host];
-            const double area = sweptArea(grid, body, inner);
+            const double area = sweptArea(inventory, body, inner);
             const auto& inside = inner.state;
             const auto& outside = outer.state;
             // Ketcheson, LeVeque & del Razo, heterogeneous acoustics, middle state.
@@ -111,7 +110,8 @@ bool transferWork(InsertPortion& stock, InsertPortion& host, double volume, doub
            !__builtin_add_overflow(host.balance.internalEnergy, amount->internalEnergy, &host.balance.internalEnergy);
 }
 
-bool update(InsertSystem& result, const InsertSystem& rates, const world::WorldGrid& grid, double seconds) {
+bool update(InsertSystem& result, const InsertSystem& rates, const world::MaterialInventory& inventory,
+            double seconds) {
     for (std::size_t index = 0; index < result.bodies.size(); ++index) {
         auto& body = result.bodies[index];
         auto& edge = body.cube.edgeMeters;
@@ -135,7 +135,7 @@ bool update(InsertSystem& result, const InsertSystem& rates, const world::WorldG
         for (std::size_t entry = 0; entry < rate.contacts.size(); ++entry) {
             const auto& contact = rate.contacts[entry];
             auto& stock = result.portions[contact.stock];
-            const auto volume = clippedVolume(grid, body, stock, contact);
+            const auto volume = clippedVolume(inventory, body, stock, contact);
             body.contacts[entry].sweepCubicMeters = volume.value_or(0.) - stock.supportCubicMeters;
             if (!volume || !transferWork(stock, result.portions[contact.host], *volume, contact.pressurePascals)) {
                 return false;
@@ -157,7 +157,7 @@ bool advanceInserts(world::MaterialInventory& inventory, const MagmaOcean& ocean
     if (!system || !compatible(inventory, *system)) {
         return false;
     }
-    auto limit = evaluate(*system, *inventory.grid);
+    auto limit = evaluate(*system, inventory);
     Outgoing outgoing;
     if (!propagate(outgoing, *system, inventory, seconds)) {
         return false;
@@ -173,11 +173,11 @@ bool advanceInserts(world::MaterialInventory& inventory, const MagmaOcean& ocean
         }
         const double step = std::min(seconds, *limit);
         auto midpoint = *system;
-        if (!update(midpoint, *system, *inventory.grid, .5 * step) || !evaluate(midpoint, *inventory.grid, true) ||
-            !update(*system, midpoint, *inventory.grid, step)) {
+        if (!update(midpoint, *system, inventory, .5 * step) || !evaluate(midpoint, inventory, true) ||
+            !update(*system, midpoint, inventory, step)) {
             return false;
         }
-        limit = evaluate(*system, *inventory.grid);
+        limit = evaluate(*system, inventory);
         if (!emit(outgoing, midpoint, *system, step, seconds - step)) {
             return false;
         }
@@ -199,7 +199,7 @@ std::optional<double> insertFaceSpeedMetersPerSecond(const world::MaterialInvent
         return {};
     }
     auto system = collect(inventory, ocean);
-    if (!system || !evaluate(*system, *inventory.grid)) {
+    if (!system || !evaluate(*system, inventory)) {
         return {};
     }
     for (const auto& body : system->bodies) {
