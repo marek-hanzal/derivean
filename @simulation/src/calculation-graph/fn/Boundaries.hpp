@@ -53,7 +53,8 @@ constexpr Diagnostic connectWake(auto& plan, const Declaration& entry, std::uint
     if (field.quantity == Quantity::localCoordinate) {
         return {Problem::missingInterval, producer, name};
     }
-    if (field.quantity != Quantity::change || field.scope != Scope::region || field.producer == noIndex ||
+    if ((field.quantity != Quantity::change && field.quantity != Quantity::changes) || field.scope != Scope::region ||
+        field.producer == noIndex ||
         std::ranges::find(plan.nodes, entry.recipient, &PlannedNode::subgraph) == plan.nodes.end()) {
         return {Problem::invalidWake, producer, name};
     }
