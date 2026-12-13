@@ -156,8 +156,8 @@ bool integrateSection(const HydrostaticProfile& profile, const SupportSection& s
 
 } // namespace
 
-bool integrateSupport(const HydrostaticProfile& profile, std::size_t layer, double outerMeters,
-                      double energyJoulesPerKilogram, double durationSeconds, std::vector<SupportSection>& sections,
+bool integrateSupport(const HydrostaticProfile& profile, double outerMeters, double innerMeters,
+                      double energyJoulesPerKilogram, double durationSeconds, SupportQuadrature& quadrature,
                       double& connectedFraction, double& thicknessMeters) {
     const auto surface = sampleAt(profile, outerMeters);
     if (!surface) {
@@ -174,22 +174,35 @@ bool integrateSupport(const HydrostaticProfile& profile, std::size_t layer, doub
         return true;
     }
     if (durationSeconds == 0.) {
-        thicknessMeters += connectedFraction * (outerMeters - profile.shells[layer - 1].outerRadiusMeters);
+        thicknessMeters += connectedFraction * (outerMeters - innerMeters);
         return true;
     }
-    if (sections.empty() && !prepareSections(profile, layer, sections)) {
-        return false;
+    while (quadrature.nextLayer && profile.shells[quadrature.nextLayer].outerRadiusMeters > innerMeters) {
+        if (!prepareSections(profile, quadrature.nextLayer, quadrature.sections)) {
+            return false;
+        }
+        --quadrature.nextLayer;
     }
-    // In-plane shear resultant (Appendix B, B.2, docs/credits.md). The
-    // relaxation rate uses the full local modulus even on a narrower path.
-    // Material above the reference sphere has constant zero pressure.
-    double integralMeters = std::max(0., outerMeters - sections.front().outer.radiusMeters) * retention(*top);
-    for (const auto& section : sections) {
+    // Fuchs et al. (B.2–4, docs/credits.md). Each stock contributes only over its
+    // occupied interval. Pressure follows the reference radius across the moving
+    // face, while energy and crystal contact follow the stock on each side.
+    const double datum = profile.shells[profile.shells.size() - 2].outerRadiusMeters;
+    double integralMeters = std::max(0., outerMeters - std::max(datum, innerMeters)) * retention(*top);
+    for (const auto& section : quadrature.sections) {
+        if (innerMeters >= section.outer.radiusMeters) {
+            break;
+        }
         if (outerMeters <= section.inner.radiusMeters) {
             continue;
         }
-        if (outerMeters < section.outer.radiusMeters) {
-            SupportSection clipped{*surface, section.inner};
+        const bool clipOuter = outerMeters < section.outer.radiusMeters;
+        const bool clipInner = innerMeters > section.inner.radiusMeters;
+        if (clipOuter || clipInner) {
+            const auto bottom = clipInner ? sampleAt(profile, innerMeters) : std::optional{section.inner};
+            if (!bottom) {
+                return false;
+            }
+            SupportSection clipped{clipOuter ? *surface : section.outer, *bottom};
             if (!prepareSection(profile, clipped) ||
                 !integrateSection(profile, clipped, energyJoulesPerKilogram, durationSeconds, integralMeters)) {
                 return false;
