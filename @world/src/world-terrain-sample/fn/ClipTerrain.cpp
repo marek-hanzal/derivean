@@ -1,6 +1,7 @@
 #include "world-terrain-sample/fn/ClipTerrain.hpp"
 
 #include "world-contact/fn/Window.hpp"
+#include "world-terrain-sample/schema/TerrainCoordinate.hpp"
 #include "world-terrain/fn/RiftSection.hpp"
 #include "world-terrain/fn/TerrainColumn.hpp"
 
@@ -13,20 +14,29 @@ namespace {
 
 using Fragment = std::optional<ContactWindow>;
 
-// Remove the half-space gradient . localOffset <= limit from the remainder.
-// Both children retain exactly opposite planes in the original probe frame.
-Fragment take(Fragment& remainder, const TerrainTangent& tangent, Vector3Double gradient, double limit) {
+TerrainCoordinate operator*(TerrainCoordinate coordinate, double factor) {
+    return {coordinate.value * factor, scaleVector(coordinate.gradient, factor)};
+}
+
+TerrainCoordinate operator-(TerrainCoordinate first, TerrainCoordinate second) {
+    return {first.value - second.value, subtractVectors(first.gradient, second.gradient)};
+}
+
+// Remove the nonpositive half-space from the remainder. Both children
+// retain exactly opposite planes in the original probe frame.
+Fragment take(Fragment& remainder, const TerrainTangent& tangent, TerrainCoordinate boundary) {
     if (!remainder) {
         return {};
     }
-    const double length = computeVectorLength(gradient);
+    const double limit = -boundary.value;
+    const double length = computeVectorLength(boundary.gradient);
     if (limit >= tangent.reachMeters * length) {
         return std::exchange(remainder, std::nullopt);
     }
     if (limit <= -tangent.reachMeters * length) {
         return {};
     }
-    const auto normal = scaleVector(gradient, 1. / length);
+    const auto normal = scaleVector(boundary.gradient, 1. / length);
     const double distance = limit / length + computeDotProduct(normal, tangent.centerOffsetMeters);
     auto inside = *remainder;
     intersection::restrictWindow(inside, {normal, distance});
@@ -40,111 +50,134 @@ void emit(VolumeAddress owner, Fragment fragment, std::vector<TerrainPiece>& pie
     }
 }
 
-void splitSurface(const TerrainTangent& tangent, VolumeAddress rock, Fragment column, Vector3Double gradient,
-                  double limit, std::vector<TerrainPiece>& pieces) {
-    emit(rock, take(column, tangent, gradient, limit), pieces);
+void splitSurface(const TerrainTangent& tangent, VolumeAddress rock, Fragment column, TerrainCoordinate surface,
+                  std::vector<TerrainPiece>& pieces) {
+    emit(rock, take(column, tangent, surface), pieces);
     ++rock.root[2];
     emit(rock, std::move(column), pieces);
 }
 
-// Linearize r/r0 times each inequality, where r0 is the patch radius.
-// The factor is positive. All planes use the same denominator, so the
-// zero transverse cut remains a plane through the planet centre, even
-// when it coincides with a panel seam. Subtract the gradient of r*level/r0.
-Vector3Double atLevel(const TerrainTangent& tangent, Vector3Double scaledGradient, double level) {
-    return subtractVectors(scaledGradient, scaleVector(tangent.direction, level / tangent.radiusMeters));
-}
-
 void splitProfile(const TerrainTangent& tangent, VolumeAddress rock, Fragment column, const TerrainRift& rift,
-                  double transverseMeters, Vector3Double transverseGradient, std::vector<TerrainPiece>& pieces) {
+                  TerrainCoordinate across, TerrainCoordinate rise, TerrainCoordinate scale,
+                  std::vector<TerrainPiece>& pieces) {
     const auto lip = riftSection(rift, rift.halfMouthMeters);
-    const auto floorGradient = atLevel(tangent, tangent.scaledRiseGradient, lip.floorHeightMeters);
+    const auto floor = rise - scale * lip.floorHeightMeters;
     for (double sign : {-1., 1.}) {
-        const double distance = sign * transverseMeters;
-        const auto outward = scaleVector(transverseGradient, sign);
-        const auto mouthGradient = atLevel(tangent, outward, rift.halfMouthMeters);
-        auto flank = take(column, tangent, scaleVector(mouthGradient, -1.), distance - rift.halfMouthMeters);
+        const auto distance = across * sign;
+        auto flank = take(column, tangent, scale * rift.halfMouthMeters - distance);
         if (!flank) {
             continue;
         }
         // In the overhang strip remove rock up to the floor, then the
-        // opening up to the sloping underside. Multiply by the strip width
-        // instead of dividing by a possibly sub-voxel width.
-        const auto baseGradient = atLevel(tangent, outward, rift.halfBaseMeters);
-        auto overhang =
-            hasTerrainGap(lip) ? take(flank, tangent, baseGradient, rift.halfBaseMeters - distance) : Fragment{};
+        // opening up to the sloping underside. Cross-multiply by the
+        // unscaled strip width even when the scaled width tends to zero.
+        const auto span = scale * rift.halfBaseMeters - distance;
+        auto overhang = hasTerrainGap(lip) ? take(flank, tangent, span * -1.) : Fragment{};
         if (overhang) {
-            emit(rock, take(overhang, tangent, floorGradient, lip.floorHeightMeters - tangent.equivalentRiseMeters),
-                 pieces);
+            emit(rock, take(overhang, tangent, floor), pieces);
             const double width = rift.halfBaseMeters - rift.halfMouthMeters;
-            const auto gradient =
-                addVectors(scaleVector(floorGradient, width), scaleVector(baseGradient, rift.overlapMeters));
-            const double limit = width * (lip.floorHeightMeters - tangent.equivalentRiseMeters) +
-                                 rift.overlapMeters * (rift.halfBaseMeters - distance);
+            const auto underside = floor * width - span * rift.overlapMeters;
             auto empty = rock;
             ++empty.root[2];
-            emit(empty, take(overhang, tangent, gradient, limit), pieces);
+            emit(empty, take(overhang, tangent, underside), pieces);
         }
-        const double lift = riftLipMeters(rift, sign);
-        const auto gradient = addVectors(scaleVector(tangent.scaledRiseGradient, rift.flankWidthMeters),
-                                         scaleVector(atLevel(tangent, outward, riftHalfWidthMeters(rift)), lift));
-        const double limit =
-            lift * (riftHalfWidthMeters(rift) - distance) - rift.flankWidthMeters * tangent.equivalentRiseMeters;
-        splitSurface(tangent, rock, std::move(overhang), gradient, limit, pieces);
-        splitSurface(tangent, rock, std::move(flank), gradient, limit, pieces);
+        const auto inward = scale * riftHalfWidthMeters(rift) - distance;
+        const auto surface = rise * rift.flankWidthMeters - inward * riftLipMeters(rift, sign);
+        splitSurface(tangent, rock, std::move(overhang), surface, pieces);
+        splitSurface(tangent, rock, std::move(flank), surface, pieces);
     }
     if (column && rift.halfMouthMeters > 0.) {
-        const double floorMeters = riftSection(rift, 0.).surfaceHeightMeters;
-        splitSurface(tangent, rock, std::move(column), atLevel(tangent, tangent.scaledRiseGradient, floorMeters),
-                     floorMeters - tangent.equivalentRiseMeters, pieces);
+        const auto bottom = rise - scale * riftSection(rift, 0.).surfaceHeightMeters;
+        splitSurface(tangent, rock, std::move(column), bottom, pieces);
     }
 }
 
-void carveProfile(const MetricCube& cube, const TerrainTangent& tangent, VolumeAddress rock, const TerrainRift& rift,
+bool carveProfile(const MetricCube& cube, const TerrainTangent& tangent, VolumeAddress rock, const TerrainRift& rift,
                   std::vector<ContactWindow>& remaining, std::vector<TerrainPiece>& pieces) {
-    // Differentiate the two spherical equal-area coordinates in the fault
-    // frame (Snyder, 1987, equations 10-1 and 10-2 in docs/credits.md).
     const auto& [normal, strike, up] = rift.frame.axes;
-    const double across = tangent.referenceRadiusMeters * computeDotProduct(tangent.direction, normal);
+    const double reference = tangent.referenceRadiusMeters;
+    const double ratio = reference / tangent.radiusMeters;
+    const TerrainCoordinate across{reference * computeDotProduct(tangent.direction, normal),
+                                   scaleVector(normal, ratio)};
     const double halfWidth = riftHalfWidthMeters(rift);
-    const double scale = tangent.referenceRadiusMeters / tangent.radiusMeters;
-    if (std::abs(across) >= halfWidth + (scale + halfWidth / tangent.radiusMeters) * tangent.reachMeters) {
-        return;
+    if (std::abs(across.value) >= halfWidth + (ratio + halfWidth / tangent.radiusMeters) * tangent.reachMeters) {
+        return true;
     }
-    const auto acrossGradient = scaleVector(normal, scale);
 
-    // The two constant longitudes are already planes through the origin.
-    // The validated half angle is less than one radian, so the intersection
-    // of their inward half-spaces selects the exact atan2 interval.
-    const double angle = rift.halfLengthMeters / tangent.referenceRadiusMeters;
+    // The two constant longitudes are exact planes through the origin.
+    const double angle = rift.halfLengthMeters / reference;
     const auto along = scaleVector(strike, std::cos(angle));
     const auto radial = scaleVector(up, std::sin(angle));
     const auto center = addVectors(cube.centerMeters, tangent.centerOffsetMeters);
     if (std::abs(computeDotProduct(center, along)) - computeDotProduct(center, radial) >= tangent.reachMeters) {
-        return;
+        return true;
+    }
+
+    // Linearize r/r0 times each inequality with the same positive
+    // denominator. Across is then exactly planar, including at a seam.
+    const TerrainCoordinate denominator{1., scaleVector(tangent.direction, 1. / tangent.radiusMeters)};
+    const TerrainCoordinate rise{tangent.equivalentRiseMeters, tangent.scaledRiseGradient};
+    const double tip = rift.tipLengthMeters;
+    TerrainCoordinate strikeDistance{};
+    if (tip > 0.) {
+        // Differentiate the strike coordinate R atan2(s,u) of Snyder
+        // (1987), equations 10-1 and 10-2 in docs/credits.md.
+        const double forward = computeDotProduct(tangent.direction, strike);
+        const double outward = computeDotProduct(tangent.direction, up);
+        const double projectionSquared = forward * forward + outward * outward;
+        if (!(projectionSquared > 0.)) {
+            return false;
+        }
+        const auto axis = subtractVectors(scaleVector(strike, outward), scaleVector(up, forward));
+        const double longitude = reference * std::atan2(forward, outward);
+        const auto gradient = scaleVector(axis, ratio / projectionSquared);
+        strikeDistance = {longitude, addVectors(gradient, scaleVector(denominator.gradient, longitude))};
     }
 
     // Every rejected strip can still meet another fault. Offer only these
     // disjoint remainders to later profiles, then to the unmodified bed.
     std::vector<ContactWindow> pending;
     pending.swap(remaining);
+    const auto exclude = [&](Fragment& column, TerrainCoordinate margin) {
+        auto outside = take(column, tangent, margin);
+        if (outside && intersection::windowVolume(*outside, cube) != 0.) {
+            remaining.push_back(std::move(*outside));
+        }
+    };
+    const auto carveStrip = [&](Fragment strip, TerrainCoordinate transverse, TerrainCoordinate height,
+                                TerrainCoordinate scale) {
+        for (double sign : {-1., 1.}) {
+            exclude(strip, scale * halfWidth - transverse * sign);
+        }
+        if (strip) {
+            splitProfile(tangent, rock, std::move(strip), rift, transverse, height, scale, pieces);
+        }
+    };
     for (auto& window : pending) {
         Fragment column{std::move(window)};
-        const auto exclude = [&](Vector3Double gradient, double limit) {
-            auto outside = take(column, tangent, scaleVector(gradient, -1.), -limit);
-            if (outside && intersection::windowVolume(*outside, cube) != 0.) {
-                remaining.push_back(std::move(*outside));
-            }
-        };
         for (double sign : {-1., 1.}) {
-            exclude(atLevel(tangent, scaleVector(acrossGradient, sign), halfWidth), halfWidth - sign * across);
-            const auto end = subtractVectors(scaleVector(along, sign), radial);
-            exclude(end, -computeDotProduct(center, end));
+            if (tip == 0.) {
+                const auto inward = subtractVectors(radial, scaleVector(along, sign));
+                exclude(column, {computeDotProduct(center, inward), inward});
+                continue;
+            }
+            // In each end strip k = (L - sign*y)/T. Linearize the
+            // numerator times r/r0 and use its equality with T*r/r0
+            // as the join. At the apex both side margins force x=0.
+            // Neither the apex nor a short tip requires division by k or T.
+            const auto outward = strikeDistance * sign;
+            const auto join = denominator * (rift.halfLengthMeters - tip) - outward;
+            auto end = take(column, tangent, join);
+            if (end) {
+                const auto remainingLength = denominator * rift.halfLengthMeters - outward;
+                carveStrip(std::move(end), across * tip, rise * tip, remainingLength);
+            }
         }
-        if (column) {
-            splitProfile(tangent, rock, std::move(column), rift, across, acrossGradient, pieces);
+        if (column && tip < rift.halfLengthMeters) {
+            carveStrip(std::move(column), across, rise, denominator);
         }
     }
+    return true;
 }
 
 } // namespace
@@ -158,13 +191,13 @@ bool clipTerrain(const MetricCube& cube, const TerrainTangent& tangent, VolumeAd
         if (remaining.empty()) {
             break;
         }
-        if (index >= rifts.size()) {
+        if (index >= rifts.size() || !carveProfile(cube, tangent, rock, rifts[index], remaining, pieces)) {
             return false;
         }
-        carveProfile(cube, tangent, rock, rifts[index], remaining, pieces);
     }
     for (auto& part : remaining) {
-        splitSurface(tangent, rock, std::move(part), tangent.scaledRiseGradient, -tangent.equivalentRiseMeters, pieces);
+        splitSurface(tangent, rock, std::move(part), {tangent.equivalentRiseMeters, tangent.scaledRiseGradient},
+                     pieces);
     }
     return true;
 }
