@@ -69,6 +69,10 @@ bool collectDonors(std::span<const world::StockEdge> faces, std::span<const Mate
         auto& receiver = stocks[positive ? second : first];
         donor.retainedMass -= positive ? transfer.mass : -transfer.mass;
         donor.availableEnergy -= positive ? transfer.internalEnergy : -transfer.internalEnergy;
+        const double contrast = std::abs(world::massKilograms(transfer)) *
+                                (donor.specificJoulesPerKilogram - receiver.specificJoulesPerKilogram);
+        receiver.inflowExcessJoules += std::max(0., contrast);
+        receiver.inflowDeficitJoules += std::max(0., -contrast);
         if (donor.specificJoulesPerKilogram < stocks[receiver.minimumStock].specificJoulesPerKilogram) {
             receiver.minimumStock = source;
         }
@@ -112,30 +116,56 @@ void requestCorrections(const MantleNetwork& network, MantleWorkspace& workspace
     }
 }
 
-// Zalesak (1979), equations 6-13, docs/credits.md. Accumulate all requests
-// before limiting. Use specific energy extrema over actual incoming donors
-// and the opening cell, with final mass as the measure in equations 8 and 11.
-void limitCorrections(MantleWorkspace& workspace) {
-    const auto fraction = [](QuantityCount capacity, double request) {
-        return std::min(1., world::internalEnergyJoules({.internalEnergy = capacity}) / request);
-    };
+double roundDownJoules(double joules) {
+    constexpr double countsPerJoule = std::uint64_t{1} << static_cast<unsigned>(world::internalEnergyFractionBits);
+    return std::floor(joules * countsPerJoule) / countsPerJoule;
+}
+
+// Keep the inward-rounded donor bound as a guard against quantization of
+// the uniform transfers. Share the tighter budget before rounding faces.
+// Posted heat cannot exceed the rounded-down request. A tighter inflow
+// allowance needs its own cap on the sum of those rounded withdrawals.
+bool limitDirection(double request, double allowance, QuantityCount& capacity, double& fraction) {
+    const double guard = world::internalEnergyJoules({.internalEnergy = capacity});
+    const double accepted = std::min(request, guard);
+    fraction = std::min(accepted, allowance) / request;
+    return allowance >= accepted || world::quantizeHeat(roundDownJoules(allowance), capacity);
+}
+
+// Zalesak (1979), equations 6-13, docs/credits.md. For opening specific
+// energy u, incoming mass I and retained mass R, bound the final value by
+// u + inflowExcess / max(I, (I+R)/2) and its deficit counterpart. Both
+// are convex averages of opening stocks. Subtract the uniform solution
+// in energy units below, without cancelling nearly equal total energies.
+bool limitCorrections(MantleWorkspace& workspace) {
     for (std::size_t index = 0; index < workspace.result.size(); ++index) {
         auto& stock = workspace.heatAllowances[index];
         const auto& result = workspace.result[index];
+        const auto incoming = result.mass - stock.retainedMass;
+        const double share =
+            incoming <= stock.retainedMass ? 1. : world::wholeUnits(stock.retainedMass) / world::wholeUnits(incoming);
         if (stock.increaseJoules > 0.) {
             const auto maximum = boundEnergy(workspace.opening[stock.maximumStock], result.mass, true);
             stock.increaseCapacity = std::max<QuantityCount>(0, maximum - result.internalEnergy);
-            stock.increaseFraction = fraction(stock.increaseCapacity, stock.increaseJoules);
+            const double allowance = stock.inflowDeficitJoules + share * stock.inflowExcessJoules;
+            if (!limitDirection(stock.increaseJoules, allowance, stock.increaseCapacity, stock.increaseFraction)) {
+                return false;
+            }
         }
         if (stock.decreaseJoules > 0.) {
             const auto minimum = boundEnergy(workspace.opening[stock.minimumStock], result.mass, false);
             stock.decreaseCapacity = std::max<QuantityCount>(0, result.internalEnergy - minimum);
-            stock.decreaseFraction = fraction(stock.decreaseCapacity, stock.decreaseJoules);
+            const double allowance = stock.inflowExcessJoules + share * stock.inflowDeficitJoules;
+            if (!limitDirection(stock.decreaseJoules, allowance, stock.decreaseCapacity, stock.decreaseFraction)) {
+                return false;
+            }
         }
         if (stock.extraWithdrawalJoules > 0.) {
-            stock.withdrawalFraction = fraction(stock.availableEnergy, stock.extraWithdrawalJoules);
+            const double available = world::internalEnergyJoules({.internalEnergy = stock.availableEnergy});
+            stock.withdrawalFraction = std::min(1., available / stock.extraWithdrawalJoules);
         }
     }
+    return true;
 }
 
 bool postCorrections(std::span<const world::StockEdge> faces, MantleWorkspace& workspace,
@@ -156,8 +186,7 @@ bool postCorrections(std::span<const world::StockEdge> faces, MantleWorkspace& w
             std::min({from.decreaseFraction, to.increaseFraction, extra ? from.withdrawalFraction : 1.});
         // Never round beyond the swept-profile correction. Exceeding it by
         // even half a count can amplify a short wave at coarse resolution.
-        constexpr double countsPerJoule = std::uint64_t{1} << static_cast<unsigned>(world::internalEnergyFractionBits);
-        const double ceiling = std::floor(std::abs(request) * countsPerJoule) / countsPerJoule;
+        const double ceiling = roundDownJoules(std::abs(request));
         QuantityCount amount{};
         if (!world::quantizeHeat(std::min(ceiling, std::abs(request) * fraction), amount)) {
             return false;
@@ -189,8 +218,7 @@ bool transportCounterflowHeat(const MantleNetwork& network, MantleWorkspace& wor
         return false;
     }
     requestCorrections(network, workspace);
-    limitCorrections(workspace);
-    if (!postCorrections(network.faces, workspace, transfers)) {
+    if (!limitCorrections(workspace) || !postCorrections(network.faces, workspace, transfers)) {
         return false;
     }
     if (flow) {

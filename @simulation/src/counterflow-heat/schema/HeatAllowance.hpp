@@ -13,6 +13,8 @@ struct HeatAllowance {
     std::uint32_t maximumStock{};
     world::QuantityCount retainedMass{};
     world::QuantityCount availableEnergy{};
+    double inflowExcessJoules{};
+    double inflowDeficitJoules{};
     world::QuantityCount increaseCapacity{};
     world::QuantityCount decreaseCapacity{};
     double increaseJoules{};

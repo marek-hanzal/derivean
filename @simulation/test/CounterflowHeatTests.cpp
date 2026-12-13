@@ -1,4 +1,4 @@
-// 252 lines. A shared ring and integer replay check paired reconstruction, limiting and wave transport.
+// 313 lines. A shared ring and integer replay check paired reconstruction, limiting and wave transport.
 #include "SimulationTestSupport.hpp"
 #include "counterflow-heat/fn/TransportCounterflowHeat.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
@@ -84,31 +84,91 @@ bool replay(const planet::MantleNetwork& network, planet::MantleWorkspace& works
            workspace.result == replayed && repeated.transfers == flow.transfers;
 }
 
+void checkVanishingInflow(int& failures) {
+    const auto network = ring(3);
+    for (unsigned exponent : {8U, 16U, 65U}) {
+        const auto mass = static_cast<world::QuantityCount>(world::UnsignedCount{1} << exponent);
+        for (int direction : {-1, 1}) {
+            for (int gradient : {-1, 1}) {
+                planet::MantleWorkspace workspace;
+                workspace.faceMassCounts.resize(network.faces.size());
+                workspace.faceMassCounts[9] = direction * (mass / 4);
+                workspace.faceMassCounts[6] = -workspace.faceMassCounts[9];
+                std::array specific{8, 8 + gradient * 4, 8 - gradient * 4};
+                if (direction < 0) {
+                    std::swap(specific[0], specific[1]);
+                }
+                for (unsigned stock = 0; stock < 12; ++stock) {
+                    workspace.opening.push_back({mass, mass * specific[stock % 3]});
+                }
+                // With no inflow, sending more or less than the uniform share
+                // creates an extremum. Each incoming count contributes four
+                // counts of contrast, below the swept limit of 3M/8 here.
+                for (int incoming : {-1, 0, 1, 2}) {
+                    workspace.faceMassCounts[direction > 0 ? 11 : 10] = -incoming;
+                    planet::MantleFlow flow;
+                    if (!planet::transportCounterflowHeat(network, workspace, &flow) ||
+                        !replay(network, workspace, flow)) {
+                        requireSimulationCondition(failures, false, "Replay both orientations through zero inflow");
+                        return;
+                    }
+                    const auto correction = direction * flow.transfers.at(9).internalEnergy - 2 * mass;
+                    const int expected = gradient * 4 * std::max(0, incoming);
+                    const auto message = std::format(
+                        "Mass 2^{}, direction {}, gradient {}, inflow {}, expected {}, actual {} correction counts",
+                        exponent, direction, gradient, incoming, expected, world::wholeUnits(correction));
+                    requireSimulationCondition(failures, correction == expected, message.c_str());
+                }
+            }
+        }
+    }
+}
+
 void checkJointLimit(int& failures) {
     const auto network = ring(3);
-    for (bool cold : {false, true}) {
+    // Stock 3 supplies two lateral faces. Describe the energies of stocks
+    // 0, 3 and 6, their radial supplies to 3, then the two withdrawals and remainder.
+    const auto check = [&](std::array<int, 3> opening, std::array<int, 2> incoming, std::array<int, 3> expected,
+                           int neighborEnergy = 72) {
         planet::MantleWorkspace workspace;
-        workspace.opening.assign(12, {8, 72});
-        workspace.opening[0].internalEnergy = cold ? 1 : 64;
-        workspace.opening[3].internalEnergy = cold ? 8 : 6;
-        workspace.opening[6] = workspace.opening[3];
+        workspace.opening.assign(12, {8, neighborEnergy});
+        for (unsigned layer = 0; layer < opening.size(); ++layer) {
+            workspace.opening[3 * layer].internalEnergy = opening[layer];
+        }
         workspace.faceMassCounts.resize(network.faces.size());
         workspace.faceMassCounts[3] = workspace.faceMassCounts[5] = 2;
         workspace.faceMassCounts[6] = workspace.faceMassCounts[8] = -2;
-        workspace.faceMassCounts[12] = 2;
-        // A cold radial receipt gives a minimum of ceil(6/8) = 1 count
-        // and three counts of room above it. A hot receipt leaves only
-        // three unsent opening counts. Both faces ask for 1.5 after limiting.
+        workspace.faceMassCounts[12] = incoming[0];
+        workspace.faceMassCounts[15] = -incoming[1];
         planet::MantleFlow flow;
         if (!planet::transportCounterflowHeat(network, workspace, &flow) || !replay(network, workspace, flow)) {
-            requireSimulationCondition(failures, false, "Replay the two withdrawals and radial receipt exactly");
+            requireSimulationCondition(failures, false, "Replay both withdrawals and radial supplies exactly");
             return;
         }
-        const auto sent = flow.transfers.at(3).internalEnergy + flow.transfers.at(5).internalEnergy;
-        requireSimulationCondition(
-            failures, sent == (cold ? 7 : 6) && workspace.result[3].internalEnergy == (cold ? 1 : 16),
-            cold ? "Two rounded faces respect the specific energy minimum" : "A hot receipt is never re-exported");
-    }
+        const auto first = flow.transfers.at(3).internalEnergy;
+        const auto second = flow.transfers.at(5).internalEnergy;
+        const auto remaining = workspace.result[3].internalEnergy;
+        const auto message = std::format(
+            "Radial receipts {} at {}/8 and {} at {}/8, opening {}/8, expected withdrawals {}, {} and remainder {} "
+            "energy counts, actual {}, {}, {}",
+            incoming[0], opening[0], incoming[1], opening[2], opening[1], expected[0], expected[1], expected[2],
+            world::wholeUnits(first), world::wholeUnits(second), world::wholeUnits(remaining));
+        requireSimulationCondition(failures, first == expected[0] && second == expected[1] && remaining == expected[2],
+                                   message.c_str());
+    };
+    // Two cold counts allow 2(1-1/8) = 1.75 extra, one whole count between both faces.
+    check({1, 8, 8}, {2, 0}, {3, 2, 3});
+    // At equal incoming and retained mass each face asks for 1.5 of the three allowed counts.
+    check({2, 8, 8}, {4, 0}, {4, 3, 2});
+    // Five incoming counts at 1/4 carry just one after rounding. Keep ceil(9/4) = 3 of five.
+    check({2, 8, 8}, {5, 0}, {3, 3, 3});
+    // The hot receipt cannot fund either withdrawal. Share the three unsent opening counts.
+    check({64, 6, 6}, {2, 0}, {4, 2, 16});
+    // Four retained counts at 2 plus four each at 1 and 2.5. The lowest weighted mean
+    // replaces the hotter input by 2 and averages the supplies alone. This leaves
+    // 12 * (1 + 2)/2 = 18, or 126 when reflecting specific energies about 6.
+    check({8, 16, 20}, {4, 4}, {6, 6, 18});
+    check({88, 80, 76}, {4, 4}, {18, 18, 126}, 24);
 }
 
 void checkPairs(int& failures) {
@@ -223,6 +283,7 @@ int runCounterflowHeatTests() {
     int failures{};
     checkLinearFlux(failures);
     checkPairs(failures);
+    checkVanishingInflow(failures);
     checkJointLimit(failures);
     // The donor shares are exact. Rounding an antidiffusive flux upward can amplify this pulse.
     planet::MantleWorkspace workspace;
