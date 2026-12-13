@@ -5,9 +5,9 @@
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-interface-sector/fn/InterfaceSector.hpp"
 #include "world-material/fn/Inventory.hpp"
-#include "world-terrain/fn/BuildTerrain.hpp"
 #include "world-terrain/fn/EquivalentHeight.hpp"
 #include "world-terrain/fn/TerrainColumn.hpp"
+#include "world-terrain/fn/TerrainLimits.hpp"
 #include "world-underthrust/fn/UnderthrustKey.hpp"
 #include "world-volume/fn/SectorVolume.hpp"
 
@@ -82,17 +82,7 @@ bool fitsTerrain(const Terrain& terrain, const WorldGrid& grid, std::uint32_t ho
     }
     const double reference = section.referenceRadiusMeters;
     const double base = equivalentHeightMeters(reference, section.baseRadiusMeters - reference);
-    double minimum = 0.;
-    if (!terrain.base.patches.empty()) {
-        const auto& patch = terrain.base.patches[host];
-        minimum = std::ranges::min(patch.cornerThicknessMeters) + std::min(0., patch.correctionMeters);
-    }
-    double fall = 0.;
-    for (const auto index : terrainRiftIndices(terrain, host)) {
-        const auto& rift = terrain.rifts[index];
-        fall = std::max(fall, rift.overlapMeters + std::abs(rift.halfStepMeters));
-    }
-    return section.equivalentThicknessMeters <= minimum - fall - base;
+    return section.equivalentThicknessMeters <= terrainColumnLimits(terrain, host).min - base;
 }
 
 std::optional<UnderthrustSection> resolveSection(const MaterialInventory& inventory, const Underthrust& part,

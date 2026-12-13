@@ -5,6 +5,8 @@
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-material/schema/MaterialInventory.hpp"
 #include "world-terrain/fn/BuildTerrain.hpp"
+#include "world-terrain/fn/EquivalentHeight.hpp"
+#include "world-terrain/fn/TerrainLimits.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -27,6 +29,9 @@ bool publishTerrain(world::MaterialInventory& inventory, const FaultState& fault
         return false;
     }
     const double referenceThicknessMeters = grid.planetRadiusMeters - radii[radii.size() - 3];
+    const auto availableBase = [&](std::uint32_t cell) {
+        return world::equivalentHeightMeters(grid.planetRadiusMeters, base[cell] - referenceThicknessMeters);
+    };
     std::vector<world::TerrainRift> rifts;
     for (std::uint32_t index = 0; index < count; ++index) {
         const auto& marker = faults.markers[index];
@@ -39,7 +44,8 @@ bool publishTerrain(world::MaterialInventory& inventory, const FaultState& fault
         if (cell >= count) {
             return false;
         }
-        const double thicknessMeters = referenceThicknessMeters + (surface[cell] - base[cell]);
+        const double thicknessMeters =
+            world::equivalentHeightMeters(grid.planetRadiusMeters, surface[cell]) - availableBase(cell);
         const auto rift = resolveRift(marker, index, grid.planetRadiusMeters, thicknessMeters);
         if (!rift) {
             return false;
@@ -58,6 +64,15 @@ bool publishTerrain(world::MaterialInventory& inventory, const FaultState& fault
     auto terrain = world::buildTerrain(grid, surface, std::move(rifts));
     if (!terrain) {
         return false;
+    }
+    // Check the final reconstruction, including neighbouring owners, bed
+    // corrections and vertical throws. Reject before changing the inventory.
+    const double outer = world::equivalentHeightMeters(grid.planetRadiusMeters, radii.back() - grid.planetRadiusMeters);
+    for (std::uint32_t cell = 0; cell < count; ++cell) {
+        const auto limits = world::terrainColumnLimits(*terrain, cell);
+        if (!(limits.min >= availableBase(cell) && limits.max <= outer)) {
+            return false;
+        }
     }
     inventory.terrain = std::move(terrain);
     return true;

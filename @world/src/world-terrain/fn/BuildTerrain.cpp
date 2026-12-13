@@ -5,7 +5,7 @@
 #include "world-terrain-base/fn/TerrainBase.hpp"
 #include "world-terrain-index/fn/IndexRifts.hpp"
 #include "world-terrain/fn/EquivalentHeight.hpp"
-#include "world-terrain/fn/RiftSection.hpp"
+#include "world-terrain/fn/TerrainLimits.hpp"
 
 namespace derivean::world {
 namespace {
@@ -52,8 +52,9 @@ std::vector<double> bedHeights(const Terrain& terrain, const WorldGrid& grid, st
 bool boundTerrain(Terrain& terrain) {
     double fall = 0., rise = 0.;
     for (const auto& rift : terrain.rifts) {
-        fall = std::max(fall, std::abs(rift.halfStepMeters) + rift.overlapMeters);
-        rise = std::max(rise, std::abs(rift.halfStepMeters) + riftOpeningSquareMeters(rift) / rift.flankWidthMeters);
+        const auto limits = terrainRiftLimits(rift);
+        fall = std::max(fall, -limits.min);
+        rise = std::max(rise, limits.max);
     }
     const double radius = terrain.radiusMeters;
     const double minimum = equivalentHeightMeters(radius, terrain.base.minimumHeightMeters) - fall;

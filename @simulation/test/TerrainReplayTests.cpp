@@ -9,6 +9,7 @@
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-layout/fn/Layout.hpp"
 #include "world-terrain/fn/BuildTerrain.hpp"
+#include "world-terrain/fn/EquivalentHeight.hpp"
 #include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
@@ -47,8 +48,10 @@ std::shared_ptr<const world::Terrain> referenceTerrain(const planet::PlanetState
     const auto cell = world::locateSurfaceCell(grid, marker.direction);
     const auto& radii = grid.sphericalRadiiMeters;
     const double thicknessMeters =
-        grid.planetRadiusMeters - radii.at(radii.size() - 3) +
-        (inventory.surfaceDisplacementsMeters.at(cell) - inventory.basalDisplacementsMeters.at(cell));
+        world::equivalentHeightMeters(grid.planetRadiusMeters, inventory.surfaceDisplacementsMeters.at(cell)) -
+        world::equivalentHeightMeters(grid.planetRadiusMeters,
+                                      inventory.basalDisplacementsMeters.at(cell) -
+                                          (grid.planetRadiusMeters - radii.at(radii.size() - 3)));
     const auto profile = planet::resolveRift(marker, markerIndex, grid.planetRadiusMeters, thicknessMeters);
     if (!profile || profile->halfLengthMeters == 0.) {
         throw std::runtime_error("Seed 42 marker 698 must have a resolved closing profile");

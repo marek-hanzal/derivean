@@ -1,6 +1,7 @@
 #include "world-terrain-base/fn/TerrainBase.hpp"
 
 #include "world-terrain-base/fn/InteriorBubble.hpp"
+#include "world-terrain-base/fn/TerrainPatchLimits.hpp"
 #include "world-terrain-base/schema/TerrainStencil.hpp"
 #include "world-terrain/fn/EquivalentHeight.hpp"
 
@@ -78,10 +79,9 @@ std::optional<TerrainBase> buildTerrainBase(const WorldGrid& grid, const Terrain
         if (!std::isfinite(patch.correctionMeters)) {
             return {};
         }
-        // Bilinear interpolation is convex and the interior bubble lies in [0,1].
-        const auto [lower, upper] = std::ranges::minmax(patch.cornerThicknessMeters);
-        minimumThickness = std::min(minimumThickness, lower + std::min(0., patch.correctionMeters));
-        maximumThickness = std::max(maximumThickness, upper + std::max(0., patch.correctionMeters));
+        const auto limits = terrainPatchLimits(patch);
+        minimumThickness = std::min(minimumThickness, limits.min);
+        maximumThickness = std::max(maximumThickness, limits.max);
         base.patches.push_back(patch);
     }
     if (!boundHeights(base, radius, minimumThickness, maximumThickness)) {

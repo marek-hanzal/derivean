@@ -9,6 +9,7 @@
 #include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-terrain/schema/Terrain.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -36,6 +37,44 @@ double bedVolumeCubicMeters(const world::WorldGrid& grid, const world::Terrain& 
     return grid.cellAreasSquareMeters.at(cell) * weighted / std::accumulate(weights.begin(), weights.end(), 0.);
 }
 
+void checkStockLimits(int& failures) {
+    constexpr double radius = 10'000.;
+    world::MaterialInventory inventory{};
+    inventory.grid = world::buildWorldGrid(3, std::array{9'800., 9'900., radius, 10'100.}, radius);
+    const auto& grid = *inventory.grid;
+    inventory.basalDisplacementsMeters.resize(grid.totalCellCount);
+    inventory.surfaceDisplacementsMeters.resize(grid.totalCellCount);
+    planet::FaultState faults;
+    faults.markers.resize(grid.totalCellCount);
+    auto& marker = faults.markers.front();
+    marker.direction = {0., 0., 1.};
+    marker.normal = {1., 0., 0.};
+    marker.lengthMeters = 160.;
+    marker.depthMeters = 100.;
+    marker.response = {.openingMeters = 16., .fractured = true};
+    marker.tensileFailure = true;
+    if (!planet::publishTerrain(inventory, faults) || !inventory.terrain) {
+        throw std::runtime_error("Cannot publish a full-depth opening inside its own stock");
+    }
+    const auto accepted = inventory.terrain;
+    const auto floor = world::terrainColumn(*accepted, marker.direction);
+    // Filling the entire reference shell consumes (R³ − (R−100)³)/(3R²)
+    // equivalent metres. Invert back to the original radius within 1 pm.
+    requireSimulationNear(failures, "Full-depth rift stops at displaced base", floor.surfaceHeightMeters, -100., 1.e-12,
+                          "m");
+    const auto host = world::locateSurfaceCell(grid, marker.direction);
+    inventory.basalDisplacementsMeters.at(host) = 88.;
+    marker.depthMeters = 16.;
+    marker.response.verticalSlipMeters = 32.;
+    marker.accumulatedSlipMeters = 32.;
+    requireSimulationCondition(failures, !planet::publishTerrain(inventory, faults) && inventory.terrain == accepted,
+                               "A low flank cannot replace the stock below the displaced base");
+    inventory.basalDisplacementsMeters.at(host) = 0.;
+    std::ranges::fill(inventory.surfaceDisplacementsMeters, 90.);
+    requireSimulationCondition(failures, !planet::publishTerrain(inventory, faults) && inventory.terrain == accepted,
+                               "A high flank cannot extend past the outer wall");
+}
+
 void checkRejection(int& failures, world::MaterialInventory& inventory, planet::FaultState& faults,
                     std::uint32_t source) {
     const auto accepted = inventory.terrain;
@@ -57,6 +96,7 @@ void checkRejection(int& failures, world::MaterialInventory& inventory, planet::
 
 int runTerrainPublicationTests() {
     int failures{};
+    checkStockLimits(failures);
     const auto grid = world::buildWorldGrid(3, std::array{99'800., 99'900., radiusMeters, 100'100.}, radiusMeters);
     if (!grid) {
         throw std::runtime_error("Cannot build the 3 x 3 panel fixture");
@@ -68,7 +108,8 @@ int runTerrainPublicationTests() {
     inventory.basalDisplacementsMeters.resize(grid->totalCellCount);
     const auto source = world::locateSurfaceCell(*grid, equator(-64.));
     const auto host = world::locateSurfaceCell(*grid, equator(.125));
-    inventory.basalDisplacementsMeters.at(host) = 88.;
+    // Leave precisely 12 equivalent metres in the receiving shell.
+    inventory.basalDisplacementsMeters.at(host) = 100. + world::radialHeightMeters(radiusMeters, -12.);
     planet::FaultState faults;
     faults.markers.resize(grid->totalCellCount);
     auto& marker = faults.markers.at(source);
@@ -92,7 +133,7 @@ int runTerrainPublicationTests() {
         failures,
         source / cellsPerPanel != host / cellsPerPanel && world::locateSurfaceCell(*grid, marker.direction) == host &&
             terrain.rifts.size() == 1 && terrain.rifts.front().frame.axes[2] == marker.direction &&
-            terrain.rifts.front().overlapMeters == 6. && original->rifts.front().overlapMeters == 10.,
+            std::abs(terrain.rifts.front().overlapMeters - 6.) < 1.e-13 && original->rifts.front().overlapMeters == 10.,
         "The new 12 m host limits the 16 m wall after a 6 m throw");
     // Half widths 0.375 and 1.125 m leave half of the 6 m overlap under
     // both roofs at 0.75 m. Allow 0.25 nm in the projection times the slope 8.
