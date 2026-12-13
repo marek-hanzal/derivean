@@ -15,7 +15,20 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 10;
+constexpr std::uint32_t physicsVersion = 11;
+
+// Keep both directions on the same field order. The interval's signed changes
+// and all fractional tails use the world's exact quantity representation.
+void thermalFields(auto& stream, auto& history) {
+    const auto budget = [&](auto& value) {
+        stream(value.absorbed.wholeJoules, value.absorbed.fractionalCounts, value.emitted.wholeJoules,
+               value.emitted.fractionalCounts, value.radiogenic.wholeJoules, value.radiogenic.fractionalCounts);
+    };
+    budget(history.budget);
+    stream(history.anchor.epochSeconds, history.anchor.localSeconds);
+    budget(history.anchorBudget);
+    stream(history.appliedEnergyCounts);
+}
 
 void validate(const PlanetState& state, std::uint64_t revision, std::uint64_t ticks) {
     require(hasReferenceGrid(state), "Inconsistent checkpoint grid");
@@ -38,8 +51,8 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
                                                                const PlanetState& state, std::uint64_t revision,
                                                                std::uint64_t completedTicks, std::size_t capacity) {
     validate(state, revision, completedTicks);
-    const auto reference = validatedInitialProfile(*state.materials->inventory);
-    require(reference.has_value(), "Invalid initial material inventory in checkpoint");
+    const auto reference = validatedPlanetProfile(*state.materials->inventory, state.clock, state.thermal);
+    require(reference.has_value(), "Invalid checkpoint materials or thermal history");
     require(state.materials->hydrostaticProfile && reference->shells == state.materials->hydrostaticProfile->shells,
             "Inconsistent hydrostatic reference in checkpoint");
     world::archive::Encoder encoder;
@@ -48,6 +61,7 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
     if (const auto& solar = state.incidentSolarEnergy) {
         encoder(solar->durationSeconds, solar->joulesPerSquareMeter);
     }
+    thermalFields(encoder, state.thermal);
     return world::saveInventory(path, *state.materials->inventory, encoder.bytes, capacity);
 }
 
@@ -60,9 +74,6 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     PlanetCheckpoint checkpoint;
     auto& state = checkpoint.planet;
     state.grid = inventory.grid;
-    auto profile = validatedInitialProfile(inventory);
-    state.materials = buildPlanetMaterials(std::move(inventory), std::move(profile));
-    require(state.materials != nullptr, "Invalid initial material inventory for hydrostatics");
     bool interval{};
     decoder(state.configuration.seed, checkpoint.revision, checkpoint.completedTicks, state.clock.epochSeconds,
             state.clock.localSeconds, interval);
@@ -70,7 +81,11 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
         auto& solar = state.incidentSolarEnergy.emplace();
         decoder(solar.durationSeconds, solar.joulesPerSquareMeter);
     }
+    thermalFields(decoder, state.thermal);
     decoder.finish();
+    auto profile = validatedPlanetProfile(inventory, state.clock, state.thermal);
+    state.materials = buildPlanetMaterials(std::move(inventory), std::move(profile));
+    require(state.materials != nullptr, "Invalid checkpoint materials or thermal history");
     validate(state, checkpoint.revision, checkpoint.completedTicks);
     require(evaluatePlanet(state), "Cannot rebuild checkpoint sky");
     return checkpoint;
