@@ -106,7 +106,7 @@ struct RelayBindings : ControlBindings {
     }
 };
 
-template <bool returnToRoot> bool checkRelay(WorkQueue& workers) {
+template <bool returnToRoot> bool checkRelay(WorkQueue& workers, std::uint64_t limit) {
     using Plan = Relayed<returnToRoot>;
     Store store(initialSample());
     const auto base = store.read();
@@ -114,8 +114,9 @@ template <bool returnToRoot> bool checkRelay(WorkQueue& workers) {
     const auto root = interval::rootInterval(1);
     Trace trace;
     std::vector<std::pair<execution::Occurrence, execution::Occurrence>> deliveries;
-    auto attempt = execution::beginSample<Plan>(
-        store, base, prepared, RelayBindings{{prepared.physical, trace}, deliveries}, {{2, "start", 7, root}}, {2, 0});
+    auto attempt =
+        execution::beginSample<Plan>(store, base, prepared, RelayBindings{{prepared.physical, trace}, deliveries},
+                                     {{2, "start", 7, root}}, {limit, 0});
     const auto result = execution::executeSample(attempt, workers);
     if (deliveries.size() == 1) {
         const auto& [sender, target] = deliveries.front();
@@ -126,8 +127,15 @@ template <bool returnToRoot> bool checkRelay(WorkQueue& workers) {
         const bool arrival =
             target.interval == root && target.group == 2 && target.iteration == 2 && target.generation == 2;
         if constexpr (returnToRoot) {
-            if (origin && arrival && target.area == 7 && !result && result.error().reason.contains("feedback limit") &&
-                store.read() == base) {
+            // The second pass retracts the wake. A third pass must retain Next{1} and run only the root.
+            if (limit >= 3 && origin && arrival && target.area == 7 &&
+                result == execution::ExecutionStatus::committed && attempt.counts.repetitions == 2 &&
+                attempt.counts.evaluations == 4 && store.read()->continuation == base->continuation &&
+                store.read()->time == prepared.after) {
+                return true;
+            }
+            if (limit == 2 && origin && arrival && target.area == 7 && !result &&
+                result.error().reason.contains("feedback limit") && store.read() == base) {
                 const auto& failure = result.error().occurrence;
                 if (failure.node == target.node && failure.area == target.area && failure.interval == root &&
                     failure.group == 2 && failure.iteration == 2 && failure.generation == 2) {
@@ -140,8 +148,11 @@ template <bool returnToRoot> bool checkRelay(WorkQueue& workers) {
             return true;
         }
     }
-    std::fprintf(stderr, "Expected one feedback delivery from area 8 in group 2 to %s on pass 2, got %zu (%s)\n",
-                 returnToRoot ? "root at limit" : "automatic receiver", deliveries.size(),
+    std::fprintf(stderr,
+                 "Expected one feedback delivery from area 8 in group 2 to %s on pass 2, limit %llu, "
+                 "got %zu deliveries and %llu repetitions (%s)\n",
+                 returnToRoot ? "root" : "automatic receiver", static_cast<unsigned long long>(limit),
+                 deliveries.size(), static_cast<unsigned long long>(attempt.counts.repetitions),
                  result ? "committed" : result.error().reason.c_str());
     return false;
 }
@@ -194,9 +205,11 @@ bool checkWakeIteration() {
             valid &= checkInvalidDelivery<true>(workers, limit);
             valid &= checkInvalidDelivery<false>(workers, limit);
         }
-        const bool committed = checkRelay<false>(workers);
-        const bool limited = checkRelay<true>(workers);
-        if (!valid || !committed || !limited) {
+        valid &= checkRelay<false>(workers, 2);
+        for (const auto limit : {2U, 3U, 4U}) {
+            valid &= checkRelay<true>(workers, limit);
+        }
+        if (!valid) {
             return false;
         }
     }

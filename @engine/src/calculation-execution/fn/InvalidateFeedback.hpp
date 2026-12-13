@@ -3,8 +3,8 @@
 #include <algorithm>
 
 namespace derivean::engine::execution::detail {
-// Follow data dependencies and the wake routes that participated in this trial. A late
-// notification may enter a cycle from outside even though it also forced another pass.
+// Follow data and wake paths across both passes. A withdrawn route still identifies
+// the previous cycle, whose own correction must survive into the next iteration.
 template <class Graph> auto dependents(const ExecutionGroup<Graph>& group, std::string_view recipient) {
     constexpr auto& plan = Graph::plan;
     std::array<bool, ExecutionGroup<Graph>::size> affected{};
@@ -40,7 +40,7 @@ template <class Graph> auto dependents(const ExecutionGroup<Graph>& group, std::
                 follow(input.field);
             }
         }
-        for (const auto* routes : {&group.incoming, &group.outgoing}) {
+        for (const auto* routes : {&group.previousDeliveries, &group.incoming, &group.outgoing}) {
             for (const auto& route : *routes) {
                 if (affected[route.source]) {
                     wake(route.recipient);
