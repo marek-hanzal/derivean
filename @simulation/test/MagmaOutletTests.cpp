@@ -157,6 +157,24 @@ void checkNoExchange(int& failures) {
     }
 }
 
+void checkWarmWall(int& failures) {
+    auto columns = columnsWithRock();
+    columns.temperatureKelvin[3] = 1500.;
+    MagmaInventory magma;
+    auto separated = wide;
+    separated.liquid.internalEnergy = 16'000'000 * joule;
+    deliver(magma, separated);
+    // At 1600 K the segregate is liquid. At equilibrium with the 1500 K wall, only
+    // (1500 - solidus) / (1600 - solidus) remains. Diffusion spans over 1e11 widths.
+    const bool cooled = releaseMagmaOutlets(columns, magma, 1, 4000., 1.e30);
+    requireSimulationCondition(failures, cooled && magma.outlets.size() == 1, "The warm wall cannot freeze all liquid");
+    if (cooled && magma.outlets.size() == 1) {
+        const auto liquid = magma.outlets.front().liquid;
+        requireSimulationNear(failures, "Equilibrium with 1500 K wall", world::massKilograms({.mass = liquid.mass}),
+                              8. * (1500. - 1393.81061) / (1600. - 1393.81061), 1.e-10, "kg");
+    }
+}
+
 void checkRejections(int& failures) {
     auto columns = columnsWithRock();
     MagmaInventory magma;
@@ -221,6 +239,7 @@ int runMagmaOutletTests() {
     checkDeliveries(failures);
     checkShortInterval(failures);
     checkNoExchange(failures);
+    checkWarmWall(failures);
     checkRejections(failures);
     return failures;
 }

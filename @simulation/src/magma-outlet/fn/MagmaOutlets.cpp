@@ -86,10 +86,26 @@ std::optional<MagmaAmount> remainingLiquid(const MagmaOutlet& outlet, double wal
         return retained;
     }
 
-    // Lebrun et al. (2013), section 2.2, equations 2–3. Approximate the effective heat
-    // capacity by one secant of the dry silicate energy law down to the solid wall.
-    const double wallEnergy = silicateHeatCapacityJoulesPerKilogramKelvin * wallKelvin;
+    // Normalize the linear melt fraction (Nikolaou et al., 2019, equation 1) by its value at
+    // separation. The effective liquidus is the initial temperature up to the bulk liquidus.
+    // At the solidus only the latent term spans the phase change.
+    interval->liquidusKelvin = std::min(interval->liquidusKelvin, temperatureKelvin);
+
+    // Lebrun et al. (2013), section 2.2, equations 2–3. Take the secant to the batch's
+    // equilibrium at the wall temperature, including any liquid still stable there.
+    double equilibriumFraction{};
+    if (wallKelvin > interval->solidusKelvin) {
+        equilibriumFraction =
+            wallKelvin >= interval->liquidusKelvin
+                ? 1.
+                : (wallKelvin - interval->solidusKelvin) / (interval->liquidusKelvin - interval->solidusKelvin);
+    }
+    const double wallEnergy = silicateHeatCapacityJoulesPerKilogramKelvin * wallKelvin +
+                              silicateFusionEnergyJoulesPerKilogram * equilibriumFraction;
     const double excess = specificEnergy - wallEnergy;
+    if (excess == 0.) {
+        return retained;
+    }
     const double capacity = excess / (temperatureKelvin - wallKelvin);
     const double diffusivity = conductivityWattsPerMeterKelvin / (densityKilogramsPerCubicMeter * capacity);
     if (!(diffusivity > 0.) || !std::isfinite(diffusivity)) {
@@ -116,10 +132,6 @@ std::optional<MagmaAmount> remainingLiquid(const MagmaOutlet& outlet, double wal
     if (retained.internalEnergy == outlet.liquid.internalEnergy) {
         return retained;
     }
-    // Normalize the linear melt fraction (Nikolaou et al., 2019, equation 1) by its value at
-    // separation. The effective liquidus is the initial temperature up to the bulk liquidus.
-    // At the solidus only the latent term spans the phase change.
-    interval->liquidusKelvin = std::min(interval->liquidusKelvin, temperatureKelvin);
     const auto source = separateMagma(retained, *interval);
     if (!source) {
         return {};
