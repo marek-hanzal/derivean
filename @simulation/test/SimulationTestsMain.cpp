@@ -29,6 +29,7 @@ int runPlanetChronologyTests();
 int runInitialInventoryTests();
 int runInitialEnergyFieldTests();
 int runThermalArchiveTests();
+int runMeanSunlightTests();
 int runThermalContactTests();
 int runThermalExchangeTests();
 int runSilicateThermalTests();
@@ -64,6 +65,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "initialEnergyField", .core = runInitialEnergyFieldTests},
     {.name = "initialInventory", .core = runInitialInventoryTests},
     {.name = "thermalArchive", .integration = runThermalArchiveTests},
+    {.name = "meanSunlight", .core = runMeanSunlightTests},
     {.name = "thermalContact", .core = runThermalContactTests},
     {.name = "thermalExchange", .core = runThermalExchangeTests},
     {.name = "silicateThermal", .core = runSilicateThermalTests},
