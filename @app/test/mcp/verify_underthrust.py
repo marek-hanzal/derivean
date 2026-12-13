@@ -72,7 +72,11 @@ def verify_subsets(opening, closing):
     before, after = incoming(opening[0]), incoming(closing[0])
     cell = closing[0]
     flow = cell["volume"]["mantleFlow"]
-    original = stocks(opening)[0]
+    # Held liquid is outside ordinary transport and carries no buried contact.
+    magma = cell["volume"]["magma"]
+    held = signed_count(magma["opening"]["byCell"]["held"]["massCounts"])
+    original = stocks(opening)[0] - held
+    assert 0 < original and held >= 0
     current = stocks(closing)[0]
     specific_energy = cell["volume"]["materialProfile"]["specificInternalEnergyJoulesPerKilogram"]
     # Incoming magma cannot undo a withdrawal from the opening host. Restore the
@@ -102,7 +106,8 @@ def verify_subsets(opening, closing):
             assert body["hostMassKilograms"] == current / COUNTS_PER_KILOGRAM, site
             assert body["specificEnergyJoulesPerKilogram"] == specific_energy, site
         total += actual
-    assert total <= current, (cell["cellIndex"], total, current, "mass counts")
+    held = signed_count(magma["byCell"]["held"]["massCounts"])
+    assert 0 <= held <= current - total, (cell["cellIndex"], held, total, current, "mass counts")
     return total
 
 
