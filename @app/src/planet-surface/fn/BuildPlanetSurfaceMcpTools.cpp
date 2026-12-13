@@ -1,5 +1,6 @@
 #include "planet-surface/fn/BuildPlanetSurfaceMcpTools.hpp"
 
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "orbit/time/schema/DesktopTimeControl.hpp"
 #include "planet-cell-mcp/fn/QueryPlanetCellsMcp.hpp"
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
@@ -12,8 +13,10 @@
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceVoxel.hpp"
+#include "surface-visit-mcp/fn/VisitSurfaceMcp.hpp"
 
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -61,6 +64,9 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "Orbit source la2004-boundary holds the nearest supported elements outside the modeled interval. "
             "For comparisons across views, use moon.earthCenteredPositionMeters in planet-fixed axes. "
             "The phase name is geocentric. The other moon readings use the current observer. "
+            "The player starts at the center of the cell containing 30 degrees north, 180 degrees east. "
+            "player.latitudeDegrees and longitudeDegrees follow the feet even with a map probe selected. "
+            "player.lookDirectionUnit uses planet-fixed axes. yawRadians is relative to the local voxel chart. "
             "player.cellIndex follows the feet. groundCellIndex uses the local voxel center, which can fall "
             "across a cell boundary. player.surfaceDisplacementMeters gives that column’s exact shift and "
             "groundElevationMeters its nearest 0.125 m collision and terrain height above the reference sphere. "
@@ -132,6 +138,15 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     player["targetClock"] = {{"epochSeconds", session.playerTargetClock.epochSeconds},
                                              {"localSeconds", session.playerTargetClock.localSeconds}};
                     const auto camera = surfaceCameraPose(session);
+                    const auto feet =
+                        engine::surfaceExplorer::surfaceExplorerDirection(camera, grid.planetRadiusMeters);
+                    const auto coordinates =
+                        simulation::sphere::computeGeographicCoordinatesDegrees({feet.x, feet.y, feet.z});
+                    const auto view = engine::surfaceExplorer::readSurfaceExplorerView(camera, grid.planetRadiusMeters);
+                    const auto look = engine::surfaceExplorer::surfaceDirectionToWorld(camera, view.look);
+                    player["latitudeDegrees"] = coordinates.latitudeDegrees;
+                    player["longitudeDegrees"] = coordinates.longitudeDegrees;
+                    player["lookDirectionUnit"] = {look.x, look.y, look.z};
                     player["stopped"] = playerStopped(session);
                     player["failed"] = session.playerMotionFailed;
                     player["yawRadians"] = camera.yawRadians;
@@ -171,6 +186,10 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .saveCheckpoint =
             [&session](const nlohmann::json& arguments) {
                 return requestCheckpoint(session, arguments);
+            },
+        .visitSurface =
+            [&session](const nlohmann::json& arguments) {
+                return visitSurfaceMcp(session, arguments);
             },
         .setRunning = [&session](bool running) -> const char* {
             applyPlanetTimeControl(session, {running ? TimeAction::Live : TimeAction::Pause});
