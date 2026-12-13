@@ -117,12 +117,23 @@ def verify_surface_visits(client):
 
 
 def verify_early_visit(client, state):
-    # Halfway through seed 47 the carried joint 4968 crosses the air at 80 m depth.
     assert state["seed"] == "47" and state["generationProgressFraction"] == .5
-    location = dict(latitudeDegrees=59.26803137844041, longitudeDegrees=30.38783223258439)
-    reading = client.call("game_get_planet_cell", dict(location, depthMeters=80))
-    terrain = reading["volume"]["terrain"]
-    assert terrain["faultMarkerIndex"] == 4968 and not terrain["containsPoint"]
+    # The previously open cut is buried. The same depth is still free in a second joint.
+    sites = ((4968, 59.26803137844041, 30.38783223258439, True),
+             (5764, -62.30512992072141, 47.767954250975755, False))
+    for marker, latitude, longitude, occupied in sites:
+        location = dict(latitudeDegrees=latitude, longitudeDegrees=longitude)
+        reading = client.call("game_get_planet_cell", dict(location, depthMeters=80))
+        terrain = reading["volume"]["terrain"]
+        assert terrain["faultMarkerIndex"] == marker and terrain["containsPoint"] is occupied
+        if occupied:
+            assert any(deposit["markerIndex"] == marker and deposit["pulseCount"] > 0
+                       for deposit in reading["volume"]["lava"]["deposits"])
+        verify_paused_landing(client, state, location, reading, terrain)
+    print("Paused visits to buried joint 4968 and open joint 5764 preserve the unfinished world")
+
+
+def verify_paused_landing(client, state, location, reading, terrain):
     identity = identify(state)
     visited = client.call(TOOL, dict(identity, **location, yawDegrees=-138, pitchDegrees=37))
     assert visited["view"]["projection"] == "surface" and visited["player"]["stopped"]
@@ -136,7 +147,6 @@ def verify_early_visit(client, state):
                   "generationProgressFraction", "thermalBudget", "running"):
         assert state[field] == visited[field] == returned[field], field
     assert returned["sessionStage"] == state["sessionStage"] == "generation_inspector"
-    print("Paused visit to seed 47 joint 4968 preserves the unfinished world")
 
 
 if __name__ == "__main__":
