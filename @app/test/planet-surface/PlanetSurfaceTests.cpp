@@ -5,6 +5,7 @@
 #include "SurfaceFlightControlsTests.hpp"
 #include "SurfaceVoxelGridProbe.hpp"
 #include "TerrainGapDepth.hpp"
+#include "TerrainHeightRangeTests.hpp"
 #include "VerifySurfaceWallIllumination.hpp"
 #include "VerifySurfaceWallTexels.hpp"
 
@@ -35,8 +36,8 @@ namespace derivean::application::test {
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
     using namespace engine::surfaceExplorer;
     constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
-    if (!verifySurfaceExplorerMotion() || !verifySurfaceFlightControls() || !verifySurfaceDestination() ||
-        !verifyChunkTransitions() || !verifySurfaceCollisionStreaming()) {
+    if (!verifyTerrainHeightRanges() || !verifySurfaceExplorerMotion() || !verifySurfaceFlightControls() ||
+        !verifySurfaceDestination() || !verifyChunkTransitions() || !verifySurfaceCollisionStreaming()) {
         return false;
     }
 
