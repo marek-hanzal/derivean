@@ -1,4 +1,4 @@
-// 403 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
+// 405 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
 #include "SimulationTestSupport.hpp"
 
 #include <algorithm>
@@ -23,6 +23,7 @@ int runLavaProbeTests();
 int runLavaDrainageTests();
 int runLavaRoutingTests();
 int runLavaBurialTests();
+int runLavaPartitionTests();
 int runMagmaReferenceTests();
 int runMagmaProbeTests();
 int runFissureVelocityTests();
@@ -165,6 +166,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "lavaDrainage", .core = runLavaDrainageTests},
     {.name = "lavaRouting", .core = runLavaRoutingTests},
     {.name = "lavaBurial", .core = runLavaBurialTests},
+    {.name = "lavaPartition", .core = runLavaPartitionTests},
     {.name = "magmaReference", .core = runMagmaReferenceTests},
     {.name = "magmaProbe", .core = runMagmaProbeTests},
     {.name = "fissureVelocity", .core = runFissureVelocityTests},

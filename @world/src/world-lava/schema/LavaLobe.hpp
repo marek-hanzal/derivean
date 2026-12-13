@@ -4,11 +4,14 @@
 
 namespace derivean::world {
 
-// Compact reconstruction of one station. Radius is measured by chord on the reference sphere.
+// Chord radii about the vent direction. A nonzero inner radius selects
+// an annular sector with a unit bearing in the vent tangent plane.
 struct LavaLobe {
     Vector3Double direction{};
     double radiusMeters{};
     double volumeCubicMeters{};
+    double innerRadiusMeters{};
+    Vector3Double axis{};
 };
 
 } // namespace derivean::world

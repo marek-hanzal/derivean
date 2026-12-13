@@ -2,6 +2,7 @@
 
 #include "world-grid/schema/WorldGrid.hpp"
 #include "world-lava/schema/LavaLobe.hpp"
+#include "world-lava-balance/fn/DistributeSector.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-volume/fn/Quadrature.hpp"
 
@@ -120,6 +121,9 @@ bool distributeLavaVolume(const WorldGrid& grid, const LavaLobe& lobe, std::span
     if (cells.size() == 1) {
         volumes[cells.front()] += lobe.volumeCubicMeters;
         return true;
+    }
+    if (lobe.innerRadiusMeters > 0.) {
+        return distributeSectorVolume(grid, lobe, cells, volumes);
     }
     const double radius = lobe.radiusMeters / grid.planetRadiusMeters;
     // Bound roundoff accumulated over the edges plus the uncertainty of

@@ -26,21 +26,24 @@ std::vector<double> indexVolumes(world::LavaRelief& relief, const world::WorldGr
 }
 
 void checkFrame(int& failures) {
-    const auto source = world::lavaLobe(frame, radius, 0, 7.);
-    requireSimulationCondition(
-        failures, source.direction == frame.axes[2] && source.radiusMeters == 32. && source.volumeCubicMeters == 7.,
-        "Station zero stays on the carried fracture");
+    const auto source = world::lavaLobe(frame, 0, 7.);
+    requireSimulationCondition(failures,
+                               source.direction == frame.axes[2] && source.radiusMeters == 16. * std::numbers::sqrt3 &&
+                                   source.volumeCubicMeters == 7.,
+                               "Station zero stays on the carried fracture");
     for (unsigned station = 1; station <= 72; ++station) {
-        const auto lobe = world::lavaLobe(frame, radius, station, 5.);
-        const auto offset = world::subtractVectors(lobe.direction, source.direction);
+        const auto lobe = world::lavaLobe(frame, station, 5.);
+        const auto direction = world::lavaStationDirection(frame, radius, station);
+        const auto offset = world::subtractVectors(direction, source.direction);
         const double expected = std::ldexp(32., (station - 1) / 8);
         const double angle = ((station - 1) % 8) * std::numbers::pi / 4.;
         const auto tangent = world::normalizeVector({offset.coordinateX, offset.coordinateY, 0.});
         // Allow several binary64 spacings at unit scale and a few nanometres
         // after projecting back to the planetary radius.
-        requireSimulationNear(failures, "Unit station direction", world::computeVectorLength(lobe.direction), 1.,
-                              1.e-15, "ratio");
-        requireSimulationNear(failures, "Station radius", lobe.radiusMeters, expected, 1.e-10, "m");
+        requireSimulationNear(failures, "Unit station direction", world::computeVectorLength(direction), 1., 1.e-15,
+                              "ratio");
+        requireSimulationNear(failures, "Outer support radius", lobe.radiusMeters, std::sqrt(3.) * 1.5 * expected,
+                              1.e-10, "m");
         requireSimulationNear(failures, "Source to station chord", radius * world::computeVectorLength(offset),
                               expected, 4.e-9, "m");
         requireSimulationNear(
@@ -66,8 +69,7 @@ void checkSupport(int& failures, const world::WorldGrid& grid) {
                                        world::Vector3Double{} &&
                                    world::excludesLava(relief, cell, radius, square(0., 64.)),
                                "A bare surface needs no index");
-    relief.lobes = {world::lavaLobe(frame, radius, 0, 1024. * std::numbers::pi),
-                    world::lavaLobe(frame, radius, 0, 2048. * std::numbers::pi)};
+    relief.lobes = {{center, 32., 1024. * std::numbers::pi}, {center, 32., 2048. * std::numbers::pi}};
     const auto volumes = indexVolumes(relief, grid, -6.);
     // The full integral of the two kernels is assigned to one cell. Preserve
     // the prior signed volume to within four spacings of the result.
@@ -98,8 +100,7 @@ void checkSupport(int& failures, const world::WorldGrid& grid) {
 }
 
 void checkGradient(int& failures, const world::WorldGrid& grid) {
-    world::LavaRelief relief{
-        .lobes = {world::lavaLobe(frame, radius, 0, 4000.), world::lavaLobe(frame, radius, 2, 8000.)}};
+    world::LavaRelief relief{.lobes = {world::lavaLobe(frame, 0, 4000.), world::lavaLobe(frame, 2, 8000.)}};
     indexVolumes(relief, grid);
     const double sampleRadius = 1.1 * radius;
     const auto direction = world::normalizeVector({12., 6., radius});

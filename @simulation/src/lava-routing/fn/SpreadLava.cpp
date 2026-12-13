@@ -24,8 +24,8 @@ constexpr double angle = 2. * std::numbers::pi / lavaSectors;
 constexpr double spacing = world::firstLavaRadiusMeters;
 
 double height(const world::Terrain& terrain, const world::TerrainRift& rift, std::size_t station) {
-    const auto location = world::lavaLobe(rift.frame, terrain.radiusMeters, station, 1.);
-    return world::terrainColumn(terrain, location.direction).surfaceHeightMeters;
+    const auto location = world::lavaStationDirection(rift.frame, terrain.radiusMeters, station);
+    return world::terrainColumn(terrain, location).surfaceHeightMeters;
 }
 
 // Each face owns a disjoint interval of the original request. Round

@@ -82,12 +82,13 @@ namespace derivean::simulation::planet {
                                      {marker.normal, strike, marker.direction}};
     auto stations = describeLavaStations(deposit.stationMass, [&](std::size_t index) {
         // Only query the station geometry. No volume is added to the published terrain.
-        const auto lobe = world::lavaLobe(frame, radius, index, 0.);
-        auto station = describeLavaPosition(inventory, lobe.direction);
+        const auto lobe = world::lavaLobe(frame, index, 0.);
+        auto station = describeLavaPosition(inventory, world::lavaStationDirection(frame, radius, index));
         if (station.is_null() || !std::isfinite(lobe.radiusMeters)) {
             return nlohmann::json(nullptr);
         }
         station["lobeRadiusMeters"] = lobe.radiusMeters;
+        station["innerRadiusMeters"] = lobe.innerRadiusMeters;
         if (index) {
             station["ring"] = (index - 1) / world::lavaSectors;
             station["sector"] = (index - 1) % world::lavaSectors;

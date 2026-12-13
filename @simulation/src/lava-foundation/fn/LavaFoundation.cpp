@@ -82,7 +82,7 @@ bool shape(world::Terrain& terrain, const FaultState& faults, const world::LavaD
     auto& lobes = terrain.lava.lobes;
     for (std::size_t station = 0; station < world::lavaStations; ++station) {
         if (const auto mass = deposit.stationMass[station]) {
-            lobes.push_back(world::lavaLobe(frame, terrain.radiusMeters, station, volume(mass, density)));
+            lobes.push_back(world::lavaLobe(frame, station, volume(mass, density)));
         }
     }
     return true;

@@ -11,8 +11,9 @@ namespace derivean::world {
 struct WorldGrid;
 
 // Sector zero follows the transverse axis. Positive angles turn towards strike.
-[[nodiscard]] LavaLobe lavaLobe(const MaterialFrame& frame, double referenceRadiusMeters, std::size_t station,
-                                double volumeCubicMeters) noexcept;
+[[nodiscard]] Vector3Double lavaStationDirection(const MaterialFrame& frame, double referenceRadiusMeters,
+                                                 std::size_t station) noexcept;
+[[nodiscard]] LavaLobe lavaLobe(const MaterialFrame& frame, std::size_t station, double volumeCubicMeters) noexcept;
 
 [[nodiscard]] bool indexLava(LavaRelief& relief, const WorldGrid& grid, std::span<double> volumesCubicMeters);
 

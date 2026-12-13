@@ -4,7 +4,7 @@
 #include "world-grid/fn/Panel.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-lava-balance/fn/DistributeLava.hpp"
-#include "world-lava/constant/LavaMesh.hpp"
+#include "world-lava/fn/LavaProfile.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,33 +19,12 @@ namespace {
 // Cover the same panel and inverse-projection uncertainty as TerrainHeightRange.
 constexpr double directionPadding = 8. * projectionRoundoff;
 
-double peakMeters(const LavaLobe& lobe) noexcept {
-    // Lambert azimuthal equal area (Snyder §24, 24-1). The reference area
-    // element is s ds dφ in chord distance s, giving πr²/3 for unit peak.
-    return (3. / std::numbers::pi) * lobe.volumeCubicMeters / (lobe.radiusMeters * lobe.radiusMeters);
-}
-
 std::span<const std::uint32_t> localLobes(const LavaRelief& relief, std::uint32_t cell) noexcept {
     if (relief.lobes.empty() || std::size_t{cell} + 1 >= relief.offsets.size()) {
         return {};
     }
     const auto offset = relief.offsets[cell];
     return std::span{relief.indices}.subspan(offset, relief.offsets[cell + 1] - offset);
-}
-
-void sampleLobes(const LavaRelief& relief, std::uint32_t cell, Vector3Double direction, double referenceRadiusMeters,
-                 const auto& consume) noexcept {
-    const double referenceSquared = referenceRadiusMeters * referenceRadiusMeters;
-    for (const auto index : localLobes(relief, cell)) {
-        const auto& lobe = relief.lobes[index];
-        const auto difference = subtractVectors(lobe.direction, direction);
-        const double distanceSquared = referenceSquared * computeVectorLengthSquared(difference);
-        const double radiusSquared = lobe.radiusMeters * lobe.radiusMeters;
-        if (distanceSquared < radiusSquared) {
-            const double remaining = (radiusSquared - distanceSquared) / radiusSquared;
-            consume(peakMeters(lobe) * remaining, remaining, difference, referenceSquared / radiusSquared);
-        }
-    }
 }
 
 bool reachesEdge(Vector3Double first, Vector3Double second, Vector3Double center, double reachSquared) noexcept {
@@ -108,30 +87,6 @@ void collectCells(const WorldGrid& grid, Vector3Double center, double reach, std
 
 } // namespace
 
-LavaLobe lavaLobe(const MaterialFrame& frame, double referenceRadiusMeters, std::size_t station,
-                  double volumeCubicMeters) noexcept {
-    const auto& [transverse, strike, up] = frame.axes;
-    if (station == 0) {
-        return {up, firstLavaRadiusMeters, volumeCubicMeters};
-    }
-    if (station >= lavaStations) {
-        return {};
-    }
-    const auto ring = (station - 1) / lavaSectors;
-    const auto sector = (station - 1) % lavaSectors;
-    const double radius = firstLavaRadiusMeters * (1U << ring);
-    const double chord = radius / referenceRadiusMeters;
-    if (!(chord > 0. && chord <= 2.)) {
-        return {};
-    }
-    const double angle = (2. * std::numbers::pi / lavaSectors) * sector;
-    const auto tangent = addVectors(scaleVector(transverse, std::cos(angle)), scaleVector(strike, std::sin(angle)));
-    const double cosine = 1. - .5 * chord * chord;
-    const double sine = chord * std::sqrt(1. - .25 * chord * chord);
-    return {normalizeVector(addVectors(scaleVector(up, cosine), scaleVector(tangent, sine))), radius,
-            volumeCubicMeters};
-}
-
 bool indexLava(LavaRelief& relief, const WorldGrid& grid, std::span<double> volumesCubicMeters) {
     const auto count = grid.totalCellCount;
     const auto radius = grid.planetRadiusMeters;
@@ -160,7 +115,14 @@ bool indexLava(LavaRelief& relief, const WorldGrid& grid, std::span<double> volu
         const auto& lobe = relief.lobes[index];
         if (!(std::abs(computeVectorLengthSquared(lobe.direction) - 1.) <= projectionRoundoff &&
               lobe.radiusMeters > 0. && lobe.radiusMeters <= 2. * radius && lobe.volumeCubicMeters >= 0. &&
-              std::isfinite(peakMeters(lobe)))) {
+              lobe.innerRadiusMeters >= 0. && lobe.innerRadiusMeters < lobe.radiusMeters &&
+              std::isfinite(lavaCoefficientMeters(lobe)))) {
+            return false;
+        }
+        if (lobe.innerRadiusMeters > 0. &&
+            !(lobe.radiusMeters < .01 * radius &&
+              std::abs(computeVectorLengthSquared(lobe.axis) - 1.) <= projectionRoundoff &&
+              std::abs(computeDotProduct(lobe.axis, lobe.direction)) <= projectionRoundoff)) {
             return false;
         }
         if (lobe.volumeCubicMeters == 0.) {
@@ -173,7 +135,7 @@ bool indexLava(LavaRelief& relief, const WorldGrid& grid, std::span<double> volu
         for (const auto cell : cells) {
             intersections.emplace_back(cell, index);
             ++offsets[cell];
-            maximumThickness[cell] += peakMeters(lobe);
+            maximumThickness[cell] += lavaCoefficientMeters(lobe);
             if (!std::isfinite(volumes[cell]) || !std::isfinite(maximumThickness[cell])) {
                 return false;
             }
@@ -195,10 +157,11 @@ bool indexLava(LavaRelief& relief, const WorldGrid& grid, std::span<double> volu
 double lavaThicknessMeters(const LavaRelief& relief, std::uint32_t cell, Vector3Double direction,
                            double referenceRadiusMeters) noexcept {
     double thickness = 0.;
-    sampleLobes(relief, cell, direction, referenceRadiusMeters,
-                [&](double weight, double remaining, Vector3Double, double) {
-                    thickness += weight * remaining;
-                });
+    Vector3Double unused{};
+    for (const auto index : localLobes(relief, cell)) {
+        sampleLavaLobe<false>(relief.lobes[index], direction, referenceRadiusMeters * referenceRadiusMeters, thickness,
+                              unused);
+    }
     return thickness;
 }
 
@@ -208,10 +171,11 @@ Vector3Double lavaGradient(const LavaRelief& relief, std::uint32_t cell, Vector3
         return {};
     }
     Vector3Double gradient{};
-    sampleLobes(relief, cell, direction, referenceRadiusMeters,
-                [&](double weight, double, Vector3Double difference, double squared) {
-                    gradient = addVectors(gradient, scaleVector(difference, 4. * weight * squared));
-                });
+    double unused{};
+    for (const auto index : localLobes(relief, cell)) {
+        sampleLavaLobe<true>(relief.lobes[index], direction, referenceRadiusMeters * referenceRadiusMeters, unused,
+                             gradient);
+    }
     // The derivative of position / |position| is its tangent projector
     // divided by the query radius. The reference radius only scales chords.
     return scaleVector(projectOntoTangentPlane(gradient, direction), 1. / radiusMeters);
