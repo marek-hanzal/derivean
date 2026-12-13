@@ -9,6 +9,7 @@ using Stock = Field<"stock", Quantity::componentMass, Scope::point, Origin::comm
 using Signal = Field<"signal", Quantity::componentMass, Scope::point, Origin::committed>;
 using East = Request<"east", Stock>;
 using West = Request<"west", Stock>;
+using Total = Field<"total", Quantity::requestedMass, Scope::point>;
 using Initial = Field<"initial", Quantity::requestedMass, Scope::point>;
 using Previous = Field<"previous", Quantity::requestedMass, Scope::point, Origin::previous>;
 using Next = Field<"next", Quantity::requestedMass, Scope::point>;
@@ -23,8 +24,9 @@ inline West proposeWest(const Stock& stock) {
     return {{12, 10, {stock.value.component, 2}}};
 }
 
-inline Initial combined(const Stock& stock, const West& west, const East& east) {
-    return {std::min(stock.value.kilograms, west.value.amount.kilograms + east.value.amount.kilograms)};
+inline std::tuple<Total, Initial> combined(const Stock& stock, const West& west, const East& east) {
+    const double requestedKilograms = west.value.amount.kilograms + east.value.amount.kilograms;
+    return {Total{requestedKilograms}, Initial{std::min(stock.value.kilograms, requestedKilograms)}};
 }
 
 inline Limit readLimit(const Signal& signal) {

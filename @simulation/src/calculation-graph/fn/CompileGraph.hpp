@@ -35,21 +35,25 @@ template <typename... Entries> consteval auto compile() {
     return compilation;
 }
 
-template <Name name, typename Entry> consteval bool matches() {
+template <typename Entry> consteval std::string_view operationName() {
     if constexpr (requires { Entry::identifier; }) {
-        return Entry::identifier == name.view();
+        return Entry::identifier;
     }
-    return false;
+    return {};
 }
 
-template <Name name, typename First, typename... Rest> consteval auto calculation() {
-    if constexpr (matches<name, First>()) {
-        return First::calculate;
-    } else if constexpr (sizeof...(Rest) > 0) {
-        return calculation<name, Rest...>();
-    } else {
-        static_assert(matches<name, First>(), "Operation missing from this graph");
+template <typename... Entries> consteval std::size_t entryIndex(std::string_view name) {
+    constexpr std::array<std::string_view, sizeof...(Entries)> names{operationName<Entries>()...};
+    return static_cast<std::size_t>(std::ranges::find(names, name) - names.begin());
+}
+
+template <typename Operation> consteval auto outputIndices(const auto& plan) {
+    constexpr auto ports = describe(Operation{}).outputs;
+    std::array<std::uint32_t, ports.size()> indices{};
+    for (std::size_t index = 0; index < ports.size(); ++index) {
+        indices[index] = findField(plan, ports[index].field.name);
     }
+    return indices;
 }
 
 template <typename... Entries> inline constexpr auto compilation = compile<Entries...>();
@@ -73,9 +77,16 @@ template <typename... Entries>
 struct Graph {
     static constexpr auto plan = detail::compilation<Entries...>.plan;
 
+    template <std::size_t index>
+    using Operation =
+        std::tuple_element_t<detail::entryIndex<Entries...>(plan.nodes.at(index).name), std::tuple<Entries...>>;
+
+    template <std::size_t index> static constexpr auto outputFields = detail::outputIndices<Operation<index>>(plan);
+
     template <Name name, typename... Inputs> static constexpr auto evaluate(const Inputs&... inputs) {
-        constexpr auto operation = detail::calculation<name, Entries...>();
-        return operation(inputs...);
+        constexpr auto index = std::ranges::find(plan.nodes, name.view(), &PlannedNode::name) - plan.nodes.begin();
+        static_assert(index < plan.nodes.size(), "Operation missing from this graph");
+        return Operation<index>::calculate(inputs...);
     }
 };
 } // namespace derivean::simulation::graph
