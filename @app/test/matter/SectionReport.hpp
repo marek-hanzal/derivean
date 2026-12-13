@@ -11,6 +11,7 @@ struct SectionReport {
     std::string velocities;
     std::string bandTotals;
     std::string topTotals;
+    std::string voxelTotals;
 };
 
 [[nodiscard]] SectionReport measureSections(double depth);

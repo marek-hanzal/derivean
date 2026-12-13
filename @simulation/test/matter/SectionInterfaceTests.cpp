@@ -14,35 +14,6 @@ void checkSurface(int& failures, const MatterView& view, SectionPlane plane, boo
                           "m2");
     requireSimulationNear(failures, "lower material across interface", componentArea(full, 1), expectedSecond, 1e-13,
                           "m2");
-    double first = 0;
-    double second = 0;
-    for (int column = 0; column < 8; ++column) {
-        for (int row = 0; row < 8; ++row) {
-            const SectionCoordinate lower{column / 8.0, row / 8.0};
-            const SectionCoordinate upper{(column + 1) / 8.0, (row + 1) / 8.0};
-            const auto part = clipSection(full, lower, upper).value();
-            requireSimulationCondition(failures,
-                                       part.fields == full.fields && part.plane.originMeters == plane.originMeters,
-                                       "tile retains source revision and coordinates");
-            for (const auto& patch : part.patches) {
-                for (const auto vertex : patch.polygon) {
-                    requireSimulationCondition(
-                        failures,
-                        vertex.horizontal >= lower.horizontal && vertex.horizontal <= upper.horizontal &&
-                            vertex.vertical >= lower.vertical && vertex.vertical <= upper.vertical,
-                        "clipped vertex stays in tile");
-                }
-            }
-            const double upperArea = componentArea(part, 0);
-            const double lowerArea = componentArea(part, 1);
-            first += upperArea;
-            second += lowerArea;
-            requireSimulationNear(failures, "tile upper material", upperArea, expectedFirst / 64, 1e-14, "m2");
-            requireSimulationNear(failures, "tile lower material", lowerArea, expectedSecond / 64, 1e-14, "m2");
-        }
-    }
-    requireSimulationNear(failures, "partitioned upper material", first, expectedFirst, 1e-13, "m2");
-    requireSimulationNear(failures, "partitioned lower material", second, expectedSecond, 1e-13, "m2");
 }
 
 void checkBothDirections(int& failures, const MatterView& view, double left, double bottom, double rise, bool exposed) {
@@ -91,11 +62,6 @@ void checkFreeSurface(int& failures) {
         layout.cellWidthMeters = width;
         checkBothDirections(failures, rebuildIndex(current, layout).value(), 0, 0.11, 0.14 - 0.11, true);
     }
-    const auto full = readSection(current, frontSection(1, 0)).value();
-    requireSimulationCondition(failures,
-                               !clipSection(full, {0, 0}, {1, 0}) && !clipSection(full, {-1, 0}, {1, 1}) &&
-                                   !clipSection(full, {0, 0}, {1, 2}) && !clipSection({}, {0, 0}, {1, 1}),
-                               "reject invalid section windows and absent state");
 }
 
 void checkAdjacentFaces(int& failures) {
@@ -141,14 +107,6 @@ void checkAdjacentFaces(int& failures) {
             const auto full = readSection(view, {{0, 0, 0.5}, {1, 0, 0.25}, {0, 1, 0}, positive}).value();
             requireSimulationNear(failures, "four adjacent pieces", componentArea(full, 0) + componentArea(full, 1),
                                   4 * area, 1e-14, "m2");
-            for (int column : {0, 1}) {
-                for (int row : {10, 11}) {
-                    const auto tile =
-                        clipSection(full, {column / 12., row / 12.}, {(column + 1) / 12., (row + 1) / 12.}).value();
-                    requireSimulationNear(failures, "each shared piece counted once",
-                                          componentArea(tile, 0) + componentArea(tile, 1), area, 1e-14, "m2");
-                }
-            }
         }
         std::ranges::reverse(pieces);
     }

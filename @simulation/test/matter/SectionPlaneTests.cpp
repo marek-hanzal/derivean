@@ -23,16 +23,6 @@ void checkObliqueCut(int& failures, const MatterView& view, double displacement,
                                   "area fraction");
             requireSimulationNear(failures, "two-axis tilt A", componentArea(full, 0) / area, 1 - expectedBelow, 1e-13,
                                   "area fraction");
-            double tiled = 0;
-            for (int column = 0; column < 8; ++column) {
-                for (int row = 0; row < 8; ++row) {
-                    const auto tile =
-                        clipSection(full, {column / 8., row / 8.}, {(column + 1) / 8., (row + 1) / 8.}).value();
-                    tiled += componentArea(tile, 1);
-                }
-            }
-            requireSimulationNear(failures, "two-axis tilt tiled B", tiled / area, expectedBelow, 1e-13,
-                                  "area fraction");
         }
     }
 }
@@ -181,7 +171,7 @@ int runSectionPlaneTests() {
             checkObliqueCut(failures, rebuilt, -0x1p-53, 1.0 / 112);
         }
     }
-    for (int pieces : {1, 8, 16}) {
+    for (int pieces : {1, 4, 16}) {
         checkSubdivision(failures, pieces);
     }
     return failures;

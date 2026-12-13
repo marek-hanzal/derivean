@@ -52,7 +52,7 @@ bool drawSection(ui::InterfaceRenderBackend& backend, const world::SectionReadin
     return true;
 }
 
-// Independent interior witnesses, away from grid lines and triangle edges. The two
+// Independent interior witnesses, away from triangle edges. The two
 // fixtures have the same front and mid-plane profiles. Allow one channel step for UNORM conversion.
 bool checkWitnessPixels(SDL_Surface* pixels) {
     const auto matches = [&](int column, int row, int red, int green, int blue) {

@@ -53,7 +53,11 @@ SectionReport measureSections(double depth) {
                 totals.occupiedCubicMeters, totals.queryCubicMeters, totalMassKilograms(totals),
                 totals.internalEnergyJoules, totals.momentumKilogramMetersPerSecond.coordinateZ,
                 middle.material ? "occupied" : "empty");
-    const auto frontReading = sectionAfterRebuild(band, frontSection(2, 0));
+    const auto voxel = readVolume(band, controlVoxel).value();
+    const auto firstMass = voxel.components.at(0).kilograms;
+    const auto secondMass = voxel.components.at(1).kilograms;
+    std::printf("Voxel %.3f m | %.9f m3, A %.6f kg, B %.6f kg\n", controlVoxelEdgeMeters, voxel.occupiedCubicMeters,
+                firstMass, secondMass);
     double totalFront = 0;
     double totalTop = 0;
     for (double left : {0.0, 1.0}) {
@@ -65,19 +69,10 @@ SectionReport measureSections(double depth) {
                 occupied += contribution.occupiedCubicMeters;
             }
         }
-        double front = 0;
-        for (int row = 0; row < 8; ++row) {
-            for (int column = 0; column < 8; ++column) {
-                const double horizontal = left / 2 + column / 16.0;
-                const double vertical = row / 8.0;
-                const auto tile =
-                    clipSection(frontReading, {horizontal, vertical}, {horizontal + 1.0 / 16, vertical + 1.0 / 8})
-                        .value();
-                front += componentArea(tile, 1);
-            }
-        }
+        const auto face = sectionAfterRebuild(band, {{left, 0, 0}, {1, 0, 0}, {0, 0, 1}, false});
+        const double front = componentArea(face, 1);
         const double top = componentArea(readSection(band, {{left, 0, 1}, {1, 0, 0}, {0, 1, 0}, false}).value(), 1);
-        std::printf("Cube %.0f | center %c, B %.6f m3, front 8 x 8 %.6f m2, top %.6f m2\n", left + 1,
+        std::printf("Cube %.0f | center %c, B %.6f m3, front %.6f m2, top %.6f m2\n", left + 1,
                     world::pointComponents(*sample.fields, sample.material.value().point).front().component == 0 ? 'A'
                                                                                                                  : 'B',
                     occupied, front, top);
@@ -89,8 +84,10 @@ SectionReport measureSections(double depth) {
             std::format("A {:.0f} kg    B {:.0f} kg    {:.1f} MJ", totals.components.at(0).kilograms,
                         totals.components.at(1).kilograms, totals.internalEnergyJoules / 1e6),
             std::format("Dole {:+.1f} m/s    Nahoře {:+.1f} m/s", speed(0.125), speed(0.875)),
-            std::format("Čelní plocha B z dílků 8 × 8     {:.3f} m²", totalFront),
-            std::format("Horní plocha B     {:.3f} m²", totalTop)};
+            std::format("Čelní plocha B     {:.3f} m²", totalFront),
+            std::format("Horní plocha B     {:.3f} m²", totalTop),
+            std::format("Voxel {:.1f} cm    A {:.6f} kg    B {:.6f} kg", controlVoxelEdgeMeters * 100, firstMass,
+                        secondMass)};
 }
 
 void measureIndex() {

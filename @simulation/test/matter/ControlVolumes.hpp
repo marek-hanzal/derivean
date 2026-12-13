@@ -8,6 +8,9 @@
 #include <array>
 
 namespace derivean::simulation::test {
+inline constexpr double controlVoxelEdgeMeters = 0.125;
+inline constexpr world::SpaceBox controlVoxel{{0, 0, 0},
+                                              {controlVoxelEdgeMeters, controlVoxelEdgeMeters, controlVoxelEdgeMeters}};
 inline constexpr world::SpaceBox unitCube{{0, 0, 0}, {1, 1, 1}};
 inline constexpr world::SpatialLayout controlLayout{{{-1, -1, -1}, {3, 2, 2}}, 0.5, 50000};
 using ControlPoints = std::vector<world::MaterialPointInput>;

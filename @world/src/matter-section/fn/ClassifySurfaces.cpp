@@ -1,6 +1,7 @@
 #include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-section/fn/ResolveContacts.hpp"
+#include "matter-section/fn/SectionPassages.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include <algorithm>
 #include <cmath>
@@ -9,12 +10,10 @@
 #include <unordered_set>
 
 namespace derivean::world {
-namespace {
-using Face = std::array<Vector3Double, 3>;
 constexpr std::array coordinates{&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ};
 
-std::optional<Face> coplanarFace(const Face& reference, const MaterialVolume& volume) {
-    Face face;
+std::optional<FaceCorners> coplanarFace(const FaceCorners& reference, const MaterialVolume& volume) {
+    FaceCorners face;
     std::size_t count = 0;
     for (auto vertex : volume.cornersMeters) {
         if (std::ranges::find(reference, vertex) != reference.end() ||
@@ -29,6 +28,7 @@ std::optional<Face> coplanarFace(const Face& reference, const MaterialVolume& vo
     return std::nullopt;
 }
 
+namespace {
 bool sharedLength(Vector3Double first, Vector3Double second, Vector3Double start, Vector3Double end) {
     for (auto coordinate : coordinates) {
         if (first.*coordinate != second.*coordinate) {
@@ -43,7 +43,7 @@ bool sharedLength(Vector3Double first, Vector3Double second, Vector3Double start
 // A supporting edge separates two coplanar triangles if the other triangle
 // lies entirely outside and touches at most one point. Include partial edges
 // at a T-junction even when neither endpoint is a common vertex.
-bool separates(const Face& face, const Face& other, Vector3Double normal) {
+bool separates(const FaceCorners& face, const FaceCorners& other, Vector3Double normal) {
     for (std::size_t index = 0; index < 3; ++index) {
         const auto first = face[index];
         const auto second = face[(index + 1) % 3];
@@ -74,7 +74,7 @@ bool separates(const Face& face, const Face& other, Vector3Double normal) {
     return false;
 }
 
-bool connected(const Face& face, const Face& other, Vector3Double normal) {
+bool connected(const FaceCorners& face, const FaceCorners& other, Vector3Double normal) {
     if (std::ranges::count_if(face, [&](Vector3Double vertex) {
             return std::ranges::find(other, vertex) != other.end();
         }) >= 2) {
@@ -83,7 +83,9 @@ bool connected(const Face& face, const Face& other, Vector3Double normal) {
     return !separates(face, other, normal) && !separates(other, face, normal);
 }
 
-SpaceBox closedBounds(const Face& face, SpaceBox coverage) {
+} // namespace
+
+SpaceBox closedFaceBounds(const FaceCorners& face, SpaceBox coverage) {
     // The index normally excludes upper boundaries. Include owners on
     // either side of the triangle's bounding box for this adjacency query.
     auto bounds = volumeBounds({{face[0], face[1], face[2], face[0]}});
@@ -95,7 +97,6 @@ SpaceBox closedBounds(const Face& face, SpaceBox coverage) {
     }
     return bounds;
 }
-} // namespace
 
 void classifySurfaces(std::span<SectionContact> surfaces, const SectionPlane& plane, const MatterSnapshot& snapshot) {
     const auto normal = orientedAreaVector(plane.horizontalSpanMeters, plane.verticalSpanMeters);
@@ -108,11 +109,11 @@ void classifySurfaces(std::span<SectionContact> surfaces, const SectionPlane& pl
         // Traverse in world coordinates. A crop can hide the joint or the
         // extreme vertex that determines the rounding band for this plane.
         std::unordered_set<std::uint32_t> members{seed.point};
-        std::unordered_map<std::uint32_t, std::optional<Face>> examined;
+        std::unordered_map<std::uint32_t, std::optional<FaceCorners>> examined;
         corners.assign(seed.cornersMeters.begin(), seed.cornersMeters.end());
         for (std::size_t index = 0; index < corners.size(); index += 3) {
-            const Face face{corners[index], corners[index + 1], corners[index + 2]};
-            for (auto point : candidates(snapshot, closedBounds(face, snapshot.layout.coverage))) {
+            const FaceCorners face{corners[index], corners[index + 1], corners[index + 2]};
+            for (auto point : candidates(snapshot, closedFaceBounds(face, snapshot.layout.coverage))) {
                 if (members.contains(point)) {
                     continue;
                 }

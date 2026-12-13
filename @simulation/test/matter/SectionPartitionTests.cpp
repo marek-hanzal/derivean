@@ -3,59 +3,29 @@
 
 namespace derivean::simulation::test {
 namespace {
-void checkPartition(int& failures, const world::MatterView& view, const world::SectionPlane& plane,
-                    double firstFraction, double area = std::sqrt(1.0 + 0.25 * 0.25), bool firstAtLeft = true) {
-    using namespace world;
-    for (const int count : {1, 8}) {
-        const double width = 1.0 / count;
-        double first = 0;
-        double second = 0;
-        for (int column = 0; column < count; ++column) {
-            for (int row = 0; row < count; ++row) {
-                const SectionPlane tile{sectionPosition(plane, {column * width, row * width}),
-                                        scaleVector(plane.horizontalSpanMeters, width),
-                                        scaleVector(plane.verticalSpanMeters, width), plane.positiveNormalSide};
-                const auto reading = readSection(view, tile).value();
-                const double coveredFirst = componentArea(reading, 0);
-                const double coveredSecond = componentArea(reading, 1);
-                first += coveredFirst;
-                second += coveredSecond;
-                if (count > 1) {
-                    const bool forward = plane.horizontalSpanMeters.coordinateX > 0;
-                    const int physicalColumn = forward ? column : count - column - 1;
-                    // In the inclined control A is above the band. In adjacentLayers A is below.
-                    const int fromFirst = firstAtLeft ? physicalColumn : count - physicalColumn - 1;
-                    const double coveredWidth = std::clamp(firstFraction - fromFirst * width, 0.0, width);
-                    requireSimulationNear(failures, "partitioned interface tile A", coveredFirst,
-                                          area * coveredWidth * width, 1e-14, "m2");
-                    requireSimulationNear(failures, "partitioned interface tile B", coveredSecond,
-                                          area * (width - coveredWidth) * width, 1e-14, "m2");
-                }
-            }
-        }
-        requireSimulationNear(failures, "partitioned interface total A", first, area * firstFraction, 1e-13, "m2");
-        requireSimulationNear(failures, "partitioned interface total B", second, area * (1 - firstFraction), 1e-13,
-                              "m2");
-    }
+void checkInterface(int& failures, const world::MatterView& view, const world::SectionPlane& plane,
+                    double firstFraction, double area = std::sqrt(1.0 + 0.25 * 0.25)) {
+    const auto reading = readSection(view, plane).value();
+    requireSimulationNear(failures, "interface A", componentArea(reading, 0), area * firstFraction, 1e-13, "m2");
+    requireSimulationNear(failures, "interface B", componentArea(reading, 1), area * (1 - firstFraction), 1e-13, "m2");
 }
 
-void checkCrossing(int& failures, const world::MatterView& view, double left, double height, double firstFraction,
-                   bool firstAtLeft) {
+void checkCrossing(int& failures, const world::MatterView& view, double left, double height, double firstFraction) {
     constexpr double change = 0x1p-48;
     constexpr double slope = 0.25 + change;
     const double area = std::hypot(1.0, slope);
     for (bool positive : {false, true}) {
         const world::SectionPlane forward{{left, 0, height - change / 2}, {1, 0, slope}, {0, 1, 0}, positive};
         const world::SectionPlane reverse{sectionPosition(forward, {1, 1}), {-1, 0, -slope}, {0, -1, 0}, positive};
-        checkPartition(failures, view, forward, firstFraction, area, firstAtLeft);
-        checkPartition(failures, view, reverse, firstFraction, area, firstAtLeft);
+        checkInterface(failures, view, forward, firstFraction, area);
+        checkInterface(failures, view, reverse, firstFraction, area);
     }
 }
 
 void checkUpperInterface(int& failures, const world::MatterView& view) {
     // The stored left corner is one unit of 2^-54 below 0.4. The cut starts
     // 31 units below the face and ends 32 above it. A covers the last 32/63.
-    checkCrossing(failures, view, 1, 0.4, 32.0 / 63, false);
+    checkCrossing(failures, view, 1, 0.4, 32.0 / 63);
     // The two rounded upper faces can lie on different sides of the contact
     // tolerance. Joining the rectangles must preserve both individual answers.
     for (int steps : {4, -5}) {
@@ -74,20 +44,19 @@ void checkUpperInterface(int& failures, const world::MatterView& view) {
     for (double displacement : {-0x1p-40, 0.0, 0x1p-40}) {
         for (bool positive : {false, true}) {
             const bool above = displacement == 0 ? positive : displacement > 0;
-            checkPartition(failures, view, {{1, 0, 0.4 + displacement}, {1, 0, 0.25}, {0, 1, 0}, positive}, above);
-            checkPartition(failures, view, {{2, 1, 0.65 + displacement}, {-1, 0, -0.25}, {0, -1, 0}, positive}, above);
+            checkInterface(failures, view, {{1, 0, 0.4 + displacement}, {1, 0, 0.25}, {0, 1, 0}, positive}, above);
+            checkInterface(failures, view, {{2, 1, 0.65 + displacement}, {-1, 0, -0.25}, {0, -1, 0}, positive}, above);
         }
     }
     // Crossing a binary64 exponent boundary changes the spacing of the Z coordinates.
-    // These translated origins produce the same rounded far corner for every tile.
     for (const int steps : {-33, -17, -15, 15, 17, 33}) {
         const double height = 0.4 + std::ldexp(static_cast<double>(steps), -54);
         for (bool positive : {false, true}) {
             const world::SectionPlane plane{{1, 0, height}, {1, 0, 0.25}, {0, 1, 0}, positive};
             const auto corner = world::sectionPosition(plane, {1, 1});
             const bool above = steps > 0;
-            checkPartition(failures, view, plane, above);
-            checkPartition(failures, view, {corner, {-1, 0, -0.25}, {0, -1, 0}, positive}, above);
+            checkInterface(failures, view, plane, above);
+            checkInterface(failures, view, {corner, {-1, 0, -0.25}, {0, -1, 0}, positive}, above);
         }
     }
 }
@@ -123,16 +92,16 @@ void checkThirds(int& failures, const world::MatterView& view) {
     for (double offset : {-0x1p-49, -0x1p-50, 0.0, 0x1p-50, 0x1p-49}) {
         for (bool positive : {false, true}) {
             const bool below = std::abs(offset) <= 0x1p-50 ? !positive : offset < 0;
-            checkPartition(failures, view, {{0, 0, -0.25 + offset}, {1.5, 0, 0.5}, {0, 1, 0}, positive}, below,
+            checkInterface(failures, view, {{0, 0, -0.25 + offset}, {1.5, 0, 0.5}, {0, 1, 0}, positive}, below,
                            std::sqrt(2.5));
-            checkPartition(failures, view, {{1.5, 1, 0.25 + offset}, {-1.5, 0, -0.5}, {0, -1, 0}, positive}, below,
+            checkInterface(failures, view, {{1.5, 1, 0.25 + offset}, {-1.5, 0, -0.5}, {0, -1, 0}, positive}, below,
                            std::sqrt(2.5));
         }
     }
 }
 
 void checkTranslatedThirds(int& failures) {
-    // At large coordinates the rounding of a tile origin depends on its absolute
+    // At large coordinates the rounding of a section origin depends on its absolute
     // position even if the supporting plane passes nearly through zero.
     for (double left : {-6371000.0, -33.0, 0.0, 32.0, 6371000.0}) {
         const double height = left / 3;
@@ -159,8 +128,8 @@ void checkTranslatedThirds(int& failures) {
             const auto view = rebuildIndex(current, layout).value();
             for (bool positive : {false, true}) {
                 const double area = std::hypot(1.0, rise);
-                checkPartition(failures, view, {translation, {1, 0, rise}, {0, 1, 0}, positive}, !positive, area);
-                checkPartition(failures, view, {{left + 1, 1, height + rise}, {-1, 0, -rise}, {0, -1, 0}, positive},
+                checkInterface(failures, view, {translation, {1, 0, rise}, {0, 1, 0}, positive}, !positive, area);
+                checkInterface(failures, view, {{left + 1, 1, height + rise}, {-1, 0, -rise}, {0, -1, 0}, positive},
                                !positive, area);
             }
         }
@@ -173,7 +142,7 @@ double nearCellBoundary(double horizontal) {
 
 void checkSmallSlopes(int& failures, const world::MatterView& view) {
     for (bool positive : {false, true}) {
-        checkPartition(failures, view, {{0, 0, 0.25 + 0x1p-53}, {1, 0, 0}, {0, 1, 0}, positive}, !positive, 1);
+        checkInterface(failures, view, {{0, 0, 0.25 + 0x1p-53}, {1, 0, 0}, {0, 1, 0}, positive}, !positive, 1);
     }
 }
 
@@ -182,12 +151,12 @@ void checkCellBoundary(int& failures, const world::MatterView& view) {
     // The thin tilted rectangle can lie entirely in the next one within the contact band.
     for (double offset : {0x1p-51, 0x1p-50, 0x1p-48}) {
         for (bool positive : {false, true}) {
-            // Three epsilons over one metre plus half a spacing at Z=0.5
+            // The three-epsilon allowance over one metre
             // covers 2^-51 m. At 2^-50 m the section is inside the upper layer.
             const bool below = offset == 0x1p-51 && !positive;
-            checkPartition(failures, view, {{0, 0, nearCellBoundary(0) + offset}, {1, 0, 0x1p-50}, {0, 1, 0}, positive},
+            checkInterface(failures, view, {{0, 0, nearCellBoundary(0) + offset}, {1, 0, 0x1p-50}, {0, 1, 0}, positive},
                            below, 1);
-            checkPartition(failures, view,
+            checkInterface(failures, view,
                            {{1, 1, nearCellBoundary(1) + offset}, {-1, 0, -0x1p-50}, {0, -1, 0}, positive}, below, 1);
         }
     }
@@ -198,7 +167,7 @@ void checkUnequalFaces(int& failures, const world::MatterView& view) {
     for (double offset : {-0x1.8p-50, 0.0, 0x1.8p-50}) {
         for (bool positive : {false, true}) {
             const bool below = offset == 0 ? !positive : offset < 0;
-            checkPartition(failures, view, {{0, 0, offset}, {2, 0, 0.5}, {0, 1, 0}, positive}, below, std::sqrt(4.25));
+            checkInterface(failures, view, {{0, 0, offset}, {2, 0, 0.5}, {0, 1, 0}, positive}, below, std::sqrt(4.25));
         }
     }
 }
@@ -231,7 +200,7 @@ int runSectionPartitionTests() {
                              return horizontal / 4;
                          }),
           [](int& failureCount, const world::MatterView& view) {
-              checkCrossing(failureCount, view, 0, 0, 0.5, true);
+              checkCrossing(failureCount, view, 0, 0, 0.5);
           });
     checkTranslatedThirds(failures);
     check(adjacentLayers(1.5, 1,

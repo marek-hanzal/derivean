@@ -3,43 +3,10 @@
 
 namespace derivean::simulation::test {
 namespace {
-// Independent integral of the length below a line clipped to a horizontal strip.
-double expectedTile(double left, double bottom, double side) {
-    const auto primitive = [](double horizontal, double start, double height) {
-        const double excess = std::max(0.0, start + 0.25 * horizontal - height);
-        return 2 * excess * excess;
-    };
-    const auto below = [&](double start) {
-        const auto integral = [&](double height) {
-            return primitive(left + side, start, height) - primitive(left, start, height);
-        };
-        return integral(bottom) - integral(bottom + side);
-    };
-    return below(0.15) - below(0.10);
-}
-
 void checkWall(int& failures, const world::MatterView& view, double left) {
-    constexpr double side = 0.125;
-    const auto wall = readSection(view, frontSection(2, 0)).value();
-    double areaFirst = 0;
-    double areaSecond = 0;
-    for (int column = 0; column < 8; ++column) {
-        for (int row = 0; row < 8; ++row) {
-            const double start = left + column * side;
-            const double bottom = row * side;
-            const auto tile = clipSection(wall, {start / 2, bottom}, {(start + side) / 2, bottom + side}).value();
-            const auto first = componentArea(tile, 0);
-            const auto second = componentArea(tile, 1);
-            areaFirst += first;
-            areaSecond += second;
-            requireSimulationNear(failures, "minority coverage per tile", second, expectedTile(start, bottom, side),
-                                  1e-14, "m2");
-            requireSimulationNear(failures, "tile closure", first + second, side * side, 1e-14, "m2");
-            requireSimulationCondition(failures, second < first, "B is never dominant in a tile");
-        }
-    }
-    requireSimulationNear(failures, "wall A", areaFirst, 0.95, 1e-13, "m2");
-    requireSimulationNear(failures, "wall B", areaSecond, 0.05, 1e-13, "m2");
+    const auto wall = readSection(view, {{left, 0, 0}, {1, 0, 0}, {0, 0, 1}, false}).value();
+    requireSimulationNear(failures, "wall A", componentArea(wall, 0), 0.95, 1e-13, "m2");
+    requireSimulationNear(failures, "wall B", componentArea(wall, 1), 0.05, 1e-13, "m2");
     const auto top = readSection(view, {{left, 0, 1}, {1, 0, 0}, {0, 1, 0}, false}).value();
     requireSimulationNear(failures, "top A", componentArea(top, 0), 1, 1e-13, "m2");
     requireSimulationNear(failures, "top B", componentArea(top, 1), 0, 1e-13, "m2");

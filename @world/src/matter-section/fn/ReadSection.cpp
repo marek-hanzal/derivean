@@ -3,6 +3,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-section/fn/ResolveContacts.hpp"
 #include "matter-section/fn/SectionClipping.hpp"
+#include "matter-section/fn/SectionPassages.hpp"
 #include <algorithm>
 #include <limits>
 
@@ -10,6 +11,18 @@ namespace derivean::world {
 Vector3Double sectionPosition(const SectionPlane& plane, SectionCoordinate coordinate) {
     return addVectors(plane.originMeters, addVectors(scaleVector(plane.horizontalSpanMeters, coordinate.horizontal),
                                                      scaleVector(plane.verticalSpanMeters, coordinate.vertical)));
+}
+
+Vector3Double sectionDirection(Vector3Double normal, bool positive) {
+    auto axis = &Vector3Double::coordinateX;
+    for (auto component : {&Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
+        if (std::abs(normal.*component) > std::abs(normal.*axis)) {
+            axis = component;
+        }
+    }
+    Vector3Double movement{};
+    movement.*axis = ((normal.*axis > 0) == positive) ? 1 : -1;
+    return movement;
 }
 
 namespace {
@@ -74,18 +87,6 @@ double sectionMargin(SpaceBox bounds, SpaceBox coverage) {
 }
 
 using Constraints = std::array<SectionInequality, 4>;
-
-Vector3Double sectionDirection(Vector3Double normal, bool positive) {
-    auto axis = &Vector3Double::coordinateX;
-    for (auto component : {&Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
-        if (std::abs(normal.*component) > std::abs(normal.*axis)) {
-            axis = component;
-        }
-    }
-    Vector3Double movement{};
-    movement.*axis = ((normal.*axis > 0) == positive) ? 1 : -1;
-    return movement;
-}
 
 SectionContact projectContact(const Constraints& constraints, std::uint32_t point, std::size_t face,
                               const BoundaryPlane& boundary) {

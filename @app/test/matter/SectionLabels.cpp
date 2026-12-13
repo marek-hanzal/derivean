@@ -35,18 +35,13 @@ std::string sectionLabels(const SectionReport& report) {
     text(580, 199, "panel", "Šikmá vrstva");
     for (const int left : {104, 580}) {
         const int width = left == 104 ? 392 : 784;
-        for (int column = 0; column <= width / 49; ++column) {
-            const int horizontal = left + column * 49;
-            strip(horizontal, 254, 1, 392, column == 8 && width > 392 ? "#193135" : "#16353b65");
-            if (column % 4 == 0) {
-                text(horizontal - 13, 658, "number", std::format("{:.1f}", column / 8.0));
-            }
+        for (int horizontal = 0; horizontal <= width; horizontal += 196) {
+            strip(left + horizontal, 646, 1, 6, "#637c84");
+            text(left + horizontal - 13, 658, "number", std::format("{:.1f}", horizontal / 392.0));
         }
-        for (int row = 0; row <= 8; ++row) {
-            strip(left, 254 + row * 49, width, 1, "#16353b65");
-            if (row % 2 == 0) {
-                text(left - 56, 243 + row * 49, "number", std::format("{:.2f}", 1.0 - row / 8.0));
-            }
+        for (int vertical = 0; vertical <= 392; vertical += 98) {
+            strip(left - 7, 254 + vertical, 7, 1, "#637c84");
+            text(left - 56, 243 + vertical, "number", std::format("{:.2f}", 1.0 - vertical / 392.0));
         }
     }
     text(104, 716, "", report.layerTotals);
@@ -55,7 +50,7 @@ std::string sectionLabels(const SectionReport& report) {
     text(580, 754, "small", report.topTotals);
     strip(64, 818, 1312, 1, "#30404c");
     text(64, 843, "small", "Osy v metrech     /     X vodorovně, Z svisle     /     Tmavá plocha je prázdný prostor.");
-    text(1158, 843, "number", "1 dílek = 12.5 cm");
+    text(856, 843, "number", report.voxelTotals);
     return document + "</body></rml>";
 }
 } // namespace derivean::application::test

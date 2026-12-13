@@ -21,6 +21,7 @@ int runSpatialIndexTests();
 int runSectionPartitionTests();
 int runSectionInterfaceTests();
 int runSectionJunctionTests();
+int runVoxelQueryTests();
 int runSectionPlaneTests();
 int runSectionStackTests();
 int runSectionGapTests();
@@ -60,6 +61,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "spatialIndex", .integration = runSpatialIndexTests},
     {.name = "sectionInterface", .integration = runSectionInterfaceTests},
     {.name = "sectionJunction", .integration = runSectionJunctionTests},
+    {.name = "voxelQuery", .integration = runVoxelQueryTests},
     {.name = "sectionPlane", .integration = runSectionPlaneTests},
     {.name = "sectionStack", .integration = runSectionStackTests},
     {.name = "sectionGap", .integration = runSectionGapTests},

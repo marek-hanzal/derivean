@@ -190,6 +190,18 @@ SectionInequality scaledInequality(const ExactVector& coefficients, const Intege
 }
 } // namespace
 
+SectionInequality projectedEdge(const std::array<Vector3Double, 3>& face, std::size_t index, Vector3Double origin,
+                                Vector3Double horizontal, Vector3Double vertical, Vector3Double movement) {
+    const auto first = face[index], second = face[(index + 1) % 3], third = face[(index + 2) % 3];
+    const int exponent = commonExponent({first, second, third, origin, horizontal, vertical, movement});
+    const auto normal =
+        exactNormal(relativePosition(second, first, exponent), relativePosition(movement, {}, exponent));
+    const auto value = [&](Vector3Double end, Vector3Double start = {}) {
+        return projection(normal, relativePosition(end, start, exponent));
+    };
+    return scaledInequality({value(origin, first), value(horizontal), value(vertical)}, 0, value(third, first).sign());
+}
+
 SectionInequality preciseSectionInequality(const BoundaryPlane& boundary, Vector3Double origin,
                                            Vector3Double horizontal, Vector3Double vertical, Vector3Double movement) {
     const auto& face = boundary.cornersMeters;

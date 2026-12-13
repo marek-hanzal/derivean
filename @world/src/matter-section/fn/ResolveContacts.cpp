@@ -1,6 +1,7 @@
 #include "matter-section/fn/ResolveContacts.hpp"
 #include "material-geometry/fn/Orientation.hpp"
 #include "matter-section/fn/SectionClipping.hpp"
+#include "matter-section/fn/SectionPassages.hpp"
 
 namespace derivean::world {
 namespace {
@@ -27,38 +28,18 @@ void extractRegion(std::vector<SectionPatch>& patches, std::vector<SectionPatch>
     patches.swap(retained);
 }
 
-// Near the edge of a triangular face the displaced cut can pass through
-// the adjoining tetrahedron. Require a full shared face with the opposite
-// owner. A common vertex on its own does not rule out a real gap.
-bool adjacentVolume(const MaterialVolume& volume, const MaterialVolume& opposite) {
-    return std::ranges::count_if(opposite.cornersMeters, [&](Vector3Double vertex) {
-               return std::ranges::find(volume.cornersMeters, vertex) != volume.cornersMeters.end();
-           }) == 3;
-}
-
 void applyInterface(SectionReading& reading, double area, const SectionContact& selected,
-                    const SectionContact& opposite, std::span<const SectionContact> surfaces) {
+                    const SectionContact& opposite, std::span<const SectionContact> surfaces,
+                    const MatterSnapshot& snapshot, SectionPassages& passages) {
     std::array<SectionInequality, 6> edges;
     std::ranges::copy(selected.edges, edges.begin());
     std::ranges::copy(opposite.edges, edges.begin() + 3);
     if (sectionPolygonArea(sectionFootprint(edges)) == 0) {
         return;
     }
-    // Change the owner only where the original query actually found the
-    // opposing material. A projected footprint alone cannot fill a gap.
-    std::vector<SectionPatch> retained;
-    retained.reserve(reading.patches.size() + 1);
     std::vector<SectionPatch> replacements;
-    for (auto& patch : reading.patches) {
-        if (patch.point != selected.point &&
-            (patch.point == opposite.point ||
-             adjacentVolume(reading.fields->extents[patch.point], reading.fields->extents[opposite.point]))) {
-            splitSectionPatch(retained, replacements, patch, area, edges);
-        } else {
-            retained.push_back(std::move(patch));
-        }
-    }
-    reading.patches.swap(retained);
+    extractRegion(reading.patches, replacements, area, edges);
+    retainConnectedPatches(reading, area, replacements, opposite.point, snapshot, passages);
     for (const auto& other : surfaces) {
         if (replacements.empty()) {
             return;
@@ -84,6 +65,7 @@ void resolveContacts(SectionReading& reading, double area, std::span<SectionCont
         return;
     }
     classifySurfaces(surfaces, reading.plane, snapshot);
+    SectionPassages passages;
     for (const auto& selected : surfaces) {
         if (!selected.eligible || !selected.requestedSide || selected.coincident) {
             continue;
@@ -91,7 +73,7 @@ void resolveContacts(SectionReading& reading, double area, std::span<SectionCont
         for (const auto& opposite : surfaces) {
             if (opposite.eligible && !opposite.requestedSide && selected.group == opposite.group &&
                 overlapping(selected, opposite)) {
-                applyInterface(reading, area, selected, opposite, surfaces);
+                applyInterface(reading, area, selected, opposite, surfaces, snapshot, passages);
             }
         }
     }

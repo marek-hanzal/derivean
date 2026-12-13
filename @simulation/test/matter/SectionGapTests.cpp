@@ -46,29 +46,16 @@ void checkSeparated(int& failures, const ControlPoints& points, world::SectionPl
         auto layout = controlLayout;
         layout.cellWidthMeters = spacing;
         const auto view = rebuildIndex(current, layout).value();
-        for (int count : {1, 8}) {
-            const double width = 1.0 / count;
-            double first = 0;
-            double second = 0;
-            for (int column = 0; column < count; ++column) {
-                for (int row = 0; row < count; ++row) {
-                    const auto origin = sectionPosition(plane, {column * width, row * width});
-                    const auto across = scaleVector(plane.horizontalSpanMeters, width);
-                    const auto vertical = scaleVector(plane.verticalSpanMeters, width);
-                    const auto reading =
-                        readSection(view, {origin, across, vertical, plane.positiveNormalSide}).value();
-                    first += componentArea(reading, 0);
-                    second += componentArea(reading, 1);
-                }
-            }
-            requireSimulationNear(failures, "separated faces A", first, area * firstFraction, 1e-13, "m2");
-            requireSimulationNear(failures, "separated faces B", second, area * secondFraction, 1e-13, "m2");
-        }
+        const auto reading = readSection(view, plane).value();
+        requireSimulationNear(failures, "separated faces A", componentArea(reading, 0), area * firstFraction, 1e-13,
+                              "m2");
+        requireSimulationNear(failures, "separated faces B", componentArea(reading, 1), area * secondFraction, 1e-13,
+                              "m2");
     }
 }
 
 void checkSmallRectangle(int& failures) {
-    // All corners are exactly representable. The smaller tiles must retain
+    // All corners are exactly representable. The small rectangle must retain
     // the same one-metre face scale for the distance test.
     ControlPoints points;
     const auto surface = [](double horizontal) {
@@ -202,7 +189,7 @@ int runSectionGapTests() {
     checkWedge(failures, 0, 0.25, 0x1p-50, 0x1p-52, 0.25);
     checkWedge(failures, 0.25, 0.125, 0x1p-51, 0x1.8p-51, 1);
     // The full face departs beyond the contact band at its right edge.
-    // Even the leftmost tile must therefore use its real intersection.
+    // The full cut must retain the real intersection.
     const auto height = [](double horizontal) {
         return 0.25 + 0.125 * horizontal;
     };
