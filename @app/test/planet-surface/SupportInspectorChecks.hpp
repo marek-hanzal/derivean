@@ -5,6 +5,7 @@
 #include "planet-surface/schema/PlanetSurfaceSessionState.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
+#include "world-archive/service/BlockStore.hpp"
 
 #include <RmlUi/Core/Core.h>
 #include <chrono>
@@ -134,7 +135,8 @@ bool verifySupportInspector(ui::DiagnosticHud& inspector, Rml::Context& context,
         if (!checkpoint) {
             return false;
         }
-        const auto stored = world::saveInventory(path, *checkpoint->materials->inventory, {}, 1);
+        const auto stored = std::make_shared<world::MaterialInventory>(
+            *world::saveInventory(path, *checkpoint->materials->inventory, {}, 1));
         auto archived = render::world::buildPlanetSurfaceMap(checkpoint->grid, 1, 1, 1, {}, stored,
                                                              checkpoint->materials->hydrostaticProfile, 750.);
         const auto show = [&](Mode mode, std::size_t cell) {
@@ -142,14 +144,18 @@ bool verifySupportInspector(ui::DiagnosticHud& inspector, Rml::Context& context,
             context.Update();
             return world::blockResidency(*stored).reads;
         };
+        // Keep the published inventory identity but point the top plane past the end of the file.
+        const auto& grid = *stored->grid;
+        const auto plane = grid.transitionIntervals + static_cast<std::uint32_t>(grid.sphericalRadiiMeters.size() - 3);
+        const std::map<world::BlockKey, std::uint64_t> offsets{{{0, plane}, std::filesystem::file_size(path)}};
+        const auto broken = std::make_shared<world::BlockStore>(world::archive::CheckpointFile(path), offsets,
+                                                                std::vector<std::size_t>{}, 1);
+        const auto original = stored->backing;
         const auto interrupted = [&](std::size_t cell) {
-            const auto backup = path.string() + ".backup";
-            std::filesystem::copy_file(path, backup);
-            std::filesystem::resize_file(path, 0);
+            stored->backing = broken;
             show(Mode::Temperature, cell);
             const auto failure = text("probe-shell-thickness");
-            std::filesystem::copy_file(backup, path, std::filesystem::copy_options::overwrite_existing);
-            std::filesystem::remove(backup);
+            stored->backing = original;
             show(Mode::Temperature, 0);
             const auto recovered = text("probe-shell-thickness");
             if (failure != "Read failed" || recovered != "0 km") {
