@@ -1,10 +1,10 @@
 #include "counterflow-heat/fn/TransportCounterflowHeat.hpp"
 
+#include "counterflow-heat/fn/BoundEnergy.hpp"
 #include "counterflow-heat/fn/PairedHeat.hpp"
 #include "mantle-flow/schema/MantleFlow.hpp"
 #include "mantle-transport/schema/MantleNetwork.hpp"
 #include "mantle-transport/schema/MantleWorkspace.hpp"
-#include "world-flux/fn/PreparedProportion.hpp"
 #include "world-flux/fn/UniformTransport.hpp"
 
 #include <cmath>
@@ -16,35 +16,8 @@ namespace {
 
 using world::MaterialBalance;
 using world::QuantityCount;
-constexpr auto largest = std::numeric_limits<QuantityCount>::max();
 
-// Energy of the final mass at an opening bound, rounded into the admissible interval.
-// Equal masses need no projection. For a wide fractional product, the exact nearest
-// share is at most half a count off, so reserve one count on the safe side.
-QuantityCount boundEnergy(const MaterialBalance& source, QuantityCount mass, bool upper) {
-    if (mass == source.mass) {
-        return source.internalEnergy;
-    }
-    QuantityCount whole{};
-    if (mass > source.mass && __builtin_mul_overflow(mass / source.mass, source.internalEnergy, &whole)) {
-        return largest;
-    }
-    const auto remainder = mass < source.mass ? mass : mass % source.mass;
-    if (!remainder) {
-        return whole;
-    }
-    QuantityCount product{}, fraction{};
-    if (!__builtin_mul_overflow(source.internalEnergy, remainder, &product)) {
-        fraction = product / source.mass + (!upper && product % source.mass != 0);
-    } else {
-        const auto divisor = world::flux::prepareProportion(source.mass);
-        fraction = world::flux::proportion(source.internalEnergy, remainder, divisor) + (upper ? -1 : 1);
-    }
-    return whole + std::min(fraction, largest - whole);
-}
-
-bool collectDonors(std::span<const world::StockEdge> faces, std::span<const MaterialBalance> transfers,
-                   MantleWorkspace& workspace) {
+bool prepareStocks(MantleWorkspace& workspace) {
     auto& stocks = workspace.heatAllowances;
     stocks.resize(workspace.opening.size());
     for (std::uint32_t index = 0; index < stocks.size(); ++index) {
@@ -55,6 +28,12 @@ bool collectDonors(std::span<const world::StockEdge> faces, std::span<const Mate
         stocks[index] = {world::specificEnergyJoulesPerKilogram(opening.internalEnergy, opening.mass), index, index,
                          opening.mass, opening.internalEnergy};
     }
+    return true;
+}
+
+void collectDonors(std::span<const world::StockEdge> faces, std::span<const MaterialBalance> transfers,
+                   MantleWorkspace& workspace) {
+    auto& stocks = workspace.heatAllowances;
     // Radial transfers also consume opening stock and contribute to the
     // local range. None of the incoming energy can be spent in this step.
     for (std::size_t face = 0; face < faces.size(); ++face) {
@@ -80,20 +59,35 @@ bool collectDonors(std::span<const world::StockEdge> faces, std::span<const Mate
             receiver.maximumStock = source;
         }
     }
-    return true;
+}
+
+// Pairing depends only on the opening specific energies and admitted masses.
+// When every pair requests exactly zero, uniform transport is already final.
+bool pairCounterflows(const MantleNetwork& network, MantleWorkspace& workspace) {
+    const auto stride = network.edges.size();
+    const auto& stocks = workspace.heatAllowances;
+    workspace.counterflowJoules.resize(stride * mantleLayers);
+    bool requested = false;
+    for (std::size_t edge = 0; edge < stride; ++edge) {
+        const auto paired = counterflow::pairedHeat(edge, stride, network.faces, workspace.faceMassCounts, stocks);
+        for (std::size_t layer = 0; layer < mantleLayers; ++layer) {
+            workspace.counterflowJoules[layer * stride + edge] = paired[layer];
+            requested = requested || paired[layer] != 0.;
+        }
+    }
+    return requested;
 }
 
 void requestCorrections(const MantleNetwork& network, MantleWorkspace& workspace) {
     const auto stride = network.edges.size();
     auto& stocks = workspace.heatAllowances;
-    workspace.counterflowJoules.assign(stride * mantleLayers, 0.);
     for (std::size_t edge = 0; edge < stride; ++edge) {
-        const auto paired = counterflow::pairedHeat(edge, stride, network.faces, workspace.faceMassCounts, stocks);
         for (std::size_t layer = 0; layer < mantleLayers; ++layer) {
-            if (!paired[layer]) {
+            const auto face = layer * stride + edge;
+            const auto paired = workspace.counterflowJoules[face];
+            if (!paired) {
                 continue;
             }
-            const auto face = layer * stride + edge;
             const auto [first, second] = network.faces[face];
             const bool positive = workspace.faceMassCounts[face] > 0;
             const auto source = positive ? first : second;
@@ -105,7 +99,7 @@ void requestCorrections(const MantleNetwork& network, MantleWorkspace& workspace
             const double retained = std::min(
                 world::wholeUnits(stocks[source].retainedMass) / world::wholeUnits(workspace.opening[source].mass),
                 world::wholeUnits(stocks[target].retainedMass) / world::wholeUnits(workspace.result[target].mass));
-            const double request = paired[layer] * retained;
+            const double request = paired * retained;
             workspace.counterflowJoules[face] = request;
             stocks[request > 0. ? first : second].decreaseJoules += std::abs(request);
             stocks[request > 0. ? second : first].increaseJoules += std::abs(request);
@@ -125,9 +119,16 @@ double roundDownJoules(double joules) {
 // the uniform transfers. Share the tighter budget before rounding faces.
 // Posted heat cannot exceed the rounded-down request. A tighter inflow
 // allowance needs its own cap on the sum of those rounded withdrawals.
-bool limitDirection(double request, double allowance, QuantityCount& capacity, double& fraction) {
-    const double guard = world::internalEnergyJoules({.internalEnergy = capacity});
-    const double accepted = std::min(request, guard);
+bool limitDirection(const MaterialBalance& source, const MaterialBalance& result, bool increase, std::size_t faceCount,
+                    double request, double allowance, QuantityCount& capacity, double& fraction) {
+    double accepted = request;
+    if (counterflow::coversRequests(source, result, increase, request, faceCount)) {
+        capacity = std::numeric_limits<QuantityCount>::max();
+    } else {
+        const auto bound = counterflow::boundEnergy(source, result.mass, increase);
+        capacity = std::max<QuantityCount>(0, increase ? bound - result.internalEnergy : result.internalEnergy - bound);
+        accepted = std::min(request, world::internalEnergyJoules({.internalEnergy = capacity}));
+    }
     fraction = std::min(accepted, allowance) / request;
     return allowance >= accepted || world::quantizeHeat(roundDownJoules(allowance), capacity);
 }
@@ -138,6 +139,7 @@ bool limitDirection(double request, double allowance, QuantityCount& capacity, d
 // are convex averages of opening stocks. Subtract the uniform solution
 // in energy units below, without cancelling nearly equal total energies.
 bool limitCorrections(MantleWorkspace& workspace) {
+    const auto faceCount = workspace.counterflowJoules.size();
     for (std::size_t index = 0; index < workspace.result.size(); ++index) {
         auto& stock = workspace.heatAllowances[index];
         const auto& result = workspace.result[index];
@@ -145,18 +147,16 @@ bool limitCorrections(MantleWorkspace& workspace) {
         const double share =
             incoming <= stock.retainedMass ? 1. : world::wholeUnits(stock.retainedMass) / world::wholeUnits(incoming);
         if (stock.increaseJoules > 0.) {
-            const auto maximum = boundEnergy(workspace.opening[stock.maximumStock], result.mass, true);
-            stock.increaseCapacity = std::max<QuantityCount>(0, maximum - result.internalEnergy);
             const double allowance = stock.inflowDeficitJoules + share * stock.inflowExcessJoules;
-            if (!limitDirection(stock.increaseJoules, allowance, stock.increaseCapacity, stock.increaseFraction)) {
+            if (!limitDirection(workspace.opening[stock.maximumStock], result, true, faceCount, stock.increaseJoules,
+                                allowance, stock.increaseCapacity, stock.increaseFraction)) {
                 return false;
             }
         }
         if (stock.decreaseJoules > 0.) {
-            const auto minimum = boundEnergy(workspace.opening[stock.minimumStock], result.mass, false);
-            stock.decreaseCapacity = std::max<QuantityCount>(0, result.internalEnergy - minimum);
             const double allowance = stock.inflowExcessJoules + share * stock.inflowDeficitJoules;
-            if (!limitDirection(stock.decreaseJoules, allowance, stock.decreaseCapacity, stock.decreaseFraction)) {
+            if (!limitDirection(workspace.opening[stock.minimumStock], result, false, faceCount, stock.decreaseJoules,
+                                allowance, stock.decreaseCapacity, stock.decreaseFraction)) {
                 return false;
             }
         }
@@ -214,12 +214,15 @@ bool transportCounterflowHeat(const MantleNetwork& network, MantleWorkspace& wor
     if (network.edges.size() > network.faces.size() / mantleLayers ||
         !world::transportUniformStocks(network.faces, workspace.faceMassCounts, workspace.opening, workspace.result,
                                        &transfers) ||
-        !collectDonors(network.faces, transfers, workspace)) {
+        !prepareStocks(workspace)) {
         return false;
     }
-    requestCorrections(network, workspace);
-    if (!limitCorrections(workspace) || !postCorrections(network.faces, workspace, transfers)) {
-        return false;
+    if (pairCounterflows(network, workspace)) {
+        collectDonors(network.faces, transfers, workspace);
+        requestCorrections(network, workspace);
+        if (!limitCorrections(workspace) || !postCorrections(network.faces, workspace, transfers)) {
+            return false;
+        }
     }
     if (flow) {
         flow->transfers = std::move(transfers);
