@@ -79,7 +79,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
             "cell-volume samples the world grid at depthMeters along each surface cell center ray (km³). "
-            "cell-area shows each surface cell in km². "
+            "cell-area shows each surface cell in km². At depthMeters, material identifies the stock, "
+            "density shows mass per owner volume (kg/m³) and specific-internal-energy shows energy per mass (J/kg). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
     }
@@ -105,8 +106,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Inspect a surface cell and four neighbors. Volume geometry, faces and adjacent cells appear under "
             "volume at the selected depth. Coordinates sample the exact ray. An index samples the cell center "
             "as on the map. volume.voxel reports cube geometry, leaf intersections and exterior in cubic meters. "
-            "volume.materialProfile reports the inventory state. Unavailable means unassigned, distinct from "
-            "confirmed empty space. Solar irradiance (W/m²) and last-step energy (J/m²) precede eclipses. "
+            "volume.materialProfile reports owner portions, densityKilogramsPerCubicMeter and point "
+            "specificInternalEnergyJoulesPerKilogram. Empty has zero density and no specific energy. "
+            "Unavailable has neither. Solar irradiance (W/m²) and last-step energy (J/m²) precede eclipses. "
             "Solar energy is null when solarEnergyIntervalSeconds is null.",
             {{"depthMeters",
               {{"type", "number"},

@@ -3,6 +3,7 @@
 import math
 
 from mcp_client import discover, open_game
+from verify_planet_material_mcp import verify_material_profile
 from verify_planet_geometry_mcp import verify_grid_geometry, verify_volume_round_trip, verify_volume_slices
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
@@ -25,7 +26,8 @@ def verify_interval_energy(client):
     probe = state["probedCell"]
     cell = client.call("game_get_planet_cell", {"cellIndex": probe["gridCellIndex"]})
     assert cell[ENERGY_FIELD] == probe[ENERGY_FIELD] >= 0
-    assert cell["volume"]["materialProfile"] == probe["materialProfile"] == {"state": "unavailable"}
+    assert cell["volume"]["materialProfile"] == probe["materialProfile"]
+    verify_material_profile(cell["volume"])
     neighbor = cell["neighbors"][0]
     adjacent = client.call("game_get_planet_cell", {"cellIndex": neighbor["cellIndex"]})
     assert adjacent[ENERGY_FIELD] == neighbor[ENERGY_FIELD] >= 0
@@ -101,7 +103,8 @@ def verify_grid(client, state, seed, count):
     assert all(probed[field] == probe[field] for field in (IRRADIANCE_FIELD, ENERGY_FIELD))
     assert math.isclose(probe["gridCellAreaSquareKilometers"], probed[AREA_FIELD] * 1e-6, rel_tol=1e-15)
     assert probe["voxel"] == probed["volume"]["voxel"]
-    assert probe["materialProfile"] == probed["volume"]["materialProfile"] == {"state": "unavailable"}
+    assert probe["materialProfile"] == probed["volume"]["materialProfile"]
+    verify_material_profile(probed["volume"])
     incident = observe("game_query_planet_cells", field=IRRADIANCE_FIELD, limit=1)
     assert incident["matchingCellCount"] == count and incident["unit"] == "W/m^2"
     # The illuminated disk projects one quarter of the sphere's area. Allow summation over the full grid.

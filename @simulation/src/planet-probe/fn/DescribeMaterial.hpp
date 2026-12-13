@@ -85,18 +85,24 @@ namespace derivean::simulation::planet {
         return profile;
     }
     profile["ownerAddress"] = describeAddress(view.owner);
-    profile["ownerVolumeCubicMeters"] = world::volumeCubicMeters(*inventory.grid, view.owner) +
-                                        world::surfaceVolumeChangeCubicMeters(inventory, view.owner);
+    const double ownerVolumeCubicMeters = world::volumeCubicMeters(*inventory.grid, view.owner) +
+                                          world::surfaceVolumeChangeCubicMeters(inventory, view.owner);
+    profile["ownerVolumeCubicMeters"] = ownerVolumeCubicMeters;
     profile["scope"] = actual != requested     ? "displaced-surface"
                        : view.owner == address ? "volume"
                                                : "containing-volume";
+    double massKilograms = 0.;
     auto portions = nlohmann::json::array();
     for (std::size_t portionIndex = 0; portionIndex < view.portions.size(); ++portionIndex) {
         const auto& definition = world::definitionAt(view, portionIndex);
-        auto reading = describePortionStock(inventory, view.portions[portionIndex], definition.identity);
+        const auto& portion = view.portions[portionIndex];
+        massKilograms += world::massKilograms(portion.balance);
+        auto reading = describePortionStock(inventory, portion, definition.identity);
         reading["structure"] = definition.structure;
         portions.push_back(std::move(reading));
     }
+    // A private subdivision changes the sampled volume, never the stock or its support.
+    profile["densityKilogramsPerCubicMeter"] = massKilograms / ownerVolumeCubicMeters;
     profile["portions"] = std::move(portions);
     profile["accounting"] = describeBalanceResolution(view);
     if (const auto ownerSpecific = world::specificInternalEnergyJoulesPerKilogram(view)) {

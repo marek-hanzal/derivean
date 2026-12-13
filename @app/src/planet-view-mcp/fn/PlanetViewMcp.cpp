@@ -45,8 +45,9 @@ json planetViewProperties() {
                           "back through game_get_state.probedCell.gridCellIndex."}}},
         {"depthMeters",
          {{"type", "number"},
-          {"description", "Volume and material sample depth from the reference surface. Negative above "
-                          "it, positive toward the center."}}},
+          {"description",
+           "Volume and material sample depth from the reference surface. Negative above "
+           "it, positive toward the center. The outer interval owns each internal spherical boundary."}}},
         {"hudVisible", {{"type", "boolean"}}}};
 }
 
