@@ -142,8 +142,21 @@ bool verifySupportInspector(ui::DiagnosticHud& inspector, Rml::Context& context,
             context.Update();
             return world::blockResidency(*stored).reads;
         };
+        const auto backup = path.string() + ".backup";
+        std::filesystem::copy_file(path, backup);
+        std::filesystem::resize_file(path, 0);
+        show(Mode::Temperature, 0);
+        const auto failure = text("probe-shell-thickness");
+        std::filesystem::copy_file(backup, path, std::filesystem::copy_options::overwrite_existing);
+        std::filesystem::remove(backup);
         const auto before = world::blockResidency(*stored).reads;
         const auto probed = show(Mode::Temperature, 0);
+        const auto recovered = text("probe-shell-thickness");
+        if (failure != "Read failed" || recovered != "0 km") {
+            std::fprintf(stderr, "Expected Read failed then 0 km in the same column, got %s then %s\n", failure.c_str(),
+                         recovered.c_str());
+            return false;
+        }
         if (probed <= before || probed != show(Mode::Temperature, 0) ||
             !render::world::prepareSupportLayer(archived, Mode::ShearStrength) ||
             probed != show(Mode::ShearStrength, 0) ||

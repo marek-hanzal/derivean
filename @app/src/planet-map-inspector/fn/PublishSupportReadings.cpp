@@ -24,14 +24,14 @@ void DiagnosticHud::publishSupportReadings(const render::world::PlanetSurfaceMap
         displayedShellFromLayer_ == fromLayer) {
         return;
     }
-    displayedShellInventory_ = map.inventory;
-    displayedShellProfile_ = map.hydrostaticProfile;
-    displayedShellCell_ = cell;
-    displayedShellFromLayer_ = fromLayer;
     try {
         const auto thickness = render::world::readShellThicknessMeters(map, cell);
         setDocumentElementText(*document_, "probe-shell-thickness",
                                thickness ? formatCellValue(Mode::ShellThickness, *thickness).c_str() : "No reading");
+        displayedShellInventory_ = map.inventory;
+        displayedShellProfile_ = map.hydrostaticProfile;
+        displayedShellCell_ = cell;
+        displayedShellFromLayer_ = fromLayer;
     } catch (const world::BlockReadError&) {
         setDocumentElementText(*document_, "probe-shell-thickness", "Read failed");
     }
