@@ -85,7 +85,7 @@ constexpr MagmaAmount segregate{262'144, 2'000'000}; // 2^-32 kg, one energy cou
 void checkFirstHeatCount(int& failures) {
     // At 400 K the secant is 4000/3 J/(kg K), diffusivity 7.5e-7 m²/s.
     // The two edges of the 2 m sheet lose sqrt(1,920,000 t / pi) counts
-    // (Delaney, 1986, eq. 18). Even at 100 s the exponential tail is below
+    // (Delaney, 1986, eqs. 5–7, 12, integrated as in docs/architecture.md). Even at 100 s the exponential tail is below
     // binary64 range. At 0 Pa the heat down to solidus is 606189.39 J/kg.
     for (double seconds : {100., 1., 0.01, 0.0001, 0.00001}) {
         const QuantityCount lost = std::llround(std::sqrt(1'920'000. * seconds / std::numbers::pi));
@@ -132,9 +132,10 @@ void checkSolidusLimit(int& failures) {
 }
 
 void checkWallTemperature(int& failures) {
-    // Just 1 K of contrast gives a secant of 401000 J/(kg K) and
-    // sqrt(40100 / pi) = 112.979 counts of loss over 100 s.
-    checkExposure(failures, segregate, 1599., 100., afterFreezing(segregate, 113, 11'300, 60'618'939));
+    // Both endpoints are inside the freezing interval for this segregate.
+    // The secant is 1000 + 400000 / (1600 - 1393.81061) = 2939.964 J/(kg K).
+    // For 1 K of contrast over 100 s this gives sqrt(293.9964 / pi) = 9.674 counts.
+    checkExposure(failures, segregate, 1599., 100., afterFreezing(segregate, 10, 1'000, 60'618'939));
     // A bulk inversion of 2 MJ/kg would give 1762.439 K and cool against
     // a 1700 K wall, although the isolated liquid is already colder.
     for (double wallKelvin : {1600., 1700., 2100.}) {
