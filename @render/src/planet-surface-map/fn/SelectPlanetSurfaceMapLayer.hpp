@@ -4,6 +4,7 @@
 #include "mantle-slice/fn/MantleSlice.hpp"
 #include "planet-surface-map/constant/MaterialQuantities.hpp"
 #include "plate-survey/schema/PlateSurvey.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -131,20 +132,31 @@ namespace derivean::render::world {
            matches(map.pressure, selected.pressurePascals);
 }
 
-// Only the rock/void boundary changes the radial extent of the mantle. A slice can
-// cross both states. The outer owner includes the boundary, as in displacedOwner.
+// Only the fixed core and the outermost rock limit the cut. The base moves inside this interval.
 [[nodiscard]] inline bool intersectsMantle(const PlanetSurfaceMap& map, double depthMeters) {
-    if (!map.grid || map.grid->cellDirections.empty() || !std::isfinite(depthMeters)) {
+    if (!map.grid || map.grid->cellDirections.empty() || map.grid->sphericalRadiiMeters.size() < 3) {
         return false;
     }
-    const double highest = map.surfaceHeight.maximum;
-    if (highest == 0.) {
-        return engine::mantleLayerOffset(*map.grid, depthMeters).has_value();
+    const auto& grid = *map.grid;
+    const auto& heights = map.surfaceHeight;
+    const double radius = grid.planetRadiusMeters - depthMeters;
+    if (!(radius < grid.planetRadiusMeters + heights.maximum)) {
+        return false;
     }
-    const double radius = map.grid->planetRadiusMeters;
-    const auto sample = ::derivean::world::sampleVolume(*map.grid, {}, map.grid->cellDirections.front(), depthMeters);
-    return sample && sample->address.block != ::derivean::world::centerBlock &&
-           sample->address.root[2] >= map.grid->transitionIntervals && radius - depthMeters < radius + highest;
+    const auto sample = ::derivean::world::sampleVolume(grid, {}, grid.cellDirections.front(), depthMeters);
+    if (!sample || sample->address.block == ::derivean::world::centerBlock ||
+        sample->address.root[2] < grid.transitionIntervals) {
+        return false;
+    }
+    if (heights.maximum != 0. || engine::mantleLayerIndex(grid, sample->address.root[2])) {
+        return true;
+    }
+    // Within projection roundoff a stationary surface owns the outer interval, but a lowered
+    // surface uses its exact radius. Only this narrow tie needs a search, once per cut.
+    const auto containsRock = [&](double shift) {
+        return shift < 0. && radius < grid.planetRadiusMeters + shift;
+    };
+    return heights.minimum < 0. && std::ranges::any_of(heights.values, containsRock);
 }
 
 [[nodiscard]] inline bool hasMantleLayers(const PlanetSurfaceMap& map) noexcept {
