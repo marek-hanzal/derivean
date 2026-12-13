@@ -1,4 +1,4 @@
-# 381 lines. One end-to-end fixture follows the same material section through both query paths and a restart.
+# 404 lines. One end-to-end fixture follows the same material section through both query paths and a restart.
 """Follow transported fault sections through a partial checkpoint and the first live pulse."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -19,29 +19,33 @@ SEED = "42"
 SECONDS_PER_YEAR = 31_557_600
 GENERATION_SECONDS = 4_568_000_000 * SECONDS_PER_YEAR
 CHECKPOINT_SECONDS = 100_000 * SECONDS_PER_YEAR
-LAST_INTACT_YEAR = 9_100
-PARTIAL_FAILURE_YEAR = 9_200
-EARLY_YEARS = (0, 60, LAST_INTACT_YEAR, PARTIAL_FAILURE_YEAR, 9_300)
-CLOSING_MARKER = 6461
-PARTIAL_OVERLAP_MARKER = 6051
-SLIDING_MARKER = 5483
-CROSSING_MARKER = 6544
-OPEN_CROSSING_MARKER = 7000
-CHECKPOINT_CROSSING = (6502, 6544, 6586)
-LIVE_CROSSING = (6501, 6502, 6544)
+LAST_INTACT_YEAR = 14_700
+PARTIAL_FAILURE_YEAR = 14_800
+EARLY_YEARS = (0, 60, LAST_INTACT_YEAR, PARTIAL_FAILURE_YEAR, 18_000)
+CLOSING_MARKER = 4930
+PARTIAL_OVERLAP_MARKERS = (5508, 5420)
+SLIDING_MARKER = 3534
+CROSSING_MARKER = 3830
+OPEN_CROSSING_MARKER = 923
+SEAM_MARKERS = (3106, 3064)
 # Membership before and after transport. Sample both footprints at both times to catch stale entries.
 CROSSINGS = {
-    CROSSING_MARKER: (CHECKPOINT_CROSSING, LIVE_CROSSING),
-    SLIDING_MARKER: ((5482, 5483, 5484), (5482, 5483, 5484)),
-    PARTIAL_OVERLAP_MARKER: ((6051,), (6051, 6052)),
-    OPEN_CROSSING_MARKER: ((7000,), (6957, 6958, 7000)),
-    5571: ((5570, 5571, 5572), (5570, 5571)),
-    923: ((923,), (923, 5271)),  # Across a panel seam.
+    CLOSING_MARKER: ((4930,), (4847, 4888, 4889)),
+    5508: ((5508,), (5594, 5595)),
+    5420: ((5419, 5420, 5421), (5506, 5507)),
+    SLIDING_MARKER: ((3533, 3534, 3535), (3577, 3619, 3620)),
+    CROSSING_MARKER: ((3829, 3830, 3831), (3873, 3915, 3916)),
+    OPEN_CROSSING_MARKER: ((923,), (5228, 5229, 5271)),
+    3106: ((3106,), (3107, 3538, 3539)),  # Both traces straddle the seam. Only the first anchor changes panel.
+    3064: ((3064,), (3065, 3539, 3540)),
+    5571: ((5570, 5571, 5572), (5612, 5613, 5654)),
+    922: ((922,), (923, 5270, 5271)),
+    6461: ((6461,), (6417, 6459, 6460)),
 }
-CUT_MARKERS = (CLOSING_MARKER, PARTIAL_OVERLAP_MARKER, SLIDING_MARKER, CROSSING_MARKER, OPEN_CROSSING_MARKER)
-TRACKED_MARKERS = (*CUT_MARKERS, 4752, 6504, 5570, 5571, 5257, 923)
+CUT_MARKERS = (CLOSING_MARKER, *PARTIAL_OVERLAP_MARKERS, SLIDING_MARKER, CROSSING_MARKER,
+               OPEN_CROSSING_MARKER, *SEAM_MARKERS)
 CROSSING_CELLS = {cell for pair in CROSSINGS.values() for footprint in pair for cell in footprint}
-SITES = (*TRACKED_MARKERS, *sorted(CROSSING_CELLS.difference(TRACKED_MARKERS)))
+SITES = (CLOSING_MARKER, *sorted(CROSSING_CELLS - {CLOSING_MARKER}))
 DEPTH_METERS = 10
 
 
@@ -160,49 +164,41 @@ def middle_depth(volume, trace):
     return trace["depthMeters"] / 2 - volume["surfaceHeightMeters"]
 
 
-def cut(client, state, volume, live):
-    index = volume["faults"]["cellIndex"]
-    trace = marker(volume["faults"], index)
+def cut(client, state, volume, trace, direction):
+    index, cell = trace["markerIndex"], trace["cellIndex"]
+    live = state["phase"] == "live"
     top = -volume["surfaceHeightMeters"]
     middle = middle_depth(volume, trace)
-    # Even at the checkpoint the centre ray in 6544 misses its displaced opening.
-    center_inside = not live and index != CROSSING_MARKER
+    # Only these checkpoint rays hit the gap. After transport all sampled cell centres miss it.
+    center_inside = not live and index in (CLOSING_MARKER, OPEN_CROSSING_MARKER, *SEAM_MARKERS)
     slices = []
     for depth, intersects in ((top - 1, False), (middle, True), (top + trace["depthMeters"] + 1, False)):
-        faults = probe(client, state, index, depth)["faults"]
+        faults = probe(client, state, cell, depth)["faults"]
         reading = marker(faults, index)
         assert section(reading) == section(trace) and reading["atDepth"] is intersects, (index, faults)
         assert reading["insideOpening"] is (intersects and center_inside), (index, depth, reading)
-        slices.append((cell_site(index, depth), faults))
+        slices.append((cell_site(cell, depth), faults))
 
     targets = [(middle, not live or index not in (CLOSING_MARKER, CROSSING_MARKER))]
-    if index == PARTIAL_OVERLAP_MARKER:
+    if index in PARTIAL_OVERLAP_MARKERS:
         # The upper and lower quarters lose overlap while the middle remains open.
         quarter = trace["depthMeters"] / 4
         targets.extend(((middle - quarter, not live), (middle + quarter, not live)))
         # One micrometre clears the planetary projection roundoff at both rims.
-        # Only the later exposed strips are wide enough for a full voxel on either side.
+        # Both snapshots also expose enough wall to test a full voxel on either side.
         half_overlap = (trace["depthMeters"] - abs(trace["verticalSlipMeters"])) / 2
         for side in (-1, 1):
             rim = middle + side * half_overlap
-            for offset in ((1e-6, 0.125) if live else (1e-6,)):
+            for offset in (1e-6, 0.125):
                 targets.extend(((rim - side * offset, True), (rim + side * offset, False)))
-    slices.extend(marker_cuts(client, state, volume, trace, targets))
+    slices.extend(marker_cuts(client, state, direction, trace, targets))
     return slices
 
 
-def marker_cuts(client, state, volume, trace, targets):
+def marker_cuts(client, state, direction, trace, targets):
     # Aim with the transported plate marker, independently of the fault frame and the column centre.
     index = trace["markerIndex"]
-    anchors = [point for point in volume["plates"]["markers"] if point["markerIndex"] == index]
-    assert len(anchors) == 1 and anchors[0]["cellIndex"] == trace["cellIndex"] == volume["faults"]["cellIndex"], (
-        index, anchors, trace["cellIndex"])
-    direction = anchors[0]["directionUnit"]
-    radius = volume["planetRadiusMeters"] + volume["surfaceHeightMeters"]
-    position = [radius * component for component in direction]
     tolerance = 16 * math.ulp(state["planetRadiusMeters"])
-    assert math.dist(position, trace["originMeters"]) <= tolerance, (
-        index, position, trace["originMeters"], tolerance, "m")
     prime, north, west = direction
     latitude = math.degrees(math.atan2(north, math.hypot(prime, west)))
     longitude = math.degrees(math.atan2(-west, prime))
@@ -223,8 +219,27 @@ def marker_cuts(client, state, volume, trace, targets):
     return slices
 
 
-def crossing_cells(faults, index):
-    expected = section(marker(faults[index], index))
+def locate_marker(volumes, state, index):
+    # The marker index identifies the original sample. Its current cell comes from the plate survey.
+    anchors = [(cell, point) for cell, volume in volumes.items() for point in volume["plates"]["markers"]
+               if point["markerIndex"] == index]
+    assert len(anchors) == 1, (state["elapsedClock"], index, anchors)
+    cell, anchor = anchors[0]
+    volume = volumes[cell]
+    trace = marker(volume["faults"], index)
+    assert anchor["cellIndex"] == trace["cellIndex"] == cell, (index, cell, anchor, trace["cellIndex"])
+    direction = anchor["directionUnit"]
+    radius = volume["planetRadiusMeters"] + volume["surfaceHeightMeters"]
+    position = [radius * component for component in direction]
+    tolerance = 16 * math.ulp(state["planetRadiusMeters"])
+    assert math.dist(position, trace["originMeters"]) <= tolerance, (
+        index, position, trace["originMeters"], tolerance, "m")
+    return volume, trace, direction
+
+
+def crossing_cells(faults, anchored_trace):
+    index = anchored_trace["markerIndex"]
+    expected = section(anchored_trace)
     visited = set()
     for cell, reading in faults.items():
         if any(trace["markerIndex"] == index for trace in reading["traces"]):
@@ -237,18 +252,22 @@ def survey(client, state):
     volumes = {index: probe(client, state, index) for index in SITES}
     faults = {index: volume["faults"] for index, volume in volumes.items()}
     live = state["phase"] == "live"
+    cuts, traces = {}, {}
     for index, (before, after) in CROSSINGS.items():
+        volume, trace, direction = locate_marker(volumes, state, index)
+        traces[index] = trace
         expected = after if live else before
-        visited = crossing_cells(faults, index)
+        visited = crossing_cells(faults, trace)
         assert visited == set(expected), (state["elapsedClock"], index, visited, expected)
         if index in (CROSSING_MARKER, SLIDING_MARKER):
             assert len(visited) >= 3, (state["elapsedClock"], index, visited)
-    cuts = {index: cut(client, state, volumes[index], live) for index in CUT_MARKERS}
-    return faults, cuts
+        if index in CUT_MARKERS:
+            cuts[index] = cut(client, state, volume, trace, direction)
+    return faults, cuts, traces
 
 
 def compare_survey(binary, path, state, readings, cuts):
-    # The independent history already covers the closing marker at the reference depth.
+    # The independent history keeps probing the original cell even after its marker leaves.
     samples = [(cell_site(index), readings[index]) for index in SITES[1:]]
     for slices in cuts.values():
         samples.extend(slices)
@@ -312,64 +331,68 @@ def verify_faults(game, simulation, directory):
             client.step(CHECKPOINT_SECONDS - EARLY_YEARS[-1] * SECONDS_PER_YEAR)
             partial = client.step(0.125)
             assert partial["elapsedClock"] == dict(epochSeconds=CHECKPOINT_SECONDS, localSeconds=0.125)
-            saved, cuts = survey(client, partial)
-            opened = marker(saved[CLOSING_MARKER], CLOSING_MARKER)
+            saved, cuts, initial_traces = survey(client, partial)
+            opened = initial_traces[CLOSING_MARKER]
             save(client, client.call("game_get_state"))
-            live, (evolved, final_cuts) = continuation(client)
+            live, (evolved, final_cuts, final_traces) = continuation(client)
 
     with open_game(game, "--generation-inspector", "--load-checkpoint", checkpoint, "--resident-blocks", "1") as client:
         discover(client)
         restored = client.call("game_get_state")
         for field in ("seed", "snapshotRevision", "elapsedClock", "cellCount"):
             assert restored[field] == partial[field], (field, restored[field], partial[field])
-        assert survey(client, restored) == (saved, cuts), "Fault section changed on cold restart"
+        assert survey(client, restored) == (saved, cuts, initial_traces), "Fault section changed on cold restart"
         later = client.step(SECONDS_PER_YEAR)
         assert later["elapsedClock"] == dict(epochSeconds=CHECKPOINT_SECONDS + SECONDS_PER_YEAR, localSeconds=0.125)
         advanced = probe(client, later, CLOSING_MARKER)["faults"]
         assert marker(advanced, CLOSING_MARKER)["openingMeters"] != opened["openingMeters"], advanced
         resumed, repeated = continuation(client)
-        assert resumed["elapsedClock"] == live["elapsedClock"] and repeated == (evolved, final_cuts)
+        assert resumed["elapsedClock"] == live["elapsedClock"] and repeated == (evolved, final_cuts, final_traces)
 
     readings.extend(((partial, saved[CLOSING_MARKER]), (later, advanced), (live, evolved[CLOSING_MARKER])))
     for (state, faults), expected in zip(readings, reference.result(), strict=True):
         compare_query(state, faults, expected)
-    compare_survey(simulation, checkpoint, partial, saved, cuts)
-    compare_survey(simulation, final, live, evolved, final_cuts)
-
-    closed = marker(evolved[CLOSING_MARKER], CLOSING_MARKER)
+    closed = final_traces[CLOSING_MARKER]
     for field in ("firstFailure", "lengthMeters", "depthMeters"):
         assert first[field] == opened[field] == closed[field], (field, first[field], opened[field], closed[field])
     assert opened["openingMeters"] > 0
     assert closed["openingMeters"] == 0 and closed["normalStressPascals"] < 0 and not closed["insideOpening"]
-    partial_overlap = marker(evolved[PARTIAL_OVERLAP_MARKER], PARTIAL_OVERLAP_MARKER)
-    depth = partial_overlap["depthMeters"]
-    assert partial_overlap["openingMeters"] > 0 and depth / 2 < abs(partial_overlap["verticalSlipMeters"]) < depth, (
-        PARTIAL_OVERLAP_MARKER, partial_overlap["openingMeters"], partial_overlap["verticalSlipMeters"], depth, "m")
-    assert marker(evolved[CROSSING_MARKER], CROSSING_MARKER)["openingMeters"] == 0
-    for index in TRACKED_MARKERS:
-        before, after = (marker(result[index], index) for result in (saved, evolved))
+    for index in PARTIAL_OVERLAP_MARKERS:
+        trace = final_traces[index]
+        depth = trace["depthMeters"]
+        assert trace["openingMeters"] > 0 and depth / 2 < abs(trace["verticalSlipMeters"]) < depth, (
+            index, trace["openingMeters"], trace["verticalSlipMeters"], depth, "m")
+    assert final_traces[CROSSING_MARKER]["openingMeters"] == 0
+    for index, before in initial_traces.items():
+        after = final_traces[index]
+        assert before["cellIndex"] != after["cellIndex"], (index, before["cellIndex"], after["cellIndex"])
         for field in ("firstFailure", "lengthMeters", "depthMeters"):
             assert before[field] == after[field], (index, field, before[field], after[field])
         assert before["originMeters"] != after["originMeters"], index
         assert before["axes"][2] != after["axes"][2] and before["axes"][0] != after["axes"][0], index
         assert after["accumulatedSlipMeters"] > before["accumulatedSlipMeters"], index
-        if index in (CROSSING_MARKER, OPEN_CROSSING_MARKER, PARTIAL_OVERLAP_MARKER):
-            # Measure the chord at a fixed radius so uplift cannot masquerade as lateral transport.
-            distance = live["planetRadiusMeters"] * math.dist(before["axes"][2], after["axes"][2])
-            assert distance > 60_000, (index, distance, "m")
-    origins = [marker(result[CROSSING_MARKER], CROSSING_MARKER)["originMeters"] for result in (saved, evolved)]
-    movement = math.dist(*origins)
+        # Measure the chord at a fixed radius so uplift cannot masquerade as lateral transport.
+        distance = live["planetRadiusMeters"] * math.dist(before["axes"][2], after["axes"][2])
+        assert distance > 60_000, (index, distance, "m")
+
+    compare_survey(simulation, checkpoint, partial, saved, cuts)
+    compare_survey(simulation, final, live, evolved, final_cuts)
+
+    checkpoint_cells, live_cells = CROSSINGS[CROSSING_MARKER]
+    movement = math.dist(initial_traces[CROSSING_MARKER]["originMeters"], final_traces[CROSSING_MARKER]["originMeters"])
     assert movement > 60_000, (CROSSING_MARKER, movement, "m")
-    slip = marker(evolved[SLIDING_MARKER], SLIDING_MARKER)["accumulatedSlipMeters"]
+    slip = final_traces[SLIDING_MARKER]["accumulatedSlipMeters"]
     onset = float(seconds(first["firstFailure"]) / SECONDS_PER_YEAR)
     print(f"Seed {SEED}, marker {CLOSING_MARKER} first failed at {onset:.3f} years, "
           f"{opened['openingMeters']:.6f} m open at 100,000 years + 0.125 s, closed at generation end + 0.125 s. "
           f"Marker {SLIDING_MARKER} slipped {slip:.6f} m. "
-          f"Marker {CROSSING_MARKER} moved {movement:.3f} m from {CHECKPOINT_CROSSING} to {LIVE_CROSSING}. "
-          f"Marker {PARTIAL_OVERLAP_MARKER} slipped {partial_overlap['verticalSlipMeters']:.6f} m vertically "
-          f"across {depth:.6f} m deep walls, leaving {depth - abs(partial_overlap['verticalSlipMeters']):.6f} m "
-          "of vertical overlap. "
-          "Sections, restart, continuation and command-line readings agree.")
+          f"Marker {CROSSING_MARKER} moved {movement:.3f} m from {checkpoint_cells} to {live_cells}.")
+    for index in PARTIAL_OVERLAP_MARKERS:
+        vertical = final_traces[index]["verticalSlipMeters"]
+        depth = final_traces[index]["depthMeters"]
+        print(f"Marker {index} slipped {vertical:.6f} m vertically across {depth:.6f} m deep walls, "
+              f"leaving {depth - abs(vertical):.6f} m of vertical overlap.")
+    print("Sections, restart, continuation and command-line readings agree.")
 
 
 if __name__ == "__main__":
