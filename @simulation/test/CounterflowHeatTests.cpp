@@ -1,3 +1,4 @@
+// 252 lines. A shared ring and integer replay check paired reconstruction, limiting and wave transport.
 #include "SimulationTestSupport.hpp"
 #include "counterflow-heat/fn/TransportCounterflowHeat.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
@@ -116,12 +117,12 @@ void checkPairs(int& failures) {
     planet::MantleWorkspace workspace;
     workspace.faceMassCounts.resize(network.faces.size());
     const auto check = [&](std::array<int, 4> directions, int jump, std::array<int, 4> expected,
-                           const char* description) {
+                           const char* description, int deepestJump = 0) {
         workspace.opening.clear();
         for (unsigned stock = 0; stock < 4 * width; ++stock) {
             const int layer = stock / width;
             const unsigned cell = stock % width;
-            workspace.opening.push_back({16, 16 * (32 * (1 + cell) + jump * layer)});
+            workspace.opening.push_back({16, 16 * (32 * (1 + cell) + jump * layer + (layer == 0 ? deepestJump : 0))});
             workspace.faceMassCounts[stock] = directions[layer] * (cell + 1 == width ? -8 : 8);
         }
         planet::MantleFlow flow;
@@ -149,6 +150,9 @@ void checkPairs(int& failures) {
     check({-1, 0, 1, 0}, 0, {}, "Nonadjacent layers");
     check({0, 1, -1, 0}, 256, {}, "Depth intervals overlap everywhere");
     check({0, 1, -1, 0}, 16, {0, 32, 32, 0}, "Half the lateral contrast survives a depth swap");
+    // A vanishing gradient in the deeper pair cannot abruptly double the other pair's flux.
+    check({1, -1, 1, 0}, 0, {0, 32, 32, 0}, "Mass shares are independent of temperature at contact", 32);
+    check({1, -1, 1, 0}, 0, {1, 33, 32, 0}, "One count of separation across the deeper pair", 31);
     check({1, -1, 1, -1}, 0, {32, 64, 64, 32}, "Both middle faces share their mass, including the outer pairs");
 }
 

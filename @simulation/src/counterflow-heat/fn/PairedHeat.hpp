@@ -33,9 +33,9 @@ inline ColumnValues pairedHeat(std::size_t edge, std::size_t stride, std::span<c
             continue;
         }
         gradients[layer] = separation(faces[lower], faces[upper], stocks);
-        if (!gradients[layer]) {
-            continue;
-        }
+        // Apportion every opposed mass before considering the thermal
+        // contrast. An interval overlap in one pair must not release
+        // its entire mass to a neighboring pair at first contact.
         kilograms[layer] = std::abs(world::massKilograms({.mass = masses[lower]}));
         kilograms[layer + 1] = std::abs(world::massKilograms({.mass = masses[upper]}));
         matched[layer] = std::min(kilograms[layer], kilograms[layer + 1]);
@@ -43,7 +43,7 @@ inline ColumnValues pairedHeat(std::size_t edge, std::size_t stride, std::span<c
         requested[layer + 1] += matched[layer];
     }
     for (std::size_t layer = 0; layer < matched.size(); ++layer) {
-        if (matched[layer] > 0.) {
+        if (gradients[layer] != 0.) {
             const double share =
                 std::min({1., kilograms[layer] / requested[layer], kilograms[layer + 1] / requested[layer + 1]});
             const double correction = 0.5 * matched[layer] * share * gradients[layer];

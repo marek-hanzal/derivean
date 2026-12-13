@@ -20,7 +20,7 @@ using world::QuantityCount;
 constexpr auto top = planet::mantleLayers - 1;
 constexpr auto basal = top - 1;
 constexpr auto& radii = planet::referenceRadiiMeters;
-constexpr QuantityCount transfer = QuantityCount{1} << (world::massFractionBits + 54);
+constexpr QuantityCount transfer = world::UnsignedCount{1} << (static_cast<unsigned>(world::massFractionBits) + 54u);
 constexpr double roundoff = std::numeric_limits<double>::epsilon();
 
 double cube(double value) {
