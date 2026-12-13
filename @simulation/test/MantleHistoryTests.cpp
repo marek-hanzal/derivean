@@ -37,6 +37,7 @@ bool equalFlow(const planet::PlanetState& first, const planet::PlanetState& seco
            left->closedIntervalSurfaceMassCounts == right->closedIntervalSurfaceMassCounts &&
            left->transfers == right->transfers && left->surfaceTransfers == right->surfaceTransfers &&
            left->sheetTransfers == right->sheetTransfers && left->basalTransfers == right->basalTransfers &&
+           left->openingDynamicSupportMeters == right->openingDynamicSupportMeters &&
            left->openingBasalDisplacementsMeters == right->openingBasalDisplacementsMeters &&
            left->openingHeightsMeters == right->openingHeightsMeters &&
            first.thermal.appliedSurfaceMassCounts == second.thermal.appliedSurfaceMassCounts &&

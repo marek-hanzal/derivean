@@ -1,4 +1,4 @@
-// 474 lines. A shared archive fixture checks both endpoints and the exact inputs required to replay the last interval.
+// 479 lines. A shared archive fixture checks both endpoints and the exact inputs required to replay the last interval.
 #include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
@@ -410,6 +410,11 @@ void checkClosedSurface(int& failures, const std::filesystem::path& path, const 
     };
     requireSimulationCondition(failures, rejects(second, alterSheetTransfer, "Mismatched mantle interval"),
                                "Reject one spurious sheet count even with both lateral budgets intact");
+    const auto alterSupport = [](auto& interval) {
+        interval.openingDynamicSupportMeters.at(0) += 1.;
+    };
+    requireSimulationCondition(failures, rejects(second, alterSupport, "Mismatched mantle interval"),
+                               "Reject a changed dynamic load with unchanged boundary positions");
     const auto alterOpening = [](auto& interval) {
         interval.openingBasalDisplacementsMeters.at(0) += 1.;
     };

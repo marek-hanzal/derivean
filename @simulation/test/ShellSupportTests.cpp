@@ -196,7 +196,7 @@ void checkPartialMelt(int& failures, world::MaterialInventory inventory, const p
                                "Fully liquid silicate at 6 MJ/kg has zero instantaneous and held support");
 }
 
-void checkUnavailable(int& failures, world::MaterialInventory inventory, planet::HydrostaticProfile profile) {
+void checkUnavailable(int& failures, const world::MaterialInventory& inventory, planet::HydrostaticProfile profile) {
     const auto& grid = *inventory.grid;
     const double invalid = std::numeric_limits<double>::quiet_NaN();
     requireSimulationCondition(failures,
