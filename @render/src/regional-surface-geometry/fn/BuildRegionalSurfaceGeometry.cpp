@@ -8,8 +8,11 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
+#include "world-terrain-range/fn/TerrainHeightRange.hpp"
+#include "world-terrain/schema/Terrain.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <glm/geometric.hpp>
 
@@ -123,30 +126,49 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, co
                           const SurfaceExplorer& explorer, double radiusMeters) {
     const double spacing = static_cast<double>(chunk.z) / cellsPerSide;
     const auto origin = glm::dvec2(chunk.x, chunk.y);
-    const auto locateCell = [&](glm::dvec3 direction) {
-        return ::derivean::world::locateSurfaceCell(*relief.grid, {direction.x, direction.y, direction.z});
+    const auto corner = [&](double east, double south) {
+        const auto direction = chartDirection(explorer, origin + glm::dvec2{east, south}, radiusMeters);
+        return ::derivean::world::Vector3Double{direction.x, direction.y, direction.z};
     };
-    const auto cornerCell = [&](double east, double south) {
-        return locateCell(chartDirection(explorer, origin + glm::dvec2{east, south}, radiusMeters));
-    };
-    // A convex grid cell covering the padded tile fixes its temperature. With terrain, the occupied
-    // intervals can still vary at every sample, even when all four corners agree.
+    // The affine chart before normalization puts all samples in this spherical hull,
+    // including the border centres on the 2:1 neighbour lattice.
     const double borderPad = 2.0 * spacing;
     const double farEdge = chunk.z + borderPad;
-    const auto northWestCell = cornerCell(-borderPad, -borderPad);
-    const bool singleCell = northWestCell == cornerCell(farEdge, -borderPad) &&
-                            northWestCell == cornerCell(-borderPad, farEdge) &&
-                            northWestCell == cornerCell(farEdge, farEdge);
-    if (singleCell && !relief.terrain) {
-        appendUniformChunk(
-            geometry, chunk,
-            {relief.cellColumns.at(northWestCell), readPlanetaryCellTemperatureKelvin(relief, northWestCell)});
-        return;
+    const std::array corners{corner(-borderPad, -borderPad), corner(farEdge, -borderPad), corner(-borderPad, farEdge),
+                             corner(farEdge, farEdge)};
+    const auto locateCell = [&](::derivean::world::Vector3Double direction) {
+        return ::derivean::world::locateSurfaceCell(*relief.grid, direction);
+    };
+    const auto appendColumn = [&](std::uint32_t cell, SurfaceVoxelColumn column) {
+        appendUniformChunk(geometry, chunk, {column, readPlanetaryCellTemperatureKelvin(relief, cell)});
+    };
+    auto commonCell = relief.grid->totalCellCount;
+    if (relief.terrain && relief.terrain->base.panelWidth == relief.grid->panelWidth) {
+        if (const auto range = ::derivean::world::terrainHeightRange(*relief.terrain, corners, commonCell)) {
+            const auto column = makeSurfaceVoxelColumn(range->minimumHeightMeters);
+            if (column == makeSurfaceVoxelColumn(range->maximumHeightMeters)) {
+                appendColumn(commonCell, column);
+                return;
+            }
+        }
+    } else {
+        const auto first = locateCell(corners.front());
+        if (first == locateCell(corners[1]) && first == locateCell(corners[2]) && first == locateCell(corners[3])) {
+            commonCell = first;
+            if (!relief.terrain) {
+                appendColumn(first, relief.cellColumns.at(first));
+                return;
+            }
+        }
     }
 
+    // One convex grid cell still fixes the temperature when the bed or rifts vary.
+    // When the temperature field is absent, terrainColumn already performs the only lookup needed.
+    const bool locateSample =
+        commonCell == relief.grid->totalCellCount && (!relief.terrain || !relief.cellSurfaceTemperaturesKelvin.empty());
     const auto readSurfaceCell = [&](glm::dvec2 center) {
         const auto direction = chartDirection(explorer, origin + center * spacing, radiusMeters);
-        const auto cellIndex = singleCell ? northWestCell : locateCell(direction);
+        const auto cellIndex = locateSample ? locateCell({direction.x, direction.y, direction.z}) : commonCell;
         return SampledSurfaceCell{
             .column =
                 relief.terrain ? readPlanetarySurfaceVoxelColumn(relief, direction) : relief.cellColumns.at(cellIndex),

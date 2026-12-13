@@ -1,6 +1,5 @@
 #include "world-terrain-base/fn/TerrainBase.hpp"
 
-#include "world-grid/fn/Panel.hpp"
 #include "world-terrain-base/fn/InteriorBubble.hpp"
 #include "world-terrain-base/schema/TerrainStencil.hpp"
 #include "world-terrain/fn/EquivalentHeight.hpp"
@@ -92,31 +91,16 @@ std::optional<TerrainBase> buildTerrainBase(const WorldGrid& grid, const Terrain
 }
 
 double terrainBaseThicknessMeters(const TerrainBase& base, Vector3Double direction, std::uint32_t& cellIndex) noexcept {
-    const auto width = base.panelWidth;
-    const auto panel = dominantPanel(direction);
-    const auto axes = frameAxes(panel);
-    const double outward = projectAxis(direction, axes[2]);
-    if (!width || !(outward > 0.) || !std::isfinite(computeVectorLengthSquared(direction))) {
-        cellIndex = surfaceCellCount(width);
+    double across{}, up{};
+    cellIndex = locateTerrainPatch(base.panelWidth, direction, across, up);
+    if (cellIndex == surfaceCellCount(base.panelWidth)) {
         return std::numeric_limits<double>::quiet_NaN();
     }
-    // Locate the owner and its local coordinates in a single inverse projection, using
-    // the same snapped cuts and closed last endpoint as locateSurfaceCell.
-    const double horizontal = angularIndex(projectAxis(direction, axes[0]) / outward, width);
-    const double vertical = angularIndex(projectAxis(direction, axes[1]) / outward, width);
-    const auto column = std::min(static_cast<std::uint32_t>(horizontal), width - 1);
-    const auto row = std::min(static_cast<std::uint32_t>(vertical), width - 1);
-    cellIndex = surfaceIndex(width, panel, column, row);
     if (base.patches.empty()) {
         return 0.;
     }
     const auto& patch = base.patches[cellIndex];
-    const auto& values = patch.cornerThicknessMeters;
-    const double across = horizontal - column;
-    const double up = vertical - row;
-    const double lower = values[0] + across * (values[1] - values[0]);
-    const double upper = values[2] + across * (values[3] - values[2]);
-    return lower + up * (upper - lower) + interiorBubble(across, up) * patch.correctionMeters;
+    return interpolateTerrainCorners(patch, across, up) + interiorBubble(across, up) * patch.correctionMeters;
 }
 
 } // namespace derivean::world
