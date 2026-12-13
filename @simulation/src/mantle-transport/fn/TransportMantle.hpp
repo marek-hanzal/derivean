@@ -32,7 +32,7 @@ namespace derivean::simulation::planet {
     for (std::size_t index = 0; index < count; ++index) {
         const auto& updated = workspace.result[index];
         if (updated.mass <= 0 || updated.internalEnergy <= 0 ||
-            (index < count - grid.totalCellCount && updated.mass != columns.massCounts[index])) {
+            (index < count - 2 * grid.totalCellCount && updated.mass != columns.massCounts[index])) {
             return false;
         }
         columns.massCounts[index] = updated.mass;
@@ -40,6 +40,7 @@ namespace derivean::simulation::planet {
     }
     if (flow) {
         flow->openingHeightsMeters = columns.heightMeters;
+        flow->openingBasalDisplacementsMeters = columns.basalDisplacementsMeters;
     }
     return restoreSurfaceColumns(materials, columns);
 }

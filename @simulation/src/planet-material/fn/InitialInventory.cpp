@@ -1,9 +1,9 @@
 #include "planet-material/fn/InitialInventory.hpp"
 
-#include "free-surface/fn/FreeSurface.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "hydrostatics/fn/ShellMasses.hpp"
 #include "planet-material/fn/InitialPortions.hpp"
+#include "planet-material/fn/ValidateRelief.hpp"
 #include "thermal-history/fn/ThermalAccounting.hpp"
 #include "thermal-history/fn/ThermalInterval.hpp"
 #include "thermal-history/schema/ThermalHistory.hpp"
@@ -53,38 +53,7 @@ bool validHistory(const world::WorldGrid& grid, time::SimulationClock clock, con
         return history.appliedEnergyCounts.empty() && history.appliedSurfaceMassCounts.empty() && before == after;
     }
     return history.appliedEnergyCounts.size() == silicateIntervals * grid.totalCellCount &&
-           history.appliedSurfaceMassCounts.size() == grid.totalCellCount;
-}
-
-bool matchesSurface(const world::MaterialInventory& inventory, const HydrostaticProfile& profile,
-                    std::span<const world::QuantityCount> changes, const ThermalHistory& history) {
-    const auto& grid = *inventory.grid;
-    const double base = grid.sphericalRadiiMeters[silicateIntervals - 1];
-    const double radius = grid.planetRadiusMeters;
-    const auto sample = sampleHydrostaticProfile(profile, std::midpoint(base, radius));
-    if (!sample || !(sample->referenceDensityKilogramsPerCubicMeter > 0.)) {
-        return false;
-    }
-    for (std::size_t cell = 0; cell < changes.size(); ++cell) {
-        const auto height = [&](world::QuantityCount change) {
-            return surfaceHeightMeters(radius, grid.cellAreasSquareMeters[cell],
-                                       sample->referenceDensityKilogramsPerCubicMeter,
-                                       world::massKilograms({.mass = change}));
-        };
-        const auto current = height(changes[cell]);
-        if (!current || *current != inventory.surfaceDisplacementsMeters[cell] ||
-            2. * std::abs(*current) > radius - base) {
-            return false;
-        }
-        if (!history.appliedSurfaceMassCounts.empty()) {
-            // Both the opening and reference masses were checked positive in the plane scan.
-            const auto opening = height(changes[cell] - history.appliedSurfaceMassCounts[cell]);
-            if (!opening || !(2. * std::abs(*opening) <= radius - base)) {
-                return false;
-            }
-        }
-    }
-    return true;
+           history.appliedSurfaceMassCounts.size() == 2 * grid.totalCellCount;
 }
 
 bool matchesBudget(ThermalAmount change, const ThermalBudget& budget) {
@@ -140,15 +109,16 @@ std::optional<HydrostaticProfile> validatedPlanetProfile(const world::MaterialIn
     const auto& grid = *inventory.grid;
     const bool initialState = time::areSimulationClocksEqual(clock, {});
     if (inventory.surfaceDisplacementsMeters.size() != (initialState ? 0 : grid.totalCellCount) ||
+        inventory.basalDisplacementsMeters.size() != inventory.surfaceDisplacementsMeters.size() ||
         grid.cellAreasSquareMeters.size() != grid.totalCellCount) {
         return {};
     }
     std::vector<HydrostaticMassCount> masses(grid.sphericalRadiiMeters.size());
     // The whole shell exceeds a signed local counter. Reduce differences
     // from assembly and retain them until the reference density is known.
-    std::vector<world::QuantityCount> changes(inventory.surfaceDisplacementsMeters.size());
-    world::QuantityCount surfaceChange{};
-    world::QuantityCount anchorSurfaceChange{};
+    std::vector<world::QuantityCount> changes(2 * inventory.surfaceDisplacementsMeters.size());
+    std::array<world::QuantityCount, 2> currentChanges{};
+    std::array<world::QuantityCount, 2> openingChanges{};
     // Initial offsets sum to zero separately for each material. Subtract the
     // homogeneous portions to measure the exact change at both endpoints.
     ThermalAmount metalChange{};
@@ -187,8 +157,11 @@ std::optional<HydrostaticProfile> validatedPlanetProfile(const world::MaterialIn
         }
         const bool metal = initial.composition == assembly::metal;
         const auto [column, row, plane] = address.root;
-        if (!metal && !initialState && plane == grid.transitionIntervals + silicateIntervals - 1) {
-            const auto cell = world::surfaceIndex(grid.panelWidth, address.block, column, row);
+        const auto mobileStart = grid.transitionIntervals + silicateIntervals - 2;
+        if (!metal && !initialState && plane >= mobileStart) {
+            const auto layer = plane - mobileStart;
+            const auto cell =
+                layer * grid.totalCellCount + world::surfaceIndex(grid.panelWidth, address.block, column, row);
             auto opening = balance.mass;
             if (!history.appliedSurfaceMassCounts.empty() &&
                 (__builtin_sub_overflow(balance.mass, history.appliedSurfaceMassCounts.at(cell), &opening) ||
@@ -198,8 +171,8 @@ std::optional<HydrostaticProfile> validatedPlanetProfile(const world::MaterialIn
             const auto difference = opening - initial.balance.mass;
             changes.at(cell) = balance.mass - initial.balance.mass;
             if ((initialAnchor && difference != 0) ||
-                __builtin_add_overflow(anchorSurfaceChange, difference, &anchorSurfaceChange) ||
-                __builtin_add_overflow(surfaceChange, changes[cell], &surfaceChange)) {
+                __builtin_add_overflow(openingChanges[layer], difference, &openingChanges[layer]) ||
+                __builtin_add_overflow(currentChanges[layer], changes[cell], &currentChanges[layer])) {
                 return false;
             }
         } else if (balance.mass != initial.balance.mass) {
@@ -229,8 +202,9 @@ std::optional<HydrostaticProfile> validatedPlanetProfile(const world::MaterialIn
                addThermalCounts(silicateChange, balance.internalEnergy - initial.balance.internalEnergy);
     };
     if (!assembly::visitInitialPortions(grid, std::nullopt, matches) || nextIdentifier != inventory.nextIdentifier ||
-        surfaceChange != 0 || anchorSurfaceChange != 0 || metalChange != ThermalAmount{} ||
-        !matchesBudget(silicateChange, history.budget) || !matchesBudget(anchorChange, history.anchorBudget)) {
+        currentChanges != decltype(currentChanges){} || openingChanges != decltype(openingChanges){} ||
+        metalChange != ThermalAmount{} || !matchesBudget(silicateChange, history.budget) ||
+        !matchesBudget(anchorChange, history.anchorBudget)) {
         return {};
     }
     auto profile = integrateHydrostaticShells(grid, masses);

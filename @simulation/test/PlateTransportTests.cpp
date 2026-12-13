@@ -1,4 +1,4 @@
-// 330 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
+// 335 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/AdvectFault.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
@@ -22,10 +22,11 @@ namespace {
 
 using namespace planet;
 
-// Seven is the first width that fits every initial stock in MaterialBalance.
-constexpr unsigned width = 7;
+// An odd panel centres the load. Resolve enough of the upper normal
+// mode to fracture the central stock and reverse a competing request.
+constexpr unsigned width = 31;
 constexpr auto top = mantleLayers - 1;
-constexpr double seconds = 1.e9;
+constexpr double seconds = 2.e10;
 constexpr double viscosity = 1.e21;
 constexpr double radius = planetReferenceRadiusMeters;
 constexpr double halfAngle = std::numbers::pi / (4. * width);
@@ -213,8 +214,12 @@ void checkTransport(int& failures, const PlanetState& state, double height, doub
     // half arc is atan(sin(a)), and the two centres lie sin(a) from the wall.
     const double wavelength = 2. * std::numbers::pi * radius / width;
     const double relaxation = 4. * std::numbers::pi * viscosity / (density * gravity * wavelength);
-    const double surfaceMobility = -std::expm1(-seconds / relaxation) * density * wavelength * wavelength * halfArc() /
-                                   (32. * seconds * gravity * std::sin(halfAngle));
+    // For incompressible flow the upper-layer lateral share equals
+    // one minus the remaining vertical motion at its base.
+    const double depth = 2. * std::numbers::pi * (radius - referenceRadiiMeters[top]) / wavelength;
+    const double upperShare = 1. - (1. + depth) * std::exp(-depth);
+    const double surfaceMobility = -upperShare * std::expm1(-seconds / relaxation) * density * wavelength * wavelength *
+                                   halfArc() / (32. * seconds * gravity * std::sin(halfAngle));
     const double loopMobility = mobilityRatio * surfaceMobility;
     const double surfaceRate = gravity * opening.heightMeters[center] * surfaceMobility;
     const double loopRate = surfaceRate * loopMultiple;
@@ -290,7 +295,7 @@ void checkTransport(int& failures, const PlanetState& state, double height, doub
                                workspace.surfaceKilograms == inputs.surfaceKilograms &&
                                    workspace.plate.coupledRates == inputs.plate.coupledRates,
                                "Replaying the full duration recovers both opening requests exactly");
-    const auto lower = flow.transfers.at(loop).mass;
+    const auto lower = flow.transfers.at(loop).mass - flow.basalTransfers.at(wall);
     const auto acceptedSurface = flow.surfaceTransfers.at(wall);
     requireSimulationCondition(failures, flow.transfers.at(loop + edges).mass == acceptedSurface - lower,
                                "Accepted circulation and its return leg cancel in exact counts");
@@ -321,9 +326,9 @@ int runPlateTransportTests() {
     if (!state.materials) {
         throw std::runtime_error("Cannot prepare the seven-wide mantle");
     }
-    checkTransport(failures, state, 500., 1. / 3., 0.1);
-    checkTransport(failures, state, -25., 3., 0.1);
-    checkTransport(failures, state, -25., 3., 10.);
+    checkTransport(failures, state, 5000., 1. / 3., 0.02);
+    checkTransport(failures, state, -25., 3., 0.02);
+    checkTransport(failures, state, -25., 3., 30.);
     return failures;
 }
 

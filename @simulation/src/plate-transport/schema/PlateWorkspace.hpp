@@ -14,6 +14,7 @@ namespace derivean::simulation::planet {
 struct PlateWorkspace {
     PlateBalanceWorkspace balance;
     std::vector<SurfaceExchange> exchange;
+    std::vector<SurfaceExchange> basalExchange;
     std::vector<PlateSection> sections;
     std::vector<PlateResistance> resistance;
     std::vector<SurfaceStrain> motion;

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "free-surface/fn/FreeSurface.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
+#include "isostasy/fn/ReferenceIsostasy.hpp"
 #include "mantle-transport/schema/MantleNetwork.hpp"
 #include "planet/schema/PlanetState.hpp"
 #include "silicate-thermal/fn/SilicateThermalState.hpp"
@@ -16,7 +16,7 @@
 namespace derivean::simulation::planet {
 
 // Reconstruct from the exact anchor stocks, including at a closed checkpoint.
-// Only the outer rock/vacuum interface may move at this resolution.
+// The underlying layer and the top move the two shared radial cuts.
 [[nodiscard]] inline bool restoreSurfaceColumns(const PlanetMaterials& materials, SilicateColumnState& columns) {
     if (!materials.network || !materials.inventory || !materials.inventory->grid) {
         return false;
@@ -24,27 +24,33 @@ namespace derivean::simulation::planet {
     const auto& grid = *materials.inventory->grid;
     const auto& network = *materials.network;
     const auto width = grid.totalCellCount;
-    if (columns.massCounts.size() < width || columns.massKilograms.size() != columns.massCounts.size() ||
-        network.referenceSurfaceMassCounts.size() != width) {
+    if (grid.sphericalRadiiMeters.size() < 4 || columns.massCounts.size() < 2 * width ||
+        columns.massKilograms.size() != columns.massCounts.size() ||
+        network.referenceSurfaceMassCounts.size() != width || network.referenceBasalMassCounts.size() != width) {
         return false;
     }
-    const auto first = columns.massCounts.size() - width;
+    const auto top = columns.massCounts.size() - width;
+    const auto basal = top - width;
     columns.heightMeters.resize(width);
-    const auto thickness = grid.planetRadiusMeters - grid.sphericalRadiiMeters[grid.sphericalRadiiMeters.size() - 3];
+    columns.basalDisplacementsMeters.resize(width);
+    const auto reference = referenceIsostasy(grid, network);
     for (std::size_t cell = 0; cell < width; ++cell) {
-        const auto mass = columns.massCounts[first + cell];
-        if (mass <= 0) {
+        const auto upper = columns.massCounts[top + cell];
+        const auto lower = columns.massCounts[basal + cell];
+        if (upper <= 0 || lower <= 0) {
             return false;
         }
-        const auto difference = mass - network.referenceSurfaceMassCounts[cell];
-        const auto height =
-            surfaceHeightMeters(grid.planetRadiusMeters, grid.cellAreasSquareMeters[cell],
-                                network.densityKilogramsPerCubicMeter, world::massKilograms({.mass = difference}));
-        if (!height || 2. * std::abs(*height) > thickness) {
+        const auto shape =
+            isostaticColumn(reference, grid.cellAreasSquareMeters[cell],
+                            world::massKilograms({.mass = lower - network.referenceBasalMassCounts[cell]}),
+                            world::massKilograms({.mass = upper - network.referenceSurfaceMassCounts[cell]}));
+        if (!shape || !resolvedRelief(reference, *shape)) {
             return false;
         }
-        columns.massKilograms[first + cell] = world::massKilograms({.mass = mass});
-        columns.heightMeters[cell] = *height;
+        columns.massKilograms[top + cell] = world::massKilograms({.mass = upper});
+        columns.massKilograms[basal + cell] = world::massKilograms({.mass = lower});
+        columns.heightMeters[cell] = shape->heightMeters;
+        columns.basalDisplacementsMeters[cell] = shape->basalDisplacementMeters;
     }
     return true;
 }
@@ -59,7 +65,7 @@ namespace derivean::simulation::planet {
     const bool partial = !time::areSimulationClocksEqual(history.anchor, confirmed.clock);
     if (!validThermalInterval(history.anchor, confirmed.clock) ||
         history.appliedEnergyCounts.size() != (partial ? count : 0) ||
-        history.appliedSurfaceMassCounts.size() != (partial ? grid.totalCellCount : 0) ||
+        history.appliedSurfaceMassCounts.size() != (partial ? 2 * grid.totalCellCount : 0) ||
         !inventory.partition.empty() || !inventory.layouts.empty() || !inventory.partIndex.empty()) {
         return false;
     }
@@ -109,10 +115,10 @@ namespace derivean::simulation::planet {
                     return false;
                 }
                 auto mass = balance.mass;
-                if (partial && layer + 1 == layers &&
+                if (partial && layer + 2 >= layers &&
                     __builtin_sub_overflow(
                         mass,
-                        history.appliedSurfaceMassCounts[columns.massCounts.size() - (count - grid.totalCellCount)],
+                        history.appliedSurfaceMassCounts[columns.massCounts.size() - (count - 2 * grid.totalCellCount)],
                         &mass)) {
                     return false;
                 }
@@ -134,6 +140,7 @@ namespace derivean::simulation::planet {
     std::shared_ptr<const FaultSurvey> survey) {
     auto inventory = *previous.inventory;
     inventory.surfaceDisplacementsMeters = columns.heightMeters;
+    inventory.basalDisplacementsMeters = columns.basalDisplacementsMeters;
     const auto& grid = *inventory.grid;
     const auto planeSize = grid.panelWidth * grid.panelWidth;
     for (std::uint32_t layer = 0; layer < columns.meltingIntervals.size(); ++layer) {

@@ -100,6 +100,24 @@ bool requestSurfaceTransfer(const world::WorldGrid& grid, std::span<const Mantle
         return false;
     }
 
+    const double waveNumber = grid.panelWidth / radius;
+    return pressureHeads(grid, responses, heightMeters, gravityMetersPerSecondSquared, waveNumber, columns) &&
+           requestNormalTransfer(grid, edges, responses.last(count), densityKilogramsPerCubicMeter,
+                                 gravityMetersPerSecondSquared, seconds, columns, signedMassKilograms, mobility);
+}
+
+bool requestNormalTransfer(const world::WorldGrid& grid, std::span<const MantleEdge> edges,
+                           std::span<const MantleResponse> surface, double densityKilogramsPerCubicMeter,
+                           double gravityMetersPerSecondSquared, double seconds,
+                           std::span<const SurfaceExchange> columns, std::span<double> signedMassKilograms,
+                           std::span<double> mobility) {
+    const auto count = grid.totalCellCount;
+    const auto radius = grid.planetRadiusMeters;
+    if (!count || surface.size() != count || columns.size() != count || signedMassKilograms.size() != edges.size() ||
+        (!mobility.empty() && mobility.size() != edges.size()) || !positiveFinite(densityKilogramsPerCubicMeter) ||
+        !positiveFinite(gravityMetersPerSecondSquared) || !std::isfinite(seconds) || seconds < 0.) {
+        return false;
+    }
     // One representative cosine, four equatorial samples per wavelength.
     // Crameri et al. (2012), equations 9–11 and 23. Both top stocks
     // resist in series. Use only the gravity part of Singla, Gorce &
@@ -113,11 +131,6 @@ bool requestSurfaceTransfer(const world::WorldGrid& grid, std::span<const Mantle
     if (!positiveFinite(gravityTime) || !positiveFinite(resistance) || !positiveFinite(referenceMassPerMeter)) {
         return false;
     }
-    if (!pressureHeads(grid, responses, heightMeters, gravityMetersPerSecondSquared, waveNumber, columns)) {
-        return false;
-    }
-
-    const auto surface = responses.last(count);
     for (std::size_t index = 0; index < edges.size(); ++index) {
         if (!validSurfaceEdge(grid, edges, index)) {
             return false;
@@ -147,7 +160,9 @@ bool requestSurfaceTransfer(const world::WorldGrid& grid, std::span<const Mantle
             return false;
         }
         signedMassKilograms[index] = request;
-        mobility[index] = sensitivity;
+        if (!mobility.empty()) {
+            mobility[index] = sensitivity;
+        }
     }
     return true;
 }

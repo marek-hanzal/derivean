@@ -1,6 +1,6 @@
 #include "plate-transport/fn/PlateTransport.hpp"
 
-#include "free-surface/fn/FreeSurface.hpp"
+#include "isostatic-transfer/fn/IsostaticTransfer.hpp"
 #include "mantle-exchange/fn/MixColumn.hpp"
 #include "plate-balance/fn/PlateBalance.hpp"
 #include "plate-rheology/fn/PlateRheology.hpp"
@@ -26,7 +26,7 @@ bool openingSections(const world::WorldGrid& grid, const MantleNetwork& network,
         }
         // The surface is the least connected part of this stock. Integrate
         // linear overburden with the midpoint rule, without a test duration.
-        const double depth = thickness + columns.heightMeters[cell];
+        const double depth = thickness + columns.heightMeters[cell] - columns.basalDisplacementsMeters[cell];
         const double pressure = 0.5 * density * network.gravityMetersPerSecondSquared * depth;
         const auto strength = silicateStrength(*surface, pressure, 0.);
         const double volume = columns.massKilograms[(mantleLayers - 1) * width + cell] / density;
@@ -146,13 +146,8 @@ bool couplePlateTransport(const world::WorldGrid& grid, const MantleNetwork& net
         return false;
     }
     auto& plate = workspace.plate;
-    plate.exchange.resize(grid.totalCellCount);
-    plate.mobility.resize(edges);
-    workspace.surfaceKilograms.resize(edges);
     bool connected{};
-    if (!requestSurfaceTransfer(grid, network.edges, responses, columns.heightMeters, density,
-                                network.gravityMetersPerSecondSquared, seconds, workspace.surfaceKilograms,
-                                plate.mobility, plate.exchange) ||
+    if (!requestReliefTransfer(grid, network, columns, responses, seconds, workspace) ||
         !openingSections(grid, network, columns, workspace.faults.openingSpecificEnergy, plate, connected)) {
         return false;
     }
