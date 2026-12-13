@@ -1,11 +1,13 @@
 #pragma once
 
+#include "hydrostatics/fn/ShellMasses.hpp"
 #include "insolation-mean/fn/MeanSunlight.hpp"
 #include "mantle-transport/schema/MantleNetwork.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "thermal-evolution/fn/HeatInterval.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
 #include "world-archive/fn/Encoding.hpp"
+#include "world-magma/fn/ValidateMagma.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-underthrust/fn/UnderthrustSection.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -19,41 +21,57 @@ namespace derivean::simulation::planet {
 // the final stock, otherwise it is the stock before the signed changes.
 [[nodiscard]] inline bool recoverSurfaceMasses(const PlanetMaterials& materials, SilicateColumnState& columns,
                                                std::span<world::QuantityCount> expectedMass,
-                                               std::span<const world::QuantityCount> recorded, bool closed,
-                                               bool initial) {
-    const std::size_t width = materials.inventory->grid->totalCellCount;
-    if (!materials.network || recorded.size() != 2 * width || columns.massCounts.size() < recorded.size() ||
+                                               std::span<const world::QuantityCount> recorded,
+                                               const world::MagmaInventory& openingMagma, bool closed, bool initial) {
+    const auto& grid = *materials.inventory->grid;
+    const std::size_t width = grid.totalCellCount;
+    const auto openingExtraction = extractedMagmaMassCounts(grid, openingMagma);
+    const auto closingExtraction = extractedMagmaMassCounts(grid, materials.inventory->magma);
+    if (!openingExtraction || !closingExtraction || *closingExtraction < *openingExtraction || !materials.network ||
+        recorded.size() != 2 * width || columns.massCounts.size() < recorded.size() ||
         expectedMass.size() != columns.massCounts.size()) {
         return false;
     }
     auto opening = std::span(columns.massCounts).last(recorded.size());
     auto closing = expectedMass.last(recorded.size());
     const auto& network = *materials.network;
-    std::size_t index = 0;
-    for (const auto* reference : {&network.referenceBasalMassCounts, &network.referenceSurfaceMassCounts}) {
-        if (reference->size() != width) {
+    // Compare both endpoints to assembly. An unrecorded transfer already
+    // present at the opening would cancel in an interval difference.
+    const auto recoverShell = [&](std::size_t index, std::span<const world::QuantityCount> reference,
+                                  world::QuantityCount expectedOpeningChange,
+                                  world::QuantityCount expectedClosingChange) {
+        if (reference.size() != width) {
             return false;
         }
-        // Lateral exchange preserves each shell separately. A leak between
-        // shells can leave their combined mass and even the surface unchanged.
-        world::QuantityCount change{};
-        for (const auto assembled : *reference) {
+        world::QuantityCount openingChange{}, closingChange{};
+        for (const auto assembled : reference) {
             if (closed) {
                 opening[index] = recorded[index];
             } else if (__builtin_add_overflow(opening[index], recorded[index], &closing[index])) {
                 return false;
             }
-            if (opening[index] <= 0 || closing[index] <= 0 || (initial && opening[index] != assembled) ||
-                __builtin_add_overflow(change, closing[index] - opening[index], &change)) {
+            if (assembled <= 0 || opening[index] <= 0 || closing[index] <= 0 ||
+                (initial && opening[index] != assembled) ||
+                __builtin_add_overflow(openingChange, opening[index] - assembled, &openingChange) ||
+                __builtin_add_overflow(closingChange, closing[index] - assembled, &closingChange)) {
                 return false;
             }
             ++index;
         }
-        if (change != 0) {
-            return false;
-        }
-    }
-    return !closed || restoreSurfaceColumns(materials, columns);
+        return openingChange == expectedOpeningChange && closingChange == expectedClosingChange;
+    };
+    return recoverShell(0, network.referenceBasalMassCounts, -*openingExtraction, -*closingExtraction) &&
+           recoverShell(width, network.referenceSurfaceMassCounts, *openingExtraction, *closingExtraction) &&
+           (!closed || restoreSurfaceColumns(materials, columns));
+}
+
+// readSilicateColumns has already checked that each surface root has one portion.
+[[nodiscard]] inline world::MaterialBalance& openingHostBalance(world::MaterialInventory& opening, std::uint32_t host) {
+    const auto& grid = *opening.grid;
+    const auto plane = grid.transitionIntervals + static_cast<std::uint32_t>(mantleLayers - 1);
+    auto& block = world::writableBlock(opening, world::columnAddress(grid, plane, host));
+    const auto& range = block.ranges.at(host % (grid.panelWidth * grid.panelWidth));
+    return block.portions.at(range.first).balance;
 }
 
 // A transfer can shrink or enlarge the host before the saved endpoint.
@@ -70,8 +88,6 @@ namespace derivean::simulation::planet {
     }
     const auto& grid = *current.grid;
     const auto outerMass = std::span(columns.massCounts).last(grid.totalCellCount);
-    const auto plane = grid.transitionIntervals + static_cast<std::uint32_t>(mantleLayers - 1);
-    const auto planeSize = grid.panelWidth * grid.panelWidth;
     auto opening = current;
     opening.terrain.reset();
     opening.surfaceDisplacementsMeters = columns.heightMeters;
@@ -82,10 +98,35 @@ namespace derivean::simulation::planet {
         if (host >= grid.totalCellCount) {
             return false;
         }
-        auto& block = world::writableBlock(opening, world::columnAddress(grid, plane, host));
-        block.portions.at(block.ranges.at(host % planeSize).first).balance.mass = outerMass[host];
+        openingHostBalance(opening, host).mass = outerMass[host];
     }
     return world::validUnderthrusts(opening);
+}
+
+// Test outlet reservations against their own opening mass and energy. A
+// bad reservation could otherwise disappear during cooling before validation.
+[[nodiscard]] inline bool validOpeningMagma(const world::MaterialInventory& current, const SilicateColumnState& columns,
+                                            const world::MagmaInventory& magma) {
+    if (!current.grid || !world::validMagma(*current.grid, magma)) {
+        return false;
+    }
+    if (magma.outlets.empty()) {
+        return true;
+    }
+    const auto& grid = *current.grid;
+    if (columns.massCounts.size() < grid.totalCellCount || columns.energyCounts.size() != columns.massCounts.size()) {
+        return false;
+    }
+    auto opening = current;
+    opening.magma = magma;
+    const auto first = columns.massCounts.size() - grid.totalCellCount;
+    for (const auto& outlet : magma.outlets) {
+        const auto host = outlet.cellIndex;
+        auto& balance = openingHostBalance(opening, host);
+        balance.mass = columns.massCounts[first + host];
+        balance.internalEnergy = columns.energyCounts[first + host];
+    }
+    return world::validMagma(opening);
 }
 
 // Re-evaluate one interval from its physical inputs. Never deserialize
@@ -93,7 +134,8 @@ namespace derivean::simulation::planet {
 [[nodiscard]] inline std::shared_ptr<const MantleFlow> recoverFlow(
     const PlanetState& state, time::SimulationClock start, std::vector<world::QuantityCount> input,
     std::vector<world::QuantityCount> surfaceMass, ThermalBudget inputBudget, const FaultState* openingFaults,
-    const std::vector<world::Underthrust>& openingUnderthrusts, std::shared_ptr<const FaultSurvey>& survey) {
+    const std::vector<world::Underthrust>& openingUnderthrusts, const world::MagmaInventory& openingMagma,
+    std::shared_ptr<const FaultSurvey>& survey) {
     using world::archive::require;
     require(validCumulativeHeat(inputBudget.absorbed) && validCumulativeHeat(inputBudget.emitted) &&
                 validCumulativeHeat(inputBudget.radiogenic) &&
@@ -101,6 +143,8 @@ namespace derivean::simulation::planet {
             "Invalid initial mantle accounts");
     require(!time::areSimulationClocksEqual(start, {}) || openingUnderthrusts.empty(),
             "Unexpected initial opening underthrusts");
+    require(!time::areSimulationClocksEqual(start, {}) || openingMagma == world::MagmaInventory{},
+            "Unexpected initial opening magma");
     const auto& history = state.thermal;
     if (time::areSimulationClocksEqual(state.clock, {})) {
         require(input.empty() && surfaceMass.empty() && history.appliedSurfaceMassCounts.empty() &&
@@ -135,7 +179,7 @@ namespace derivean::simulation::planet {
         }
     }
     require(recoverSurfaceMasses(*state.materials, columns, expectedMass,
-                                 closed ? surfaceMass : history.appliedSurfaceMassCounts, closed,
+                                 closed ? surfaceMass : history.appliedSurfaceMassCounts, openingMagma, closed,
                                  time::areSimulationClocksEqual(start, {})),
             closed ? "Invalid closed surface masses" : "Invalid partial surface masses");
     auto flow = std::make_shared<MantleFlow>();
@@ -154,6 +198,8 @@ namespace derivean::simulation::planet {
     require(validOpeningUnderthrusts(*state.materials->inventory, columns, openingUnderthrusts),
             "Invalid opening underthrusts");
     workspace.underthrusts = openingUnderthrusts;
+    require(validOpeningMagma(*state.materials->inventory, columns, openingMagma), "Invalid opening magma");
+    workspace.magma = openingMagma;
     auto budget = closed ? inputBudget : history.anchorBudget;
     // Ignore any cached solution when checking an in-memory candidate for save.
     auto snapshot = state;
@@ -169,6 +215,8 @@ namespace derivean::simulation::planet {
     require(flow->openingUnderthrusts == openingUnderthrusts &&
                 workspace.underthrusts == materials->inventory->underthrusts,
             "Inconsistent mantle underthrusts");
+    require(flow->openingMagma == openingMagma && workspace.magma == materials->inventory->magma,
+            "Inconsistent mantle magma");
     survey = surveyFaults(*state.grid, columns, *flow->faults);
     require(survey != nullptr, "Invalid reconstructed faults");
     return flow;
