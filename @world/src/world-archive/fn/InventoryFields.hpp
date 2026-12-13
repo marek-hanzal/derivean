@@ -1,4 +1,5 @@
 #pragma once
+#include "world-archive/fn/MagmaFields.hpp"
 #include "world-material/schema/MaterialInventory.hpp"
 #include <stdexcept>
 #include <type_traits>
@@ -107,6 +108,7 @@ template <class Stream, class Inventory> void inventoryMetadata(Stream& stream, 
            inventory.faceContinuation.remainders, inventory.faceContinuation.nextOutlet, inventory.history,
            inventory.lastTransferInstant, inventory.surfaceDisplacementsMeters, inventory.basalDisplacementsMeters,
            inventory.massResiduals);
+    magmaFields(stream, inventory.magma);
     underthrustFields(stream, *inventory.grid, inventory.underthrusts);
 }
 } // namespace derivean::world::archive
