@@ -156,7 +156,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     player["lookDirectionUnit"] = {look.x, look.y, look.z};
                     player["stopped"] = playerStopped(session);
                     player["failed"] = session.playerMotionFailed;
-                    player["yawRadians"] = camera.yawRadians;
+                    player["yawRadians"] = engine::surfaceExplorer::surfaceChartYawRadians(camera);
                     player["pitchRadians"] = camera.pitchRadians;
                     player["chartMeters"] = {session.explorer.chartMeters.x, session.explorer.chartMeters.y};
                     state["view"] = describePlanetView(readPlanetView(session));

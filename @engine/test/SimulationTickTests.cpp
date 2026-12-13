@@ -1,5 +1,6 @@
 #include "HydrostaticSectionChecks.hpp"
 #include "MaterialSliceChecks.hpp"
+#include "SurfaceChartChecks.hpp"
 #include "SurfaceIntervalChecks.hpp"
 #include "SurfaceInventoryChecks.hpp"
 #include "SurfaceVoxelChecks.hpp"
@@ -63,6 +64,7 @@ bool samePose(const SurfaceExplorer& first, const SurfaceExplorer& second) {
            same(first.radialVelocityMetersPerSecond, second.radialVelocityMetersPerSecond) &&
            same(first.yawRadians, second.yawRadians) && same(first.pitchRadians, second.pitchRadians) &&
            first.flying == second.flying && first.insideSurfaceGap == second.insideSurfaceGap &&
+           first.terrainChartYawOffsetRadians == second.terrainChartYawOffsetRadians &&
            first.surfaceGridOriginCells == second.surfaceGridOriginCells && first.east == second.east &&
            first.up == second.up && first.south == second.south;
 }
@@ -135,7 +137,8 @@ bool rejectedInputIsRetryable() {
 } // namespace
 
 int main() try {
-    if (!engine::test::verifyTerrainPassage(radiusMeters, gravity) || !engine::test::verifySurfaceIntervals()) {
+    if (!engine::test::verifySurfaceChart() || !engine::test::verifyTerrainPassage(radiusMeters, gravity) ||
+        !engine::test::verifySurfaceIntervals()) {
         return 1;
     }
     if (!engine::test::verifyHydrostaticSection()) {

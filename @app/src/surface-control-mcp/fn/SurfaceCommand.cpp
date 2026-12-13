@@ -73,7 +73,7 @@ void aimSurfaceCamera(engine::surfaceExplorer::SurfaceExplorer& explorer, double
     constexpr double radiansPerDegree = std::numbers::pi / 180.0;
     double turn = 0.0;
     if (arguments.contains("yawDegrees")) {
-        // Nearby landings retain the voxel chart. Its horizontal axes can differ from geographic east and north.
+        // The chart axes at a landing can differ from geographic east and north.
         world::Vector3Double east, north;
         world::computeGeographicEastNorthTangents(direction, east, north);
         const auto view = readSurfaceExplorerView(explorer, radiusMeters);
