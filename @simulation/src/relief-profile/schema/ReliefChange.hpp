@@ -13,6 +13,7 @@ struct ReliefChange {
     double openingUpperSupportMeters{};
     double surfaceMassGainKilograms{};
     double basalMassGainKilograms{};
+    double magmaMassGainKilograms{};
     // Attribute the simultaneous change to upper stock at the opening base, then movement of that base.
     double surfaceHeightGainMeters{};
     double basalHeightGainMeters{};
@@ -20,10 +21,12 @@ struct ReliefChange {
     double sheetHeightGainMeters{};
     double upperAdjustmentHeightGainMeters{};
     double compensationHeightGainMeters{};
+    double magmaHeightGainMeters{};
     world::QuantityCount upperAdjustmentMassGainCounts{};
     world::QuantityCount compensationMassGainCounts{};
-    // A component of the surface gain, already subtracted from the basal gain.
+    // Each contributes to the upper gain and is already subtracted from the lower gain.
     world::QuantityCount sheetMassGainCounts{};
+    world::QuantityCount magmaMassGainCounts{};
     world::QuantityCount surfaceMassGainCounts{};
     world::QuantityCount basalMassGainCounts{};
 };

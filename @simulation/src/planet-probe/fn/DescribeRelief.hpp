@@ -26,6 +26,8 @@ namespace derivean::simulation::planet {
                             {"openingDynamicSupportMeters", change.openingDynamicSupportMeters},
                             {"openingUpperSupportMeters", change.openingUpperSupportMeters},
                             {"sheetMassGainCounts", world::encodeCount(change.sheetMassGainCounts)},
+                            {"magmaMassGainCounts", world::encodeCount(change.magmaMassGainCounts)},
+                            {"magmaMassGainKilograms", change.magmaMassGainKilograms},
                             {"upperAdjustmentMassGainCounts", world::encodeCount(change.upperAdjustmentMassGainCounts)},
                             {"compensationMassGainCounts", world::encodeCount(change.compensationMassGainCounts)},
                             {"sheetHeightGainMeters", change.sheetHeightGainMeters},
@@ -35,6 +37,7 @@ namespace derivean::simulation::planet {
                             {"basalMassGainKilograms", change.basalMassGainKilograms},
                             {"surfaceHeightGainMeters", change.surfaceHeightGainMeters},
                             {"compensationHeightGainMeters", change.compensationHeightGainMeters},
+                            {"magmaHeightGainMeters", change.magmaHeightGainMeters},
                             {"massFractionBits", world::massFractionBits},
                             {"surfaceMassGainCounts", world::encodeCount(change.surfaceMassGainCounts)},
                             {"basalMassGainCounts", world::encodeCount(change.basalMassGainCounts)}};

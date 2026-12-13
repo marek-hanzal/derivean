@@ -46,10 +46,11 @@ std::string profileReading(const ReliefProfile& profile) {
 }
 
 std::string intervalReading(const ReliefChange& change) {
-    return std::format(R"(<div class="panel-heading">Last {:.6g} s · + mass into column</div>)",
+    return std::format(R"(<div class="panel-heading">Last {:.6g} s · + mass into stock</div>)",
                        change.durationSeconds) +
            metric("Upper mass gain", signedValue(change.surfaceMassGainKilograms) + " kg") +
            metric("Lower mass gain", signedValue(change.basalMassGainKilograms) + " kg") +
+           metric("Gross magma ascent", signedValue(change.magmaMassGainKilograms) + " kg") +
            metric("Opening surface", formatSurfaceHeight(change.openingSurfaceHeightMeters)) +
            metric("Opening base offset", formatSurfaceHeight(change.openingBasalDisplacementMeters)) +
            metric("Opening anomaly", signedValue(change.openingPressureAnomalyPascals) + " Pa") +
@@ -61,7 +62,8 @@ std::string intervalReading(const ReliefChange& change) {
            R"(<div class="panel-heading">Same change by process · + up</div>)" +
            metric("Sheet and return", formatSurfaceHeight(change.sheetHeightGainMeters)) +
            metric("Upper adjustment", formatSurfaceHeight(change.upperAdjustmentHeightGainMeters)) +
-           metric("Basal compensation", formatSurfaceHeight(change.compensationHeightGainMeters));
+           metric("Basal compensation", formatSurfaceHeight(change.compensationHeightGainMeters)) +
+           metric("Magma · lower to upper", formatSurfaceHeight(change.magmaHeightGainMeters));
 }
 
 std::string neighborTable(const render::world::PlanetSurfaceMap& map, const PlanetMaterials& materials,
