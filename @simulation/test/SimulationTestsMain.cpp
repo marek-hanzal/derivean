@@ -1,4 +1,4 @@
-// 379 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
+// 387 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
 #include "SimulationTestSupport.hpp"
 
 #include <algorithm>
@@ -11,6 +11,10 @@
 #include <vector>
 
 namespace derivean::simulation::test {
+int runLavaChannelTests();
+int runLavaSampleTests();
+int runLavaCutsTests();
+int runLavaPulseTests();
 int runMagmaReferenceTests();
 int runMagmaProbeTests();
 int runFissureVelocityTests();
@@ -141,6 +145,10 @@ struct SimulationTestSuite {
 };
 
 constexpr SimulationTestSuite simulationTestSuites[]{
+    {.name = "lavaChannel", .core = runLavaChannelTests},
+    {.name = "lavaSample", .core = runLavaSampleTests},
+    {.name = "lavaCuts", .core = runLavaCutsTests},
+    {.name = "lavaPulse", .core = runLavaPulseTests},
     {.name = "magmaReference", .core = runMagmaReferenceTests},
     {.name = "magmaProbe", .core = runMagmaProbeTests},
     {.name = "fissureVelocity", .core = runFissureVelocityTests},

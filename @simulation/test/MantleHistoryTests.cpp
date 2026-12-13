@@ -1,4 +1,4 @@
-// 281 lines. One replay fixture checks flow identity, stock changes and continuation at both interval endpoints.
+// 295 lines. One replay fixture checks flow identity, stock changes and continuation at both interval endpoints.
 #include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
@@ -37,7 +37,8 @@ bool equalFlow(const planet::PlanetState& first, const planet::PlanetState& seco
            left->closedIntervalInputCounts == right->closedIntervalInputCounts &&
            left->closedIntervalInputBudget == right->closedIntervalInputBudget &&
            left->closedIntervalSurfaceMassCounts == right->closedIntervalSurfaceMassCounts &&
-           left->openingMagma == right->openingMagma && left->magmaPaths == right->magmaPaths &&
+           left->lavaPulses == right->lavaPulses && left->openingMagma == right->openingMagma &&
+           left->magmaPaths == right->magmaPaths &&
            first.materials->inventory->magma == second.materials->inventory->magma &&
            left->transfers == right->transfers && left->surfaceTransfers == right->surfaceTransfers &&
            left->sheetTransfers == right->sheetTransfers && left->basalTransfers == right->basalTransfers &&
@@ -72,10 +73,21 @@ bool matchesStockChanges(const planet::PlanetState& state) {
     }
     const auto& inventory = *state.materials->inventory;
     if (currentTest.verbose) {
-        std::printf("Magma outlets %zu, paths %zu\n", inventory.magma.outlets.size(), flow.magmaPaths.size());
+        std::printf("Magma outlets %zu, lava pulses %zu, paths %zu\n", inventory.magma.outlets.size(),
+                    flow.lavaPulses.size(), flow.magmaPaths.size());
     }
-    if (inventory.magma.outlets.empty()) {
+    if (!inventory.terrain || (inventory.magma.outlets.empty() && flow.lavaPulses.empty())) {
         return false;
+    }
+    for (const auto& pulse : flow.lavaPulses) {
+        const auto marker = pulse.markerIndex;
+        const auto path = std::ranges::find(flow.magmaPaths, marker, &planet::MagmaPath::markerIndex);
+        const auto deposit = std::ranges::find(inventory.magma.lava, marker, &world::LavaDeposit::markerIndex);
+        if (path == flow.magmaPaths.end() || path->transfer.delivered != pulse.delivered ||
+            deposit == inventory.magma.lava.end() || deposit->delivered.mass < pulse.delivered.mass ||
+            world::terrainColumn(*inventory.terrain, path->direction).faultMarkerIndex != marker) {
+            return false;
+        }
     }
     for (const auto& outlet : inventory.magma.outlets) {
         if (!inventory.terrain ||
@@ -140,11 +152,12 @@ void checkSheetReplay(int& failures, const std::filesystem::path& path, planet::
     };
     const auto partial = planet::advancePlanet(cooled, middle).value();
     const auto restored = replay(partial);
-    requireSimulationCondition(failures, equalFlow(partial, restored) && matchesStockChanges(restored),
-                               "Partial sheet, exposed magma outlets and signed transfers match after replay");
+    requireSimulationCondition(
+        failures, equalFlow(partial, restored) && matchesStockChanges(restored),
+        "Partial sheet, exposed magma and lava profiles and signed transfers match after replay");
     const auto direct = planet::advancePlanet(cooled, end).value();
-    // At 10^-30 s even diffusion from the held liquid cannot change the
-    // wall temperature at binary64 precision. The opening must not jump.
+    // At 10^-30 s the wall temperature cannot change at binary64 precision.
+    // The opening must not jump across the boundary of a completed pulse.
     const auto instant = planet::advancePlanet(direct, time::advanceSimulationClock(end, 1.e-30)).value();
     const auto& markers = direct.materials->mantleFlow->faults->markers;
     const auto& after = instant.materials->mantleFlow->faults->markers;
@@ -152,10 +165,11 @@ void checkSheetReplay(int& failures, const std::filesystem::path& path, planet::
         return before.response.openingMeters == later.response.openingMeters;
     };
     requireSimulationCondition(failures, std::ranges::equal(markers, after, sameOpening),
-                               "A retained outlet causes no instantaneous change of fault opening");
+                               "A completed hot transfer causes no instantaneous change of fault opening");
     const auto resumed = replay(planet::advancePlanet(restored, end).value());
-    requireSimulationCondition(failures, equalFlow(direct, resumed) && matchesStockChanges(resumed),
-                               "Closed replay reproduces sheet transport, exposed magma outlets and all stock changes");
+    requireSimulationCondition(
+        failures, equalFlow(direct, resumed) && matchesStockChanges(resumed),
+        "Closed replay reproduces sheet transport, exposed magma and lava profiles and all stock changes");
 }
 
 void checkUniformMantle(int& failures, planet::PlanetState initial) {
