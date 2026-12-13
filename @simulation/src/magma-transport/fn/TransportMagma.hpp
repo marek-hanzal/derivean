@@ -4,6 +4,7 @@
 
 namespace derivean::simulation::planet {
 
+struct ThermalBudget;
 struct MantleFlow;
 struct MantleWorkspace;
 struct PlanetMaterials;
@@ -13,6 +14,6 @@ struct SilicateColumnState;
 // opening donor can supply it. A failure rejects the private interval.
 [[nodiscard]] bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& columns,
                                   time::SimulationClock start, double seconds, MantleWorkspace& workspace,
-                                  MantleFlow* flow);
+                                  MantleFlow* flow, ThermalBudget& budget);
 
 } // namespace derivean::simulation::planet

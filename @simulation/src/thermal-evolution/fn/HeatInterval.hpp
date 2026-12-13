@@ -157,7 +157,7 @@ namespace derivean::simulation::planet {
           !restoreSurfaceColumns(materials, columns))) ||
         !evolveFaults(workspace.faults, grid, network, columns, workspace.faceMassCounts, start, seconds, flow,
                       workspace.magma.outlets) ||
-        !transportMagma(materials, columns, start, seconds, workspace, flow)) {
+        !transportMagma(materials, columns, start, seconds, workspace, flow, budget)) {
         return false;
     }
     // Producing even one drive fits every upper rate after settlement. The

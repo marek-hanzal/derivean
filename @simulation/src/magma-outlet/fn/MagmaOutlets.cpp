@@ -165,6 +165,7 @@ bool releaseMagmaOutlets(SilicateColumnState& columns, world::MagmaInventory& ma
     }
 
     const auto firstSurface = columns.massCounts.size() - columns.heightMeters.size();
+    auto released = magma.assimilated;
     std::vector<MagmaAmount> remaining;
     remaining.reserve(oldCount);
     for (std::size_t index = 0; index < oldCount; ++index) {
@@ -172,6 +173,12 @@ bool releaseMagmaOutlets(SilicateColumnState& columns, world::MagmaInventory& ma
         const double wallKelvin = columns.temperatureKelvin[firstSurface + outlet.cellIndex];
         const auto liquid = remainingLiquid(outlet, wallKelvin, conductivity, densityKilogramsPerCubicMeter, seconds);
         if (!liquid) {
+            return false;
+        }
+        if (liquid->mass > outlet.liquid.mass || liquid->internalEnergy > outlet.liquid.internalEnergy ||
+            __builtin_add_overflow(released.mass, outlet.liquid.mass - liquid->mass, &released.mass) ||
+            __builtin_add_overflow(released.internalEnergy, outlet.liquid.internalEnergy - liquid->internalEnergy,
+                                   &released.internalEnergy)) {
             return false;
         }
         remaining.push_back(*liquid);
@@ -192,6 +199,7 @@ bool releaseMagmaOutlets(SilicateColumnState& columns, world::MagmaInventory& ma
         }
     }
     outlets.resize(written);
+    magma.assimilated = released;
     return true;
 }
 

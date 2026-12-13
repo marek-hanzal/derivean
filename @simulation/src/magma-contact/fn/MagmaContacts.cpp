@@ -39,7 +39,11 @@ double exposedWidthMeters(const world::TerrainRift& rift, const world::TerrainCo
 
 bool collectMagmaContacts(const world::WorldGrid& grid, std::span<const double> heightsMeters,
                           std::span<const double> basalDisplacementsMeters, const FaultState& faults,
-                          std::vector<MagmaContact>& contacts) {
+                          std::vector<MagmaContact>& contacts, const LavaFoundation& foundation,
+                          std::shared_ptr<const world::Terrain>* bed) {
+    if (bed) {
+        bed->reset();
+    }
     // Before the first fracture no route needs the continuous bed.
     const auto fractured = [](const FaultMarker& marker) {
         return marker.response.fractured;
@@ -49,13 +53,16 @@ bool collectMagmaContacts(const world::WorldGrid& grid, std::span<const double> 
         contacts.clear();
         return true;
     }
-    const auto geometry = reconstructTerrain(grid, heightsMeters, basalDisplacementsMeters, faults);
+    const auto geometry = reconstructTerrain(grid, heightsMeters, basalDisplacementsMeters, faults, foundation);
     if (!geometry) {
         return false;
     }
     contacts.clear();
     if (!*geometry) {
         return true;
+    }
+    if (bed) {
+        *bed = *geometry;
     }
     const auto& terrain = **geometry;
     const auto& radii = grid.sphericalRadiiMeters;

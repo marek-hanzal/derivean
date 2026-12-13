@@ -2,6 +2,7 @@
 
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "isostasy/fn/ReferenceIsostasy.hpp"
+#include "lava-transport/fn/AdvanceLava.hpp"
 #include "magma-contact/fn/MagmaContacts.hpp"
 #include "magma-donor/fn/RetainedMagma.hpp"
 #include "magma-outlet/fn/SurfaceHost.hpp"
@@ -42,7 +43,7 @@ bool postPath(const MagmaPath& path, const MagmaDonor& donor, SilicateColumnStat
     }
 
     // All the extracted mass and energy cross into the same upper stock.
-    // The outlet is a subset isolated from that bulk on the next step.
+    // Spreading this subset later must not add another mass or energy source.
     auto& face = transfers[donor.faceIndex];
     const auto move = [&](auto& counts, world::QuantityCount amount) {
         auto& source = counts[donor.sourceIndex];
@@ -55,19 +56,16 @@ bool postPath(const MagmaPath& path, const MagmaDonor& donor, SilicateColumnStat
         return false;
     }
     workspace.faceMassCounts[donor.faceIndex] = face.mass;
-    if (delivery.mass) {
-        magma.outlets.push_back({path.cellIndex, path.markerIndex, path.direction, path.outletHeightMeters,
-                                 path.feederWidthMeters, delivery});
-    }
     return true;
 }
 
 bool placeOutlets(const world::WorldGrid& grid, const SilicateColumnState& columns, const FaultState& faults,
-                  world::MagmaInventory& magma) {
+                  world::MagmaInventory& magma, double densityKilogramsPerCubicMeter) {
     if (magma.outlets.empty()) {
         return true;
     }
-    const auto terrain = reconstructTerrain(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults);
+    const auto terrain = reconstructTerrain(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults,
+                                            {magma.lava, densityKilogramsPerCubicMeter});
     if (!terrain || !*terrain) {
         return false;
     }
@@ -82,7 +80,7 @@ bool placeOutlets(const world::WorldGrid& grid, const SilicateColumnState& colum
 } // namespace
 
 bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& columns, time::SimulationClock start,
-                    double seconds, MantleWorkspace& workspace, MantleFlow* flow) {
+                    double seconds, MantleWorkspace& workspace, MantleFlow* flow, ThermalBudget& budget) {
     const auto& grid = *materials.inventory->grid;
     const auto& network = *materials.network;
     const auto width = grid.totalCellCount;
@@ -90,15 +88,24 @@ bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& colum
         return false;
     }
     const auto& faults = flow ? *flow->faults : workspace.faults.state;
+    if (!returnLostSupport(faults, workspace)) {
+        return false;
+    }
+    auto& lava = workspace.magma.lava;
+    const LavaFoundation foundation{lava, network.densityKilogramsPerCubicMeter, lava, workspace.faults.strength,
+                                    network.gravityMetersPerSecondSquared};
+    std::shared_ptr<const world::Terrain> bed;
     std::vector<MagmaContact> contacts;
-    if (!collectMagmaContacts(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults, contacts)) {
+    if (!collectMagmaContacts(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults, contacts,
+                              foundation, &bed)) {
         return false;
     }
     if (flow) {
         flow->magmaPaths.clear();
+        flow->lavaPulses.clear();
     }
     if (contacts.empty()) {
-        return placeOutlets(grid, columns, faults, workspace.magma);
+        return placeOutlets(grid, columns, faults, workspace.magma, network.densityKilogramsPerCubicMeter);
     }
 
     // Only the accepted, energy-corrected faces can establish a residual donor.
@@ -178,11 +185,14 @@ bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& colum
             }
         }
     }
+    if (changed && (!bed || !advanceLava(materials, columns, budget, *bed, paths, workspace, flow))) {
+        return false;
+    }
     if (flow) {
         flow->magmaPaths = std::move(paths);
     }
     return (!changed || restoreSurfaceColumns(materials, columns)) &&
-           placeOutlets(grid, columns, faults, workspace.magma);
+           placeOutlets(grid, columns, faults, workspace.magma, network.densityKilogramsPerCubicMeter);
 }
 
 } // namespace derivean::simulation::planet
