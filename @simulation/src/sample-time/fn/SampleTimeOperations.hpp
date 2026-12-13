@@ -2,6 +2,7 @@
 #include "interval/schema/Interval.hpp"
 #include "sample-time/schema/PreparedSample.hpp"
 #include "sample-time/schema/SampleTimeError.hpp"
+#include <concepts>
 #include <expected>
 
 namespace derivean::simulation::time {
@@ -15,6 +16,10 @@ namespace derivean::simulation::time {
 [[nodiscard]] std::expected<SampleTime, SampleTimeError> enterDayTime(const SampleTime& time);
 [[nodiscard]] std::expected<PreparedSample, SampleTimeError> prepareDayTimeSample(const SampleTime& time,
                                                                                   const ExactSeconds& durationSeconds);
+
+// A binary floating-point expression such as 1.0 / 3 has already lost the requested fraction.
+// Use integer seconds or supply the fraction explicitly as ExactSeconds{1, 3}.
+void prepareDayTimeSample(const SampleTime&, std::floating_point auto) = delete;
 
 [[nodiscard]] std::expected<void, SampleTimeError> validateSampleTime(const SampleTime& time);
 [[nodiscard]] std::expected<void, SampleTimeError> validatePreparedSample(const SampleTime& time,
