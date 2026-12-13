@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-support-map/fn/PrepareSupportLayer.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/ReadMapMaterial.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
@@ -43,6 +44,24 @@ inline bool verifySilicateMixtures(const render::world::PlanetSurfaceMap& refere
                                      std::make_shared<const world::MaterialInventory>(std::move(stock)),
                                      reference.hydrostaticProfile);
     if (!setVolumeDepth(map, 750.)) {
+        return false;
+    }
+    // The mechanical law applies to one connected sample. Distinct hot and cold
+    // portions retain their thermal mean but have no resolved load path between them.
+    const auto first = readShearStrengthPascals(map, 0);
+    const auto second = readShearStrengthPascals(map, 2);
+    if (!prepareSupportLayer(map, engine::camera::OrbitalDiagnosticOverlayMode::ShearStrength)) {
+        return false;
+    }
+    const auto& shear = map.shearStrength;
+    if (first || second || readShearStrengthPascals(map, 0) || readShearStrengthPascals(map, 2) ||
+        !std::isnan(shear.values.at(0)) || !std::isnan(shear.values.at(2)) ||
+        shear.colors.at(0) != undefinedSilicateColor || shear.colors.at(2) != undefinedSilicateColor ||
+        readShearStrengthPascals(map, 1) != 0. || shear.colors.at(1) == undefinedSilicateColor) {
+        std::fprintf(
+            stderr,
+            "750 m shear for mixed, liquid, mixed cells expected unavailable, 0, unavailable, got %g %g %g Pa\n",
+            shear.values.at(0), shear.values.at(1), shear.values.at(2));
         return false;
     }
     // Here 0.5 and 4.5 MJ/kg give 500 K solid and 4100 K liquid, but homogeneous 2.5 MJ/kg
