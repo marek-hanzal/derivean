@@ -25,6 +25,7 @@ inline void preparePacingSession(PlanetSurfaceSessionState& session, PlanetStepW
     session.playerWorker = &playerWorker;
     session.planetWorker = &worker;
     session.planetState = planet;
+    prepareTickMap(session);
     session.timeline.targetClock = session.timeline.confirmedClock = session.planetState.clock;
     session.hasLanded = true;
     session.controls.lookCaptured = true;

@@ -4,7 +4,7 @@
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
 #include "coronal-density-texture/constant/PredictiveScienceCoronaVolume.hpp"
-#include "lighting/fn/AtmosphericOpticalDepth.hpp"
+#include "lighting/fn/SolarIrradianceScale.hpp"
 #include "lunar-eclipse/schema/LunarEclipseKind.hpp"
 #include "lunar-observation/schema/LunarObservation.hpp"
 #include "lunar-orbit/constant/LunarOrbitReference.hpp"

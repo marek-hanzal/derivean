@@ -4,6 +4,7 @@
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "thermal-globe/GlobeProjectionChecks.hpp"
 
@@ -11,6 +12,8 @@
 #include <cmath>
 #include <cstdio>
 #include <glm/geometric.hpp>
+#include <limits>
+#include <vector>
 
 namespace derivean::application::test {
 
@@ -32,12 +35,12 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
             return false;
         }
         const auto cell = world::locateSurfaceCell(*grid, {landing->x, landing->y, landing->z});
-        const auto& layer = mode == CellArea ? map.cellArea : map.cellVolume;
-        if (cell >= layer.colors.size()) {
+        const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
+        if (!layer || cell >= layer->colors.size()) {
             unmapPixels();
             return false;
         }
-        const auto expected = layer.colors[cell] * 255.0f;
+        const auto expected = layer->colors[cell] * 255.0f;
         const auto pixel = readPixel(0, 0);
         unmapPixels();
         return std::abs(pixel[0] - expected.r) < 2.0f && std::abs(pixel[1] - expected.g) < 2.0f &&
@@ -55,6 +58,30 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
                                verifyOuterVolumeSlice(map) && readsLandingCell(camera, CellVolume) &&
                                readsLandingCell(flatCamera, CellVolume);
     std::printf("[globe-volume] center and outer layer match both projections (%s)\n", volumeMatches ? "PASS" : "FAIL");
+
+    // With no interval the globe must draw the same sphere as the natural view. A measured
+    // zero uses the energy palette, and a damaged layer must fail instead of falling back.
+    if (!renderFrame(camera, &map, false, std::nullopt, NaturalSurface)) {
+        return false;
+    }
+    const auto reference = readPixel(0, 0);
+    unmapPixels();
+    if (!renderFrame(camera, &map, false, std::nullopt, SolarEnergy)) {
+        return false;
+    }
+    const bool referenceVisible = readPixel(0, 0) == reference;
+    unmapPixels();
+    std::vector<double> samples(grid->totalCellCount);
+    map.solarEnergy = render::world::buildSolarEnergyLayer(samples, 0.25);
+    map.solarIrradiance = render::world::buildSolarIrradianceLayer(samples);
+    const bool solarMatches = referenceVisible && readsLandingCell(camera, SolarEnergy) &&
+                              readsLandingCell(flatCamera, SolarEnergy) && readsLandingCell(camera, SolarIrradiance) &&
+                              readsLandingCell(flatCamera, SolarIrradiance);
+    samples.back() = std::numeric_limits<double>::quiet_NaN();
+    map.solarEnergy = render::world::buildSolarEnergyLayer(samples, 0.25);
+    if (!solarMatches || renderFrame(camera, &map, false, std::nullopt, SolarEnergy)) {
+        return false;
+    }
 
     // Sample the equatorial seam between +X and +Z. A uniform fill isolates the stroke.
     const std::uint32_t seamCell = (grid->panelWidth - 1U) * grid->panelWidth + grid->panelWidth / 2U;

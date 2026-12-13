@@ -31,6 +31,7 @@ inline bool verifyJumpPreservesPlayer(bool highFall) {
     session.teleport = &teleport;
     session.hasLanded = true;
     session.planetState = initializePlanet().value();
+    prepareTickMap(session);
     const auto& grid = session.planetState.grid;
     const auto edge = panelSeam(*grid);
     const auto direction = [](auto point) {
@@ -84,14 +85,17 @@ inline bool verifyResetLocation() {
     for (double altitudeMeters : {0.0, 1250.5}) {
         session.explorer.altitudeMeters = altitudeMeters;
         session.explorer.flying = altitudeMeters > 0.0;
-        for (auto seed : {43U, 42U}) {
+        for (auto seed : {47U, 42U}) {
             if (!resetPlanetToOrigin(session, {.seed = seed}, false)) {
                 return false;
             }
             const double radius = session.planetState.grid->planetRadiusMeters;
             const double displacement =
                 radius * glm::length(surfaceExplorerDirection(session.explorer, radius) - direction);
-            const bool expectedSize = seed == 43 ? radius > originalRadius : radius == originalRadius;
+            const bool expectedSize = radius == originalRadius && session.planetState.configuration.seed == seed &&
+                                      session.terrain->planetaryCells &&
+                                      session.terrain->planetaryCells->grid == session.planetState.grid &&
+                                      session.explorer.chartMeters == offset;
             if (!expectedSize || !(displacement < 1.0e-7) || session.explorer.altitudeMeters != altitudeMeters ||
                 session.explorer.flying != (altitudeMeters > 0.0) || !surfaceObserverMatchesGrid(session)) {
                 std::fprintf(stderr,

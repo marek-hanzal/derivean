@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SurfaceTestGrid.hpp"
+#include "planet-session/fn/PlanetSessionMap.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
@@ -15,6 +16,12 @@ namespace derivean::application::test {
 
 inline auto playerTestGrid(double radiusMeters = 6'828'000.0) {
     return buildSurfaceTestGrid(radiusMeters);
+}
+
+inline void prepareTickMap(PlanetSurfaceSessionState& session) {
+    session.surfaceMap = buildPlanetSessionMap(session.planetState, session.nextSurfaceMapRevision++,
+                                               session.worldRunIdentifier, session.snapshotRevision)
+                             .value();
 }
 
 inline bool surfaceObserverMatchesGrid(const PlanetSurfaceSessionState& session) {
@@ -50,8 +57,7 @@ inline bool drainPlanet(PlanetSurfaceSessionState& session) {
     return !session.computing && !session.failed && !session.planetWorker->pendingStepProgressFraction();
 }
 
-// Each material change ends worker speculation. Service the remaining due pulses at the
-// same source timestamp without introducing any further simulated time or player input.
+// Service pending pulses at the same source timestamp without introducing any further simulated time or input.
 inline bool drainDuePulses(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
     while (session.computing) {
         const auto previous = session.liveOriginNanoseconds;

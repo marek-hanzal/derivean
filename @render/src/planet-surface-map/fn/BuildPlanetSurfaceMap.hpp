@@ -1,7 +1,6 @@
 #pragma once
 
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
-#include "planet/schema/PlanetMaterials.hpp"
 
 #include <span>
 
@@ -18,6 +17,6 @@ namespace derivean::render::world {
 [[nodiscard]] PlanetSurfaceMap buildPlanetSurfaceMap(
     std::shared_ptr<const ::derivean::world::WorldGrid> grid, std::uint64_t visualRevision,
     std::uint64_t worldRunIdentifier, std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter = {},
-    const std::shared_ptr<const simulation::planet::PlanetMaterials>& materials = {}, double depthMeters = 0.);
+    std::shared_ptr<const ::derivean::world::MaterialInventory> inventory = {});
 
 } // namespace derivean::render::world

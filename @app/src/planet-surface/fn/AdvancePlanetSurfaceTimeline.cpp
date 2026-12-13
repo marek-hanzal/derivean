@@ -2,11 +2,10 @@
 
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
+#include "planet-session/fn/PlanetSessionMap.hpp"
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
-#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 #include "planet-surface/fn/PlanetPacing.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -48,7 +47,7 @@ void pauseSources(PlanetSurfaceSessionState& session) {
 }
 
 bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& target, double intervalSeconds,
-                     std::size_t tickCount, std::optional<simulation::planet::MaterialAction> action = {}) try {
+                     std::size_t tickCount) try {
     if (!engine::acceptSimulationTick(session.timeline, target)) {
         return false;
     }
@@ -57,8 +56,7 @@ bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& 
     if (!isPlanetGenerationComplete(session.timeline.confirmedClock)) {
         session.activeGenerationStepStart = std::chrono::steady_clock::now();
     }
-    session.planetWorker->request(
-        {session.planetState, target, intervalSeconds, tickCount, action, session.surfaceMap.volumeDepthMeters});
+    session.planetWorker->request({session.planetState, target, intervalSeconds, tickCount});
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[surface] Tick admission failed: %s\n", failure.what());
@@ -68,8 +66,7 @@ bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& 
 
 } // namespace
 
-const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds,
-                                 std::optional<simulation::planet::MaterialAction> action) {
+const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds) {
     if (isPlanetGenerationComplete(session.timeline.confirmedClock) && durationSeconds > maximumLiveAdvanceSeconds) {
         return "Live fast-forward is limited to one Julian year per request.";
     }
@@ -84,7 +81,7 @@ const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double dura
         }
         return "A step is already computing. Poll game_get_state.";
     }
-    if (!beginPlanetTick(session, *next, durationSeconds, 1, action)) {
+    if (!beginPlanetTick(session, *next, durationSeconds, 1)) {
         return "Could not admit the requested simulation tick.";
     }
     session.runningClock = false;
@@ -110,10 +107,9 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     if (!initial) {
         return false;
     }
-    auto map = render::world::buildPlanetSurfaceMap(
-        initial->grid, session.nextSurfaceMapRevision, session.worldRunIdentifier + 1U, session.snapshotRevision + 1U,
-        initial->incidentSolarIrradianceWattsPerSquareMeter, initial->materials);
-    if (!render::world::coversPlanetGrid(map.cellVolume, *initial->grid)) {
+    auto map = buildPlanetSessionMap(*initial, session.nextSurfaceMapRevision, session.worldRunIdentifier + 1U,
+                                     session.snapshotRevision + 1U);
+    if (!map) {
         return false;
     }
     auto relief = engine::surfaceExplorer::buildPlanetarySurfaceRelief(initial->grid);
@@ -123,10 +119,10 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     session.planetWorker->discardPending();
     session.terrain = std::move(terrain);
     session.stream = {};
-    session.surfaceMap = std::move(map);
+    session.surfaceMap = std::move(*map);
     ++session.nextSurfaceMapRevision;
     // The local chart is in metres. Preserve its angular offset from
-    // the anchor when a new volatile inventory changes the planet radius.
+    // the anchor if the reference radius changes.
     // Altitude is already measured above the local ground in metres.
     const double previousRadius = session.planetState.grid->planetRadiusMeters;
     if (initial->grid->planetRadiusMeters != previousRadius) {
