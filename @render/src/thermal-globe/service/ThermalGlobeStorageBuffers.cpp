@@ -1,6 +1,7 @@
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
 #include "fault-map/fn/PackFaultMap.hpp"
+#include "lava-map/fn/LavaMap.hpp"
 #include "magma-map/fn/PackMagmaMap.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "plate-map/fn/PackPlateMap.hpp"
@@ -93,7 +94,8 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     const bool plates = mapMode == Mode::Plates;
     const bool relief = mapMode == Mode::Relief;
     const bool magma = mapMode == Mode::Magma;
-    const bool intervalSurvey = plates || relief || magma;
+    const bool lava = mapMode == Mode::Lava;
+    const bool intervalSurvey = plates || relief || magma || lava;
     const bool survey = faults || intervalSurvey;
     if (magma && !hasMagmaPaths(*regionalMap)) {
         return SDL_SetError("The magma layer requires a thermal interval on the displayed grid");
@@ -144,7 +146,8 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     std::vector<glm::vec4> surveyRecords;
     std::span<const glm::vec4> visuals;
     if (survey) {
-        surveyRecords = magma    ? packMagmaMap(*regionalMap)
+        surveyRecords = lava     ? packLavaMap(*regionalMap)
+                        : magma  ? packMagmaMap(*regionalMap)
                         : relief ? packReliefMap(*regionalMap)
                         : plates ? packPlateMap(*regionalMap)
                                  : packFaultMap(*regionalMap);

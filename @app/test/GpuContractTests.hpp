@@ -15,6 +15,8 @@ bool verifyFaultMap(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyReliefMap(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlateMap(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyMagmaInspector(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyLavaInspector(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyLavaMap(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyMagmaMap(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyGlobeStorage(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyEclipseOptics(const render::device::GraphicsDevice& graphicsDevice);

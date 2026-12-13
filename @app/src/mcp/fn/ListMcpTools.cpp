@@ -1,4 +1,4 @@
-// 280 lines keep the single native tools/list response and its conditional tool schemas together.
+// 285 lines keep the single native tools/list response and its conditional tool schemas together.
 #include "mcp/fn/ListMcpTools.hpp"
 
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
@@ -47,7 +47,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 "ends after a step. probedCell.surfaceHeightMeters is signed outward from the reference sphere. "
                 "probedCell.shellThicknessMeters describes the full column. probedCell.silicateStrength reports "
                 "local strength at the map depth. supportDurationSeconds is the held load duration. "
-                "probedCell.relief, faults, plates and magma match the fields under game_get_planet_cell.volume. ") +
+                "probedCell.relief, faults, plates, magma and lava match the fields under "
+                "game_get_planet_cell.volume. ") +
                 tools.readingsDescription),
         buildToolDefinition(
             "game_step",
@@ -125,6 +126,10 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "magma tracks melt paths in the last thermal interval independently of depthMeters. Orange to gold "
             "means surface delivery, purple an intrusion, dark no transfer. The HUD selects the greatest mass "
             "delivered, then greatest mass extracted, then lowest marker index. "
+            "lava shows cumulative solidified mass (kg) per cell at the current material marker positions, "
+            "independent of depthMeters. Dark means none. Violet to gold uses a cube root scale up to the peak "
+            "cell mass. A ring marks the largest pulse in each cell last interval, lowest marker index on ties. "
+            "Pulses have already cooled. "
             "plates shows accepted surface motion after a thermal interval. Gray means no assigned region. The probe "
             "compares depthMeters and both sides of each edge (second minus first, + opening, + slip along up cross "
             "normal). mantle-flow and mixing-heat require a thermal interval (even partial) and a cut through silicate "

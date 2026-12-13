@@ -14,7 +14,7 @@ MATERIAL_LAYERS = ("material", "density", "specific-internal-energy", "energy-de
 PROFILE_LAYERS = (*MATERIAL_LAYERS, "gravity", "pressure")
 MANTLE_LAYERS = ("mantle-flow", "mixing-heat")
 STRENGTH_LAYERS = ("shear-strength", "shell-thickness")
-SURFACE_LAYERS = ("surface-height", "relief", *MANTLE_LAYERS, *STRENGTH_LAYERS, "faults", "plates", "magma")
+SURFACE_LAYERS = ("surface-height", "relief", *MANTLE_LAYERS, *STRENGTH_LAYERS, "faults", "plates", "magma", "lava")
 
 
 def map_frames():
@@ -107,7 +107,7 @@ def ranked_height(client, state, order):
 
 def verify_mantle_availability(client, state, *, initial):
     if initial:
-        for layer in ("plates", "magma"):
+        for layer in ("plates", "magma", "lava"):
             client.call("game_set_view", {"layer": layer}, expect_error=True)
     # A mixed slice can have a valid overlay even when a particular column is empty.
     for depth in ((750,) if initial else (-COOLING_DEPTH_METERS, CORE_DEPTH_METERS + 0.125)):
@@ -143,6 +143,7 @@ def verify_surface_extremes(client, state):
         probe = selected["probedCell"]
         assert probe["gridCellIndex"] == index and probe[HEIGHT_FIELD] == height
         assert probe["relief"] == inside["relief"]
+        assert probe.get("lava") == inside.get("lava")
         # The exact boundary belongs to empty space. The reference cut may now have a different owner.
         cut = -inside.get("terrain", inside)[HEIGHT_FIELD]
         for depth in (cut - 0.125, cut, cut + 0.125, 0, 750):

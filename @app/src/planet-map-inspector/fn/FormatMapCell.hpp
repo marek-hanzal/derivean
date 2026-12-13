@@ -53,6 +53,7 @@ inline std::string formatCellValue(engine::camera::OrbitalDiagnosticOverlayMode 
     case Mode::CellArea:
         return std::format("{:.0f} km²", value);
     case Mode::Material:
+    case Mode::Lava:
     case Mode::Magma:
     case Mode::Plates:
     case Mode::Faults:

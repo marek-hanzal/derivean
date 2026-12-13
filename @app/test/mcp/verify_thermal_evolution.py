@@ -183,7 +183,7 @@ def verify_inventory_evolution(before, after):
 
     def stable(volume):
         changing = ("mantleFlow", "relief", "surfaceHeightMeters", "silicateStrength",
-                    "shellThicknessMeters", "faults", "plates", "terrain", "magma")
+                    "shellThicknessMeters", "faults", "plates", "terrain", "magma", "lava")
         result = {key: value for key, value in volume.items() if key not in changing}
         profile = result["materialProfile"].copy()
         voxel = result["voxel"].copy()

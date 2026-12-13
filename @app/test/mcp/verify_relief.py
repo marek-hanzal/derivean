@@ -48,7 +48,7 @@ def compare_query(actual, expected):
     for field in ("seed", "snapshotRevision", "cellIndex", "totalCellCount", "areaSquareMeters"):
         assert actual[field] == expected[field], (site, field, actual[field], expected[field])
     assert seconds(actual["observedClock"]) == seconds(expected["observedClock"]), site
-    for field in ("depthMeters", "address", "materialProfile", "relief", "mantleFlow", "magma"):
+    for field in ("depthMeters", "address", "materialProfile", "relief", "mantleFlow", "magma", "lava"):
         assert actual["volume"].get(field) == expected["volume"].get(field), (site, field, "CLI mismatch")
 
 
@@ -109,6 +109,7 @@ def verify_magma(column, opening):
     site = surface["cellIndex"], surface["observedClock"]
     volume = surface["volume"]
     assert volume.get("magma") == basal["volume"].get("magma"), site
+    assert volume.get("lava") == basal["volume"].get("lava"), site
     if "change" not in volume["relief"]:
         assert "paths" not in volume.get("magma", {}), site
         return

@@ -3,6 +3,7 @@
 
 #include "planet-map-inspector/fn/FormatMapCell.hpp"
 #include "planet-map-inspector/fn/PublishHydrostaticProfile.hpp"
+#include "planet-map-inspector/fn/PublishMapRamp.hpp"
 #include "planet-map-inspector/fn/PublishMaterialLegend.hpp"
 #include "planet-map-inspector/fn/PublishVoxelReading.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
@@ -54,6 +55,11 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const bool magmaAvailable = navigationOpen && render::world::hasMagmaPaths(map);
     const bool showsMagma = mode == Mode::Magma && magmaAvailable && localCellIndex < map.grid->totalCellCount;
     publishMagmaReadings(map, showsMagma ? std::optional{static_cast<std::uint32_t>(localCellIndex)} : std::nullopt);
+    const bool showsLava = navigationOpen && mode == Mode::Lava && render::world::hasLavaSurvey(map) &&
+                           localCellIndex < map.grid->totalCellCount;
+    publishLavaReadings(map, showsLava ? std::optional{static_cast<std::uint32_t>(localCellIndex)} : std::nullopt);
+    setElementVisibility("lava-legend", showsLava);
+    setElementVisibility("probe-lava", showsLava);
     setElementVisibility("magma-legend", showsMagma);
     setElementVisibility("probe-magma", showsMagma);
     setElementVisibility("relief-legend", showsRelief);
@@ -62,7 +68,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("probe-plates", showsPlates);
     setElementVisibility("fault-legend", showsFaults);
     setElementVisibility("probe-faults", showsFaults);
-    setElementVisibility("surface-map-scale", navigationOpen && (layer || showsFaults || showsPlates || showsMagma));
+    setElementVisibility("surface-map-scale",
+                         navigationOpen && (layer || showsFaults || showsPlates || showsMagma || showsLava));
     const bool showsDepth =
         showsFaults || showsPlates || (navigationOpen && render::world::usesVolumeDepth(mode) && layer);
     const bool showsHeight = showsRelief || (navigationOpen && mode == Mode::SurfaceHeight && layer);
@@ -72,18 +79,18 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const bool showsSilicate = showsDepth && render::world::isSilicateLayer(mode);
     const bool showsMantle = showsDepth && render::world::isMantleLayer(mode);
     const bool shortLegend = showsHeight || showsShell || showsProfile || showsDeviation || showsSilicate ||
-                             showsMantle || showsFaults || showsPlates || showsMagma;
+                             showsMantle || showsFaults || showsPlates || showsMagma || showsLava;
     const bool showsVoxel = showsDepth && !shortLegend;
     if (auto* header = document.GetElementById("surface-hud")) {
         header->SetClass("has-short-legend", shortLegend);
-        header->SetClass("has-tall-legend", showsMantle || showsPlates || showsRelief || showsMagma);
+        header->SetClass("has-tall-legend", showsMantle || showsPlates || showsRelief || showsMagma || showsLava);
     }
     setElementVisibility("support-read-error", navigationOpen && map.supportReadFailed);
     setElementVisibility("mantle-reading", showsMantle);
     if (showsMantle) {
         setDocumentElementText(document, "mantle-reading", formatMantleReading(map, mode, localCellIndex).c_str());
     }
-    const bool hint = navigationOpen && !showsPlates && !showsRelief && !showsMagma && map.mantleFlow &&
+    const bool hint = navigationOpen && !showsPlates && !showsRelief && !showsMagma && !showsLava && map.mantleFlow &&
                       !render::world::hasMantleLayers(map);
     setElementVisibility("mantle-depth-hint", hint);
     if (hint) {
@@ -153,6 +160,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
             if (selector.overlayMode == Mode::Magma) {
                 button->SetProperty("display", magmaAvailable ? "block" : "none");
+            } else if (selector.overlayMode == Mode::Lava) {
+                button->SetProperty("display", render::world::hasLavaSurvey(map) ? "block" : "none");
             } else if (selector.overlayMode == Mode::Relief) {
                 button->SetProperty("display", render::world::hasRelief(map) ? "block" : "none");
             } else if (selector.overlayMode == Mode::Plates) {
@@ -168,6 +177,10 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             }
             button->SetClass("is-active", mode == selector.overlayMode);
         }
+    }
+    if (showsLava) {
+        setElementVisibility("material-legend", false);
+        return;
     }
     if (showsFaults || showsPlates || showsMagma) {
         setElementVisibility("surface-map-ramp", false);
@@ -222,24 +235,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     }
     setDocumentElementText(document, "surface-map-here", selectedCellLabel(map, *layer, mode, localCellIndex).c_str());
 
-    if (auto* ramp = document.GetElementById("surface-map-ramp")) {
-        const bool diverging = showsHeight || showsDeviation || showsMantle;
-        ramp->SetClass("is-diverging", diverging);
-        const auto zero = diverging && showRamp ? formatCellValue(mode, 0.) : std::string{};
-        setDocumentElementText(document, "surface-map-zero", zero.c_str());
-        ramp->SetProperty("display", showRamp ? "flex" : "none");
-        if (!showRamp) {
-            return;
-        }
-        const int swatchCount = ramp->GetNumChildren();
-        for (int index = 0; index < swatchCount; ++index) {
-            const double fraction = swatchCount > 1 && upperBound > lowerBound
-                                        ? static_cast<double>(index) / (swatchCount - 1)
-                                        : render::world::constantSurfaceMapFraction(mode, lowerBound);
-            const auto color = render::world::surfaceMapColor(fraction, mode);
-            ramp->GetChild(index)->SetProperty("background-color", mapColorCode(color));
-        }
-    }
+    publishMapRamp(document, mode, lowerBound, upperBound, showRamp, showsHeight || showsDeviation || showsMantle);
 }
 
 } // namespace derivean::application::ui

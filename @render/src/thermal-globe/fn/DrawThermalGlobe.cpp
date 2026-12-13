@@ -133,11 +133,11 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, globeRadius);
         }
         const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
-        const auto survey = mapMode == Mode::Magma    ? 4U
-                            : mapMode == Mode::Relief ? 3U
-                            : mapMode == Mode::Plates ? 2U
-                            : mapMode == Mode::Faults ? 1U
-                                                      : 0U;
+        const auto survey = (mapMode == Mode::Magma || mapMode == Mode::Lava) ? 4U
+                            : mapMode == Mode::Relief                         ? 3U
+                            : mapMode == Mode::Plates                         ? 2U
+                            : mapMode == Mode::Faults                         ? 1U
+                                                                              : 0U;
         uniforms.regionalMapOptionsAndMetersPerOrbitalUnit = {
             1.0f,
             layer != nullptr || survey != 0U ? 1.0f : 0.0f,

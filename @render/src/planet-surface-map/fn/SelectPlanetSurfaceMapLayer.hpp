@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
+#include "fault-history/schema/FaultState.hpp"
 #include "mantle-slice/fn/MantleSlice.hpp"
 #include "planet-surface-map/constant/MaterialQuantities.hpp"
 #include "plate-survey/schema/PlateSurvey.hpp"
@@ -68,6 +69,7 @@ namespace derivean::render::world {
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::Lava:   // Cumulative fill and the last interval have distinct visual records.
     case Mode::Magma:  // One representative path per column, independent of the probe depth.
     case Mode::Relief: // The surface and the base use independent signed scales.
     case Mode::Plates:
@@ -112,6 +114,12 @@ namespace derivean::render::world {
 [[nodiscard]] inline bool hasMagmaPaths(const PlanetSurfaceMap& map) noexcept {
     // An interval without a damaged trace is a measured absence of transport.
     return hasSurfaceInterval(map) && map.mantleFlow->magmaPaths.size() <= map.grid->totalCellCount;
+}
+
+[[nodiscard]] inline bool hasLavaSurvey(const PlanetSurfaceMap& map) noexcept {
+    return hasSurfaceInterval(map) && map.mantleFlow->faults &&
+           map.mantleFlow->faults->markers.size() == map.grid->totalCellCount &&
+           map.inventory->magma.lava.size() <= map.grid->totalCellCount;
 }
 
 [[nodiscard]] inline bool hasPlateSurvey(const PlanetSurfaceMap& map) noexcept {
@@ -213,7 +221,8 @@ namespace derivean::render::world {
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     if ((mode == Mode::Faults && !hasFaultSurvey(map)) || (mode == Mode::Plates && !hasPlateSurvey(map)) ||
-        (mode == Mode::Relief && !hasRelief(map)) || (mode == Mode::Magma && !hasMagmaPaths(map))) {
+        (mode == Mode::Relief && !hasRelief(map)) || (mode == Mode::Magma && !hasMagmaPaths(map)) ||
+        (mode == Mode::Lava && !hasLavaSurvey(map))) {
         return engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     }
     return isMantleLayer(mode) && !hasMantleLayers(map) ? engine::camera::OrbitalDiagnosticOverlayMode::Material : mode;
