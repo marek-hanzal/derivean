@@ -59,10 +59,10 @@ namespace derivean::simulation::planet {
             // seconds to intervals dominated by reradiated solar energy.
             const double retained = sensible + intercept;
             if (radiated <= retained) {
-                return quantizeHeat(radiated * massKilograms, emitted) && emitted < available;
+                return world::quantizeHeat(radiated * massKilograms, emitted) && emitted < available;
             }
             world::QuantityCount stock{};
-            if (!quantizeHeat(retained * massKilograms, stock) || stock <= 0 || stock > available) {
+            if (!world::quantizeHeat(retained * massKilograms, stock) || stock <= 0 || stock > available) {
                 return false;
             }
             emitted = available - stock;

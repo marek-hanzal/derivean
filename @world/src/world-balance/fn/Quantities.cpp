@@ -80,6 +80,15 @@ std::optional<MaterialBalance> makeBalance(double massKilograms, double internal
     return balance;
 }
 
+bool quantizeHeat(double joules, QuantityCount& counts) noexcept {
+    constexpr double halfQuantum = 0.5 / static_cast<double>(UnsignedCount{1} << internalEnergyFractionBits);
+    if (std::abs(joules) <= halfQuantum) {
+        counts = 0;
+        return true;
+    }
+    return quantize(joules, internalEnergyFractionBits, counts);
+}
+
 double massKilograms(const MaterialBalance& balance) noexcept {
     return project(balance.mass, massFractionBits);
 }

@@ -10,6 +10,8 @@ namespace derivean::world {
 
 [[nodiscard]] std::optional<MaterialBalance> makeBalance(double massKilograms, double internalEnergyJoules,
                                                          Vector3Double momentumKilogramMetersPerSecond = {}) noexcept;
+// Signed heat transfer. A sub-quantum contribution can round to zero.
+[[nodiscard]] bool quantizeHeat(double joules, QuantityCount& counts) noexcept;
 [[nodiscard]] double massKilograms(const MaterialBalance& balance) noexcept;
 [[nodiscard]] double internalEnergyJoules(const MaterialBalance& balance) noexcept;
 [[nodiscard]] Vector3Double momentumKilogramMetersPerSecond(const MaterialBalance& balance) noexcept;

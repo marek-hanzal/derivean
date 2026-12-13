@@ -60,7 +60,7 @@ bool exchangeHeat(SilicateColumnState& columns, ThermalBudget& budget, const wor
         const double mass = columns.massKilograms[index];
         auto& stock = columns.energyCounts[index];
         world::QuantityCount released{};
-        if (!quantizeHeat(heating * mass, released) || !addThermalCounts(budget.radiogenic, released) ||
+        if (!world::quantizeHeat(heating * mass, released) || !addThermalCounts(budget.radiogenic, released) ||
             __builtin_add_overflow(stock, released, &stock) || stock <= 0) {
             return false;
         }
@@ -70,9 +70,9 @@ bool exchangeHeat(SilicateColumnState& columns, ThermalBudget& budget, const wor
             // Black surface in vacuum. Absorptivity and emissivity are both one.
             world::QuantityCount absorbed{};
             world::QuantityCount emitted{};
-            if (!quantizeHeat(incident[cell] * areaSeconds, absorbed) || !addThermalCounts(budget.absorbed, absorbed) ||
-                __builtin_add_overflow(stock, absorbed, &stock) || !radiateHeat(mass, areaSeconds, stock, emitted) ||
-                !addThermalCounts(budget.emitted, emitted)) {
+            if (!world::quantizeHeat(incident[cell] * areaSeconds, absorbed) ||
+                !addThermalCounts(budget.absorbed, absorbed) || __builtin_add_overflow(stock, absorbed, &stock) ||
+                !radiateHeat(mass, areaSeconds, stock, emitted) || !addThermalCounts(budget.emitted, emitted)) {
                 return false;
             }
             stock -= emitted;
