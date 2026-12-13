@@ -5,9 +5,9 @@ import sys
 
 from mcp_client import connected, discover, game_process
 from verify_local_socket import read_frame
-from verify_planet_material_mcp import COOLING_DEPTH_METERS, RADIUS_METERS, SILICATE_CUTS_METERS
+from verify_planet_material_mcp import COOLING_DEPTH_METERS, RADIUS_METERS, reference_hydrostatics
 from verify_silicate_strength import DISCONNECTION_MELT_FRACTION, INTACT_SHEAR_MODULUS_PASCALS
-from verify_surface_mcp import read_column
+from verify_surface_mcp import basal_depth, read_column
 
 CELL_INDEX = 2270
 SECONDS_PER_YEAR = 31_557_600
@@ -17,32 +17,55 @@ def cold_column(client, state, index):
     # Both sites rise above the reference sphere. Pressure is zero at depth
     # zero and up to the actual top of the rock. Below that, this fully
     # solid stock retains more stress as the local solidus rises inward.
-    cut = SILICATE_CUTS_METERS[-1]
     top = read_column(client, state, index, 0)["volume"]
+    cut = basal_depth(top)
     below = read_column(client, state, index, cut + 0.125)["volume"]
     assert top["surfaceHeightMeters"] > 0 and top["hydrostatics"]["pressurePascals"] == 0
     assert top["materialProfile"]["silicate"]["meltMassFraction"] == 0
     assert below["materialProfile"]["silicate"]["meltMassFraction"] > DISCONNECTION_MELT_FRACTION
     fraction = top["silicateStrength"]["retainedShearModulusPascals"] / INTACT_SHEAR_MODULUS_PASCALS
     assert 0 < fraction < 1
-    # Bound the integral by left and right sums using independent point
-    # queries. The last interval ends at the lower face of this stock.
-    # Its normalized modulus cannot exceed one.
-    intervals = 16
-    spacing = cut / intervals
-    samples = [fraction]
-    for part in range(1, intervals):
-        volume = read_column(client, state, index, part * spacing)["volume"]
-        response = volume["silicateStrength"]
-        assert response["shearModulusPascals"] == INTACT_SHEAR_MODULUS_PASCALS
-        samples.append(response["retainedShearModulusPascals"] / INTACT_SHEAR_MODULUS_PASCALS)
-    assert all(left < right for left, right in zip(samples, samples[1:]))
+    # Split the solid column at the change of melting fit (docs/architecture.md).
+    # Find this depth independently of the game's integration nodes.
+    shallow, deep = 0, cut
+    for _ in range(50):
+        middle = (shallow + deep) / 2
+        if reference_hydrostatics(middle)["pressurePascals"] < 2.7e9:
+            shallow = middle
+        else:
+            deep = middle
     above = fraction * top["surfaceHeightMeters"]
-    lower = above + spacing * sum(samples)
-    upper = above + spacing * (sum(samples[1:]) + 1)
+    lower = upper = coarse = fine = above
+    intervals = 16
+    for start, end in ((0, shallow), (shallow, cut)):
+        spacing = (end - start) / intervals
+        samples = [fraction]
+        for part in range(1, intervals + 1):
+            depth = end if part == intervals else start + part * spacing
+            volume = read_column(client, state, index, depth)["volume"]
+            assert volume["materialProfile"]["portions"] == top["materialProfile"]["portions"]
+            response = volume["silicateStrength"]
+            assert response["shearModulusPascals"] == INTACT_SHEAR_MODULUS_PASCALS
+            samples.append(response["retainedShearModulusPascals"] / INTACT_SHEAR_MODULUS_PASCALS)
+        assert all(left < right for left, right in zip(samples, samples[1:]))
+        fraction = samples[-1]
+        lower += spacing * sum(samples[:-1])
+        upper += spacing * sum(samples[1:])
+
+        # NIST DLMF §3.5(ii), equation 3.5.7. Compare eight and sixteen intervals per smooth segment.
+        def simpson(stride):
+            values = samples[::stride]
+            return stride * spacing / 3 * (values[0] + values[-1] + 4 * sum(values[1::2]) + 2 * sum(values[2:-1:2]))
+
+        coarse += simpson(2)
+        fine += simpson(1)
     actual = top["shellThicknessMeters"]
+    # Preserve the monotone bounds and resolve the shift of the base to one 12.5 cm voxel.
     assert lower < actual < upper, (index, "expected depth-integrated support between", lower, upper, "got", actual, "m")
+    assert max(abs(coarse - fine), abs(actual - fine)) < 0.125, (index, cut, coarse, fine, actual, "m", "one voxel")
     assert below["shellThicknessMeters"] == top["shellThicknessMeters"]
+    print(f"Cell {index}, basal depth {cut:.6f} m, integrated support {fine:.6f} m, "
+          f"refinement difference {abs(coarse - fine):.6g} m, game difference {abs(actual - fine):.6g} m")
     return top
 
 

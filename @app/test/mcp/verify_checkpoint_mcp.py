@@ -156,7 +156,8 @@ def verify_restart(binary, path, seed, duration):
         assert not state["running"] and state["checkpoint"]["residentLimit"] == 1
         for site, reading in reversed(list(zip(SITES, readings, strict=True))):
             assert probe(restored, site) == reading
-        for layer, depth in (("surface-height", 750), ("gravity", -RADIUS_METERS / 4), ("gravity", 0), ("density", 0.125),
+        for layer, depth in (("surface-height", 750), ("relief", SILICATE_CUTS_METERS[-1]),
+                             ("gravity", -RADIUS_METERS / 4), ("gravity", 0), ("density", 0.125),
                              ("energy-deviation", 750), ("temperature", 750), ("melt-fraction", PARTIAL_MELT_DEPTH_METERS),
                              ("pressure", SHELL_DEPTH_METERS), ("gravity", CORE_DEPTH_METERS),
                              ("temperature", CORE_DEPTH_METERS), ("melt-fraction", CORE_DEPTH_METERS + 0.125),
