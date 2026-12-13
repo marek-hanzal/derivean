@@ -1,5 +1,6 @@
 #include "interval/fn/Intervals.hpp"
 #include "interval/schema/IntervalFrame.hpp"
+#include <limits>
 
 namespace derivean::simulation::interval {
 namespace {
@@ -12,7 +13,8 @@ Integer expand(IntervalInteger value) {
 }
 
 IntervalInteger words(const Integer& value) {
-    return {static_cast<std::uint64_t>(value), static_cast<std::uint64_t>(value >> 64)};
+    constexpr auto mask = std::numeric_limits<std::uint64_t>::max();
+    return {static_cast<std::uint64_t>(value & mask), static_cast<std::uint64_t>(value >> 64)};
 }
 
 std::expected<Fraction, IntervalError> fraction(LocalCoordinate coordinate) {
@@ -28,7 +30,7 @@ std::expected<Fraction, IntervalError> fraction(LocalCoordinate coordinate) {
 }
 
 bool fits(const Fraction& value) {
-    // All callers have established 0 <= value <= 1, so the denominator bounds both words.
+    // All callers have established 0 <= value <= 1, so the denominator bounds the numerator too.
     return boost::multiprecision::msb(denominator(value)) < 128;
 }
 
@@ -44,7 +46,7 @@ std::expected<Fraction, IntervalError> rootCoordinate(const IntervalPosition& po
     if (!local) {
         return std::unexpected(local.error());
     }
-    const Fraction result = position.interval->rootBegin + position.interval->rootWidth * *local;
+    Fraction result = position.interval->rootBegin + position.interval->rootWidth * *local;
     if (!fits(result)) {
         return std::unexpected(IntervalError::RangeExhausted);
     }
@@ -118,7 +120,7 @@ std::expected<Interval, IntervalError> intervalPart(const Interval& parent, std:
 }
 
 std::expected<IntervalPosition, IntervalError> bindPosition(const Interval& source, LocalCoordinate coordinate) {
-    const IntervalPosition position{source, coordinate};
+    IntervalPosition position{source, coordinate};
     if (const auto root = rootCoordinate(position); !root) {
         return std::unexpected(root.error());
     }
