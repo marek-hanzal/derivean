@@ -12,9 +12,9 @@
 namespace derivean::simulation::test {
 namespace {
 
+using magmaTraceReference::checkCooling;
 using magmaTraceReference::contact;
 using magmaTraceReference::feed;
-using magmaTraceReference::meanEnergyJoulesPerKilogram;
 using planet::MagmaPath;
 using planet::traceMagma;
 using world::MagmaAmount;
@@ -42,7 +42,7 @@ void checkMeasuredColumn(int& failures, const MagmaPath& path) {
     magmaTraceReference::checkMechanicalBalance(failures, path);
     const auto [extracted, delivered] = path.transfer;
     requireSimulationNear(failures, "42/9765 upwelling share less transit delay", kilograms(extracted),
-                          4567121412.287239, 5.e-5, "kg");
+                          2283560706.041874, 2.5e-5, "kg");
     requireSimulationNear(failures, "42/9765 liquid debit", specificEnergy(extracted), 3657675.4187737484, 1.e-8,
                           "J/kg");
     requireSimulationCondition(failures,
@@ -50,38 +50,41 @@ void checkMeasuredColumn(int& failures, const MagmaPath& path) {
                                "42/9765 every mass count arrives, leaving heat in the host");
 }
 
-void checkCooling(int& failures, const MagmaPath& path, double conductivityRatio = 1.) {
-    // At 0 Pa invert separation: cT + L in the liquid, cT in the solid.
-    // The energy comparison allows 0.0001 J/kg after doubling resolution.
-    const auto [extracted, delivered] = path.transfer;
-    const double liquidFraction = kilograms(delivered) / kilograms(extracted);
-    const double liquidEnergy = specificEnergy(delivered);
-    const double seconds = path.travelSeconds * conductivityRatio;
-    const double coarse = meanEnergyJoulesPerKilogram(path.feederWidthMeters, seconds, 512);
-    const double fine = meanEnergyJoulesPerKilogram(path.feederWidthMeters, seconds, 1024);
-    requireSimulationNear(failures, "42/9765 sheet quadrature 512 vs 1024", coarse, fine, 1.e-4, "J/kg");
-    requireSimulationNear(failures, "42/9765 heat left in both phases", liquidEnergy - 400000. * (1. - liquidFraction),
-                          fine, 1.e-4, "J/kg");
+void checkTransitBoundary(int& failures, planet::MagmaFeed timed, const MagmaPath& completed) {
+    for (double duration : {0.5 * completed.travelSeconds, completed.travelSeconds}) {
+        timed.seconds = duration;
+        requireSimulationCondition(failures, requirePath(timed, contact).transfer == world::MagmaBudget{},
+                                   "No completed batch through the first transit");
+    }
+    timed.seconds = std::nextafter(completed.travelSeconds, feed.seconds);
+    requireSimulationCondition(failures, requirePath(timed, contact).transfer.extracted.mass > 0,
+                               "The first representable interval beyond transit completes a batch");
 }
 
 void checkSensitivity(int& failures, const MagmaPath& direct) {
-    checkCooling(failures, direct);
+    checkCooling(failures, "42/9765", direct, 2787581.3705168394);
+    auto wider = contact;
+    wider.mouthWidthMeters *= 2.;
+    const auto doubled = requirePath(feed, wider);
+    requireSimulationNear(failures, "Synthetic double mouth width, unchanged cell",
+                          kilograms(doubled.transfer.extracted), 4567121412.28724, 5.e-5, "kg");
+    checkCooling(failures, "Double mouth width", doubled, 3114588.912906103);
     auto conductive = feed;
     conductive.conductivityWattsPerMeterKelvin *= 2.;
-    checkCooling(failures, requirePath(conductive, contact), 2.);
+    checkCooling(failures, "Double conductivity", requirePath(conductive, contact), 2442240.9100377766, 2.);
     auto diluted = feed;
     diluted.collectingAreaSquareMeters *= 4.;
     const auto partial = requirePath(diluted, contact);
-    checkCooling(failures, partial);
+    checkCooling(failures, "Fourfold area", partial, 1700333.6968374436);
     const auto [extracted, delivered] = partial.transfer;
-    requireSimulationCondition(failures, delivered.mass > 0 && delivered.mass < extracted.mass,
-                               "Fourfold collection area leaves crystals behind at the lip");
     // Hirschmann (2000), Table 2 and Nikolaou et al. (2019), (1,A4).
     const double fraction = kilograms(delivered) / kilograms(extracted);
+    requireSimulationNear(failures, "Fourfold collection area, partial melt at the lip", fraction, 0.3003107417131756,
+                          1.e-13, "kg/kg");
     requireSimulationNear(failures, "Partial delivery at 0 Pa", (specificEnergy(delivered) - 400000.) / 1000.,
                           std::lerp(1393.81061, 2014.497, fraction), 1.e-9, "K");
 
-    diluted.collectingAreaSquareMeters *= 4.;
+    diluted.collectingAreaSquareMeters = 16. * feed.collectingAreaSquareMeters;
     const auto stopped = requirePath(diluted, contact);
     requireSimulationNear(failures, "Sixteenfold collection area halves pressure", stopped.pressureHeadPascals,
                           direct.pressureHeadPascals / 2., 1.e-7, "Pa");
@@ -89,75 +92,61 @@ void checkSensitivity(int& failures, const MagmaPath& direct) {
                                stopped.transfer.extracted.mass > 0 && stopped.transfer.extracted.internalEnergy > 0 &&
                                    stopped.transfer.delivered == MagmaAmount{},
                                "Frozen sheet leaves both counts in the host");
-    // Bracketed intersections of the independent sheet integral with the
-    // local solidus. Allow 1 mm in 76 km. No extrapolation to the surface.
-    requireSimulationNear(failures, "42/9765 reduced share, 1.918306 GPa arrest", stopped.riseMeters, 31293.897808,
+    // First intersection of the sheet integral with the S04 solidus,
+    // bracketed in fractions of the 76 km column. Allow 1 mm in the rise.
+    requireSimulationNear(failures, "Sixteenfold area, 2.867379 GPa arrest", stopped.riseMeters, 9036.382989868467,
                           0.001, "m");
     requireSimulationNear(failures, "Time to arrest", stopped.travelSeconds * stopped.velocityMetersPerSecond,
                           stopped.riseMeters, 0.001, "m");
+    checkTransitBoundary(failures, diluted, stopped);
 
-    diluted.collectingAreaSquareMeters = 10. * feed.collectingAreaSquareMeters;
+    diluted.collectingAreaSquareMeters = 5. * feed.collectingAreaSquareMeters;
     diluted.pressurePascals = 10.e9;
     diluted.source.solidusKelvin = 2200.158186267678;
     const auto first = requirePath(diluted, contact);
-    const double mouthEnergy =
-        meanEnergyJoulesPerKilogram(first.feederWidthMeters, direct.riseMeters / first.velocityMetersPerSecond, 1024);
-    requireSimulationCondition(failures,
-                               mouthEnergy > 1393810.61 && first.transfer.extracted.mass > 0 &&
-                                   first.transfer.delivered == MagmaAmount{},
-                               "10 GPa: earlier freezing precludes remelting at 0 Pa");
-    requireSimulationNear(failures, "10 GPa first crossing at 5.673324 GPa", first.riseMeters, 33004.638754, 0.001,
+    magmaTraceReference::checkFrozenInterval(failures, first);
+    requireSimulationCondition(failures, first.transfer.delivered == MagmaAmount{},
+                               "Earlier freezing prevents delivery even if decompression could restore melt");
+    requireSimulationNear(failures, "Supply delayed only until first arrest", kilograms(first.transfer.extracted),
+                          456712141.24582253, 5.e-6, "kg");
+    requireSimulationNear(failures, "10 GPa first crossing at 5.673324 GPa", first.riseMeters, 33004.63875244198, 0.001,
                           "m");
+    requireSimulationNear(failures, "Time to first crossing", first.travelSeconds, 7050.37207534417, 1.e-6, "s");
 }
 
 void checkDuration(int& failures, const MagmaPath& direct) {
     auto timed = feed;
-    for (double duration : {0.5 * direct.travelSeconds, direct.travelSeconds}) {
-        timed.seconds = duration;
-        requireSimulationCondition(failures, requirePath(timed, contact).transfer == world::MagmaBudget{},
-                                   "No completed batch through the first transit");
-    }
+    checkTransitBoundary(failures, timed, direct);
     timed.seconds = 2. * direct.travelSeconds;
     const auto extracted = [&] {
         return kilograms(requirePath(timed, contact).transfer.extracted);
     };
-    // Two transit times leave exactly one transit for throughput. First
-    // supply binds, then the mass of one full slot, then the entire share.
-    requireSimulationNear(failures, "Half the inflow share", extracted(), 2283560706.6323295, 5.e-5, "kg");
+    // Two transit times leave one transit for throughput. Check half the
+    // supply, then ρ times the slot volume, then the resident share.
+    requireSimulationNear(failures, "Half the inflow share", extracted(), 1141780353.316165, 1.5e-5, "kg");
     timed.upwellingKilograms = 8.e19;
-    requireSimulationNear(failures, "One slot volume in one transit", extracted(), 8324122214.961184, 4.e-4, "kg");
+    requireSimulationNear(failures, "One slot volume in one transit", extracted(), 5706908228.310257, 3.e-4, "kg");
     timed.seconds = feed.seconds;
-    requireSimulationNear(failures, "Resident share less transit delay", extracted(), 163103607708.10406, 0.002, "kg");
+    requireSimulationNear(failures, "Resident share less transit delay", extracted(), 81551803850.41843, 0.001, "kg");
 }
 
 void checkReservations(int& failures) {
-    // At 36 GPa, 3325 K gives half melt and 3725000 J/kg liquid. A quarter
-    // footprint takes 2^14 mass counts out of 2^17 upwelling counts. The
-    // transit correction is < 0.001 count. Each costs 232812.5 energy counts.
-    auto shared = feed;
-    constexpr auto mass = world::UnsignedCount{1} << 106u;
-    shared.source = {{mass, (mass >> 18u) * 3'725'000}, 3325., 0.5, 2800.};
-    shared.pressurePascals = 36.e9;
-    shared.collectingAreaSquareMeters = 4. * 236.11257862611896;
-    shared.upwellingKilograms = 0x1p-33;
-    const auto first = requirePath(shared, contact);
-    auto other = contact;
+    using magmaTraceReference::narrow;
+    constexpr auto shared = magmaTraceReference::halfMeltFeed();
+    const auto first = requirePath(shared, narrow);
+    auto other = narrow;
     ++other.markerIndex;
     const auto second = requirePath(shared, other, first.transfer.extracted);
+    requireSimulationNear(failures, "2.5 GPa narrow feeder freezes", first.travelSeconds, 354.8246191634952, 1.e-7,
+                          "s");
     requireSimulationCondition(failures,
-                               first.feederWidthMeters == contact.mouthWidthMeters &&
-                                   second.markerIndex == other.markerIndex && second.cellIndex == contact.cellIndex,
+                               first.feederWidthMeters == narrow.mouthWidthMeters &&
+                                   second.feederWidthMeters == narrow.mouthWidthMeters &&
+                                   second.markerIndex == other.markerIndex && second.cellIndex == narrow.cellIndex,
                                "The mouth caps the aperture for two markers over the same source");
-    // Half a count tolerance requires exact equality for these small integers.
-    const auto debit = [&](const MagmaAmount& amount, double energy) {
-        requireSimulationNear(failures, "Quarter footprint with half melt", world::wholeUnits(amount.mass), 16384., 0.5,
-                              "mass counts");
-        requireSimulationNear(failures, "Cumulative energy rounding", world::wholeUnits(amount.internalEnergy), energy,
-                              0.5, "energy counts");
-    };
-    debit(first.transfer.extracted, 232812.);
-    debit(second.transfer.extracted, 232813.);
-    requireSimulationCondition(failures, !traceMagma(shared, other, {16384, 232813}),
+    magmaTraceReference::checkReservedCounts(failures, first.transfer.extracted, 367'986'778.);
+    magmaTraceReference::checkReservedCounts(failures, second.transfer.extracted, 367'986'779.);
+    requireSimulationCondition(failures, !traceMagma(shared, other, {41'943'040, 367'986'779}),
                                "Reject one spurious energy count in the prior withdrawal");
 }
 
@@ -209,6 +198,8 @@ void checkInvalidInputs(int& failures) {
     auto invalid = contact;
     invalid.direction = {};
     requireSimulationCondition(failures, !traceMagma(feed, invalid), "Reject a missing radial direction");
+    invalid.direction = {0., 0., 2.};
+    requireSimulationCondition(failures, !traceMagma(feed, invalid), "Reject a nonunit radial direction");
     invalid = contact;
     invalid.outletHeightMeters = contact.sourceHeightMeters - 1.;
     requireSimulationCondition(failures, !traceMagma(feed, invalid), "Reject a descending contact");
@@ -216,6 +207,9 @@ void checkInvalidInputs(int& failures) {
     invalid.tipLengthMeters = 3. * contact.halfLengthMeters;
     requireSimulationCondition(failures, !traceMagma(feed, invalid), "Reject tips exceeding the entire length");
     auto changed = feed;
+    changed.pressurePascals = std::nextafter(10.e9, 11.e9);
+    requireSimulationCondition(failures, !traceMagma(changed, contact), "Reject pressure just above 10 GPa");
+    changed = feed;
     changed.conductivityWattsPerMeterKelvin = std::numeric_limits<double>::quiet_NaN();
     requireSimulationCondition(failures, !traceMagma(changed, contact), "Reject nonfinite conductivity");
     changed = feed;
