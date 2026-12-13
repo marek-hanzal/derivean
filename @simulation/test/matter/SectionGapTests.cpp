@@ -40,7 +40,8 @@ void checkSeparated(int& failures, const ControlPoints& points, world::SectionPl
         requireSimulationCondition(failures, false, accepted.error().c_str());
         return;
     }
-    const double area = std::hypot(plane.horizontalSpanMeters.coordinateX, plane.horizontalSpanMeters.coordinateZ);
+    const double area = std::hypot(plane.horizontalSpanMeters.coordinateX, plane.horizontalSpanMeters.coordinateZ) *
+                        plane.verticalSpanMeters.coordinateY;
     for (double spacing : {0.5, 0.27}) {
         auto layout = controlLayout;
         layout.cellWidthMeters = spacing;
@@ -53,8 +54,9 @@ void checkSeparated(int& failures, const ControlPoints& points, world::SectionPl
                 for (int row = 0; row < count; ++row) {
                     const auto origin = sectionPosition(plane, {column * width, row * width});
                     const auto across = scaleVector(plane.horizontalSpanMeters, width);
+                    const auto vertical = scaleVector(plane.verticalSpanMeters, width);
                     const auto reading =
-                        readSection(view, {origin, across, {0, width, 0}, plane.positiveNormalSide}).value();
+                        readSection(view, {origin, across, vertical, plane.positiveNormalSide}).value();
                     first += componentArea(reading, 0);
                     second += componentArea(reading, 1);
                 }
@@ -62,6 +64,31 @@ void checkSeparated(int& failures, const ControlPoints& points, world::SectionPl
             requireSimulationNear(failures, "separated faces A", first, area * firstFraction, 1e-13, "m2");
             requireSimulationNear(failures, "separated faces B", second, area * secondFraction, 1e-13, "m2");
         }
+    }
+}
+
+void checkSmallRectangle(int& failures) {
+    // All corners are exactly representable. The smaller tiles must retain
+    // the same one-metre face scale for the distance test.
+    ControlPoints points;
+    const auto surface = [](double horizontal) {
+        return horizontal * 0x1p-10;
+    };
+    appendLayer(
+        points, 0, 1,
+        [](double) {
+            return -0.75;
+        },
+        surface, singleComponent(0));
+    appendLayer(
+        points, 0, 1, surface,
+        [](double) {
+            return 1.0;
+        },
+        singleComponent(1));
+    for (double offset : {0.0, 0x1.6p-51, 0x1p-50}) {
+        const bool lower = offset < 0x1p-50;
+        checkSeparated(failures, points, {{0, 0, offset}, {0.25, 0, 0x1p-12}, {0, 0.25, 0}, false}, lower, !lower);
     }
 }
 
@@ -169,6 +196,7 @@ int runSectionGapTests() {
     int failures = 0;
     checkAlignedFace(failures);
     checkIndependentNeighbour(failures);
+    checkSmallRectangle(failures);
     // The section is above A throughout. The portion inside B is the
     // offset divided by the end gap, limited by the width of the query.
     checkWedge(failures, 0, 0.25, 0x1p-50, 0x1p-52, 0.25);

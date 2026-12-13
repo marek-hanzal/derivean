@@ -39,8 +39,8 @@ SectionInequality sectionInequality(const BoundaryPlane& boundary, const Section
     };
     const double magnitude = std::max(scale(horizontal), scale(vertical));
     const double largest = std::max(std::abs(result.horizontal), std::abs(result.vertical));
-    const double slopeScale =
-        computeVectorLength(boundary.inward) * std::max(computeVectorLength(horizontal), computeVectorLength(vertical));
+    const double normalLength = computeVectorLength(boundary.inward);
+    const double slopeScale = normalLength * std::max(computeVectorLength(horizontal), computeVectorLength(vertical));
     const double angularMargin = 32 * std::numeric_limits<double>::epsilon() * slopeScale;
     if (largest > std::max(magnitude / 32, angularMargin) &&
         std::max(largest, std::abs(result.offset)) > scale(offset) / 32) {
@@ -50,8 +50,12 @@ SectionInequality sectionInequality(const BoundaryPlane& boundary, const Section
     // arithmetic. Include every vertex contributing to the projected scale.
     const double separation = std::abs(result.offset) - std::abs(result.horizontal) - std::abs(result.vertical);
     if (separation > 0) {
+        // The exact contact test uses the full triangle's edge scale. Even a
+        // small tile must cover that term before it can rule out contact.
+        const double edgeScale = normalLength * std::max(computeVectorLength(subtractVectors(corners[1], corners[0])),
+                                                         computeVectorLength(subtractVectors(corners[2], corners[0])));
         const double reference = scale(plane.originMeters) + scale(corners[0]) + scale(corners[1]) + scale(corners[2]) +
-                                 2 * magnitude + slopeScale;
+                                 2 * magnitude + slopeScale + edgeScale;
         if (separation > 64 * std::numeric_limits<double>::epsilon() * reference) {
             return result;
         }
