@@ -34,9 +34,8 @@ float3 shadeSurfaceLocationArrow(float3 displayColor, float2 centeredOffset, flo
     return lerp(displayColor, blackOutline, coverage) + (face - blackOutline) * fill;
 }
 
-// The plate layer already has velocity arrows. Leave the selected
-// contact visible through a small open sight with a red heading tick.
-float3 shadePlateLocation(float3 color, float2 offset, float edgeWidth, float opacity) {
+// Leave the selected motion arrow or magma path visible through an open sight.
+float3 shadeOpenSight(float3 color, float2 offset, float edgeWidth, float opacity) {
     const float ring = abs(length(offset) - 12.0);
     const float tick = distanceToArrowEdge(offset, float2(0.0, -13.0), float2(0.0, -24.0));
     const float distance = min(ring, tick);
@@ -47,13 +46,13 @@ float3 shadePlateLocation(float3 color, float2 offset, float edgeWidth, float op
 }
 
 float3 drawFlatSurfaceLocationArrow(float3 displayColor, float2 clipCoordinates, float2 pixelSize, float4 marker,
-    bool plateLayer) {
+    bool openSight) {
     const float2 heading = marker.zw;
     if (dot(heading, heading) == 0.0) return displayColor;
     const float2 right = float2(heading.y, -heading.x);
     const float2 offset = (clipCoordinates - marker.xy) / pixelSize;
     const float2 local = float2(dot(offset, right), -dot(offset, heading));
-    if (plateLayer) return shadePlateLocation(displayColor, local, 1.0, 1.0);
+    if (openSight) return shadeOpenSight(displayColor, local, 1.0, 1.0);
     return shadeSurfaceLocationArrow(displayColor, local, 1.0, 1.0);
 }
 
@@ -65,7 +64,7 @@ float2 projectedGlobeMarkerOffset(float3 normal, float3 markerNormal, float3 hea
 
 float3 drawGlobeSurfaceLocationArrow(float3 displayColor, float3 normal, float3 rightDirectionStep, float3 downDirectionStep,
     float verticalPixelSize, float planetCoverage, float4 markerNormalAndDepth, float4 markerHeadingAndProjectionScale,
-    bool plateLayer) {
+    bool openSight) {
     if (markerNormalAndDepth.w <= 0.0 || planetCoverage <= 0.0) return displayColor;
     // Sample the painted patch by projecting the visible globe point into a head-on view of the marker.
     // Its reference depth matches the real view at the player, keeping the head-on size stable with zoom.
@@ -85,6 +84,6 @@ float3 drawGlobeSurfaceLocationArrow(float3 displayColor, float3 normal, float3 
     const float2 adjacentDown = projectedGlobeMarkerOffset(normal + downDirectionStep, markerNormal, heading, right,
         referenceEyeRadius, projectionPixels);
     const float edgeWidth = clamp(max(length(adjacentRight - offset), length(adjacentDown - offset)), 0.75, maximumEdgeWidth);
-    if (plateLayer) return shadePlateLocation(displayColor, offset, edgeWidth, planetCoverage);
+    if (openSight) return shadeOpenSight(displayColor, offset, edgeWidth, planetCoverage);
     return shadeSurfaceLocationArrow(displayColor, offset, edgeWidth, planetCoverage);
 }

@@ -50,8 +50,8 @@ namespace derivean::render::world {
 
 [[nodiscard]] inline bool usesVolumeDepth(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    return mode == Mode::CellVolume || mode == Mode::Faults || mode == Mode::Plates || isMaterialLayer(mode) ||
-           isHydrostaticLayer(mode) || isMantleLayer(mode);
+    return mode == Mode::CellVolume || mode == Mode::Faults || mode == Mode::Plates || mode == Mode::Magma ||
+           isMaterialLayer(mode) || isHydrostaticLayer(mode) || isMantleLayer(mode);
 }
 
 [[nodiscard]] inline bool isEmptyPlanetSurfaceMapLayer(const PlanetSurfaceMapLayer& layer) noexcept {
@@ -68,6 +68,7 @@ namespace derivean::render::world {
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::Magma:  // One representative path per column, independent of the probe depth.
     case Mode::Relief: // The surface and the base use independent signed scales.
     case Mode::Plates:
     case Mode::Faults: // Finite traces have no scalar value per cell.
@@ -103,10 +104,18 @@ namespace derivean::render::world {
     }
 }
 
+[[nodiscard]] inline bool hasSurfaceInterval(const PlanetSurfaceMap& map) noexcept {
+    return map.grid && map.inventory && map.inventory->grid == map.grid && map.mantleFlow &&
+           engine::coversMantleGrid(*map.mantleFlow, *map.grid) && coversPlanetGrid(map.surfaceHeight, *map.grid);
+}
+
+[[nodiscard]] inline bool hasMagmaPaths(const PlanetSurfaceMap& map) noexcept {
+    // An interval without a damaged trace is a measured absence of transport.
+    return hasSurfaceInterval(map) && map.mantleFlow->magmaPaths.size() <= map.grid->totalCellCount;
+}
+
 [[nodiscard]] inline bool hasPlateSurvey(const PlanetSurfaceMap& map) noexcept {
-    if (!map.grid || !map.inventory || map.inventory->grid != map.grid || !map.mantleFlow ||
-        !map.mantleFlow->plateSurvey || !engine::coversMantleGrid(*map.mantleFlow, *map.grid) ||
-        !coversPlanetGrid(map.surfaceHeight, *map.grid)) {
+    if (!hasSurfaceInterval(map) || !map.mantleFlow->plateSurvey) {
         return false;
     }
     const auto& survey = *map.mantleFlow->plateSurvey;
@@ -204,7 +213,7 @@ namespace derivean::render::world {
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     if ((mode == Mode::Faults && !hasFaultSurvey(map)) || (mode == Mode::Plates && !hasPlateSurvey(map)) ||
-        (mode == Mode::Relief && !hasRelief(map))) {
+        (mode == Mode::Relief && !hasRelief(map)) || (mode == Mode::Magma && !hasMagmaPaths(map))) {
         return engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     }
     return isMantleLayer(mode) && !hasMantleLayers(map) ? engine::camera::OrbitalDiagnosticOverlayMode::Material : mode;

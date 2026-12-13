@@ -1,6 +1,7 @@
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
 #include "fault-map/fn/PackFaultMap.hpp"
+#include "magma-map/fn/PackMagmaMap.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "plate-map/fn/PackPlateMap.hpp"
 #include "relief-map/fn/PackReliefMap.hpp"
@@ -91,7 +92,12 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     const bool faults = mapMode == Mode::Faults;
     const bool plates = mapMode == Mode::Plates;
     const bool relief = mapMode == Mode::Relief;
-    const bool survey = faults || plates || relief;
+    const bool magma = mapMode == Mode::Magma;
+    const bool intervalSurvey = plates || relief || magma;
+    const bool survey = faults || intervalSurvey;
+    if (magma && !hasMagmaPaths(*regionalMap)) {
+        return SDL_SetError("The magma layer requires a thermal interval on the displayed grid");
+    }
     if (relief && !hasRelief(*regionalMap)) {
         return SDL_SetError("The relief layer requires both interfaces on the displayed grid");
     }
@@ -118,7 +124,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     const bool sameFlow = !uploadedMantleFlow_.owner_before(regionalMap->mantleFlow) &&
                           !regionalMap->mantleFlow.owner_before(uploadedMantleFlow_);
     if (sameUpload &&
-        ((faults && uploadedFaultSurvey_.lock() == regionalMap->faultSurvey) || ((plates || relief) && sameFlow))) {
+        ((faults && uploadedFaultSurvey_.lock() == regionalMap->faultSurvey) || (intervalSurvey && sameFlow))) {
         return true;
     }
     if (!survey && sameUpload && regionalMap->visualRevision != 0U &&
@@ -138,7 +144,8 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     std::vector<glm::vec4> surveyRecords;
     std::span<const glm::vec4> visuals;
     if (survey) {
-        surveyRecords = relief   ? packReliefMap(*regionalMap)
+        surveyRecords = magma    ? packMagmaMap(*regionalMap)
+                        : relief ? packReliefMap(*regionalMap)
                         : plates ? packPlateMap(*regionalMap)
                                  : packFaultMap(*regionalMap);
         if (surveyRecords.empty()) {

@@ -20,6 +20,7 @@ namespace derivean::render::world {
     switch (mode) {
     case Mode::SolarIrradiance:
         return {minimum, std::max(1600.0, maximum)};
+    case Mode::Magma:
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
         return {0.0, maximum};
@@ -105,6 +106,8 @@ namespace derivean::render::world {
         glm::vec3{53, 34, 86},   glm::vec3{134, 111, 179}, glm::vec3{211, 205, 196},
         glm::vec3{251, 187, 94}, glm::vec3{216, 93, 15},
     };
+    // Positive arrivals only. Intrusions and inactive cells have separate swatches.
+    static constexpr std::array magmaColors{glm::vec3{236, 82, 26}, glm::vec3{255, 151, 34}, glm::vec3{255, 226, 91}};
     static constexpr std::array deviationColors{
         glm::vec3{20, 33, 99},   glm::vec3{23, 75, 156},   glm::vec3{23, 124, 191},
         glm::vec3{76, 182, 232}, glm::vec3{245, 245, 245}, glm::vec3{255, 163, 83},
@@ -112,6 +115,8 @@ namespace derivean::render::world {
     };
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::Magma:
+        return magmaColors;
     case Mode::Relief:
         return reliefColors;
     case Mode::SurfaceHeight:
@@ -146,7 +151,10 @@ namespace derivean::render::world {
 [[nodiscard]] inline glm::vec3 surfaceMapColor(double fraction,
                                                engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     const auto colors = surfaceMapPalette(mode);
-    const double position = (std::isfinite(fraction) ? std::clamp(fraction, 0.0, 1.0) : 0.5) * (colors.size() - 1U);
+    const double bounded = std::isfinite(fraction) ? std::clamp(fraction, 0.0, 1.0) : 0.5;
+    const double weightOnRamp =
+        mode == engine::camera::OrbitalDiagnosticOverlayMode::Magma ? std::sqrt(bounded) : bounded;
+    const double position = weightOnRamp * (colors.size() - 1U);
     const auto first = std::min(static_cast<std::size_t>(position), colors.size() - 2U);
     const float weight = static_cast<float>(position - static_cast<double>(first));
     return (colors[first] + weight * (colors[first + 1U] - colors[first])) / 255.0f;
