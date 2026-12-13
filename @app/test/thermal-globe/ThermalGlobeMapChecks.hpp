@@ -20,7 +20,7 @@
 namespace derivean::application::test {
 
 template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>
-bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, float aspectRatio,
+bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, std::uint32_t width, std::uint32_t height,
                                  const RenderFrame& renderFrame, const ReadPixel& readPixel,
                                  const UnmapPixels& unmapPixels) {
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
@@ -30,9 +30,13 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
         return false;
     }
     auto map = render::world::buildPlanetSurfaceMap(grid, 1U, 1U, 1U);
+    // readPixel(0, 0) samples the pixel just right and below the viewport center on an even target.
+    // On a panel seam its ray can have a different owner from the exact central ray.
+    const float aspectRatio = static_cast<float>(width) / height;
+    const glm::vec2 pixelCenter{(width / 2U + 0.5f) / width, (height / 2U + 0.5f) / height};
     const auto readsLandingCell = [&](const engine::camera::CameraState& view,
                                       engine::camera::OrbitalDiagnosticOverlayMode mode) {
-        const auto landing = engine::surfaceExplorer::pickSurfaceDestination(view, {0.5f, 0.5f}, aspectRatio);
+        const auto landing = engine::surfaceExplorer::pickSurfaceDestination(view, pixelCenter, aspectRatio);
         if (!landing || !renderFrame(view, &map, false, std::nullopt, mode)) {
             return false;
         }
@@ -47,8 +51,14 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
         const auto expected = layer->colors[cell] * 255.0f;
         const auto pixel = readPixel(0, 0);
         unmapPixels();
-        return std::abs(pixel[0] - expected.r) < 2.0f && std::abs(pixel[1] - expected.g) < 2.0f &&
-               std::abs(pixel[2] - expected.b) < 2.0f;
+        const bool matches = std::abs(pixel[0] - expected.r) < 2.0f && std::abs(pixel[1] - expected.g) < 2.0f &&
+                             std::abs(pixel[2] - expected.b) < 2.0f;
+        if (!matches) {
+            std::fprintf(stderr, "Cell %u layer %u flat %d got %d,%d,%d expected %.2f,%.2f,%.2f (tolerance 2)\n", cell,
+                         static_cast<unsigned>(mode), view.orbitalFlatMapEnabled, pixel[0], pixel[1], pixel[2],
+                         expected.r, expected.g, expected.b);
+        }
+        return matches;
     };
     auto flatCamera = camera;
     flatCamera.orbitalFlatMapEnabled = true;

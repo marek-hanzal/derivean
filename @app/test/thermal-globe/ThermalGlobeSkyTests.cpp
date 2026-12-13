@@ -176,8 +176,8 @@ bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice)
                                       static_cast<std::uint32_t>(static_cast<int>(width / 2U) + horizontalOffset),
                                       static_cast<std::uint32_t>(static_cast<int>(height / 2U) + verticalOffset));
     };
-    const bool regionalMap = verifyThermalGlobeMapLayers(camera, static_cast<float>(width) / height, renderFrame,
-                                                         readCenterPixel, unmapPixels);
+    const bool regionalMap =
+        verifyThermalGlobeMapLayers(camera, width, height, renderFrame, readCenterPixel, unmapPixels);
     const bool globeAxis = verifyThermalGlobeAxis(height, renderFrame, readCenterPixel, unmapPixels);
     const bool playerMarker = verifyThermalGlobePlayerMarker(height, renderFrame, readCenterPixel, unmapPixels);
 

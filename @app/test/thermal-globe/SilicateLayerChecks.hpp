@@ -3,6 +3,7 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/ReadMapMaterial.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
+#include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-layout/fn/Layout.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -74,6 +75,56 @@ inline bool verifySilicateMixtures(const render::world::PlanetSurfaceMap& refere
 }
 
 template <typename CheckPixel>
+bool verifyChangedSilicateInventory(render::world::PlanetSurfaceMap& map, const CheckPixel& checkPixel) {
+    using enum engine::camera::OrbitalDiagnosticOverlayMode;
+    using namespace render::world;
+    auto inventory = *map.inventory;
+    const auto& grid = *map.grid;
+    // Keep every GPU key except the inventory unchanged. All panels cool below solidus, with
+    // different energy changes to expose a stale or saturated temperature or deviation layer.
+    const auto faceCells = grid.panelWidth * grid.panelWidth;
+    for (std::size_t cell = 0; cell < grid.totalCellCount; cell += faceCells) {
+        const auto sample = world::sampleVolume(grid, {}, grid.cellDirections.at(cell), map.volumeDepthMeters);
+        if (!sample) {
+            return false;
+        }
+        auto& block = world::writableBlock(inventory, sample->address);
+        for (auto& portion : block.portions) {
+            portion.balance.internalEnergy /= cell == 0 ? 8 : 4;
+        }
+    }
+    auto cooled = buildPlanetSurfaceMap(map.grid, map.visualRevision, map.worldRunIdentifier, map.snapshotRevision, {},
+                                        std::make_shared<const world::MaterialInventory>(std::move(inventory)),
+                                        map.hydrostaticProfile, map.volumeDepthMeters);
+    const auto& deviation = cooled.energyDeviation;
+    const auto [lower, upper] = surfaceMapScaleBounds(EnergyDeviation, deviation.minimum, deviation.maximum);
+    if (!selectPlanetSurfaceMapLayer(cooled, Temperature) || !selectPlanetSurfaceMapLayer(cooled, MeltFraction) ||
+        !selectPlanetSurfaceMapLayer(cooled, EnergyDeviation) || cooled.density.values != map.density.values ||
+        cooled.meltFraction.maximum != 0. || cooled.temperature.maximum >= map.temperature.minimum ||
+        cooled.temperature.colors.front() == cooled.temperature.colors.back() || lower > deviation.minimum ||
+        upper != -lower || deviation.colors.front() == deviation.colors.back()) {
+        std::fprintf(stderr, "Expected distinct cooled panels, deviation %.0f to %.0f J/kg on [%.0f, %.0f]\n",
+                     deviation.minimum, deviation.maximum, lower, upper);
+        return false;
+    }
+    for (auto mode : {Temperature, MeltFraction, EnergyDeviation, SpecificInternalEnergy}) {
+        if (!checkPixel(mode)) {
+            std::fprintf(stderr, "Original silicate pixel failed at mode %d\n", static_cast<int>(mode));
+            return false;
+        }
+        std::swap(map, cooled);
+        const bool changed = checkPixel(mode);
+        std::swap(map, cooled);
+        if (!changed || !checkPixel(mode)) {
+            std::fprintf(stderr, "Replacement pixel %d or restoration failed at mode %d\n", changed,
+                         static_cast<int>(mode));
+            return false;
+        }
+    }
+    return true;
+}
+
+template <typename CheckPixel>
 bool verifySilicateLayers(render::world::PlanetSurfaceMap& map, const CheckPixel& checkPixel) {
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
     using namespace render::world;
@@ -88,7 +139,7 @@ bool verifySilicateLayers(render::world::PlanetSurfaceMap& map, const CheckPixel
         return false;
     }
     const auto shallow = readMapMaterial(map, 0).silicate;
-    if (!shallow || shallow->meltMassFraction != 1. || !checkPixel(Temperature) || !checkPixel(MeltFraction) ||
+    if (!shallow || shallow->meltMassFraction != 1. || !verifyChangedSilicateInventory(map, checkPixel) ||
         !setVolumeDepth(map, 1'400'000.)) {
         return false;
     }
