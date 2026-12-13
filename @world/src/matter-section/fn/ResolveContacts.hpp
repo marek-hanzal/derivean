@@ -5,6 +5,7 @@
 #include <span>
 
 namespace derivean::world {
+void classifySurfaces(std::span<SectionContact> surfaces, const SectionPlane& plane, const MatterSnapshot& snapshot);
 void resolveContacts(SectionReading& reading, double area, std::span<SectionContact> surfaces,
                      const MatterSnapshot& snapshot);
 } // namespace derivean::world

@@ -20,6 +20,7 @@ int runOwnershipTests();
 int runSpatialIndexTests();
 int runSectionPartitionTests();
 int runSectionInterfaceTests();
+int runSectionJunctionTests();
 int runSectionPlaneTests();
 int runSectionStackTests();
 int runSectionGapTests();
@@ -58,6 +59,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "matterOwnership", .integration = runOwnershipTests},
     {.name = "spatialIndex", .integration = runSpatialIndexTests},
     {.name = "sectionInterface", .integration = runSectionInterfaceTests},
+    {.name = "sectionJunction", .integration = runSectionJunctionTests},
     {.name = "sectionPlane", .integration = runSectionPlaneTests},
     {.name = "sectionStack", .integration = runSectionStackTests},
     {.name = "sectionGap", .integration = runSectionGapTests},
