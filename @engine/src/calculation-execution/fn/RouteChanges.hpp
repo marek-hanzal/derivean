@@ -55,8 +55,13 @@ Evaluation deliver(ExecutionGroup<Graph>& group, const Delivery& delivery, const
 
 template <class Graph>
 Evaluation routeChanges(ExecutionGroup<Graph>& group, const auto& bindings, ExecutionCounts& counts) {
-    for (const auto& delivery : group.outgoing) {
-        if (std::ranges::find(group.incoming, delivery) != group.incoming.end()) {
+    std::ranges::stable_sort(group.outgoing, [](const auto& left, const auto& right) {
+        return left.identity < right.identity;
+    });
+    for (auto& delivery : group.outgoing) {
+        const auto known = std::ranges::find(group.incoming, delivery);
+        if (known != group.incoming.end()) {
+            delivery.feedback = known->feedback;
             continue;
         }
         // A recipient already evaluated in this pass cannot observe a late wake retroactively.
@@ -69,6 +74,7 @@ Evaluation routeChanges(ExecutionGroup<Graph>& group, const auto& bindings, Exec
             }
         }
         if (late) {
+            delivery.feedback = true;
             group.repeat = delivery.source;
             continue;
         }
