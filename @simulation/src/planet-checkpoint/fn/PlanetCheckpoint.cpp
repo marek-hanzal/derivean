@@ -68,7 +68,10 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
     if (flow) {
         const auto verified = recoverFlow(state, flow->start, flow->closedIntervalInputCounts);
         require(verified->durationSeconds == flow->durationSeconds &&
-                    verified->outwardHeatCounts == flow->outwardHeatCounts,
+                    verified->outwardHeatCounts == flow->outwardHeatCounts && flow->responses && flow->motions &&
+                    flow->conductanceWattsPerKelvin && *verified->responses == *flow->responses &&
+                    *verified->motions == *flow->motions &&
+                    *verified->conductanceWattsPerKelvin == *flow->conductanceWattsPerKelvin,
                 "Mismatched mantle interval");
         encoder(flow->start.epochSeconds, flow->start.localSeconds, flow->closedIntervalInputCounts);
     }

@@ -8,6 +8,7 @@ struct MantleResponse {
     double buoyancyMetersPerSecondSquared{};
     double dynamicViscosityPascalSeconds{};
     double expansivityPerKelvin{};
+    bool operator==(const MantleResponse&) const = default;
 };
 
 } // namespace derivean::simulation::planet

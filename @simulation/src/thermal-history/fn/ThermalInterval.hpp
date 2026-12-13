@@ -12,7 +12,10 @@ namespace derivean::simulation::planet {
 // See the resolution and stability checks in docs/architecture.md.
 [[nodiscard]] inline double thermalIntervalSeconds(time::SimulationClock anchor) noexcept {
     const double seconds = time::normalizeSimulationClock(anchor).epochSeconds;
-    return std::ldexp(1., std::clamp(std::ilogb(std::max(1., seconds)) - 4, 20, 48));
+    // Resolve the early radiation and overturn transient. This only
+    // controls quadrature. All physical laws remain active at every age.
+    const int subdivisionBits = seconds < 0x1p32 ? 8 : 4;
+    return std::ldexp(1., std::clamp(std::ilogb(std::max(1., seconds)) - subdivisionBits, 20, 48));
 }
 
 [[nodiscard]] inline time::SimulationClock nextThermalAnchor(time::SimulationClock anchor) noexcept {
