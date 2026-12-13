@@ -1,3 +1,4 @@
+/* 255 lines keep the surface inspector, controls and scrolling panels in one responsive layout. */
 .surface-hud {
     position: fixed;
     top: 14dp;

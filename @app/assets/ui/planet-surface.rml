@@ -1,5 +1,5 @@
 <rml>
-<!-- 253 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
+<!-- 254 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
