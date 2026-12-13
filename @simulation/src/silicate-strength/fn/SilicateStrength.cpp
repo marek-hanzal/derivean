@@ -1,6 +1,7 @@
 #include "silicate-strength/fn/SilicateStrength.hpp"
 
 #include "mantle-rheology/fn/MantleRheology.hpp"
+#include "silicate-strength/fn/CrystalContactFractions.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,11 +35,7 @@ std::optional<SilicateStrength> silicateStrength(const SilicateThermalState& the
         return {};
     }
 
-    // Approximate connected cross section by the crystal excess above the
-    // viscosity transition of Monteux et al. (2016), section 3.1. No hysteresis.
-    constexpr double disconnectionMeltFraction = 0.4;
-    const double connected =
-        std::max(0., disconnectionMeltFraction - thermal.meltMassFraction) / disconnectionMeltFraction;
+    const double connected = crystalContactFractions(thermal.meltMassFraction).connected;
     const double modulus = intactShearModulusPascals * connected;
     const double shear = std::min(cohesionPascals + pressureSlope * pressurePascals, ductileLimitPascals) * connected;
 

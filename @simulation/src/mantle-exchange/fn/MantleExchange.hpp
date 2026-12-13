@@ -6,6 +6,8 @@
 #include "mantle-flow/schema/MantleFlow.hpp"
 #include "mantle-mixing/fn/MixingDiffusivity.hpp"
 #include "mantle-rheology/fn/MantleRheology.hpp"
+#include "silicate-strength/fn/CrystalContactFractions.hpp"
+#include "silicate-thermal/fn/SilicateThermalState.hpp"
 #include "thermal-evolution/schema/SilicateColumnState.hpp"
 
 #include <algorithm>
@@ -52,9 +54,14 @@ namespace derivean::simulation::planet {
 [[nodiscard]] inline bool mixingConductances(const SilicateColumnState& columns, const world::WorldGrid& grid,
                                              const HydrostaticProfile& profile,
                                              std::span<const MantleResponse> responses,
+                                             std::span<const double> openingSpecificEnergy,
                                              std::vector<double>& wattsPerKelvin) {
     const auto& radii = grid.sphericalRadiiMeters;
     const auto width = grid.totalCellCount;
+    const auto surfaceMelting = silicateMeltingInterval(0.);
+    if (!surfaceMelting || openingSpecificEnergy.size() != width) {
+        return false;
+    }
     wattsPerKelvin.resize((mantleLayers - 1) * width);
     for (std::size_t layer = 0; layer + 1 < mantleLayers; ++layer) {
         const double radius = radii[layer + 1];
@@ -88,7 +95,18 @@ namespace derivean::simulation::planet {
             if (!diffusivity) {
                 return false;
             }
-            wattsPerKelvin[lower] = *diffusivity * factor * grid.cellAreasSquareMeters[cell];
+            double area = grid.cellAreasSquareMeters[cell];
+            if (layer == mantleLayers - 2) {
+                // Approximate the connected plate area as closed to unresolved
+                // overturn only. Use PlateTransport's opening free-surface state.
+                // Fourier conduction still spans the full face (Foley & Smye 2018, eq. 5).
+                const auto surface = silicateThermalState(openingSpecificEnergy[cell], *surfaceMelting);
+                if (!surface) {
+                    return false;
+                }
+                area *= crystalContactFractions(surface->meltMassFraction).open;
+            }
+            wattsPerKelvin[lower] = *diffusivity * factor * area;
         }
     }
     return true;

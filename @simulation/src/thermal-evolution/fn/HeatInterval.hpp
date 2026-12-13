@@ -104,7 +104,8 @@ namespace derivean::simulation::planet {
     if (!reuse) {
         auto& responses = workspace.responses;
         if (!mantleResponses(columns, grid, profile, responses) ||
-            !mixingConductances(columns, grid, profile, responses, workspace.conductances)) {
+            !mixingConductances(columns, grid, profile, responses, workspace.faults.openingSpecificEnergy,
+                                workspace.conductances)) {
             return false;
         }
         // Boussinesq. The density anomaly already entered the acceleration.
