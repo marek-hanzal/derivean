@@ -1,8 +1,8 @@
 #include "world-lava-balance/fn/DistributeLava.hpp"
 
 #include "world-grid/schema/WorldGrid.hpp"
-#include "world-lava/schema/LavaLobe.hpp"
 #include "world-lava-balance/fn/DistributeSector.hpp"
+#include "world-lava/schema/LavaLobe.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-volume/fn/Quadrature.hpp"
 
