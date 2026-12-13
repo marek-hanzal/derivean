@@ -3,6 +3,7 @@
 #include "physical-transfer/fn/ComputeBalance.hpp"
 #include "physical-transfer/fn/TransferArithmetic.hpp"
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 namespace derivean::simulation::transfer {
@@ -67,11 +68,13 @@ std::expected<void, std::string> approve(TransferSettlement& settlement, std::sp
 }
 
 std::expected<void, std::string> applySimultaneous(std::span<TransferStock> stocks, const StockIndices& indices,
-                                                   std::span<const ApprovedTransfer> approved) {
-    std::map<std::size_t, detail::TransferSums> changes;
+                                                   std::span<const ApprovedTransfer> approved,
+                                                   const MinimumInternalEnergy& minimumEnergy) {
+    std::map<std::size_t, detail::StockChange> changes;
     for (const auto& flow : approved) {
         if (flow.source != externalArea) {
-            detail::addAmount(changes[indices.at(flow.source)], flow.amount, -1);
+            const auto index = indices.at(flow.source);
+            detail::addChange(changes[index], stocks[index].amount, flow.amount, -1);
         }
     }
     // Incoming parcels cannot finance a simultaneous withdrawal. Check every source against
@@ -82,13 +85,22 @@ std::expected<void, std::string> applySimultaneous(std::span<TransferStock> stoc
         if (!remainder) {
             return std::unexpected("source " + std::to_string(stock.area) + ": " + remainder.error());
         }
-        if (remainder->internalEnergyJoules < std::min(stock.amount.internalEnergyJoules, 0.0)) {
-            return std::unexpected("internal energy overdrawn at source " + std::to_string(stock.area));
+        if (minimumEnergy || change.withdrawsStandaloneEnergy) {
+            const auto lowerBound = minimumEnergy ? minimumEnergy(stock.area, remainder->components)
+                                                  : std::expected<double, std::string>{0};
+            if (!lowerBound) {
+                return std::unexpected(lowerBound.error());
+            }
+            if (!std::isfinite(*lowerBound) || remainder->internalEnergyJoules < *lowerBound) {
+                return std::unexpected("internal energy overdrawn or invalid limit at source " +
+                                       std::to_string(stock.area));
+            }
         }
     }
     for (const auto& flow : approved) {
         if (flow.recipient != externalArea) {
-            detail::addAmount(changes[indices.at(flow.recipient)], flow.amount, 1);
+            const auto index = indices.at(flow.recipient);
+            detail::addChange(changes[index], stocks[index].amount, flow.amount, 1);
         }
     }
     for (const auto& [index, change] : changes) {
@@ -105,7 +117,8 @@ std::expected<void, std::string> applySimultaneous(std::span<TransferStock> stoc
 
 std::expected<TransferSettlement, std::string> resolveTransfers(std::span<const TransferStock> stocks,
                                                                 std::span<const TransferRequest> requests,
-                                                                const AllocateTransfers& allocate) {
+                                                                const AllocateTransfers& allocate,
+                                                                const MinimumInternalEnergy& minimumEnergy) {
     TransferSettlement settlement;
     settlement.stocks.assign(stocks.begin(), stocks.end());
     settlement.approved.reserve(requests.size());
@@ -142,7 +155,7 @@ std::expected<TransferSettlement, std::string> resolveTransfers(std::span<const 
             return std::unexpected(result.error());
         }
         const auto approved = std::span(settlement.approved).subspan(first);
-        if (auto result = applySimultaneous(settlement.stocks, indices, approved); !result) {
+        if (auto result = applySimultaneous(settlement.stocks, indices, approved, minimumEnergy); !result) {
             return std::unexpected(result.error());
         }
     }

@@ -87,6 +87,26 @@ void checkTiming(int& failures) {
     requireSimulationCondition(failures, stocks[0].amount == moving(600), "Trials leave the input unchanged");
 }
 
+void checkCommonMotion(int& failures) {
+    const auto position = interval::bindPosition(interval::rootInterval(3), {1, 2}).value();
+    for (const double speed : {2.0, 3.0, 100.0, 10000.0}) {
+        const auto movingStock = [speed](double kilograms) {
+            return TransferAmount{{{4, kilograms}}, 0, {speed * kilograms, 0, 0}};
+        };
+        const std::array stocks{TransferStock{1, movingStock(1)}, TransferStock{2, movingStock(1)}};
+        for (const double kilograms : {0.059, 0.002, 0.007, 0.035}) {
+            const std::array requests{TransferRequest{1, position, 1, 2, movingStock(kilograms)}};
+            const auto result = resolveTransfers(stocks, requests);
+            const auto inputs = "Transfer " + std::to_string(kilograms) + " kg at shared speed " +
+                                std::to_string(speed) + " m/s, expected zero internal energy change in J";
+            requireSimulationCondition(failures,
+                                       result && result->stocks[0].amount.internalEnergyJoules == 0 &&
+                                           result->stocks[1].amount.internalEnergyJoules == 0,
+                                       inputs.c_str());
+        }
+    }
+}
+
 void checkEnergy(int& failures) {
     const auto position = interval::bindPosition(interval::rootInterval(2), {1, 2}).value();
     const std::array stocks{TransferStock{2, {{{9, 1}}, 0}}, TransferStock{5, {{{9, 1}}, 100}},
@@ -125,13 +145,16 @@ void checkEnergy(int& failures) {
 } // namespace
 
 int checkTransferPorts();
+int checkTransferFrames();
 int checkTransferRejections();
 
 int runPhysicalTransferTests() {
     int failures = checkTransferPorts();
+    failures += checkTransferFrames();
     failures += checkTransferRejections();
     checkTiming(failures);
     checkEnergy(failures);
+    checkCommonMotion(failures);
     return failures;
 }
 } // namespace derivean::simulation::test
