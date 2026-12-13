@@ -2,6 +2,7 @@
 
 #include "fault-probe/fn/DescribeFaults.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
+#include "planet-probe/fn/DescribeLava.hpp"
 #include "planet-probe/fn/DescribeMagma.hpp"
 #include "planet-probe/fn/DescribeMantleFlow.hpp"
 #include "planet-probe/fn/DescribeMaterial.hpp"
@@ -192,7 +193,7 @@ namespace derivean::simulation::planet {
     if (materials.mantleFlow && materials.network && sample->address == root && silicateLayer) {
         volume["mantleFlow"] = describeMantleFlow(*materials.mantleFlow, *materials.network, grid, owner);
     }
-    if (!appendMagma(volume, materials, column)) {
+    if (!appendMagma(volume, materials, column) || !appendLava(volume, materials, column)) {
         return nullptr;
     }
     return volume;
