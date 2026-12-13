@@ -1,8 +1,11 @@
 #pragma once
+#include "planet-material/fn/SpecificEnergyDeviation.hpp"
 #include "planet-probe/fn/DescribeFrame.hpp"
 #include "world-balance/fn/Encoding.hpp"
 #include "world-balance/fn/Resolution.hpp"
+#include "world-body/fn/Ownership.hpp"
 #include "world-body/fn/Surface.hpp"
+#include "world-layout/schema/MaterialRegion.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -72,12 +75,13 @@ namespace derivean::simulation::planet {
 
 [[nodiscard]] inline nlohmann::json describeMaterial(const world::MaterialView& view,
                                                      const world::VolumeAddress& address,
+                                                     const world::MaterialRegion& center,
                                                      std::optional<double> specificEnergy) {
-    const auto& inventory = *view.inventory;
     nlohmann::json profile{{"state", materialStateName(view.state)}};
     if (view.state == world::MaterialState::Unavailable) {
         return profile;
     }
+    const auto& inventory = *view.inventory;
     profile["ownerAddress"] = describeAddress(view.owner);
     const double ownerVolumeCubicMeters = world::volumeCubicMeters(*inventory.grid, view.owner) +
                                           world::surfaceVolumeChangeCubicMeters(inventory, view.owner);
@@ -104,8 +108,15 @@ namespace derivean::simulation::planet {
     }
     // A sub-voxel edit changes the material at the probe without necessarily
     // changing the rounded mean of its much larger containing volume.
-    if (specificEnergy) {
-        profile["specificInternalEnergyJoulesPerKilogram"] = *specificEnergy;
+    if (!specificEnergy) {
+        return profile;
+    }
+    profile["specificInternalEnergyJoulesPerKilogram"] = *specificEnergy;
+    if (center.owners.size() == 1) {
+        const auto& identity = world::identityAt(inventory, center.owners.front());
+        if (const auto deviation = specificEnergyDeviation(identity, *specificEnergy)) {
+            profile["specificEnergyDeviationJoulesPerKilogram"] = *deviation;
+        }
     }
     return profile;
 }

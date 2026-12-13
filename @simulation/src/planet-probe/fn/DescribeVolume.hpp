@@ -48,6 +48,7 @@ namespace derivean::simulation::planet {
     const auto view = world::materialAt(inventory, world::displacedOwner(inventory, root, radiusMeters));
     const auto center = world::materialWithinView(view, cube.centerMeters);
     const auto specificEnergy = world::specificInternalEnergyInRegion(inventory, center);
+    auto profile = describeMaterial(view, sample->address, center, specificEnergy);
     auto voxel = describeVoxel(inventory, partition, cube, center, specificEnergy);
     if (voxel.is_null()) {
         return nullptr;
@@ -77,7 +78,7 @@ namespace derivean::simulation::planet {
                           {"panelWidth", grid.panelWidth},
                           {"voxel", std::move(voxel)},
                           {"faceParts", std::move(faces)},
-                          {"materialProfile", describeMaterial(view, sample->address, specificEnergy)}};
+                          {"materialProfile", std::move(profile)}};
     if (materials.hydrostaticProfile) {
         const auto hydrostatics = sampleHydrostaticProfile(*materials.hydrostaticProfile, radiusMeters);
         if (!hydrostatics) {

@@ -69,6 +69,32 @@ def verify_radial_cuts(client, state):
             assert samples[0] == samples[1], (depth, samples)
 
 
+def read_seed_profiles(client, state, *, reverse=False):
+    # Cross the same panel seam at two mantle depths and just inside the core.
+    sites = [(longitude, depth) for longitude in (44.9999, 45.0001)
+             for depth in (750, 2_000_000, CORE_DEPTH_METERS + 0.125)]
+    profiles = {}
+    for longitude, depth in (reversed(sites) if reverse else sites):
+        samples = {}
+        location = dict(latitudeDegrees=13, longitudeDegrees=longitude, depthMeters=depth)
+        refined = dict(location, horizontalRefinements=3, depthRefinements=2)
+        for query in ((refined, location) if reverse else (location, refined)):
+            cell = client.call("game_get_planet_cell", query)
+            assert cell["worldRunIdentifier"] == state["worldRunIdentifier"] and cell["seed"] == state["seed"]
+            assert cell["snapshotRevision"] == state["snapshotRevision"]
+            assert cell["observedClock"] == state["elapsedClock"]
+            volume = cell["volume"]
+            verify_volume_profiles(volume, depth)
+            assert volume["address"]["horizontalLevel"] == query.get("horizontalRefinements", 0)
+            assert volume["address"]["depthLevel"] == query.get("depthRefinements", 0)
+            profile = volume["materialProfile"]
+            samples[profile["scope"]] = profile
+        assert samples["containing-volume"] == dict(samples["volume"], scope="containing-volume")
+        profiles[longitude, depth] = samples["volume"]
+    assert len({profile["ownerAddress"]["block"] for profile in profiles.values()}) == 2
+    return profiles
+
+
 def verify_volume_slices(client, state):
     radius = state["planetRadiusMeters"]
     top = radius - state["outerRadiusMeters"]
@@ -77,6 +103,7 @@ def verify_volume_slices(client, state):
     cell_index = state["probedCell"]["gridCellIndex"]
     for layer, depth in (("cell-volume", top), ("gravity", top / 2), ("material", -0.125),
                          ("density", 0.0), ("specific-internal-energy", 0.125), ("cell-volume", 100.0),
+                         ("energy-deviation", 750), ("energy-deviation", CORE_DEPTH_METERS + 0.125),
                          ("pressure", SHELL_DEPTH_METERS), ("material", 2_000_000),
                          ("density", CORE_DEPTH_METERS - 0.125), ("material", CORE_DEPTH_METERS),
                          ("density", CORE_DEPTH_METERS + 0.125),

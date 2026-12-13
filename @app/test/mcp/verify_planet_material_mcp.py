@@ -16,8 +16,9 @@ DENSITY = {
     "metal": 0.325 * PLANET_MASS_KILOGRAMS / (4 * math.pi * CORE_RADIUS_METERS**3 / 3),
     "silicate": 0.675 * PLANET_MASS_KILOGRAMS / (4 * math.pi * (RADIUS_METERS**3 - CORE_RADIUS_METERS**3) / 3),
 }
-SPECIFIC_ENERGY = {"metal": 4.5e6, "silicate": 4e6}
-MATERIAL_LAYERS = ("material", "density", "specific-internal-energy")
+REFERENCE_ENERGY = {"metal": 4_500_000, "silicate": 4_000_000}
+DEVIATION_FIELD = "specificEnergyDeviationJoulesPerKilogram"
+MATERIAL_LAYERS = ("material", "density", "specific-internal-energy", "energy-deviation")
 PROFILE_LAYERS = (*MATERIAL_LAYERS, "gravity", "pressure")
 
 
@@ -67,6 +68,25 @@ def verify_hydrostatics(sample, depth):
         require_match(f"{field} at depth {depth} m", sample[field], value)
 
 
+def verify_stock(stock):
+    # Balance v2 stores five signed 128-bit words. Compare the bound before rounding either SI projection.
+    version, payload = stock["exactBalance"].split(":")
+    assert version == "2" and len(payload) == 160
+    mass_count, energy_count, *momentum = (
+        int.from_bytes(bytes.fromhex(payload[start:start + 32]), "big", signed=True) for start in range(0, 160, 32))
+    assert mass_count > 0 and momentum == stock["momentumKilogramMetersPerSecond"] == [0, 0, 0]
+    material = stock["material"]
+    reference = REFERENCE_ENERGY[material]
+    # One joule count is 2^-32 J. Express it in units of 2^-50 J to match the mass precision.
+    difference = (energy_count << 18) - reference * mass_count
+    assert abs(difference) <= 131_072 * mass_count, (material, difference / mass_count, "outside ±131072 J/kg")
+    mass = mass_count / 2**50
+    energy = energy_count / 2**32
+    assert stock["massKilograms"] == mass and stock["internalEnergyJoules"] == energy
+    assert stock["componentMassesKilograms"] == {material: mass}
+    return energy / mass
+
+
 def verify_material_profile(volume):
     radius = reference_radius(volume["depthMeters"])
     assert volume["planetRadiusMeters"] == RADIUS_METERS
@@ -85,6 +105,7 @@ def verify_material_profile(volume):
     if radius >= RADIUS_METERS:
         assert profile["state"] == "empty" and profile["portions"] == []
         assert profile["densityKilogramsPerCubicMeter"] == 0
+        assert DEVIATION_FIELD not in profile
         assert "specificInternalEnergyJoulesPerKilogram" not in profile
         assert "ownerSpecificInternalEnergyJoulesPerKilogram" not in profile
         assert not center["owners"] and voxel["centerSpecificInternalEnergyJoulesPerKilogram"] is None
@@ -99,13 +120,12 @@ def verify_material_profile(volume):
     assert portion["material"] == point["name"] == material and portion["version"] == point["version"] == 1
     assert portion["originAddress"] == point["volume"] == owner
     assert portion["identifier"] == point["identifier"] and point["ordinal"] == 0
-    assert portion["momentumKilogramMetersPerSecond"] == [0, 0, 0]
+    energy = verify_stock(portion)
     mass = portion["massKilograms"]
     assert mass > 0 and profile["densityKilogramsPerCubicMeter"] == mass / profile["ownerVolumeCubicMeters"]
     require_match("density (kg/m³)", profile["densityKilogramsPerCubicMeter"], DENSITY[material])
-    require_match("sum of component masses (kg)", math.fsum(portion["componentMassesKilograms"].values()), mass)
-    energy = portion["internalEnergyJoules"] / mass
-    require_match("specific internal energy (J/kg)", energy, SPECIFIC_ENERGY[material])
+    expected = energy - REFERENCE_ENERGY[material]
+    assert profile[DEVIATION_FIELD] == expected, (address, profile[DEVIATION_FIELD], expected, "J/kg")
     assert profile["ownerSpecificInternalEnergyJoulesPerKilogram"] == profile["specificInternalEnergyJoulesPerKilogram"]
     assert voxel["centerSpecificInternalEnergyJoulesPerKilogram"] == energy
     assert point["specificInternalEnergyJoulesPerKilogram"] == energy
@@ -142,9 +162,8 @@ def verify_voxel_material(voxel):
         assert stock["owner"] == {"volume": point["volume"], "ordinal": 0}
         mass = share["volumeCubicMeters"] * DENSITY[material]
         require_match("projected voxel mass (kg)", share["projectedMassKilograms"], mass)
-        require_match("projected voxel energy (J)", share["projectedInternalEnergyJoules"],
-                      mass * SPECIFIC_ENERGY[material])
-        energy = stock["internalEnergyJoules"] / stock["massKilograms"]
+        energy = verify_stock(stock)
+        require_match("projected voxel energy (J)", share["projectedInternalEnergyJoules"], mass * energy)
         assert energy == point["specificInternalEnergyJoulesPerKilogram"]
         energies.append(energy)
     assert observed == stocks.keys()

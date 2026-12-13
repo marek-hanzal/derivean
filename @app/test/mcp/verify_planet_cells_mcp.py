@@ -3,9 +3,9 @@
 import math
 
 from mcp_client import discover, open_game
-from verify_planet_material_mcp import verify_volume_profiles
-from verify_planet_geometry_mcp import (verify_grid_geometry, verify_radial_cuts, verify_volume_round_trip,
-                                        verify_volume_slices)
+from verify_planet_material_mcp import DEVIATION_FIELD, REFERENCE_ENERGY, verify_volume_profiles
+from verify_planet_geometry_mcp import (read_seed_profiles, verify_grid_geometry, verify_radial_cuts,
+                                        verify_volume_round_trip, verify_volume_slices)
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
 ENERGY_FIELD = "incidentSolarEnergyJoulesPerSquareMeter"
@@ -169,6 +169,7 @@ def verify_planet_cells_and_snapshot_identity(binary, *, solar_day=False):
             client.call("game_query_planet_cells", arguments, expect_error=True)
         assert client.call("game_get_state") == state
         initial = state
+        profiles = {"42": read_seed_profiles(client, initial)}
         state = verify_interval_energy(client)
         duration = state["sun"]["meanSolarDaySeconds"] + 1 if solar_day else 0.25
         queued = client.call("game_step", {"seconds": duration})
@@ -186,12 +187,27 @@ def verify_planet_cells_and_snapshot_identity(binary, *, solar_day=False):
         assert state["solarEnergyIntervalSeconds"] == 1
         maximum_seed = "18446744073709551615"
         for arguments, seed in (({"seed": "47"}, "47"), ({}, "47"),
-                                ({"seed": maximum_seed}, maximum_seed), ({}, maximum_seed)):
+                                ({"seed": maximum_seed}, maximum_seed), ({}, maximum_seed), ({"seed": "42"}, "42")):
             reset = client.call("game_reset", arguments)
             assert reset["worldRunIdentifier"] == state["worldRunIdentifier"] + 1
             assert reset["snapshotRevision"] == state["snapshotRevision"] + 1
             verify_grid(client, reset, seed, count)
-            # Seed identifies a run. The reference sphere and its incoming sunlight are shared.
-            for field in ("planetRadiusMeters", "outerRadiusMeters", "totalSurfaceAreaSquareMeters", "sun", "probedCell"):
+            # The reference sphere and its incoming sunlight are shared. Stocks belong to the seed.
+            for field in ("planetRadiusMeters", "outerRadiusMeters", "totalSurfaceAreaSquareMeters", "sun"):
                 assert reset[field] == initial[field], field
+            for field, value in initial["probedCell"].items():
+                if field not in ("materialProfile", "voxel") or seed == initial["seed"]:
+                    assert reset["probedCell"][field] == value, field
+            readings = read_seed_profiles(client, reset, reverse=seed in profiles)
+            if seed in profiles:
+                assert profiles[seed] == readings, seed
+            else:
+                profiles[seed] = readings
             state = reset
+        # Two readings each round mass, joules and the quotient. Ignore differences on that scale.
+        roundoff = 8 * math.ulp(max(REFERENCE_ENERGY.values()))
+        for seed in ("42", "47"):
+            deviations = [profile[DEVIATION_FIELD] for profile in profiles[seed].values()]
+            assert max(deviations) - min(deviations) > roundoff, (seed, deviations, "J/kg")
+        assert any(abs(profile[DEVIATION_FIELD] - profiles["47"][site][DEVIATION_FIELD]) > roundoff
+                   for site, profile in profiles["42"].items()), "Seeds 42 and 47 have indistinguishable deviations"

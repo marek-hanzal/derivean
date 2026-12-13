@@ -1,6 +1,7 @@
 """Cross the generation horizon and inspect the first live second with the split clock."""
 
 from mcp_client import discover, open_game
+from verify_planet_material_mcp import verify_volume_profiles
 
 
 def verify_planet_generation_boundary(binary, *, evolve=True):
@@ -13,16 +14,21 @@ def verify_planet_generation_boundary(binary, *, evolve=True):
         assert generation_end == 4_568_000_000 * 31_557_600
 
         location = {"cellIndex": 2681, "depthMeters": 750}
-        geometry = client.call("game_get_planet_cell", location)["volume"]
+
+        def read_volume(state):
+            cell = client.call("game_get_planet_cell", location)
+            assert cell["seed"] == state["seed"] and cell["worldRunIdentifier"] == state["worldRunIdentifier"]
+            assert cell["observedClock"] == state["elapsedClock"]
+            assert cell["snapshotRevision"] == state["snapshotRevision"]
+            verify_volume_profiles(cell["volume"], location["depthMeters"])
+            return cell["volume"]
+
+        volumes = {origin["seed"]: read_volume(origin)}
 
         def step(seconds):
             state = client.step(seconds)
             assert state["planetRadiusMeters"] == origin["planetRadiusMeters"]
-            cell = client.call("game_get_planet_cell", location)
-            assert cell["worldRunIdentifier"] == state["worldRunIdentifier"]
-            assert cell["volume"] == geometry
-            assert cell["observedClock"] == state["elapsedClock"]
-            assert cell["snapshotRevision"] == state["snapshotRevision"]
+            assert read_volume(state) == volumes[state["seed"]]
             return state
 
         # Exercise the split-clock API even on short runs. The native planet-ticks suite
@@ -67,7 +73,8 @@ def verify_planet_generation_boundary(binary, *, evolve=True):
         second = step(0.75)
         assert second["elapsedClock"] == {"epochSeconds": generation_end, "localSeconds": 1}
         assert second["calendar"]["secondOfDay"] == 1
-        client.call("game_reset", {"seed": "47"})
+        reset = client.call("game_reset", {"seed": "47"})
+        volumes["47"] = read_volume(reset)
         halfway = step(generation_end // 2)
         assert halfway["seed"] == "47" and halfway["generationProgressFraction"] == 0.5
         end = step(generation_end // 2)
