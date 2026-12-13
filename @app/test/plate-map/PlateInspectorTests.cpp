@@ -119,7 +119,7 @@ bool verifyPlateInspector(const render::device::GraphicsDevice& graphicsDevice,
     }
     publish(100);
     if (session.navigation.mapMode != Mode::Plates || !text("plate-motion").contains("No silicate") ||
-        text("surface-map-here") != "Unconnected") {
+        text("surface-map-here") != "No region") {
         return false;
     }
     auto flow = std::make_shared<simulation::planet::MantleFlow>(*map.mantleFlow);

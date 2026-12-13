@@ -11,7 +11,7 @@
 
 namespace derivean::render::world {
 
-inline constexpr glm::vec3 unconnectedColor{0.20f, 0.22f, 0.26f};
+inline constexpr glm::vec3 unassignedColor{0.20f, 0.22f, 0.26f};
 inline constexpr std::array plateBoundaryColors{glm::vec3{}, glm::vec3{0.22f, 1.f, 1.f}, glm::vec3{1.f, 0.37f, 0.35f},
                                                 glm::vec3{1.f, 0.83f, 0.20f}};
 inline constexpr std::array plateBoundaryLabels{"", "Opening", "Closing", "Sliding"};

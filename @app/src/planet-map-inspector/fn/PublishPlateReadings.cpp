@@ -61,7 +61,7 @@ std::string layerComparison(const render::world::PlanetSurfaceMap& map, std::siz
 }
 
 std::string regionName(const simulation::planet::PlateColumn& column) {
-    return column.region ? std::format("Region {}", *column.region) : "Unconnected";
+    return column.region ? std::format("Region {}", *column.region) : "No region";
 }
 
 std::string describeContacts(const PlateSurvey& survey, std::size_t cell) {
@@ -165,7 +165,7 @@ void DiagnosticHud::publishPlateReadings(const render::world::PlanetSurfaceMap& 
         const auto peak = render::world::maximumPlateSpeed(survey);
         const auto scale = peak > 0. ? std::format("Arrow peak {:.3g} m/s", peak) : "No horizontal motion";
         text("plate-scale",
-             std::format("{} · {}", connected ? "Region colors · Gray unconnected" : "No coherent regions", scale));
+             std::format("{} · {}", connected ? "Regions · Gray outside" : "No coherent regions", scale));
         text("plate-key", connected ? boundaryKey() : "<span class=\"metric-label\">No plate boundaries</span>");
     } else if (displayedPlateCell_ == cell && displayedPlateDepthMeters_ == map.volumeDepthMeters) {
         return;

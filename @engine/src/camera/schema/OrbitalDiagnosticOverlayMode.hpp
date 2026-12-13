@@ -24,6 +24,7 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     ShearStrength = 16U,
     ShellThickness = 17U,
     Faults = 18U,
+    Plates = 19U,
 };
 
 } // namespace derivean::engine::camera

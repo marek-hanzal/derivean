@@ -72,7 +72,7 @@ bool colorRegions(const simulation::planet::PlateSurvey& survey, std::span<glm::
         if (region && assigned[*region] == palette.size()) {
             return false;
         }
-        records[cell] = glm::vec4(region ? palette[assigned[*region]] : unconnectedColor, 0.f);
+        records[cell] = glm::vec4(region ? palette[assigned[*region]] : unassignedColor, 0.f);
     }
     return true;
 }

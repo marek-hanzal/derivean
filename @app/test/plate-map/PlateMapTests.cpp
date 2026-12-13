@@ -74,8 +74,8 @@ bool verifyPlateMap(const render::device::GraphicsDevice& graphicsDevice) {
     const auto& survey = *map.mantleFlow->plateSurvey;
     const auto packed = packPlateMap(map);
     if (packed.empty() || packed[0] != packed[99] || packed[0] == packed[400] ||
-        glm::vec3(packed[100]) != unconnectedColor || maximumPlateSpeed(survey) < testPlateSpeed) {
-        std::fprintf(stderr, "Missing region zero, separate regions or unconnected gray.\n");
+        glm::vec3(packed[100]) != unassignedColor || maximumPlateSpeed(survey) < testPlateSpeed) {
+        std::fprintf(stderr, "Missing region zero, separate regions or unassigned gray.\n");
         return false;
     }
     const auto layout = buildPreviewSpaceSkyLayout();
@@ -182,8 +182,8 @@ bool verifyPlateMap(const render::device::GraphicsDevice& graphicsDevice) {
         }
     });
     if (!arrows(17) || !draw(false, [&](const auto* pixels) {
-            return nearColor(target, pixels, 308, 300, unconnectedColor) &&
-                   nearColor(target, pixels, 400, 300, unconnectedColor);
+            return nearColor(target, pixels, 308, 300, unassignedColor) &&
+                   nearColor(target, pixels, 400, 300, unassignedColor);
         })) {
         return false;
     }
