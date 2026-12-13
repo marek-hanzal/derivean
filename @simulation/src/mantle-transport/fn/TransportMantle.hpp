@@ -4,6 +4,7 @@
 #include "mantle-transport/fn/SettleCirculation.hpp"
 #include "plate-transport/fn/PlateTransport.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
+#include "thrust-transport/fn/AdvanceUnderthrusts.hpp"
 
 namespace derivean::simulation::planet {
 
@@ -25,7 +26,8 @@ namespace derivean::simulation::planet {
         workspace.opening[index].mass = columns.massCounts[index];
         workspace.opening[index].internalEnergy = columns.energyCounts[index];
     }
-    if (!transportCounterflowHeat(network, workspace, flow)) {
+    if (!transportCounterflowHeat(network, workspace, flow) ||
+        !advanceUnderthrusts(grid, network, columns, responses, seconds, workspace, flow)) {
         return false;
     }
     for (std::size_t index = 0; index < count; ++index) {
