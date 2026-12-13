@@ -56,6 +56,7 @@ template <typename ElementLookup, typename ClickElement>
         return element("voxel-parts")->GetInnerRML();
     };
     if (element("overlay-gravity")->IsVisible(true) || element("overlay-pressure")->IsVisible(true) ||
+        element("overlay-temperature")->IsVisible(true) || element("overlay-melt-fraction")->IsVisible(true) ||
         !shares().contains("Material unavailable") || shares().contains("Empty space") ||
         !element("voxel-frames")->GetInnerRML().empty() || !element("voxel-contacts")->GetInnerRML().empty()) {
         return false;
