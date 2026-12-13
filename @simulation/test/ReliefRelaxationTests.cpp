@@ -1,4 +1,4 @@
-// 253 lines. One reversible loading fixture follows both stocks from requests to exact balances.
+// 257 lines. One reversible loading fixture follows both stocks from requests to exact balances.
 #include "SimulationTestSupport.hpp"
 #include "isostatic-transfer/fn/IsostaticTransfer.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
@@ -158,8 +158,12 @@ void checkSupport(int& failures, const world::WorldGrid& grid, const MantleNetwo
                   SilicateColumnState columns) {
     // Integrate the half-space velocity mode through the full mantle under one column.
     constexpr double acceleration = 0.001;
-    const double depth = width * (1. - metalBoundaryRadiusMeters / radius);
-    const double support = acceleration * radius / (width * network.gravityMetersPerSecondSquared) *
+    // The four perpendicular differences at the centre and the reverse
+    // differences in its four neighbors are the only nonzero gradients.
+    const double ratio = grid.cellAreasSquareMeters[center + 1] / grid.cellAreasSquareMeters[center];
+    const double scaledWaveNumber = std::sqrt(2. * (1. + ratio)) / std::sin(std::numbers::pi / (2. * width));
+    const double depth = scaledWaveNumber * (1. - metalBoundaryRadiusMeters / radius);
+    const double support = acceleration * radius / (scaledWaveNumber * network.gravityMetersPerSecondSquared) *
                            (2. - (2. + depth) * std::exp(-depth));
     columns.heightMeters[center] = support;
     const auto workspace = request(grid, network, columns, viscosity, acceleration);
