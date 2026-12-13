@@ -1,6 +1,8 @@
 #include "matter-section/fn/ReadSection.hpp"
 #include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-section/fn/SectionClipping.hpp"
+#include "matter-section/schema/SectionContact.hpp"
 #include <algorithm>
 #include <limits>
 
@@ -11,8 +13,6 @@ Vector3Double sectionPosition(const SectionPlane& plane, SectionCoordinate coord
 }
 
 namespace {
-using Polygon = std::vector<SectionCoordinate>;
-
 SectionInequality sectionInequality(const BoundaryPlane& boundary, const SectionPlane& plane, Vector3Double movement) {
     const auto horizontal = plane.horizontalSpanMeters;
     const auto vertical = plane.verticalSpanMeters;
@@ -39,15 +39,19 @@ SectionInequality sectionInequality(const BoundaryPlane& boundary, const Section
     };
     const double magnitude = std::max(scale(horizontal), scale(vertical));
     const double largest = std::max(std::abs(result.horizontal), std::abs(result.vertical));
-    if (largest > magnitude / 32 && std::max(largest, std::abs(result.offset)) > scale(offset) / 32) {
+    const double slopeScale =
+        computeVectorLength(boundary.inward) * std::max(computeVectorLength(horizontal), computeVectorLength(vertical));
+    const double angularMargin = 32 * std::numeric_limits<double>::epsilon() * slopeScale;
+    if (largest > std::max(magnitude / 32, angularMargin) &&
+        std::max(largest, std::abs(result.offset)) > scale(offset) / 32) {
         return result;
     }
     // A distant parallel plane can decide the entire rectangle without exact
     // arithmetic. Include every vertex contributing to the projected scale.
     const double separation = std::abs(result.offset) - std::abs(result.horizontal) - std::abs(result.vertical);
     if (separation > 0) {
-        const double reference =
-            scale(plane.originMeters) + scale(corners[0]) + scale(corners[1]) + scale(corners[2]) + 2 * magnitude;
+        const double reference = scale(plane.originMeters) + scale(corners[0]) + scale(corners[1]) + scale(corners[2]) +
+                                 2 * magnitude + slopeScale;
         if (separation > 64 * std::numeric_limits<double>::epsilon() * reference) {
             return result;
         }
@@ -86,33 +90,6 @@ bool sharedTriangle(const MatterSnapshot& snapshot, std::uint32_t point, const B
 
 using Constraints = std::array<SectionInequality, 4>;
 
-double contactDistance(const BoundaryPlane& boundary, const SectionInequality& inequality, Vector3Double movement) {
-    // Only the owner on the requested side can require a positive displacement.
-    // The extrema of a linear function on the rectangle occur at its corners.
-    if (!inequality.withinContactBand || inequality.changePerMeter <= 0) {
-        return 0;
-    }
-    const double minimum =
-        inequality.offset + std::min(0.0, inequality.horizontal) + std::min(0.0, inequality.vertical);
-    if (minimum >= 0) {
-        return 0;
-    }
-    const double distance = -minimum / inequality.changePerMeter;
-    // Large planetary coordinates do not justify merging nearby sheets. Limit
-    // input rounding to half a spacing and the local arithmetic of the triangle.
-    double spacing = 0;
-    double extent = 0;
-    for (const auto& corner : boundary.cornersMeters) {
-        const double coordinate = std::abs(computeDotProduct(corner, movement));
-        spacing = std::max(spacing, std::nextafter(coordinate, std::numeric_limits<double>::infinity()) - coordinate);
-        const auto difference = subtractVectors(corner, boundary.cornersMeters.front());
-        extent = std::max({extent, std::abs(difference.coordinateX), std::abs(difference.coordinateY),
-                           std::abs(difference.coordinateZ)});
-    }
-    const double limit = 0.5 * spacing + 4 * std::numeric_limits<double>::epsilon() * extent;
-    return distance <= limit ? distance : 0;
-}
-
 Vector3Double sectionDirection(Vector3Double normal, bool positive) {
     auto axis = &Vector3Double::coordinateX;
     for (auto component : {&Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
@@ -125,57 +102,36 @@ Vector3Double sectionDirection(Vector3Double normal, bool positive) {
     return movement;
 }
 
-Polygon intersectPlane(const Constraints& constraints, double displacement) {
-    // Clip the query rectangle against each tetrahedral face in dimensionless section coordinates.
-    Polygon polygon{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-    Polygon next;
-    for (const auto& constraint : constraints) {
-        const double horizontal = constraint.horizontal;
-        const double vertical = constraint.vertical;
-        const double offset = std::fma(displacement, constraint.changePerMeter, constraint.offset);
-        if (horizontal == 0 && vertical == 0) {
-            if (offset < 0 || (offset == 0 && constraint.changePerMeter < 0)) {
-                return {};
-            }
-            continue;
-        }
-        const auto evaluate = [&](SectionCoordinate coordinate) {
-            return offset + horizontal * coordinate.horizontal + vertical * coordinate.vertical;
+SectionContact projectContact(const Constraints& constraints, std::uint32_t point, std::size_t face) {
+    // At each section coordinate the displacement to the shared plane is
+    // -faceValue / changePerMeter. Substitute it into the other three face
+    // inequalities to obtain this triangle's footprint in section coordinates.
+    const auto& surface = constraints[face];
+    SectionContact contact{point, {}};
+    for (std::size_t index = 0; index < contact.edges.size(); ++index) {
+        const auto& other = constraints[(face + index + 1) % constraints.size()];
+        const auto coefficient = [&](double value, double correction) {
+            return std::fma(-correction / surface.changePerMeter, other.changePerMeter, value);
         };
-        next.clear();
-        auto previous = polygon.back();
-        double previousValue = evaluate(previous);
-        for (const auto current : polygon) {
-            const double value = evaluate(current);
-            if ((previousValue < 0 && value > 0) || (previousValue > 0 && value < 0)) {
-                const double fraction = previousValue / (previousValue - value);
-                next.push_back({std::lerp(previous.horizontal, current.horizontal, fraction),
-                                std::lerp(previous.vertical, current.vertical, fraction)});
-            }
-            if (value >= 0) {
-                next.push_back(current);
-            }
-            previous = current;
-            previousValue = value;
-        }
-        if (next.size() < 3) {
-            return {};
-        }
-        next.swap(polygon);
+        contact.edges[index] = {coefficient(other.offset, surface.offset),
+                                coefficient(other.horizontal, surface.horizontal),
+                                coefficient(other.vertical, surface.vertical), 0};
     }
-    return polygon;
+    return contact;
 }
 
-double polygonArea(const Polygon& polygon) {
-    double twiceArea = 0;
-    for (std::size_t corner = 2; corner < polygon.size(); ++corner) {
-        const auto first = polygon.front();
-        const auto second = polygon[corner - 1];
-        const auto third = polygon[corner];
-        twiceArea += (second.horizontal - first.horizontal) * (third.vertical - first.vertical) -
-                     (second.vertical - first.vertical) * (third.horizontal - first.horizontal);
+void applyContact(SectionReading& reading, const SectionContact& contact, double area) {
+    auto polygon = sectionFootprint(contact.edges);
+    if (sectionPolygonArea(polygon) == 0) {
+        return;
     }
-    return std::abs(twiceArea) * 0.5;
+    std::vector<SectionPatch> retained;
+    retained.reserve(reading.patches.size() + 1);
+    for (auto& patch : reading.patches) {
+        subtractSectionContact(retained, patch, area, contact.edges);
+    }
+    appendSectionPatch(retained, area, contact.point, std::move(polygon));
+    reading.patches.swap(retained);
 }
 } // namespace
 
@@ -194,41 +150,26 @@ std::expected<SectionReading, std::string> readSection(const MatterView& view, S
     }
     const auto movement = sectionDirection(normal, plane.positiveNormalSide);
     const auto bounds = sectionBounds(rectangle, view->layout.coverage);
-    const auto points = candidates(*view, bounds);
-    std::vector<Constraints> constraints(points.size());
-    double displacement = 0;
-    for (std::size_t index = 0; index < points.size(); ++index) {
-        const auto point = points[index];
+    SectionReading reading{view->fields, plane, {}};
+    std::vector<SectionContact> contacts;
+    for (const auto point : candidates(*view, bounds)) {
         const auto planes = volumePlanes(view->fields->extents[point]);
+        Constraints constraints{};
         for (std::size_t face = 0; face < planes.size(); ++face) {
-            constraints[index][face] = sectionInequality(planes[face], plane, movement);
+            constraints[face] = sectionInequality(planes[face], plane, movement);
         }
+        appendSectionPatch(reading.patches, area, point, sectionFootprint(constraints));
         for (std::size_t face = 0; face < planes.size(); ++face) {
-            const auto& boundary = planes[face];
-            const double required = contactDistance(boundary, constraints[index][face], movement);
-            if (required <= displacement) {
-                continue;
-            }
-            // Only a surface covering part of this rectangle can select its side.
-            // A neighbouring cell or a contact confined to a line has no area.
-            auto footprint = constraints[index];
-            footprint[face] = {1, 0, 0, 0};
-            if (polygonArea(intersectPlane(footprint, required)) > 0 && sharedTriangle(*view, point, boundary)) {
-                displacement = required;
+            const auto& surface = constraints[face];
+            if (surface.withinContactBand && surface.changePerMeter > 0 &&
+                (surface.offset != 0 || surface.horizontal != 0 || surface.vertical != 0) &&
+                sharedTriangle(*view, point, planes[face])) {
+                contacts.push_back(projectContact(constraints, point, face));
             }
         }
     }
-    // Move the entire section once. Every tetrahedron, even one touching the
-    // interface only along an edge, must be clipped in the same plane.
-    displacement *= 1 + 8 * std::numeric_limits<double>::epsilon();
-    SectionReading reading{view->fields, plane, {}};
-    for (std::size_t index = 0; index < points.size(); ++index) {
-        const auto point = points[index];
-        auto polygon = intersectPlane(constraints[index], displacement);
-        const double occupiedArea = area * polygonArea(polygon);
-        if (occupiedArea > 0) {
-            reading.patches.push_back({point, std::move(polygon), occupiedArea});
-        }
+    for (const auto& contact : contacts) {
+        applyContact(reading, contact, area);
     }
     return reading;
 }

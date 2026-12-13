@@ -67,10 +67,18 @@ void checkStack(int& failures, double scale, double thickness, double elevation)
     }
 }
 
-void checkRotated(int& failures) {
+void checkRotated(int& failures, double shift) {
     using namespace world;
     MatterView view;
-    const auto accepted = commitMatter(view, inclinedLayer(), controlLayout);
+    auto points = inclinedLayer();
+    for (auto& point : points) {
+        for (auto& corner : point.extent.cornersMeters) {
+            corner.coordinateY += shift;
+        }
+    }
+    auto layout = controlLayout;
+    layout.coverage = planetBox(layout.coverage, {0, shift, 0});
+    const auto accepted = commitMatter(view, points, layout);
     if (!accepted) {
         requireSimulationCondition(failures, false, accepted.error().c_str());
         return;
@@ -81,7 +89,7 @@ void checkRotated(int& failures) {
     // Projected area is 0.6 * 0.6 - 0.2 * 0.3. Apply the 1/4 slope.
     const double area = 0.30 * std::hypot(1.0, 0.25);
     for (bool positive : {false, true}) {
-        const auto section = readSection(view, {origin, across, up, positive}).value();
+        const auto section = readSection(view, {addVectors(origin, {0, shift, 0}), across, up, positive}).value();
         requireSimulationNear(failures, "rotated interface A", componentArea(section, 0), positive ? area : 0, 1e-13,
                               "m2");
         requireSimulationNear(failures, "rotated interface B", componentArea(section, 1), positive ? 0 : area, 1e-13,
@@ -98,7 +106,9 @@ int runSectionStackTests() {
         }
         checkStack(failures, 1, 0x1p-26, elevation);
     }
-    checkRotated(failures);
+    for (double shift : {-6371000.0, 0.0, 6371000.0}) {
+        checkRotated(failures, shift);
+    }
     return failures;
 }
 } // namespace derivean::simulation::test

@@ -132,24 +132,30 @@ bool withinContactBand(const ExactVector& faceNormal, const ExactVector& section
             return false;
         }
     }
-    const Integer sectionValue = projection(sectionNormal, sectionPosition) * faceNormal[axis];
-    const Integer faceValue = projection(faceNormal, facePosition) * sectionNormal[axis];
-    constexpr int interceptShift = std::numeric_limits<double>::digits - 1 - 4;
-    if ((abs(sectionValue - faceValue) << interceptShift) <= std::max(abs(sectionValue), abs(faceValue))) {
-        return true;
-    }
-    // A tile origin rounds at the scale of its coordinates, even when the
-    // intercept cancels to zero. Use the same projected scale for both owners.
-    Integer scale = 0;
+    // Test the three stored corners, independent of the rectangle currently
+    // requested. Measure the possible input rounding in the same integer units.
+    Integer extent = 0;
+    Integer maximumResidual = 0;
+    int spacingExponent = exponent;
+    const auto sectionOffset = projection(sectionNormal, sectionPosition);
     for (const auto& corner : corners) {
         const auto position = relativePosition(corner, {}, exponent);
+        const Integer residual = abs(projection(sectionNormal, position) - sectionOffset);
+        maximumResidual = std::max(maximumResidual, residual);
+        const std::array coordinates{corner.coordinateX, corner.coordinateY, corner.coordinateZ};
+        if (coordinates[axis] != 0) {
+            spacingExponent = std::max(spacingExponent, exponentOf(coordinates[axis]));
+        }
         for (std::size_t index = 0; index < 3; ++index) {
-            const Integer term = abs(faceNormal[index] * position[index]);
-            scale = std::max(scale, term);
+            const Integer length = abs(position[index] - facePosition[index]);
+            extent = std::max(extent, length);
         }
     }
+    // Half a coordinate spacing plus three machine epsilons of the edge
+    // scale for forming an origin and two spans. Compare without division.
     constexpr int shift = std::numeric_limits<double>::digits - 1;
-    return (abs(sectionValue - faceValue) << shift) <= scale * abs(sectionNormal[axis]);
+    const Integer spacing = powerOfTwo(spacingExponent - exponent);
+    return (maximumResidual << shift) < abs(sectionNormal[axis]) * (3 * extent + (spacing << (shift - 1)));
 }
 
 SectionInequality scaledInequality(const ExactVector& coefficients, const Integer& changePerMeter, int direction) {

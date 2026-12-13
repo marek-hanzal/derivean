@@ -56,6 +56,19 @@ void checkUpperInterface(int& failures, const world::MatterView& view) {
     // The stored left corner is one unit of 2^-54 below 0.4. The cut starts
     // 31 units below the face and ends 32 above it. A covers the last 32/63.
     checkCrossing(failures, view, 1, 0.4, 32.0 / 63, false);
+    // The two rounded upper faces can lie on different sides of the contact
+    // tolerance. Joining the rectangles must preserve both individual answers.
+    for (int steps : {4, -5}) {
+        const double height = (0.65 - 0.5) + steps * 0x1p-53;
+        const world::SectionPlane plane{{0, 0, height}, {2, 0, 0.5}, {0, 1, 0}, steps < 0};
+        const auto left = readSection(view, {{0, 0, height}, {1, 0, 0.25}, {0, 1, 0}, steps < 0}).value();
+        const auto right = readSection(view, {{1, 0, height + 0.25}, {1, 0, 0.25}, {0, 1, 0}, steps < 0}).value();
+        const auto whole = readSection(view, plane).value();
+        for (unsigned component : {0, 1}) {
+            requireSimulationNear(failures, "joined interface area", componentArea(whole, component),
+                                  componentArea(left, component) + componentArea(right, component), 1e-13, "m2");
+        }
+    }
     // At nominal contact choose the requested side. A resolved displacement
     // must pick its actual material regardless of the one-sided preference.
     for (double displacement : {-0x1p-40, 0.0, 0x1p-40}) {
@@ -158,12 +171,20 @@ double nearCellBoundary(double horizontal) {
     return 0.5 + (horizontal - 1) * 0x1p-50;
 }
 
+void checkSmallSlopes(int& failures, const world::MatterView& view) {
+    for (bool positive : {false, true}) {
+        checkPartition(failures, view, {{0, 0, 0.25 + 0x1p-53}, {1, 0, 0}, {0, 1, 0}, positive}, !positive, 1);
+    }
+}
+
 void checkCellBoundary(int& failures, const world::MatterView& view) {
     // At a half-metre cell wall the lower material ends in the preceding cell.
     // The thin tilted rectangle can lie entirely in the next one within the contact band.
     for (double offset : {0x1p-51, 0x1p-50, 0x1p-48}) {
         for (bool positive : {false, true}) {
-            const bool below = offset <= 0x1p-50 && !positive;
+            // Three epsilons over one metre plus half a spacing at Z=0.5
+            // covers 2^-51 m. At 2^-50 m the section is inside the upper layer.
+            const bool below = offset == 0x1p-51 && !positive;
             checkPartition(failures, view, {{0, 0, nearCellBoundary(0) + offset}, {1, 0, 0x1p-50}, {0, 1, 0}, positive},
                            below, 1);
             checkPartition(failures, view,
@@ -199,6 +220,11 @@ int runSectionPartitionTests() {
         }
     };
     check(inclinedLayer(), checkUpperInterface);
+    check(adjacentLayers(1, 1,
+                         [](double horizontal) {
+                             return 0.25 + horizontal * 0x1p-52;
+                         }),
+          checkSmallSlopes);
     check(adjacentLayers(1, 1, nearCellBoundary), checkCellBoundary);
     check(adjacentLayers(1, 1,
                          [](double horizontal) {

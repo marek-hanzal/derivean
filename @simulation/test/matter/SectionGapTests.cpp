@@ -119,15 +119,79 @@ void checkRoundedGap(int& failures) {
         }
     }
 }
+
+void checkIndependentNeighbour(int& failures) {
+    using namespace world;
+    const auto floor = [](double) {
+        return -0.75;
+    };
+    const auto surface = [](double horizontal) {
+        return 0.25 + 0.125 * horizontal;
+    };
+    const auto ceiling = [](double) {
+        return 1.0;
+    };
+    for (bool upper : {false, true}) {
+        ControlPoints points;
+        appendLayer(points, 0, 1, floor, surface, singleComponent(0));
+        appendLayer(points, 0, 1, surface, ceiling, singleComponent(1));
+        appendLayer(points, 1, 1, floor, surface, singleComponent(2));
+        if (upper) {
+            appendLayer(
+                points, 1, 1,
+                [=](double horizontal) {
+                    return surface(horizontal) + 0x1p-52;
+                },
+                ceiling, singleComponent(3));
+        }
+        MatterView view;
+        const auto accepted = commitMatter(view, points, controlLayout);
+        if (!accepted) {
+            requireSimulationCondition(failures, false, accepted.error().c_str());
+            continue;
+        }
+        for (double spacing : {0.50, 0.27}) {
+            auto layout = controlLayout;
+            layout.cellWidthMeters = spacing;
+            const auto rebuilt = rebuildIndex(view, layout).value();
+            const auto section = readSection(rebuilt, {{0, 0, 0.25 + 0x1p-53}, {2, 0, 0.25}, {0, 1, 0}, false}).value();
+            requireSimulationNear(failures, "left shared contact", componentArea(section, 0), std::hypot(1.0, 0.125),
+                                  1e-13, "m2");
+            requireSimulationNear(failures, "right air remains empty",
+                                  componentArea(section, 2) + componentArea(section, 3), 0, 1e-13, "m2");
+        }
+    }
+}
+
 } // namespace
 
 int runSectionGapTests() {
     int failures = 0;
     checkAlignedFace(failures);
+    checkIndependentNeighbour(failures);
     // The section is above A throughout. The portion inside B is the
     // offset divided by the end gap, limited by the width of the query.
     checkWedge(failures, 0, 0.25, 0x1p-50, 0x1p-52, 0.25);
     checkWedge(failures, 0.25, 0.125, 0x1p-51, 0x1.8p-51, 1);
+    // The full face departs beyond the contact band at its right edge.
+    // Even the leftmost tile must therefore use its real intersection.
+    const auto height = [](double horizontal) {
+        return 0.25 + 0.125 * horizontal;
+    };
+    ControlPoints points;
+    appendLayer(
+        points, 0, 1,
+        [](double) {
+            return -0.75;
+        },
+        height, singleComponent(0));
+    appendLayer(
+        points, 0, 1, height,
+        [](double) {
+            return 1.0;
+        },
+        singleComponent(1));
+    checkSeparated(failures, points, {{0, 0, 0.25 + 0x1p-51}, {1, 0, 0.125 + 0x1p-50}, {0, 1, 0}, false}, 0, 1);
     checkRoundedGap(failures);
     return failures;
 }
