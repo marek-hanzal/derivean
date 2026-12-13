@@ -40,3 +40,25 @@ Operations on existing intervals return `std::expected` with an `IntervalError`.
 | `UnrelatedRoots` | The source and target have different root identifiers. |
 | `OutsideTarget` | The selected target does not contain this position. Choose the containing interval. |
 | `RangeExhausted` | A required reduced coordinate exceeds 128 bits. Reject this subdivision or conversion. Moving the change to a nearby boundary would alter its identity. |
+
+## Physical time of a sample
+
+The [sample clock](../@simulation/src/sample-time/fn/SampleTimeOperations.hpp) in `derivean::simulation::time` assigns seconds to a complete sample root. The graph and scheduler still use dimensionless intervals. A calculation receives its own physical interval through its context.
+
+### Deep Time and Day Time
+
+The [scenario](../@simulation/src/planet-chronology/constant/PlanetGenerationTime.hpp) spans 4,568,000,000 Julian years. Each Julian year is exactly 31,557,600 s according to [IAU Table 6 and section 5.15](https://iauarchive.eso.org/static/publications/stylemanual1989.pdf#page=18) ([credits](credits.md#planetary-astronomy-tidal-spin-evolution--insolation)). Multiplying the integer factors gives `T = 144155116800000000 s`. This is a game duration, with no uncertainty from age measurements.
+
+- `deepTimeBoundary(k, N)` computes the exact age `k T / N` for `0 ≤ k ≤ N` and `1 ≤ N ≤ 2^64 − 1`. It can reconstruct a time for validation or a clock query. Only an accepted sample advances the world.
+- `deepTimeTarget(time, m)` rejects negative requests. A zero request leaves the target at `k`. It compares `m` with `N − k` before narrowing or adding, so even a request larger than the index range stops at `N`. Keep that target outside the committed state. Until the target is reached, call `prepareDeepTimeSample` on each successive commit. Each sample covers one step of duration `T / N`. Its end comes directly from the next index.
+- At step `N`, `enterDayTime` changes the mode and preserves both indices and the instant. No part of a jump survives this change. Preserve matter and all law-owned continuation data across entry. Only `prepareDayTimeSample` with a positive duration advances the Day Time clock. For example, 128 samples of `ExactSeconds{1, 128}` end exactly one second later.
+
+### Mapping and publication
+
+Use `physicalInterval(sample.physical, occurrence.interval)` with the **whole root** of the sample that owns the occurrence. The caller binds the root identity to the attempt. For epoch `E`, duration `D`, dimensionless root location `A` and width `W`, the result begins at `E + D A` and lasts `D W`. Applying the map twice to a child would scale it twice. The internal [readRootMapping](../@simulation/src/interval/fn/ReadRootMapping.hpp) handle shares the stored map and the lifetime of the immutable frame. It exposes only the two rational coefficients. Lookup is independent of nesting depth. S02 still checks representability when constructing or transferring positions.
+
+`ExactSeconds` owns its [Boost.Multiprecision](credits.md#geometry-and-numerical-methods) rational value, including intermediate results. Supply durations as integers or fractions with positive denominators. Global binary64 ages lose the final four seconds of the scenario and cannot identify boundaries. A law can convert its local duration to its required precision after mapping. Keep instants, offsets and change positions exact. The arithmetic cost and storage increase with the number of bits, particularly when adding fractions with unrelated denominators.
+
+Validate a restored clock with `validateSampleTime`. Before execution, check `validatePreparedSample(base.time, {physical, after})` against the immutable revision actually acquired. It recomputes one legal sample and compares the physical extent and complete successor clock. An invalid input or mismatch returns a [SampleTimeError](../@simulation/src/sample-time/schema/SampleTimeError.hpp) without mutating the inputs. Publish `after` only with the accepted matter and continuation. A pause keeps the same base. A failed attempt can prepare the same step again. The clock alone cannot detect another revision at the same instant, so execution must check the attempt and revision identities separately.
+
+The [clock checks](../@simulation/test/sample-time/SampleTimeTests.cpp) and [mapping checks](../@simulation/test/sample-time/PhysicalIntervalTests.cpp) compare integer tick counts by exact cross multiplication. They cover adjacent large indices, millisecond arrivals near the horizon, deep wake transfers and legal endpoints whose separation needs a 256-bit denominator.

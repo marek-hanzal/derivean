@@ -1,4 +1,5 @@
 #include "interval/fn/Intervals.hpp"
+#include "interval/fn/ReadRootMapping.hpp"
 #include "interval/schema/IntervalFrame.hpp"
 #include <limits>
 
@@ -46,7 +47,7 @@ std::expected<Fraction, IntervalError> rootCoordinate(const IntervalPosition& po
     if (!local) {
         return std::unexpected(local.error());
     }
-    Fraction result = position.interval->rootBegin + position.interval->rootWidth * *local;
+    Fraction result = position.interval->root.begin + position.interval->root.width * *local;
     if (!fits(result)) {
         return std::unexpected(IntervalError::RangeExhausted);
     }
@@ -75,7 +76,14 @@ std::partial_ordering operator<=>(PositionIdentity left, PositionIdentity right)
 }
 
 Interval rootInterval(std::uint64_t identity) {
-    return std::make_shared<const IntervalFrame>(IntervalBounds{identity, {}, {0, 1}, {1, 1}}, 0, 1);
+    return std::make_shared<const IntervalFrame>(IntervalBounds{identity, {}, {0, 1}, {1, 1}}, RootMapping{0, 1});
+}
+
+std::shared_ptr<const RootMapping> readRootMapping(const Interval& interval) {
+    if (!interval) {
+        return {};
+    }
+    return {interval, &interval->root};
 }
 
 std::expected<IntervalBounds, IntervalError> intervalBounds(const Interval& interval) {
@@ -100,13 +108,13 @@ std::expected<Interval, IntervalError> subinterval(const Interval& parent, Local
     if (*first >= *last) {
         return std::unexpected(IntervalError::EmptyOrReversedInterval);
     }
-    const Fraction rootBegin = parent->rootBegin + parent->rootWidth * *first;
-    const Fraction rootEnd = parent->rootBegin + parent->rootWidth * *last;
+    const Fraction rootBegin = parent->root.begin + parent->root.width * *first;
+    const Fraction rootEnd = parent->root.begin + parent->root.width * *last;
     if (!fits(rootBegin) || !fits(rootEnd)) {
         return std::unexpected(IntervalError::RangeExhausted);
     }
     return std::make_shared<const IntervalFrame>(IntervalBounds{parent->bounds.rootIdentity, parent, begin, end},
-                                                 rootBegin, rootEnd - rootBegin);
+                                                 RootMapping{rootBegin, rootEnd - rootBegin});
 }
 
 std::expected<Interval, IntervalError> intervalPart(const Interval& parent, std::uint64_t index, std::uint64_t count) {
@@ -147,11 +155,11 @@ std::expected<IntervalPosition, IntervalError> transferPosition(const IntervalPo
     if (!root) {
         return std::unexpected(root.error());
     }
-    const Fraction offset = *root - target->rootBegin;
-    if (offset < 0 || offset > target->rootWidth) {
+    const Fraction offset = *root - target->root.begin;
+    if (offset < 0 || offset > target->root.width) {
         return std::unexpected(IntervalError::OutsideTarget);
     }
-    const Fraction coordinate = offset / target->rootWidth;
+    const Fraction coordinate = offset / target->root.width;
     if (!fits(coordinate)) {
         return std::unexpected(IntervalError::RangeExhausted);
     }
