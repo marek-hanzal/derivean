@@ -1,18 +1,24 @@
+#include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 #include "planet-material/fn/BuildPlanetMaterials.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
+#include "planet/fn/EvaluatePlanet.hpp"
 #include "planet/fn/PlanetState.hpp"
+#include "thermal-evolution/fn/SilicateColumns.hpp"
 #include "thermal-history/fn/ThermalAccounting.hpp"
 #include "thermal-history/fn/ThermalInterval.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
-#include <algorithm>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 namespace derivean::simulation::test {
 namespace {
@@ -30,12 +36,94 @@ bool equalFlow(const planet::PlanetState& first, const planet::PlanetState& seco
            left->closedIntervalInputBudget == right->closedIntervalInputBudget &&
            left->closedIntervalSurfaceMassCounts == right->closedIntervalSurfaceMassCounts &&
            left->transfers == right->transfers && left->surfaceTransfers == right->surfaceTransfers &&
+           left->sheetTransfers == right->sheetTransfers && left->basalTransfers == right->basalTransfers &&
+           left->openingBasalDisplacementsMeters == right->openingBasalDisplacementsMeters &&
            left->openingHeightsMeters == right->openingHeightsMeters &&
+           first.thermal.appliedSurfaceMassCounts == second.thermal.appliedSurfaceMassCounts &&
            *left->upperResistancePascalsPerVolumeRate == *right->upperResistancePascalsPerVolumeRate &&
            *left->loopRatesCubicMetersPerSecond == *right->loopRatesCubicMetersPerSecond &&
+           first.materials->inventory->basalDisplacementsMeters ==
+               second.materials->inventory->basalDisplacementsMeters &&
            first.materials->inventory->surfaceDisplacementsMeters ==
                second.materials->inventory->surfaceDisplacementsMeters &&
            *left->conductanceWattsPerKelvin == *right->conductanceWattsPerKelvin;
+}
+
+bool matchesStockChanges(const planet::PlanetState& state) {
+    const auto& flow = *state.materials->mantleFlow;
+    const auto& network = *state.materials->network;
+    const auto width = state.grid->totalCellCount;
+    const auto active = flow.sheetTransfers.size() - std::ranges::count(flow.sheetTransfers, 0);
+    if (!active || flow.transfers.size() != network.faces.size() ||
+        flow.sheetTransfers.size() != network.edges.size() || flow.basalTransfers.size() != network.edges.size() ||
+        flow.surfaceTransfers.size() != network.edges.size()) {
+        return false;
+    }
+    if (currentTest.verbose) {
+        std::printf("Seed %llu, %.0f s, %zu of %zu walls carry sheet mass after reload\n",
+                    static_cast<unsigned long long>(state.configuration.seed), flow.durationSeconds, active,
+                    network.edges.size());
+    }
+    // Debit and credit the actual three-dimensional faces. The two lateral
+    // budgets must explain the same changes, with the sheet already included.
+    std::vector<world::QuantityCount> changes(4 * width);
+    for (std::size_t face = 0; face < network.faces.size(); ++face) {
+        const auto [first, second] = network.faces[face];
+        changes[first] -= flow.transfers[face].mass;
+        changes[second] += flow.transfers[face].mass;
+    }
+    std::vector<world::QuantityCount> budgets(4 * width);
+    for (std::size_t edge = 0; edge < network.edges.size(); ++edge) {
+        const auto& wall = network.edges[edge];
+        budgets[2 * width + wall.first] -= flow.basalTransfers[edge];
+        budgets[2 * width + wall.second] += flow.basalTransfers[edge];
+        budgets[3 * width + wall.first] -= flow.surfaceTransfers[edge];
+        budgets[3 * width + wall.second] += flow.surfaceTransfers[edge];
+    }
+    if (changes != budgets) {
+        return false;
+    }
+    if (!state.thermal.appliedSurfaceMassCounts.empty()) {
+        return std::ranges::equal(std::span(changes).last(2 * width), state.thermal.appliedSurfaceMassCounts);
+    }
+    planet::SilicateColumnState closed;
+    if (flow.closedIntervalSurfaceMassCounts.size() != 2 * width || !planet::readSilicateColumns(state, closed)) {
+        return false;
+    }
+    for (std::size_t index = 0; index < 2 * width; ++index) {
+        if (closed.massCounts.at(2 * width + index) - flow.closedIntervalSurfaceMassCounts[index] !=
+            changes[2 * width + index]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void checkSheetReplay(int& failures, const std::filesystem::path& path, planet::PlanetState hot) {
+    // Start the hot fixture on a boundary with a long enough interval for
+    // radiative cooling to connect the sheet. No historic flow is prescribed.
+    hot.clock = hot.thermal.anchor = {0x1p40};
+    setLiquidBoundary(hot);
+    if (!planet::evaluatePlanet(hot)) {
+        throw std::runtime_error("Cannot prepare the sheet replay boundary");
+    }
+    const auto cooled = planet::advancePlanet(hot, planet::nextThermalAnchor(hot.clock)).value();
+    const auto middle = time::advanceSimulationClock(cooled.clock, planet::thermalIntervalSeconds(cooled.clock) / 2.);
+    const auto end = planet::nextThermalAnchor(cooled.clock);
+    const auto replay = [&](const planet::PlanetState& state) {
+        planet::saveCheckpoint(path, state, 3, 2, 1);
+        auto loaded = planet::loadCheckpoint(path, 1).planet;
+        std::filesystem::remove(path);
+        return loaded;
+    };
+    const auto partial = planet::advancePlanet(cooled, middle).value();
+    const auto restored = replay(partial);
+    requireSimulationCondition(failures, equalFlow(partial, restored) && matchesStockChanges(restored),
+                               "Rebuilt partial sheet and signed transfers match both mass changes");
+    const auto direct = planet::advancePlanet(cooled, end).value();
+    const auto resumed = replay(planet::advancePlanet(restored, end).value());
+    requireSimulationCondition(failures, equalFlow(direct, resumed) && matchesStockChanges(resumed),
+                               "Closed replay reproduces uninterrupted sheet transport and all stock changes");
 }
 
 void checkUniformMantle(int& failures, planet::PlanetState initial) {
@@ -93,6 +181,13 @@ int runMantleHistoryTests() {
     int failures{};
     const auto initial = planet::initializePlanet({.seed = 42}).value();
     checkUniformMantle(failures, initial);
+    auto directory = std::filesystem::current_path();
+    if (directory.filename() == "@simulation") {
+        directory = directory.parent_path();
+    }
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path = directory / ".out/simulation" / ("mantle-" + std::to_string(stamp) + ".world");
+    checkSheetReplay(failures, path, initial);
     const auto boundary = planet::nextThermalAnchor({});
     const auto shortStep = planet::advancePlanet(initial, {0.125}).value();
     const auto partial = planet::advancePlanet(shortStep, {0.5}).value();
@@ -109,12 +204,6 @@ int runMantleHistoryTests() {
                                equalFlow(finished, planet::advancePlanet(initial, boundary).value()) &&
                                    flow.closedIntervalInputCounts.size() == 4 * initial.grid->totalCellCount,
                                "A completed interval retains exactly one input per mantle stock");
-    auto directory = std::filesystem::current_path();
-    if (directory.filename() == "@simulation") {
-        directory = directory.parent_path();
-    }
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto path = directory / ".out/simulation" / ("mantle-" + std::to_string(stamp) + ".world");
     planet::saveCheckpoint(path, finished, 5, 4, 1);
     auto invalid = finished;
     auto materials = std::make_shared<planet::PlanetMaterials>(*finished.materials);

@@ -1,4 +1,4 @@
-// 469 lines. A shared archive fixture checks both endpoints and the exact inputs required to replay the last interval.
+// 474 lines. A shared archive fixture checks both endpoints and the exact inputs required to replay the last interval.
 #include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
@@ -405,6 +405,11 @@ void checkClosedSurface(int& failures, const std::filesystem::path& path, const 
     };
     requireSimulationCondition(failures, rejects(second, alterBasalTransfer, "Mismatched mantle interval"),
                                "Reject one changed basal transfer with an unchanged inventory");
+    const auto alterSheetTransfer = [](auto& interval) {
+        ++interval.sheetTransfers.at(0);
+    };
+    requireSimulationCondition(failures, rejects(second, alterSheetTransfer, "Mismatched mantle interval"),
+                               "Reject one spurious sheet count even with both lateral budgets intact");
     const auto alterOpening = [](auto& interval) {
         interval.openingBasalDisplacementsMeters.at(0) += 1.;
     };
@@ -420,9 +425,9 @@ void checkClosedSurface(int& failures, const std::filesystem::path& path, const 
             replay.closedIntervalSurfaceMassCounts == expected.closedIntervalSurfaceMassCounts &&
             replay.openingBasalDisplacementsMeters == first.materials->inventory->basalDisplacementsMeters &&
             replay.openingHeightsMeters == first.materials->inventory->surfaceDisplacementsMeters &&
-            replay.basalTransfers == expected.basalTransfers && replay.transfers == expected.transfers &&
-            replay.surfaceTransfers == expected.surfaceTransfers && replay.plateSurvey && expected.plateSurvey &&
-            *replay.plateSurvey == *expected.plateSurvey &&
+            replay.sheetTransfers == expected.sheetTransfers && replay.basalTransfers == expected.basalTransfers &&
+            replay.transfers == expected.transfers && replay.surfaceTransfers == expected.surfaceTransfers &&
+            replay.plateSurvey && expected.plateSurvey && *replay.plateSurvey == *expected.plateSurvey &&
             *replay.loopRatesCubicMetersPerSecond == *expected.loopRatesCubicMetersPerSecond,
         "Cold replay reproduces the opening surface, individual transfers and loop rates");
 }
