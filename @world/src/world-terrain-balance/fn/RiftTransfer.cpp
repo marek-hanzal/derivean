@@ -1,5 +1,6 @@
 #include "world-terrain-balance/fn/RiftTransfer.hpp"
 
+#include "world-terrain-balance/fn/RiftTipIntervals.hpp"
 #include "world-terrain/fn/RiftSection.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-volume/fn/Quadrature.hpp"
@@ -61,6 +62,21 @@ void cutTransverse(double middle, double slope, double distance, const auto& ins
     }
 }
 
+// Near a chart pole the denominator of d atan2 can change on a much
+// shorter scale than the arc. Its square root is a projected length
+// with slope at most one. Bound the span to 1/6 of that local scale,
+// as in the six-point rule in world-volume/fn/Quadrature.hpp.
+void integrateArc(double lower, double upper, const auto& projectedSquared, const auto& integrand) noexcept {
+    const double span = upper - lower;
+    const double middle = lower + 0.5 * span;
+    if (36. * span * span > projectedSquared(middle) && lower < middle && middle < upper) {
+        integrateArc(lower, middle, projectedSquared, integrand);
+        integrateArc(middle, upper, projectedSquared, integrand);
+    } else {
+        integrateSegment(middle, 0.5 * span, integrand);
+    }
+}
+
 } // namespace
 
 double riftEdgeVolumeCubicMeters(const TerrainRift& rift, double radiusMeters, Vector3Double first,
@@ -102,23 +118,31 @@ double riftEdgeVolumeCubicMeters(const TerrainRift& rift, double radiusMeters, V
         return 0.;
     }
 
-    // Two endpoints, two strike planes and at most two roots for each
-    // of the three absolute transverse distances. No angular sampling.
-    std::array<double, 10> cuts{-limit, limit};
+    // Two endpoints, up to four strike planes, the centreline and
+    // two roots per absolute distance for the full-width profile.
+    std::array<double, 13> cuts{-limit, limit};
     auto end = cuts.begin() + 2;
     const auto insert = [&](double parameter) {
         if (parameter > -limit && parameter < limit) {
             *end++ = parameter;
         }
     };
+    const auto cutStrike = [&](double sine, double cosine) {
+        for (double signedSine : {-sine, sine}) {
+            const double slope = strikeSlope * cosine - outwardSlope * signedSine;
+            if (slope != 0.) {
+                insert((middleOutward * signedSine - middleStrike * cosine) / slope);
+            }
+        }
+    };
     const double halfAngle = std::min(rift.halfLengthMeters / radiusMeters, std::numbers::pi);
     const double sine = std::sin(halfAngle);
     const double cosine = std::cos(halfAngle);
-    for (double signedSine : {-sine, sine}) {
-        const double slope = strikeSlope * cosine - outwardSlope * signedSine;
-        if (slope != 0.) {
-            insert((middleOutward * signedSine - middleStrike * cosine) / slope);
-        }
+    cutStrike(sine, cosine);
+    if (rift.tipLengthMeters > 0.) {
+        const double shoulder = (rift.halfLengthMeters - rift.tipLengthMeters) / radiusMeters;
+        cutStrike(std::sin(shoulder), std::cos(shoulder));
+        cutTransverse(middleMeters, slopeMeters, 0., insert);
     }
     for (double distance : {width, rift.halfBaseMeters, rift.halfMouthMeters}) {
         cutTransverse(middleMeters, slopeMeters, distance, insert);
@@ -137,6 +161,13 @@ double riftEdgeVolumeCubicMeters(const TerrainRift& rift, double radiusMeters, V
         const double up = middleOutward + parameter * outwardSlope;
         return along * along + up * up;
     };
+    const auto alongMeters = [&](double parameter) {
+        return radiusMeters * std::atan2(std::fma(strikeSlope, parameter, middleStrike),
+                                         std::fma(outwardSlope, parameter, middleOutward));
+    };
+    const auto scale = [&](double parameter) {
+        return riftSectionScale(rift, alongMeters(parameter));
+    };
     double integral = 0.;
     for (auto cut = cuts.begin() + 1; cut != end; ++cut) {
         const double lower = *(cut - 1);
@@ -151,9 +182,33 @@ double riftEdgeVolumeCubicMeters(const TerrainRift& rift, double radiusMeters, V
         }
         // d atan2(strike, outward) is the projected determinant divided
         // by the squared projected length. Integrate with DLMF §3.5(v).
-        integrateCoordinate(lower, upper, [&](double parameter, double weight) {
-            integral += weight * sectionPrimitive(rift, transverse(parameter)) / strikeDistanceSquared(parameter);
-        });
+        const bool tapered = rift.tipLengthMeters > 0. && scale(midpoint) < 1.;
+        const auto integrate = [&](double start, double finish) {
+            integrateArc(start, finish, strikeDistanceSquared, [&](double parameter, double weight) {
+                const double factor = tapered ? scale(parameter) : 1.;
+                if (factor > 0.) {
+                    // The column scales by k and its transverse measure
+                    // by another k. The complete section still sums to zero.
+                    const double area = factor * factor * sectionPrimitive(rift, transverse(parameter) / factor);
+                    integral += weight * area / strikeDistanceSquared(parameter);
+                }
+            });
+        };
+        if (!tapered) {
+            integrate(lower, upper);
+            continue;
+        }
+        // With t increasing in strike, multiply d(|x|-distance*k)/dt
+        // by T times the squared projected length to avoid dividing by
+        // a short tip or the sweep of a nearly meridional edge.
+        const double signedLength = std::copysign(rift.tipLengthMeters, transverse(midpoint));
+        const double signedSweep = std::copysign(radiusMeters * sweep, alongMeters(midpoint));
+        const auto derivative = [&](double parameter, double distance) {
+            const double squared = 1. + parameter * parameter;
+            const double gradient = std::fma(-middleMeters, parameter, slopeMeters) / (squared * std::sqrt(squared));
+            return signedLength * gradient * strikeDistanceSquared(parameter) + distance * signedSweep;
+        };
+        rift::forEachTipInterval(rift, lower, upper, transverse, scale, derivative, integrate);
     }
     return radiusMeters * sweep * integral;
 }

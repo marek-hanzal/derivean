@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "TerrainRiftTipTests.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "world-grid/fn/Panel.hpp"
 #include "world-terrain-balance/fn/RiftTransfer.hpp"
@@ -45,6 +46,12 @@ void checkPanelSeam(int& failures) {
         "The other panel recovers exactly the opposite volume");
     requireSimulationNear(failures, "Two subedges sharing a vertex on the trace",
                           edge(start, corner) + edge(corner, finish), expected, tolerance, "m³");
+    // A linear tip contributes its length times one third of the central
+    // area. Two 30 km tips and 60 km of full profile give 80 km in all.
+    rift.tipLengthMeters = 30'000.;
+    requireSimulationNear(failures, "Centred seam with two tapered ends", edge(start, finish), -48. * 80'000.,
+                          tolerance, "m³");
+    rift.tipLengthMeters = 0.;
     rift.halfStepMeters = -4.;
     requireSimulationNear(failures, "Opposite slip transfers to the other half", edge(start, finish), -expected,
                           tolerance, "m³");
@@ -64,18 +71,22 @@ double stripVolume(const world::TerrainRift& rift, double sampleRadius, double s
     const double step = 2. * rift.halfLengthMeters / strips;
     double volume = 0.;
     for (unsigned index = 0; index < strips; ++index) {
-        const double angle = ((index + 0.5) * step - rift.halfLengthMeters) / sampleRadius;
+        const double strike = (index + 0.5) * step - rift.halfLengthMeters;
+        const double angle = strike / sampleRadius;
+        const double scale = rift.tipLengthMeters == 0.
+                                 ? 1.
+                                 : std::min(1., (rift.halfLengthMeters - std::abs(strike)) / rift.tipLengthMeters);
         const double ratio = strikeSlope * std::sin(angle) + outwardSlope * std::cos(angle);
         const double stop = sampleRadius * ratio / std::sqrt(1. + ratio * ratio);
-        double lower = -width;
+        double lower = -width * scale;
         for (double bound :
              {-rift.halfBaseMeters, -rift.halfMouthMeters, 0., rift.halfMouthMeters, rift.halfBaseMeters, width}) {
             if (stop <= lower) {
                 break;
             }
-            const double upper = std::min(stop, bound);
-            const auto column = world::riftSection(rift, (lower + upper) * 0.5);
-            volume += step * (upper - lower) *
+            const double upper = std::min(stop, bound * scale);
+            const auto column = world::riftSection(rift, (lower + upper) * 0.5 / scale);
+            volume += step * (upper - lower) * scale *
                       (column.surfaceHeightMeters - (column.ceilingHeightMeters - column.floorHeightMeters));
             lower = upper;
         }
@@ -89,11 +100,13 @@ world::Vector3Double planeRay(double angle, double strikeSlope, double outwardSl
     return world::normalizeVector({strikeSlope * strike + outwardSlope * outward, strike, outward});
 }
 
-void checkArc(int& failures, const char* description, double strikeSlope, double outwardSlope) {
+void checkArc(int& failures, const char* description, double strikeSlope, double outwardSlope,
+              double tipLengthMeters = 0.) {
     // Exaggerate curvature to expose tangencies and double crossings.
     constexpr double sampleRadius = 100.;
     auto rift = inclined;
     rift.halfLengthMeters = 65.;
+    rift.tipLengthMeters = tipLengthMeters;
     const auto first = planeRay(-0.75, strikeSlope, outwardSlope);
     const auto second = planeRay(0.8, strikeSlope, outwardSlope);
     const double coarse = stripVolume(rift, sampleRadius, strikeSlope, outwardSlope, 4096);
@@ -132,6 +145,25 @@ void checkCorners(int& failures) {
     const double intercept = (ratio + 0.5 * std::sin(halfAngle)) / std::cos(halfAngle);
     requireSimulationNear(failures, "Passing through only the upper right corner",
                           volume(planeRay(0.5, -0.5, intercept), planeRay(0.8, -0.5, intercept)), 0., 1.e-10, "m³");
+}
+
+void checkPolarArc(int& failures) {
+    // Stretch a synthetic mouth almost to the pole. Along this entire
+    // arc x <= 99.893 m, so the primitive is -2*flankWidth - 12*x.
+    // For g = 30 sin(angle), an antiderivative of x dy is
+    // -R² asin(30 cos(angle)/sqrt(901)).
+    auto rift = inclined;
+    rift.halfLengthMeters = 90.;
+    rift.tipLengthMeters = 10.;
+    rift.flankWidthMeters = 0.099;
+    rift.halfMouthMeters = rift.halfBaseMeters = 99.9;
+    const auto first = planeRay(0., 30., 0.);
+    const auto last = planeRay(0.8, 30., 0.);
+    const double area = 10000. * (std::atan(30.) - std::asin(30. * std::cos(0.8) / std::sqrt(901.)));
+    const double expected = -2. * rift.flankWidthMeters * 80. - 12. * area;
+    // Allow relative error 10^-12 for the small projected denominator.
+    requireSimulationNear(failures, "Great circle ending near the chart pole at the start of the taper",
+                          world::riftEdgeVolumeCubicMeters(rift, 100., first, last), expected, 1.e-7, "m³");
 }
 
 void checkClosedStep(int& failures) {
@@ -177,7 +209,19 @@ int runTerrainRiftBalanceTests() {
     checkArc(failures, "Oblique arc through both roof tips and both lips", 0.55, -0.07);
     checkArc(failures, "Arc tangent to the outside of the flank at 25 m", 0., 25. / std::sqrt(10000. - 625.));
     checkArc(failures, "Two crossings of the same mouth lip", 0., 0.011);
+    checkRiftTipVolumes(failures, inclined, radius);
+    checkArc(failures, "Oblique cuts through both shrinking flanks", 0.22, -0.02, 30.);
+    checkArc(failures, "Both roof edges inside a taper", 0.35, -0.16, 40.);
+    // The arc crosses x = 0 just short of the positive apex. Before
+    // that, x/k rises from below the lip to above it and then falls to
+    // zero. The reflected arc repeats the pair on the opposite tip.
+    constexpr double slope = 0.016;
+    const double strike = -slope * std::cos(0.649);
+    const double outward = slope * std::sin(0.649);
+    checkArc(failures, "Double lip crossing on the positive tip", strike, outward, 65.);
+    checkArc(failures, "Double lip crossing on the negative tip", strike, -outward, 65.);
     checkCorners(failures);
+    checkPolarArc(failures);
     checkClosedStep(failures);
     checkSmallOpening(failures);
     const auto transfer = [](world::Vector3Double first, world::Vector3Double second) {
