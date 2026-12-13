@@ -87,7 +87,7 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                                                           session.controls, session.navigation.opened);
         if (session.inspector->takeContinueGenerationRequested() &&
             session.navigation.sessionStage == PlanetSessionStage::Generating) {
-            if (!session.computing && !session.runningClock && !session.advancing) {
+            if (isPlanetTimelineIdle(session)) {
                 if (session.failed) {
                     applyPlanetTimeControl(session, {TimeAction::Reset});
                 } else {

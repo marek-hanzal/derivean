@@ -10,6 +10,7 @@
 #include "planet-surface-astronomy/fn/ComputePlanetSkyObserverPosition.hpp"
 #include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
 #include "planet-surface-inspector/schema/PlanetSurfaceInspectorReading.hpp"
+#include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -133,7 +134,7 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
         .pendingStepProgressFraction = pendingStepProgressFraction,
         .seed = session.planetState.configuration.seed,
         .navigationOpen = session.navigation.opened,
-        .computing = session.computing,
+        .timelineIdle = isPlanetTimelineIdle(session),
         .failed = session.failed,
         .benchmark = liveBenchmark,
         .probedCell = *probedCell,

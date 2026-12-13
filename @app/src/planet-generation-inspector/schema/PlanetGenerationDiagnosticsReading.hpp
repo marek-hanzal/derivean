@@ -20,7 +20,7 @@ struct PlanetGenerationDiagnosticsReading {
     std::optional<double> pendingStepProgressFraction;
     std::uint64_t seed = 0U;
     bool navigationOpen = false;
-    bool computing = false;
+    bool timelineIdle = true;
     bool failed = false;
     GenerationBenchmarkMetrics benchmark{};
     ProbedPlanetCell probedCell{};

@@ -1,4 +1,4 @@
-// 258 lines keep the ordered generation, failure recovery and landing checks on one live RmlUi document.
+// 279 lines keep the ordered generation, failure recovery and landing checks on one live RmlUi document.
 #include "GenerationInspectorOverlayChecks.hpp"
 #include "GenerationResumeChecks.hpp"
 #include "GpuContractTests.hpp"
@@ -18,6 +18,7 @@
 
 #include <RmlUi/Core/Box.h>
 #include <RmlUi/Core/Core.h>
+#include <cmath>
 #include <cstdio>
 
 namespace derivean::application::test {
@@ -95,13 +96,24 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     reading.pendingStepProgressFraction = 0.625;
     reading.seed = 42U;
     reading.navigationOpen = true;
-    reading.computing = true;
+    reading.timelineIdle = false;
     reading.benchmark = {145.0, 820.0, 6U};
     hud.publishPlanetSurfaceOverlay(true, false, false, true, false, false, 0.0, PlanetSessionStage::Generating,
                                     PlanetLaunchMode::Player);
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
-    const bool showsStepProgress = element("generation-banner-progress")->GetInnerRML() == "Step 62.5%" &&
+    auto* fill = element("generation-progress-fill");
+    const auto fillSize = fill->GetBox().GetSize();
+    const auto trackSize = fill->GetParentNode()->GetBox().GetSize();
+    // Allow one device pixel of rounding for the fractional width.
+    const bool visibleProgress =
+        trackSize.y > 0 && fillSize.y == trackSize.y && std::abs(fillSize.x - 0.625f * trackSize.x) <= 1.0f;
+    if (!visibleProgress) {
+        std::fprintf(stderr, "[generation-lifecycle] At 62.5%% fill %.2f x %.2f px on %.2f x %.2f px track\n",
+                     fillSize.x, fillSize.y, trackSize.x, trackSize.y);
+    }
+    const bool showsStepProgress = visibleProgress &&
+                                   element("generation-banner-progress")->GetInnerRML() == "Step 62.5%" &&
                                    element("generation-banner-age")->GetInnerRML() == "1.250 billion years";
 
     SurfaceNavigation navigation{.sessionStage = PlanetSessionStage::Generating, .opened = true};
@@ -127,8 +139,16 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     static_cast<void>(
         handleSurfaceNavigation(centerUp, nullptr, viewport, hud, navigation, controls, explorer, radiusMeters));
 
-    reading.computing = false;
     reading.pendingStepProgressFraction.reset();
+    PlanetSurfaceSessionState betweenPulses;
+    betweenPulses.runningClock = true;
+    reading.timelineIdle = isPlanetTimelineIdle(betweenPulses);
+    hud.publishPlanetGenerationDiagnostics(reading);
+    context->Update();
+    const bool runningValid = !element("continue-planet-generation")->IsVisible(true) &&
+                              element("generation-banner-status")->GetInnerRML().find("paused") == std::string::npos;
+    betweenPulses.runningClock = false;
+    reading.timelineIdle = isPlanetTimelineIdle(betweenPulses);
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
     const auto resumePoint = elementCenter(*element("continue-planet-generation")) / pixelDensity;
@@ -140,8 +160,9 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     const bool retryClicked = clickElement("continue-planet-generation");
     const bool retryRequested = hud.takeContinueGenerationRequested();
     const bool generatingAndFailureRecoveryValid =
-        resumeValid && showsStepProgress && element("generation-banner-progress")->GetInnerRML() == "Age 27.4%" &&
-        navigation.opened && !navigation.pickedSurfaceDirection.has_value() &&
+        runningValid && resumeValid && showsStepProgress &&
+        element("generation-banner-progress")->GetInnerRML() == "Age 27.4%" && navigation.opened &&
+        !navigation.pickedSurfaceDirection.has_value() &&
         isKeyBlockedByGlobeLock(resetKey, PlanetSessionStage::Generating, true, false) &&
         !isKeyBlockedByGlobeLock(resetKey, PlanetSessionStage::Generating, true, true) &&
         !isKeyBlockedByGlobeLock(escapeKey, PlanetSessionStage::LivePlay, false, false) &&
@@ -157,7 +178,7 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
     reading.geologicalEon = simulation::chronology::GeologicalEon::Phanerozoic;
     reading.elapsedYears = 4.568e9;
     reading.generationProgressFraction = 1.0;
-    reading.computing = false;
+    reading.timelineIdle = true;
     reading.failed = false;
     const auto grid = buildSurfaceTestGrid(radiusMeters);
     reading.probedCell = {

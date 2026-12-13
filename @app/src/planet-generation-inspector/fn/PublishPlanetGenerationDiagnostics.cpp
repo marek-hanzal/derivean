@@ -77,7 +77,7 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         if (auto* status = document.GetElementById("generation-banner-status")) {
             status->SetClass("is-warning", reading.failed);
             const char* message = reading.failed ? "Generation step failed · Click Retry generation or press R"
-                                  : reading.computing
+                                  : !reading.timelineIdle
                                       ? "Drag to orbit · Scroll to zoom · Landing unlocks at 4.568 billion years"
                                       : "Generation paused · Continue from the current age";
             if (status->GetInnerRML() != message) {
@@ -87,7 +87,7 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
         if (auto* continueButton = document.GetElementById("continue-planet-generation")) {
             setDocumentElementText(document, "continue-planet-generation",
                                    reading.failed ? "Retry generation" : "Finish generation");
-            continueButton->SetProperty("display", reading.computing ? "none" : "inline-block");
+            continueButton->SetProperty("display", reading.timelineIdle ? "inline-block" : "none");
         }
     }
 

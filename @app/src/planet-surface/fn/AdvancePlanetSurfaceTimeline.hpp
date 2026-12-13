@@ -5,6 +5,11 @@
 
 namespace derivean::application {
 
+// Between automatic ticks the worker is idle, but the clock is still advancing.
+[[nodiscard]] inline bool isPlanetTimelineIdle(const PlanetSurfaceSessionState& session) noexcept {
+    return !session.computing && !session.runningClock && !session.advancing;
+}
+
 [[nodiscard]] const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds);
 void startPlayerGenerationSession(PlanetSurfaceSessionState& session, bool advance = true);
 [[nodiscard]] bool resetPlanetToOrigin(PlanetSurfaceSessionState& session,
