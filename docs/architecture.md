@@ -16,7 +16,7 @@ DeRivean is a desktop voxel game. [V5 #463](https://github.com/marek-hanzal/deri
 | [@render](../@render) | SDL_GPU device, swapchain, shader and pipeline loading, upload helpers and the two interface shaders. The device allocates depth only on explicit request. The separate section library projects queried material polygons for diagnostics. |
 | [@engine](../@engine) | Native thread scheduling hints used by the PNG writer. The engine tests exercise independent camera matrices, rays and Jolt type registration. The application creates no Jolt world or player. |
 | [@world](../@world) | [Finite material fields, spatial index, point, volume and section queries](matter.md), vectors, spherical geometry and error-free summation. |
-| [@simulation](../@simulation) | Validation and handoff of explicit material inventories, standalone split clock, calendars, reference astronomy, geographic coordinates, illumination geometry and isolated material relations. The CPU and section tests supply the inputs. The desktop target has no dependency on this library or its reference ephemeris. |
+| [@simulation](../@simulation) | [Compiled calculation graph](#compiled-calculation-graph), [dimensionless intervals](intervals.md), validation and handoff of explicit material inventories, standalone split clock, calendars, reference astronomy, geographic coordinates, illumination geometry and isolated material relations. The CPU and section tests supply the inputs. The desktop target has no dependency on this library or its reference ephemeris. |
 
 ## MCP control
 
@@ -54,6 +54,39 @@ Authoritative planetary physics in `@simulation` is governed by continuous physi
 - **Algorithmic guards and experimental switches.** Input validation, finiteness checks, atomic rejection and cancellation are legitimate. Set controlled experimental switches at initialization. Keep them fixed throughout the run. Only skip negligible fluxes after verifying equivalence to the continuous law within the declared tolerance.
 - **No mechanical smoothing or aesthetic tuning.** Never replace a boolean with a `float` mechanically, interpolate mutually exclusive enums, insert arbitrary `smoothstep` transition widths, or tune constants to force Earth-like geography. Earth is an empirical reference, never a mandatory simulation outcome; every model change must be physically or numerically defensible and conservative.
 - **Validation of physical transitions.** Validate new or modified physical transitions with independent tests appropriate to the regime: one-sided sweeps immediately below and above critical thresholds, local-state invariance under remote planetary perturbations, forward/reverse hysteresis checks, timestep and spatial-resolution sensitivity, and multi-seed long-term integration verifying conservation invariants without forcing identical geography.
+
+### Compiled calculation graph
+
+[`CompileGraph.hpp`](../@simulation/src/calculation-graph/fn/CompileGraph.hpp) exposes `derivean::simulation::graph`. A `Graph<Entries...>` is a C++ type. Constant evaluation checks every declaration before exposing `Graph::plan`. It holds the same immutable wiring for Deep Time and Day Time. Runtime areas, material points, work items, revisions, interval choices and scratch values stay outside the plan. The CPU and section targets supply the current graphs. No control calculation runs in the desktop.
+
+#### Fields and operations
+
+- `Field<name, quantity, scope, origin>` identifies a port. Use a unique field name throughout the graph, including private fields. The [quantity definition](../@simulation/src/calculation-graph/fn/Measure.hpp) fixes the unit, shape and C++ value type. A component has a key and kilograms. A mixture is a sequence of those components. Internal energy uses joules and momentum uses the [world vector](matter.md#committed-inventory) in kg·m/s. Point, volume, region and interval scopes are distinct.
+- `Source<Input>` declares a committed input. Bind the real point or integrated volume values from one retained `@world` revision. The caller supplies the identity of the area and revision. The compiler checks the declared contracts and cannot verify runtime provenance.
+- `Node<name, subgraph, function>` binds a free function. Each parameter is a const reference to a declared field. The function returns one field by value or a `std::tuple` of fields. Intermediate results are private to the producing subgraph until `Publish<Output>` permits access by another subgraph. Incoming ports are derived from the consuming signatures. Operations have no world writer, global field lookup or scheduling handle.
+- `Request<name, Stock>` carries a source and recipient identity together with a `world::ComponentMass` in one proposal. `Balance<name, subgraph, function, Stock>` reads that stock and receives every matching request exactly once in signature order. A scalar `requestedMass` can report a sum as an intermediate. A proposed mass transfer requires both endpoints. Stock identity here is the declared field, so the caller must bind simultaneous claims on the same inventory to the same stock. Runtime endpoint validity, allocation, carried energy and momentum, and single accounting of accepted transfers belong to the joint calculation and commit.
+
+#### Reading the plan
+
+`plan.nodes` is in [topological order](credits.md#calculation-graph). Each level contains the entire independent ready set in name order. Keep the actual input dependencies when deciding what can run. Every `plan.inputs` entry indexes a node and a field. Entries are contiguous per node and follow the function parameters. Follow `plan.fields[index].producer` back to its node. A producer of `noIndex` denotes a committed input or a previous iteration value, distinguished by `origin`. The same field table exposes the unit, quantity, shape, scope, visibility and stock index. A balance node and each of its contributions refer to the same stock index.
+
+[The execution layer](https://github.com/marek-hanzal/derivean/issues/467) can instantiate a typed call for each constant index in `[0, plan.nodes.size())`. For example, [the structural control](../@simulation/test/calculation-graph/GraphTests.cpp) binds the balance at index 3.
+
+```cpp
+using Calculation = Control::Operation<3>;
+const auto [total, initial] = Calculation::calculate(stock, west, east);
+constexpr auto destinations = Control::outputFields<3>;
+```
+
+Return element `k` belongs to `plan.fields[destinations[k]]`. This example returns field 7 followed by field 1. A single result has one destination. Both the function pointer and result order come from the bound declaration. `Control::evaluate<"combine">(...)` selects that same operation by compile-time name. The execution layer can specialize calls with `std::make_index_sequence` without maintaining a table of names or inspecting a runtime type registry.
+
+#### Feedback and event positions
+
+- `Iteration<Previous, Initial, Next>` yields three field indices in `plan.iterations`. Initialize the previous slot from the committed or derived initial field. A derived initial field contributes a dependency in the first pass. Only a later iteration can read the next result through the previous slot. Retain the same interval on repetition. Direct cycles within a pass fail compilation.
+- `Wake<Change, recipient>` adds a change field index and a receiving subgraph name to `plan.wakes`. The field has quantity `change` and region scope. Its value carries the affected area and an `interval::IntervalPosition`. Bare `LocalCoordinate` values stay within one subgraph. A wake route conveys neither an input nor a step. Reuse it for each occurrence, including feedback into the source and arrivals in unvisited areas.
+- Bind and transfer [dimensionless positions](intervals.md) on the runtime interval handles. Keep the original position for feedback and distinguish simultaneous occurrences by origin and area. Time assignment, wake delivery, iteration control, invalidation and atomic publication stay outside the graph compiler.
+
+`diagnose<Entries...>()` returns the problem, node and field during translation. The `validGraph` constraint exposes those values in a failed instantiation. The rejection suite checks both the exact diagnostic and the absence of a usable plan. Run `mise run test-core` for the CPU contracts and `mise run test-sections` for the two-layer control. The latter follows the same plan back to both branches and the source fields beside the corresponding material section.
 
 ## Standalone reference calculations
 
