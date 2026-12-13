@@ -11,6 +11,7 @@ namespace derivean::world {
 [[nodiscard]] SpaceBox volumeBounds(const MaterialVolume& volume);
 [[nodiscard]] Vector3Double volumeCentroid(const MaterialVolume& volume);
 [[nodiscard]] double materialVolumeCubicMeters(const MaterialVolume& volume);
+[[nodiscard]] Vector3Double orientedAreaVector(Vector3Double first, Vector3Double second);
 [[nodiscard]] std::array<BoundaryPlane, 4> volumePlanes(const MaterialVolume& volume);
 [[nodiscard]] bool containsPosition(const MaterialVolume& volume, Vector3Double position);
 [[nodiscard]] bool interiorsIntersect(const MaterialVolume& first, const MaterialVolume& second);

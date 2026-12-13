@@ -77,7 +77,7 @@ double polygonArea(const Polygon& polygon) {
 } // namespace
 
 std::expected<SectionReading, std::string> readSection(const MatterView& view, SectionPlane plane) {
-    const auto normal = computeCrossProduct(plane.horizontalSpanMeters, plane.verticalSpanMeters);
+    const auto normal = orientedAreaVector(plane.horizontalSpanMeters, plane.verticalSpanMeters);
     const double area = computeVectorLength(normal);
     if (!view || !std::isfinite(area) || !(area > 0)) {
         return std::unexpected("section requires a committed state and two independent spans");

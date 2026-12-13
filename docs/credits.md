@@ -15,6 +15,7 @@ The [previous implementation and its sources](https://github.com/marek-hanzal/de
 
 ## Geometry and numerical methods
 
+- **Jeannerod, C.-P., Louvet, N., & Muller, J.-M. (2013).** [Further analysis of Kahan’s algorithm for the accurate computation of 2 × 2 determinants](https://doi.org/10.1090/S0025-5718-2013-02679-8). Mathematics of Computation 82(284), 2245–2264. Algorithm 1 for the cross product components of section and face normals in `orientedAreaVector`.
 - **Shewchuk, J. R. (1997).** [Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates](https://www.cs.cmu.edu/~quake/robust.html). Discrete & Computational Geometry 18, 305–363. The orientation determinant and escalation of uncertain signs to exact arithmetic inform `Orientation.cpp`. Our filter and integer fallback are described in [matter.md](matter.md#precision-and-reproducibility).
 - **Maddock, J., Kormanyos, C., and Boost contributors (2026).** [Boost 1.92.0](https://www.boost.org/releases/1.92.0/), [Multiprecision integer types](https://www.boost.org/doc/libs/1_92_0/libs/multiprecision/doc/html/boost_multiprecision/tut/ints/cpp_int.html). Header-only `cpp_int` for the exact determinant and its tie-breaking normal on binary64 coordinates.
 

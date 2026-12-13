@@ -56,6 +56,19 @@ auto coordinates(Vector3Double position) {
 }
 } // namespace
 
+Vector3Double orientedAreaVector(Vector3Double first, Vector3Double second) {
+    // Kahan's determinant (credits.md, Algorithm 1). Recover the product residual
+    // so an exact cancellation cannot leave a spurious normal on a shared face.
+    const auto determinant = [](double firstLeft, double firstRight, double secondLeft, double secondRight) {
+        const double product = secondLeft * secondRight;
+        const double correction = std::fma(-secondLeft, secondRight, product);
+        return std::fma(firstLeft, firstRight, -product) + correction;
+    };
+    return {determinant(first.coordinateY, second.coordinateZ, first.coordinateZ, second.coordinateY),
+            determinant(first.coordinateZ, second.coordinateX, first.coordinateX, second.coordinateZ),
+            determinant(first.coordinateX, second.coordinateY, first.coordinateY, second.coordinateX)};
+}
+
 std::array<BoundaryPlane, 4> volumePlanes(const MaterialVolume& volume) {
     std::array<BoundaryPlane, 4> planes;
     const auto& corners = volume.cornersMeters;
@@ -63,7 +76,7 @@ std::array<BoundaryPlane, 4> volumePlanes(const MaterialVolume& volume) {
         // Canonical order gives neighbours the same arithmetic on their shared face.
         std::array face{corners[(opposite + 1) % 4], corners[(opposite + 2) % 4], corners[(opposite + 3) % 4]};
         std::ranges::sort(face, {}, coordinates);
-        auto normal = computeCrossProduct(subtractVectors(face[1], face[0]), subtractVectors(face[2], face[0]));
+        auto normal = orientedAreaVector(subtractVectors(face[1], face[0]), subtractVectors(face[2], face[0]));
         if (computeDotProduct(normal, subtractVectors(corners[opposite], face[0])) < 0) {
             normal = scaleVector(normal, -1.0);
         }
