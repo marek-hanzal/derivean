@@ -1,9 +1,11 @@
 #include "SimulationTestSupport.hpp"
+#include "SpatialFixture.hpp"
 #include "world-balance/fn/Encoding.hpp"
 #include "world-balance/fn/Posting.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-balance/fn/Resolution.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
+#include "world-layout/fn/Layout.hpp"
 #include "world-material/fn/Inventory.hpp"
 
 #include <limits>
@@ -19,6 +21,39 @@ constexpr VolumeAddress second{1, {1, 0, 1}};
 constexpr TransferRoute route{{first, 0}, {second, 0}};
 constexpr QuantityCount largest = static_cast<QuantityCount>((UnsignedCount{1} << 127u) - 1);
 constexpr QuantityCount smallest = -largest - 1;
+
+void checkSpecificEnergy(int& failures) {
+    // Two exact 4 MJ/kg ratios. Projecting each stock first biases them by opposite steps of 2^-30 J/kg.
+    auto inventory = spatial::stock();
+    const auto check = [&](VolumeAddress address, QuantityCount massAtEnergyResolution) {
+        auto part = spatial::portion(address);
+        part.portion.balance = {massAtEnergyResolution * 262'144, massAtEnergyResolution * 4'000'000};
+        requireSimulationCondition(failures, assignMaterial(inventory, address, std::array{part}), "Single stock");
+        const auto view = materialAt(inventory, address);
+        requireSimulationNear(failures, "Single portion in inventory",
+                              specificInternalEnergyJoulesPerKilogram(view).value_or(0.), 4'000'000., 0x1p-31, "J/kg");
+        requireSimulationNear(failures, "Single portion in region",
+                              specificInternalEnergyInRegion(inventory, regionOf(view, nullptr)).value_or(0.),
+                              4'000'000., 0x1p-31, "J/kg");
+    };
+    check(first, (UnsignedCount{10} << 96u) + (UnsignedCount{340} << 44u));
+    check(second, (UnsignedCount{17} << 96u) + (UnsignedCount{24} << 44u));
+
+    const auto ratio = specificEnergyJoulesPerKilogram;
+    requireSimulationCondition(failures, std::isnan(ratio(0, 0)) && std::isnan(ratio(1, -1)), "Invalid mass");
+    requireSimulationCondition(failures,
+                               ratio(0, largest) == 0. && ratio(1, largest) == 0x1p-109 &&
+                                   ratio(smallest, 1) == -0x1p145 && ratio(largest, 1) == 0x1p145,
+                               "Zero, minimum magnitude and signed extremes in J/kg");
+    constexpr QuantityCount mass = UnsignedCount{1} << 126u;
+    constexpr QuantityCount halfStep = UnsignedCount{1} << (126u - 53u);
+    requireSimulationCondition(failures,
+                               ratio(mass + halfStep, mass) == 0x1p18 &&
+                                   ratio(mass + halfStep + 1, mass) == 0x1.0000000000001p18 &&
+                                   ratio(mass + halfStep, mass - 1) == 0x1.0000000000001p18 &&
+                                   ratio(-mass - 3 * halfStep, mass) == -0x1.0000000000002p18,
+                               "Round ties to even and resolve a single count on either side of the ratio");
+}
 
 void checkConversions(int& failures) {
     const auto signedValues = makeBalance(0x1p-50, -0x1p-32, {0., 0x1p-44, -0x1p-44});
@@ -205,6 +240,7 @@ void checkRoutes(int& failures) {
 int runMaterialBalanceTests() {
     int failures = 0;
     checkConversions(failures);
+    checkSpecificEnergy(failures);
     checkGrouping(failures);
     checkRoutes(failures);
     checkMomentum(failures);

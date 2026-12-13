@@ -232,8 +232,11 @@ const MaterialDefinition& definitionAt(const MaterialInventory& inventory, const
 }
 
 std::optional<double> specificInternalEnergyJoulesPerKilogram(const MaterialView& view) {
-    double mass = 0.;
-    double internalEnergy = 0.;
+    if (view.portions.size() == 1 && view.portions.front().balance.mass > 0) {
+        const auto& balance = view.portions.front().balance;
+        return specificEnergyJoulesPerKilogram(balance.internalEnergy, balance.mass);
+    }
+    double mass = 0., internalEnergy = 0.;
     for (const auto& portion : view.portions) {
         mass += massKilograms(portion.balance);
         internalEnergy += internalEnergyJoules(portion.balance);
