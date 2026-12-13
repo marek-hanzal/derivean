@@ -23,34 +23,10 @@ namespace derivean::render::world {
     switch (mode) {
     case Mode::NaturalSurface:
         return nullptr;
-    case Mode::FreeSurface:
-        return &map.freeSurface;
     case Mode::CellArea:
         return &map.cellArea;
-    case Mode::SpecificInternalEnergy:
-        return &map.materialSlice.specificInternalEnergy;
-    case Mode::Pressure:
-        return &map.materialSlice.pressure;
-    case Mode::PressureAnomaly:
-        return &map.materialSlice.pressureAnomaly;
-    case Mode::FlowSpeed:
-        return &map.materialSlice.flowSpeed;
-    case Mode::Density:
-        return &map.materialSlice.density;
-    case Mode::AdvectedMass:
-        return &map.materialSlice.advectedMass;
     case Mode::CellVolume:
         return &map.cellVolume;
-    case Mode::SurfaceContactTemperature:
-        return &map.surfaceContactTemperature;
-    case Mode::SilicateVapor:
-        return &map.silicateVapor;
-    case Mode::MagmaTemperature:
-        return &map.magmaTemperature;
-    case Mode::MagmaBuoyancy:
-        return &map.magmaBuoyancy;
-    case Mode::MeltFraction:
-        return &map.meltFraction;
     case Mode::SolarIrradiance:
         return &map.solarIrradiance;
     case Mode::SolarEnergy:

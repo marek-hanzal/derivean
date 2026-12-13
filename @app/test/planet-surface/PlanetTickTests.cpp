@@ -1,9 +1,8 @@
 #include "GpuContractTests.hpp"
-#include "MaterialTickChecks.hpp"
 #include "PlanetTickCollisionChecks.hpp"
 #include "PlanetTickPacingChecks.hpp"
+#include "PlanetTickPublicationChecks.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -32,9 +31,7 @@ bool verifySlowPlanetTick() {
         return false;
     }
     session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::CellVolume;
-    session.surfaceMap = render::world::buildPlanetSurfaceMap(
-        session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
-        session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter, initialMaterials);
+    prepareTickMap(session);
     session.hasLanded = true;
     session.controls.lookCaptured = true;
     applyPlanetTimeControl(session, {Action::Live});
@@ -100,25 +97,14 @@ bool verifySlowPlanetTick() {
     const auto stoppedAt = session.motion.confirmed;
     constexpr double jumpSeconds = 0.5;
     if (requestPlanetAdvance(session, jumpSeconds) || !drainPlanet(session) ||
-        !session.planetState.incidentSolarEnergy || session.planetState.materials == initialMaterials ||
-        session.surfaceMap.materials != session.planetState.materials ||
-        session.surfaceMap.inventory != session.planetState.materials->inventory ||
-        session.surfaceMap.freeSurface.values != session.planetState.materials->inventory->surfaceDisplacementsMeters ||
-        session.surfaceMap.materialSlice.flowSpeed.maximum <= 0. ||
-        session.surfaceMap.visualRevision <= selectedRevision ||
+        !session.planetState.incidentSolarEnergy || session.planetState.materials != initialMaterials ||
+        session.surfaceMap.inventory != initialMaterials->inventory ||
+        session.surfaceMap.visualRevision != selectedRevision ||
+        session.surfaceMap.volumeDepthMeters != selectedDepth ||
         session.surfaceMap.cellVolume.values != selectedVolumes ||
         session.surfaceMap.solarEnergy.durationSeconds != jumpSeconds ||
         session.surfaceMap.solarEnergy.values != session.planetState.incidentSolarEnergy->joulesPerSquareMeter) {
         return false;
-    }
-    const auto& columns = session.planetState.materials->magmaOcean.cells;
-    for (std::size_t index = 0; index < columns.size(); ++index) {
-        const auto& column = columns[index];
-        if (session.surfaceMap.magmaTemperature.values[index] != column.potentialTemperatureKelvin ||
-            session.surfaceMap.magmaBuoyancy.values[index] != column.upperLayerBuoyancyMetersPerSecondSquared ||
-            session.surfaceMap.meltFraction.values[index] != column.meltFraction) {
-            return false;
-        }
     }
     session.controls.heldKeys.reset();
     pose.yawRadians += 0.75;
@@ -146,6 +132,7 @@ bool verifyPlanetPacingAndRollback(const PlanetState& planet) {
     const auto origin = simulation::chronology::planetGenerationEnd;
     session.timeline.confirmedClock = session.timeline.targetClock = origin;
     session.planetState = planet;
+    prepareTickMap(session);
     session.hasLanded = true;
     applyPlanetTimeControl(session, {Action::Live});
     constexpr auto period = SDL_NS_PER_SECOND / 128;
@@ -193,11 +180,10 @@ bool verifyPlanetPacingAndRollback(const PlanetState& planet) {
     }
     if (session.timeline.completedTicks != 1 || session.worldRunIdentifier != 2 ||
         session.surfaceMap.grid != session.planetState.grid || !surfaceObserverMatchesGrid(session) ||
-        session.surfaceMap.magmaTemperature.values.size() != session.planetState.grid->totalCellCount ||
-        session.surfaceMap.magmaBuoyancy.values.size() != session.planetState.grid->totalCellCount ||
-        session.surfaceMap.cellVolume.values.size() != session.planetState.grid->totalCellCount ||
+        !matchesPlanetGeometry(session.planetState, session.surfaceMap) ||
         session.surfaceMap.volumeDepthMeters != 0.0 ||
-        session.surfaceMap.meltFraction.values.size() != session.planetState.grid->totalCellCount ||
+        session.surfaceMap.worldRunIdentifier != session.worldRunIdentifier ||
+        session.surfaceMap.snapshotRevision != session.snapshotRevision ||
         !areSimulationClocksEqual(session.planetState.clock, {2.0})) {
         return false;
     }
@@ -233,9 +219,8 @@ bool verifyPlanetTicks() {
     const bool synchronized = verifySlowPlanetTick() && verifyBoundedPacing(*planet) &&
                               verifyLandingDuringBatch(*planet) && verifyMovementBudget(*planet) &&
                               verifyFinalGenerationPulse(*planet);
-    const bool atomic = verifyInterruptedTransfer(false) && verifyInterruptedTransfer(true) &&
-                        verifyPlanetPacingAndRollback(*planet) && verifyRejectedMotion(*planet) &&
-                        verifyResetLocation();
+    const bool atomic = verifyPlanetPublication() && verifyPlanetPacingAndRollback(*planet) &&
+                        verifyRejectedMotion(*planet) && verifyResetLocation();
     const bool gravity = verifySurfaceFreeFall();
     const bool replay = verifyLiveSource(*planet, 30, slow) && verifyLiveSource(*planet, 60, regular) &&
                         verifyLiveSource(*planet, 144, fast) && slow.chartMeters == regular.chartMeters &&

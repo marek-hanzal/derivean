@@ -3,7 +3,6 @@
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
-#include "planet-probe/fn/VaporColumn.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
@@ -105,10 +104,8 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     if (auto* simulationTab = document.GetElementById("surface-inspect-simulation")) {
         simulationTab->SetProperty("display", showInspectorDiagnostics ? "inline-block" : "none");
     }
-    for (const auto* identifier : {"surface-cell-probe", "surface-contact-probe"}) {
-        if (auto* section = document.GetElementById(identifier)) {
-            section->SetProperty("display", showInspectorDiagnostics && reading.navigationOpen ? "block" : "none");
-        }
+    if (auto* section = document.GetElementById("surface-cell-probe")) {
+        section->SetProperty("display", showInspectorDiagnostics && reading.navigationOpen ? "block" : "none");
     }
     if (auto* explorerReadingsSection = document.GetElementById("surface-explorer-readings")) {
         explorerReadingsSection->SetProperty("display",
@@ -126,20 +123,9 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     setDocumentElementText(document, "probe-solar-energy", energy ? formatSolarEnergy(*energy).c_str() : "Unavailable");
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
     setDocumentElementNumber(document, "probe-cell-depth", "%.3f m", cell.volumeDepthMeters);
-    setDocumentElementNumber(document, "probe-surface-height", "%+.5g m", cell.surfaceDisplacementMeters);
     setDocumentElementNumber(document, "probe-cell-volume", "%.5g km³", cell.gridCellVolumeCubicMeters * 1.0e-9);
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
     setDocumentElementText(document, "probe-cell-solar-time", localSolarClock.c_str());
-
-    setDocumentElementNumber(document, "probe-contact-temperature", "%.1f K", cell.contactTemperatureKelvin);
-    setDocumentElementNumber(document, "probe-contact-pressure", "%.2f bar", cell.surfacePressurePascals * 1.e-5);
-    setDocumentElementNumber(document, "probe-silicate-vapor", "%.4g kg/m²", cell.silicateVaporKilogramsPerSquareMeter);
-    setDocumentElementText(document, "probe-vapor-law",
-                           simulation::planet::extrapolatedVaporPressure(cell.contactTemperatureKelvin) ? "Extrapolated"
-                                                                                                        : "Within fit");
-    setDocumentElementNumber(document, "probe-contact-mass", "%+.4g kg/m²", cell.massFromRockKilogramsPerSquareMeter);
-    setDocumentElementNumber(document, "probe-contact-energy", "%+.4g GJ/m²",
-                             cell.energyFromRockJoulesPerSquareMeter * 1.e-9);
 
     setDocumentElementText(document, "simulation-geological-eon", std::string(eonName).c_str());
     setDocumentElementText(document, "simulation-elapsed-age", formattedAge.c_str());

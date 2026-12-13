@@ -1,7 +1,5 @@
 #include "planet-surface/fn/ProcessPlanetSurfaceEvents.hpp"
 
-#include "camera/fn/IsMaterialLayer.hpp"
-
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "orbit/time/schema/DesktopTimeControl.hpp"
 #include "planet-event-navigation/fn/ApplyPlanetEventMapAction.hpp"
@@ -126,11 +124,6 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             session.teleport->request();
         }
         if (const auto mode = session.inspector->consumePendingOrbitalDiagnosticOverlayMode()) {
-            // Depth zero owns the first clearance interval. A button click opens the first interior slice.
-            if (isMaterialLayer(*mode) && session.surfaceMap.volumeDepthMeters == 0. &&
-                !moveVolumeSlice(session, ui::PlanetGridControlAction::Depth::Inward)) {
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not select the first interior volume.");
-            }
             setPlanetLayer(session, *mode);
         }
         const auto gridAction = session.inspector->takePlanetGridControlAction();

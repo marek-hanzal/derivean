@@ -92,24 +92,15 @@
     pointer-events: auto;
 }
 
-#voxel-transfers,
-#voxel-reading,
-#advected-reading,
-#material-reading {
+#voxel-reading {
     margin-top: 5dp;
     border-top: 1dp #243044a8;
     padding-top: 3dp;
-}
-
-#voxel-transfers,
-#voxel-reading {
     max-height: 160dp;
     overflow-y: auto;
 }
 
-#voxel-reading div,
-#advected-reading div,
-#material-reading div {
+#voxel-reading div {
     display: block;
     margin-top: 2dp;
 }

@@ -1,10 +1,8 @@
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 
-#include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
+#include "planet-session/fn/PlanetSessionMap.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
-#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface/fn/PlanetPacing.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -27,43 +25,25 @@ void finishRequest(PlanetSurfaceSessionState& session) {
     session.computing = session.advancing = false;
 }
 
-bool matchesSolarEnergy(const simulation::planet::PlanetState& planet,
-                        const render::world::PlanetSurfaceMapLayer& layer, const SimulationClock& start) {
-    if (!planet.incidentSolarEnergy) {
-        return render::world::isEmptyPlanetSurfaceMapLayer(layer);
-    }
-    const auto duration = readSolarEnergyIntervalSeconds(planet);
-    return duration && *duration == layer.durationSeconds &&
-           *duration == computeSimulationClockDifferenceSeconds(planet.clock, start) &&
-           render::world::coversPlanetGrid(layer, *planet.grid);
-}
-
 bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& result) {
     const auto& timeline = session.timeline;
     const auto target = timeline.targetClock;
-    if (!result.candidate || !areSimulationClocksEqual(session.planetState.clock, timeline.confirmedClock)) {
+    const auto& confirmed = session.planetState;
+    const auto& map = session.surfaceMap;
+    if (!result.candidate || !areSimulationClocksEqual(result.inputClock, timeline.confirmedClock) ||
+        !areSimulationClocksEqual(confirmed.clock, timeline.confirmedClock) ||
+        !areSimulationClocksEqual(result.target, target) || result.inputMaterials != confirmed.materials ||
+        map.worldRunIdentifier != session.worldRunIdentifier || map.snapshotRevision != session.snapshotRevision) {
         return false;
     }
     auto& next = *result.candidate;
-    const bool materialsChanged = next.materials != result.inputMaterials;
-    if (!areSimulationClocksEqual(next.clock, target) || !next.grid || next.grid != session.planetState.grid ||
-        next.configuration.seed != session.planetState.configuration.seed || !next.materials ||
-        result.inputMaterials != session.planetState.materials ||
-        (materialsChanged &&
-         (result.map.grid != next.grid || !render::world::coversPlanetGrid(result.map.magmaTemperature, *next.grid) ||
-          !render::world::coversPlanetGrid(result.map.freeSurface, *next.grid) ||
-          !render::world::coversPlanetGrid(result.map.magmaBuoyancy, *next.grid) ||
-          !render::world::coversPlanetGrid(result.map.surfaceContactTemperature, *next.grid) ||
-          !render::world::coversPlanetGrid(result.map.silicateVapor, *next.grid) ||
-          !render::world::coversPlanetGrid(result.map.meltFraction, *next.grid))) ||
-        !render::world::coversPlanetGrid(result.map.solarIrradiance, *next.grid) ||
-        !matchesSolarEnergy(next, result.map.solarEnergy, timeline.confirmedClock)) {
-        return false;
-    }
-
-    if (materialsChanged &&
-        (result.map.materials != next.materials || result.map.inventory != next.materials->inventory ||
-         !render::world::setVolumeDepth(result.map, session.surfaceMap.volumeDepthMeters))) {
+    // The reference geometry is fixed for this run. Keep the current slice, including any depth change
+    // made while the worker was preparing the sunlight for this endpoint.
+    if (!areSimulationClocksEqual(next.clock, target) || next.grid != confirmed.grid ||
+        next.configuration.seed != confirmed.configuration.seed || next.materials != result.inputMaterials ||
+        !matchesPlanetGeometry(next, map) || !matchesPlanetSunlight(next, result.solarIrradiance, result.solarEnergy) ||
+        (next.incidentSolarEnergy &&
+         result.solarEnergy.durationSeconds != computeSimulationClockDifferenceSeconds(target, result.inputClock))) {
         return false;
     }
 
@@ -84,25 +64,10 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         session.playerTargetClock = reservedPlayerClock(session);
         session.navigation = navigation;
         session.planetState = std::move(next);
-        if (materialsChanged) {
-            // The grid is unchanged. Keep the volume slice selected while the worker was running.
-            session.surfaceMap.inventory = std::move(result.map.inventory);
-            session.surfaceMap.materials = std::move(result.map.materials);
-            session.surfaceMap.cellVolume = std::move(result.map.cellVolume);
-            session.surfaceMap.materialSlice = std::move(result.map.materialSlice);
-            session.surfaceMap.surfaceContactTemperature = std::move(result.map.surfaceContactTemperature);
-            session.surfaceMap.silicateVapor = std::move(result.map.silicateVapor);
-            session.surfaceMap.magmaTemperature = std::move(result.map.magmaTemperature);
-            session.surfaceMap.freeSurface = std::move(result.map.freeSurface);
-            session.surfaceMap.magmaBuoyancy = std::move(result.map.magmaBuoyancy);
-            session.surfaceMap.meltFraction = std::move(result.map.meltFraction);
-            session.surfaceMap.upperLayerDepthMeters = result.map.upperLayerDepthMeters;
-        }
-        session.surfaceMap.solarIrradiance = std::move(result.map.solarIrradiance);
-        session.surfaceMap.solarEnergy = std::move(result.map.solarEnergy);
+        session.surfaceMap.solarIrradiance = std::move(result.solarIrradiance);
+        session.surfaceMap.solarEnergy = std::move(result.solarEnergy);
         using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-        if (navigation.mapMode == Mode::SolarIrradiance || navigation.mapMode == Mode::SolarEnergy ||
-            (materialsChanged && navigation.mapMode != Mode::CellArea && navigation.mapMode != Mode::NaturalSurface)) {
+        if (navigation.mapMode == Mode::SolarIrradiance || navigation.mapMode == Mode::SolarEnergy) {
             session.surfaceMap.visualRevision = session.nextSurfaceMapRevision++;
         }
         session.surfaceMap.snapshotRevision = ++session.snapshotRevision;

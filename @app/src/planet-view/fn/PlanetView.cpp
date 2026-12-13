@@ -1,8 +1,6 @@
 #include "planet-view/fn/PlanetView.hpp"
-#include "world-archive/schema/BlockReadError.hpp"
 
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
-#include "planet-probe/fn/TransferHistory.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
@@ -40,7 +38,7 @@ bool setDepth(PlanetSurfaceSessionState& session, double depthMeters) {
 }
 } // namespace
 
-bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAction::Depth action) try {
+bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAction::Depth action) {
     using Depth = ui::PlanetGridControlAction::Depth;
     const auto& grid = *session.planetState.grid;
     if (action == Depth::Top) {
@@ -70,14 +68,6 @@ bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAc
         }
         return setDepth(session, next);
     }
-    // Ordinary layer midpoints skip a voxel-sized edit. Let Inward and
-    // Outward stop at both endpoints of the latest exchange.
-    for (const auto& event : simulation::planet::latestMaterialTransfers(*session.planetState.materials->inventory)) {
-        if (event.source.edgeMeters > 0.) {
-            consider(grid.planetRadiusMeters - world::computeVectorLength(event.source.centerMeters));
-            consider(grid.planetRadiusMeters - world::computeVectorLength(event.recipient.centerMeters));
-        }
-    }
     for (std::size_t index = 1; index < radii.size(); ++index) {
         consider(grid.planetRadiusMeters - std::midpoint(radii[index - 1], radii[index]));
     }
@@ -86,9 +76,6 @@ bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAc
         consider(grid.planetRadiusMeters - radii.front() * index / grid.panelWidth);
     }
     return setDepth(session, next);
-} catch (const world::BlockReadError& failure) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", failure.what());
-    return false;
 }
 
 void setPlanetLayer(PlanetSurfaceSessionState& session, engine::camera::OrbitalDiagnosticOverlayMode mode) {

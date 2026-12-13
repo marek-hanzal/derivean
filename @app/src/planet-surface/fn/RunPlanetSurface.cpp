@@ -7,13 +7,12 @@
 #include "mcp/service/McpSession.hpp"
 #include "planet-checkpoint/fn/CheckpointControl.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
+#include "planet-session/fn/PlanetSessionMap.hpp"
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-frame/fn/RenderPlanetSurfaceFrame.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
-#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
 #include "planet-surface-site/fn/BuildSurfaceSpawn.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
@@ -123,18 +122,13 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.terrain = std::make_shared<const SurfaceRelief>(
         SurfaceRelief{.planetaryCells = buildPlanetarySurfaceRelief(session.planetState.grid)});
     session.hasLanded = !window && launchMode == PlanetLaunchMode::Player;
-    session.surfaceMap = render::world::buildPlanetSurfaceMap(
-        session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
-        session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
-        session.planetState.materials);
-    if (!render::world::coversPlanetGrid(session.surfaceMap.cellVolume, *session.planetState.grid)) {
-        std::fprintf(stderr, "[surface] Could not sample the world volume grid.\n");
+    auto map = buildPlanetSessionMap(session.planetState, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
+                                     session.snapshotRevision);
+    if (!map) {
+        std::fprintf(stderr, "[surface] Incomplete planet geometry or sunlight.\n");
         return 1;
     }
-    if (const auto& energy = session.planetState.incidentSolarEnergy) {
-        session.surfaceMap.solarEnergy =
-            render::world::buildSolarEnergyLayer(energy->joulesPerSquareMeter, energy->durationSeconds);
-    }
+    session.surfaceMap = std::move(*map);
     inspector.publishPlanetSize(session.planetState.grid->planetRadiusMeters);
     if (launchMode == PlanetLaunchMode::GenerationInspector) {
         const float aspectRatio =

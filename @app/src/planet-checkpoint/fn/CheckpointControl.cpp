@@ -53,7 +53,6 @@ void pollCheckpoint(PlanetSurfaceSessionState& session, bool wait) {
         if (!session.runningClock && !session.computing && !session.advancing && !session.queuedJump &&
             write.run == session.worldRunIdentifier && write.revision == session.snapshotRevision) {
             session.planetState.materials = std::move(stored);
-            session.surfaceMap.materials = session.planetState.materials;
             session.surfaceMap.inventory = session.planetState.materials->inventory;
         }
     } catch (const std::exception& failure) {

@@ -1,12 +1,11 @@
 #pragma once
 
-#include "InitialMagmaLayerChecks.hpp"
-#include "MaterialOverlayChecks.hpp"
+#include "ReferenceLayerChecks.hpp"
 #include "input/schema/DesktopViewport.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-session/fn/BuildProbedPlanetCell.hpp"
+#include "planet-session/fn/PlanetSessionMap.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -44,8 +43,11 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
         return false;
     }
     reading.probedCell = *probe;
-    auto map = render::world::buildPlanetSurfaceMap(
-        planet->grid, 1U, 1U, 1U, planet->incidentSolarIrradianceWattsPerSquareMeter, planet->materials);
+    const auto projection = buildPlanetSessionMap(*planet, 1U, 1U, 1U);
+    if (!projection) {
+        return false;
+    }
+    const auto& map = *projection;
     if (map.grid != planet->grid || map.cellArea.values.size() != grid.totalCellCount ||
         reading.probedCell.gridCellIndex != selectedCell ||
         std::abs(map.cellArea.values[selectedCell] - reading.probedCell.gridCellAreaSquareKilometers) > 1.0e-9) {
@@ -80,12 +82,9 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
             std::format("{:.5g} km³", map.cellVolume.values[selectedCell] * 1.0e-9) &&
         !element("planet-event-panel")->IsVisible(true);
     if (!nativeGridVisible || !boxesSeparatedVertically(*element("next-planet-seed"), *element("surface-map-layers")) ||
-        !verifyInitialMagmaLayers(hud, *context, map, *planet->materials, selectedCell, element, clickElement) ||
+        !verifyReferenceLayers(hud, *context, map, selectedCell, element, clickElement) ||
         !clickElement("previous-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Previous ||
         !clickElement("next-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Next) {
-        return false;
-    }
-    if (!verifyMaterialOverlay(hud, *context, map, selectedCell, element)) {
         return false;
     }
     if (!clickElement("planet-grid-toggle-mesh")) {
