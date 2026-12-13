@@ -1,4 +1,4 @@
-// 426 lines. One shared sector and edge fixture checks the load, relaxation, seams and simultaneous bounds.
+// 478 lines. One shared sector and edge fixture checks the load, relaxation, seams and simultaneous bounds.
 #include "SimulationTestSupport.hpp"
 #include "free-surface/fn/FreeSurface.hpp"
 #include "planet/constant/PlanetConstants.hpp"
@@ -133,6 +133,16 @@ void checkCosine(int& failures, unsigned width) {
                           state.heights[peak], amplitude / std::numbers::e, amplitude * angle * angle, "m");
 }
 
+// A unit impulse has two orthogonal unit differences at the centre.
+// Each of its four neighbours has only one, in two of four pairs.
+// The projected centre spacing is R sin(pi / (2 W)) at both ends.
+double centralImpulseWaveNumber(const world::WorldGrid& grid) {
+    const auto center = grid.panelWidth * grid.panelWidth / 2;
+    const double ratio = grid.cellAreasSquareMeters[center + 1] / grid.cellAreasSquareMeters[center];
+    return std::sqrt(2. * (1. + ratio)) /
+           (grid.planetRadiusMeters * std::sin(std::numbers::pi / (2. * grid.panelWidth)));
+}
+
 void checkUplift(int& failures) {
     const auto grid = world::buildWorldGrid(15, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
     auto state = surfaceCase(*grid);
@@ -142,13 +152,14 @@ void checkUplift(int& failures) {
     const double waveNumber = grid->panelWidth / radius;
     constexpr double acceleration = gravity * 100. / density; // Crameri Case 2 density contrast
     const double relaxation = 2. * viscosity * waveNumber / (density * gravity);
+    const double loadWaveNumber = centralImpulseWaveNumber(*grid);
     // Independent midpoint quadrature of the load work through the layer below the top.
     const auto support = [&](unsigned samples) {
         const double spacing = (grid->sphericalRadiiMeters[3] - grid->sphericalRadiiMeters[2]) / samples;
         double sum = 0.;
         for (unsigned sample = 0; sample < samples; ++sample) {
             const double depth = radius - grid->sphericalRadiiMeters[3] + (sample + 0.5) * spacing;
-            sum += (1. + waveNumber * depth) * std::exp(-waveNumber * depth);
+            sum += (1. + loadWaveNumber * depth) * std::exp(-loadWaveNumber * depth);
         }
         return sum * spacing * acceleration / gravity;
     };
@@ -161,8 +172,8 @@ void checkUplift(int& failures) {
     const double side = 2. * halfAngle * radius;
     const double massPerMeter = 2. * density * side * side * std::atan(projection) / projection;
     auto& buoyancy = state.responses[2 * count + center].buoyancyMetersPerSecondSquared;
-    // With equal viscosity on both sides of the base, compare the
-    // gravity timescale and the viscous branch using the same body force.
+    // With a homogeneous half-space, compare both sides of the gravity
+    // timescale and the viscous branch using the same body force.
     buoyancy = acceleration;
     const double gravityTime = 1. / std::sqrt(gravity * waveNumber);
     const double crossover = density * gravity * gravityTime / (2. * waveNumber);
@@ -196,6 +207,43 @@ void checkUplift(int& failures) {
     requireSimulationCondition(
         failures, state.heights[center] > 0. && measure(state, 0.01 * relaxation) && state.changes[center] < 0.,
         "Removing the light anomaly reverses the transfer at the uplifted peak");
+}
+
+void checkLayerSupport(int& failures) {
+    constexpr unsigned width = 7;
+    const auto grid = world::buildWorldGrid(width, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
+    auto state = surfaceCase(*grid);
+    const auto count = grid->totalCellCount;
+    const auto center = width * width / 2;
+    const auto& radii = grid->sphericalRadiiMeters;
+    // The constant and unloaded layers have k = 0. No pressure drop
+    // remains even though each column has nonzero vertical support.
+    for (unsigned cell = 0; cell < count; ++cell) {
+        state.responses[cell].buoyancyMetersPerSecondSquared = 0.001;
+        state.responses[3 * count + cell].buoyancyMetersPerSecondSquared = -0.002;
+    }
+    const double uniform = (0.001 * (radii[1] - radii[0]) - 0.002 * (radii[4] - radii[3])) / gravity;
+    const auto stationary = [](double mass) {
+        return mass == 0.;
+    };
+    requireSimulationCondition(failures, request(state, 1.e10) && std::ranges::all_of(state.requests, stationary),
+                               "Uniform buoyancy leaves every wall stationary");
+    // Impose a different horizontal scale only in the second layer.
+    // For the impulse use the primitive at both endpoints, away from k = 0.
+    state.responses[count + center].buoyancyMetersPerSecondSquared = 0.003;
+    const double waveNumber = centralImpulseWaveNumber(*grid);
+    const auto remaining = [&](double radius) {
+        const double depth = (grid->planetRadiusMeters - radius) * waveNumber;
+        return (2. + depth) / (std::exp(depth) * waveNumber);
+    };
+    const double extra = 0.003 * (remaining(radii[2]) - remaining(radii[1])) / gravity;
+    requireSimulationCondition(failures, request(state, 1.e10), "Accept independent layer wave numbers");
+    // Allow geometry and exponential rounding through the endpoint difference.
+    const double tolerance = 32. * std::numeric_limits<double>::epsilon() * (uniform + extra);
+    requireSimulationNear(failures, "Three loads at centre", -state.columns[center].excessHeadMeters, uniform + extra,
+                          tolerance, "m");
+    requireSimulationNear(failures, "Unforced neighbour in second layer", -state.columns[center + 1].excessHeadMeters,
+                          uniform, tolerance, "m");
 }
 
 void checkPanels(int& failures, unsigned width) {
@@ -242,8 +290,9 @@ void checkMobility(int& failures) {
         requireSimulationCondition(failures, false, "Rotated seam joins +X and +Z");
         return;
     }
-    state.responses[2 * grid->totalCellCount + second].dynamicViscosityPascalSeconds = 3. * viscosity;
-    state.responses[3 * grid->totalCellCount + second].dynamicViscosityPascalSeconds = 3. * viscosity;
+    for (unsigned layer : {2u, 3u}) {
+        state.responses[layer * grid->totalCellCount + second].dynamicViscosityPascalSeconds = 3. * viscosity;
+    }
     // Endpoints are proportional to (1, ±tan(a), 1). The centres lie a on either side of the seam.
     const double halfAngle = std::numbers::pi / (4. * width);
     const double widthToDistance = std::atan(std::tan(halfAngle) / std::sqrt(2.)) / std::sin(halfAngle);
@@ -377,7 +426,9 @@ void checkLimits(int& failures) {
     requireSimulationCondition(failures, atRest(1.e100), "Level unforced surface stays at rest");
     for (unsigned cell = 0; cell < grid->totalCellCount; ++cell) {
         state.heights[cell] = (cell + cell / grid->panelWidth) % 2 ? 40000. : -40000.;
-        state.responses[3 * grid->totalCellCount + cell].dynamicViscosityPascalSeconds = 1.e-10;
+        for (unsigned layer : {2u, 3u}) {
+            state.responses[layer * grid->totalCellCount + cell].dynamicViscosityPascalSeconds = 1.e-10;
+        }
     }
     requireSimulationCondition(failures, atRest(0.), "Zero duration transfers nothing");
     requireSimulationCondition(failures, measure(state, 1.e100), "Very long molten step");
@@ -414,6 +465,7 @@ int runFreeSurfaceTests() {
     checkCosine(failures, 15);
     checkCosine(failures, 31);
     checkUplift(failures);
+    checkLayerSupport(failures);
     checkPanels(failures, 16);
     checkPanels(failures, 32);
     checkMobility(failures);

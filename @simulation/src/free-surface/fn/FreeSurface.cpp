@@ -1,40 +1,34 @@
 #include "free-surface/fn/FreeSurface.hpp"
 
+#include "buoyancy-load/fn/BuoyancyLoad.hpp"
 #include "free-surface/fn/SurfaceInputs.hpp"
 #include "layered-relaxation/fn/LayeredMode.hpp"
 #include "mantle-circulation/fn/FaceNormalStencil.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <numbers>
 
 namespace derivean::simulation::planet {
 namespace {
 
-// Eksinchol, Rudge & Maclennan (2019), Appendix A, vertical velocity for
-// unit surface speed at depth z is (1 + k z) exp(-k z). Project the body
-// force onto that mode by virtual work. Divide by rho g to express the
-// normal load in metres. The Boussinesq buoyancy already includes gravity.
-double remainingDepthMeters(double depthMeters, double waveNumberPerMeter) {
-    const double scaledDepth = waveNumberPerMeter * depthMeters;
-    return (2. + scaledDepth) * std::exp(-scaledDepth) / waveNumberPerMeter;
-}
-
 bool pressureHeads(const world::WorldGrid& grid, std::span<const MantleResponse> responses,
                    std::span<const double> heightMeters, double gravityMetersPerSecondSquared,
-                   double waveNumberPerMeter, std::span<SurfaceExchange> columns) {
-    const auto& radii = grid.sphericalRadiiMeters;
-    const auto radius = grid.planetRadiusMeters;
-    std::array<double, surfaceLoadLayers> weights{};
-    if (responses.size() != weights.size() * columns.size()) {
+                   std::span<SurfaceExchange> columns) {
+    const auto waveNumbers = buoyancyWaveNumbersPerMeter(grid, responses);
+    if (!waveNumbers) {
         return false;
     }
-    double deeper = remainingDepthMeters(radius - radii.front(), waveNumberPerMeter);
+    // Project the body force onto each layer's mode by virtual work.
+    // The local buoyancy already includes gravity. Divide by surface
+    // gravity to express the normal load in metres.
+    const auto& radii = grid.sphericalRadiiMeters;
+    ColumnValues weights{};
+    static_assert(mantleLayers == surfaceLoadLayers);
     for (unsigned layer = 0; layer < weights.size(); ++layer) {
-        const double shallower = remainingDepthMeters(radius - radii[layer + 1], waveNumberPerMeter);
-        weights[layer] = (shallower - deeper) / gravityMetersPerSecondSquared;
-        deeper = shallower;
+        const double depth = grid.planetRadiusMeters - radii[layer + 1];
+        const double thickness = radii[layer + 1] - radii[layer];
+        weights[layer] = buoyancyDepthMeters(depth, thickness, (*waveNumbers)[layer]) / gravityMetersPerSecondSquared;
     }
     for (std::size_t cell = 0; cell < columns.size(); ++cell) {
         if (!validSurfaceColumn(grid, cell, heightMeters[cell])) {
@@ -45,8 +39,7 @@ bool pressureHeads(const world::WorldGrid& grid, std::span<const MantleResponse>
             const auto& response = responses[layer * columns.size() + cell];
             if (!positiveFinite(response.dynamicViscosityPascalSeconds) ||
                 !positiveFinite(response.densityKilogramsPerCubicMeter) ||
-                !std::isfinite(response.expansivityPerKelvin) ||
-                !std::isfinite(response.buoyancyMetersPerSecondSquared)) {
+                !std::isfinite(response.expansivityPerKelvin)) {
                 return false;
             }
             support += weights[layer] * response.buoyancyMetersPerSecondSquared;
@@ -93,7 +86,6 @@ bool requestSurfaceTransfer(const world::WorldGrid& grid, std::span<const Mantle
                             std::span<double> signedMassKilograms, std::span<double> mobility,
                             std::span<SurfaceExchange> columns) {
     const auto count = grid.totalCellCount;
-    const auto radius = grid.planetRadiusMeters;
     if (!validSurfaceInputs(grid, edges, heightMeters, densityKilogramsPerCubicMeter, columns, signedMassKilograms) ||
         mobility.size() != edges.size() || sharedSurfaceStorage(signedMassKilograms, mobility) ||
         sharedSurfaceStorage(heightMeters, mobility) || !positiveFinite(gravityMetersPerSecondSquared) ||
@@ -101,8 +93,7 @@ bool requestSurfaceTransfer(const world::WorldGrid& grid, std::span<const Mantle
         return false;
     }
 
-    const double waveNumber = grid.panelWidth / radius;
-    return pressureHeads(grid, responses, heightMeters, gravityMetersPerSecondSquared, waveNumber, columns) &&
+    return pressureHeads(grid, responses, heightMeters, gravityMetersPerSecondSquared, columns) &&
            requestNormalTransfer(grid, edges, responses.last(2 * count), NormalStock::Upper,
                                  densityKilogramsPerCubicMeter, gravityMetersPerSecondSquared, seconds, columns,
                                  signedMassKilograms, mobility);
