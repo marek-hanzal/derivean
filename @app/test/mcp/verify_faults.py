@@ -1,4 +1,4 @@
-# 267 lines. One end-to-end fixture follows the same material section through both query paths and a restart.
+# 269 lines. One end-to-end fixture follows the same material section through both query paths and a restart.
 """Follow transported fault sections through a partial checkpoint and the first live pulse."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -19,11 +19,12 @@ SEED = "42"
 SECONDS_PER_YEAR = 31_557_600
 GENERATION_SECONDS = 4_568_000_000 * SECONDS_PER_YEAR
 CHECKPOINT_SECONDS = 100_000 * SECONDS_PER_YEAR
-EARLY_YEARS = (0, 60, 5400, 5520, 5800)
-FIRST_MARKER = 5658
-PERSISTENT_MARKER = 5150
-CROSSING = (4752, 4794, 4836)
-SITES = (FIRST_MARKER, PERSISTENT_MARKER, 5191, *CROSSING)
+EARLY_YEARS = (0, 60, 8400, 8450, 8650)
+FIRST_MARKER = 6504
+PERSISTENT_MARKER = 5308
+CROSSING = (5570, 5571, 5572)
+# The eastern end of the crossing intersects cell 5572 without nucleating there.
+SITES = (FIRST_MARKER, PERSISTENT_MARKER, 5658, 4752, *CROSSING)
 DEPTH_METERS = 10
 
 
@@ -40,7 +41,7 @@ def query(binary, index, *arguments):
 
 def reference_history(binary, destination):
     # One independent history for the opening site. Reuse its final checkpoint for the other rays.
-    targets = [f"{year * SECONDS_PER_YEAR}s" for year in EARLY_YEARS if year != 5520]
+    targets = [f"{year * SECONDS_PER_YEAR}s" for year in EARLY_YEARS if year != 8450]
     epochs = (CHECKPOINT_SECONDS, CHECKPOINT_SECONDS + SECONDS_PER_YEAR, GENERATION_SECONDS)
     targets.extend(f"{epoch}.125s" for epoch in epochs)
     arguments = [argument for target in targets for argument in ("--at", target)]
@@ -161,9 +162,9 @@ def cut(client, state, volume):
 def survey(client, state):
     volumes = {index: probe(client, state, index) for index in SITES}
     faults = {index: volume["faults"] for index, volume in volumes.items()}
-    crossing = [section(marker(faults[index], 4794)) for index in CROSSING]
+    crossing = [section(marker(faults[index], CROSSING[1])) for index in CROSSING]
     assert all(trace == crossing[0] for trace in crossing), (state["elapsedClock"], crossing)
-    cuts = {index: cut(client, state, volumes[index]) for index in (FIRST_MARKER, PERSISTENT_MARKER, 5191)}
+    cuts = {index: cut(client, state, volumes[index]) for index in (FIRST_MARKER, PERSISTENT_MARKER, 5658)}
     return faults, cuts
 
 
@@ -182,14 +183,14 @@ def opening_history(client):
         if year == 60:
             melt = volume["materialProfile"]["silicate"]["meltMassFraction"]
             assert 0 < melt < 1 and volume["silicateStrength"]["shearModulusPascals"] == 0, (year, melt)
-        if year <= 5400:
+        if year <= 8400:
             assert faults["traces"] == [], (year, faults)
         else:
             opened = marker(faults, FIRST_MARKER)
-            assert seconds(opened["firstFailure"]) > 5400 * SECONDS_PER_YEAR
+            assert seconds(opened["firstFailure"]) > 8400 * SECONDS_PER_YEAR
             assert opened["tensileFailure"] and opened["openingMeters"] > 0 and opened["insideOpening"], opened
         # The game alone stops inside the failure interval. Only its completed history must persist.
-        if year != 5520:
+        if year != 8450:
             readings.append((state, faults))
     return readings
 
@@ -247,14 +248,15 @@ def verify_faults(game, simulation, directory):
     assert closed["openingMeters"] == 0 and closed["normalStressPascals"] < 0 and not closed["insideOpening"]
     assert marker(evolved[PERSISTENT_MARKER], PERSISTENT_MARKER)["openingMeters"] > 0
     for index in SITES:
-        before, after = (marker(result[index], index) for result in (saved, evolved))
+        witnessed = CROSSING[1] if index == CROSSING[2] else index
+        before, after = (marker(result[index], witnessed) for result in (saved, evolved))
         assert before["firstFailure"] == after["firstFailure"] and before["originMeters"] != after["originMeters"]
         assert before["axes"][2] != after["axes"][2] and before["axes"][0] != after["axes"][0], index
         assert after["accumulatedSlipMeters"] > before["accumulatedSlipMeters"], index
     onset = float(seconds(first["firstFailure"]) / SECONDS_PER_YEAR)
     print(f"Seed {SEED}, marker {FIRST_MARKER} first failed at {onset:.3f} years, "
           f"{opened['openingMeters']:.6f} m open at 100,000 years + 0.125 s, closed at generation end + 0.125 s. "
-          f"Marker 5191 slipped {marker(evolved[5191], 5191)['accumulatedSlipMeters']:.6f} m. "
+          f"Marker 5658 slipped {marker(evolved[5658], 5658)['accumulatedSlipMeters']:.6f} m. "
           f"Sections, crossing {CROSSING}, restart, continuation and command-line readings agree.")
 
 
