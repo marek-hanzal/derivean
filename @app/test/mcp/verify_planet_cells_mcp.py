@@ -203,8 +203,9 @@ def verify_planet_cells_and_snapshot_identity(binary, *, solar_day=False):
             # The reference sphere and its incoming sunlight are shared. Stocks belong to the seed.
             for field in ("planetRadiusMeters", "outerRadiusMeters", "totalSurfaceAreaSquareMeters", "sun"):
                 assert reset[field] == initial[field], field
+            stock_fields = ("materialProfile", "voxel", "silicateStrength", "shellThicknessMeters")
             for field, value in initial["probedCell"].items():
-                if field not in ("materialProfile", "voxel") or seed == initial["seed"]:
+                if field not in stock_fields or seed == initial["seed"]:
                     assert reset["probedCell"][field] == value, field
             readings = read_seed_profiles(client, reset, reverse=seed in profiles)
             if seed in profiles:

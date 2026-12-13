@@ -5,6 +5,7 @@ import math
 from verify_planet_material_mcp import (BOTTOM_SILICATE_PLANE, DENSITY, DEVIATION_FIELD, MAXIMUM_HEIGHT_METERS,
                                         TOP_SILICATE_PLANE, balance_counts, sector_volume, signed_count,
                                         verify_hydrostatics, verify_material_profile, verify_voxel_material)
+from verify_silicate_strength import verify_strength
 
 ORIGIN = {"epochSeconds": 0, "localSeconds": 0}
 
@@ -86,6 +87,7 @@ def verify_cell_profiles(cell, depth, probe=None):
     assert volume["depthMeters"] == depth, (volume["depthMeters"], depth)
     verify_material_profile(volume, cell["areaSquareMeters"], initial=cell["observedClock"] == ORIGIN)
     verify_hydrostatics(volume["hydrostatics"], depth)
+    verify_strength(volume, probe)
     verify_mantle_flow(cell)
     # The CLI exposes the column height inside the volume. MCP also publishes it in cell summaries.
     if "worldRunIdentifier" in cell:
@@ -163,7 +165,8 @@ def verify_inventory_evolution(before, after):
         touches_surface = True
 
     def stable(volume):
-        result = {key: value for key, value in volume.items() if key not in ("mantleFlow", "surfaceHeightMeters")}
+        changing = ("mantleFlow", "surfaceHeightMeters", "silicateStrength", "shellThicknessMeters")
+        result = {key: value for key, value in volume.items() if key not in changing}
         profile = result["materialProfile"].copy()
         voxel = result["voxel"].copy()
         if crosses:

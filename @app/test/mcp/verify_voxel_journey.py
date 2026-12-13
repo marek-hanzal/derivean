@@ -6,9 +6,10 @@ import subprocess
 import sys
 import tempfile
 
-from mcp_client import discover, open_game
+from mcp_client import connected, discover, game_process, open_game
 from verify_checkpoint_mcp import SITES, compare, save
 from verify_planet_geometry_mcp import verify_intersection
+from verify_shell_mcp import verify_shell_views
 from verify_surface_mcp import verify_player_ground
 from verify_thermal_evolution import (verify_cell_profiles, verify_inventory_evolution, verify_surface_cooling,
                                       verify_thermal_budget)
@@ -48,9 +49,16 @@ def verify_case(game, simulation, path, seed, sites):
     def observe_sites(client, state):
         verify_thermal_budget(state["thermalBudget"])
         verify_player_ground(client, state)
-        return [observe(client, state, site) for site in sites]
+        cells = [observe(client, state, site) for site in sites]
+        thicknesses = {}
+        for cell in cells:
+            thickness = cell["volume"]["shellThicknessMeters"]
+            expected = thicknesses.setdefault(cell["cellIndex"], thickness)
+            assert thickness == expected, (cell["cellIndex"], state["elapsedClock"], thickness, expected, "m")
+        return cells
 
-    with open_game(game, "--generation-inspector", "--seed", seed, "--save-checkpoint", path) as client:
+    with (game_process(game, "--generation-inspector", "--seed", seed, "--save-checkpoint", path) as (_, endpoint),
+          connected(endpoint) as client):
         discover(client)
         start = client.call("game_get_state")
         # Format exact decimal CLI arguments even when the game serializes the epoch as a double.
@@ -71,6 +79,7 @@ def verify_case(game, simulation, path, seed, sites):
             verify_inventory_evolution(before, saved)
             verify_inventory_evolution(saved, after)
         verify_surface_cooling(initial[0], complete[0])
+        verify_shell_views(client, final, endpoint.parent)
 
     # Compute each long CLI trajectory once. Every subsequent probe reads its independently saved stocks,
     # including the final on-grid and sub-voxel observations of the uninterrupted CLI run.

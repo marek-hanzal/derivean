@@ -2,6 +2,7 @@
 
 from mcp_client import discover, open_game
 from verify_planet_material_mcp import COOLING_DEPTH_METERS
+from verify_shell_mcp import verify_shell_cooling
 from verify_surface_mcp import verify_player_ground, verify_surface_extremes
 from verify_surface_visit_mcp import verify_surface_visits, verify_visit_schema
 from verify_thermal_evolution import (verify_cell_profiles, verify_inventory_evolution, verify_stock_change,
@@ -63,8 +64,9 @@ def verify_planet_generation_boundary(binary, *, evolve=True):
         assert direct["sun"]["directionUnit"] != origin["sun"]["directionUnit"]
         assert direct["moon"]["earthCenteredPositionMeters"] != origin["moon"]["earthCenteredPositionMeters"]
         previous = read_sites(client.call("game_reset"))
+        cold = verify_shell_cooling(client, step)
         # A scalar binary64 cannot distinguish adjacent seconds at this epoch.
-        step(generation_end - 32)
+        step(generation_end - 32 - cold["elapsedSeconds"])
         before = step(31)
         assert before["phase"] == "generation" and before["generationProgressFraction"] < 1
         assert before["elapsedClock"] == {"epochSeconds": generation_end - 32, "localSeconds": 31}
