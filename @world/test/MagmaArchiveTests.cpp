@@ -8,6 +8,8 @@
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <limits>
@@ -36,6 +38,17 @@ MaterialInventory makeInventoryWithMagma() {
     magma.outlets = {{1, 4, grid->cellDirections[1], -3.25, .75, {mass - 3, energy - 5}},
                      {5, 6, grid->cellDirections[5], 8., 1., {13, 17}},
                      {1, 4, grid->cellDirections[1], -2.5, .25, {3, 5}}};
+    // Cell 5 retains just 13 mass and 17 energy counts at the outlet.
+    magma.assimilated = {2, 3};
+    magma.lava.push_back({.markerIndex = 6,
+                          .pulses = 2,
+                          .delivered = {mass - 15, energy - 20},
+                          .emittedEnergy = 7,
+                          .conductedEnergy = 9,
+                          .floorMass = mass - 28,
+                          .roofMass = 5,
+                          .gapVolumeCubicMeters = 2.75,
+                          .stationMass = {8}});
     return inventory;
 }
 
@@ -63,10 +76,13 @@ void checkOpening(int& failures, const MagmaInventory& magma) {
                  outlet.direction.coordinateZ, outlet.heightMeters, outlet.widthMeters, outlet.liquid.mass,
                  outlet.liquid.internalEnergy);
     }
-    requireSimulationCondition(failures,
-                               packed.bytes == expected.bytes &&
-                                   packed.bytes.size() == 16 + 64 * magma.byCell.size() + 80 * magma.outlets.size(),
-                               "Two counts, four exact quantities per cell and packed batches without padding");
+    const auto outletEnd = expected.bytes.size();
+    expected(std::size_t{1}, std::uint32_t{6}, std::uint64_t{2}, mass - 15, energy - 20, QuantityCount{7},
+             QuantityCount{9}, mass - 28, QuantityCount{5}, 2.75, std::array<std::uint8_t, 10>{1}, QuantityCount{8},
+             QuantityCount{2}, QuantityCount{3});
+    const auto expectedBytes = 56 + 64 * magma.byCell.size() + 80 * magma.outlets.size() + 142;
+    requireSimulationCondition(failures, packed.bytes == expected.bytes && packed.bytes.size() == expectedBytes,
+                               "Three counts, packed budgets, outlets and a deposit with one occupied station");
     MagmaInventory restored;
     const auto unpack = [&](const auto& bytes) {
         archive::Decoder decoder{bytes};
@@ -79,7 +95,8 @@ void checkOpening(int& failures, const MagmaInventory& magma) {
     const MagmaInventory initial;
     archive::magmaFields(empty, initial);
     unpack(empty.bytes);
-    requireSimulationCondition(failures, restored == initial, "Empty opening clears both vectors on reuse");
+    requireSimulationCondition(failures, restored == initial,
+                               "Empty opening clears all three vectors and assimilation on reuse");
     const auto reject = [&](std::string_view message, const char* description) {
         requireSimulationCondition(failures,
                                    rejects(message,
@@ -89,7 +106,7 @@ void checkOpening(int& failures, const MagmaInventory& magma) {
                                    description);
         packed.bytes.clear();
     };
-    packed.bytes.pop_back();
+    packed.bytes.resize(outletEnd - 1);
     reject("Incomplete checkpoint magma outlets", "A truncated final outlet cannot be decoded");
     packed(std::size_t{1}, QuantityCount{}, QuantityCount{}, QuantityCount{}, QuantityCount{},
            std::numeric_limits<std::size_t>::max());
@@ -102,23 +119,34 @@ void checkOpening(int& failures, const MagmaInventory& magma) {
     reject("Missing checkpoint magma accounts", "An empty opening has no batches");
 }
 
-// Rewrite a valid section and its damage check so the reader must verify the
-// layout revision or the aggregate claim against the actual stored plane.
-void changeCheckpoint(const std::filesystem::path& path, bool oldLayout) {
+enum class Damage { OldLayout, MissingHeat, ShortHost };
+
+// Recompute the section checksum so only the layout, global accounting or host check can reject the change.
+void changeCheckpoint(const std::filesystem::path& path, Damage damage) {
     archive::PendingFile output(path);
     archive::CheckpointFile source(path);
     std::uint64_t position{};
     auto metadata = source.read(position);
-    if (oldLayout) {
+    if (damage == Damage::OldLayout) {
         archive::Decoder reader{metadata};
         std::string signature;
         reader(signature);
         archive::Encoder header;
-        header(signature, std::uint32_t{8});
+        header(signature, std::uint32_t{9});
         std::ranges::copy(header.bytes, metadata.begin());
+    } else if (damage == Damage::MissingHeat) {
+        const auto inventory = makeInventoryWithMagma();
+        archive::Encoder original;
+        archive::magmaFields(original, inventory.magma);
+        const auto location = std::ranges::search(metadata, original.bytes);
+        if (location.empty()) {
+            throw std::runtime_error("Missing magma in archived inventory");
+        }
+        // The last signed word is the assimilated energy. Reduce three counts to two.
+        location[location.size() - sizeof(QuantityCount)] ^= std::byte{1};
     }
     output.append(metadata);
-    if (!oldLayout) {
+    if (damage == Damage::ShortHost) {
         const auto bytes = source.read(position);
         archive::Decoder plane{bytes};
         std::pair<std::uint32_t, std::uint32_t> key;
@@ -162,7 +190,7 @@ int runMagmaArchiveTests() {
     const auto [loaded, bytes] = load();
     requireSimulationCondition(
         failures, loaded.magma == inventory.magma && saved->magma == inventory.magma && bytes == continuation,
-        "Cold and rebound snapshots preserve the cumulative budgets and three ordered outlets");
+        "Cold and rebound snapshots preserve budgets, ordered outlets and the frozen deposit");
     evictStoredBlocks(loaded);
     const auto& grid = *loaded.grid;
     const auto host = columnAddress(grid, grid.transitionIntervals + 3, 1);
@@ -180,13 +208,17 @@ int runMagmaArchiveTests() {
                                        }) &&
                                    load().first.magma == inventory.magma,
                                "A combined overdraft cannot replace the last valid checkpoint");
-    changeCheckpoint(path, false);
+    changeCheckpoint(path, Damage::ShortHost);
     requireSimulationCondition(failures, rejects("Invalid checkpoint magma", load),
                                "Reject a checksummed host short by one energy count after loading its plane");
     saveInventory(path, inventory);
-    changeCheckpoint(path, true);
+    changeCheckpoint(path, Damage::MissingHeat);
+    requireSimulationCondition(failures, rejects("Invalid checkpoint magma", load),
+                               "A fresh checksum cannot hide one missing count of assimilated energy");
+    saveInventory(path, inventory);
+    changeCheckpoint(path, Damage::OldLayout);
     requireSimulationCondition(failures, rejects("Unsupported world checkpoint", load),
-                               "Reject layout 8 before reading magma fields");
+                               "Reject layout 9 before reading lava fields");
     std::filesystem::remove(path);
     return failures;
 }

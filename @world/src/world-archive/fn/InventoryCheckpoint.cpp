@@ -15,7 +15,7 @@ using namespace archive;
 
 // Layout, accounting and spatial reconstruction are independently versioned.
 constexpr std::array<std::uint32_t, 7> format{
-    9, 2, 5, massFractionBits, internalEnergyFractionBits, momentumFractionBits, maximumRefinements};
+    10, 2, 6, massFractionBits, internalEnergyFractionBits, momentumFractionBits, maximumRefinements};
 constexpr std::string_view signature = "DeRivean world";
 
 std::vector<std::size_t> resolveCatalog(const MaterialInventory& inventory,
