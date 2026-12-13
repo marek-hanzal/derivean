@@ -31,10 +31,12 @@ struct MantleFlow {
     std::vector<world::QuantityCount> closedIntervalSurfaceMassCounts;
     std::shared_ptr<const std::vector<double>> loopRatesCubicMetersPerSecond;
     std::shared_ptr<const std::vector<double>> upperResistancePascalsPerVolumeRate;
-    // One signed balance per shared face in MantleNetwork order. The free
-    // surface contribution is already included in the net top lateral flux.
+    // One signed balance per shared face in MantleNetwork order. Both
+    // adjustments below are already included in their layer's net flux.
     std::vector<world::MaterialBalance> transfers;
+    std::vector<world::QuantityCount> basalTransfers;
     std::vector<world::QuantityCount> surfaceTransfers;
+    std::vector<double> openingBasalDisplacementsMeters;
     std::vector<double> openingHeightsMeters;
     std::shared_ptr<const std::vector<double>> conductanceWattsPerKelvin;
     std::shared_ptr<const FaultState> openingFaults;

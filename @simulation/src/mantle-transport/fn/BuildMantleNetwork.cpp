@@ -8,6 +8,7 @@
 #include "world-face/fn/FaceParts.hpp"
 #include "world-grid/fn/Panel.hpp"
 
+#include <cmath>
 #include <numeric>
 
 namespace derivean::simulation::planet {
@@ -19,28 +20,44 @@ std::shared_ptr<const MantleNetwork> buildMantleNetwork(const world::WorldGrid& 
         return {};
     }
     const auto width = grid.totalCellCount;
+    constexpr double basalRadiusMeters = referenceRadiiMeters[mantleLayers - 1];
+    // Hemingway & Matsuyama (2017), section 2.3. Use gravity at each
+    // undeformed interface and density inside the shell below it.
+    const auto basal = sampleHydrostaticProfile(profile, basalRadiusMeters);
     const auto surface = sampleHydrostaticProfile(profile, grid.planetRadiusMeters);
-    const auto rock = sampleHydrostaticProfile(
-        profile, std::midpoint(referenceRadiiMeters[mantleLayers - 1], grid.planetRadiusMeters));
-    if (!surface || !rock || !(rock->referenceDensityKilogramsPerCubicMeter > 0.) ||
-        !(surface->gravityMetersPerSecondSquared > 0.)) {
+    const auto lowerRock =
+        sampleHydrostaticProfile(profile, std::midpoint(referenceRadiiMeters[mantleLayers - 2], basalRadiusMeters));
+    const auto upperRock = sampleHydrostaticProfile(profile, std::midpoint(basalRadiusMeters, grid.planetRadiusMeters));
+    const auto positive = [](double value) {
+        return value > 0. && std::isfinite(value);
+    };
+    if (!basal || !surface || !lowerRock || !upperRock || !positive(basal->gravityMetersPerSecondSquared) ||
+        !positive(surface->gravityMetersPerSecondSquared) ||
+        !positive(lowerRock->referenceDensityKilogramsPerCubicMeter) ||
+        !positive(upperRock->referenceDensityKilogramsPerCubicMeter)) {
         return {};
     }
     auto network = std::make_shared<MantleNetwork>();
-    network->densityKilogramsPerCubicMeter = rock->referenceDensityKilogramsPerCubicMeter;
+    network->basalDensityKilogramsPerCubicMeter = lowerRock->referenceDensityKilogramsPerCubicMeter;
+    network->basalGravityMetersPerSecondSquared = basal->gravityMetersPerSecondSquared;
+    network->densityKilogramsPerCubicMeter = upperRock->referenceDensityKilogramsPerCubicMeter;
     network->gravityMetersPerSecondSquared = surface->gravityMetersPerSecondSquared;
     // Reproduce assembly's integer prefixes even on a cold restore. Subtract
     // them before projecting the small mass anomaly to floating point.
+    const auto surfacePlane = grid.transitionIntervals + mantleLayers - 1;
+    network->referenceBasalMassCounts.resize(width);
     network->referenceSurfaceMassCounts.resize(width);
     const auto remember = [&](const world::VolumeAddress& address,
                               std::span<const world::MaterialContribution> contributions) {
         const auto [column, row, plane] = address.root;
-        if (address.block != world::centerBlock && plane == grid.transitionIntervals + mantleLayers - 1) {
+        if (address.block != world::centerBlock && (plane == surfacePlane - 1 || plane == surfacePlane)) {
             if (contributions.size() != 1) {
                 return false;
             }
             const auto cell = world::surfaceIndex(grid.panelWidth, address.block, column, row);
-            network->referenceSurfaceMassCounts[cell] = contributions.front().portion.balance.mass;
+            auto& reference =
+                plane == surfacePlane ? network->referenceSurfaceMassCounts : network->referenceBasalMassCounts;
+            reference[cell] = contributions.front().portion.balance.mass;
         }
         return true;
     };

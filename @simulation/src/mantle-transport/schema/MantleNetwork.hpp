@@ -19,8 +19,12 @@ struct MantleNetwork {
     std::vector<MantleEdge> edges;
     std::vector<std::array<std::uint32_t, 4>> edgeBySide;
     std::vector<world::StockEdge> faces;
+    std::vector<world::QuantityCount> referenceBasalMassCounts;
     std::vector<world::QuantityCount> referenceSurfaceMassCounts;
     std::shared_ptr<const MantleCirculationGeometry> circulation;
+    double basalDensityKilogramsPerCubicMeter{};
+    double basalGravityMetersPerSecondSquared{};
+    // Closed loops use the upper density as their common volume reference.
     double densityKilogramsPerCubicMeter{};
     double gravityMetersPerSecondSquared{};
     std::shared_ptr<const SurfaceStrainGeometry> strain;
