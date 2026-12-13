@@ -164,8 +164,9 @@ def verify_plates(game, simulation):
                 continue
             deep = readings[PARTIAL_MELT_DEPTH_METERS][-1]
             verify_depths(client, state, deep, readings[BASAL_DEPTH_METERS][-1])
-            # Include the cell one row back from the corner for a connected pair across a seam.
-            sites = deep, probe(client, state, width - 1), probe(client, state, index - width)
+            # Follow both the connected corner and the end of its plate along the seam.
+            sites = (deep, probe(client, state, width - 1), probe(client, state, index - width),
+                     probe(client, state, index - 3))
             for cell in sites:
                 for side, neighbor in enumerate(cell["neighbors"]):
                     verify_contact(cell, side, probe(client, state, neighbor["cellIndex"]))
