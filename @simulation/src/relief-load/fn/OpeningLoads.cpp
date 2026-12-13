@@ -7,12 +7,47 @@
 #include "relief-potential/fn/ReliefPotential.hpp"
 #include "silicate-strength/constant/StrengthReference.hpp"
 #include "silicate-strength/fn/CrystalContactFractions.hpp"
+#include "world-face/fn/FaceParts.hpp"
+#include "world-time/fn/ExactSum.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 namespace derivean::simulation::planet {
+namespace {
+
+// Use the two pending load slots for a signed force and its rounding residual.
+// TwoSum (Knuth, credits.md) retains a weak contact between opposing large ones.
+bool collectThrustForces(const world::WorldGrid& grid, std::span<const world::Underthrust> contacts,
+                         std::span<std::array<double, 2>> forcesNewtons) {
+    std::ranges::fill(forcesNewtons, std::array<double, 2>{});
+    const auto add = [&](std::uint32_t cell, double newtons) {
+        auto& [force, remainder] = forcesNewtons[cell];
+        const auto [sum, residual] = world::exactSum(force, newtons);
+        force = sum;
+        remainder += residual;
+    };
+    unsigned nextFace{};
+    for (const auto& contact : contacts) {
+        const auto host = contact.hostCellIndex;
+        const auto source = contact.sourceCellIndex;
+        const auto side = contact.hostSide;
+        const double force = contact.normalForceNewtons;
+        if (host >= grid.totalCellCount || source >= grid.totalCellCount || side >= 4 || 4 * host + side < nextFace ||
+            source != world::surfaceNeighbors(grid, host)[side] || contact.massCounts <= 0 ||
+            !positiveFinite(contact.footprintSquareMeters) || force < 0. || !std::isfinite(force)) {
+            return false;
+        }
+        nextFace = 4 * host + side + 1;
+        add(source, -force);
+        add(host, force);
+    }
+    return true;
+}
+
+} // namespace
 
 bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& reference, const SilicateColumnState& columns,
                   std::span<const MantleResponse> responses, const BuoyancySpectrum& spectrum,
@@ -23,7 +58,9 @@ bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& referenc
     constexpr auto upper = mantleLayers - 1;
     const auto waveNumbers = buoyancyWaveNumbersPerMeter(grid, responses);
     if (!waveNumbers || columns.meltMassFraction.size() != responses.size() || exchange.size() != count ||
-        (!sections.empty() && sections.size() != count) || !spectrum.factors) {
+        columns.heightMeters.size() != count || columns.basalDisplacementsMeters.size() != count ||
+        grid.sphericalRadiiMeters.size() != mantleLayers + 2 || (!sections.empty() && sections.size() != count) ||
+        !spectrum.factors) {
         return false;
     }
     const auto connection = [&](std::size_t cell) {
@@ -49,6 +86,10 @@ bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& referenc
         return false;
     }
     workspace.reliefLoads.resize(count);
+    const bool hasThrust = !workspace.underthrusts.empty();
+    if (hasThrust && !collectThrustForces(grid, workspace.underthrusts, workspace.reliefLoads)) {
+        return false;
+    }
     const auto& radii = grid.sphericalRadiiMeters;
     const auto gravity = reference.surfaceGravityMetersPerSecondSquared;
     const double surfaceWeight = reference.surfaceDensityKilogramsPerCubicMeter * gravity;
@@ -134,6 +175,12 @@ bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& referenc
         const double connected = connection(cell);
         surfaceForce = std::lerp(fluidSupport, surfaceForce, connected);
         basalForce *= connected;
+        if (hasThrust) {
+            // Contact area is already integrated. Apply the reaction only at
+            // the surface, in Pa over each column's own reference area.
+            const auto [force, remainder] = workspace.reliefLoads[cell];
+            surfaceForce += (force + remainder) / grid.cellAreasSquareMeters[cell];
+        }
         const double upperSupport = surfaceForce / surfaceWeight;
         const double totalSupport = (surfaceForce + basalForce) / surfaceWeight;
         const double basalLoad = basalWeight * openingBase - basalForce;
