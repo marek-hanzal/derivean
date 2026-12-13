@@ -79,7 +79,8 @@ inline std::optional<FaultLoading> surfaceContactLoading(const world::WorldGrid&
                         length,
                         seconds,
                         strength,
-                        0.};
+                        0.,
+                        2.};
 }
 
 } // namespace derivean::simulation::planet

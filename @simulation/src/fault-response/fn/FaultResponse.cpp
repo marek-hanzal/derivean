@@ -17,6 +17,7 @@ bool validLoading(const FaultLoading& loading) noexcept {
            std::isfinite(loading.verticalDisplacementMeters) && loading.sampleLengthMeters > 0. &&
            std::isfinite(loading.sampleLengthMeters) && loading.durationSeconds > 0. &&
            std::isfinite(loading.durationSeconds) && loading.confinementPascals >= 0. &&
+           loading.strikeShearFactor > 0. && std::isfinite(loading.strikeShearFactor) &&
            std::isfinite(loading.confinementPascals) && strength.dynamicViscosityPascalSeconds > 0. &&
            std::isfinite(strength.dynamicViscosityPascalSeconds) && strength.shearModulusPascals >= 0. &&
            std::isfinite(normalModulusPascals(strength)) && strength.tensileStrengthPascals >= 0. &&

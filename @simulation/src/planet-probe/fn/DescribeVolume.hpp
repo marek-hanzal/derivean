@@ -100,7 +100,7 @@ namespace derivean::simulation::planet {
                           {"materialProfile", std::move(profile)}};
     if (materials.faultSurvey) {
         volume["faults"] = describeFaults(*materials.faultSurvey, grid.totalCellCount, column, cube.centerMeters,
-                                          depthMeters + surfaceHeightMeters);
+                                          depthMeters, surfaceHeightMeters);
     }
     if (materials.hydrostaticProfile) {
         const auto hydrostatics = sampleHydrostaticProfile(*materials.hydrostaticProfile, radiusMeters);

@@ -14,6 +14,10 @@ struct FaultLoading {
     double durationSeconds{};
     SilicateStrength strength{};
     double confinementPascals{};
+    // Engineering shear per unit strike displacement divided by gauge length.
+    // A simple direct shear test supplies the whole gradient. In a corotating
+    // tangent patch the reciprocal derivative contributes an equal half.
+    double strikeShearFactor{1.};
 };
 
 } // namespace derivean::simulation::planet

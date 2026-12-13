@@ -40,6 +40,40 @@ void checkParallelStrips(int& failures) {
                           2.e-15, "m");
 }
 
+void checkSurfaceShear(int& failures) {
+    const auto grid = world::buildWorldGrid(4, std::array{1.e6, 2.e6}, 1.e6);
+    const auto sample = planet::silicateThermalState(300000., 0.).value();
+    const auto strength = planet::silicateStrength(sample, 0., 1.).value();
+    const world::Vector3Double up{1., 0., 0.};
+    const world::Vector3Double normal{0., 1., 0.};
+    const planet::FaultMarker marker{.direction = up, .normal = normal, .lengthMeters = 100.};
+    const auto cell = world::locateSurfaceCell(*grid, up);
+    planet::FaultWorkspace workspace;
+    workspace.temperatureChangeKelvin.assign(grid->totalCellCount, 0.);
+    workspace.strength.assign(grid->totalCellCount, strength);
+    workspace.motion.resize(grid->totalCellCount);
+    workspace.motion[cell] = {.up = up, .east = normal, .north = {0., 0., 1.}, .eastNorthStrain = 6.e-5};
+    const auto loading = planet::surfaceContactLoading(*grid, workspace, marker, cell, 1.).value();
+    const auto sheared = planet::advanceFaultResponse({}, loading).value();
+    // In-plane simple shear of 0.12 mm/m contains equal spin and symmetric
+    // contributions. Stress uses both reciprocal gradients, slip removes spin.
+    requireSimulationNear(failures, "G times engineering shear at 300 K for 1 s", sheared.trialShearStressPascals,
+                          3504000., 1.e-5, "Pa");
+    requireSimulationCondition(failures,
+                               sheared.shearFailure && !sheared.tensileFailure && sheared.response.openingMeters == 0.,
+                               "Trial shear exceeds 2.5 MPa without dilatation");
+    requireSimulationNear(failures, "A 100 m corotating sample slips by the physical jump",
+                          sheared.response.strikeSlipMeters, 0.006, 1.e-14, "m");
+
+    workspace.motion[cell].eastNorthStrain = 0.;
+    workspace.motion[cell].heightChangeGradient = {0., 0.00006, 0.};
+    const auto tilt = planet::surfaceContactLoading(*grid, workspace, marker, cell, 1.).value();
+    const auto lifted = planet::advanceFaultResponse({}, tilt).value();
+    requireSimulationNear(failures, "Uplift has no reciprocal radial shear term", lifted.trialShearStressPascals,
+                          1752000., 1.e-5, "Pa");
+    requireSimulationCondition(failures, !lifted.response.fractured, "Uplift of 6 mm per 100 m stays bonded");
+}
+
 void checkMaterialFrame(int& failures) {
     const auto grid = world::buildWorldGrid(4, std::array{1.e6, 2.e6}, 1.e6);
     planet::FaultState initial;
@@ -121,6 +155,7 @@ void checkMaterialFrame(int& failures) {
 int runFaultHistoryTests() {
     int failures{};
     checkParallelStrips(failures);
+    checkSurfaceShear(failures);
     checkMaterialFrame(failures);
     return failures;
 }

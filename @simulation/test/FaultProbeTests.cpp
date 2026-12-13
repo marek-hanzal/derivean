@@ -1,4 +1,4 @@
-// 284 lines. One shared planet fixture checks the fault probe from material ownership to displaced wall rays.
+// 294 lines. One shared planet fixture checks the fault probe from material ownership to displaced wall rays.
 #include "SimulationTestSupport.hpp"
 #include "fault-survey/fn/IndexFaults.hpp"
 #include "fault-survey/schema/FaultSurvey.hpp"
@@ -17,7 +17,7 @@ namespace {
 
 void checkInvalidRays(int& failures, const planet::FaultSurvey& survey, std::uint32_t cell) {
     const auto unavailable = [&](world::Vector3Double point, double depth = 1.) {
-        return planet::describeFaults(survey, survey.tracesByCell.size(), cell, point, depth).is_null();
+        return planet::describeFaults(survey, survey.tracesByCell.size(), cell, point, depth, 0.).is_null();
     };
     if (!survey.tracesByCell.at(cell).empty()) {
         requireSimulationCondition(failures,
@@ -232,6 +232,16 @@ void checkSeam(int& failures, const planet::PlanetMaterials& source) {
                                        !inside(100000., sign * (halfOpening + .01)),
                                    "At 100 km the surface rays resolve one centimetre on either side of each wall");
     }
+    // Seed 42, marker 3661 at 4.568 Gyr. Restoring local depth after
+    // subtraction can round a selected endpoint out of the closed interval.
+    inventory->surfaceDisplacementsMeters.at(first) = 2.3343733063200727;
+    survey->traces.front().depthMeters = 25.193050027789138;
+    constexpr double base = 22.858676721469067;
+    const auto at = [&](double depth) {
+        return probe(before, depth).at("atDepth").get<bool>();
+    };
+    requireSimulationCondition(failures, at(std::nextafter(base, 0.)) && at(base) && !at(std::nextafter(base, 30.)),
+                               "Select the exact base and distinguish adjacent depths");
 }
 
 void checkUnavailableSupport(int& failures, const planet::PlanetMaterials& source) {

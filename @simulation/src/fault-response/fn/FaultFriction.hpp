@@ -22,9 +22,14 @@ inline void projectShear(FaultResponseStep& step, const FaultLoading& loading, d
     const double magnitude = shearStrain(response);
     const double retained = limitPascals / loading.strength.shearModulusPascals;
     const double slip = (magnitude - retained) * loading.sampleLengthMeters * slipMultiplier;
-    step.releasedEnergyJoulesPerSquareMeter += averagePascals * slip;
-    response.strikeSlipMeters += slip * (response.elasticStrikeStrain / magnitude);
-    response.verticalSlipMeters += slip * (response.elasticVerticalStrain / magnitude);
+    // Undo the strain conversion to recover the actual jump. Work uses
+    // the projection of that jump onto the common shear traction direction.
+    const auto strike = response.elasticStrikeStrain / magnitude;
+    const auto vertical = response.elasticVerticalStrain / magnitude;
+    const auto projectedDistance = slip * (strike * strike / loading.strikeShearFactor + vertical * vertical);
+    step.releasedEnergyJoulesPerSquareMeter += averagePascals * projectedDistance;
+    response.strikeSlipMeters += (slip * strike) / loading.strikeShearFactor;
+    response.verticalSlipMeters += slip * vertical;
     response.elasticStrikeStrain *= retained / magnitude;
     response.elasticVerticalStrain *= retained / magnitude;
 }

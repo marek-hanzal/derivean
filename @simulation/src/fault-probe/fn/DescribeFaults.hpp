@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fault-survey/fn/FaultDepth.hpp"
 #include "fault-survey/schema/FaultSurvey.hpp"
 #include "planet-probe/fn/DescribeFrame.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -16,7 +17,8 @@
 namespace derivean::simulation::planet {
 
 [[nodiscard]] inline nlohmann::json describeFaultTrace(const FaultTrace& trace, world::Vector3Double pointMeters,
-                                                       double depthBelowSurfaceMeters) {
+                                                       double depthMeters, double surfaceHeightMeters) {
+    const double depthBelowSurfaceMeters = depthMeters + surfaceHeightMeters;
     const world::FaultSection section{.frame = trace.frame,
                                       .lengthMeters = trace.lengthMeters,
                                       .depthMeters = trace.depthMeters,
@@ -64,7 +66,7 @@ namespace derivean::simulation::planet {
             {"verticalStressPascals", trace.verticalStressPascals},
             {"tensileFailure", trace.tensileFailure},
             {"shearFailure", trace.shearFailure},
-            {"atDepth", depthBelowSurfaceMeters >= 0. && depthBelowSurfaceMeters <= trace.depthMeters},
+            {"atDepth", intersectsFaultDepth(trace, depthMeters, surfaceHeightMeters)},
             {"insideOpening", clearance->insideOpening},
             {"signedPlaneDistanceMeters", world::localPosition(section.frame, *tangentPoint).coordinateX}};
 }
@@ -73,7 +75,8 @@ namespace derivean::simulation::planet {
 // An unavailable local index must never masquerade as an intact column.
 [[nodiscard]] inline nlohmann::json describeFaults(const FaultSurvey& survey, std::uint32_t totalCellCount,
                                                    std::uint32_t cellIndex, world::Vector3Double pointMeters,
-                                                   double depthBelowSurfaceMeters) {
+                                                   double depthMeters, double surfaceHeightMeters) {
+    const double depthBelowSurfaceMeters = depthMeters + surfaceHeightMeters;
     if (survey.tracesByCell.size() != totalCellCount || cellIndex >= totalCellCount ||
         !std::isfinite(depthBelowSurfaceMeters) || !std::isnormal(world::computeVectorLengthSquared(pointMeters))) {
         return nullptr;
@@ -83,7 +86,7 @@ namespace derivean::simulation::planet {
         if (index >= survey.traces.size() || survey.traces[index].cellIndex >= totalCellCount) {
             return nullptr;
         }
-        auto reading = describeFaultTrace(survey.traces[index], pointMeters, depthBelowSurfaceMeters);
+        auto reading = describeFaultTrace(survey.traces[index], pointMeters, depthMeters, surfaceHeightMeters);
         if (reading.is_null()) {
             return nullptr;
         }

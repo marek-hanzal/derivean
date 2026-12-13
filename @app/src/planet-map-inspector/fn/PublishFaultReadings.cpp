@@ -1,6 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "fault-map/fn/FaultAppearance.hpp"
+#include "fault-survey/fn/FaultDepth.hpp"
 #include "planet-map-inspector/fn/PublishMaterialLegend.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 #include "world-vector/fn/GeographicTangents.hpp"
@@ -90,9 +91,7 @@ void DiagnosticHud::publishFaultReadings(const render::world::PlanetSurfaceMap& 
             return;
         }
         const auto& trace = survey.traces[index];
-        // Compare in reference coordinates so selecting either exact endpoint
-        // does not round the depth back outside an inclusive section.
-        const bool intersects = map.volumeDepthMeters >= -height && map.volumeDepthMeters <= trace.depthMeters - height;
+        const bool intersects = simulation::planet::intersectsFaultDepth(trace, map.volumeDepthMeters, height);
         count += intersects;
         sections += describeSection(trace, intersects);
     }

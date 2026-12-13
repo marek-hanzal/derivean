@@ -1,3 +1,4 @@
+# 266 lines. One end-to-end fixture follows the same material section through both query paths and a restart.
 """Follow transported fault sections through a partial checkpoint and the first live pulse."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -73,6 +74,17 @@ def local_coordinates(point, trace):
             for axis in trace["axes"]]
 
 
+def tangent_coordinates(point, trace, depth):
+    # The upper edge is projected radially. Solve in the local basis from
+    # ray slopes, avoiding subtraction of two planet-scale positions.
+    components = [math.fsum(value * axis_value for value, axis_value in zip(point, axis, strict=True))
+                  for axis in trace["axes"]]
+    radius = math.hypot(*trace["originMeters"])
+    normal, strike, up = components
+    assert up > 0
+    return radius * normal / up, radius * strike / up, -depth
+
+
 def verify_geometry(volume, clock):
     faults = volume["faults"]
     depth = faults["depthBelowSurfaceMeters"]
@@ -83,20 +95,24 @@ def verify_geometry(volume, clock):
     tolerance = 16 * math.ulp(volume["planetRadiusMeters"])
     for trace in faults["traces"]:
         assert 0 < seconds(trace["firstFailure"]) <= seconds(clock), (trace["firstFailure"], clock)
-        assert trace["atDepth"] is (0 <= depth <= trace["depthMeters"]), (depth, trace)
+        height_above_reference = volume["surfaceHeightMeters"]
+        assert trace["atDepth"] is (-height_above_reference <= volume["depthMeters"] <=
+                                   trace["depthMeters"] - height_above_reference), (depth, trace)
         assert trace["lengthMeters"] > 0 and trace["depthMeters"] > 0 and trace["openingMeters"] >= 0
-        distance, along, height = local_coordinates(faults["pointMeters"], trace)
+        distance, along, height = tangent_coordinates(faults["pointMeters"], trace, depth)
         assert abs(distance - trace["signedPlaneDistanceMeters"]) <= tolerance, (distance, trace, tolerance, "m")
         opening, strike, vertical = trace["openingMeters"], trace["strikeSlipMeters"], trace["verticalSlipMeters"]
         # These rays avoid the rims. The gap ends where either translated wall ends.
         inside = (2 * abs(distance) < opening and 2 * abs(along) + abs(strike) < trace["lengthMeters"] and
                   abs(2 * height + trace["depthMeters"]) + abs(vertical) < trace["depthMeters"])
         assert trace["insideOpening"] is inside, (distance, along, height, "m", trace)
-        for wall, side in (("firstWallTopMeters", -0.5), ("secondWallTopMeters", 0.5)):
-            for corner, end in zip(trace[wall], (-0.5, 0.5), strict=True):
+        for wall, side in (("firstWallTop", -0.5), ("secondWallTop", 0.5)):
+            for corner, ray, end in zip(trace[wall + "Meters"], trace[wall + "Directions"], (-0.5, 0.5), strict=True):
                 actual = local_coordinates(corner, trace)
                 expected = [side * opening, side * strike + end * trace["lengthMeters"], side * vertical]
                 assert math.dist(actual, expected) <= tolerance, (wall, actual, expected, tolerance, "m")
+                projected = tangent_coordinates(ray, trace, -side * vertical)
+                assert math.dist(projected, expected) <= tolerance, (wall, projected, expected, tolerance, "m")
 
 
 def probe(client, state, index, depth=DEPTH_METERS):

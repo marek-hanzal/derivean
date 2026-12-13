@@ -41,7 +41,8 @@ namespace derivean::simulation::planet::fault {
     };
     auto trial = previous;
     trial.elasticNormalStrain = strain(previous.elasticNormalStrain, loading.normalDisplacementMeters);
-    trial.elasticStrikeStrain = strain(previous.elasticStrikeStrain, loading.strikeDisplacementMeters);
+    trial.elasticStrikeStrain =
+        strain(previous.elasticStrikeStrain, loading.strikeShearFactor * loading.strikeDisplacementMeters);
     trial.elasticVerticalStrain = strain(previous.elasticVerticalStrain, loading.verticalDisplacementMeters);
     if (!std::isfinite(trial.elasticNormalStrain) || !std::isfinite(trial.elasticStrikeStrain) ||
         !std::isfinite(trial.elasticVerticalStrain)) {
