@@ -19,9 +19,10 @@ struct PlanetSurfaceMap {
     std::uint64_t worldRunIdentifier = 0U;
     std::uint64_t snapshotRevision = 0U;
     std::uint64_t visualRevision = 0U;
-    PlanetSurfaceMapLayer cellArea;   // Square kilometers, indexed by surface cell.
-    PlanetSurfaceMapLayer cellVolume; // Cubic meters sampled once per surface direction.
-    PlanetSurfaceMapLayer material{}; // Indices into the current slice's categorical legend.
+    PlanetSurfaceMapLayer surfaceHeight{}; // Signed metres from the reference sphere, independent of slice depth.
+    PlanetSurfaceMapLayer cellArea;        // Square kilometers, indexed by surface cell.
+    PlanetSurfaceMapLayer cellVolume;      // Cubic meters sampled once per surface direction.
+    PlanetSurfaceMapLayer material{};      // Indices into the current slice's categorical legend.
     std::vector<MaterialSwatch> materialLegend{};
     PlanetSurfaceMapLayer density{}; // kg/m³. Undefined point quantities use NaN and their category color.
     PlanetSurfaceMapLayer specificInternalEnergy{}; // J/kg
@@ -29,8 +30,9 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer temperature{};            // K
     PlanetSurfaceMapLayer meltFraction{};           // Melt mass / silicate mass.
     std::shared_ptr<const simulation::planet::MantleFlow> mantleFlow{};
-    PlanetSurfaceMapLayer radialVelocity{}; // m/s at interval start, positive outwards.
-    PlanetSurfaceMapLayer mixingHeat{};     // Net joules received over the interval.
+    std::vector<std::uint32_t> mantleLayerIndices{}; // Only finite velocity samples have a mantle owner.
+    PlanetSurfaceMapLayer radialVelocity{};          // m/s at interval start, positive outwards.
+    PlanetSurfaceMapLayer mixingHeat{};              // Net joules received over the interval.
     std::optional<SilicateMeltingInterval> meltingInterval{};
     std::shared_ptr<const ::derivean::world::MaterialInventory> inventory;
     std::shared_ptr<const simulation::planet::HydrostaticProfile> hydrostaticProfile{};

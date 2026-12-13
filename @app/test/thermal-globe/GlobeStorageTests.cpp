@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 #include "OffscreenGpuReadbackTarget.hpp"
+#include "thermal-globe/DisplacedGlobeChecks.hpp"
 #include "thermal-globe/GlobeProjectionChecks.hpp"
 #include "thermal-globe/PreviewSpaceSkyFixture.hpp"
 
@@ -37,15 +38,16 @@ bool verifyGlobeStorage(const render::device::GraphicsDevice& graphicsDevice) {
     double lastFrameMilliseconds = 0.0;
 
     const auto renderAndReadback = [&](const engine::camera::CameraState& camera,
-                                       const render::world::PlanetSurfaceMap& map, bool showGrid) -> bool {
+                                       const render::world::PlanetSurfaceMap& map, bool showGrid,
+                                       engine::camera::OrbitalDiagnosticOverlayMode mode =
+                                           engine::camera::OrbitalDiagnosticOverlayMode::CellArea) -> bool {
         auto* drawCommands = SDL_AcquireGPUCommandBuffer(device);
         if (drawCommands == nullptr) {
             return false;
         }
         if (!render::world::drawThermalGlobe(drawCommands, readbackTarget.colorTexture(), pipeline, textures,
                                              storageBuffers, camera, aspectRatio, map.grid->planetRadiusMeters,
-                                             skyLayout, std::nullopt, &map,
-                                             engine::camera::OrbitalDiagnosticOverlayMode::CellArea, showGrid)) {
+                                             skyLayout, std::nullopt, &map, mode, showGrid)) {
             SDL_CancelGPUCommandBuffer(drawCommands);
             storageBuffers.finishSubmission(false);
             return false;
@@ -176,7 +178,8 @@ bool verifyGlobeStorage(const render::device::GraphicsDevice& graphicsDevice) {
     const bool smallGridMatched = verifyProjectionMatch(21U, 1U, false);
     const bool planetCancelledRetryMatched = verifyProjectionMatch(world::planetPanelWidth, 2U, true);
     const bool backToSmallGrid = verifyProjectionMatch(21U, 3U, false);
-    return smallGridMatched && planetCancelledRetryMatched && backToSmallGrid;
+    return smallGridMatched && planetCancelledRetryMatched && backToSmallGrid &&
+           verifyDisplacedGlobe(width, height, renderAndReadback, readPixelChannels, unmapPixels);
 }
 
 } // namespace derivean::application::test

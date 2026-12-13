@@ -8,6 +8,10 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
 
+namespace derivean::world {
+struct MaterialInventory;
+}
+
 namespace derivean::application::ui {
 class DiagnosticHud;
 }
@@ -26,6 +30,7 @@ void setSurfaceNavigationOpen(bool opened, SDL_Window* window, SurfaceNavigation
                                            const input::DesktopViewport& viewport, ui::DiagnosticHud& inspector,
                                            SurfaceNavigation& navigation, PlanetSurfaceInput& controls,
                                            engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                                           bool allowRelocation = true);
+                                           bool allowRelocation = true,
+                                           const world::MaterialInventory* inventory = nullptr);
 
 } // namespace derivean::application

@@ -5,6 +5,7 @@
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
+#include "planet-surface-navigation/fn/PickMapDestination.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "thermal-globe/GlobeProjectionChecks.hpp"
 #include "thermal-globe/HydrostaticLayerChecks.hpp"
@@ -36,7 +37,7 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, std:
     const glm::vec2 pixelCenter{(width / 2U + 0.5f) / width, (height / 2U + 0.5f) / height};
     const auto readsLandingCell = [&](const engine::camera::CameraState& view,
                                       engine::camera::OrbitalDiagnosticOverlayMode mode) {
-        const auto landing = engine::surfaceExplorer::pickSurfaceDestination(view, pixelCenter, aspectRatio);
+        const auto landing = pickMapDestination(view, pixelCenter, aspectRatio, map.inventory.get());
         if (!landing || !renderFrame(view, &map, false, std::nullopt, mode)) {
             return false;
         }

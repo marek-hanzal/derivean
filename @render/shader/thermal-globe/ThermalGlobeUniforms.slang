@@ -4,9 +4,9 @@
 
 // Matches ThermalGlobeUniforms.hpp.
 struct ThermalGlobeUniforms {
-    float4x4 inverseViewProjection;
+    float4x4 clipToRay;
     float4 cameraPositionAndRadius;
-    float4 mapCenterRadians;
+    float4 mapCenterRadiansAndHeightBoundsMeters;
     float4 mapScaleAndVisibility;
     SpaceSkyLayout spaceSky;
     float4 flatMarkerLocationAndHeading;

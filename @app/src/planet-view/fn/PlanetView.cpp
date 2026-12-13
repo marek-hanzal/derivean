@@ -108,12 +108,16 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
         !render::world::hasHydrostaticLayers(session.surfaceMap)) {
         return "Hydrostatic profile unavailable.";
     }
+    if (view.layer == engine::camera::OrbitalDiagnosticOverlayMode::SurfaceHeight &&
+        !render::world::selectPlanetSurfaceMapLayer(session.surfaceMap, view.layer)) {
+        return "Surface height unavailable.";
+    }
     if (render::world::isMantleLayer(view.layer)) {
         const auto& map = session.surfaceMap;
         if (!map.mantleFlow || !engine::coversMantleGrid(*map.mantleFlow, *map.grid)) {
             return "Mantle layers require a thermal interval. Advance the planet first.";
         }
-        if (!engine::mantleLayerOffset(*map.grid, view.depthMeters) ||
+        if (!render::world::intersectsMantle(map, view.depthMeters) ||
             (view.depthMeters == map.volumeDepthMeters && !render::world::hasMantleLayers(map))) {
             return "Mantle layers require a silicate depth. Try depthMeters 750.";
         }

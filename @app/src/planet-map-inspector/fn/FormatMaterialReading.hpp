@@ -29,6 +29,10 @@ inline std::string materialLabel(world::MaterialState state, const std::optional
     return "Unavailable";
 }
 
+inline std::string formatSurfaceHeight(double meters) {
+    return meters == 0. ? "0 m" : std::format("{:+} m", meters);
+}
+
 inline std::string formatTemperature(double kelvin) {
     return std::format("{:.1f} K", kelvin);
 }

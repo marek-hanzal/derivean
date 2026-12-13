@@ -9,9 +9,9 @@ namespace derivean::render::world {
 
 // Matches ThermalGlobeUniforms in ThermalGlobeUniforms.slang.
 struct alignas(16) ThermalGlobeUniforms {
-    glm::mat4 inverseViewProjection;
+    glm::mat4 clipToRay;
     glm::vec4 cameraPositionAndRadius;
-    glm::vec4 mapCenterRadians;
+    glm::vec4 mapCenterRadiansAndHeightBoundsMeters;
     glm::vec4 mapScaleAndVisibility;
     SpaceSkyLayout spaceSky;
     glm::vec4 flatMarkerLocationAndHeading;

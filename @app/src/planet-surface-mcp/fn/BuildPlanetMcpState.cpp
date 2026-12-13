@@ -98,6 +98,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"gridTotalCellCount", input.probedCell.gridTotalCellCount},
             {"gridCellAreaSquareKilometers", input.probedCell.gridCellAreaSquareKilometers},
             {"gridCellVolumeCubicMeters", input.probedCell.gridCellVolumeCubicMeters},
+            {"surfaceHeightMeters", input.probedCell.surfaceHeightMeters},
             {"volumeDepthMeters", input.probedCell.volumeDepthMeters},
             {"incidentSolarIrradianceWattsPerSquareMeter", input.probedCell.incidentSolarIrradianceWattsPerSquareMeter},
             {"incidentSolarEnergyJoulesPerSquareMeter", input.probedCell.incidentSolarEnergyJoulesPerSquareMeter},

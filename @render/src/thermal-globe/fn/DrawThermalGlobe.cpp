@@ -9,8 +9,10 @@
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
 
 #include <cmath>
+#include <glm/mat3x3.hpp>
 #include <glm/matrix.hpp>
 
 namespace derivean::render::world {
@@ -72,15 +74,22 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         engine::camera::computeReversedZProjectionMatrix(camera.verticalFieldOfViewRadians, viewportAspectRatio,
                                                          engine::globe::orbitalGlobeNearPlaneDistanceUnits, 100.0f);
     const auto mapScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
-    const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(camera);
+    const auto view = engine::camera::computeCameraViewMatrix(camera);
+    const auto viewProjection = projection * view;
+    // Rotate directions directly. Subtracting the eye from a world-space near-plane
+    // point loses enough precision to change the clicked owner at a column edge.
+    auto clipToRay = glm::mat4(glm::transpose(glm::mat3(view)));
+    clipToRay[0] /= projection[0][0];
+    clipToRay[1] /= projection[1][1];
+    clipToRay[2] *= -1.f;
     const auto observer = engine::camera::computeActiveCameraPosition(camera);
     constexpr float globeRadius = engine::globe::orbitalGlobeRenderRadius;
     const float metersPerOrbitalUnit = static_cast<float>(planetRadiusMeters / globeRadius);
     ThermalGlobeUniforms uniforms{
-        .inverseViewProjection = glm::inverse(viewProjection),
+        .clipToRay = clipToRay,
         .cameraPositionAndRadius = {observer, globeRadius},
-        .mapCenterRadians = {camera.orbitalFlatCenterLongitudeRadians, camera.orbitalFlatCenterLatitudeRadians, 0.0f,
-                             0.0f},
+        .mapCenterRadiansAndHeightBoundsMeters = {camera.orbitalFlatCenterLongitudeRadians,
+                                                  camera.orbitalFlatCenterLatitudeRadians, 0.0f, 0.0f},
         .mapScaleAndVisibility =
             {
                 mapScale.x,
@@ -101,8 +110,17 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             uniforms.flatMarkerLocationAndHeading = projectFlatSurfaceMarker(camera, mapScale, *playerMarker);
         } else {
             const auto normal = glm::vec3(playerMarker->surfaceDirection);
-            const auto clip = viewProjection * glm::vec4{normal * globeRadius, 1.0f};
-            uniforms.globeMarkerNormalAndDepth = {normal, clip.w / globeRadius};
+            float markerRadius = globeRadius;
+            if (regionalMap && regionalMap->grid && regionalMap->inventory) {
+                const auto& direction = playerMarker->surfaceDirection;
+                const auto cell =
+                    ::derivean::world::locateSurfaceCell(*regionalMap->grid, {direction.x, direction.y, direction.z});
+                if (cell < regionalMap->surfaceHeight.values.size()) {
+                    markerRadius += static_cast<float>(regionalMap->surfaceHeight.values[cell]) / metersPerOrbitalUnit;
+                }
+            }
+            const auto clip = viewProjection * glm::vec4{normal * markerRadius, 1.0f};
+            uniforms.globeMarkerNormalAndDepth = {normal, clip.w / markerRadius};
             uniforms.globeMarkerHeadingAndProjectionScale = {
                 glm::vec3(playerMarker->tangentHeading),
                 std::tan(0.5f * camera.verticalFieldOfViewRadians),
@@ -121,6 +139,8 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             showRegionGrid ? 1.0f : 0.0f,
             metersPerOrbitalUnit,
         };
+        uniforms.mapCenterRadiansAndHeightBoundsMeters.z = static_cast<float>(regionalMap->surfaceHeight.minimum);
+        uniforms.mapCenterRadiansAndHeightBoundsMeters.w = static_cast<float>(regionalMap->surfaceHeight.maximum);
         const auto colorCount = layer ? static_cast<std::uint32_t>(layer->colors.size()) : 0U;
         uniforms.regionalGridCounts = {grid.totalCellCount, grid.panelWidth, colorCount, 0U};
     }

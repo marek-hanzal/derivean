@@ -73,6 +73,9 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         case PlanetCellQueryField::AreaSquareMeters:
             fieldValue = areaSquareMeters;
             break;
+        case PlanetCellQueryField::SurfaceHeightMeters:
+            fieldValue = world::surfaceDisplacementMeters(*state.materials->inventory, cellIndex);
+            break;
         case PlanetCellQueryField::IncidentSolarIrradianceWattsPerSquareMeter:
             fieldValue = state.incidentSolarIrradianceWattsPerSquareMeter[cellIndex];
             break;
