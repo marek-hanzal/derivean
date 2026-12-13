@@ -22,6 +22,7 @@
 namespace derivean::world {
 
 class BlockStore;
+struct Terrain;
 
 struct MaterialInventory {
     std::shared_ptr<const WorldGrid> grid;
@@ -48,6 +49,8 @@ struct MaterialInventory {
     std::vector<double> basalDisplacementsMeters{};
     // Strictly ordered by host cell and side, at most one incoming body per side.
     std::vector<Underthrust> underthrusts{};
+    // Reconstructed from this revision's upper stocks and contact displacements.
+    std::shared_ptr<const Terrain> terrain{};
     // Signed sub-quantum mass residual per directed overlap, in kilograms.
     std::map<std::pair<VolumeAddress, VolumeAddress>, double> massResiduals{};
 };

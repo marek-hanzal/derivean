@@ -13,11 +13,16 @@ namespace derivean::engine::surfaceExplorer {
     return (glm::dvec2{cell} + 0.5) / static_cast<double>(surfaceCellsPerMeter);
 }
 
+[[nodiscard]] inline SurfaceVoxelColumn sampleSurfaceVoxelColumn(const SurfaceRelief& relief,
+                                                                 glm::dvec3 surfaceDirection) noexcept {
+    return relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells)
+               ? readPlanetarySurfaceVoxelColumn(*relief.planetaryCells, surfaceDirection)
+               : relief.reference;
+}
+
 [[nodiscard]] inline double sampleSurfaceReliefElevationMeters(const SurfaceRelief& relief, glm::dvec3 surfaceDirection,
                                                                double /*radiusMeters*/ = 0.0) noexcept {
-    return relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells)
-               ? readPlanetarySurfaceElevationMeters(*relief.planetaryCells, surfaceDirection)
-               : surfaceVoxelColumnElevationMeters(relief.reference);
+    return surfaceVoxelColumnElevationMeters(sampleSurfaceVoxelColumn(relief, surfaceDirection));
 }
 
 } // namespace derivean::engine::surfaceExplorer

@@ -3,6 +3,7 @@
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -109,18 +110,43 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     }
 }
 
-[[nodiscard]] inline double readPlanetarySurfaceElevationMeters(const PlanetarySurfaceRelief& relief,
-                                                                glm::dvec3 surfaceDirection) noexcept {
+[[nodiscard]] inline SurfaceVoxelColumn quantizeSurfaceColumn(
+    const ::derivean::world::TerrainColumn& section) noexcept {
+    auto column = makeSurfaceVoxelColumn(section.surfaceHeightMeters);
+    if (::derivean::world::hasTerrainGap(section)) {
+        const auto floor = makeSurfaceVoxelColumn(section.floorHeightMeters);
+        const auto ceiling = makeSurfaceVoxelColumn(section.ceilingHeightMeters);
+        // Both the gap and the roof must own a voxel to survive this projection.
+        if (ceiling.topLayer >= column.topLayer) {
+            return floor;
+        }
+        if (floor.topLayer < ceiling.topLayer) {
+            column.floorLayer = floor.topLayer;
+            column.ceilingLayer = ceiling.topLayer;
+        }
+    }
+    return column;
+}
+
+[[nodiscard]] inline SurfaceVoxelColumn readPlanetarySurfaceVoxelColumn(const PlanetarySurfaceRelief& relief,
+                                                                        glm::dvec3 surfaceDirection) noexcept {
     if (!hasValidPlanetarySurfaceRelief(relief)) {
-        return 0.0;
+        return {};
+    }
+    const ::derivean::world::Vector3Double direction{surfaceDirection.x, surfaceDirection.y, surfaceDirection.z};
+    if (relief.terrain) {
+        return quantizeSurfaceColumn(::derivean::world::terrainColumn(*relief.terrain, direction));
     }
     if (relief.isUniformElevation) {
-        return surfaceVoxelColumnElevationMeters(relief.cellColumns.front());
+        return relief.cellColumns.front();
     }
-    const std::uint32_t cellIndex = ::derivean::world::locateSurfaceCell(
-        *relief.grid, {surfaceDirection.x, surfaceDirection.y, surfaceDirection.z});
-    return cellIndex < relief.cellColumns.size() ? surfaceVoxelColumnElevationMeters(relief.cellColumns[cellIndex])
-                                                 : 0.0;
+    const auto index = ::derivean::world::locateSurfaceCell(*relief.grid, direction);
+    return index < relief.cellColumns.size() ? relief.cellColumns[index] : SurfaceVoxelColumn{};
+}
+
+[[nodiscard]] inline double readPlanetarySurfaceElevationMeters(const PlanetarySurfaceRelief& relief,
+                                                                glm::dvec3 surfaceDirection) noexcept {
+    return surfaceVoxelColumnElevationMeters(readPlanetarySurfaceVoxelColumn(relief, surfaceDirection));
 }
 
 } // namespace derivean::engine::surfaceExplorer
