@@ -3,6 +3,7 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "hydrostatics/fn/ShellMasses.hpp"
 #include "world-balance/fn/Quantities.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-grid/fn/Panel.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Coordinates.hpp"
@@ -19,9 +20,12 @@ namespace {
 using gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
 constexpr double fullSolidAngleSteradians = 4. * std::numbers::pi;
 
-void accumulateMass(HydrostaticMassCount& total, HydrostaticMassCount increment) {
+bool accumulateMass(HydrostaticMassCount& total, HydrostaticMassCount increment) {
     const bool carry = __builtin_add_overflow(total.low, increment.low, &total.low);
-    total.high += increment.high + carry;
+    // At most 191 bits are representable by the portion directory and the
+    // leading signed count used in the projection below.
+    return !__builtin_add_overflow(total.high, increment.high, &total.high) &&
+           !__builtin_add_overflow(total.high, carry, &total.high) && !(total.high >> 63u);
 }
 
 double massKilograms(HydrostaticMassCount mass) {
@@ -78,21 +82,43 @@ bool addHydrostaticPlane(const world::WorldGrid& grid, std::uint32_t block, std:
         return false;
     }
     for (const auto& portion : owners.portions) {
-        if (portion.balance.mass <= 0) {
+        if (portion.balance.mass <= 0 ||
+            !accumulateMass(masses[shell], {static_cast<world::UnsignedCount>(portion.balance.mass)})) {
             return false;
         }
-        accumulateMass(masses[shell], {static_cast<world::UnsignedCount>(portion.balance.mass)});
     }
     return true;
+}
+
+std::optional<world::QuantityCount> extractedMagmaMassCounts(const world::WorldGrid& grid,
+                                                             const world::MagmaInventory& magma) {
+    if ((!magma.byCell.empty() && magma.byCell.size() != grid.totalCellCount) ||
+        (magma.byCell.empty() && !magma.outlets.empty())) {
+        return {};
+    }
+    world::QuantityCount total{};
+    for (const auto& source : magma.byCell) {
+        if (source.extracted.mass < 0 || __builtin_add_overflow(total, source.extracted.mass, &total)) {
+            return {};
+        }
+    }
+    if (!magma.byCell.empty() && total == 0) {
+        return {};
+    }
+    return total;
 }
 
 std::optional<HydrostaticProfile> deriveHydrostaticProfile(const world::MaterialInventory& inventory) {
     if (!inventory.grid || !inventory.grid->panelWidth || !inventory.grid->transitionIntervals ||
         inventory.grid->sphericalRadiiMeters.size() < 2 || !inventory.movingParts.empty() ||
-        !inventory.surfaceDisplacementsMeters.empty()) {
+        !world::validSurfaceDisplacements(inventory)) {
         return {};
     }
     const auto& grid = *inventory.grid;
+    const auto extracted = extractedMagmaMassCounts(grid, inventory.magma);
+    if (!extracted) {
+        return {};
+    }
     std::vector<HydrostaticMassCount> masses(grid.sphericalRadiiMeters.size());
     for (std::uint32_t block = 0; block <= world::centerBlock; ++block) {
         for (std::uint32_t plane = 0; plane < world::intervalCount(grid, block, 2); ++plane) {
@@ -102,12 +128,14 @@ std::optional<HydrostaticProfile> deriveHydrostaticProfile(const world::Material
             }
         }
     }
-    return integrateHydrostaticShells(grid, masses);
+    return integrateHydrostaticShells(grid, masses, *extracted);
 }
 
 std::optional<HydrostaticProfile> integrateHydrostaticShells(const world::WorldGrid& grid,
-                                                             std::span<const HydrostaticMassCount> masses) {
-    if (masses.empty() || masses.size() != grid.sphericalRadiiMeters.size()) {
+                                                             std::span<const HydrostaticMassCount> masses,
+                                                             world::QuantityCount extracted) {
+    if (masses.empty() || masses.size() != grid.sphericalRadiiMeters.size() || extracted < 0 ||
+        (extracted && (masses.size() < 4 || grid.sphericalRadiiMeters[masses.size() - 2] != grid.planetRadiusMeters))) {
         return {};
     }
     HydrostaticProfile profile;
@@ -119,12 +147,24 @@ std::optional<HydrostaticProfile> integrateHydrostaticShells(const world::WorldG
         const double outerRadiusMeters = grid.sphericalRadiiMeters[index];
         const double volumeCubicMeters =
             world::sectorVolumeCubicMeters(fullSolidAngleSteradians, innerRadiusMeters, outerRadiusMeters);
-        const double mass = massKilograms(masses[index]);
-        if (!(volumeCubicMeters > 0.) || !std::isfinite(volumeCubicMeters) ||
-            (outerRadiusMeters > grid.planetRadiusMeters && mass > 0.)) {
+        // The last shell is vacuum. Undo the single crossing between the two
+        // mobile shells before projecting either density or enclosed mass.
+        auto reference = masses[index];
+        const auto transferred = static_cast<world::UnsignedCount>(extracted);
+        if (index + 3 == masses.size() && !accumulateMass(reference, {transferred})) {
             return {};
         }
-        accumulateMass(enclosed, masses[index]);
+        if (index + 2 == masses.size()) {
+            const bool borrow = __builtin_sub_overflow(reference.low, transferred, &reference.low);
+            if (__builtin_sub_overflow(reference.high, borrow, &reference.high)) {
+                return {};
+            }
+        }
+        if (!(volumeCubicMeters > 0.) || !std::isfinite(volumeCubicMeters) || !accumulateMass(enclosed, reference) ||
+            (outerRadiusMeters > grid.planetRadiusMeters && (reference.low || reference.high))) {
+            return {};
+        }
+        const double mass = massKilograms(reference);
         shells.push_back({outerRadiusMeters, massKilograms(enclosed), 0., mass / volumeCubicMeters});
         innerRadiusMeters = outerRadiusMeters;
     }

@@ -108,7 +108,9 @@ std::optional<HydrostaticProfile> validatedPlanetProfile(const world::MaterialIn
     }
     const auto& grid = *inventory.grid;
     const bool initialState = time::areSimulationClocksEqual(clock, {});
-    if (inventory.surfaceDisplacementsMeters.size() != (initialState ? 0 : grid.totalCellCount) ||
+    const auto extracted = extractedMagmaMassCounts(grid, inventory.magma);
+    if (!extracted || (initialState && *extracted != 0) ||
+        inventory.surfaceDisplacementsMeters.size() != (initialState ? 0 : grid.totalCellCount) ||
         inventory.basalDisplacementsMeters.size() != inventory.surfaceDisplacementsMeters.size() ||
         grid.cellAreasSquareMeters.size() != grid.totalCellCount) {
         return {};
@@ -202,12 +204,11 @@ std::optional<HydrostaticProfile> validatedPlanetProfile(const world::MaterialIn
                addThermalCounts(silicateChange, balance.internalEnergy - initial.balance.internalEnergy);
     };
     if (!assembly::visitInitialPortions(grid, std::nullopt, matches) || nextIdentifier != inventory.nextIdentifier ||
-        currentChanges != decltype(currentChanges){} || openingChanges != decltype(openingChanges){} ||
-        metalChange != ThermalAmount{} || !matchesBudget(silicateChange, history.budget) ||
-        !matchesBudget(anchorChange, history.anchorBudget)) {
+        !matchesMagmaTransfer(currentChanges, openingChanges, *extracted) || metalChange != ThermalAmount{} ||
+        !matchesBudget(silicateChange, history.budget) || !matchesBudget(anchorChange, history.anchorBudget)) {
         return {};
     }
-    auto profile = integrateHydrostaticShells(grid, masses);
+    auto profile = integrateHydrostaticShells(grid, masses, *extracted);
     if (profile && !initialState && !matchesSurface(inventory, *profile, changes, history)) {
         return {};
     }
