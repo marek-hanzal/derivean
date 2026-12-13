@@ -15,28 +15,47 @@ bool settleCirculation(const MantleNetwork& network, std::span<const double> mas
     const auto edges = network.edges.size();
     const auto lateral = mantleLayers * edges;
     const auto top = (mantleLayers - 1) * width;
+    const auto basal = lateral - 2 * edges;
+    const auto surface = lateral - edges;
     if (!width || !(seconds > 0.) || !std::isfinite(seconds) || !(network.densityKilogramsPerCubicMeter > 0.) ||
         massKilograms.size() != width * mantleLayers ||
         ratesCubicMetersPerSecond.size() != edges * (mantleLayers - 1) || workspace.surfaceKilograms.size() != edges ||
+        (!workspace.basalKilograms.empty() && workspace.basalKilograms.size() != edges) ||
         network.faces.size() != lateral + top) {
         return false;
     }
+    // A loop carries one mass around all four legs even at a density jump.
     const double factor = network.densityKilogramsPerCubicMeter * seconds;
     auto& demands = workspace.demands;
     demands.assign(massKilograms.size(), 0.);
     for (std::size_t loop = 0; loop < ratesCubicMetersPerSecond.size(); ++loop) {
         // One outgoing leg at each corner regardless of orientation.
         const auto [first, second] = network.faces[loop];
+        if (first >= second || second >= top) {
+            return false;
+        }
         const double demand = std::abs(ratesCubicMetersPerSecond[loop] * factor);
         demands[first] += demand;
         demands[second] += demand;
         demands[first + width] += demand;
         demands[second + width] += demand;
     }
-    const auto surface = std::span{network.faces}.subspan(lateral - edges, edges);
-    for (std::size_t edge = 0; edge < edges; ++edge) {
-        const double demand = workspace.surfaceKilograms[edge];
-        demands[demand > 0. ? surface[edge].first : surface[edge].second] += std::abs(demand);
+    const auto donor = [&](std::size_t face, double kilograms) {
+        const auto [first, second] = network.faces[face];
+        return kilograms > 0. ? first : second;
+    };
+    const auto collect = [&](std::size_t offset, std::span<const double> kilograms) {
+        for (std::size_t edge = 0; edge < kilograms.size(); ++edge) {
+            const auto stock = donor(offset + edge, kilograms[edge]);
+            if (stock >= demands.size()) {
+                return false;
+            }
+            demands[stock] += std::abs(kilograms[edge]);
+        }
+        return true;
+    };
+    if (!collect(basal, workspace.basalKilograms) || !collect(surface, workspace.surfaceKilograms)) {
+        return false;
     }
     // Backward Euler survival of opening material in a well mixed stock
     // (Danckwerts 1953, eq. 1). No incoming parcel is re-exported. Even
@@ -66,23 +85,30 @@ bool settleCirculation(const MantleNetwork& network, std::span<const double> mas
             return false;
         }
     }
-    if (flow) {
-        flow->surfaceTransfers.resize(edges);
-    }
-    for (std::size_t edge = 0; edge < edges; ++edge) {
-        const auto demand = workspace.surfaceKilograms[edge];
-        const auto donor = demand > 0. ? surface[edge].first : surface[edge].second;
-        auto& outward = counts[lateral - edges + edge];
-        world::QuantityCount accepted{};
-        if (!world::quantizeMass(demand * demands[donor], accepted) ||
-            __builtin_add_overflow(outward, accepted, &outward)) {
-            return false;
+    const auto admit = [&](std::size_t offset, std::span<const double> kilograms,
+                           std::vector<world::QuantityCount>* transfers) {
+        if (transfers) {
+            transfers->resize(edges);
+            if (kilograms.empty()) {
+                std::ranges::fill(*transfers, 0);
+            }
         }
-        if (flow) {
-            flow->surfaceTransfers[edge] = accepted;
+        for (std::size_t edge = 0; edge < kilograms.size(); ++edge) {
+            const auto face = offset + edge;
+            const auto stock = donor(face, kilograms[edge]);
+            world::QuantityCount accepted{};
+            if (!world::quantizeMass(kilograms[edge] * demands[stock], accepted) ||
+                __builtin_add_overflow(counts[face], accepted, &counts[face])) {
+                return false;
+            }
+            if (transfers) {
+                (*transfers)[edge] = accepted;
+            }
         }
-    }
-    return true;
+        return true;
+    };
+    return admit(basal, workspace.basalKilograms, flow ? &flow->basalTransfers : nullptr) &&
+           admit(surface, workspace.surfaceKilograms, flow ? &flow->surfaceTransfers : nullptr);
 }
 
 } // namespace derivean::simulation::planet

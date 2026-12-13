@@ -16,6 +16,8 @@ struct MantleWorkspace {
     std::vector<double> conductances;
     std::vector<double> rates;
     std::vector<double> upperResistancePascalsPerVolumeRate;
+    // Signed lateral requests over the interval. An empty basal span requests no adjustment.
+    std::vector<double> basalKilograms;
     std::vector<double> surfaceKilograms;
     std::vector<double> demands;
     std::vector<world::QuantityCount> faceMassCounts;
