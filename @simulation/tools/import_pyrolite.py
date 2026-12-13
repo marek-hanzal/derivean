@@ -53,11 +53,13 @@ def import_pyrolite(source):
         # stencils where the adopted dry liquidus permits crystals.
         pressure, temperature = numpy.nonzero(properties["interpolated_mask"][:])
         upper = (pressure + 1) / 10.
+        # In this pinned dataset the missing points end at 26.1 GPa.
+        # Cover the stencil through the first Fiquet knot without
+        # duplicating deeper curves that cannot affect the mask.
+        if numpy.any(upper > 36.):
+            raise ValueError("Recheck pressure coverage of interpolated points")
         liquidus = numpy.where(upper <= 22.5, 2014.497 + upper * (37.743 - .472 * upper),
-                               1803.547 + upper * (50.810 - .185 * upper))
-        # Include the low-pressure endpoint for stencils spanning the branch.
-        liquidus = numpy.where(numpy.abs(pressure - 225) <= 1,
-                               numpy.maximum(liquidus, 2014.497 + 22.5 * (37.743 - .472 * 22.5)), liquidus)
+                               numpy.interp(upper, [22.5, 36.], [2624.7645, 3850.]))
         if numpy.any(300. + (temperature - 1) * 50. <= liquidus):
             raise ValueError("Interpolated source point can influence crystals")
         crystals = residual_crystals(table, density)

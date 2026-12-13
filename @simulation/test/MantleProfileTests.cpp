@@ -2,6 +2,7 @@
 #include "interior/fn/BuildMantleProfile.hpp"
 #include "interior/fn/MantleHydrostatics.hpp"
 #include "interior/fn/MantleThermodynamics.hpp"
+#include "magma/fn/LocalSilicate.hpp"
 #include "magma/fn/ThermalBuoyancy.hpp"
 #include "world-grid/constant/Resolution.hpp"
 
@@ -61,12 +62,8 @@ void checkShells(int& failures, std::uint32_t columnCount) {
             shell.outerRadiusMeters == radius && shell.sampleRadiusMeters < radius &&
             shell.sampleRadiusMeters > shell.innerRadiusMeters && shell.outerPressurePascals == previousPressure &&
             shell.samplePressurePascals > previousPressure && shell.samplePressurePascals < shell.innerPressurePascals;
-        // Nikolaou A4/A5 evaluated independently on the reference profile.
-        const double pressureGigapascals = shell.samplePressurePascals * 1.0e-9;
-        const double liquidus = pressureGigapascals <= 22.5
-                                    ? 2014.497 + pressureGigapascals * (37.743 - 0.472 * pressureGigapascals)
-                                    : 1803.547 + pressureGigapascals * (50.810 - 0.185 * pressureGigapascals);
-        molten &= shell.referenceTemperatureKelvin > liquidus;
+        const auto interval = magma::meltingInterval(shell.samplePressurePascals);
+        molten &= interval && shell.referenceTemperatureKelvin > interval->liquidusKelvin;
         radius = shell.innerRadiusMeters;
         previousPressure = shell.innerPressurePascals;
         mass += shell.referenceDensityKilogramsPerCubicMeter * shell.volumeCubicMeters;

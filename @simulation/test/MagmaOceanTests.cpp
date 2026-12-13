@@ -1,5 +1,6 @@
 #include "MaterialTransferChecks.hpp"
 #include "SettledProfileChecks.hpp"
+#include "SilicateEnergyChecks.hpp"
 #include "SimulationTestSupport.hpp"
 #include "formation/fn/BuildPreImpactState.hpp"
 #include "magma/fn/LocalSilicate.hpp"
@@ -33,21 +34,27 @@ void checkReferenceSilicate(int& failures, double specificEnthalpy, double expec
 }
 
 void checkPressureMelting(int& failures) {
-    // At 2.7 and 22.5 GPa the shallower fit includes the endpoint.
-    const auto shallow = magma::meltingInterval(2.7e9);
-    const auto middle = magma::meltingInterval(2.7e9 + 1);
-    const auto transition = magma::meltingInterval(22.5e9);
-    const auto deep = magma::meltingInterval(22.5e9 + 1);
     const auto base = magma::meltingInterval(140e9);
-    if (!shallow || !middle || !transition || !deep || !base) {
-        requireSimulationCondition(failures, false, "Peridotite pressure domain");
-        return;
+    requireSimulationNear(failures, "Deep solidus", base.value().solidusKelvin, 4186.822, 1e-6, "K");
+    // All fitted slopes are below 150 K/GPa. Across two pascals allow 0.4 microkelvin.
+    for (double pressure : {2.7e9, 5.e9, 22.5e9, 36.e9, 61.e9, 112.e9, 135.e9}) {
+        const auto lower = magma::meltingInterval(pressure - 1.).value();
+        const auto upper = magma::meltingInterval(pressure + 1.).value();
+        requireSimulationNear(failures, "Continuous solidus", lower.solidusKelvin, upper.solidusKelvin, 4.e-7, "K");
+        requireSimulationNear(failures, "Continuous liquidus", lower.liquidusKelvin, upper.liquidusKelvin, 4.e-7, "K");
+        // Even at the liquidus a pressure increment cannot freeze a macroscopic fraction.
+        const auto next = magma::equilibrateSilicate(upper, lower.liquidusKelvin, 1.);
+        requireSimulationNear(failures, "Melt across pressure join", next.meltFraction, 1., 1.e-9, "1");
     }
-    requireSimulationNear(failures, "Shallow solidus", shallow->solidusKelvin, 1709.59814, 1e-6, "K");
-    requireSimulationNear(failures, "Herzberg solidus", middle->solidusKelvin, 1731.128192, 1e-6, "K");
-    requireSimulationNear(failures, "Upper liquidus", transition->liquidusKelvin, 2624.7645, 1e-6, "K");
-    requireSimulationNear(failures, "Lower liquidus", deep->liquidusKelvin, 2853.11575, 1e-6, "K");
-    requireSimulationNear(failures, "Deep solidus", base->solidusKelvin, 4186.822, 1e-6, "K");
+    const auto first = magma::meltingInterval(36.e9).value();
+    const auto second = magma::meltingInterval(61.e9).value();
+    // Fiquet et al. (2010), p.1517. These are calibration knots, not independent validation.
+    requireSimulationNear(failures, "36 GPa solidus", first.solidusKelvin, 2800., 1.e-8, "K");
+    requireSimulationNear(failures, "36 GPa liquidus", first.liquidusKelvin, 3850., 1.e-8, "K");
+    requireSimulationNear(failures, "61 GPa solidus", second.solidusKelvin, 3050., 1.e-8, "K");
+    requireSimulationNear(failures, "61 GPa liquidus", second.liquidusKelvin, 4200., 1.e-8, "K");
+    // Independent check, Andrault et al. (2011) chondritic solidus, different composition.
+    requireSimulationNear(failures, "135 GPa solidus", magma::meltingInterval(135.e9)->solidusKelvin, 4150., 150., "K");
     requireSimulationCondition(failures, !magma::meltingInterval(-1) && !magma::meltingInterval(140e9 + 1),
                                "Reject extrapolation beyond peridotite pressure data");
     // Freezing half of the liquid releases 200 kJ/kg, raising temperature by 200 K.
@@ -86,6 +93,7 @@ void checkLocalDeposits(int& failures, const magma::SettledSilicates& settled, c
 int runMagmaMaterialTests() {
     int failures = 0;
     checkPressureMelting(failures);
+    checkSilicateEnergy(failures);
     // Independent points on either side of the phase interval and at both boundaries.
     checkReferenceSilicate(failures, -100000.0, 1293.811, 0.0);
     checkReferenceSilicate(failures, 0.0, 1393.811, 0.0);
