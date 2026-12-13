@@ -15,46 +15,6 @@
 
 namespace derivean::simulation::planet {
 
-// Reconstruct from the exact anchor stocks, including at a closed checkpoint.
-// The underlying layer and the top move the two shared radial cuts.
-[[nodiscard]] inline bool restoreSurfaceColumns(const PlanetMaterials& materials, SilicateColumnState& columns) {
-    if (!materials.network || !materials.inventory || !materials.inventory->grid) {
-        return false;
-    }
-    const auto& grid = *materials.inventory->grid;
-    const auto& network = *materials.network;
-    const auto width = grid.totalCellCount;
-    if (grid.sphericalRadiiMeters.size() < 4 || columns.massCounts.size() < 2 * width ||
-        columns.massKilograms.size() != columns.massCounts.size() ||
-        network.referenceSurfaceMassCounts.size() != width || network.referenceBasalMassCounts.size() != width) {
-        return false;
-    }
-    const auto top = columns.massCounts.size() - width;
-    const auto basal = top - width;
-    columns.heightMeters.resize(width);
-    columns.basalDisplacementsMeters.resize(width);
-    const auto reference = referenceIsostasy(grid, network);
-    for (std::size_t cell = 0; cell < width; ++cell) {
-        const auto upper = columns.massCounts[top + cell];
-        const auto lower = columns.massCounts[basal + cell];
-        if (upper <= 0 || lower <= 0) {
-            return false;
-        }
-        const auto shape =
-            isostaticColumn(reference, grid.cellAreasSquareMeters[cell],
-                            world::massKilograms({.mass = lower - network.referenceBasalMassCounts[cell]}),
-                            world::massKilograms({.mass = upper - network.referenceSurfaceMassCounts[cell]}));
-        if (!shape || !resolvedRelief(reference, *shape)) {
-            return false;
-        }
-        columns.massKilograms[top + cell] = world::massKilograms({.mass = upper});
-        columns.massKilograms[basal + cell] = world::massKilograms({.mass = lower});
-        columns.heightMeters[cell] = shape->heightMeters;
-        columns.basalDisplacementsMeters[cell] = shape->basalDisplacementMeters;
-    }
-    return true;
-}
-
 [[nodiscard]] inline bool readSilicateColumns(const PlanetState& confirmed, SilicateColumnState& columns) {
     const auto& grid = *confirmed.grid;
     const auto& radii = grid.sphericalRadiiMeters;
