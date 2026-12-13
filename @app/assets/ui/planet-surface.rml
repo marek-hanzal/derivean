@@ -1,9 +1,10 @@
 <rml>
-<!-- 282 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
+<!-- 284 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
     <link type="text/rcss" href="planet-map.rcss"/>
+    <link type="text/rcss" href="thrust-section.rcss"/>
     <link type="text/rcss" href="surface-crosshair.rcss"/>
     <link type="text/rcss" href="planet-events.rcss"/>
     <link type="text/rcss" href="planet-surface-hud.rcss"/>
@@ -73,6 +74,7 @@
                     <div id="surface-inspector-location" class="surface-inspector-page">
                         <div id="probe-relief" class="surface-inspector-section" style="display: none;">
                             <div id="relief-heading" class="panel-heading"></div>
+                            <div id="relief-thrust" style="display: none;"></div>
                             <div id="relief-profile"></div>
                             <div id="relief-change"></div>
                             <div id="relief-neighbors"></div>

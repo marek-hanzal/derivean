@@ -1,0 +1,36 @@
+#relief-thrust {
+    border-bottom: 1dp #34435c;
+    padding-bottom: 6dp;
+    margin-bottom: 6dp;
+}
+
+.thrust-source {
+    color: #ffbd71;
+    font-weight: bold;
+    font-size: 12dp;
+}
+
+.thrust-host {
+    color: #8af1e4;
+}
+
+.thrust-axis {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    color: #c1d2e8;
+    font-family: "JetBrains Mono";
+    font-size: 11dp;
+    margin: 3dp 0;
+}
+
+thrust-plot {
+    display: block;
+    width: 100%;
+    background-color: #243854;
+    border-top: 2dp #8af1e4;
+}
+
+#relief-thrust .profile-row {
+    padding: 2dp 0;
+}

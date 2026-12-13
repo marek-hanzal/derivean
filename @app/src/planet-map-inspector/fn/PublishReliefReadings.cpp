@@ -7,6 +7,7 @@
 #include "relief-map/fn/PackReliefMap.hpp"
 #include "relief-profile/fn/ReliefProfile.hpp"
 #include "relief-profile/fn/ReliefTransfers.hpp"
+#include "thrust-section/fn/PublishThrustSection.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-face/fn/FaceParts.hpp"
@@ -153,6 +154,9 @@ void DiagnosticHud::publishReliefReadings(const render::world::PlanetSurfaceMap&
                                formatSurfaceHeight(profile->surfaceHeightMeters - profile->basalDisplacementMeters))
                  : "Column unavailable");
     text("relief-heading", std::format("Relief · Cell {} · + up, − down", cell));
+    const auto thrusts = profile ? thrustProfiles(*materials, static_cast<std::uint32_t>(cell)) : std::nullopt;
+    publishThrustSection(*document_,
+                         thrusts ? std::span(*thrusts) : std::span<const simulation::planet::ThrustProfile>{});
     text("relief-profile", profile ? profileReading(*profile) : "Column unavailable");
     text("relief-change", !profile ? "" : profile->change ? intervalReading(*profile->change) : "No transfer interval");
     text("relief-neighbors", profile ? neighborTable(map, *materials, static_cast<std::uint32_t>(cell)) : "");
