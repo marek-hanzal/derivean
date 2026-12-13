@@ -36,7 +36,8 @@ MantleFlow transport(int& failures, const PlanetMaterials& materials, SilicateCo
     }
     MantleFlow flow;
     if (!transportMantle(columns, materials, workspace.responses, workspace.rates,
-                         workspace.upperResistancePascalsPerVolumeRate, seconds, workspace, &flow)) {
+                         workspace.upperResistancePascalsPerVolumeRate, seconds, workspace, &flow) ||
+        !applyMantleTransport(columns, materials, workspace, &flow)) {
         throw std::runtime_error("Rejected W7 transport across 143/27");
     }
     const auto& network = *materials.network;

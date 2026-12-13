@@ -1,4 +1,4 @@
-// 257 lines. Checks the same surface strain reconstruction from analytic and admitted face transfers.
+// 258 lines. Checks the same surface strain reconstruction from analytic and admitted face transfers.
 #include "SimulationTestSupport.hpp"
 #include "mantle-exchange/fn/MixColumn.hpp"
 #include "mantle-transport/fn/TransportMantle.hpp"
@@ -193,6 +193,7 @@ void checkTransport(int& failures, const planet::PlanetState& state, const plane
     }
     if (!planet::transportMantle(columns, *state.materials, workspace.responses, workspace.rates,
                                  workspace.upperResistancePascalsPerVolumeRate, seconds, workspace, &flow) ||
+        !planet::applyMantleTransport(columns, *state.materials, workspace, &flow) ||
         !planet::reconstructSurfaceStrain(geometry, workspace.faceMassCounts, flow.openingHeightsMeters,
                                           columns.heightMeters, output)) {
         throw std::runtime_error("Rejected settled circulation with free-surface motion");

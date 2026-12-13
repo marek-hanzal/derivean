@@ -15,7 +15,7 @@ struct MantleNetwork;
 
 struct PlanetMaterials {
     std::shared_ptr<const world::MaterialInventory> inventory;
-    // Closed circulation and lateral free-surface transport preserve each shell mass.
+    // The spherical reference predates lateral relief and net radial magma transport.
     std::shared_ptr<const HydrostaticProfile> hydrostaticProfile{};
     std::shared_ptr<const std::vector<ThermalContact>> contacts{};
     std::shared_ptr<const MantleFlow> mantleFlow{};

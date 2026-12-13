@@ -14,7 +14,7 @@ MATERIAL_LAYERS = ("material", "density", "specific-internal-energy", "energy-de
 PROFILE_LAYERS = (*MATERIAL_LAYERS, "gravity", "pressure")
 MANTLE_LAYERS = ("mantle-flow", "mixing-heat")
 STRENGTH_LAYERS = ("shear-strength", "shell-thickness")
-SURFACE_LAYERS = ("surface-height", "relief", *MANTLE_LAYERS, *STRENGTH_LAYERS, "faults", "plates")
+SURFACE_LAYERS = ("surface-height", "relief", *MANTLE_LAYERS, *STRENGTH_LAYERS, "faults", "plates", "magma")
 
 
 def map_frames():
@@ -107,7 +107,8 @@ def ranked_height(client, state, order):
 
 def verify_mantle_availability(client, state, *, initial):
     if initial:
-        client.call("game_set_view", {"layer": "plates"}, expect_error=True)
+        for layer in ("plates", "magma"):
+            client.call("game_set_view", {"layer": layer}, expect_error=True)
     # A mixed slice can have a valid overlay even when a particular column is empty.
     for depth in ((750,) if initial else (-COOLING_DEPTH_METERS, CORE_DEPTH_METERS + 0.125)):
         for layer in MANTLE_LAYERS:

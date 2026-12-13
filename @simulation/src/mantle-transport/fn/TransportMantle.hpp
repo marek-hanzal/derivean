@@ -8,7 +8,7 @@
 
 namespace derivean::simulation::planet {
 
-[[nodiscard]] inline bool transportMantle(SilicateColumnState& columns, const PlanetMaterials& materials,
+[[nodiscard]] inline bool transportMantle(const SilicateColumnState& columns, const PlanetMaterials& materials,
                                           std::span<const MantleResponse> responses, std::span<const double> rates,
                                           std::span<const double> upperResistance, double seconds,
                                           MantleWorkspace& workspace, MantleFlow* flow) {
@@ -26,8 +26,17 @@ namespace derivean::simulation::planet {
         workspace.opening[index].mass = columns.massCounts[index];
         workspace.opening[index].internalEnergy = columns.energyCounts[index];
     }
-    if (!transportCounterflowHeat(network, workspace, flow) ||
-        !advanceUnderthrusts(grid, network, columns, responses, seconds, workspace, flow)) {
+    return transportCounterflowHeat(network, workspace, flow) &&
+           advanceUnderthrusts(grid, network, columns, responses, seconds, workspace, flow);
+}
+
+// All coupled withdrawals use the same opening geometry. Publish the moving
+// faces only after the final transfer has been settled.
+[[nodiscard]] inline bool applyMantleTransport(SilicateColumnState& columns, const PlanetMaterials& materials,
+                                               const MantleWorkspace& workspace, MantleFlow* flow) {
+    const auto& grid = *materials.inventory->grid;
+    const auto count = columns.massCounts.size();
+    if (workspace.result.size() != count) {
         return false;
     }
     for (std::size_t index = 0; index < count; ++index) {

@@ -36,6 +36,7 @@ struct MantleWorkspace {
     std::vector<world::QuantityCount> faceMassCounts;
     std::vector<world::MaterialBalance> opening;
     std::vector<world::MaterialBalance> result;
+    std::vector<world::MaterialBalance> privateTransfers;
     std::vector<HeatAllowance> heatAllowances;
     std::vector<double> counterflowJoules;
     ShearWorkspace shear;

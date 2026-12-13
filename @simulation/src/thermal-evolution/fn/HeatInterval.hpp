@@ -1,6 +1,8 @@
 #pragma once
 
 #include "fault-history/fn/FaultHistory.hpp"
+#include "magma-outlet/fn/MagmaOutlets.hpp"
+#include "magma-transport/fn/TransportMagma.hpp"
 #include "mantle-exchange/fn/MantleExchange.hpp"
 #include "mantle-transport/fn/TransportMantle.hpp"
 #include "planet/schema/PlanetState.hpp"
@@ -94,8 +96,9 @@ namespace derivean::simulation::planet {
     const auto& materials = *confirmed.materials;
     const auto& profile = *materials.hydrostaticProfile;
     const auto& previous = materials.mantleFlow;
+    const auto reserved = workspace.magma.outlets.size();
     workspace.faults.openingSpecificEnergy.resize(grid.totalCellCount);
-    if (!materials.network || !materials.contacts ||
+    if (!materials.network || !materials.contacts || !reserveMagmaOutlets(columns, workspace.magma) ||
         !diffuse(columns, *materials.contacts, seconds, workspace.faults.openingSpecificEnergy)) {
         return false;
     }
@@ -144,7 +147,13 @@ namespace derivean::simulation::planet {
                          reuse ? *previous->upperResistancePascalsPerVolumeRate
                                : workspace.upperResistancePascalsPerVolumeRate,
                          seconds, workspace, flow) ||
+        !transportMagma(materials, columns, seconds, workspace, flow) ||
+        !applyMantleTransport(columns, materials, workspace, flow) ||
         !exchangeHeat(columns, budget, grid, incident, start, seconds) ||
+        (!workspace.magma.outlets.empty() &&
+         (!releaseMagmaOutlets(columns, workspace.magma, reserved, network.basalDensityKilogramsPerCubicMeter,
+                               seconds) ||
+          !restoreSurfaceColumns(materials, columns))) ||
         !evolveFaults(workspace.faults, grid, network, columns, workspace.faceMassCounts, start, seconds, flow)) {
         return false;
     }

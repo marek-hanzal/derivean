@@ -210,7 +210,7 @@ bool postCorrections(std::span<const world::StockEdge> faces, MantleWorkspace& w
 } // namespace
 
 bool transportCounterflowHeat(const MantleNetwork& network, MantleWorkspace& workspace, MantleFlow* flow) {
-    std::vector<MaterialBalance> transfers;
+    auto& transfers = flow ? flow->transfers : workspace.privateTransfers;
     if (network.edges.size() > network.faces.size() / mantleLayers ||
         !world::transportUniformStocks(network.faces, workspace.faceMassCounts, workspace.opening, workspace.result,
                                        &transfers) ||
@@ -223,9 +223,6 @@ bool transportCounterflowHeat(const MantleNetwork& network, MantleWorkspace& wor
         if (!limitCorrections(workspace) || !postCorrections(network.faces, workspace, transfers)) {
             return false;
         }
-    }
-    if (flow) {
-        flow->transfers = std::move(transfers);
     }
     return true;
 }

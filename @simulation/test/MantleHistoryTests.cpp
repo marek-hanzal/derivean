@@ -1,4 +1,4 @@
-// 252 lines. One replay fixture checks flow identity, stock changes and continuation at both interval endpoints.
+// 257 lines. One replay fixture checks flow identity, stock changes and continuation at both interval endpoints.
 #include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
@@ -36,6 +36,8 @@ bool equalFlow(const planet::PlanetState& first, const planet::PlanetState& seco
            left->closedIntervalInputCounts == right->closedIntervalInputCounts &&
            left->closedIntervalInputBudget == right->closedIntervalInputBudget &&
            left->closedIntervalSurfaceMassCounts == right->closedIntervalSurfaceMassCounts &&
+           left->openingMagma == right->openingMagma && left->magmaPaths == right->magmaPaths &&
+           first.materials->inventory->magma == second.materials->inventory->magma &&
            left->transfers == right->transfers && left->surfaceTransfers == right->surfaceTransfers &&
            left->sheetTransfers == right->sheetTransfers && left->basalTransfers == right->basalTransfers &&
            left->openingDynamicSupportMeters == right->openingDynamicSupportMeters &&
@@ -67,8 +69,7 @@ bool matchesStockChanges(const planet::PlanetState& state) {
                     static_cast<unsigned long long>(state.configuration.seed), flow.durationSeconds, active,
                     network.edges.size());
     }
-    // Debit and credit the actual three-dimensional faces. The two lateral
-    // budgets must explain the same changes, with the sheet already included.
+    // Reconstruct from accepted lateral budgets and each distinct radial extraction.
     std::vector<world::QuantityCount> changes(4 * width);
     for (std::size_t face = 0; face < network.faces.size(); ++face) {
         const auto [first, second] = network.faces[face];
@@ -82,6 +83,10 @@ bool matchesStockChanges(const planet::PlanetState& state) {
         budgets[2 * width + wall.second] += flow.basalTransfers[edge];
         budgets[3 * width + wall.first] -= flow.surfaceTransfers[edge];
         budgets[3 * width + wall.second] += flow.surfaceTransfers[edge];
+    }
+    for (const auto& path : flow.magmaPaths) {
+        budgets.at(2 * width + path.cellIndex) -= path.transfer.extracted.mass;
+        budgets.at(3 * width + path.cellIndex) += path.transfer.extracted.mass;
     }
     if (changes != budgets) {
         return false;

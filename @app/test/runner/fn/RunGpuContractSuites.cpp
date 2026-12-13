@@ -35,6 +35,7 @@ constexpr GpuContractSuite suites[]{
     {"fault-map", "faultMap", runDeviceContract<verifyFaultMap>},
     {"relief-map", "reliefMap", runDeviceContract<verifyReliefMap>},
     {"plate-map", "plateMap", runDeviceContract<verifyPlateMap>},
+    {"magma-inspector", "magmaInspector", runDeviceContract<verifyMagmaInspector>},
     {"magma-map", "magmaMap", runDeviceContract<verifyMagmaMap>},
     {"globe-storage", "globeStorage", runDeviceContract<verifyGlobeStorage>},
     {"eclipse-optics", "eclipseOptics", runDeviceContract<verifyEclipseOptics>},
