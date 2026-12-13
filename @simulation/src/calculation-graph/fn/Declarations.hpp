@@ -1,4 +1,5 @@
 #pragma once
+#include "calculation-graph/schema/Balance.hpp"
 #include "calculation-graph/schema/Iteration.hpp"
 #include "calculation-graph/schema/Node.hpp"
 #include "calculation-graph/schema/Plan.hpp"

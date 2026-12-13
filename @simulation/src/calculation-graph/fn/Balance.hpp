@@ -39,6 +39,10 @@ constexpr Diagnostic checkBalances(const auto& plan) {
         if (field.stock == noIndex) {
             continue;
         }
+        // The request can name a stock without reading it. Check after all publications have been resolved.
+        if (field.producer != noIndex && !visible(plan, field.stock, plan.nodes[field.producer].subgraph)) {
+            return {Problem::privateOutput, producerName(plan, field), plan.fields[field.stock].name};
+        }
         bool consumed = false;
         for (const auto& input : plan.inputs) {
             if (input.field == index) {

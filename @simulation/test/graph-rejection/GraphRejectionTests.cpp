@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <string_view>
+#include <tuple>
 
 namespace derivean::simulation::test {
 namespace {
@@ -19,9 +20,9 @@ template <typename... Entries> struct Candidate {
         static_assert(!accepted);
         static_assert(diagnostic == Diagnostic{reason, node.view(), field.view()});
         if (currentTest.verbose) {
+            const auto binding = diagnostic.field.empty() ? std::string_view{"<unnamed>"} : diagnostic.field;
             std::printf("[graph] rejected %.*s / %.*s | %s\n", static_cast<int>(diagnostic.node.size()),
-                        diagnostic.node.data(), static_cast<int>(diagnostic.field.size()), diagnostic.field.data(),
-                        description);
+                        diagnostic.node.data(), static_cast<int>(binding.size()), binding.data(), description);
         }
     }
 };
@@ -32,6 +33,14 @@ using Demand = Field<"demand", Quantity::requestedMass, Scope::volume>;
 
 template <typename Output> Output read(const Stock& stock) {
     return {stock.value};
+}
+
+std::tuple<Reading>& borrowResult() {
+    static std::tuple<Reading> result;
+    return result;
+}
+
+void sink(const Stock&) {
 }
 
 Reading withdraw(Stock& stock) {
@@ -67,6 +76,12 @@ void checkFields() {
         "two nodes produce the same field");
     Candidate<Supply, Writer>::reject<Problem::unauthorizedWrite, "reader", "stock">("mutable stock input");
 
+    using NoOutput = Node<"sink", "inventory", sink>;
+    Candidate<Supply, NoOutput>::reject<Problem::missingOutput, "sink", "">("void operation has no output");
+    using Borrowed = Node<"reader", "inventory", borrowResult>;
+    Candidate<Supply, Borrowed>::reject<Problem::unauthorizedWrite, "reader", "reading">(
+        "returns a reference to the entire result tuple");
+
     using Committed = Field<"reading", Quantity::componentMass, Scope::volume, Origin::committed>;
     using Overwrite = Node<"reader", "inventory", read<Committed>>;
     Candidate<Supply, Overwrite>::reject<Problem::unauthorizedWrite, "reader", "reading">("writes a committed field");
@@ -82,7 +97,7 @@ void checkFields() {
 using Proposal = Request<"proposal", Stock>;
 using Scalar = Field<"proposal", Quantity::requestedMass, Scope::volume, Origin::proposal>;
 
-Proposal propose(const Stock& stock) {
+template <typename Output> Output propose(const Stock& stock) {
     return {{firstArea, secondArea, stock.value}};
 }
 
@@ -94,8 +109,30 @@ template <typename Output, typename... Proposals> Output collect(const Stock& st
     return {std::min(stock.value.kilograms, (proposals.value.amount.kilograms + ...))};
 }
 
+using Claim = Request<"claim", Reading>;
+
+Demand collectClaim(const Reading& available, const Claim& claim) {
+    return {std::min(available.value.kilograms, claim.value.amount.kilograms)};
+}
+
+void checkStockVisibility() {
+    // Sender reads only the committed source. Its request still names the other subgraph's derived stock.
+    using Sender = Node<"send", "remote", propose<Claim>>;
+    using Collector = Balance<"collect", "inventory", collectClaim, Reading>;
+    Candidate<Supply, Reader, Sender, Publish<Claim>, Collector>::reject<Problem::privateOutput, "send", "reading">(
+        "request refers to a private stock without reading it as input");
+    static_assert(Candidate<Supply, Reader, Sender, Publish<Claim>, Collector, Publish<Reading>>::accepted);
+}
+
 void checkTransfers() {
-    using Sender = Node<"send", "inventory", propose>;
+    // The identical function is legal as Reader, but must never turn a malformed balance into an ordinary node.
+    using Unnamed = Field<"", Quantity::componentMass, Scope::volume, Origin::committed>;
+    using EmptyStock = Balance<"collect", "inventory", read<Reading>, Unnamed>;
+    using AbsentStock = Balance<"collect", "inventory", read<Reading>, void>;
+    Candidate<Supply, EmptyStock>::reject<Problem::missingStock, "collect", "">("balance declares an unnamed stock");
+    Candidate<Supply, AbsentStock>::reject<Problem::missingStock, "collect", "">("balance declares void as stock");
+
+    using Sender = Node<"send", "inventory", propose<Proposal>>;
     using Collector = Balance<"collect", "inventory", collect<Demand, Proposal>, Stock>;
     static_assert(Candidate<Supply, Sender, Collector>::accepted);
     using Unbound = Node<"send", "inventory", omitEndpoints>;
@@ -187,6 +224,7 @@ int runGraphRejectionTests() {
     int failures = 0;
     checkFields();
     checkTransfers();
+    checkStockVisibility();
     checkBoundaries();
     checkFeedback(failures);
     boundary::checkWakePositions(failures);

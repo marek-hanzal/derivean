@@ -9,6 +9,8 @@ enum class Kind { source, operation, publication, iteration, wake };
 // Only used while compiling. Function signatures and symbolic links do not survive into Plan.
 struct Declaration {
     Kind kind;
+    bool balance = false;
+    bool returnsReference = false;
     PlannedNode node{};
     std::span<const Port> inputs{};
     std::span<const Port> outputs{};

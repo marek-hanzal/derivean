@@ -106,7 +106,8 @@ constexpr Diagnostic registerFields(auto& plan, std::span<const Declaration> dec
         plan.nodes[node] = entry.node;
         for (const auto& output : entry.outputs) {
             const auto& field = output.field;
-            if (output.invalidAccess || field.origin == Origin::committed || field.origin == Origin::previous) {
+            if (entry.returnsReference || output.invalidAccess || field.origin == Origin::committed ||
+                field.origin == Origin::previous) {
                 return {Problem::unauthorizedWrite, name, field.name};
             }
             plan.fields[index] = field;
@@ -167,7 +168,7 @@ constexpr Diagnostic connectInputs(auto& plan, std::span<const Declaration> decl
             continue;
         }
         auto& consumer = plan.nodes[node];
-        if (!entry.port.field.name.empty()) {
+        if (entry.balance) {
             const auto& stock = entry.port.field;
             consumer.stock = findField(plan, stock.name);
             if (const auto reason = checkStock(plan, consumer.stock, stock); reason != Problem::none) {
