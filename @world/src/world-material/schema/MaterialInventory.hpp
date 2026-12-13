@@ -42,6 +42,8 @@ struct MaterialInventory {
     std::shared_ptr<BlockStore> backing{};
     // Empty means the material boundary coincides with the reference sphere.
     std::vector<double> surfaceDisplacementsMeters{};
+    // Signed sub-quantum mass residual per directed overlap, in kilograms.
+    std::map<std::pair<VolumeAddress, VolumeAddress>, double> massResiduals{};
 };
 
 } // namespace derivean::world

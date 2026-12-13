@@ -1,5 +1,6 @@
 #include "world-body/fn/Ownership.hpp"
 #include "world-body/fn/Surface.hpp"
+#include "world-material/fn/TransportedStock.hpp"
 #include "world-volume/fn/Coordinates.hpp"
 #include "world-volume/fn/Volume.hpp"
 #include <algorithm>
@@ -26,6 +27,19 @@ double portionSupportCubicMeters(const MaterialInventory& inventory, const Porti
         return 0.;
     }
     const auto layout = inventory.layouts.find(root);
+    if (isAdvected(view.portions[address.ordinal])) {
+        return view.portions[address.ordinal].transportedVolumeCubicMeters;
+    }
+    if (!address.ordinal && view.state == MaterialState::Separate && std::ranges::any_of(view.portions, isAdvected)) {
+        const double volume = layout == inventory.layouts.end() ? volumeCubicMeters(*inventory.grid, root)
+                                                                : layout->second.supportCubicMeters.at(0);
+        double incoming = 0.;
+        for (const auto& portion : view.portions.subspan(1)) {
+            incoming += portion.transportedVolumeCubicMeters;
+        }
+        const double remaining = volume + surfaceVolumeChangeCubicMeters(inventory, root) - incoming;
+        return remaining > 0. ? remaining : 0.;
+    }
     if (layout != inventory.layouts.end()) {
         const auto& background = layout->second.background.ordinals;
         const double change = std::ranges::find(background, address.ordinal) == background.end()

@@ -1,4 +1,5 @@
 #include "world-layout/fn/PatchGeometry.hpp"
+#include "world-transfer/fn/CarryPulse.hpp"
 #include "world-transfer/fn/FixedStock.hpp"
 
 namespace derivean::world::transfer {
@@ -44,14 +45,19 @@ bool withdrawRoot(MaterialInventory& candidate, Parcel& parcel, VolumeAddress ro
     auto stock = fixedStock(view);
     auto& layout = editLayout(candidate, view);
     auto* hole = insertAt(layout, parcel.move.source);
-    if (!hole) {
+    if (!hole || !withdrawPulses(layout, root, parcel)) {
         return false;
     }
-    *hole = MaterialInsert{parcel.move.source};
+    hole->fill = {};
+    hole->other = {};
+    hole->cut.reset();
     for (auto& component : parcel.components) {
         auto& outgoing = component.contribution.portion;
         if (component.receipt.route.source.owner != MaterialOwner{root}) {
             continue;
+        }
+        if (!carryPulses(component)) {
+            return false;
         }
         const auto found = std::ranges::find_if(stock, [&](const auto& entry) {
             return entry.portion.identifier == component.receipt.sourceIdentifier;

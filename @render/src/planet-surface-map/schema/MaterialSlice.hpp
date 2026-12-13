@@ -4,13 +4,14 @@
 
 namespace derivean::render::world {
 
-// All five diagnostics sample the same point on the same committed depth slice.
+// The advected fraction describes the whole material cell containing the sampled point.
 struct MaterialSlice {
     PlanetSurfaceMapLayer specificInternalEnergy;
     PlanetSurfaceMapLayer pressure;
     PlanetSurfaceMapLayer pressureAnomaly;
     PlanetSurfaceMapLayer flowSpeed;
     PlanetSurfaceMapLayer density;
+    PlanetSurfaceMapLayer advectedMass;
 };
 
 } // namespace derivean::render::world

@@ -6,6 +6,7 @@
 #include "silicate-energy/fn/SilicateEnergy.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-layout/fn/Layout.hpp"
+#include "world-material/fn/TransportedStock.hpp"
 #include "world-volume/fn/Volume.hpp"
 #include "world-voxel/fn/ProbeVoxel.hpp"
 
@@ -51,8 +52,8 @@ MaterialSlice buildMaterialSlice(const PlanetSurfaceMap& map, double depthMeters
     MaterialSlice slice;
     // Preserve cell indices when the selected sphere intersects the free surface.
     // Unresolved space contributes neither to color bounds nor to query statistics.
-    for (auto* field :
-         {&slice.specificInternalEnergy, &slice.pressure, &slice.pressureAnomaly, &slice.flowSpeed, &slice.density}) {
+    for (auto* field : {&slice.specificInternalEnergy, &slice.pressure, &slice.pressureAnomaly, &slice.flowSpeed,
+                        &slice.density, &slice.advectedMass}) {
         field->values.resize(grid.totalCellCount, std::numeric_limits<double>::quiet_NaN());
     }
     double largestModulusPascals = 0.;
@@ -68,12 +69,16 @@ MaterialSlice buildMaterialSlice(const PlanetSurfaceMap& map, double depthMeters
         const auto layer = std::ranges::find(layers, address.root[2], &simulation::magma::MantleLayer::radialIndex);
         std::optional<double> energy;
         std::optional<simulation::planet::PointMotion> motion;
-        if (map.inventory->layouts.contains(address) || map.inventory->partIndex.contains(address)) {
+        const auto view = ::derivean::world::materialAt(*map.inventory, address);
+        if (!view.portions.empty()) {
+            slice.advectedMass.values[index] = ::derivean::world::advectedMassFraction(view);
+        }
+        if (view.portions.size() > 1 || map.inventory->layouts.contains(address) ||
+            map.inventory->partIndex.contains(address)) {
             energy = ::derivean::world::specificInternalEnergyAtPoint(*map.inventory, position);
             motion = simulation::planet::pointMotion(*map.materials, position);
         } else {
-            energy = ::derivean::world::specificInternalEnergyJoulesPerKilogram(
-                ::derivean::world::materialAt(*map.inventory, address));
+            energy = ::derivean::world::specificInternalEnergyJoulesPerKilogram(view);
             // The committed cell is the point reading only for an unpartitioned homogeneous owner.
             if (energy && layer != layers.end() && index < layer->cells.size()) {
                 const auto& cell = layer->cells[index];
@@ -106,6 +111,7 @@ MaterialSlice buildMaterialSlice(const PlanetSurfaceMap& map, double depthMeters
     colorPlanetSurfaceMapLayer(slice.pressureAnomaly, Mode::PressureAnomaly);
     colorPlanetSurfaceMapLayer(slice.flowSpeed, Mode::FlowSpeed);
     colorPlanetSurfaceMapLayer(slice.density, Mode::Density);
+    colorPlanetSurfaceMapLayer(slice.advectedMass, Mode::AdvectedMass);
     return slice;
 }
 

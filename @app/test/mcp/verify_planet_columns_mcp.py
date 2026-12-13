@@ -3,6 +3,7 @@
 import math
 
 from verify_material_layers_mcp import verify_initial_point
+from verify_material_transfer_mcp import verify_advected_fraction
 
 BUOYANCY_FIELD = "upperLayerBuoyancyMetersPerSecondSquared"
 
@@ -172,6 +173,7 @@ def verify_column(state, cell):
         previous_radius, previous_pressure = inner, layer["innerPressurePascals"]
         volume = angle * (outer**3 - inner**3) / 3
         require_match("sector volume", layer["volumeCubicMeters"], volume)
+        verify_advected_fraction(layer)
         mass = math.fsum(portion["massKilograms"] for portion in layer["portions"])
         density = layer["bulkDensityKilogramsPerCubicMeter"]
         require_match("bulk density", density, mass / volume)

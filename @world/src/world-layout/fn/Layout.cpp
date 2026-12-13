@@ -5,6 +5,8 @@
 #include "world-contact/fn/Window.hpp"
 #include "world-cut/fn/CarriedCut.hpp"
 #include "world-grid/fn/Panel.hpp"
+#include "world-material/fn/TransportedStock.hpp"
+#include "world-strata/fn/Strata.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include "world-voxel/fn/IntersectCube.hpp"
 
@@ -34,7 +36,7 @@ bool assignLayout(MaterialInventory& inventory, VolumeAddress root, MaterialLayo
     if (view.state == MaterialState::Unavailable || root != view.owner || !layout.inserts.empty() ||
         layout.patches.empty() || !validFill(layout.background, view.portions.size(), view.state) ||
         inventory.layouts.contains(root) || inventory.partIndex.contains(root) ||
-        !preparePatches(layout, view.portions.size(), view.state)) {
+        std::ranges::any_of(view.portions, isAdvected) || !preparePatches(layout, view.portions.size(), view.state)) {
         return false;
     }
     double total = 0., correction = 0.;
@@ -109,6 +111,10 @@ std::optional<Vector3Double> localPointInCube(const MetricCube& cube, Vector3Dou
     return offset;
 }
 
+MaterialRegion stratumRegion(const MaterialView& view, std::size_t ordinal) {
+    return {MaterialState::Single, {{view.owner, ordinal}}, {}, {}};
+}
+
 MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters) {
     if (!inventory.grid) {
         return {};
@@ -136,21 +142,23 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
         }
     }
     const auto found = inventory.layouts.find(view.owner);
-    if (found == inventory.layouts.end()) {
-        return regionOf(view, nullptr);
-    }
-    const auto& layout = found->second;
-    for (const auto& insert : layout.inserts) {
-        if (const auto offset = localPointInCube(insert.cube, positionMeters)) {
-            return regionOf(view, insert.cut && !acceptsPoint(*insert.cut, *offset) ? &insert.other : &insert.fill);
+    if (found != inventory.layouts.end()) {
+        for (const auto& insert : found->second.inserts) {
+            if (const auto offset = localPointInCube(insert.cube, positionMeters)) {
+                return regionOf(view, insert.cut && !acceptsPoint(*insert.cut, *offset) ? &insert.other : &insert.fill);
+            }
+        }
+        for (const auto& patch : found->second.patches) {
+            if (containsPoint(found->second, patch, positionMeters)) {
+                return regionOf(view, &patch.fill);
+            }
         }
     }
-    for (const auto& patch : layout.patches) {
-        if (containsPoint(layout, patch, positionMeters)) {
-            return regionOf(view, &patch.fill);
-        }
+    if (std::ranges::any_of(view.portions, isAdvected)) {
+        const auto ordinal = stratumAtPoint(view, positionMeters);
+        return ordinal ? stratumRegion(view, *ordinal) : MaterialRegion{};
     }
-    return regionOf(view, &layout.background);
+    return regionOf(view, found == inventory.layouts.end() ? nullptr : &found->second.background);
 }
 
 std::optional<double> specificInternalEnergyAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters) {

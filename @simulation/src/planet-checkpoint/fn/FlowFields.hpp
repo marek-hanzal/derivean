@@ -6,8 +6,7 @@
 
 namespace derivean::simulation::planet::storage {
 
-// Save only fields that continuous transport can change. Addresses, owner order,
-// history, material definitions and immutable geometry are shared by both endpoints.
+// Flow changes the number, order and identity of owners even within one partial step.
 inline void flowFields(world::archive::Encoder& stream, const PlanetMaterials& materials) {
     stream(materials.flowOrigin.has_value());
     if (!materials.flowOrigin) {
@@ -17,15 +16,12 @@ inline void flowFields(world::archive::Encoder& stream, const PlanetMaterials& m
     const auto& inventory = *origin.inventory;
     stream(origin.clock.epochSeconds, origin.clock.localSeconds, origin.mechanicalChangeJoules,
            origin.gasBoundaryWorkJoules, origin.evolved, inventory.nextIdentifier, inventory.compositions,
-           inventory.layouts, inventory.surfaceDisplacementsMeters);
+           inventory.layouts, inventory.surfaceDisplacementsMeters, inventory.massResiduals);
     for (const auto& layer : materials.magmaOcean.layers) {
         for (std::uint32_t panel = 0; panel < world::centerBlock; ++panel) {
             const auto block = world::readBlock(inventory, panel, layer.radialIndex);
             world::archive::require(block != nullptr, "Missing integration origin");
-            stream(block->portions.size());
-            for (const auto& portion : block->portions) {
-                stream(portion.identifier, portion.balance, portion.composition);
-            }
+            stream(*block);
         }
     }
 }
@@ -40,17 +36,13 @@ inline void flowFields(world::archive::Decoder& stream, PlanetMaterials& materia
     auto inventory = std::make_shared<world::MaterialInventory>(*materials.inventory);
     stream(origin.clock.epochSeconds, origin.clock.localSeconds, origin.mechanicalChangeJoules,
            origin.gasBoundaryWorkJoules, origin.evolved, inventory->nextIdentifier, inventory->compositions,
-           inventory->layouts, inventory->surfaceDisplacementsMeters);
+           inventory->layouts, inventory->surfaceDisplacementsMeters, inventory->massResiduals);
     auto owners = world::archive::recordOwners(*inventory);
     for (const auto& layer : materials.magmaOcean.layers) {
         for (std::uint32_t panel = 0; panel < world::centerBlock; ++panel) {
             auto& block = world::writableBlock(*inventory, {panel, {0, 0, layer.radialIndex}});
-            std::size_t count{};
-            stream(count);
-            world::archive::require(count == block.portions.size(), "Changed portion order in integration origin");
-            for (auto& portion : block.portions) {
-                stream(portion.identifier, portion.balance, portion.composition);
-            }
+            block = {};
+            stream(block);
             world::archive::validateBlock(*inventory, block, owners);
         }
     }

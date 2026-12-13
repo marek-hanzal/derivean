@@ -1,4 +1,5 @@
 #include "SpatialFixture.hpp"
+#include "StratumChecks.hpp"
 
 namespace derivean::simulation::test {
 namespace {
@@ -194,6 +195,11 @@ void checkCuts(int& failures) {
 
 int runMaterialContactTests() {
     int failures = 0;
+    strata::checkStack(failures);
+    strata::checkJunction(failures);
+    strata::checkInserts(failures);
+    strata::checkUnresolved(failures);
+    strata::checkVanishingAngularFront(failures);
     checkCuts(failures);
     checkCavityAcrossWall(failures);
     checkGrazingPaths(failures);

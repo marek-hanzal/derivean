@@ -1,5 +1,6 @@
 #pragma once
 #include "insert-motion/fn/AdvanceInserts.hpp"
+#include "world-material/fn/TransportedStock.hpp"
 
 #include "magma/fn/ReferenceSilicate.hpp"
 #include "planet-probe/fn/DescribeChemistry.hpp"
@@ -70,6 +71,7 @@ namespace derivean::simulation::planet {
         masses[name] = fraction * mass;
     }
     return {{"identifier", std::to_string(portion.identifier)},
+            {"entrySide", world::isAdvected(portion) ? nlohmann::json(portion.entrySide) : nlohmann::json(nullptr)},
             {"material", identity.name},
             {"version", identity.version},
             {"originEvent", inventory.events.at(portion.originEvent)},
@@ -154,6 +156,9 @@ namespace derivean::simulation::planet {
     if (view.state == world::MaterialState::Unavailable) {
         return profile;
     }
+    if (!view.portions.empty()) {
+        profile["advectedMassFraction"] = world::advectedMassFraction(view);
+    }
     profile["ownerAddress"] = describeAddress(view.owner);
     profile["ownerVolumeCubicMeters"] = world::volumeCubicMeters(*inventory.grid, view.owner) +
                                         world::surfaceVolumeChangeCubicMeters(inventory, view.owner);
@@ -168,17 +173,28 @@ namespace derivean::simulation::planet {
     profile["accounting"] = describeBalanceResolution(view);
     if (const auto layout = inventory.layouts.find(view.owner); layout != inventory.layouts.end()) {
         world::QuantityCount kinetic{};
+        world::MaterialBalance motion{};
         std::size_t count = 0;
         for (const auto& insert : layout->second.inserts) {
             for (const auto& pulse : insert.outgoing) {
                 if (__builtin_add_overflow(kinetic, pulse.kineticEnergy, &kinetic)) {
                     return {{"state", "unavailable"}, {"error", "Kinetic energy overflow"}};
                 }
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    if (__builtin_add_overflow(motion.momentum[axis], pulse.momentum[axis], &motion.momentum[axis])) {
+                        return {{"state", "unavailable"}, {"error", "Acoustic momentum overflow"}};
+                    }
+                }
                 ++count;
             }
         }
         profile["acousticKineticEnergyCountHex"] = world::encodeCount(kinetic);
         profile["acousticKineticEnergyJoules"] = world::internalEnergyJoules({0, kinetic});
+        profile["acousticMomentumCountsHex"] = {world::encodeCount(motion.momentum[0]),
+                                                world::encodeCount(motion.momentum[1]),
+                                                world::encodeCount(motion.momentum[2])};
+        profile["acousticMomentumKilogramMetersPerSecond"] =
+            describeCoordinates(world::momentumKilogramMetersPerSecond(motion));
         profile["outgoingPulseCount"] = count;
     }
     if (const auto ownerSpecific = world::specificInternalEnergyJoulesPerKilogram(view)) {

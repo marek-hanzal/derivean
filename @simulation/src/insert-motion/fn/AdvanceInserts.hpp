@@ -6,7 +6,8 @@
 namespace derivean::simulation::magma {
 
 // Isotropic motion about a fixed centre. All contacting stocks advance together.
-[[nodiscard]] bool advanceInserts(world::MaterialInventory& inventory, const MagmaOcean& ocean, double seconds);
+[[nodiscard]] bool advanceInserts(world::MaterialInventory& inventory, const MagmaOcean& ocean, double seconds,
+                                  double* recoilWorkJoules = nullptr);
 
 // Signed outward speed relative to the insert centre. Background stock has no insert face.
 [[nodiscard]] std::optional<double> insertFaceSpeedMetersPerSecond(const world::MaterialInventory& inventory,

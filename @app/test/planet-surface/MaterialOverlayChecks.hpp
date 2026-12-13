@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-map-inspector/fn/PublishAdvectedMass.hpp"
 #include "planet-probe/fn/PointMotion.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
@@ -59,6 +60,36 @@ template <typename ElementLookup>
         !render::world::coversPlanetGrid(map.materialSlice.specificInternalEnergy, *map.grid)) {
         return false;
     }
+    hud.publishPlanetMap(true, Mode::AdvectedMass, map, selectedCell);
+    context.Update();
+    const auto* transport = render::world::selectPlanetSurfaceMapLayer(map, Mode::AdvectedMass);
+    if (!transport || transport->minimum != 0. || transport->maximum != 0. || transport->partialCoverage ||
+        !element("advected-reading")->IsVisible(true) || element("material-reading")->IsVisible(true) ||
+        element("surface-map-scale-title")->GetInnerRML() != "Advected mass fraction" ||
+        element("surface-map-here")->GetInnerRML() != std::format("Cell {} · 0%", selectedCell) ||
+        !element("advected-summary")->GetInnerRML().ends_with("0 origins") ||
+        !element("advected-first-origin")->GetInnerRML().empty() ||
+        !element("advected-second-origin")->GetInnerRML().empty()) {
+        return false;
+    }
+    // A foreign insert contributes only to total mass. Two entries through
+    // different faces came from the same origin and outrank the larger single arrival.
+    const auto portion = [](double kilograms, unsigned column, std::uint8_t side) {
+        return world::MaterialPortion{
+            .balance = world::makeBalance(kilograms, 1.).value(), .origin = {0, {column, 0, 1}}, .entrySide = side};
+    };
+    const std::array portions{portion(60., 0, 6), portion(15., 3, 6), portion(6., 1, 0), portion(11., 2, 1),
+                              portion(8., 1, 2)};
+    const world::MaterialView view{
+        .state = world::MaterialState::Separate, .portions = portions, .inventory = map.inventory.get()};
+    ui::publishAdvectedMass(*element("advected-summary")->GetOwnerDocument(), view);
+    context.Update();
+    if (world::advectedMassFraction(view) != .25 ||
+        element("advected-summary")->GetInnerRML() != "Advected 25 of 100 kg · 2 origins" ||
+        !element("advected-first-origin")->GetInnerRML().starts_with("From cell 1 · shell 1 · 14 kg") ||
+        !element("advected-second-origin")->GetInnerRML().starts_with("From cell 2 · shell 1 · 11 kg")) {
+        return false;
+    }
     const auto position =
         world::probeCube(*map.grid, map.grid->cellDirections[selectedCell], map.volumeDepthMeters).centerMeters;
     const auto motion = simulation::planet::pointMotion(*map.materials, position);
@@ -66,7 +97,7 @@ template <typename ElementLookup>
         const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
         hud.publishPlanetMap(true, mode, map, selectedCell);
         context.Update();
-        return layer && layer->values[selectedCell] == expected &&
+        return layer && layer->values[selectedCell] == expected && !element("advected-reading")->IsVisible(true) &&
                element("surface-map-scale-title")->GetInnerRML() == title &&
                element("surface-map-here")->GetInnerRML().ends_with(unit) &&
                element("material-reading")->IsVisible(true) && element("volume-depth-controls")->IsVisible(true);

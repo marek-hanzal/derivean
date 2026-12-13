@@ -1,4 +1,5 @@
 #include "world-layout/fn/Pieces.hpp"
+#include "world-strata/fn/StratumPieces.hpp"
 
 namespace derivean::world {
 namespace {
@@ -100,6 +101,9 @@ std::vector<SpatialPiece> piecesIn(const MaterialInventory& inventory, VolumeAdd
 
 void clipPiece(ContactWindow& window, const MaterialInventory& inventory, const MetricCube& cube,
                const SpatialPiece& piece) {
+    if (piece.stratumOrdinal) {
+        clipRadialLimits(window, inventory, cube, piece);
+    }
     if (piece.cut) {
         window.cuts.push_back(*piece.cut);
     }

@@ -1,3 +1,4 @@
+#include "PulseTransferChecks.hpp"
 #include "SimulationTestSupport.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "planet-probe/fn/PointMotion.hpp"
@@ -165,9 +166,9 @@ void checkPressureResponse(int& failures, const planet::PlanetState& initial) {
                                    nearFace->speedMetersPerSecond > outside->speedMetersPerSecond,
                                "Contact launches a local rarefaction in the surrounding material");
     const planet::MaterialTransfer adjacent{{2681, 100000.125}, {2681, 100010.}};
-    requireSimulationCondition(failures,
-                               !planet::applyMaterialTransfer(*first->materials, adjacent, first->clock, nullptr),
-                               "A second exchange cannot strip motion from the surrounding material");
+    requireSimulationCondition(
+        failures, planet::applyMaterialTransfer(*first->materials, adjacent, first->clock, nullptr) != nullptr,
+        "A second exchange with the moving stock is admissible at one microsecond");
     const auto continued = planet::advancePlanet(*first, {0., .001});
     const auto direct = planet::advancePlanet(initial, {0., .001}, nullptr, &action);
     requireSimulationCondition(failures,
@@ -186,6 +187,7 @@ int runPlanetTransferTests() {
     const auto state = planet::initializePlanet().value();
     checkRaisedStock(failures, state);
     checkPressureResponse(failures, state);
+    pulses::checkSecondExchange(failures, state);
     const planet::MaterialAction shallow = planet::MaterialTransfer{{2681, .063}, {2681, 750.}};
     requireSimulationCondition(failures,
                                !planet::advancePlanet(state, {0., .1}, nullptr, &shallow) &&

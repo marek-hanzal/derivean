@@ -34,7 +34,8 @@ std::vector<FlowSide> panelSides(const world::WorldGrid& grid, const magma::Mant
             if (!(distance > 0.)) {
                 return {};
             }
-            sides.push_back({index, other, normal, part.areaSquareMeters / span, distance});
+            sides.push_back(
+                {index, other, normal, part.areaSquareMeters / span, distance, part.side, part.neighborSide});
         }
     }
     return sides;

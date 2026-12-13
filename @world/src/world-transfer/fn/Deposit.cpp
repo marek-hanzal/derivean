@@ -1,12 +1,15 @@
 #include "world-balance/fn/Quantities.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
+#include "world-transfer/fn/CarryPulse.hpp"
 #include "world-transfer/fn/FixedStock.hpp"
 #include "world-transfer/fn/InsertSupport.hpp"
+#include "world-volume/fn/Coordinates.hpp"
 
 namespace derivean::world::transfer {
 namespace {
 
-bool placeComponent(MaterialInventory& inventory, const Parcel& parcel, const ParcelComponent& component) {
+bool placeComponent(MaterialInventory& inventory, const Parcel& parcel, ParcelComponent& component) {
     auto balance = component.contribution.portion.balance;
     auto remainingReceipt = component.receipt.amount;
     double remaining = 0.;
@@ -68,6 +71,20 @@ bool placeComponent(MaterialInventory& inventory, const Parcel& parcel, const Pa
             event.angularImpulseKilogramSquareMetersPerSecond =
                 scaleVector(event.angularImpulseKilogramSquareMetersPerSecond, share);
         }
+        std::optional<double> upper;
+        if (!component.pulses.empty() && &root != &fragments.back()) {
+            const auto& second = fragments.back().address;
+            if (fragments.size() != 2 || root.address.block != second.block || root.address.root[0] != second.root[0] ||
+                root.address.root[1] != second.root[1] || root.address.root[2] + 1 != second.root[2] ||
+                second.root[2] < inventory.grid->transitionIntervals) {
+                return false;
+            }
+            upper = radialCoefficients(*inventory.grid, second.root[2])[1] +
+                    radialDisplacementMeters(inventory, second, false);
+        }
+        if (!depositPulses(*insert, event, component.pulses, upper)) {
+            return false;
+        }
         subtract(remainingReceipt, event.amount);
         inventory.history.push_back(std::move(event));
         stock.push_back(entry);
@@ -94,7 +111,7 @@ bool deposit(MaterialInventory& inventory, Parcel& parcel) {
     if (parcel.move.recipientPart) {
         return deliverPart(inventory, parcel);
     }
-    for (const auto& component : parcel.components) {
+    for (auto& component : parcel.components) {
         if (!placeComponent(inventory, parcel, component)) {
             return false;
         }

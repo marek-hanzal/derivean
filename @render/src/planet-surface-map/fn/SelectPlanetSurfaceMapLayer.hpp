@@ -17,50 +17,56 @@ namespace derivean::render::world {
            layer.colors.size() == grid.totalCellCount;
 }
 
-[[nodiscard]] inline const PlanetSurfaceMapLayer* selectPlanetSurfaceMapLayer(
+[[nodiscard]] inline const PlanetSurfaceMapLayer* planetSurfaceMapLayer(
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    const auto selected = [&](const PlanetSurfaceMapLayer& layer) {
-        return map.grid && coversPlanetGrid(layer, *map.grid) ? &layer : nullptr;
-    };
     switch (mode) {
     case Mode::NaturalSurface:
         return nullptr;
     case Mode::FreeSurface:
-        return selected(map.freeSurface);
+        return &map.freeSurface;
     case Mode::CellArea:
-        return selected(map.cellArea);
+        return &map.cellArea;
     case Mode::SpecificInternalEnergy:
-        return selected(map.materialSlice.specificInternalEnergy);
+        return &map.materialSlice.specificInternalEnergy;
     case Mode::Pressure:
-        return selected(map.materialSlice.pressure);
+        return &map.materialSlice.pressure;
     case Mode::PressureAnomaly:
-        return selected(map.materialSlice.pressureAnomaly);
+        return &map.materialSlice.pressureAnomaly;
     case Mode::FlowSpeed:
-        return selected(map.materialSlice.flowSpeed);
+        return &map.materialSlice.flowSpeed;
     case Mode::Density:
-        return selected(map.materialSlice.density);
+        return &map.materialSlice.density;
+    case Mode::AdvectedMass:
+        return &map.materialSlice.advectedMass;
     case Mode::CellVolume:
-        return selected(map.cellVolume);
+        return &map.cellVolume;
     case Mode::SurfaceContactTemperature:
-        return selected(map.surfaceContactTemperature);
+        return &map.surfaceContactTemperature;
     case Mode::SilicateVapor:
-        return selected(map.silicateVapor);
+        return &map.silicateVapor;
     case Mode::MagmaTemperature:
-        return selected(map.magmaTemperature);
+        return &map.magmaTemperature;
     case Mode::MagmaBuoyancy:
-        return selected(map.magmaBuoyancy);
+        return &map.magmaBuoyancy;
     case Mode::MeltFraction:
-        return selected(map.meltFraction);
+        return &map.meltFraction;
     case Mode::SolarIrradiance:
-        return selected(map.solarIrradiance);
+        return &map.solarIrradiance;
     case Mode::SolarEnergy:
-        if (!std::isfinite(map.solarEnergy.durationSeconds) || map.solarEnergy.durationSeconds <= 0.0) {
-            return nullptr;
-        }
-        return selected(map.solarEnergy);
+        return &map.solarEnergy;
     }
     return nullptr;
+}
+
+[[nodiscard]] inline const PlanetSurfaceMapLayer* selectPlanetSurfaceMapLayer(
+    const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    if (mode == engine::camera::OrbitalDiagnosticOverlayMode::SolarEnergy &&
+        (!std::isfinite(map.solarEnergy.durationSeconds) || map.solarEnergy.durationSeconds <= 0.0)) {
+        return nullptr;
+    }
+    const auto* layer = planetSurfaceMapLayer(map, mode);
+    return layer && map.grid && coversPlanetGrid(*layer, *map.grid) ? layer : nullptr;
 }
 
 } // namespace derivean::render::world

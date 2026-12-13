@@ -2,6 +2,7 @@
 #include "world-body/fn/Surface.hpp"
 #include "world-volume/fn/Partition.hpp"
 
+#include "planet-map-inspector/fn/PublishAdvectedMass.hpp"
 #include "planet-map-inspector/fn/PublishSilicateProfile.hpp"
 #include "planet-probe/fn/PortionOxygen.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
@@ -34,7 +35,7 @@ inline std::string formatMajorElements(const world::MaterialComposition& composi
 }
 
 inline void publishMaterialReading(Rml::ElementDocument& document, const render::world::PlanetSurfaceMap& map,
-                                   std::size_t cellIndex, bool readingAvailable) {
+                                   std::size_t cellIndex, bool readingAvailable, bool showAdvectedMass) {
     const auto clearDetails = [&] {
         setDocumentElementText(document, "material-oxygen", "");
         clearSilicateProfile(document);
@@ -73,6 +74,9 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
             return unavailable("Gas is known per column only. Move inward to sample silicates.");
         }
         return unavailable("Material profile unavailable");
+    }
+    if (showAdvectedMass && readingAvailable) {
+        return publishAdvectedMass(document, view);
     }
     const auto region = world::materialAtPoint(*map.inventory, position);
     if (region.state == world::MaterialState::Empty) {

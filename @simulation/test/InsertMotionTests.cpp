@@ -1,8 +1,11 @@
+#include "PulseCheckpointChecks.hpp"
+#include "PulseChecks.hpp"
 #include "SimulationTestSupport.hpp"
 #include "insert-motion/fn/FaceMotion.hpp"
 #include "silicate-stock/fn/LocalState.hpp"
 #include "world-body/fn/Ownership.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
+#include "world-layout/fn/PulseSupport.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
 #include "world-transfer/fn/PrepareTransfers.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -124,8 +127,11 @@ void checkArrival(int& failures) {
     const double travel = seconds * outside.soundSpeedMetersPerSecond;
     const double face = deeper.centerMeters.coordinateX + .5 * deeper.edgeMeters;
     const auto sample = [&](double distance) {
-        Vector3Double normal{};
-        return inserts::pulseAt(inventory.layouts.at(root).inserts.front(), {face + distance, 0., 0.}, normal);
+        const auto& pulses = inventory.layouts.at(root).inserts.front().outgoing;
+        const auto found = std::ranges::find_if(pulses, [&](const auto& pulse) {
+            return containsPulsePoint(pulse, {face + distance, 0., 0.});
+        });
+        return found == pulses.end() ? nullptr : &*found;
     };
     requireSimulationCondition(failures, advanceInserts(inventory, ocean, seconds) && totalEnergy(inventory) == energy,
                                "Face motion stores the kinetic share once");
@@ -147,6 +153,7 @@ void checkCut(int& failures) {
     const auto before = sampleMaterial(inventory, {}, deeper).value();
     requireSimulationCondition(failures, advanceInserts(inventory, ocean, 1.e-6),
                                "Advance a carried cut and its split counterpart together");
+    pulses::checkSharedEmitter(failures, inventory, radius);
     const auto& layout = inventory.layouts.at(intersectCube(*inventory.grid, {}, deeper)->parts[0].address);
     const auto found = std::ranges::find_if(layout.inserts, [](const auto& entry) {
         return entry.cut.has_value();
@@ -164,6 +171,30 @@ void checkCut(int& failures) {
                                "A scaled curved contact has both owners and no additional boundary");
     requireSimulationNear(failures, "Dilated contact area", after.contacts.at(0).areaSquareMeters,
                           before.contacts.at(0).areaSquareMeters * ratio * ratio, 1.e-11, "m^2");
+}
+
+void checkRecoil(int& failures) {
+    auto [inventory, ocean] = exchange(lowPressure, shallower);
+    const auto root = intersectCube(*inventory.grid, {}, deeper)->parts.front().address;
+    const auto view = materialAt(inventory, root);
+    auto& host = writableBlock(inventory, root).portions[view.first].balance;
+    const double mass = massKilograms(host);
+    host.momentum = makeBalance(0., 0., {mass, 0., 0.})->momentum;
+    auto wave = pulses::incident();
+    const auto packet = makeBalance(0., 50., {10., 0., 0.}).value();
+    wave.kineticEnergy = packet.internalEnergy;
+    wave.momentum = packet.momentum;
+    wave.originMeters = deeper.centerMeters;
+    inventory.layouts.at(root).inserts.front().outgoing.push_back(wave);
+    const auto energy = totalEnergy(inventory);
+    double work = 0.;
+    requireSimulationCondition(failures, advanceInserts(inventory, ocean, .001, &work),
+                               "Unpaired incident momentum changes host speed on coarsening");
+    // ΔK = v Δp + Δp²/(2m). Allow one internal energy quantum for rounding.
+    requireSimulationNear(failures, "Recoil at 1 m/s with 10 kg m/s incoming", work, -10. - 50. / mass,
+                          std::ldexp(1., -internalEnergyFractionBits), "J");
+    requireSimulationCondition(failures, totalEnergy(inventory) - energy == makeBalance(0., work)->internalEnergy,
+                               "Only recoil work changes the sum of heat and pulse kinetic energy");
 }
 
 void checkRollback(int& failures) {
@@ -189,15 +220,20 @@ void checkRollback(int& failures) {
 
 int runInsertMotionTests() {
     int failures = 0;
+    pulses::checkSplit(failures);
+    pulses::checkContact(failures);
+    auto [active, materials] = exchange(2.2e9, shallower);
+    pulses::checkCheckpoint(failures, std::move(active), materials, deeper);
     checkWork(failures);
     checkArrival(failures);
     auto [paired, ocean] = exchange(2.2e9, shallower, .15);
     const auto energy = totalEnergy(paired);
     requireSimulationCondition(failures,
-                               advanceInserts(paired, ocean, 1.e-6) && !advanceInserts(paired, ocean, .1) &&
+                               advanceInserts(paired, ocean, 1.e-6) && advanceInserts(paired, ocean, .1) &&
                                    totalEnergy(paired) == energy,
                                "A pulse crossing another insert cannot disappear during a long observation");
     checkCut(failures);
+    checkRecoil(failures);
     checkRollback(failures);
     return failures;
 }

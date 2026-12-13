@@ -41,8 +41,8 @@ bool surfaceSide(const planet::PlanetMaterials& materials, Transport& transport,
                        (cell.outerRadius + cell.innerRadius);
             };
             if (!transportAcross(transport, *left, *right, side.normal, areaSeconds, middle * side.angularDistance,
-                                 reference, left->potential - right->potential, 0., fullSide(*left),
-                                 fullSide(*right))) {
+                                 reference, left->potential - right->potential, 0., fullSide(*left), fullSide(*right),
+                                 side.leftSide, side.rightSide)) {
                 return false;
             }
         } else {

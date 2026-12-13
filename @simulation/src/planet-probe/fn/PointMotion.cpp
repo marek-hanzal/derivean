@@ -1,8 +1,8 @@
 #include "planet-probe/fn/PointMotion.hpp"
-#include "insert-motion/fn/FaceMotion.hpp"
 #include "planet-probe/fn/SilicateProfile.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-layout/fn/Layout.hpp"
+#include "world-layout/fn/PulseSupport.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 
@@ -38,16 +38,17 @@ std::optional<PointMotion> pointMotion(const PlanetMaterials& materials, world::
     // acoustic correction requires reconstructing the velocity vector.
     std::optional<world::Vector3Double> velocity;
     const auto layout = inventory.layouts.find(*root);
-    if (layout != inventory.layouts.end() && std::ranges::find(layout->second.background.ordinals, address.ordinal) !=
-                                                 layout->second.background.ordinals.end()) {
+    if (layout != inventory.layouts.end()) {
         for (const auto& insert : layout->second.inserts) {
-            world::Vector3Double normal{};
-            if (const auto* pulse = magma::inserts::pulseAt(insert, positionMeters, normal)) {
-                pressure += pulse->pressureChangePascals;
-                density += pulse->pressureChangePascals /
-                           (pulse->soundSpeedMetersPerSecond * pulse->soundSpeedMetersPerSecond);
+            for (const auto& pulse : insert.outgoing) {
+                if (!world::containsPulsePoint(pulse, positionMeters)) {
+                    continue;
+                }
+                pressure += pulse.pressureChangePascals;
+                density +=
+                    pulse.pressureChangePascals / (pulse.soundSpeedMetersPerSecond * pulse.soundSpeedMetersPerSecond);
                 velocity = world::addVectors(velocity.value_or(world::scaleVector(momentum, 1. / mass)),
-                                             world::scaleVector(normal, pulse->normalSpeedMetersPerSecond));
+                                             world::scaleVector(pulse.normal, pulse.normalSpeedMetersPerSecond));
             }
         }
     }

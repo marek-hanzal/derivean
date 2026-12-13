@@ -89,8 +89,8 @@ bool appendConnected(std::vector<SpatialPiece>& output, const MaterialInventory&
                      const SpatialPiece& piece) {
     if (piece.root.block != centerBlock) {
         auto window = materialWindow(inventory, cube, piece.root);
+        clipPiece(window, inventory, cube, piece);
         if (window.lower && window.lower->sphereMeters > 0.) {
-            clipPiece(window, inventory, cube, piece);
             if (const auto plane = separator(window, cube)) {
                 if (piece.separators.size() == 8) {
                     return false;

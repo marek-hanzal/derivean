@@ -90,7 +90,8 @@ template <typename ElementLookup, typename ClickElement>
         hud.publishPlanetMap(true, mode, map, selectedCell);
         context.Update();
         return element(identifier)->IsClassSet("is-active") && element("surface-map-scale")->IsVisible(true) &&
-               element(identifier)->GetParentNode() == element("surface-map-layers");
+               element(identifier)->GetParentNode() ==
+                   element(mode == Mode::CellVolume ? "volume-layer-options" : "surface-map-layers");
     };
     const auto& cell = ocean.cells[selectedCell];
     return selectLayer("overlay-free-surface", Mode::FreeSurface) &&
@@ -122,6 +123,8 @@ template <typename ElementLookup, typename ClickElement>
                std::format("Cell {} · {:.4g} kg/m²", selectedCell, map.silicateVapor.values[selectedCell]) &&
            element("probe-silicate-vapor")->GetInnerRML() ==
                std::format("{:.4g} kg/m²", map.silicateVapor.values[selectedCell]) &&
+           clickElement("overlay-advected-mass") &&
+           hud.consumePendingOrbitalDiagnosticOverlayMode() == Mode::AdvectedMass &&
            selectLayer("overlay-cell-volume", Mode::CellVolume) && element("volume-depth-controls")->IsVisible(true) &&
            element("surface-map-scale-title")->GetInnerRML() == "Grid cell volume" &&
            element("surface-map-range")->GetInnerRML() == "Depth 0 m" &&

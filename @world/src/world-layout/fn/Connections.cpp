@@ -24,11 +24,35 @@ std::optional<CutPlane> oppositeCut(const std::vector<CutPlane>& first, const st
     return {};
 }
 
+SurfaceMeasure radialSurface(const ContactWindow& window, const MetricCube& cube, bool inward) {
+    const auto& cut = inward ? window.lower : window.upper;
+    if (!cut || !cut->sphereMeters) {
+        return {std::numeric_limits<double>::quiet_NaN(), {}};
+    }
+    auto measure = intersection::capArea(window, cube, *cut);
+    if (inward) {
+        measure.vector = scaleVector(measure.vector, -1.);
+    }
+    return measure;
+}
+
 SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCube& cube, const SpatialPiece& first,
                              const SpatialPiece& second) {
     using namespace intersection;
     const auto& grid = *inventory.grid;
     if (first.root == second.root) {
+        const auto [lower, upper] = first.radialLimitsMeters;
+        const auto [otherLower, otherUpper] = second.radialLimitsMeters;
+        const bool inward = lower && lower == otherUpper;
+        if (inward || (upper && upper == otherLower)) {
+            auto window = materialWindow(inventory, cube, first.root);
+            clipPiece(window, inventory, cube, first);
+            clipPiece(window, inventory, cube, second);
+            return radialSurface(window, cube, inward);
+        }
+        if ((upper && upper < otherLower) || (otherUpper && otherUpper < lower)) {
+            return {};
+        }
         if (first.interface && first.interface == second.interface && first.cut->inside != second.cut->inside) {
             auto window = materialWindow(inventory, cube, first.root);
             clipPiece(window, inventory, cube, first);
@@ -69,6 +93,11 @@ SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCub
         if (!adjacent || touchingRoot(*adjacent) != target) {
             continue;
         }
+        // An internal layer can hide a root's radial face. Only the two
+        // pieces actually adjacent to the root cut share its spherical area.
+        if (side >= 4 && (first.radialLimitsMeters[side % 2] || second.radialLimitsMeters[adjacent->side % 2])) {
+            return {};
+        }
         auto window = materialWindow(inventory, cube, first.root);
         if (columns) {
             // Clip each vertical contact to the radial overlap. A step can
@@ -92,18 +121,13 @@ SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCub
         }
         clipPiece(window, inventory, cube, first);
         clipPiece(window, inventory, cube, second);
+        if (columns && window.upper && window.lower && window.upper->sphereMeters <= window.lower->sphereMeters) {
+            return {};
+        }
         if (first.root.block == centerBlock || side < 4 || (side == 4 && !first.root.root[2])) {
             return planeArea(window, cube, cellPlane(grid, cube, first.root, side));
         }
-        const auto& cut = side == 4 ? window.lower : window.upper;
-        if (!cut || !cut->sphereMeters) {
-            return {std::numeric_limits<double>::quiet_NaN(), {}};
-        }
-        auto measure = capArea(window, cube, *cut);
-        if (side == 4) {
-            measure.vector = scaleVector(measure.vector, -1.);
-        }
-        return measure;
+        return radialSurface(window, cube, side == 4);
     }
     return {};
 }

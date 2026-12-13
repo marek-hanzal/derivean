@@ -4,6 +4,7 @@
 #include "world-volume/schema/VolumeAddress.hpp"
 
 #include <cstddef>
+#include <cstdint>
 
 namespace derivean::world {
 
@@ -13,6 +14,8 @@ struct MaterialPortion {
     std::size_t originEvent{};
     VolumeAddress origin{};
     std::uint64_t identifier{};
+    std::uint8_t entrySide{6};
+    double transportedVolumeCubicMeters{};
 };
 
 } // namespace derivean::world

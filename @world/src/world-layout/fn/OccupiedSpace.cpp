@@ -59,7 +59,8 @@ bool split(std::vector<SpatialPiece>& pieces, const MaterialInventory& inventory
         auto& candidate = pieces[index];
         const auto* fill = candidate.replacement ? candidate.replacement : candidate.fill;
         const bool empty = fill ? fill->ordinals.empty() : view.state == MaterialState::Empty;
-        if (candidate.moving || (insert ? candidate.replacement != nullptr : !empty)) {
+        if (candidate.moving || candidate.stratumOrdinal.value_or(0) ||
+            (insert ? candidate.replacement != nullptr : !empty)) {
             continue;
         }
         const auto assign = [&](SpatialPiece& piece) {

@@ -11,12 +11,12 @@ inline void checkSweptVolume(int& failures) {
     std::array<world::MaterialPortion, 2> stock{};
     for (auto& owner : stock) {
         auto& cell = transport.cells.emplace_back();
-        cell.portion = &owner;
+        owner.balance = *world::makeBalance(20., 400.);
+        cell.stock = {&owner, 1};
         cell.mass = 20.;
         cell.density = 2.;
         cell.impedance = 4.;
         cell.viscosity = 1.;
-        cell.specificTotalEnergy = 20.;
     }
     auto& left = transport.cells[0];
     auto& right = transport.cells[1];
@@ -36,7 +36,7 @@ inline void checkSweptVolume(int& failures) {
                                "A co-moving face transports no mass but still performs pressure work");
     left.change = right.change = {};
     right.density = 3.;
-    right.specificTotalEnergy = 12.;
+    stock[1].balance = *world::makeBalance(20., 200.);
     requireSimulationCondition(failures,
                                sweep(3.) && world::massKilograms(right.change) == -3. &&
                                    world::internalEnergyJoules(right.change) == 24.,
@@ -89,7 +89,8 @@ inline void checkLayerCrossings(int& failures, unsigned width) {
                 const auto root = world::columnAddress(*grid, layer.radialIndex, column);
                 const auto index = (layers.front().radialIndex - layer.radialIndex) * count + column;
                 auto& cell = transport.cells[index];
-                cell.portion = &stock[index];
+                stock[index].balance = *world::makeBalance(1.e7, 0.);
+                cell.stock = {&stock[index], 1};
                 cell.mass = 1.e7;
                 cell.density = cell.impedance = cell.viscosity = 1.;
                 cell.velocity = seam->normal;

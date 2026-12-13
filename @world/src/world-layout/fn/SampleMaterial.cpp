@@ -6,6 +6,7 @@
 #include "world-layout/fn/Connections.hpp"
 #include "world-layout/fn/Connectivity.hpp"
 #include "world-layout/fn/OccupiedSpace.hpp"
+#include "world-strata/fn/StratumPieces.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 namespace derivean::world {
@@ -34,11 +35,24 @@ bool accumulate(MaterialSample& sample, const MaterialView& view, MaterialShare&
     return true;
 }
 
+MaterialRegion pieceRegion(const MaterialView& view, const SpatialPiece& piece) {
+    if (piece.moving) {
+        const auto& layout = view.inventory->movingParts.at(piece.moving->part).layout;
+        const auto* fill = piece.replacement ? piece.replacement : &layout.patches.at(piece.moving->patch).fill;
+        return regionOf(view, fill, piece.moving->part);
+    }
+    if (piece.replacement) {
+        return regionOf(view, piece.replacement);
+    }
+    return piece.stratumOrdinal ? stratumRegion(view, *piece.stratumOrdinal) : regionOf(view, piece.fill);
+}
+
 bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const MetricCube& cube, const VoxelPart& root,
              std::vector<SpatialPiece>& pieces) {
     const auto view = materialAt(inventory, root.address);
     auto local = piecesIn(inventory, root.address, cube);
-    if (!includeInserts(local, inventory, view, cube) || !includeParts(local, inventory, view, cube)) {
+    if (!includeStrata(local, view, cube) || !includeInserts(local, inventory, view, cube) ||
+        !includeParts(local, inventory, view, cube)) {
         return false;
     }
     const double volume = cube.edgeMeters * cube.edgeMeters * cube.edgeMeters;
@@ -61,14 +75,7 @@ bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const M
         if (amount <= 0.) {
             continue;
         }
-        auto region =
-            piece.replacement
-                ? regionOf(view, piece.replacement, piece.moving ? std::optional{piece.moving->part} : std::nullopt)
-            : piece.moving
-                ? regionOf(view,
-                           &inventory.movingParts.at(piece.moving->part).layout.patches.at(piece.moving->patch).fill,
-                           piece.moving->part)
-                : regionOf(view, piece.fill);
+        auto region = pieceRegion(view, piece);
         const auto found = std::ranges::find(sample.shares, region, &MaterialShare::region);
         piece.share = static_cast<std::size_t>(found - sample.shares.begin());
         if (found == sample.shares.end()) {

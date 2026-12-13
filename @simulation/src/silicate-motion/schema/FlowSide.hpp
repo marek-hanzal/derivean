@@ -9,5 +9,7 @@ struct FlowSide {
     world::Vector3Double normal{};
     double areaPerSquaredRadiusDifference{};
     double angularDistance{};
+    unsigned leftSide{};
+    unsigned rightSide{1};
 };
 } // namespace derivean::simulation::motion

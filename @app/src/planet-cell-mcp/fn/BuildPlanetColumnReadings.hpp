@@ -5,6 +5,7 @@
 #include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet/schema/PlanetState.hpp"
 #include "world-body/fn/Surface.hpp"
+#include "world-material/fn/TransportedStock.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 #include <nlohmann/json.hpp>
@@ -50,6 +51,7 @@ namespace derivean::application {
             {"pressurePascals", cell.pressurePascals},
             {"pressureAnomalyPascals", cell.pressurePascals - shell.samplePressurePascals},
             {"speedMetersPerSecond", cell.speedMetersPerSecond},
+            {"advectedMassFraction", world::advectedMassFraction(view)},
             {"innerRadiusMeters", inner},
             {"referenceInnerRadiusMeters", shell.innerRadiusMeters},
             {"sampleRadiusMeters", simulation::interior::radialCentroidMeters(outer, inner)},

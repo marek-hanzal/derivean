@@ -1,5 +1,6 @@
 #include "CheckpointOwnershipChecks.hpp"
 #include "DisplacedTransferChecks.hpp"
+#include "StratumChecks.hpp"
 #include "SurfaceDisplacementChecks.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
 #include "world-archive/service/CheckpointFile.hpp"
@@ -226,6 +227,7 @@ int runCheckpointTests() {
     checkAccountingVersion(failures, path);
     checkDisplacedTransfer(failures, path);
     checkSurface(failures, path);
+    strata::checkColdFront(failures, path);
     checkTunnel(failures, path);
     checkContinuation(failures, path);
     checkCarriedParcel(failures, path);

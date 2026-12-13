@@ -23,16 +23,6 @@ namespace {
 
 using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
 
-std::string formatStepDuration(double seconds) {
-    if (seconds >= 3600.0) {
-        return std::format("Last step · {:.6g} h", seconds / 3600.0);
-    }
-    if (seconds < 1.0) {
-        return std::format("Last step · {:.6g} ms", seconds * 1000.0);
-    }
-    return std::format("Last step · {:.6g} s", seconds);
-}
-
 const char* depthLayerTitle(Mode mode) {
     switch (mode) {
     case Mode::Pressure:
@@ -43,6 +33,8 @@ const char* depthLayerTitle(Mode mode) {
         return "Flow speed";
     case Mode::Density:
         return "Bulk density";
+    case Mode::AdvectedMass:
+        return "Advected mass fraction";
     case Mode::SpecificInternalEnergy:
         return "Specific internal energy";
     default:
@@ -76,6 +68,8 @@ std::string formatCellValue(Mode mode, double value) {
         return std::format("{:.1f} kg/m³", value);
     case Mode::CellVolume:
         return std::format("{:.5g} km³", value * 1.0e-9);
+    case Mode::AdvectedMass:
+        return std::format("{:.4g}%", value * 100.);
     case Mode::MeltFraction:
         return std::format("{:.1f}%", value * 100.0);
     case Mode::SolarEnergy:
@@ -132,17 +126,20 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             displayedVoxelCell_ = localCellIndex;
             displayedVoxelDepthMeters_ = map.volumeDepthMeters;
         }
-        setElementVisibility("material-reading", showsMaterial && measured);
+        const bool showAdvectedMass = mode == Mode::AdvectedMass;
+        setElementVisibility("advected-reading", showsMaterial && measured && showAdvectedMass);
+        setElementVisibility("material-reading", showsMaterial && measured && !showAdvectedMass);
         setElementVisibility("material-unavailable", showsMaterial && !layer);
         if (showsMaterial) {
             setDocumentElementText(document, "material-unavailable-title", depthLayerTitle(mode));
-            publishMaterialReading(document, map, localCellIndex, measured);
+            publishMaterialReading(document, map, localCellIndex, measured, showAdvectedMass);
         }
     } catch (const world::BlockReadError& failure) {
         displayedInventory_.reset();
         setElementVisibility("voxel-reading", false);
         setElementVisibility("voxel-transfers", false);
         setElementVisibility("material-reading", false);
+        setElementVisibility("advected-reading", false);
         setElementVisibility("material-unavailable", true);
         setElementVisibility("surface-map-scale", false);
         setDocumentElementText(document, "material-unavailable-depth", "Checkpoint read failed");

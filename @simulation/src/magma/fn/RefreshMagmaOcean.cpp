@@ -1,4 +1,6 @@
 #include "magma/fn/RefreshMagmaOcean.hpp"
+#include "world-material/fn/TransportedStock.hpp"
+#include "world-strata/fn/Strata.hpp"
 #include "world-transfer/fn/InsertSupport.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
@@ -11,10 +13,10 @@
 #include "world-body/fn/Surface.hpp"
 #include "world-volume/fn/Volume.hpp"
 
+#include "parallel/fn/ParallelRanges.hpp"
 #include <cmath>
 #include <exception>
 #include <limits>
-#include <thread>
 
 namespace derivean::simulation::magma {
 namespace {
@@ -51,7 +53,8 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& invent
     }
     // Validate the final material boundary on advance, transfer and restore.
     for (const auto& [root, layout] : inventory.layouts) {
-        if (!world::validInsertSupports(inventory, root, layout)) {
+        if (!world::validInsertSupports(inventory, root, layout) ||
+            !world::strataClearOfInserts(world::materialAt(inventory, root))) {
             return false;
         }
     }
@@ -83,7 +86,8 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& invent
                     if (world::definitionAt(view, position).identity != retainedSilicateIdentity() ||
                         world::definitionAt(view, position).structure != "homogeneous" ||
                         view.portions[position].composition >= recipes.size() ||
-                        (view.portions.size() > 1 && !inventory.layouts.contains(view.owner))) {
+                        (position && !world::isAdvected(view.portions[position]) &&
+                         !inventory.layouts.contains(view.owner))) {
                         return false;
                     }
                     const auto& portion = view.portions[position];
@@ -92,7 +96,7 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& invent
                     if (!fractions) {
                         return false;
                     }
-                    const double support = inventory.layouts.contains(view.owner)
+                    const double support = view.portions.size() > 1 || inventory.layouts.contains(view.owner)
                                                ? world::portionSupportCubicMeters(inventory, {view.owner, position})
                                                : volume;
                     const auto reading = localState(portion.balance, support, formationOffset(*fractions), layer.shell);
@@ -137,32 +141,8 @@ bool refreshMagmaOcean(MagmaOcean& ocean, const world::MaterialInventory& invent
     };
     // Columns are independent. Retain the same summation order for every
     // column and depth, including when a checkpoint pages blocks in on demand.
-    const auto workers =
-        std::min(std::max(2u, std::thread::hardware_concurrency()) - 1u, std::max(1u, grid.totalCellCount / 512u));
-    std::vector<std::exception_ptr> errors(workers);
-    std::vector<int> valid(workers);
-    const auto run = [&](unsigned worker) {
-        try {
-            valid[worker] =
-                project(grid.totalCellCount * worker / workers, grid.totalCellCount * (worker + 1) / workers);
-        } catch (...) {
-            errors[worker] = std::current_exception();
-        }
-    };
-    {
-        std::vector<std::jthread> tasks;
-        for (unsigned worker = 1; worker < workers; ++worker) {
-            tasks.emplace_back(run, worker);
-        }
-        run(0);
-    }
-    for (unsigned worker = 0; worker < workers; ++worker) {
-        if (errors[worker]) {
-            std::rethrow_exception(errors[worker]);
-        }
-        if (!valid[worker]) {
-            return false;
-        }
+    if (!parallelRanges(grid.totalCellCount, 512u, project)) {
+        return false;
     }
     for (auto& layer : ocean.layers) {
         const double referenceDensity = layer.cells.front().bulkDensityKilogramsPerCubicMeter;

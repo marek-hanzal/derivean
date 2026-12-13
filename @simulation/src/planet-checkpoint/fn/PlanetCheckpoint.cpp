@@ -14,7 +14,7 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 7;
+constexpr std::uint32_t physicsVersion = 8;
 
 std::vector<std::string> names(const auto& basis) {
     return {basis.begin(), basis.end()};

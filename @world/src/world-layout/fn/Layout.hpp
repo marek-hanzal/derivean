@@ -9,6 +9,7 @@ namespace derivean::world {
 [[nodiscard]] bool assignLayout(MaterialInventory& inventory, VolumeAddress root, MaterialLayout layout);
 [[nodiscard]] MaterialRegion regionOf(const MaterialView& view, const MaterialFill* fill,
                                       std::optional<PartIdentity> body = {});
+[[nodiscard]] MaterialRegion stratumRegion(const MaterialView& view, std::size_t ordinal);
 // The same half-open walls locate an inserted parcel and its recorded transfer.
 [[nodiscard]] std::optional<Vector3Double> localPointInCube(const MetricCube& cube, Vector3Double positionMeters);
 [[nodiscard]] MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters);

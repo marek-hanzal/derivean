@@ -36,6 +36,7 @@ namespace derivean::render::world {
         return {0.0, 1.0};
     case Mode::SolarIrradiance:
         return {minimum, std::max(1600.0, maximum)};
+    case Mode::AdvectedMass:
     case Mode::FlowSpeed:
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
@@ -61,7 +62,7 @@ namespace derivean::render::world {
 
 [[nodiscard]] inline double constantSurfaceMapFraction(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    return mode == Mode::SolarEnergy || mode == Mode::FlowSpeed ? 0.0 : 0.5;
+    return mode == Mode::SolarEnergy || mode == Mode::FlowSpeed || mode == Mode::AdvectedMass ? 0.0 : 0.5;
 }
 
 // Diagnostic display colors shared by the grid and legend. Magma uses the
@@ -117,6 +118,7 @@ namespace derivean::render::world {
     case Mode::Pressure:
     case Mode::CellVolume:
         return volumeColors;
+    case Mode::AdvectedMass:
     case Mode::NaturalSurface:
     case Mode::Density:
     case Mode::CellArea:

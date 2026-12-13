@@ -1,5 +1,6 @@
 #pragma once
 #include "silicate-motion/schema/Transport.hpp"
+#include "world-balance/fn/PostChange.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
@@ -20,10 +21,11 @@ inline std::optional<world::MaterialBalance> fluxPacket(double mass, double ener
                                resolved(momentum.coordinateZ, world::momentumFractionBits)});
 }
 
-bool postChange(world::MaterialBalance& balance, world::MaterialBalance quantity, bool subtract = false);
+using world::postChange;
 bool transportAcross(Transport& transport, FlowCell& left, FlowCell& right, world::Vector3Double normal,
                      double areaSeconds, double separation, double referencePressure, double potentialDrop,
-                     double sweptCubicMeters = 0., double leftWallSeconds = 0., double rightWallSeconds = 0.);
+                     double sweptCubicMeters = 0., double leftWallSeconds = 0., double rightWallSeconds = 0.,
+                     unsigned leftSide = 4, unsigned rightSide = 5);
 
 inline double kineticEnergy(double mass, world::Vector3Double momentum) {
     return world::computeVectorLengthSquared(momentum) / (2. * mass);

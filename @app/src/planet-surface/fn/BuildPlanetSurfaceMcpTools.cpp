@@ -58,6 +58,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "an increment. The top portion exchanges mass and energy with its gas column after impact heating. "
             "liquidCore, magmaOcean and atmosphere report current elementMassesKilograms. probedCell.materialProfile "
             "reports the depth sample, exact balances and pending remainders outside stock. "
+            "advectedMassFraction is the fraction of the containing cell's mass that entered through a face. "
             "Column temperature and melt fraction are mass-weighted over depth. "
             "magmaOcean includes silicate mass, internal energy and mass-weighted mean potential "
             "temperature. upperLayerBuoyancyMetersPerSecondSquared is positive outward in the moving top layer. "

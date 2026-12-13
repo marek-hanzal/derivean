@@ -102,22 +102,6 @@ std::optional<Parcel> select(const MaterialInventory& inventory, const MaterialM
         !rightHanded(move.recipient)) {
         return {};
     }
-    // A pressure pulse belongs to its surrounding stock. Until a transfer
-    // can split it conservatively, protect the envelope of all six faces.
-    for (const auto& [root, layout] : inventory.layouts) {
-        for (const auto& insert : layout.inserts) {
-            if (insert.outgoing.empty()) {
-                continue;
-            }
-            auto envelope = insert.cube;
-            for (const auto& pulse : insert.outgoing) {
-                envelope.edgeMeters = std::max(envelope.edgeMeters, 2. * pulse.outerMeters);
-            }
-            if (overlaps(move.source, envelope) || overlaps(move.recipient, envelope)) {
-                return {};
-            }
-        }
-    }
     auto source = sampleMaterial(inventory, {}, move.source);
     const auto target = intersectCube(*inventory.grid, inventory.partition, move.recipient);
     const auto leaves = intersectCube(*inventory.grid, inventory.partition, move.source);
@@ -151,6 +135,11 @@ std::optional<Parcel> select(const MaterialInventory& inventory, const MaterialM
                 return {};
             }
             const auto& portion = portionAt(inventory, address);
+            // A face stratum and the excavation would require an additional
+            // interface in the same spatial record. Never average across it.
+            if (portion.entrySide < 6) {
+                return {};
+            }
             const auto support = portionSupportCubicMeters(inventory, address);
             const double volume = share.volumeCubicMeters;
             if (!(volume > 0. && volume <= support * (1. + 1.e-9))) {
@@ -181,6 +170,8 @@ std::optional<Parcel> select(const MaterialInventory& inventory, const MaterialM
             piece.other = other;
             piece.contribution = {identityAt(inventory, address), portion};
             piece.contribution.portion.balance = amount;
+            piece.contribution.portion.entrySide = 6;
+            piece.contribution.portion.transportedVolumeCubicMeters = 0.;
             if (!validContribution(inventory, piece.contribution)) {
                 return {};
             }

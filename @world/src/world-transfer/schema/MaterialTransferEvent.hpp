@@ -33,5 +33,7 @@ struct MaterialTransferEvent {
     Vector3Double angularImpulseKilogramSquareMetersPerSecond{};
     std::vector<VolumeAddress> sourceCells{};
     std::vector<VolumeAddress> recipientCells{};
+    QuantityCount acousticKineticEnergy{};
+    std::array<QuantityCount, 3> acousticMomentum{};
 };
 } // namespace derivean::world

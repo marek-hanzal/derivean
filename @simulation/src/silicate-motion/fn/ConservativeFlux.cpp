@@ -5,31 +5,44 @@
 
 namespace derivean::simulation::motion {
 
-bool postChange(world::MaterialBalance& balance, world::MaterialBalance quantity, bool subtract) {
-    const auto change = [subtract](auto& amount, auto delta) {
-        return subtract ? !__builtin_sub_overflow(amount, delta, &amount)
-                        : !__builtin_add_overflow(amount, delta, &amount);
-    };
-    return change(balance.mass, quantity.mass) && change(balance.internalEnergy, quantity.internalEnergy) &&
-           change(balance.momentum[0], quantity.momentum[0]) && change(balance.momentum[1], quantity.momentum[1]) &&
-           change(balance.momentum[2], quantity.momentum[2]);
-}
-
 namespace {
-void receive(Transport& transport, FlowCell& receiver, const FlowCell& donor, double mass) {
-    if (mass == 0. || receiver.portion->composition == donor.portion->composition) {
-        return;
+std::optional<world::MaterialBalance> advect(Transport& transport, FlowCell& donor, FlowCell& receiver, double mass,
+                                             unsigned exitSide, unsigned entrySide) {
+    world::MaterialBalance moved{};
+    if (!mass) {
+        return moved;
     }
-    if (!receiver.mixture) {
-        transport.incomingDifferences.emplace_back();
-        receiver.mixture = transport.incomingDifferences.size();
+    auto& batch = transport.batches[entrySide >= 4 ? receiver.radialBatch : receiver.depth];
+    auto& first = entrySide >= 4 ? receiver.firstRadialDelivery : receiver.firstDelivery;
+    auto& tails = batch.massResiduals;
+    const auto route = std::pair{donor.address, receiver.address};
+    auto found = tails.empty() ? tails.end() : tails.find(route);
+    const auto residual = found == tails.end() ? 0. : found->second;
+    auto amount = fluxPacket(mass, 0.);
+    if (!amount) {
+        return {};
     }
-    auto& differences = transport.incomingDifferences[receiver.mixture - 1];
-    const auto& incoming = transport.fractions[donor.portion->composition];
-    const auto& existing = transport.fractions[receiver.portion->composition];
-    for (std::size_t index = 0; index < differences.size(); ++index) {
-        differences[index] += mass * (incoming[index] - existing[index]);
+    // A previous sub-quantum tail can disappear in a direct addition to
+    // a macroscopic flux. Carry in units of mass only after quantization.
+    double difference = (mass - world::massKilograms(*amount)) + residual;
+    constexpr double quantum = 1. / (std::uint64_t{1} << world::massFractionBits);
+    if (std::abs(difference) > .5 * quantum || (std::abs(difference) == .5 * quantum && amount->mass % 2 != 0)) {
+        const int carry = difference > 0. ? 1 : -1;
+        if (__builtin_add_overflow(amount->mass, carry, &amount->mass)) {
+            return {};
+        }
+        difference -= carry * quantum;
     }
+    if (difference) {
+        tails[route] = difference;
+    } else if (found != tails.end()) {
+        tails.erase(found);
+    }
+    if (amount->mass &&
+        !world::dispatch(donor.stock, exitSide, entrySide, amount->mass, batch.deliveries, first, moved)) {
+        return {};
+    }
+    return moved;
 }
 } // namespace
 
@@ -38,14 +51,15 @@ void receive(Transport& transport, FlowCell& receiver, const FlowCell& donor, do
 // after every face of the destination has contributed its impulse.
 bool transportAcross(Transport& transport, FlowCell& left, FlowCell& right, world::Vector3Double normal,
                      double areaSeconds, double separation, double referencePressure, double potentialDrop,
-                     double sweptCubicMeters, double leftWallSeconds, double rightWallSeconds) {
+                     double sweptCubicMeters, double leftWallSeconds, double rightWallSeconds, unsigned leftSide,
+                     unsigned rightSide) {
     const auto contact =
         acousticContact(left.pressureDeviation, world::computeDotProduct(left.velocity, normal), left.impedance,
                         right.pressureDeviation, world::computeDotProduct(right.velocity, normal), right.impedance);
     // Springel (2010), equation 10. Only advection is relative to the moving face.
     const double volume = areaSeconds * contact.normalVelocity;
     const double relativeVolume = volume - sweptCubicMeters;
-    const auto& donor = relativeVolume >= 0. ? left : right;
+    auto& donor = relativeVolume >= 0. ? left : right;
     const double mass = relativeVolume * donor.density;
     // Harmonic face viscosity, pairwise backward drag. Six incident faces
     // share each cell's available momentum so stiff pairs cannot overshoot.
@@ -56,18 +70,20 @@ bool transportAcross(Transport& transport, FlowCell& left, FlowCell& right, worl
     const double conductance = areaSeconds / (resistance + 6. * budget);
     const auto shear = world::scaleVector(world::subtractVectors(left.velocity, right.velocity), conductance);
     const auto impulse = world::addVectors(world::scaleVector(normal, areaSeconds * contact.pressureDeviation), shear);
-    const auto momentum = world::addVectors(world::scaleVector(donor.velocity, mass), impulse);
-    const double energy = mass * donor.specificTotalEnergy + volume * (referencePressure + contact.pressureDeviation) +
-                          .5 * world::computeDotProduct(shear, world::addVectors(left.velocity, right.velocity));
-    const auto packet = fluxPacket(mass, energy, momentum);
-    if (!packet || !postChange(left.change, *packet, true) || !postChange(right.change, *packet)) {
+    const bool forward = mass >= 0.;
+    const auto moved = forward ? advect(transport, left, right, mass, leftSide, rightSide)
+                               : advect(transport, right, left, -mass, rightSide, leftSide);
+    if (!moved) {
         return false;
     }
-    const double transferred = world::massKilograms(*packet);
-    if (transferred >= 0.) {
-        receive(transport, right, left, transferred);
-    } else {
-        receive(transport, left, right, -transferred);
+    const double transferred = (forward ? 1. : -1.) * world::massKilograms(*moved);
+    const double energy = .5 * transferred * world::computeVectorLengthSquared(donor.velocity) +
+                          volume * (referencePressure + contact.pressureDeviation) +
+                          .5 * world::computeDotProduct(shear, world::addVectors(left.velocity, right.velocity));
+    auto packet = fluxPacket(0., energy, impulse);
+    if (!packet || !postChange(*packet, *moved, !forward) || !postChange(left.change, *packet, true) ||
+        !postChange(right.change, *packet)) {
+        return false;
     }
     // Total (internal + kinetic + potential) energy is conserved in a fixed gravity field.
     const double work = .5 * transferred * potentialDrop;

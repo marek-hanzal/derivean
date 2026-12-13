@@ -54,10 +54,11 @@ std::shared_ptr<const planet::PlanetMaterials> evolve(const planet::PlanetMateri
         auto inventory = std::make_shared<world::MaterialInventory>(*current->inventory);
         if (!inventory->layouts.empty()) {
             const double previous = magma::inserts::kineticJoules(*inventory);
-            if (!magma::advanceInserts(*inventory, ocean, seconds)) {
+            double recoilWorkJoules = 0.;
+            if (!magma::advanceInserts(*inventory, ocean, seconds, &recoilWorkJoules)) {
                 return {};
             }
-            ocean.mechanicalChangeJoules += previous - magma::inserts::kineticJoules(*inventory);
+            ocean.mechanicalChangeJoules += previous - magma::inserts::kineticJoules(*inventory) + recoilWorkJoules;
         }
         if (cancelled() || !advanceFlow(*current, *inventory, sides, seconds)) {
             return {};

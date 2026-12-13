@@ -165,7 +165,10 @@
                         <button id="overlay-flow-speed" class="time-jump-button">Flow speed</button>
                         <button id="overlay-density" class="time-jump-button">Density</button>
                     </div>
-                    <button id="overlay-cell-volume" class="time-jump-button map-layer-button">Cell volume</button>
+                    <div id="volume-layer-options" class="planet-input-options">
+                        <button id="overlay-advected-mass" class="time-jump-button">Advected mass</button>
+                        <button id="overlay-cell-volume" class="time-jump-button">Cell volume</button>
+                    </div>
                     <div id="volume-depth-controls" style="display: none;">
                         <div class="planet-input-options">
                             <button id="volume-outward" class="time-jump-button">Outward</button>
@@ -226,6 +229,11 @@
                 <div id="voxel-parts" class="metric-label"></div>
                 <div id="voxel-contacts" class="metric-good"></div>
                 <div id="voxel-frames" class="metric-label"></div>
+            </div>
+            <div id="advected-reading" style="display: none;">
+                <div id="advected-summary" class="metric-value"></div>
+                <div id="advected-first-origin" class="metric-label"></div>
+                <div id="advected-second-origin" class="metric-label"></div>
             </div>
             <div id="material-reading" style="display: none;">
                 <div id="material-summary" class="metric-value"></div>

@@ -10,7 +10,8 @@ template <class Stream, class Value> void inventoryFields(Stream& stream, Value&
     if constexpr (std::is_same_v<Type, VolumeAddress>) {
         stream(value.block, value.root, value.offset, value.horizontalLevel, value.depthLevel);
     } else if constexpr (std::is_same_v<Type, MaterialPortion>) {
-        stream(value.balance, value.composition, value.originEvent, value.origin, value.identifier);
+        stream(value.balance, value.composition, value.originEvent, value.origin, value.identifier, value.entrySide,
+               value.transportedVolumeCubicMeters);
     } else if constexpr (std::is_same_v<Type, MaterialBalance>) {
         stream(value.mass, value.internalEnergy, value.momentum);
     } else if constexpr (std::is_same_v<Type, MaterialRange>) {
@@ -52,7 +53,10 @@ template <class Stream, class Value> void inventoryFields(Stream& stream, Value&
         stream(value.cube, value.fill, value.cut, value.other, value.outgoing);
     } else if constexpr (std::is_same_v<Type, FacePulse>) {
         stream(value.innerMeters, value.outerMeters, value.soundSpeedMetersPerSecond, value.normalSpeedMetersPerSecond,
-               value.pressureChangePascals, value.kineticEnergy);
+               value.pressureChangePascals, value.kineticEnergy, value.momentum, value.originMeters, value.normal,
+               value.reachMeters, value.planes, value.cuts);
+    } else if constexpr (std::is_same_v<Type, CutPlane>) {
+        stream(value.normal, value.distanceMeters);
     } else if constexpr (std::is_same_v<Type, CarriedCut>) {
         stream(value.center, value.residual, value.inside);
     } else if constexpr (std::is_same_v<Type, DirectedFace>) {
@@ -63,7 +67,8 @@ template <class Stream, class Value> void inventoryFields(Stream& stream, Value&
                value.composition, value.amount, value.source, value.recipient, value.sourceCenterMeters,
                value.recipientCenterMeters, value.gravitationalEnergyChangeJoules, value.kineticEnergyChangeJoules,
                value.externalWorkJoules, value.impulseKilogramMetersPerSecond,
-               value.angularImpulseKilogramSquareMetersPerSecond, value.sourceCells, value.recipientCells);
+               value.angularImpulseKilogramSquareMetersPerSecond, value.sourceCells, value.recipientCells,
+               value.acousticKineticEnergy, value.acousticMomentum);
     } else {
         static_assert(sizeof(Type) == 0, "Provide an explicit checkpoint record");
     }
@@ -73,6 +78,6 @@ template <class Stream, class Inventory> void inventoryMetadata(Stream& stream, 
     stream(inventory.definitions, inventory.compositions, inventory.events, inventory.nextIdentifier,
            inventory.partition, inventory.layouts, inventory.movingParts, inventory.partIndex, inventory.remainders,
            inventory.faceContinuation.remainders, inventory.faceContinuation.nextOutlet, inventory.history,
-           inventory.lastTransferInstant, inventory.surfaceDisplacementsMeters);
+           inventory.lastTransferInstant, inventory.surfaceDisplacementsMeters, inventory.massResiduals);
 }
 } // namespace derivean::world::archive

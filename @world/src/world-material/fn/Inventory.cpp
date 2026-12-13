@@ -37,7 +37,11 @@ bool validContribution(const MaterialInventory& inventory, const MaterialContrib
 }
 
 bool validPortion(const MaterialInventory& inventory, const MaterialPortion& portion) {
-    return inventory.grid && portion.composition < inventory.compositions.size() &&
+    return portion.entrySide <= 6 &&
+           (portion.entrySide < 6
+                ? portion.transportedVolumeCubicMeters > 0. && std::isfinite(portion.transportedVolumeCubicMeters)
+                : portion.transportedVolumeCubicMeters == 0.) &&
+           inventory.grid && portion.composition < inventory.compositions.size() &&
            portion.originEvent < inventory.events.size() && validAddress(*inventory.grid, portion.origin) &&
            portion.balance.mass > 0;
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "world-body/fn/Ownership.hpp"
+#include "world-material/fn/TransportedStock.hpp"
 #include "world-transfer/fn/Parcel.hpp"
 #include "world-volume/fn/Volume.hpp"
 #include <algorithm>
@@ -23,7 +24,9 @@ inline MaterialLayout& editLayout(MaterialInventory& inventory, const MaterialVi
     const auto frame = ownerFrame(inventory, view.owner);
     MaterialLayout layout{frame.originMeters, frame.axes, {}, {}};
     for (std::size_t index = 0; index < view.portions.size(); ++index) {
-        layout.background.ordinals.push_back(index);
+        if (!isAdvected(view.portions[index])) {
+            layout.background.ordinals.push_back(index);
+        }
         layout.supportCubicMeters.push_back(volumeCubicMeters(*inventory.grid, view.owner));
     }
     return inventory.layouts.emplace(view.owner, std::move(layout)).first->second;

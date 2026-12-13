@@ -1,8 +1,11 @@
 #include "world-archive/fn/ValidateInventory.hpp"
 #include "world-archive/fn/Encoding.hpp"
+#include "world-balance/constant/Resolution.hpp"
 #include "world-body/fn/Ownership.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-layout/fn/PatchGeometry.hpp"
+#include "world-layout/fn/PulseSupport.hpp"
+#include "world-strata/fn/Strata.hpp"
 #include "world-transfer/fn/InsertSupport.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include <algorithm>
@@ -34,12 +37,26 @@ void checkLayout(const MaterialLayout& layout, std::size_t count) {
         check(insert.fill);
         check(insert.other);
         for (const auto& pulse : insert.outgoing) {
-            require(!insert.fill.ordinals.empty() && pulse.innerMeters >= 0. && pulse.outerMeters > pulse.innerMeters &&
-                        std::isfinite(pulse.outerMeters) && pulse.soundSpeedMetersPerSecond > 0. &&
-                        std::isfinite(pulse.soundSpeedMetersPerSecond) &&
-                        std::isfinite(pulse.normalSpeedMetersPerSecond) && std::isfinite(pulse.pressureChangePascals) &&
-                        pulse.kineticEnergy >= 0,
-                    "Invalid outgoing motion");
+            require(
+                !insert.fill.ordinals.empty() && pulse.innerMeters >= 0. && pulse.outerMeters > pulse.innerMeters &&
+                    std::isfinite(pulse.outerMeters) && pulse.soundSpeedMetersPerSecond > 0. &&
+                    std::isfinite(pulse.soundSpeedMetersPerSecond) && std::isfinite(pulse.normalSpeedMetersPerSecond) &&
+                    std::isfinite(pulse.pressureChangePascals) && pulse.kineticEnergy >= 0 &&
+                    pulse.reachMeters >= pulse.outerMeters && std::isfinite(pulse.reachMeters) &&
+                    std::isfinite(computeVectorLengthSquared(pulse.originMeters)) &&
+                    std::abs(computeVectorLengthSquared(pulse.normal) - 1.) < 1.e-12 && pulse.planes.size() >= 4 &&
+                    std::ranges::all_of(pulse.planes,
+                                        [](const auto& plane) {
+                                            return std::abs(computeVectorLengthSquared(plane.normal) - 1.) < 1.e-12 &&
+                                                   std::isfinite(plane.distanceMeters);
+                                        }) &&
+                    std::ranges::all_of(pulse.cuts,
+                                        [](const auto& cut) {
+                                            return std::isfinite(computeVectorLengthSquared(cut.center)) &&
+                                                   std::isfinite(cut.residual);
+                                        }) &&
+                    pulseVolumeCubicMeters(pulse) > 0.,
+                "Invalid outgoing motion");
         }
     }
     require(layout.supportCubicMeters.size() == count && std::ranges::all_of(layout.supportCubicMeters,
@@ -81,6 +98,9 @@ void validateBlock(const MaterialInventory& inventory, const MaterialBlock& bloc
                 "Invalid checkpoint range");
         for (auto index = range.first; index < range.first + count; ++index) {
             require(!assigned[index], "Overlapping checkpoint ranges");
+            require(block.portions[index].entrySide == 6 ||
+                        (index != range.first && range.state == MaterialState::Separate),
+                    "Invalid transported stock");
             assigned[index] = 1;
         }
         covered += count;
@@ -113,7 +133,7 @@ RecordedOwners recordOwners(const MaterialInventory& inventory) {
         record(event.sourceIdentifier, event.material, event.composition);
         record(event.recipientIdentifier, event.recipientMaterial, event.recipientComposition);
         require(event.originEvent < inventory.events.size() && validAddress(grid, event.origin) &&
-                    event.amount.mass >= 0 &&
+                    event.amount.mass >= 0 && event.acousticKineticEnergy >= 0 &&
                     (!event.amount.mass ||
                      (event.material == event.recipientMaterial && event.composition == event.recipientComposition)),
                 "Invalid checkpoint history");
@@ -150,11 +170,17 @@ void validateMetadata(const MaterialInventory& inventory, RecordedOwners& owners
     require(std::ranges::adjacent_find(owners.live) == owners.live.end(), "Duplicate checkpoint stock");
     const auto& grid = *inventory.grid;
     require(validPartition(grid, inventory.partition), "Invalid checkpoint subdivision");
+    for (const auto& [route, residual] : inventory.massResiduals) {
+        require(surfaceSide(grid, route.first) && surfaceSide(grid, route.second) && route.first != route.second &&
+                    std::abs(residual) <= std::ldexp(.5, -massFractionBits),
+                "Invalid face mass residual");
+    }
     for (const auto& [root, layout] : inventory.layouts) {
         const auto view = materialAt(inventory, root);
         require(view.state != MaterialState::Unavailable && root == view.owner, "Missing layout owner");
         checkLayout(layout, view.portions.size());
-        require(validInsertSupports(inventory, root, layout), "Stored insert no longer fits its material support");
+        require(validInsertSupports(inventory, root, layout) && strataClearOfInserts(view),
+                "Stored insert no longer fits its material support");
     }
     for (const auto& [route, balance] : inventory.remainders) {
         const auto valid = [&](const PortionAddress& address) {

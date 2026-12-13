@@ -14,7 +14,8 @@ inline bool alignedSide(Transport& transport, const FlowSide& side, FlowCell& le
     const double inner = shell.innerRadiusMeters, outer = shell.outerRadiusMeters;
     const double span = (outer - inner) * (outer + inner);
     return transportAcross(transport, left, right, side.normal, seconds * span * side.areaPerSquaredRadiusDifference,
-                           shell.sampleRadiusMeters * side.angularDistance, shell.samplePressurePascals, 0.);
+                           shell.sampleRadiusMeters * side.angularDistance, shell.samplePressurePascals, 0., 0., 0., 0.,
+                           side.leftSide, side.rightSide);
 }
 
 bool surfaceSide(const planet::PlanetMaterials& materials, Transport& transport, const FlowSide& side,

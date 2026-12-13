@@ -21,6 +21,24 @@ def quantities(record):
                  for offset in range(0, 160, 32))
 
 
+def verify_advected_fraction(profile):
+    # Decode the integer mass quanta before division. Projecting each portion
+    # to binary64 first can hide an entire insert when the background is large.
+    total = advected = 0
+    for portion in profile["portions"]:
+        mass = quantities(portion)[0]
+        total += mass
+        side = portion["entrySide"]
+        if side is not None:
+            assert type(side) is int and 0 <= side < 6, side
+            advected += mass
+    expected = advected / total
+    actual = profile["advectedMassFraction"]
+    # The display projects and sums each positive stock separately before division.
+    tolerance = (2 * len(profile["portions"]) + 3) * math.ulp(1.)
+    assert 0 <= actual <= 1 and math.isclose(actual, expected, rel_tol=tolerance), (actual, expected, tolerance)
+
+
 def exact_stocks(client, cell):
     # The tilted source and its return fragment share two actual roots. Sum
     # their integer stocks directly so a kilogram-scale loss cannot hide in
@@ -28,9 +46,10 @@ def exact_stocks(client, cell):
     totals = [0] * 5
     for depth in (1499.875, 1500.125):
         profile = probe(client, {"cellIndex": cell, "depthMeters": depth})["materialProfile"]
-        # Symmetric face motion has zero net momentum. Its kinetic share
-        # has already been separated from host internal energy.
+        # A clipped acoustic pulse can carry uncompensated momentum in one owner.
         totals[1] += int(profile.get("acousticKineticEnergyCountHex", "0"), 16)
+        for axis, encoded in enumerate(profile.get("acousticMomentumCountsHex", [])):
+            totals[axis + 2] += int.from_bytes(bytes.fromhex(encoded), "big", signed=True)
         for portion in profile["portions"]:
             for index, value in enumerate(quantities(portion)):
                 totals[index] += value
@@ -96,6 +115,9 @@ def check_exchange(client, cell, tilted, control_stocks):
         assert after["transferHistory"] == history
         voxel = after["voxel"]
         profile = after["materialProfile"]
+        verify_advected_fraction(profile)
+        inserts = {event["recipient"]["identifier"] for event in history}
+        assert all(part["entrySide"] is None for part in profile["portions"] if part["identifier"] in inserts)
         stocks = {entry["identifier"]: entry for entry in voxel["ownerStocks"]}
         for owner in voxel["centerMaterial"]["owners"]:
             oxygen = owner["oxygenBalanceMilligramsPerKilogram"]
@@ -158,6 +180,43 @@ def verify_pressure_response(client, cell):
             previous[depth] = magnitude
 
 
+def verify_active_exchange(client, cell):
+    state = client.call("game_reset", {"seed": "42"})
+
+    def exchange(start, first, second, duration):
+        client.call("game_transfer_material", dict(
+            worldRunIdentifier=start["worldRunIdentifier"], snapshotRevision=start["snapshotRevision"],
+            durationSeconds=duration, transfer=dict(first=dict(cellIndex=cell, depthMeters=first),
+                                                    second=dict(cellIndex=cell, depthMeters=second))))
+        result = client.await_step()
+        assert result["status"] == "ready" and not result["running"], result["status"]
+        assert result["snapshotRevision"] == start["snapshotRevision"] + 1
+        assert result["worldRunIdentifier"] == start["worldRunIdentifier"]
+        assert all(record["clock"] == start["elapsedClock"] for record in result["materialTransfers"])
+        return result
+
+    def profile(depth):
+        return probe(client, dict(cellIndex=cell, depthMeters=depth))["materialProfile"]
+
+    first = exchange(state, 750, 100000, 1e-5)
+    incident = profile(100000.09)
+    second = exchange(first, 100000.125, 100010, 1e-8)
+    moved, = [event for event in second["materialTransfers"] if int(event["acousticKineticEnergyCountHex"], 16)]
+    impulse = [int.from_bytes(bytes.fromhex(value), "big", signed=True)
+               for value in moved["acousticMomentumCountsHex"]]
+    # The inward rarefaction moves particles outward, parallel to the local vertical.
+    assert sum(value * component for value, component in zip(impulse, moved["source"]["axes"][2])) > 0
+    assert math.isclose(moved["recipient"]["depthMeters"], 100010, abs_tol=1e-8)
+    carried = profile(100009.965)
+    speed = "speedMetersPerSecond"
+    pressure = "pressureAnomalyPascals"
+    assert incident[pressure] < 0 and incident[speed] > 1
+    assert math.isclose(carried[pressure], incident[pressure], abs_tol=1)
+    assert math.isclose(carried[speed], incident[speed], abs_tol=1e-4)
+    assert profile(100000.09)[speed] < 1e-4
+    assert math.isclose(profile(99999.91)[speed], incident[speed], abs_tol=1e-4)
+
+
 def verify_material_transfers(binary):
     with open_game(binary, "--generation-inspector") as client:
         assert "game_transfer_material" in discover(client)
@@ -169,6 +228,7 @@ def verify_material_transfers(binary):
         for tilted in (False, True):
             check_exchange(client, 2681, tilted, control_stocks)
         verify_pressure_response(client, 2681)
+        verify_active_exchange(client, 2681)
         print("Paused material exchanges, both probes and portion histories agree")
 
 

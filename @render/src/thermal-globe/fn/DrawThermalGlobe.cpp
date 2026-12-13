@@ -63,12 +63,11 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
     // Keep an unavailable interval distinct from a measured zero. The inspector
     // explains the reference sphere, and malformed partial layers still fail upload.
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    if (regionalMap && ((mapMode == Mode::SolarEnergy && isEmptyPlanetSurfaceMapLayer(regionalMap->solarEnergy)) ||
-                        (isMaterialLayer(mapMode) &&
-                         isEmptyPlanetSurfaceMapLayer(mapMode == Mode::SpecificInternalEnergy
-                                                          ? regionalMap->materialSlice.specificInternalEnergy
-                                                          : regionalMap->materialSlice.pressure)))) {
-        mapMode = Mode::NaturalSurface;
+    if (regionalMap && (mapMode == Mode::SolarEnergy || isMaterialLayer(mapMode))) {
+        const auto* layer = planetSurfaceMapLayer(*regionalMap, mapMode);
+        if (layer && isEmptyPlanetSurfaceMapLayer(*layer)) {
+            mapMode = Mode::NaturalSurface;
+        }
     }
     if (!storageBuffers.prepareForMap(commandBuffer, regionalMap, mapMode)) {
         return false;

@@ -127,7 +127,7 @@ def verify_frames(binary, headless):
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
             assert set(layers) == {"cell-area", "natural-surface", "solar-irradiance", "solar-energy",
                                    "surface-contact-temperature", "silicate-vapor", "free-surface",
-                                   "pressure", "pressure-anomaly", "flow-speed", "density",
+                                   "pressure", "pressure-anomaly", "flow-speed", "density", "advected-mass",
                                    "magma-temperature", "magma-buoyancy", "cell-volume", "specific-internal-energy", "melt-fraction"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
@@ -153,7 +153,7 @@ def verify_frames(binary, headless):
                           {"layer": "solar-energy"}, {"layer": "free-surface"}, {"layer": "magma-temperature"},
                           {"layer": "specific-internal-energy", "depthMeters": state["magmaOcean"]["upperLayerDepthMeters"]},
                           {"layer": "pressure"}, {"layer": "pressure-anomaly"},
-                          {"layer": "flow-speed"}, {"layer": "density"},
+                          {"layer": "flow-speed"}, {"layer": "density"}, {"layer": "advected-mass"},
                           {"layer": "surface-contact-temperature"}, {"layer": "silicate-vapor"},
                           {"layer": "magma-buoyancy"}, {"layer": "cell-volume", "depthMeters": -2000},
                           {"depthMeters": state["planetRadiusMeters"]},

@@ -6,7 +6,7 @@
 
 namespace derivean::application {
 
-inline constexpr std::array<PlanetCellQueryFieldDescriptor, 16> planetCellQueryFieldDescriptors{{
+inline constexpr std::array<PlanetCellQueryFieldDescriptor, 17> planetCellQueryFieldDescriptors{{
     {PlanetCellQueryField::SurfaceDisplacementMeters, "surfaceDisplacementMeters", "m"},
     {PlanetCellQueryField::AreaSquareMeters, "areaSquareMeters", "m^2"},
     {PlanetCellQueryField::IncidentSolarIrradianceWattsPerSquareMeter, "incidentSolarIrradianceWattsPerSquareMeter",
@@ -24,6 +24,8 @@ inline constexpr std::array<PlanetCellQueryFieldDescriptor, 16> planetCellQueryF
      engine::camera::OrbitalDiagnosticOverlayMode::FlowSpeed},
     {PlanetCellQueryField::DensityKilogramsPerCubicMeter, "densityKilogramsPerCubicMeter", "kg/m^3",
      engine::camera::OrbitalDiagnosticOverlayMode::Density},
+    {PlanetCellQueryField::AdvectedMassFraction, "advectedMassFraction", "1",
+     engine::camera::OrbitalDiagnosticOverlayMode::AdvectedMass},
     {PlanetCellQueryField::PotentialTemperatureKelvin, "potentialTemperatureKelvin", "K"},
     {PlanetCellQueryField::ContactTemperatureKelvin, "contactTemperatureKelvin", "K"},
     {PlanetCellQueryField::SilicateVaporKilogramsPerSquareMeter, "silicateVaporKilogramsPerSquareMeter", "kg/m^2"},

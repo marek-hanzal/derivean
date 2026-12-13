@@ -94,6 +94,7 @@
 
 #voxel-transfers,
 #voxel-reading,
+#advected-reading,
 #material-reading {
     margin-top: 5dp;
     border-top: 1dp #243044a8;
@@ -107,6 +108,7 @@
 }
 
 #voxel-reading div,
+#advected-reading div,
 #material-reading div {
     display: block;
     margin-top: 2dp;

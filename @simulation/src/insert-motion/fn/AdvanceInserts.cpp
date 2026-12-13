@@ -146,11 +146,15 @@ bool update(InsertSystem& result, const InsertSystem& rates, const world::Materi
 }
 } // namespace
 
-bool advanceInserts(world::MaterialInventory& inventory, const MagmaOcean& ocean, double seconds) {
+bool advanceInserts(world::MaterialInventory& inventory, const MagmaOcean& ocean, double seconds,
+                    double* recoilWorkJoules) {
     if (!inventory.grid || !(seconds >= 0. && std::isfinite(seconds))) {
         return false;
     }
     if (seconds == 0. || inventory.layouts.empty()) {
+        if (recoilWorkJoules) {
+            *recoilWorkJoules = 0.;
+        }
         return true;
     }
     auto system = collect(inventory, ocean);
@@ -178,7 +182,7 @@ bool advanceInserts(world::MaterialInventory& inventory, const MagmaOcean& ocean
             return false;
         }
         limit = evaluate(*system, inventory);
-        if (!emit(outgoing, midpoint, *system, step, seconds - step)) {
+        if (!emit(outgoing, midpoint, *system, inventory, step, seconds - step)) {
             return false;
         }
         seconds -= step;
@@ -186,10 +190,14 @@ bool advanceInserts(world::MaterialInventory& inventory, const MagmaOcean& ocean
     if (!limit || seconds > 0. || !compatible(inventory, *system)) {
         return false;
     }
-    if (!settle(outgoing, *system, inventory)) {
+    double work = 0.;
+    if (!settle(outgoing, *system, inventory, work)) {
         return false;
     }
     publish(inventory, *system);
+    if (recoilWorkJoules) {
+        *recoilWorkJoules = work;
+    }
     return true;
 }
 

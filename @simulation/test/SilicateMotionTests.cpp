@@ -1,4 +1,5 @@
 #include "MovingSurfaceChecks.hpp"
+#include "SeparatedTransportChecks.hpp"
 #include "SimulationTestSupport.hpp"
 #include "magma/fn/SilicateInventory.hpp"
 #include "silicate-motion/fn/Acoustics.hpp"
@@ -31,22 +32,27 @@ void checkTransport(int& failures) {
     first[chemistry::oxygen] = 1.;
     second[chemistry::silicon] = 1.;
     inventory.compositions = {magma::silicateRecipe(first), magma::silicateRecipe(second)};
-    std::array<world::MaterialPortion, 2> owners{};
+    world::MaterialBlock block;
+    block.portions.resize(2);
+    block.ranges.resize(2);
+    block.palette.push_back(0);
+    inventory.nextIdentifier = 3;
     motion::Transport transport;
     transport.cells.resize(2);
-    transport.fractions = {first, second};
     auto& left = transport.cells.front();
     auto& right = transport.cells.back();
     for (std::size_t index = 0; index < 2; ++index) {
         auto& cell = transport.cells[index];
-        cell.portion = &owners[index];
-        cell.portion->composition = index;
-        cell.portion->balance = *world::makeBalance(8., 800.);
+        cell.plane = &block;
+        auto& owner = block.portions[index];
+        cell.stock = {&owner, 1};
+        owner.composition = index;
+        owner.identifier = index + 1;
+        cell.initial = owner.balance = *world::makeBalance(8., 800.);
         cell.mass = 8.;
         cell.density = 1.;
         cell.impedance = 2.;
         cell.viscosity = 1.;
-        cell.specificTotalEnergy = 100.;
     }
     const world::Vector3Double normal{1., 0., 0.};
     requireSimulationCondition(failures,
@@ -64,16 +70,23 @@ void checkTransport(int& failures) {
                           world::internalEnergyJoules(right.change), 110., 1.e-12, "J");
     double mechanicalChange = 0.;
     const auto applied = motion::applyTransport(transport, inventory, mechanicalChange);
+    const auto& owners = block.portions;
+    requireSimulationCondition(failures, applied && owners.size() == 3, "The incoming owner survives");
+    if (!applied || owners.size() != 3) {
+        return;
+    }
     requireSimulationCondition(failures,
-                               applied && world::massKilograms(owners[0].balance) == 7. &&
-                                   world::massKilograms(owners[1].balance) == 9.,
+                               world::massKilograms(owners[0].balance) == 7. &&
+                                   world::massKilograms(owners[1].balance) == 8. &&
+                                   world::massKilograms(owners[2].balance) == 1.,
                                "One kilogram moved down the pressure gradient");
-    const auto fractions = magma::silicateFractions(inventory.compositions.at(owners[1].composition)).value();
-    requireSimulationNear(failures, "Oxygen follows the packet", 9. * fractions[chemistry::oxygen], 1., 1.e-12, "kg");
+    const auto fractions = magma::silicateFractions(inventory.compositions.at(owners[2].composition)).value();
+    requireSimulationNear(failures, "Oxygen follows the packet", fractions[chemistry::oxygen], 1., 1.e-12, "kg");
     const double kinetic = 2. / 7. + 2. / 9.;
     requireSimulationNear(failures, "Potential drop pays for internal and kinetic changes",
                           world::internalEnergyJoules(owners[0].balance) +
-                              world::internalEnergyJoules(owners[1].balance) + kinetic,
+                              world::internalEnergyJoules(owners[1].balance) +
+                              world::internalEnergyJoules(owners[2].balance) + kinetic,
                           1603., 3.e-10, "J");
     requireSimulationNear(failures, "Work counter", mechanicalChange, 3. - kinetic, 1.e-12, "J");
 }
@@ -103,6 +116,10 @@ int runSilicateMotionTests() {
     checkLayerCrossings(failures, 2);
     checkLayerCrossings(failures, 5);
     checkReference(failures);
+    separated::checkRemainders(failures);
+    separated::checkRoundTrip(failures, 2);
+    separated::checkRoundTrip(failures, 5);
+    separated::checkDiffusion(failures);
     return failures;
 }
 } // namespace derivean::simulation::test

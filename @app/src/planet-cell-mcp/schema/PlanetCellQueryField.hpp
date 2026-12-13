@@ -14,6 +14,7 @@ enum class PlanetCellQueryField {
     PressureAnomalyPascals,
     SpeedMetersPerSecond,
     DensityKilogramsPerCubicMeter,
+    AdvectedMassFraction,
     PotentialTemperatureKelvin,
     MeltFraction,
     ContactTemperatureKelvin,

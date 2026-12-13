@@ -140,9 +140,10 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "meltFraction by mass and silicateProfile with meltVolumeFraction, density, "
             "effectiveViscosityPascalSeconds "
             "and limits of the dry model. specificInternalEnergyJoulesPerKilogram samples "
-            "the centre. ownerSpecificInternalEnergyJoulesPerKilogram covers all stock in ownerAddress. A refined "
-            "query "
-            "returns the containing volume's stock and ownerAddress. An unavailable profile is distinct from empty "
+            "the centre. ownerSpecificInternalEnergyJoulesPerKilogram covers all stock in ownerAddress. "
+            "advectedMassFraction divides mass entering via a face (entrySide 0 to 5) by total owner mass "
+            "including inserts. A refined query returns the containing volume's stock and ownerAddress. "
+            "An unavailable profile is distinct from empty "
             "space. accounting gives storage quanta and pendingRemainders outside stock. exactBalance v2 encodes "
             "mass, internal energy and three momentum counts in that order as signed 128-bit big-endian hex words. "
             "Gas inventory is column-integrated. atmosphereColumn separates vaporElementMassesKilograms from "
@@ -213,8 +214,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "snapshot. Supports optional value bounds and limit=0 for statistics only. Solar energy queries fail "
             "when game_get_state reports null solarEnergyIntervalSeconds. Ranked cells include current magma "
             "elementMassesKilograms. Use game_get_state.magmaOcean for mass and internal energy totals. "
-            "Specific internal energy, pressure, pressure anomaly, density and speed use the currently selected "
-            "depthMeters. Set it with game_set_view. Cells without readings at that depth are excluded.",
+            "Specific internal energy, pressure, pressure anomaly, density, speed and advectedMassFraction (0 to 1) "
+            "use depthMeters from game_set_view. Cells without readings at that depth are excluded.",
             {
                 {"field",
                  {{"type", "string"},

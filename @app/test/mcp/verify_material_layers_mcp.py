@@ -2,14 +2,17 @@
 
 import math
 
-DEPTH_FIELDS = {"pressurePascals": "Pa", "pressureAnomalyPascals": "Pa", "speedMetersPerSecond": "m/s",
-                "densityKilogramsPerCubicMeter": "kg/m^3", "specificInternalEnergyJoulesPerKilogram": "J/kg"}
+from verify_material_transfer_mcp import verify_advected_fraction
+
+DEPTH_FIELDS = {"advectedMassFraction": "1", "pressurePascals": "Pa", "pressureAnomalyPascals": "Pa",
+                "speedMetersPerSecond": "m/s", "densityKilogramsPerCubicMeter": "kg/m^3",
+                "specificInternalEnergyJoulesPerKilogram": "J/kg"}
 
 
 def verify_depth_rankings(client, state):
     original = state["view"]
     depth = state["magmaOcean"]["upperLayerDepthMeters"]
-    client.call("game_set_view", {"depthMeters": depth, "layer": "flow-speed"})
+    client.call("game_set_view", {"depthMeters": depth, "layer": "advected-mass"})
     for field, unit in DEPTH_FIELDS.items():
         ranked = client.call("game_query_planet_cells", {"field": field, "limit": 1})
         assert ranked["depthMeters"] == depth and ranked["unit"] == unit
@@ -20,6 +23,10 @@ def verify_depth_rankings(client, state):
         cell = client.call("game_get_planet_cell", {"cellIndex": top["cellIndex"]})
         measured = cell["volume"]["materialProfile"][field]
         assert top["value"] == top[field] == measured, (field, top["value"], top[field], measured, top["cellIndex"])
+        if field == "advectedMassFraction":
+            verify_advected_fraction(cell["volume"]["materialProfile"])
+            assert 0 <= ranked["statistics"]["minimum"] <= measured <= 1
+            assert (measured > 0) == (state["elapsedSeconds"] > 0)
         if field == "speedMetersPerSecond":
             assert (top["value"] > 0) == (state["elapsedSeconds"] > 0)
     client.call("game_set_view", {"depthMeters": 0.0, "layer": "free-surface"})
@@ -29,6 +36,7 @@ def verify_depth_rankings(client, state):
     if state["elapsedSeconds"] == 0:
         assert heights["statistics"]["minimum"] == heights["statistics"]["maximum"] == 0
         client.call("game_query_planet_cells", {"field": "pressurePascals"}, expect_error=True)
+        client.call("game_query_planet_cells", {"field": "advectedMassFraction"}, expect_error=True)
     else:
         highest = heights["cells"][0]
         assert heights["statistics"]["minimum"] < 0 < highest["value"]
@@ -39,6 +47,11 @@ def verify_depth_rankings(client, state):
         client.call("game_set_view", {"layer": "pressure"})
         pressure = client.call("game_query_planet_cells", {"field": "pressurePascals", "limit": 1})
         assert 0 < pressure["matchingCellCount"] == state["cellCount"] - low["matchingCellCount"] < state["cellCount"]
+        arrivals = client.call("game_query_planet_cells", {"field": "advectedMassFraction", "limit": 1})
+        assert arrivals["matchingCellCount"] == pressure["matchingCellCount"]
+        arrival = arrivals["cells"][0]
+        displaced = client.call("game_get_planet_cell", {"cellIndex": arrival["cellIndex"]})
+        assert arrival["value"] == displaced["volume"]["materialProfile"]["advectedMassFraction"]
         peak = pressure["cells"][0]
         detail = client.call("game_get_planet_cell", {"cellIndex": peak["cellIndex"]})
         assert peak[field] > 0 and peak["value"] == detail["volume"]["materialProfile"]["pressurePascals"]
@@ -74,7 +87,8 @@ def verify_materials(state, cell):
 
 def verify_initial_point(profile):
     """Check storage, derived readings and the dry material reference on a homogeneous volume."""
-    portion = profile["portions"][0]
+    portion, = profile["portions"]
+    assert portion["entrySide"] is None and profile["advectedMassFraction"] == 0
     assert portion["originAddress"] == profile["ownerAddress"]
     local = portion["silicateProfile"]
     assert 0 <= portion["meltFraction"] <= 1 and 0 <= local["meltVolumeFraction"] <= 1

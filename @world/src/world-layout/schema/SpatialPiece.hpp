@@ -22,6 +22,8 @@ struct SpatialPiece {
     const MaterialFill* replacement{};
     std::optional<CarriedCut> cut{};
     const CarriedCut* interface{};
+    std::optional<std::size_t> stratumOrdinal{};
+    std::array<double, 2> radialLimitsMeters{}; // Zero means no internal cut at this end.
 };
 
 } // namespace derivean::world

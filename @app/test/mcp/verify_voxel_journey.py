@@ -9,7 +9,7 @@ import tempfile
 
 from mcp_client import discover, open_game
 from verify_checkpoint_mcp import compare, identify, save
-from verify_material_transfer_mcp import exact_stocks, internal_contact_area, probe, quantities
+from verify_material_transfer_mcp import exact_stocks, internal_contact_area, probe, quantities, verify_advected_fraction
 
 
 def stocks(client, cell):
@@ -17,16 +17,31 @@ def stocks(client, cell):
     portions = {}
     for depth in (1499.875, 1500.125):
         profile = probe(client, dict(cellIndex=cell, depthMeters=depth))["materialProfile"]
+        verify_advected_fraction(profile)
         for portion in profile["portions"]:
             assert portion["identifier"] not in portions
-            portions[portion["identifier"]] = portion
+            portions[portion["identifier"]] = dict(portion, ownerAddress=profile["ownerAddress"])
     return portions
+
+
+def advected_stocks(portions):
+    # A manual insert allocates an identifier before the first flow step.
+    # Compare independently allocated arrivals by physical route and origin.
+    masses = {}
+    for stock in portions.values():
+        if stock["entrySide"] is not None:
+            route = (stock["ownerAddress"], stock["entrySide"], stock["originAddress"], stock["originEvent"])
+            key = json.dumps(route, sort_keys=True)
+            masses[key] = masses.get(key, 0) + quantities(stock)[0]
+    return masses
 
 
 def verify_debits(control, after, events, readings, totals):
     # Compare against a no-transfer pulse at the identical clock. The exchanged
     # parcels do pressure work before the caller can observe them.
-    expected = {key: quantities(stock)[0] for key, stock in control.items()}
+    assert advected_stocks(control) == advected_stocks(after)
+    expected = {key: quantities(stock)[0] for key, stock in control.items() if stock["entrySide"] is None}
+    ambient = set(expected) | {key for key, stock in after.items() if stock["entrySide"] is not None}
     for event in events:
         source = event["source"]["identifier"]
         recipient = event["recipient"]["identifier"]
@@ -41,7 +56,7 @@ def verify_debits(control, after, events, readings, totals):
         assert event["externalWorkJoules"] == event["gravitationalEnergyChangeJoules"] + event["kineticEnergyChangeJoules"]
         assert not any(event["impulseKilogramMetersPerSecond"] + event["angularImpulseKilogramSquareMetersPerSecond"])
     balances = {key: quantities(stock) for key, stock in after.items()}
-    assert expected == {key: balance[0] for key, balance in balances.items()}
+    assert expected == {key: balance[0] for key, balance in balances.items() if after[key]["entrySide"] is None}
     assert totals == list(map(sum, zip(*map(quantities, control.values()))))
     for reading in readings:
         assert reading["transferHistory"] == events
@@ -53,7 +68,7 @@ def verify_debits(control, after, events, readings, totals):
             assert quantities(owner) == balances[owner["identifier"]]
         arrived = {event["recipient"]["identifier"] for event in events
                    if event["recipient"]["centerMeters"] == voxel["centerMeters"]}
-        assert arrived and arrived <= identifiers <= arrived | set(control)
+        assert arrived and arrived <= identifiers <= arrived | ambient
 
 
 def coarsen(client, state, site):
