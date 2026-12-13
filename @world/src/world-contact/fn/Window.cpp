@@ -72,14 +72,23 @@ FacePolygon section(const ContactWindow& window, const MetricCube& cube, CutPlan
     const auto second = computeCrossProduct(wall.normal, first);
     auto face = rectangle(scaleVector(wall.normal, wall.distanceMeters), scaleVector(first, cube.edgeMeters),
                           scaleVector(second, cube.edgeMeters));
-    for (const auto& plane : window.planes) {
-        if (computeVectorLengthSquared(computeCrossProduct(plane.normal, wall.normal)) <=
-            projectionRoundoff * projectionRoundoff) {
-            if (std::copysign(1., computeDotProduct(plane.normal, wall.normal)) * wall.distanceMeters >
-                plane.distanceMeters) {
-                return {};
+    for (auto plane : window.planes) {
+        // On this face w·point equals the wall distance. Subtract that
+        // equality before projection whenever it shortens the unit normal
+        // (|n ± w|² = 2 ± 2 n·w). This retains small clearances between
+        // nearly parallel walls. See Goldberg in docs/credits.md.
+        const double alignment = computeDotProduct(plane.normal, wall.normal);
+        if (std::abs(alignment) > .5) {
+            const double orientation = std::copysign(1., alignment);
+            plane.distanceMeters -= orientation * wall.distanceMeters;
+            if (computeVectorLengthSquared(computeCrossProduct(plane.normal, wall.normal)) <=
+                projectionRoundoff * projectionRoundoff) {
+                if (plane.distanceMeters < 0.) {
+                    return {};
+                }
+                continue;
             }
-            continue;
+            plane.normal = subtractVectors(plane.normal, scaleVector(wall.normal, orientation));
         }
         clip(face, [&](Vector3Double point) {
             return plane.distanceMeters - computeDotProduct(plane.normal, point);
