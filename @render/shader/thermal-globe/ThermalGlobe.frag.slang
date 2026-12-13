@@ -86,7 +86,8 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
                                                input.clipCoordinates, pixelSize, 1.0);
             }
         }
-        return float4(drawFlatSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.flatMarkerLocationAndHeading), 1.0);
+        return float4(drawFlatSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize,
+            uniforms.flatMarkerLocationAndHeading, showPlates), 1.0);
     }
 
     const float3 rightRayStep = ddx(input.worldRay);
@@ -168,5 +169,6 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
                                        input.clipCoordinates, pixelSize, surfaceOverlayCoverage);
     }
     return float4(drawGlobeSurfaceLocationArrow(displayColor, normal, rightDirectionStep, downDirectionStep,
-        pixelSize.y, planetCoverage, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale), 1.0);
+        pixelSize.y, planetCoverage, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale,
+        showPlates), 1.0);
 }
