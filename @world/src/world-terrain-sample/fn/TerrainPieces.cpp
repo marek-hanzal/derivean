@@ -6,6 +6,7 @@
 #include "world-terrain-sample/fn/ClipTerrain.hpp"
 #include "world-terrain/fn/BuildTerrain.hpp"
 #include "world-terrain/fn/EquivalentHeight.hpp"
+#include "world-terrain/fn/RiftSection.hpp"
 #include "world-vector/fn/GeographicTangents.hpp"
 #include "world-volume/fn/Volume.hpp"
 #include "world-voxel/constant/VoxelSize.hpp"
@@ -53,7 +54,7 @@ Vector3Double cornerOffset(const MetricCube& cube, unsigned corner, double halfE
 // spherical coordinates. The position budget is one eighth of a voxel.
 // It controls subdivision only. No plane is snapped to a voxel boundary.
 bool fitsTangent(const Terrain& terrain, const MetricCube& cube, Vector3Double center, double radius, double reach,
-                 double edge, double bed, Vector3Double gradient) {
+                 double edge, double bed, Vector3Double gradient, std::span<const std::uint32_t> indices) {
     constexpr double toleranceMeters = voxelEdgeMeters / 8.;
     const double reference = terrain.radiusMeters;
     const double angularReach = reach / (radius - reach);
@@ -64,6 +65,29 @@ bool fitsTangent(const Terrain& terrain, const MetricCube& cube, Vector3Double c
     const double radialRemainder = relativeReach * relativeReach * (radius + reach + radius * (1. + angularReach));
     if (reference * angularReach * angularReach > toleranceMeters || radialRemainder > toleranceMeters) {
         return false;
+    }
+    // Bound the error along strike where the profile narrows. At
+    // projected radius p the first and second directional derivatives
+    // of atan2 are bounded by 1/p and 1/p². Dividing the linear term
+    // by the common radius denominator adds the angularReach term.
+    for (const auto index : indices) {
+        if (index >= terrain.rifts.size()) {
+            return false;
+        }
+        const auto& rift = terrain.rifts[index];
+        const auto& [normal, strike, up] = rift.frame.axes;
+        if (rift.tipLengthMeters == 0. || std::abs(computeDotProduct(center, normal)) >=
+                                              reach + (radius + reach) * riftHalfWidthMeters(rift) / reference) {
+            continue;
+        }
+        const double projectedRadius = std::hypot(computeDotProduct(center, strike), computeDotProduct(center, up));
+        if (!(projectedRadius > reach)) {
+            return false;
+        }
+        const double strikeReach = reach / (projectedRadius - reach);
+        if (reference * strikeReach * (.5 * strikeReach + angularReach) > toleranceMeters) {
+            return false;
+        }
     }
     const auto direction = scaleVector(center, 1. / radius);
     for (unsigned corner = 0; corner < 8; ++corner) {
@@ -94,7 +118,7 @@ bool appendPatch(const Terrain& terrain, const WorldGrid& grid, const MetricCube
     if (!std::isfinite(bed) || !std::isfinite(computeVectorLengthSquared(gradient))) {
         return false;
     }
-    if (fitsTangent(terrain, cube, center, radius, reach, edge, bed, gradient)) {
+    if (fitsTangent(terrain, cube, center, radius, reach, edge, bed, gradient, indices)) {
         // Compare in equivalent metres before inverting the radial volume
         // integral. Its derivative is (radius/reference)^2. Multiplying the
         // signed difference by r/r0 adds the product-rule term rise/r0.
