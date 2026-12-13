@@ -33,10 +33,19 @@ def verify_intersection(voxel, edge):
 
 
 def verify_volume_round_trip(located, indexed):
-    # The point probe is unchanged. Geographic inversion can shift the metric cube a few nanometres.
-    left, right = located.copy(), indexed.copy()
-    actual, expected = left.pop("voxel"), right.pop("voxel")
-    assert left == right
+    # The initial survey and the metric cube share a point. Geographic inversion
+    # can shift both copies by a few nanometres without changing the column.
+    def column(volume):
+        fields = volume.copy()
+        cube = fields.pop("voxel")
+        survey = fields["faults"].copy()
+        assert survey.pop("pointMeters") == cube["centerMeters"]
+        assert survey["traces"] == []
+        fields["faults"] = survey
+        return fields
+
+    assert column(located) == column(indexed)
+    actual, expected = located["voxel"], indexed["voxel"]
     for cube in (actual, expected):
         verify_intersection(cube, 0.125)
     assert math.dist(actual["centerMeters"], expected["centerMeters"]) < 5e-9

@@ -11,12 +11,13 @@ MATERIAL_LAYERS = ("material", "density", "specific-internal-energy", "energy-de
 PROFILE_LAYERS = (*MATERIAL_LAYERS, "gravity", "pressure")
 MANTLE_LAYERS = ("mantle-flow", "mixing-heat")
 STRENGTH_LAYERS = ("shear-strength", "shell-thickness")
+SURFACE_LAYERS = ("surface-height", *MANTLE_LAYERS, *STRENGTH_LAYERS, "faults")
 
 
 def map_frames():
     yield from ({"layer": layer, "depthMeters": depth} for layer in PROFILE_LAYERS
                 for depth in (0.125, RADIUS_METERS, PARTIAL_MELT_DEPTH_METERS, -0.125))
-    for layer in ("surface-height", *MANTLE_LAYERS, *STRENGTH_LAYERS):
+    for layer in SURFACE_LAYERS:
         yield {"projection": "globe", "layer": layer, "depthMeters": 750}
         yield {"projection": "flat", "layer": layer, "depthMeters": PARTIAL_MELT_DEPTH_METERS}
 
