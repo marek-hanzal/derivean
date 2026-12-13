@@ -5,6 +5,7 @@
 #include "mantle-transport/schema/MantleNetwork.hpp"
 #include "planet/schema/PlanetState.hpp"
 #include "silicate-thermal/fn/SilicateThermalState.hpp"
+#include "terrain-publication/fn/PublishTerrain.hpp"
 #include "thermal-evolution/schema/SilicateColumnState.hpp"
 #include "thermal-history/fn/ThermalInterval.hpp"
 #include "world-balance/fn/Quantities.hpp"
@@ -102,6 +103,7 @@ namespace derivean::simulation::planet {
     const PlanetMaterials& previous, const SilicateColumnState& columns, std::vector<world::Underthrust> underthrusts,
     std::shared_ptr<const MantleFlow> flow, std::shared_ptr<const FaultSurvey> survey) {
     auto inventory = *previous.inventory;
+    inventory.terrain.reset();
     inventory.underthrusts = std::move(underthrusts);
     inventory.surfaceDisplacementsMeters = columns.heightMeters;
     inventory.basalDisplacementsMeters = columns.basalDisplacementsMeters;
@@ -118,6 +120,9 @@ namespace derivean::simulation::planet {
                 balance.internalEnergy = columns.energyCounts[index];
             }
         }
+    }
+    if (flow && (!flow->faults || !publishTerrain(inventory, *flow->faults))) {
+        return {};
     }
     return std::make_shared<const PlanetMaterials>(
         std::make_shared<const world::MaterialInventory>(std::move(inventory)), previous.hydrostaticProfile,

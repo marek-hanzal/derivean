@@ -73,6 +73,7 @@ namespace derivean::simulation::planet {
     const auto plane = grid.transitionIntervals + static_cast<std::uint32_t>(mantleLayers - 1);
     const auto planeSize = grid.panelWidth * grid.panelWidth;
     auto opening = current;
+    opening.terrain.reset();
     opening.surfaceDisplacementsMeters = columns.heightMeters;
     opening.basalDisplacementsMeters = columns.basalDisplacementsMeters;
     opening.underthrusts = records;

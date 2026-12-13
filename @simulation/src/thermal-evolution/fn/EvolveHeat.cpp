@@ -58,11 +58,9 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     const auto requiredJoulesPerKelvin = conductionRequirements(columns, *contacts);
     const auto firstMobileStock = columns.massCounts.size() - 2 * grid.totalCellCount;
     std::shared_ptr<MantleFlow> flow;
-    auto& spin = candidate.spinProjection;
-    spin = confirmed.spinProjection;
+    auto spin = confirmed.spinProjection;
     const auto target = candidate.clock;
-    auto& history = candidate.thermal;
-    history = {};
+    ThermalHistory history{};
     history.anchor = confirmed.thermal.anchor;
     history.budget = confirmed.thermal.anchorBudget;
     const auto* previous = confirmed.materials->mantleFlow.get();
@@ -137,9 +135,11 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
                                             std::move(flow), std::move(survey));
     // The final stocks and both moving faces must support every buried section.
     // Accept exactly the geometry a subsequent checkpoint will reconstruct.
-    if (!world::validUnderthrusts(*materials->inventory)) {
+    if (!materials || !world::validUnderthrusts(*materials->inventory)) {
         return false;
     }
+    candidate.spinProjection = std::move(spin);
+    candidate.thermal = std::move(history);
     candidate.materials = std::move(materials);
     return true;
 }

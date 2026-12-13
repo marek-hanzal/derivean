@@ -6,6 +6,7 @@
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "plate-survey/schema/PlateSurvey.hpp"
+#include "terrain-publication/fn/PublishTerrain.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-archive/fn/Encoding.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
@@ -146,7 +147,10 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     std::shared_ptr<const FaultSurvey> survey;
     if (auto flow = recoverFlow(state, start, std::move(input), std::move(surfaceMass), inputBudget, &openingFaults,
                                 openingUnderthrusts, survey)) {
+        auto restored = std::make_shared<world::MaterialInventory>(*state.materials->inventory);
+        require(flow->faults && publishTerrain(*restored, *flow->faults), "Cannot reconstruct checkpoint terrain");
         auto materials = std::make_shared<PlanetMaterials>(*state.materials);
+        materials->inventory = std::move(restored);
         materials->mantleFlow = std::move(flow);
         materials->faultSurvey = std::move(survey);
         state.materials = std::move(materials);
