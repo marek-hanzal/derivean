@@ -5,6 +5,22 @@ namespace derivean::simulation::test {
 namespace {
 using namespace spatial;
 
+void checkUniformSample(int& failures) {
+    auto inventory = stock();
+    auto rock = portion(middle);
+    // Exact 4 MJ/kg in one stock. Separate rounding of the energy and mass
+    // would put the point sample outside its own voxel's energy range.
+    constexpr QuantityCount massAtEnergyResolution = (UnsignedCount{10} << 96u) + (UnsignedCount{340} << 44u);
+    rock.portion.balance = {massAtEnergyResolution * 262'144, massAtEnergyResolution * 4'000'000};
+    requireSimulationCondition(failures, assignMaterial(inventory, middle, std::array{rock}), "Uniform voxel owner");
+    const auto sample = sampleMaterial(inventory, {}, {{}, axes, .125}).value();
+    const auto center = specificInternalEnergyAtPoint(inventory, {});
+    requireSimulationCondition(failures,
+                               center == 4'000'000. && sample.minimumSpecificInternalEnergy == center &&
+                                   sample.maximumSpecificInternalEnergy == center,
+                               "Uniform voxel extrema match its center exactly");
+}
+
 void checkCavity(int& failures, bool tunnel) {
     auto inventory = stock();
     const double rootVolume = volumeCubicMeters(*inventory.grid, middle);
@@ -207,6 +223,7 @@ void checkStates(int& failures) {
 
 int runMaterialLayoutTests() {
     int failures = 0;
+    checkUniformSample(failures);
     checkCavity(failures, true);
     checkCavity(failures, false);
     checkStates(failures);

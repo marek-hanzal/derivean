@@ -24,7 +24,7 @@ bool accumulate(MaterialSample& sample, const MaterialView& view, MaterialShare&
         const auto& balance = part ? portionAt(inventory, owner).balance : view.portions[owner.ordinal].balance;
         const double mass = massKilograms(balance);
         const double energy = internalEnergyJoules(balance);
-        const double specific = energy / mass;
+        const double specific = specificEnergyJoulesPerKilogram(balance.internalEnergy, balance.mass);
         share.massKilograms += mass * (volume / support);
         share.internalEnergyJoules += energy * (volume / support);
         sample.minimumSpecificInternalEnergy =

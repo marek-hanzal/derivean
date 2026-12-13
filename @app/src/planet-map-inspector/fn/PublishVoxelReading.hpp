@@ -44,7 +44,7 @@ inline std::string describeFill(const world::MaterialInventory& inventory, const
         text += std::format(
             "{} · {} #{} · {}", Rml::StringUtilities::EncodeRml(world::identityAt(inventory, owner).name), location,
             portion.identifier,
-            formatSpecificInternalEnergy(world::internalEnergyJoules(balance) / world::massKilograms(balance)));
+            formatSpecificInternalEnergy(world::specificEnergyJoulesPerKilogram(balance.internalEnergy, balance.mass)));
     }
     return text;
 }
