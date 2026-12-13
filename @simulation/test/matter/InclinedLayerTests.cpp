@@ -44,6 +44,62 @@ void checkWall(int& failures, const world::MatterView& view, double left) {
     requireSimulationNear(failures, "top B", componentArea(top, 1), 0, 1e-13, "m2");
 }
 
+void checkPartition(int& failures, const world::MatterView& view, const world::SectionPlane& plane, bool above) {
+    using namespace world;
+    const double area = std::sqrt(1.0 + 0.25 * 0.25);
+    for (const int count : {1, 8}) {
+        const double width = 1.0 / count;
+        double first = 0;
+        double second = 0;
+        for (int column = 0; column < count; ++column) {
+            for (int row = 0; row < count; ++row) {
+                const SectionPlane tile{sectionPosition(plane, {column * width, row * width}),
+                                        scaleVector(plane.horizontalSpanMeters, width),
+                                        scaleVector(plane.verticalSpanMeters, width), plane.positiveNormalSide};
+                const auto reading = readSection(view, tile).value();
+                const double coveredFirst = componentArea(reading, 0);
+                const double coveredSecond = componentArea(reading, 1);
+                first += coveredFirst;
+                second += coveredSecond;
+                if (count > 1) {
+                    requireSimulationNear(failures, "upper interface tile A", coveredFirst,
+                                          above ? area * width * width : 0, 1e-14, "m2");
+                    requireSimulationNear(failures, "upper interface tile B", coveredSecond,
+                                          above ? 0 : area * width * width, 1e-14, "m2");
+                }
+            }
+        }
+        requireSimulationNear(failures, "upper interface total A", first, above ? area : 0, 1e-13, "m2");
+        requireSimulationNear(failures, "upper interface total B", second, above ? 0 : area, 1e-13, "m2");
+    }
+}
+
+void checkUpperInterface(int& failures, const world::MatterView& view) {
+    // At nominal contact choose the requested side. A resolved displacement
+    // must pick its actual material regardless of the one-sided preference.
+    for (double displacement : {-0x1p-40, 0.0, 0x1p-40}) {
+        for (bool positive : {false, true}) {
+            const bool above = displacement == 0 ? positive : displacement > 0;
+            checkPartition(failures, view, {{1, 0, 0.4 + displacement}, {1, 0, 0.25}, {0, 1, 0}, positive}, above);
+            checkPartition(failures, view, {{2, 1, 0.65 + displacement}, {-1, 0, -0.25}, {0, -1, 0}, positive}, above);
+        }
+    }
+    // Crossing a binary64 exponent boundary changes the spacing of the Z coordinates.
+    // These translated origins produce the same rounded far corner for every tile.
+    for (const int steps : {-33, -17, -15, 15, 17, 33}) {
+        const double height = 0.4 + std::ldexp(static_cast<double>(steps), -54);
+        for (bool positive : {false, true}) {
+            const world::SectionPlane plane{{1, 0, height}, {1, 0, 0.25}, {0, 1, 0}, positive};
+            const auto corner = world::sectionPosition(plane, {1, 1});
+            // The face rises 1/4 m. Its contact band spans eight steps at 0.65 m.
+            // Rounding at the far corner maps 15, 17 and 33 near steps to 7, 9 and 17.
+            const bool above = std::abs(steps) == 15 ? positive : steps > 0;
+            checkPartition(failures, view, plane, above);
+            checkPartition(failures, view, {corner, {-1, 0, -0.25}, {0, -1, 0}, positive}, above);
+        }
+    }
+}
+
 void checkBand(int& failures, const world::SectionReading& reading) {
     requireSimulationNear(failures, "continuous band", componentArea(reading, 1), 0.1, 1e-13, "m2");
     for (const double horizontal : {0.0, 1.0, 2.0}) {
@@ -125,6 +181,7 @@ int runInclinedLayerTests() {
     auto refined = controlLayout;
     refined.cellWidthMeters = 0.27;
     for (const auto& view : {current, rebuildIndex(current, refined).value()}) {
+        checkUpperInterface(failures, view);
         for (const double left : {0.0, 1.0}) {
             const auto cube = readVolume(view, {{left, 0, 0}, {left + 1, 1, 1}}).value();
             double volume = 0;

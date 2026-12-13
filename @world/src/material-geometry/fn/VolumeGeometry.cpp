@@ -87,7 +87,7 @@ std::array<BoundaryPlane, 4> volumePlanes(const MaterialVolume& volume) {
             std::abs(first.coordinateY * second.coordinateZ) + std::abs(first.coordinateZ * second.coordinateY),
             std::abs(first.coordinateZ * second.coordinateX) + std::abs(first.coordinateX * second.coordinateZ),
             std::abs(first.coordinateX * second.coordinateY) + std::abs(first.coordinateY * second.coordinateX)};
-        planes[opposite] = {face[0], normal, absoluteProductSums};
+        planes[opposite] = {face, normal, absoluteProductSums};
     }
     return planes;
 }

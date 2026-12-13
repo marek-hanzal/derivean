@@ -1,5 +1,6 @@
 #include "matter-section/fn/ReadSection.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include <algorithm>
 #include <limits>
 
 namespace derivean::world {
@@ -10,6 +11,7 @@ Vector3Double sectionPosition(const SectionPlane& plane, SectionCoordinate coord
 
 namespace {
 using Polygon = std::vector<SectionCoordinate>;
+constexpr double relativeUncertainty = 16 * std::numeric_limits<double>::epsilon();
 
 // Use the six original triple products. A normal component formed from two
 // rounded edges can already have lost precision before the final dot product.
@@ -19,23 +21,51 @@ double sectionProjection(const BoundaryPlane& boundary, Vector3Double span) {
     const double magnitude =
         computeDotProduct(boundary.absoluteProductSums,
                           {std::abs(span.coordinateX), std::abs(span.coordinateY), std::abs(span.coordinateZ)});
-    return std::abs(value) <= 16 * std::numeric_limits<double>::epsilon() * magnitude ? 0 : value;
+    return std::abs(value) <= relativeUncertainty * magnitude ? 0 : value;
 }
 
-Polygon intersectPlane(const SectionPlane& plane, Vector3Double side, const MaterialVolume& volume) {
+bool insideParallelFace(const SectionPlane& plane, Vector3Double normal, const BoundaryPlane& boundary) {
+    // At a parallel face compare heights along the most stable coordinate.
+    // Always use the same material corner with coarsest coordinate spacing,
+    // independent of the query origin, direction or tile size.
+    constexpr std::array axes{&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ};
+    const auto height = std::ranges::max(axes, {}, [&](auto axis) {
+        return std::abs(boundary.inward.*axis);
+    });
+    const auto& corners = boundary.cornersMeters;
+    const auto reference = std::ranges::max(corners, {}, [&](auto corner) {
+        return std::abs(corner.*height);
+    });
+    const auto [lower, upper] = std::ranges::minmax(corners, {}, height);
+    double projected = plane.originMeters.*height;
+    for (const auto axis : axes) {
+        if (axis != height) {
+            projected = std::fma(normal.*axis / normal.*height, plane.originMeters.*axis - reference.*axis, projected);
+        }
+    }
+    const double separation = projected - reference.*height;
+    const double uncertainty = relativeUncertainty * (upper.*height - lower.*height);
+    if (std::abs(separation) <= uncertainty) {
+        return plane.positiveNormalSide == (computeDotProduct(boundary.inward, normal) > 0);
+    }
+    return (separation > 0) == (boundary.inward.*height > 0);
+}
+
+Polygon intersectPlane(const SectionPlane& plane, Vector3Double normal, const MaterialVolume& volume) {
     // Clip the query rectangle against each tetrahedral face in dimensionless section coordinates.
     Polygon polygon{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
     Polygon next;
     for (const auto& boundary : volumePlanes(volume)) {
-        const double offset = sectionProjection(boundary, subtractVectors(plane.originMeters, boundary.origin));
         const double horizontal = sectionProjection(boundary, plane.horizontalSpanMeters);
         const double vertical = sectionProjection(boundary, plane.verticalSpanMeters);
-        if (horizontal == 0 && vertical == 0 && offset == 0) {
-            if (computeDotProduct(boundary.inward, side) < 0) {
+        if (horizontal == 0 && vertical == 0) {
+            if (!insideParallelFace(plane, normal, boundary)) {
                 return {};
             }
             continue;
         }
+        const double offset =
+            sectionProjection(boundary, subtractVectors(plane.originMeters, boundary.cornersMeters.front()));
         const auto evaluate = [&](SectionCoordinate coordinate) {
             return offset + horizontal * coordinate.horizontal + vertical * coordinate.vertical;
         };
@@ -82,7 +112,6 @@ std::expected<SectionReading, std::string> readSection(const MatterView& view, S
     if (!view || !std::isfinite(area) || !(area > 0)) {
         return std::unexpected("section requires a committed state and two independent spans");
     }
-    const auto side = plane.positiveNormalSide ? normal : scaleVector(normal, -1);
     const MaterialVolume rectangle{{plane.originMeters, sectionPosition(plane, {1, 0}), sectionPosition(plane, {1, 1}),
                                     sectionPosition(plane, {0, 1})}};
     for (const auto& position : rectangle.cornersMeters) {
@@ -92,7 +121,7 @@ std::expected<SectionReading, std::string> readSection(const MatterView& view, S
     }
     SectionReading reading{view->fields, plane, {}};
     for (const auto point : candidates(*view, volumeBounds(rectangle))) {
-        auto polygon = intersectPlane(plane, side, view->fields->extents[point]);
+        auto polygon = intersectPlane(plane, normal, view->fields->extents[point]);
         const double occupiedArea = area * polygonArea(polygon);
         if (occupiedArea > 0) {
             reading.patches.push_back({point, std::move(polygon), occupiedArea});

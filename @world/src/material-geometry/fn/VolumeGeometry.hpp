@@ -17,7 +17,7 @@ namespace derivean::world {
 [[nodiscard]] bool interiorsIntersect(const MaterialVolume& first, const MaterialVolume& second);
 [[nodiscard]] double intersectVolume(const MaterialVolume& volume, SpaceBox box);
 
-[[nodiscard]] inline double planeEvaluation(BoundaryPlane plane, Vector3Double position) {
-    return computeDotProduct(plane.inward, subtractVectors(position, plane.origin));
+[[nodiscard]] inline double planeEvaluation(const BoundaryPlane& plane, Vector3Double position) {
+    return computeDotProduct(plane.inward, subtractVectors(position, plane.cornersMeters.front()));
 }
 } // namespace derivean::world
