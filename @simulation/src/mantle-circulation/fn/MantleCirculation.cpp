@@ -1,11 +1,14 @@
 #include "mantle-circulation/fn/MantleCirculation.hpp"
 
 #include "mantle-circulation/fn/CirculationBalance.hpp"
+#include "mantle-circulation/fn/FaceNormalStencil.hpp"
+#include "mantle-circulation/schema/CirculationScale.hpp"
 #include "world-face/fn/FaceParts.hpp"
 #include "world-grid/fn/Panel.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <numeric>
 
 namespace derivean::simulation::planet {
@@ -16,9 +19,9 @@ bool validInputs(const world::WorldGrid& grid, std::span<const MantleResponse> r
     const auto columns = grid.totalCellCount;
     if (grid.panelWidth == 0 || grid.panelWidth > world::planetPanelWidth || grid.transitionIntervals == 0 ||
         columns != world::surfaceCellCount(grid.panelWidth) || grid.cellDirections.size() != columns ||
-        grid.cellAreasSquareMeters.size() != columns || radii.size() < 3 ||
-        radii[radii.size() - 2] != grid.planetRadiusMeters || radii.back() != grid.outerRadiusMeters ||
-        responses.size() != (radii.size() - 2) * columns) {
+        grid.cellAreasSquareMeters.size() != columns || grid.cellPolygonCornerDirections.size() != columns ||
+        radii.size() < 3 || radii[radii.size() - 2] != grid.planetRadiusMeters ||
+        radii.back() != grid.outerRadiusMeters || responses.size() != (radii.size() - 2) * columns) {
         return false;
     }
     double previousRadius = 0.;
@@ -47,20 +50,14 @@ double radialArea(const world::WorldGrid& grid, std::size_t cell, double radiusM
     return grid.cellAreasSquareMeters[cell] * ratio * ratio;
 }
 
-CirculationLeg upwardLeg(const world::WorldGrid& grid, std::span<const MantleResponse> responses, std::size_t cell,
-                         std::size_t interfaceIndex) {
-    const auto& radii = grid.sphericalRadiiMeters;
-    const auto upperIndex = interfaceIndex * grid.totalCellCount + cell;
-    const auto& lower = responses[upperIndex - grid.totalCellCount];
-    const auto& upper = responses[upperIndex];
-    const double lowerLength = 0.5 * (radii[interfaceIndex] - radii[interfaceIndex - 1]);
-    const double upperLength = 0.5 * (radii[interfaceIndex + 1] - radii[interfaceIndex]);
-    // The local acceleration already includes the hydrostatic correction.
-    const double head = lower.densityKilogramsPerCubicMeter * lower.buoyancyMetersPerSecondSquared * lowerLength +
-                        upper.densityKilogramsPerCubicMeter * upper.buoyancyMetersPerSecondSquared * upperLength;
-    // Each of the four adjacent columns gets an equal, square-equivalent stream cross section.
-    const double area = radialArea(grid, cell, radii[interfaceIndex]) / 4.;
-    return circulationLeg(lower, upper, lowerLength, upperLength, area, std::sqrt(area), head);
+// Reference overturn on a spherical square of solid angle 4 pi / N.
+// For panel half-angle a, spherical excess gives Omega = 4 asin(sin² a).
+// Opposite cell centres span a normal chord 2 sin a, and the shared arc
+// subtends 2 atan(sin a). Only the drag scale uses this equivalent square.
+CirculationScale circulationScale(std::uint32_t columns) {
+    const double quarter = std::numbers::pi / columns;
+    const double halfChord = std::sqrt(std::sin(quarter));
+    return {quarter, 2. * halfChord, 2. * std::atan(halfChord)};
 }
 
 double sideAreaFactor(const std::vector<double>& radii, std::size_t layer) {
@@ -74,19 +71,48 @@ void transfer(MantleMotion& first, unsigned side, MantleMotion& second, unsigned
 
 bool circulateBetweenColumns(const world::WorldGrid& grid, std::span<const MantleResponse> responses,
                              std::span<MantleMotion> motions, std::uint32_t cell, std::uint32_t neighbor,
-                             const world::FacePart& face) {
+                             const world::FacePart& face, const CirculationScale& scale) {
     const auto& radii = grid.sphericalRadiiMeters;
     const auto layers = radii.size() - 2;
     const auto columns = grid.totalCellCount;
     // The same plane through the origin cuts every layer. Use perpendicular
     // distances to that plane even on skew cells and rotated panel joins.
     const auto normal = world::scaleVector(face.outwardAreaVectorSquareMeters, 1. / face.areaSquareMeters);
-    const double firstProjection = -world::computeDotProduct(normal, grid.cellDirections[cell]);
-    const double secondProjection = world::computeDotProduct(normal, grid.cellDirections[neighbor]);
+    const auto firstStencil = faceNormalStencil(grid, cell, face.side);
+    const auto secondStencil = faceNormalStencil(grid, neighbor, face.neighborSide);
+    const auto projection = [&](std::uint32_t column) {
+        return world::computeDotProduct(normal, grid.cellDirections[column]);
+    };
+    const double firstProjection = -sampleFaceNormal(firstStencil, projection);
+    const double secondProjection = sampleFaceNormal(secondStencil, projection);
     if (!(firstProjection > 0. && secondProjection > 0.)) {
         return false;
     }
     const double edgeAngle = face.areaSquareMeters / sideAreaFactor(radii, 0);
+    // Express the reference pressure loss per normal distance and per
+    // unit edge width. For separation d and width w relative to the square,
+    // a leg loses d (R Q/w + K Q|Q|/w²). This removes the panel metric
+    // from mobility while keeping the actual pressure and volume rate.
+    const double separation = (firstProjection + secondProjection) / scale.centerChord;
+    const double widthRatio = edgeAngle / scale.edgeAngle;
+    const auto upwardLeg = [&](const FaceNormalStencil& stencil, std::size_t layer) {
+        const double lowerLength = 0.5 * (radii[layer] - radii[layer - 1]);
+        const double upperLength = 0.5 * (radii[layer + 1] - radii[layer]);
+        const auto offset = (layer - 1) * columns;
+        const auto head = [&](std::uint32_t column) {
+            const auto& lower = responses[offset + column];
+            const auto& upper = responses[offset + columns + column];
+            return lower.densityKilogramsPerCubicMeter * lower.buoyancyMetersPerSecondSquared * lowerLength +
+                   upper.densityKilogramsPerCubicMeter * upper.buoyancyMetersPerSecondSquared * upperLength;
+        };
+        const double area = scale.quarterSolidAngle * radii[layer] * radii[layer];
+        const auto index = offset + stencil.center;
+        auto leg = circulationLeg(responses[index], responses[index + columns], lowerLength, upperLength,
+                                  area * widthRatio, std::sqrt(area), sampleFaceNormal(stencil, head));
+        leg.viscousPascalsPerVolumeRate *= separation;
+        leg.inertialPascalsPerSquaredVolumeRate *= separation;
+        return leg;
+    };
     const auto lateralLeg = [&](std::size_t layer) {
         const auto offset = layer * columns;
         const double radius = std::midpoint(radii[layer], radii[layer + 1]);
@@ -95,14 +121,15 @@ bool circulateBetweenColumns(const world::WorldGrid& grid, std::span<const Mantl
         const double height = (radii[layer + 1] - radii[layer]) / shares;
         const double width = edgeAngle * radius;
         return circulationLeg(responses[offset + cell], responses[offset + neighbor], radius * firstProjection,
-                              radius * secondProjection, height * width, std::min(height, width), 0.);
+                              radius * secondProjection, height * width, std::min(height, scale.edgeAngle * radius),
+                              0.);
     };
     auto bottom = lateralLeg(0);
     for (std::size_t layer = 1; layer < layers; ++layer) {
         const auto top = lateralLeg(layer);
-        auto down = upwardLeg(grid, responses, neighbor, layer);
+        auto down = upwardLeg(secondStencil, layer);
         down.buoyancyHeadPascals = -down.buoyancyHeadPascals;
-        const auto balance = balanceCirculation({upwardLeg(grid, responses, cell, layer), top, down, bottom});
+        const auto balance = balanceCirculation({upwardLeg(firstStencil, layer), top, down, bottom});
         if (!balance) {
             return false;
         }
@@ -164,6 +191,7 @@ std::optional<std::vector<MantleMotion>> mantleCirculation(const world::WorldGri
         return {};
     }
     std::vector<MantleMotion> motions(responses.size());
+    const auto scale = circulationScale(grid.totalCellCount);
     for (std::uint32_t cell = 0; cell < grid.totalCellCount; ++cell) {
         const auto faces = world::faceParts(grid, {}, world::columnAddress(grid, grid.transitionIntervals, cell));
         if (faces.size() != 6) {
@@ -176,7 +204,7 @@ std::optional<std::vector<MantleMotion>> mantleCirculation(const world::WorldGri
             }
             const auto& address = *face.neighbor;
             const auto neighbor = world::surfaceIndex(grid.panelWidth, address.block, address.root[0], address.root[1]);
-            if (neighbor > cell && !circulateBetweenColumns(grid, responses, motions, cell, neighbor, face)) {
+            if (neighbor > cell && !circulateBetweenColumns(grid, responses, motions, cell, neighbor, face, scale)) {
                 return {};
             }
         }
