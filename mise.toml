@@ -181,3 +181,7 @@ description = "Verify worldless startup, MCP, screenshots and shutdown against t
 depends = ["build"]
 dir = "{{ config_root }}"
 run = "{% if os() == 'windows' %}python{% else %}python3{% endif %} @app/test/mcp/test_socket.py"
+
+[tasks.test-sections]
+description = "Verify diagnostic material queries and render sections"
+run = "mise -C @app run test-sections"

@@ -1,0 +1,109 @@
+#include "matter/fn/MaterialFields.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
+#include <algorithm>
+#include <limits>
+
+namespace derivean::world {
+
+std::span<const ComponentMass> pointComponents(const MaterialFields& fields, std::size_t point) {
+    const auto offset = fields.componentOffsets.at(point);
+    return std::span(fields.components).subspan(offset, fields.componentOffsets.at(point + 1) - offset);
+}
+
+PointProperties pointProperties(const MaterialFields& fields, std::uint32_t point) {
+    double mass = 0;
+    for (const auto& component : pointComponents(fields, point)) {
+        mass += component.kilograms;
+    }
+    const double volume = materialVolumeCubicMeters(fields.extents.at(point));
+    const auto momentum = fields.momentumKilogramMetersPerSecond.at(point);
+    return {point,
+            volume,
+            mass,
+            mass / volume,
+            {momentum.coordinateX / mass, momentum.coordinateY / mass, momentum.coordinateZ / mass}};
+}
+
+std::size_t materialStorageBytes(const MaterialFields& fields) {
+    return sizeof(fields) + fields.extents.capacity() * sizeof(MaterialVolume) +
+           fields.componentOffsets.capacity() * sizeof(std::size_t) +
+           fields.components.capacity() * sizeof(ComponentMass) +
+           fields.internalEnergyJoules.capacity() * sizeof(double) +
+           fields.momentumKilogramMetersPerSecond.capacity() * sizeof(Vector3Double);
+}
+
+namespace {
+std::string validateMaterialPoint(const MaterialPointInput& input) {
+    for (const auto& corner : input.extent.cornersMeters) {
+        if (!finitePosition(corner)) {
+            return "non-finite corner in meters";
+        }
+    }
+    const auto bounds = volumeBounds(input.extent);
+    const double volume = materialVolumeCubicMeters(input.extent);
+    const double length = computeVectorLength(subtractVectors(bounds.upperMeters, bounds.lowerMeters));
+    if (!validBox(bounds) || !std::isfinite(volume) ||
+        volume <= 32 * std::numeric_limits<double>::epsilon() * length * length * length) {
+        return "zero, unresolvable or non-finite material volume";
+    }
+    if (!std::isfinite(input.internalEnergyJoules) || !finitePosition(input.momentumKilogramMetersPerSecond)) {
+        return "non-finite energy or momentum";
+    }
+    double mass = 0;
+    for (const auto& component : input.components) {
+        if (!std::isfinite(component.kilograms) || component.kilograms < 0) {
+            return "negative or non-finite component mass";
+        }
+        mass += component.kilograms;
+    }
+    if (!(mass > 0) || !std::isfinite(mass) || !std::isfinite(mass / volume) || !(mass / volume > 0)) {
+        return "material points require positive finite mass and density";
+    }
+    return {};
+}
+} // namespace
+
+std::expected<std::shared_ptr<const MaterialFields>, std::string> assembleMaterialFields(
+    std::span<const MaterialPointInput> input, std::uint64_t revision) {
+    if (input.size() > std::numeric_limits<std::uint32_t>::max()) {
+        return std::unexpected("too many material points");
+    }
+    auto fields = std::make_shared<MaterialFields>();
+    fields->revision = revision;
+    fields->extents.reserve(input.size());
+    fields->momentumKilogramMetersPerSecond.reserve(input.size());
+    fields->internalEnergyJoules.reserve(input.size());
+    fields->componentOffsets.reserve(input.size() + 1);
+    fields->componentOffsets.push_back(0);
+    std::size_t componentCount = 0;
+    for (const auto& source : input) {
+        if (source.components.size() > fields->components.max_size() - componentCount) {
+            return std::unexpected("component storage exhausted");
+        }
+        componentCount += source.components.size();
+    }
+    fields->components.reserve(componentCount);
+    for (const auto& source : input) {
+        const auto point = static_cast<std::uint32_t>(fields->extents.size());
+        const auto reason = validateMaterialPoint(source);
+        if (!reason.empty()) {
+            return std::unexpected("point " + std::to_string(point) + ": " + reason);
+        }
+        const auto start = fields->components.size();
+        fields->components.insert(fields->components.end(), source.components.begin(), source.components.end());
+        auto mixture = std::span(fields->components).subspan(start);
+        std::ranges::sort(mixture, {}, &ComponentMass::component);
+        if (std::ranges::adjacent_find(mixture, {}, &ComponentMass::component) != mixture.end()) {
+            return std::unexpected("duplicate component in point " + std::to_string(point));
+        }
+        fields->componentOffsets.push_back(fields->components.size());
+        fields->extents.push_back(source.extent);
+        fields->internalEnergyJoules.push_back(source.internalEnergyJoules);
+        fields->momentumKilogramMetersPerSecond.push_back(source.momentumKilogramMetersPerSecond);
+        if (!finitePosition(pointProperties(*fields, point).velocityMetersPerSecond)) {
+            return std::unexpected("unrepresentable point velocity");
+        }
+    }
+    return fields;
+}
+} // namespace derivean::world

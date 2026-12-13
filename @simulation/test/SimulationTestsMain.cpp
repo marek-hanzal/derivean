@@ -16,6 +16,10 @@ int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
 int runInsolationTests();
 int runLunarAstronomyTests();
+int runSpatialIndexTests();
+int runInclinedLayerTests();
+int runMatterTests();
+int runMaterialGeometryTests();
 int runMaterialPropertiesTests();
 int runPlanetChronologyTests();
 int runSignedClockOffsetContinuityTests();
@@ -44,6 +48,10 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
+    {.name = "spatialIndex", .integration = runSpatialIndexTests},
+    {.name = "inclinedLayer", .integration = runInclinedLayerTests},
+    {.name = "matter", .integration = runMatterTests},
+    {.name = "materialGeometry", .core = runMaterialGeometryTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},

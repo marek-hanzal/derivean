@@ -25,7 +25,7 @@ if is_plat("windows") then
     end
 end
 
-includes("../@engine", "../@render")
+includes("../@engine", "../@simulation", "../@render")
 
 add_requires("nlohmann_json v3.12.0")
 
@@ -124,6 +124,7 @@ target("derivean-gpu-tests")
     add_rules("embed-application-resources")
     add_files("test/**.cpp", "src/ui/**.cpp", "src/input/**.cpp",
         "src/frame-capture/service/PresentedFrame.cpp", "src/desktop/fn/DrawDesktop.cpp")
+    remove_files("test/matter/**.cpp")
     add_includedirs("src", "test")
     add_deps("derivean-engine", "derivean-render")
     add_packages("libsdl3", "rmlui")
@@ -134,4 +135,18 @@ target("derivean-gpu-tests")
         if is_mode("release") then
             add_ldflags("-Wl,-dead_strip", {force = true})
         end
+    end
+
+target("derivean-section-tests")
+    set_kind("binary")
+    set_default(false)
+    set_warnings("all", "extra")
+    add_rules("embed-application-resources")
+    add_files("test/matter/**.cpp", "src/ui/**.cpp", "src/frame-capture/service/PresentedFrame.cpp")
+    add_includedirs("src", "../@simulation/test")
+    add_deps("derivean-simulation", "derivean-world", "derivean-render", "derivean-section")
+    add_packages("libsdl3", "rmlui")
+    set_targetdir("../.out/app")
+    if is_plat("macosx") then
+        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
     end

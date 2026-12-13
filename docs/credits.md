@@ -15,6 +15,10 @@ The [previous implementation and its sources](https://github.com/marek-hanzal/de
 
 ## Geometry and numerical methods
 
+- **Sulsky, D., Schreyer, H., Peterson, K., Kwok, R., & Coon, M. (2007).** [Using the material-point method to model sea ice dynamics](https://doi.org/10.1029/2005JC003329). Journal of Geophysical Research: Oceans 112, C02S90. [Sections 3 and 3.1, paragraphs 11–15, equation 3](https://math.unm.edu/~sulsky/papers/SulskyEtAlJGR.pdf#page=3). Separation of carried material state and computational grid in [the inventory](matter.md). This two-dimensional ice model supplies no 3D shape, transport or constitutive law here.
+- **Powell, D., & Abel, T. (2015).** [An exact general remeshing scheme applied to physically conservative voxelization](https://doi.org/10.1016/j.jcp.2015.05.022). Journal of Computational Physics 297. [Sections 3.2 and 3.3, equation 3.2](https://arxiv.org/pdf/1412.4941#page=15). Convex clipping and tetrahedral integration for constant densities. Our recursive prism subdivision and numerical limits are described in [matter.md](matter.md#intersections-and-balances).
+- **Eberly, D. (2001, revised 2022).** [Intersection of Convex Objects: The Method of Separating Axes](https://www.geometrictools.com/Documentation/MethodOfSeparatingAxes.pdf#page=5). Geometric Tools, section 4, listing 2. Face normals and edge cross products for the interior overlap check in `InteriorsIntersect.cpp`.
+
 - **Girard, A. (1629) / van Oosterom, A., & Strackee, J. (1983).** *The Solid Angle of a Plane Triangle.* IEEE Transactions on Biomedical Engineering, BME-30(2), 125–126. https://doi.org/10.1109/TBME.1983.325207
   - Unit-sphere triangle area in `world-vector/fn/SphericalArea.hpp`, checked against a spherical octant.
 - **Dekker, T. J. (1971).** *A floating-point technique for extending the available precision.* Numerische Mathematik, 18(3), 224–242. https://doi.org/10.1007/BF01397083
@@ -87,6 +91,7 @@ The [previous implementation and its sources](https://github.com/marek-hanzal/de
   - Factory lifecycle and type registration in `@engine/src/jolt/service/JoltLibrary.hpp`.
 - **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. https://libsdl.org/
   - Display scale, High-DPI, event filtering (`SDL_events.c`, `SDL_windowevents.c`), swapchain acquisition, and deferred GPU resource release (`SDL_SubmitGPUCommandBufferAndAcquireFence`, `SDL_QueryGPUFence`, `SDL_DownloadFromGPUBuffer`, `SDL_UploadToGPUTexture`, `SDL_MapGPUTransferBuffer`).
+  - [Surface pixel readback](https://wiki.libsdl.org/SDL3/SDL_ReadSurfacePixel) checks diagnostic section colors after GPU download.
   - [SDL 3.4.22 GPU device driver](https://wiki.libsdl.org/SDL3/SDL_GetGPUDeviceDriver) supplies the inspector's backend name. [Event waiting](https://wiki.libsdl.org/SDL3/SDL_WaitEventTimeout) keeps input queued while the idle window waits for work.
 - **Shader Slang** (`slangc`, Apache-2.0 with LLVM Exception) — Build-time compilation of `.slang` shaders to Metal libraries and DXIL. https://shader-slang.org/
 - **Apple Inc.** [Building a shader library by precompiling source files](https://developer.apple.com/documentation/metal/building-a-shader-library-by-precompiling-source-files) — Precompiled Metal library generation embedded directly in binary memory.

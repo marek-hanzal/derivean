@@ -13,10 +13,10 @@ DeRivean is a desktop voxel game. [V5 #463](https://github.com/marek-hanzal/deri
 | Module | Active responsibilities |
 | --- | --- |
 | [@app](../@app) | SDL process, window, events, RmlUi interface, frame capture, private socket, stdio bridges and resource packaging. |
-| [@render](../@render) | SDL_GPU device, swapchain, shader and pipeline loading, upload helpers and the two interface shaders. The device allocates depth only on explicit request. |
+| [@render](../@render) | SDL_GPU device, swapchain, shader and pipeline loading, upload helpers and the two interface shaders. The device allocates depth only on explicit request. The separate section library projects queried material polygons for diagnostics. |
 | [@engine](../@engine) | Native thread scheduling hints used by the PNG writer. The engine tests exercise independent camera matrices, rays and Jolt type registration. The application creates no Jolt world or player. |
-| [@world](../@world) | Header-only vectors, spherical geometry and error-free summation for CPU math. |
-| [@simulation](../@simulation) | Standalone split clock, calendars, reference astronomy, geographic coordinates, illumination geometry and isolated material relations. These run in CPU tests. The desktop target has no dependency on this library or its reference ephemeris. |
+| [@world](../@world) | [Finite material fields, spatial index, point, volume and section queries](matter.md), vectors, spherical geometry and error-free summation. |
+| [@simulation](../@simulation) | Validation and handoff of explicit material inventories, standalone split clock, calendars, reference astronomy, geographic coordinates, illumination geometry and isolated material relations. The CPU and section tests supply the inputs. The desktop target has no dependency on this library or its reference ephemeris. |
 
 ## MCP control
 
