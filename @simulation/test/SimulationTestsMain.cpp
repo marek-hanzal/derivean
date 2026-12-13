@@ -26,6 +26,8 @@ int runGeographicCoordinatesTests();
 int runMaterialPropertiesTests();
 int runPlanetChronologyTests();
 int runInitialInventoryTests();
+int runHydrostaticTests();
+int runHydrostaticArchiveTests();
 int runPlanetStateTests();
 int runPlanetCheckpointTests();
 int runPlanetProbeTests();
@@ -53,6 +55,7 @@ struct SimulationTestSuite {
 
 constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "initialInventory", .core = runInitialInventoryTests},
+    {.name = "hydrostatics", .core = runHydrostaticTests, .integration = runHydrostaticArchiveTests},
     {.name = "planetState", .integration = runPlanetStateTests},
     {.name = "planetCheckpoint", .integration = runPlanetCheckpointTests},
     {.name = "planetProbe", .integration = runPlanetProbeTests},

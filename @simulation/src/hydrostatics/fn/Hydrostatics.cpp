@@ -2,7 +2,7 @@
 
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "hydrostatics/schema/HydrostaticMassCount.hpp"
-#include "world-balance/constant/Resolution.hpp"
+#include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/Panel.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Coordinates.hpp"
@@ -10,7 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include <iterator>
 #include <numbers>
 
 namespace derivean::simulation::planet {
@@ -25,9 +25,15 @@ void accumulateMass(HydrostaticMassCount& total, HydrostaticMassCount increment)
 }
 
 double massKilograms(HydrostaticMassCount mass) {
-    constexpr int lowBits = std::numeric_limits<world::UnsignedCount>::digits;
-    return std::ldexp(static_cast<double>(mass.high), lowBits - world::massFractionBits) +
-           std::ldexp(static_cast<double>(mass.low), -world::massFractionBits);
+    if (!mass.high && !(mass.low >> 127u)) {
+        return world::massKilograms({static_cast<world::QuantityCount>(mass.low)});
+    }
+    // Project once with @world's ties-to-even rule. The top 127 bits retain at
+    // least 64 significant bits here. Their last bit is below the rounding bit
+    // and may also record whether any of the discarded 64 bits were nonzero.
+    const auto leading = (world::UnsignedCount{mass.high} << 64u) | (mass.low >> 64u);
+    const auto significant = leading | (static_cast<std::uint64_t>(mass.low) != 0);
+    return std::ldexp(world::massKilograms({static_cast<world::QuantityCount>(significant)}), 64);
 }
 
 bool collectShellMasses(const world::MaterialInventory& inventory, std::vector<HydrostaticMassCount>& masses) {
