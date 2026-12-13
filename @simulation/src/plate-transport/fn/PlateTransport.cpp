@@ -39,7 +39,7 @@ bool openingSections(const world::WorldGrid& grid, const MantleNetwork& network,
     return true;
 }
 
-bool weakenSections(const world::WorldGrid& grid, std::span<const FaultMarker> markers, PlateWorkspace& plate) {
+bool assembleResistance(const world::WorldGrid& grid, std::span<const FaultMarker> markers, PlateWorkspace& plate) {
     // Each material sample represents its opening square. Renormalise
     // overlapping samples within the current cell, including intact ones.
     plate.markerCells.resize(markers.size());
@@ -68,15 +68,21 @@ bool weakenSections(const world::WorldGrid& grid, std::span<const FaultMarker> m
             continue;
         }
         const double weight = marker.lengthMeters * marker.lengthMeters / section.sampledAreaSquareMeters;
-        // Rounded area shares can sum to slightly more than one. Limit both the
-        // mechanical release and the reported cut to the remaining volume.
+        // Rounded shares can sum to slightly more than one. Count each
+        // volume at most once, even with multiple through cuts.
         const double fraction = std::min(1. - section.fracturedThicknessFraction,
                                          weight * std::min(1., marker.depthMeters / section.thicknessMeters));
         section.fracturedThicknessFraction += fraction;
-        if (!releasePlateContact(plate.resistance[cell], marker, section.strength, plate.motion[cell],
-                                 section.viscosityPascalSeconds, fraction * section.volumeCubicMeters)) {
+        if (!addPlateContactResistance(plate.resistance[cell], marker, section.strength, plate.motion[cell],
+                                       section.viscosityPascalSeconds, fraction * section.volumeCubicMeters)) {
             return false;
         }
+    }
+    // The part left intact is shared by all cuts, including when a cell has no samples.
+    for (std::size_t cell = 0; cell < grid.totalCellCount; ++cell) {
+        const auto& section = plate.sections[cell];
+        const double intactVolume = (1. - section.fracturedThicknessFraction) * section.volumeCubicMeters;
+        addIntactPlateResistance(plate.resistance[cell], section.viscosityPascalSeconds * intactVolume);
     }
     return true;
 }
@@ -110,9 +116,8 @@ bool balanceRequests(const world::WorldGrid& grid, const MantleNetwork& network,
         auto& section = plate.sections[cell];
         section.viscosityPascalSeconds =
             plateViscosity(upper[cell].dynamicViscosityPascalSeconds, section.strength, plate.motion[cell]);
-        plate.resistance[cell] = intactPlateResistance(section.viscosityPascalSeconds * section.volumeCubicMeters);
     }
-    if (!weakenSections(grid, workspace.faults.state.markers, plate) ||
+    if (!assembleResistance(grid, workspace.faults.state.markers, plate) ||
         !solvePlateBalance(*network.strain, plate.resistance, plate.drag, plate.requestedKilogramsPerSecond,
                            plate.correctionKilogramsPerSecond, plate.balance)) {
         return false;
@@ -152,13 +157,9 @@ bool couplePlateTransport(const world::WorldGrid& grid, const MantleNetwork& net
         return false;
     }
     plate.coupledRates.assign(rates.begin(), rates.end());
-    plate.resistance.resize(grid.totalCellCount);
-    if (connected) {
-        if (!balanceRequests(grid, network, responses, upperResistance, seconds, workspace)) {
-            return false;
-        }
-    } else {
-        std::ranges::fill(plate.resistance, PlateResistance{});
+    plate.resistance.assign(grid.totalCellCount, PlateResistance{});
+    if (connected && !balanceRequests(grid, network, responses, upperResistance, seconds, workspace)) {
+        return false;
     }
     return limitSurfaceTransfer(grid, network.edges, columns.heightMeters, density, plate.exchange,
                                 workspace.surfaceKilograms);

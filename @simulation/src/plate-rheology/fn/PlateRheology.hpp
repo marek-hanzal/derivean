@@ -27,17 +27,23 @@ namespace derivean::simulation::planet {
     return viscosity / (1. + 2. * viscosity * plateStrainRate(trial) / strength.shearStrengthPascals);
 }
 
-[[nodiscard]] inline PlateResistance intactPlateResistance(double viscosityVolume) noexcept {
+inline void addIntactPlateResistance(PlateResistance& resistance, double viscosityVolume) noexcept {
     const double factor = 2. * viscosityVolume;
-    return {2. * factor, factor, 0., 2. * factor, 0., 2. * factor};
+    resistance.eastEast += 2. * factor;
+    resistance.eastNorth += factor;
+    resistance.northNorth += 2. * factor;
+    resistance.shearShear += 2. * factor;
 }
 
 // In axes along and across the fracture the squared strain norm is
 // 3/2 along² + 2 (across + along/2)² + 2 shear². An open section can
 // relax across and in shear. Its along-strike stiffness remains intact.
-inline bool releasePlateContact(PlateResistance& resistance, const FaultMarker& marker,
-                                const SilicateStrength& strength, const SurfaceStrain& trial,
-                                double viscosityPascalSeconds, double affectedCubicMeters) noexcept {
+// Sum retained squares directly. Subtracting the relaxed modes from an
+// intact tensor loses the small entries of an oblique rank-one remainder.
+[[nodiscard]] inline bool addPlateContactResistance(PlateResistance& resistance, const FaultMarker& marker,
+                                                    const SilicateStrength& strength, const SurfaceStrain& trial,
+                                                    double viscosityPascalSeconds,
+                                                    double affectedCubicMeters) noexcept {
     const double east = world::computeDotProduct(marker.normal, trial.east);
     const double north = world::computeDotProduct(marker.normal, trial.north);
     const double squared = east * east + north * north;
@@ -47,32 +53,36 @@ inline bool releasePlateContact(PlateResistance& resistance, const FaultMarker& 
     const double eastSquared = east * east / squared;
     const double northSquared = north * north / squared;
     const double product = east * north / squared;
-    const auto release = [&](double first, double second, double shear, double fraction) {
-        const double weight = 4. * viscosityPascalSeconds * affectedCubicMeters * fraction;
-        resistance.eastEast -= weight * first * first;
-        resistance.eastNorth -= weight * first * second;
-        resistance.eastShear -= weight * first * shear;
-        resistance.northNorth -= weight * second * second;
-        resistance.northShear -= weight * second * shear;
-        resistance.shearShear -= weight * shear * shear;
+    const double viscosityVolume = viscosityPascalSeconds * affectedCubicMeters;
+    const auto retain = [&](double first, double second, double shear, double weight) {
+        resistance.eastEast += weight * first * first;
+        resistance.eastNorth += weight * first * second;
+        resistance.eastShear += weight * first * shear;
+        resistance.northNorth += weight * second * second;
+        resistance.northShear += weight * second * shear;
+        resistance.shearShear += weight * shear * shear;
     };
+    retain(northSquared, eastSquared, -2. * product, 3. * viscosityVolume);
     const auto& response = marker.response;
     const double first = eastSquared + 0.5 * northSquared;
     const double second = northSquared + 0.5 * eastSquared;
     const double normalRate = first * trial.eastStrain + second * trial.northStrain + product * trial.eastNorthStrain;
     const double friction =
         std::min(strength.shearStrengthPascals, fault::frictionPascals(response, FaultLoading{.strength = strength}));
-    const bool separated = response.openingMeters > 0. || (friction == 0. && normalRate > 0.);
-    if (separated) {
-        release(first, second, product, 1.);
+    if (response.openingMeters > 0. || (friction == 0. && normalRate > 0.)) {
+        return true;
+    }
+    // A closed crack carries compression even without tangential resistance.
+    retain(first, second, product, 4. * viscosityVolume);
+    if (friction == 0.) {
+        return true;
     }
     const double difference = eastSquared - northSquared;
     const double shearRate = product * (trial.northStrain - trial.eastStrain) + difference * trial.eastNorthStrain;
     const double shearStress = std::abs(2. * viscosityPascalSeconds * shearRate);
-    // Secant approximation about the opening load. A closed crack can
-    // carry compression even at zero tangential resistance.
-    const double relaxed = separated || friction == 0. ? 1. : shearStress / (friction + shearStress);
-    release(-product, product, difference, relaxed);
+    // Secant approximation about the opening load.
+    const double clamped = friction / (friction + shearStress);
+    retain(-product, product, difference, 4. * viscosityVolume * clamped);
     return true;
 }
 
