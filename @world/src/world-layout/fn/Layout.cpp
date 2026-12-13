@@ -138,7 +138,9 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
                                   surfaceIndex(inventory.grid->panelWidth, root.block, root.root[0], root.root[1]))) {
         return {};
     }
-    return materialWithinView(materialAt(inventory, displacedOwner(inventory, root, radius)), positionMeters);
+    const auto owner =
+        inventory.terrain ? displacedOwner(inventory, root, positionMeters) : displacedOwner(inventory, root, radius);
+    return materialWithinView(materialAt(inventory, owner), positionMeters);
 }
 
 MaterialRegion materialWithinView(const MaterialView& view, Vector3Double positionMeters) {

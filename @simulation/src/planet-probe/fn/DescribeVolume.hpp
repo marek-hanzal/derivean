@@ -12,10 +12,13 @@
 #include "shell-support/fn/ShellThickness.hpp"
 #include "silicate-sample/fn/SampleSilicate.hpp"
 #include "silicate-strength/fn/SilicateStrength.hpp"
+#include "terrain-probe/fn/DescribeTerrain.hpp"
 #include "thrust-probe/fn/DescribeUnderthrusts.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-face/fn/FaceParts.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include "world-volume/fn/Volume.hpp"
 #include "world-voxel/fn/ProbeVoxel.hpp"
@@ -71,7 +74,13 @@ namespace derivean::simulation::planet {
     const auto root = world::baseVolume(sample->address);
     // Use the requested radius for both probes. The norm of the projected centre can cross a radial cut.
     const double radiusMeters = grid.planetRadiusMeters - depthMeters;
-    const auto owner = world::displacedOwner(inventory, root, radiusMeters);
+    auto owner = world::displacedOwner(inventory, root, radiusMeters);
+    std::optional<world::TerrainColumn> terrain;
+    if (inventory.terrain) {
+        // Probe rotations change the voxel axes, never the radial sampling direction.
+        terrain = world::terrainColumn(*inventory.terrain, world::normalizeVector(direction));
+        owner = world::terrainOwner(grid, owner, *terrain, -depthMeters);
+    }
     const auto view = world::materialAt(inventory, owner);
     const auto center = world::materialWithinView(view, cube.centerMeters);
     const auto specificEnergy = world::specificInternalEnergyInRegion(inventory, center);
@@ -107,15 +116,27 @@ namespace derivean::simulation::planet {
                           {"voxel", std::move(voxel)},
                           {"faceParts", std::move(faces)},
                           {"materialProfile", std::move(profile)}};
+    if (terrain) {
+        volume["terrain"] = describeTerrain(*terrain, -depthMeters, owner, center.state);
+    }
     if (const auto relief = reliefProfile(materials, column)) {
         volume["relief"] = describeRelief(*relief);
     }
-    if (!inventory.underthrusts.empty() && !appendUnderthrusts(volume, materials, column, cube.centerMeters)) {
-        return nullptr;
+    if (!inventory.underthrusts.empty()) {
+        if (!appendUnderthrusts(volume, materials, column, cube.centerMeters)) {
+            return nullptr;
+        }
+        // The column keeps its profiles, but the centre can lie in a gap in the host.
+        if (terrain && (center.owners.empty() || !world::terrainContains(*terrain, -depthMeters))) {
+            volume.erase("underthrustAtPoint");
+        }
     }
     if (materials.faultSurvey) {
         volume["faults"] = describeFaults(*materials.faultSurvey, grid.totalCellCount, column, cube.centerMeters,
                                           depthMeters, surfaceHeightMeters);
+        if (terrain && !volume.at("faults").is_null()) {
+            volume.at("terrain")["faultsInsideOpeningScope"] = "marker-walls-only";
+        }
     }
     if (materials.hydrostaticProfile) {
         const auto hydrostatics = sampleHydrostaticProfile(*materials.hydrostaticProfile, radiusMeters);

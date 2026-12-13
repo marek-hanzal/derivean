@@ -1,5 +1,7 @@
 #include "world-body/fn/Surface.hpp"
 #include "world-grid/fn/Panel.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-volume/fn/SectorVolume.hpp"
 #include "world-volume/fn/Volume.hpp"
 #include <algorithm>
@@ -171,5 +173,33 @@ VolumeAddress displacedOwner(const MaterialInventory& inventory, VolumeAddress r
         root.root[2] = interval + grid.transitionIntervals;
     }
     return root;
+}
+
+VolumeAddress terrainOwner(const WorldGrid& grid, VolumeAddress radialOwner, const TerrainColumn& column,
+                           double heightMeters) {
+    const auto side = surfaceSide(grid, radialOwner);
+    if (!side) {
+        return radialOwner;
+    }
+    // Only the two stocks sharing the reference surface exchange occupancy.
+    // The entire gap belongs to the same exterior stock as the space above the roof.
+    const auto face = radialOwner.root[2] - grid.transitionIntervals + (side > 0 ? 1u : 0u);
+    const auto& radii = grid.sphericalRadiiMeters;
+    if (face && face + 1 < radii.size() && radii[face] == grid.planetRadiusMeters) {
+        const auto exterior = grid.transitionIntervals + face;
+        radialOwner.root[2] = terrainContains(column, heightMeters) ? exterior - 1 : exterior;
+    }
+    return radialOwner;
+}
+
+VolumeAddress displacedOwner(const MaterialInventory& inventory, VolumeAddress root, Vector3Double pointMeters) {
+    const double radiusMeters = computeVectorLength(pointMeters);
+    const auto owner = displacedOwner(inventory, root, radiusMeters);
+    if (!inventory.terrain || !inventory.grid || !(radiusMeters > 0.)) {
+        return owner;
+    }
+    const auto direction = scaleVector(pointMeters, 1. / radiusMeters);
+    return terrainOwner(*inventory.grid, owner, terrainColumn(*inventory.terrain, direction),
+                        radiusMeters - inventory.grid->planetRadiusMeters);
 }
 } // namespace derivean::world
