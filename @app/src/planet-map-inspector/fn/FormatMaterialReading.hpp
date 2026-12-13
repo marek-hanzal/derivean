@@ -33,6 +33,15 @@ inline std::string formatSurfaceHeight(double meters) {
     return meters == 0. ? "0 m" : std::format("{:+.7g} m", meters);
 }
 
+inline std::string formatSupportValue(double value, double divisor, const char* unit) {
+    // Display small positive values in scientific notation, including underflow in the display conversion.
+    const double converted = value / divisor;
+    if (value > 0. && converted == 0.) {
+        return std::format("&lt;1e-323 {}", unit);
+    }
+    return std::format("{:.9g} {}", converted, unit);
+}
+
 inline std::string formatTemperature(double kelvin) {
     return std::format("{:.1f} K", kelvin);
 }

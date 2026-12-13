@@ -1,10 +1,14 @@
 #pragma once
 
+#include "silicate-strength/constant/StrengthReference.hpp"
 #include "ui/overlay/schema/OrbitalOverlaySelector.hpp"
 
 #include <array>
 
 namespace derivean::application::ui {
+
+// The map, probe and MCP labels all describe this comparison duration.
+static_assert(simulation::planet::supportDurationSeconds == 100000. * simulation::chronology::secondsPerJulianYear);
 
 // The same selectors populate the map panel, legend titles and MCP layer names.
 inline constexpr auto orbitalOverlaySelectors = [] {
@@ -23,6 +27,9 @@ inline constexpr auto orbitalOverlaySelectors = [] {
         {"overlay-energy-deviation", EnergyDeviation, "Energy deviation", "Energy deviation from material reference"},
         {"overlay-temperature", Temperature, "Temperature", "Silicate temperature · slice scale", true},
         {"overlay-melt-fraction", MeltFraction, "Melt fraction", "Silicate melt fraction by mass", true},
+        {"overlay-shear-strength", ShearStrength, "Shear strength", "Retained shear strength · 100 kyr load", true},
+        {"overlay-shell-thickness", ShellThickness, "Shell thickness", "Equivalent shell thickness · 100 kyr load",
+         true},
         {"overlay-mantle-flow", MantleFlow, "Mantle flow", "Radial velocity · log scale", true},
         {"overlay-mixing-heat", MixingHeat, "Mixing heat", "Net mixing heat · log scale", true},
         {"overlay-gravity", Gravity, "Gravity", "Gravity", true},

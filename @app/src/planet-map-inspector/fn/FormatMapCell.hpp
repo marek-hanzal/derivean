@@ -33,6 +33,10 @@ inline std::string formatCellValue(engine::camera::OrbitalDiagnosticOverlayMode 
         return formatTemperature(value);
     case Mode::MeltFraction:
         return formatMeltFraction(value);
+    case Mode::ShearStrength:
+        return formatSupportValue(value, 1.e6, "MPa");
+    case Mode::ShellThickness:
+        return formatSupportValue(value, 1.e3, "km");
     case Mode::MantleFlow:
         return formatSignedMantleValue(value, "m/s");
     case Mode::MixingHeat:
@@ -73,6 +77,9 @@ inline std::string selectedCellLabel(const render::world::PlanetSurfaceMap& map,
             return std::format("Cell {} · Empty", cell);
         }
         return formatMantleCell(mode, cell, value);
+    }
+    if (mode == Mode::ShearStrength) {
+        return std::format("Cell {} · {}", cell, std::isfinite(value) ? formatCellValue(mode, value) : "No reading");
     }
     if (render::world::isSilicateLayer(mode)) {
         const auto reading = render::world::readMapMaterial(map, cell);

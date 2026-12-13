@@ -57,6 +57,7 @@ template <typename ElementLookup, typename ClickElement>
     };
     if (element("overlay-gravity")->IsVisible(true) || element("overlay-pressure")->IsVisible(true) ||
         element("overlay-temperature")->IsVisible(true) || element("overlay-melt-fraction")->IsVisible(true) ||
+        element("overlay-shear-strength")->IsVisible(true) || element("overlay-shell-thickness")->IsVisible(true) ||
         !shares().contains("Material unavailable") || shares().contains("Empty space") ||
         !element("voxel-frames")->GetInnerRML().empty() || !element("voxel-contacts")->GetInnerRML().empty()) {
         return false;

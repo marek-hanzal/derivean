@@ -59,10 +59,14 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
                                    {session.runningClock || session.advancing ? TimeAction::Pause : TimeAction::Live});
             continue;
         }
+        const bool mapWasOpen = session.navigation.opened;
         if (handleSurfaceNavigation(event, session.window, session.viewport, *session.inspector, session.navigation,
                                     session.controls, session.explorer, radiusMeters, !session.advancing,
                                     session.surfaceMap.inventory.get())) {
             if (session.navigation.opened) {
+                if (!mapWasOpen) {
+                    setPlanetLayer(session, session.navigation.mapMode);
+                }
                 keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon, radiusMeters);
             }
             if (session.navigation.opened || !session.controls.lookCaptured) {

@@ -21,6 +21,8 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     MantleFlow = 13U,
     MixingHeat = 14U,
     SurfaceHeight = 15U,
+    ShearStrength = 16U,
+    ShellThickness = 17U,
 };
 
 } // namespace derivean::engine::camera

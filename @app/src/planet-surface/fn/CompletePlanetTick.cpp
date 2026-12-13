@@ -65,6 +65,9 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     auto navigation = session.navigation;
     navigation.mapMode = render::world::availableDepthLayer(projection, navigation.mapMode);
     if (navigation.opened) {
+        if (!render::world::prepareSupportLayer(projection, navigation.mapMode)) {
+            return false;
+        }
         if (!navigation.camera.orbitalFlatMapEnabled) {
             navigation.camera.orbitalAzimuthRadians =
                 std::remainder(navigation.camera.orbitalAzimuthRadians + next.astronomy.planet.wrappedSpinPhaseRadians -
@@ -121,10 +124,16 @@ void completePlanetTick(PlanetSurfaceSessionState& session) try {
     if (!results) {
         return;
     }
-    // A changed depth needs one synchronous slice for the admitted tick. Leave all further
-    // pulses due so the worker can prepare them directly at the selected depth.
-    if (results->size() > 1 && results->front().surfaceMap.volumeDepthMeters != session.surfaceMap.volumeDepthMeters) {
-        results->resize(1);
+    // A view change needs at most one synchronous projection for the admitted tick.
+    // Leave further pulses due so the worker can prepare them at the requested depth and layer.
+    if (results->size() > 1) {
+        const auto& prepared = results->front().surfaceMap;
+        const auto mode = session.navigation.mapMode;
+        if (prepared.volumeDepthMeters != session.surfaceMap.volumeDepthMeters ||
+            (session.navigation.opened && render::world::isSupportLayer(mode) &&
+             !render::world::selectPlanetSurfaceMapLayer(prepared, mode))) {
+            results->resize(1);
+        }
     }
     if (results->empty() || !engine::hasUnfinishedTick(session.timeline) ||
         !publishPlanetTick(session, results->front())) {

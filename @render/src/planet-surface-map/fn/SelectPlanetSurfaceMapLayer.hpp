@@ -20,13 +20,20 @@ namespace derivean::render::world {
     return found == materialQuantities.end() ? nullptr : &*found;
 }
 
+[[nodiscard]] inline bool isSupportLayer(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    return mode == Mode::ShearStrength || mode == Mode::ShellThickness;
+}
+
 [[nodiscard]] inline bool isMaterialLayer(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
-    return mode == engine::camera::OrbitalDiagnosticOverlayMode::Material || materialQuantity(mode);
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    return mode == Mode::Material || mode == Mode::ShearStrength || materialQuantity(mode);
 }
 
 [[nodiscard]] inline bool isSilicateLayer(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     const auto* quantity = materialQuantity(mode);
-    return quantity && quantity->requiresPressure;
+    return mode == engine::camera::OrbitalDiagnosticOverlayMode::ShearStrength ||
+           (quantity && quantity->requiresPressure);
 }
 
 [[nodiscard]] inline bool isMantleLayer(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
@@ -35,7 +42,8 @@ namespace derivean::render::world {
 }
 
 [[nodiscard]] inline bool requiresHydrostaticProfile(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
-    return isHydrostaticLayer(mode) || isSilicateLayer(mode) || isMantleLayer(mode);
+    return isHydrostaticLayer(mode) || isSilicateLayer(mode) || isMantleLayer(mode) ||
+           mode == engine::camera::OrbitalDiagnosticOverlayMode::ShellThickness;
 }
 
 [[nodiscard]] inline bool usesVolumeDepth(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
@@ -61,6 +69,10 @@ namespace derivean::render::world {
         return nullptr;
     case Mode::SurfaceHeight:
         return map.inventory && map.inventory->grid == map.grid ? &map.surfaceHeight : nullptr;
+    case Mode::ShearStrength:
+        return &map.shearStrength;
+    case Mode::ShellThickness:
+        return &map.shellThickness;
     case Mode::CellArea:
         return &map.cellArea;
     case Mode::CellVolume:

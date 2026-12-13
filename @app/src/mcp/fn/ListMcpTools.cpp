@@ -42,7 +42,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 "all MCP queries. elapsedClock ({epochSeconds, localSeconds}) is the authoritative accepted split "
                 "time and targetClock is the authoritative queued split target while computing; elapsedSeconds and "
                 "targetSeconds are legacy scalar approximations (~32 s resolution at 4.568 Gyr). Poll until computing "
-                "ends after a step. probedCell.surfaceHeightMeters is signed outward from the reference sphere. ") +
+                "ends after a step. probedCell.surfaceHeightMeters is signed outward from the reference sphere. "
+                "probedCell.shellThicknessMeters describes the full column. probedCell.silicateStrength reports "
+                "local strength at the map depth. supportDurationSeconds is the held load duration. ") +
                 tools.readingsDescription),
         buildToolDefinition(
             "game_step",
@@ -97,7 +99,10 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "density shows mass per owner volume (kg/m³) and specific-internal-energy shows energy per mass (J/kg). "
             "energy-deviation shows the signed difference from the material's reference specific energy (J/kg). "
             "temperature (K, slice scale) and melt-fraction (mass percent on screen) sample dry silicate portions "
-            "at local pressure. Gray indicates no applicable reading. "
+            "at local pressure. shear-strength shows retained shear strength at depthMeters (MPa on screen). "
+            "Gray indicates no applicable silicate reading. shell-thickness shows equivalent supporting thickness "
+            "from the rock surface (km on screen), independent of depthMeters. Both use a 100 kyr mechanical load "
+            "at fixed strain and linear scales spanning the current readings. "
             "mantle-flow and mixing-heat require a thermal interval (even partial) and a cut through silicate "
             "(e.g. 750 m). Both use signed logarithmic slice scales. mantle-flow maps calculated radial velocity "
             "at interval start (m/s, positive up). Gray is empty. mixing-heat maps the actual "
@@ -135,6 +140,10 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Density is zero in empty space and unknown when unavailable. Neither has specific energy or deviation. "
             "For a valid local dry silicate sample, volume.materialProfile.silicate reports temperatureKelvin, "
             "meltMassFraction (0 to 1), solidusKelvin and liquidusKelvin at the sample pressure. "
+            "volume.silicateStrength.retainedShearStrengthPascals is the local shear limit retained after a "
+            "fixed strain for volume.supportDurationSeconds (100 kyr). volume.shellThicknessMeters is the "
+            "equivalent supporting thickness of that column over the same duration, independent of depth. "
+            "Unavailable readings are omitted. "
             "For unrefined silicate after even a partial thermal interval, volume.mantleFlow gives start, "
             "durationSeconds, calculated velocity (radialMetersPerSecond, speedMetersPerSecond), outward volume "
             "rates by face, buoyancy and viscous resistance at interval start, and actual mixingHeatGainJoules. "

@@ -50,9 +50,10 @@ void addMaterial(PlanetSurfaceMap& slice, const engine::MaterialReading& reading
     slice.material.colors.push_back(legend[index].color);
 }
 
-void colorQuantity(PlanetSurfaceMap& slice, const MaterialQuantity& quantity) {
-    auto& layer = slice.*quantity.layer;
-    const auto mode = quantity.mode;
+} // namespace
+
+void colorMaterialQuantity(PlanetSurfaceMapLayer& layer, engine::camera::OrbitalDiagnosticOverlayMode mode,
+                           std::span<const glm::vec4> missingColors) {
     layer.minimum = std::numeric_limits<double>::infinity();
     layer.maximum = -layer.minimum;
     for (double value : layer.values) {
@@ -73,14 +74,14 @@ void colorQuantity(PlanetSurfaceMap& slice, const MaterialQuantity& quantity) {
         // An explicitly empty volume has zero density and no specific energy.
         if (!std::isfinite(value) || (mode == Mode::Density && value == 0.)) {
             // Metal orange would look like a thermal reading. Use one neutral key for uncovered samples.
-            layer.colors.push_back(quantity.requiresPressure ? undefinedSilicateColor : slice.material.colors[cell]);
+            layer.colors.push_back(missingColors.empty() ? undefinedSilicateColor : missingColors[cell]);
         } else {
-            layer.colors.emplace_back(surfaceMapColor((value - lower) / (upper - lower), mode), 1.f);
+            const double fraction =
+                upper > lower ? (value - lower) / (upper - lower) : constantSurfaceMapFraction(mode, lower);
+            layer.colors.emplace_back(surfaceMapColor(fraction, mode), 1.f);
         }
     }
 }
-
-} // namespace
 
 void buildMaterialLayers(PlanetSurfaceMap& slice, std::span<const engine::VolumeReading> readings) {
     slice.material.values.reserve(readings.size());
@@ -109,7 +110,9 @@ void buildMaterialLayers(PlanetSurfaceMap& slice, std::span<const engine::Volume
     }
     for (const auto& quantity : materialQuantities) {
         if (!(slice.*quantity.layer).values.empty()) {
-            colorQuantity(slice, quantity);
+            const std::span<const glm::vec4> missingColors =
+                quantity.requiresPressure ? std::span<const glm::vec4>{} : slice.material.colors;
+            colorMaterialQuantity(slice.*quantity.layer, quantity.mode, missingColors);
         }
     }
 }

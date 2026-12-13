@@ -1,5 +1,6 @@
 #pragma once
 
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet/schema/PlanetState.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
@@ -20,6 +21,7 @@ struct PlanetStepRequest {
     // live pulses already due, in order, until the generation boundary.
     double intervalSeconds = 0.0;
     std::size_t tickCount = 1;
+    engine::camera::OrbitalDiagnosticOverlayMode mapMode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
 };
 
 } // namespace derivean::application

@@ -3,6 +3,7 @@
 #include "HydrostaticInspectorChecks.hpp"
 #include "MantleInspectorChecks.hpp"
 #include "ReferenceLayerChecks.hpp"
+#include "SupportInspectorChecks.hpp"
 #include "SurfaceHeightInspectorChecks.hpp"
 #include "input/schema/DesktopViewport.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
@@ -87,6 +88,7 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     if (!nativeGridVisible || !boxesSeparatedVertically(*element("next-planet-seed"), *element("surface-map-layers")) ||
         !verifySurfaceHeightInspector(hud, *context, *planet, reading, element, clickElement) ||
         !verifyHydrostaticInspector(hud, *context, *planet, map, selectedCell, element, clickElement) ||
+        !verifySupportInspector(hud, *context, *planet, element, clickElement) ||
         !verifyMantleInspector(hud, *context, *planet, element, clickElement) ||
         !verifyReferenceLayers(hud, *context, map, selectedCell, element, clickElement) ||
         !clickElement("previous-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Previous ||

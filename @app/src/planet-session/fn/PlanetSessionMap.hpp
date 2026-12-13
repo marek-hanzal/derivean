@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
+#include "planet-support-map/fn/PrepareSupportLayer.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet/schema/PlanetState.hpp"
@@ -50,6 +51,12 @@ namespace derivean::application {
            (map.hydrostaticProfile ? render::world::hasHydrostaticLayers(map)
                                    : !map.hydrostatics && render::world::isEmptyPlanetSurfaceMapLayer(map.gravity) &&
                                          render::world::isEmptyPlanetSurfaceMapLayer(map.pressure)) &&
+           (render::world::isEmptyPlanetSurfaceMapLayer(map.shearStrength) ||
+            render::world::selectPlanetSurfaceMapLayer(map,
+                                                       engine::camera::OrbitalDiagnosticOverlayMode::ShearStrength)) &&
+           (render::world::isEmptyPlanetSurfaceMapLayer(map.shellThickness) ||
+            render::world::selectPlanetSurfaceMapLayer(map,
+                                                       engine::camera::OrbitalDiagnosticOverlayMode::ShellThickness)) &&
            matchesSurfaceHeight(map) && render::world::coversPlanetGrid(map.cellArea, *map.grid) &&
            render::world::coversPlanetGrid(map.cellVolume, *map.grid) &&
            render::world::coversPlanetGrid(map.material, *map.grid) && !map.materialLegend.empty() &&
@@ -78,7 +85,8 @@ namespace derivean::application {
 
 [[nodiscard]] inline std::optional<render::world::PlanetSurfaceMap> buildPlanetSessionMap(
     const simulation::planet::PlanetState& planet, std::uint64_t visualRevision, std::uint64_t worldRunIdentifier,
-    std::uint64_t snapshotRevision, double depthMeters = 0.) {
+    std::uint64_t snapshotRevision, double depthMeters = 0.,
+    engine::camera::OrbitalDiagnosticOverlayMode mode = engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface) {
     if (!planet.grid || !planet.materials || !planet.materials->inventory ||
         planet.materials->inventory->grid != planet.grid) {
         return {};
@@ -90,7 +98,8 @@ namespace derivean::application {
     if (const auto& energy = planet.incidentSolarEnergy) {
         map.solarEnergy = render::world::buildSolarEnergyLayer(energy->joulesPerSquareMeter, energy->durationSeconds);
     }
-    if (!matchesPlanetGeometry(planet, map) || !matchesPlanetSunlight(planet, map.solarIrradiance, map.solarEnergy)) {
+    if (!render::world::prepareSupportLayer(map, mode) || !matchesPlanetGeometry(planet, map) ||
+        !matchesPlanetSunlight(planet, map.solarIrradiance, map.solarEnergy)) {
         return {};
     }
     return map;

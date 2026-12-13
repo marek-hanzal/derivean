@@ -2,12 +2,11 @@
 
 #include "MantleLayerChecks.hpp"
 #include "SilicateLayerChecks.hpp"
+#include "SupportLayerChecks.hpp"
+#include "SupportMapFixture.hpp"
 #include "SurfaceHeightChecks.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
-#include "planet-material/fn/InitialInventory.hpp"
 #include "planet-session/fn/PlanetSessionMap.hpp"
-#include "planet/constant/PlanetConstants.hpp"
-#include "world-grid/fn/WorldGrid.hpp"
 
 namespace derivean::application::test {
 
@@ -16,21 +15,16 @@ bool verifyHydrostaticLayers(render::world::PlanetSurfaceMap& map, const CheckPi
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
     using namespace render::world;
     using namespace simulation::planet;
-    PlanetState planet;
-    planet.grid = world::buildWorldGrid(10, referenceRadiiMeters, planetReferenceRadiusMeters);
-    planet.incidentSolarIrradianceWattsPerSquareMeter.resize(planet.grid->totalCellCount);
-    auto inventory = makeInitialInventory(planet.grid, std::nullopt);
-    auto profile = inventory ? deriveHydrostaticProfile(*inventory) : std::nullopt;
-    if (!profile) {
+    const auto reference = smallMapFixture();
+    if (!reference) {
         return false;
     }
-    planet.materials =
-        std::make_shared<const PlanetMaterials>(std::make_shared<const world::MaterialInventory>(std::move(*inventory)),
-                                                std::make_shared<const HydrostaticProfile>(std::move(*profile)));
+    const auto& planet = *reference;
     const auto& grid = *planet.grid;
     map = buildPlanetSurfaceMap(planet.grid, 1, 1, 1, {}, planet.materials->inventory);
     if (map.hydrostatics || selectPlanetSurfaceMapLayer(map, Gravity) || selectPlanetSurfaceMapLayer(map, Pressure) ||
         selectPlanetSurfaceMapLayer(map, Temperature) || selectPlanetSurfaceMapLayer(map, MeltFraction) ||
+        prepareSupportLayer(map, ShearStrength) || prepareSupportLayer(map, ShellThickness) ||
         !setVolumeDepth(map, 750.) || readMapMaterial(map, 0).silicate || matchesPlanetGeometry(planet, map)) {
         return false;
     }
@@ -77,7 +71,8 @@ bool verifyHydrostaticLayers(render::world::PlanetSurfaceMap& map, const CheckPi
         selectPlanetSurfaceMapLayer(map, MeltFraction) || matchesPlanetGeometry(planet, map)) {
         return false;
     }
-    return verifySurfaceHeight(map, planet, checkPixel) && verifyMantleLayers(map, planet, checkPixel);
+    return verifySupportLayers(map, planet, checkPixel) && verifySurfaceHeight(map, planet, checkPixel) &&
+           verifyMantleLayers(map, planet, checkPixel);
 }
 
 } // namespace derivean::application::test

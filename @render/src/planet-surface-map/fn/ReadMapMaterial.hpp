@@ -7,6 +7,18 @@
 
 namespace derivean::render::world {
 
+[[nodiscard]] inline std::optional<simulation::planet::SilicateThermalState> readMapSilicate(
+    const PlanetSurfaceMap& map, std::size_t cell) {
+    if (map.hydrostatics && map.meltingInterval && cell < map.temperature.values.size() &&
+        cell < map.meltFraction.values.size() && std::isfinite(map.temperature.values[cell]) &&
+        std::isfinite(map.meltFraction.values[cell])) {
+        return simulation::planet::SilicateThermalState{map.temperature.values[cell], map.meltFraction.values[cell],
+                                                        map.meltingInterval->solidusKelvin,
+                                                        map.meltingInterval->liquidusKelvin};
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] inline engine::MaterialReading readMapMaterial(const PlanetSurfaceMap& map, std::size_t cell) {
     if (cell >= map.material.values.size() || cell >= map.density.values.size() ||
         cell >= map.specificInternalEnergy.values.size() || cell >= map.energyDeviation.values.size()) {
@@ -23,13 +35,7 @@ namespace derivean::render::world {
     if (std::isfinite(map.energyDeviation.values[cell])) {
         reading.specificEnergyDeviationJoulesPerKilogram = map.energyDeviation.values[cell];
     }
-    if (map.hydrostatics && map.meltingInterval && cell < map.temperature.values.size() &&
-        cell < map.meltFraction.values.size() && std::isfinite(map.temperature.values[cell]) &&
-        std::isfinite(map.meltFraction.values[cell])) {
-        reading.silicate = simulation::planet::SilicateThermalState{
-            map.temperature.values[cell], map.meltFraction.values[cell], map.meltingInterval->solidusKelvin,
-            map.meltingInterval->liquidusKelvin};
-    }
+    reading.silicate = readMapSilicate(map, cell);
     return reading;
 }
 

@@ -3,6 +3,7 @@
 #include "PlanetTickCollisionChecks.hpp"
 #include "PlanetTickPacingChecks.hpp"
 #include "PlanetTickPublicationChecks.hpp"
+#include "SupportTickChecks.hpp"
 #include "ThermalTickChecks.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
@@ -223,7 +224,7 @@ bool verifyPlanetTicks() {
                               verifyLandingDuringBatch(*planet) && verifyMovementBudget() &&
                               verifyFinalGenerationPulse();
     const bool atomic = verifyPlanetTerrain(*planet) && verifyMaterialProbe() && verifyThermalTick() &&
-                        verifyPlanetPublication() && verifyPlanetPacingAndRollback(*planet) &&
+                        verifySupportTicks() && verifyPlanetPublication() && verifyPlanetPacingAndRollback(*planet) &&
                         verifyRejectedMotion(*planet) && verifyResetLocation();
     const bool gravity = verifySurfaceFreeFall();
     const bool replay = verifySteadyPulseBudget() && verifyLiveSource(*planet, 30, slow) &&
