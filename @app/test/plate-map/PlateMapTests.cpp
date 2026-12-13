@@ -173,6 +173,21 @@ bool verifyPlateMap(const render::device::GraphicsDevice& graphicsDevice) {
         flow->plateSurvey = std::move(changed);
         map.mantleFlow = std::move(flow);
     };
+    // A disconnected pair on the empty panel must not recolor the other five panels.
+    replace([](PlateSurvey& changed) {
+        changed.columns[144].region = 144;
+        changed.columns[145].region = 144;
+    });
+    const auto expanded = packPlateMap(map);
+    if (expanded.size() != packed.size() || expanded[144] == packed[144] || expanded[144] != expanded[145]) {
+        return false;
+    }
+    for (std::size_t cell = 0; cell < map.mantleFlow->plateSurvey->columns.size(); ++cell) {
+        if (cell != 144 && cell != 145 && packed[cell] != expanded[cell]) {
+            std::fprintf(stderr, "Adding a distant region recolored cell %zu.\n", cell);
+            return false;
+        }
+    }
     // Same grid, revision and inventory. Quadruple the peak outside the view.
     replace([](PlateSurvey& changed) {
         auto& velocity = changed.layers.back().tangentVelocityMetersPerSecond;

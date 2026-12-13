@@ -1,4 +1,4 @@
-// 318 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
+// 330 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/AdvectFault.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
@@ -9,6 +9,7 @@
 #include "silicate-strength/fn/SilicateStrength.hpp"
 #include "world-grid/fn/Panel.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -151,6 +152,17 @@ void checkDirection(int& failures, const PlanetState& state, const SilicateColum
     requireSimulationCondition(failures, changeY > tolerance && changeZ > tolerance,
                                "Both walls pass more rock across than along the fracture");
     requireSimulationNear(failures, "Quarter turn exchanges accepted rates", changeY, changeZ, tolerance, "kg/s");
+
+    // Nine full-depth, equal-area contacts. Adding nine rounded ninths can exceed the stock.
+    auto complete = markers.back();
+    complete.lengthMeters = 262144.;
+    complete.depthMeters = radius - referenceRadiiMeters[top] + opening.heightMeters[center];
+    markers[center] = {};
+    std::fill_n(markers.rbegin(), 9, complete);
+    auto fullyCut = opening;
+    transport(failures, *state.materials, fullyCut, workspace);
+    requireSimulationCondition(failures, workspace.plate.sections[center].fracturedThicknessFraction == 1.,
+                               "Nine full-depth contacts must release exactly one stock");
 }
 
 double symmetricResistance(const MantleNetwork& network, const SilicateColumnState& opening, double requested) {

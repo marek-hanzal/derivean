@@ -68,7 +68,10 @@ bool weakenSections(const world::WorldGrid& grid, std::span<const FaultMarker> m
             continue;
         }
         const double weight = marker.lengthMeters * marker.lengthMeters / section.sampledAreaSquareMeters;
-        const double fraction = weight * std::min(1., marker.depthMeters / section.thicknessMeters);
+        // Rounded area shares can sum to slightly more than one. Limit both the
+        // mechanical release and the reported cut to the remaining volume.
+        const double fraction = std::min(1. - section.fracturedThicknessFraction,
+                                         weight * std::min(1., marker.depthMeters / section.thicknessMeters));
         section.fracturedThicknessFraction += fraction;
         if (!releasePlateContact(plate.resistance[cell], marker, section.strength, plate.motion[cell],
                                  section.viscosityPascalSeconds, fraction * section.volumeCubicMeters)) {

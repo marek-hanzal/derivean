@@ -1,4 +1,4 @@
-# 266 lines. One end-to-end fixture follows the same material section through both query paths and a restart.
+# 267 lines. One end-to-end fixture follows the same material section through both query paths and a restart.
 """Follow transported fault sections through a partial checkpoint and the first live pulse."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -21,8 +21,9 @@ GENERATION_SECONDS = 4_568_000_000 * SECONDS_PER_YEAR
 CHECKPOINT_SECONDS = 100_000 * SECONDS_PER_YEAR
 EARLY_YEARS = (0, 60, 5400, 5520, 5800)
 FIRST_MARKER = 5658
+PERSISTENT_MARKER = 5150
 CROSSING = (4752, 4794, 4836)
-SITES = (FIRST_MARKER, 2269, 5191, *CROSSING)
+SITES = (FIRST_MARKER, PERSISTENT_MARKER, 5191, *CROSSING)
 DEPTH_METERS = 10
 
 
@@ -162,7 +163,7 @@ def survey(client, state):
     faults = {index: volume["faults"] for index, volume in volumes.items()}
     crossing = [section(marker(faults[index], 4794)) for index in CROSSING]
     assert all(trace == crossing[0] for trace in crossing), (state["elapsedClock"], crossing)
-    cuts = {index: cut(client, state, volumes[index]) for index in (FIRST_MARKER, 2269, 5191)}
+    cuts = {index: cut(client, state, volumes[index]) for index in (FIRST_MARKER, PERSISTENT_MARKER, 5191)}
     return faults, cuts
 
 
@@ -244,7 +245,7 @@ def verify_faults(game, simulation, directory):
         assert first[field] == opened[field] == closed[field], (field, first[field], opened[field], closed[field])
     assert opened["insideOpening"] and opened["openingMeters"] > 0
     assert closed["openingMeters"] == 0 and closed["normalStressPascals"] < 0 and not closed["insideOpening"]
-    assert marker(evolved[2269], 2269)["openingMeters"] > 0
+    assert marker(evolved[PERSISTENT_MARKER], PERSISTENT_MARKER)["openingMeters"] > 0
     for index in SITES:
         before, after = (marker(result[index], index) for result in (saved, evolved))
         assert before["firstFailure"] == after["firstFailure"] and before["originMeters"] != after["originMeters"]

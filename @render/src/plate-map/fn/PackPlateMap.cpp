@@ -53,7 +53,6 @@ bool colorRegions(const simulation::planet::PlateSurvey& survey, std::span<glm::
         }
     }
     std::vector<std::size_t> assigned(count, palette.size());
-    std::size_t next = 0;
     for (const auto region : std::views::reverse(order)) {
         std::array<bool, palette.size()> used{};
         for (const auto other : neighbors[region]) {
@@ -61,11 +60,12 @@ bool colorRegions(const simulation::planet::PlateSurvey& survey, std::span<glm::
                 used[assigned[other]] = true;
             }
         }
+        // Start from the component key so an unrelated split cannot shift every swatch.
+        std::size_t next = region % palette.size();
         while (used[next]) {
             next = (next + 1) % palette.size();
         }
         assigned[region] = next;
-        next = (next + 1) % palette.size();
     }
     for (std::size_t cell = 0; cell < count; ++cell) {
         const auto region = survey.columns[cell].region;
