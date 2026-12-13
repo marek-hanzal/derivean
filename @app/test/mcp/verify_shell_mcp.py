@@ -5,7 +5,7 @@ import sys
 
 from mcp_client import connected, discover, game_process
 from verify_local_socket import read_frame
-from verify_planet_material_mcp import COOLING_DEPTH_METERS, RADIUS_METERS, SILICATE_CUTS_METERS, require_match
+from verify_planet_material_mcp import COOLING_DEPTH_METERS, RADIUS_METERS, SILICATE_CUTS_METERS
 from verify_silicate_strength import DISCONNECTION_MELT_FRACTION, INTACT_SHEAR_MODULUS_PASCALS
 from verify_surface_mcp import read_column
 
@@ -15,8 +15,8 @@ SECONDS_PER_YEAR = 31_557_600
 
 def cold_column(client, state, index):
     # Both sites rise above the reference sphere. Pressure is zero at depth
-    # zero and up to the actual top of the rock. In this fully solid stock
-    # viscosity rises inward, so its top limits the entire first layer.
+    # zero and up to the actual top of the rock. Below that, this fully
+    # solid stock retains more stress as the local solidus rises inward.
     cut = SILICATE_CUTS_METERS[-1]
     top = read_column(client, state, index, 0)["volume"]
     below = read_column(client, state, index, cut + 0.125)["volume"]
@@ -25,8 +25,23 @@ def cold_column(client, state, index):
     assert below["materialProfile"]["silicate"]["meltMassFraction"] > DISCONNECTION_MELT_FRACTION
     fraction = top["silicateStrength"]["retainedShearModulusPascals"] / INTACT_SHEAR_MODULUS_PASCALS
     assert 0 < fraction < 1
-    expected = fraction * (cut + top["surfaceHeightMeters"])
-    require_match(f"connected shell in cell {index} (m)", top["shellThicknessMeters"], expected)
+    # Bound the integral by left and right sums using independent point
+    # queries. The last interval ends at the lower face of this stock.
+    # Its normalized modulus cannot exceed one.
+    intervals = 16
+    spacing = cut / intervals
+    samples = [fraction]
+    for part in range(1, intervals):
+        volume = read_column(client, state, index, part * spacing)["volume"]
+        response = volume["silicateStrength"]
+        assert response["shearModulusPascals"] == INTACT_SHEAR_MODULUS_PASCALS
+        samples.append(response["retainedShearModulusPascals"] / INTACT_SHEAR_MODULUS_PASCALS)
+    assert all(left < right for left, right in zip(samples, samples[1:]))
+    above = fraction * top["surfaceHeightMeters"]
+    lower = above + spacing * sum(samples)
+    upper = above + spacing * (sum(samples[1:]) + 1)
+    actual = top["shellThicknessMeters"]
+    assert lower < actual < upper, (index, "expected depth-integrated support between", lower, upper, "got", actual, "m")
     assert below["shellThicknessMeters"] == top["shellThicknessMeters"]
     return top
 
