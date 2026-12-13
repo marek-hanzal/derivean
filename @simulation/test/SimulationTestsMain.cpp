@@ -28,6 +28,7 @@ int runMaterialPropertiesTests();
 int runPlanetChronologyTests();
 int runInitialInventoryTests();
 int runInitialEnergyFieldTests();
+int runThermalExchangeTests();
 int runSilicateThermalTests();
 int runSilicateSampleTests();
 int runHydrostaticTests();
@@ -60,6 +61,7 @@ struct SimulationTestSuite {
 constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "initialEnergyField", .core = runInitialEnergyFieldTests},
     {.name = "initialInventory", .core = runInitialInventoryTests},
+    {.name = "thermalExchange", .core = runThermalExchangeTests},
     {.name = "silicateThermal", .core = runSilicateThermalTests},
     {.name = "silicateSample", .core = runSilicateSampleTests},
     {.name = "hydrostatics", .core = runHydrostaticTests, .integration = runHydrostaticArchiveTests},
