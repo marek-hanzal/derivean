@@ -32,6 +32,10 @@ constexpr Diagnostic checkBalances(const auto& plan) {
     // A transfer can only enter its stock's single balance. Duplicate inputs were rejected at connection.
     for (std::uint32_t index = 0; index < plan.fields.size(); ++index) {
         const auto& field = plan.fields[index];
+        if (field.quantity == Quantity::requestedMass && field.origin == Origin::proposal &&
+            field.shape != Shape::transfer) {
+            return {Problem::invalidContribution, producerName(plan, field), field.name};
+        }
         if (field.stock == noIndex) {
             continue;
         }

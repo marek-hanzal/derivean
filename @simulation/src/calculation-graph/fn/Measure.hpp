@@ -1,14 +1,11 @@
 #pragma once
 #include "calculation-graph/schema/ChangeLocation.hpp"
 #include "calculation-graph/schema/Measurement.hpp"
+#include "interval/schema/IntervalPosition.hpp"
+#include "interval/schema/LocalCoordinate.hpp"
 #include "matter/schema/ComponentMass.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <vector>
-
-namespace derivean::simulation::interval {
-struct LocalCoordinate;
-struct IntervalPosition;
-} // namespace derivean::simulation::interval
 
 namespace derivean::simulation::graph {
 template <Quantity quantity> consteval auto measure() {
@@ -27,7 +24,7 @@ template <Quantity quantity> consteval auto measure() {
     } else if constexpr (quantity == Quantity::intervalPosition) {
         return Measurement<interval::IntervalPosition>{"1", Shape::position};
     } else if constexpr (quantity == Quantity::change) {
-        return Measurement<ChangeLocation<interval::IntervalPosition>>{"1", Shape::location};
+        return Measurement<ChangeLocation>{"1", Shape::location};
     }
 }
 } // namespace derivean::simulation::graph

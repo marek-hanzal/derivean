@@ -1,9 +1,10 @@
 #pragma once
+#include "interval/schema/IntervalPosition.hpp"
 #include <cstdint>
 
 namespace derivean::simulation::graph {
-template <typename Position> struct ChangeLocation {
+struct ChangeLocation {
     std::uint64_t area;
-    Position position;
+    interval::IntervalPosition position;
 };
 } // namespace derivean::simulation::graph

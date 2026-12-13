@@ -1,11 +1,19 @@
+#include "calculation-graph/fn/CompileGraph.hpp"
+
 #include "GraphFixture.hpp"
 #include "SimulationTestSupport.hpp"
-#include "calculation-graph/fn/CompileGraph.hpp"
 #include <cstdio>
 
 namespace derivean::simulation::test {
 namespace {
 using namespace fixture;
+
+using Coordinate = Field<"coordinate", Quantity::localCoordinate, Scope::interval>;
+using BoundPosition = Field<"bound", Quantity::intervalPosition, Scope::interval>;
+using Change = Field<"change", Quantity::change, Scope::region>;
+static_assert(std::is_same_v<decltype(Coordinate::value), interval::LocalCoordinate>);
+static_assert(std::is_same_v<decltype(BoundPosition::value), interval::IntervalPosition>);
+static_assert(std::is_same_v<decltype(Change::value.position), interval::IntervalPosition>);
 
 using Control = Graph<Source<Stock>, Source<Signal>, Feedback, WestBranch, Refine, Collect, Publish<Initial>,
                       EastBranch, LimitBranch>;
