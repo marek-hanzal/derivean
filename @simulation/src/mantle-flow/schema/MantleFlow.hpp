@@ -1,11 +1,13 @@
 #pragma once
 
+#include "magma-transport/schema/MagmaPath.hpp"
 #include "mantle-flow/schema/MantleMotion.hpp"
 #include "mantle-flow/schema/MantleResponse.hpp"
 #include "thermal-history/schema/ThermalBudget.hpp"
 #include "thrust-transport/schema/ThrustTransfer.hpp"
 #include "time/schema/SimulationClock.hpp"
 #include "world-balance/schema/MaterialBalance.hpp"
+#include "world-magma/schema/MagmaInventory.hpp"
 #include "world-underthrust/schema/Underthrust.hpp"
 
 #include <memory>
@@ -51,6 +53,8 @@ struct MantleFlow {
     std::shared_ptr<const PlateSurvey> plateSurvey;
     std::vector<world::Underthrust> openingUnderthrusts;
     std::vector<ThrustTransfer> thrustTransfers;
+    world::MagmaInventory openingMagma{};
+    std::vector<MagmaPath> magmaPaths{};
 };
 
 } // namespace derivean::simulation::planet

@@ -9,6 +9,7 @@
 #include "relief-potential/schema/ReliefWorkspace.hpp"
 #include "thrust-drive/schema/ThrustDrive.hpp"
 #include "world-balance/schema/MaterialBalance.hpp"
+#include "world-magma/schema/MagmaInventory.hpp"
 #include "world-underthrust/schema/Underthrust.hpp"
 
 #include <array>
@@ -18,6 +19,7 @@ namespace derivean::simulation::planet {
 
 // Reused only within a single private advance. Never part of a checkpoint.
 struct MantleWorkspace {
+    world::MagmaInventory magma{};
     std::vector<world::Underthrust> underthrusts;
     std::vector<ThrustDrive> thrustDrives;
     std::vector<std::size_t> thrustIndex;

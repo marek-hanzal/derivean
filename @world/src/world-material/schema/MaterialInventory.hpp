@@ -2,6 +2,7 @@
 
 #include "world-balance/schema/TransferRoute.hpp"
 #include "world-grid/schema/WorldGrid.hpp"
+#include "world-magma/schema/MagmaInventory.hpp"
 #include "world-material/schema/MaterialBlock.hpp"
 #include "world-material/schema/MaterialComposition.hpp"
 #include "world-material/schema/MaterialDefinition.hpp"
@@ -49,6 +50,7 @@ struct MaterialInventory {
     std::vector<double> basalDisplacementsMeters{};
     // Strictly ordered by host cell and side, at most one incoming body per side.
     std::vector<Underthrust> underthrusts{};
+    MagmaInventory magma{};
     // Reconstructed from this revision's upper stocks and contact displacements.
     std::shared_ptr<const Terrain> terrain{};
     // Signed sub-quantum mass residual per directed overlap, in kilograms.
