@@ -131,6 +131,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         std::fprintf(stderr, "[surface] Invalid material boundary.\n");
         return 1;
     }
+    settleSurfaceLanding(session.explorer, session.planetState.grid->planetRadiusMeters, *session.terrain);
     session.surfaceMap = std::move(*map);
     inspector.publishPlanetSize(session.planetState.grid->planetRadiusMeters);
     if (launchMode == PlanetLaunchMode::GenerationInspector) {

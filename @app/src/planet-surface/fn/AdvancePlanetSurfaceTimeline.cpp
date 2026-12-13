@@ -128,6 +128,7 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     }
     session.planetWorker->discardPending();
     session.terrain = std::move(terrain);
+    session.explorer.insideSurfaceGap = false;
     session.stream = {};
     session.surfaceMap = std::move(*map);
     session.navigation.mapMode = render::world::availableDepthLayer(session.surfaceMap, session.navigation.mapMode);

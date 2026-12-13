@@ -2,6 +2,7 @@
 
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
 
 #include <cstdio>
@@ -38,6 +39,10 @@ void pausePlayerClock(PlanetSurfaceSessionState& session) noexcept {
 }
 
 void placePlayerAtCurrentTime(PlanetSurfaceSessionState& session) {
+    if (session.terrain && session.planetState.grid) {
+        engine::surfaceExplorer::settleSurfaceLanding(session.explorer, session.planetState.grid->planetRadiusMeters,
+                                                      *session.terrain);
+    }
     // Placement retires already granted travel only. A pending planet can
     // still fail, so its reserved endpoint cannot become a confirmed pose.
     ++session.playerPlacementRevision;

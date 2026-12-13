@@ -61,8 +61,9 @@ bool samePose(const SurfaceExplorer& first, const SurfaceExplorer& second) {
            same(first.altitudeMeters, second.altitudeMeters) &&
            same(first.radialVelocityMetersPerSecond, second.radialVelocityMetersPerSecond) &&
            same(first.yawRadians, second.yawRadians) && same(first.pitchRadians, second.pitchRadians) &&
-           first.flying == second.flying && first.surfaceGridOriginCells == second.surfaceGridOriginCells &&
-           first.east == second.east && first.up == second.up && first.south == second.south;
+           first.flying == second.flying && first.insideSurfaceGap == second.insideSurfaceGap &&
+           first.surfaceGridOriginCells == second.surfaceGridOriginCells && first.east == second.east &&
+           first.up == second.up && first.south == second.south;
 }
 
 bool replay(int framesPerSecond, bool jump, SurfaceExplorer& explorer) {

@@ -156,7 +156,7 @@ def verify_planet_cells_and_snapshot_identity(binary, *, solar_day=False):
         assert set(fields) == {AREA_FIELD, HEIGHT_FIELD, IRRADIANCE_FIELD, ENERGY_FIELD}
         assert set(tools) == {"game_get_state", "game_step", "game_set_running", "game_reset", "game_save_checkpoint",
                               "game_set_view", "game_screenshot", "game_get_planet_cell", "game_query_planet_cells",
-                              "game_find_planet_events", "game_visit_surface"}
+                              "game_find_planet_events", "game_visit_surface", "game_control_player"}
         assert set(tools["game_get_planet_cell"]["properties"]) == {
             "cellIndex", "latitudeDegrees", "longitudeDegrees", "depthMeters", "horizontalRefinements",
             "depthRefinements", "voxelEdgeMeters", "voxelYawDegrees", "voxelPitchDegrees", "voxelRollDegrees"}
