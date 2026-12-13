@@ -2,6 +2,7 @@
 
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "orbit/time/schema/DesktopTimeControl.hpp"
+#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-event-navigation/fn/ApplyPlanetEventMapAction.hpp"
 #include "planet-session/fn/PlanetSessionInputGuard.hpp"
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
@@ -84,9 +85,16 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
         }
         const auto timeControl = handlePlanetSurfaceInput(event, session.window, *session.inspector, requestedPose,
                                                           session.controls, session.navigation.opened);
-        if (session.inspector->takeRetryGenerationRequested() &&
+        if (session.inspector->takeContinueGenerationRequested() &&
             session.navigation.sessionStage == PlanetSessionStage::Generating) {
-            static_cast<void>(resetPlanetToOrigin(session, session.planetState.configuration, true));
+            if (!session.computing && !session.runningClock && !session.advancing) {
+                if (session.failed) {
+                    applyPlanetTimeControl(session, {TimeAction::Reset});
+                } else {
+                    applyPlanetTimeControl(
+                        session, {TimeAction::Jump, simulation::chronology::planetGenerationEnd.epochSeconds});
+                }
+            }
             continue;
         }
         if (const auto visible = session.inspector->takePlanetSurfaceInspectorVisibilityChange()) {

@@ -17,8 +17,8 @@ bool DiagnosticHud::initializePlanetLandingControls() {
     return true;
 }
 
-bool DiagnosticHud::takeRetryGenerationRequested() noexcept {
-    return planetLandingControls_ && planetLandingControls_->takeRetryGenerationRequested();
+bool DiagnosticHud::takeContinueGenerationRequested() noexcept {
+    return planetLandingControls_ && planetLandingControls_->takeContinueGenerationRequested();
 }
 
 } // namespace derivean::application::ui

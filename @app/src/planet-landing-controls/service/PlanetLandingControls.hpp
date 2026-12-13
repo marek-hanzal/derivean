@@ -14,11 +14,11 @@ class PlanetLandingControls final : public Rml::EventListener {
     ~PlanetLandingControls() override;
     bool attach(Rml::ElementDocument& document);
     void ProcessEvent(Rml::Event& event) override;
-    [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
+    [[nodiscard]] bool takeContinueGenerationRequested() noexcept;
 
   private:
-    Rml::Element* retryGenerationButton_ = nullptr;
-    bool retryGenerationRequested_ = false;
+    Rml::Element* continueGenerationButton_ = nullptr;
+    bool continueGenerationRequested_ = false;
 };
 
 } // namespace derivean::application::ui

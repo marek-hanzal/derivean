@@ -7,28 +7,28 @@
 namespace derivean::application::ui {
 
 PlanetLandingControls::~PlanetLandingControls() {
-    if (retryGenerationButton_) {
-        retryGenerationButton_->RemoveEventListener(Rml::EventId::Click, this);
+    if (continueGenerationButton_) {
+        continueGenerationButton_->RemoveEventListener(Rml::EventId::Click, this);
     }
 }
 
 bool PlanetLandingControls::attach(Rml::ElementDocument& document) {
-    retryGenerationButton_ = document.GetElementById("retry-planet-generation");
-    if (!retryGenerationButton_) {
+    continueGenerationButton_ = document.GetElementById("continue-planet-generation");
+    if (!continueGenerationButton_) {
         return false;
     }
-    retryGenerationButton_->AddEventListener(Rml::EventId::Click, this);
+    continueGenerationButton_->AddEventListener(Rml::EventId::Click, this);
     return true;
 }
 
 void PlanetLandingControls::ProcessEvent(Rml::Event& event) {
-    if (event.GetCurrentElement() == retryGenerationButton_) {
-        retryGenerationRequested_ = true;
+    if (event.GetCurrentElement() == continueGenerationButton_) {
+        continueGenerationRequested_ = true;
     }
 }
 
-bool PlanetLandingControls::takeRetryGenerationRequested() noexcept {
-    return std::exchange(retryGenerationRequested_, false);
+bool PlanetLandingControls::takeContinueGenerationRequested() noexcept {
+    return std::exchange(continueGenerationRequested_, false);
 }
 
 } // namespace derivean::application::ui

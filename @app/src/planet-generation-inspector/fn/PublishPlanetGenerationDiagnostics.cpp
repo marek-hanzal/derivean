@@ -79,13 +79,15 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
             const char* message = reading.failed ? "Generation step failed · Click Retry generation or press R"
                                   : reading.computing
                                       ? "Drag to orbit · Scroll to zoom · Landing unlocks at 4.568 billion years"
-                                      : "Generation paused · Click Retry generation or press R";
+                                      : "Generation paused · Continue from the current age";
             if (status->GetInnerRML() != message) {
                 status->SetInnerRML(message);
             }
         }
-        if (auto* retryButton = document.GetElementById("retry-planet-generation")) {
-            retryButton->SetProperty("display", reading.failed || !reading.computing ? "inline-block" : "none");
+        if (auto* continueButton = document.GetElementById("continue-planet-generation")) {
+            setDocumentElementText(document, "continue-planet-generation",
+                                   reading.failed ? "Retry generation" : "Finish generation");
+            continueButton->SetProperty("display", reading.computing ? "none" : "inline-block");
         }
     }
 

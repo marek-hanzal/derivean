@@ -1,5 +1,6 @@
-// 251 lines keep the ordered generation, failure recovery and landing checks on one live RmlUi document.
+// 258 lines keep the ordered generation, failure recovery and landing checks on one live RmlUi document.
 #include "GenerationInspectorOverlayChecks.hpp"
+#include "GenerationResumeChecks.hpp"
 #include "GpuContractTests.hpp"
 
 #include "SurfaceTestGrid.hpp"
@@ -128,21 +129,27 @@ bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphics
 
     reading.computing = false;
     reading.pendingStepProgressFraction.reset();
+    hud.publishPlanetGenerationDiagnostics(reading);
+    context->Update();
+    const auto resumePoint = elementCenter(*element("continue-planet-generation")) / pixelDensity;
+    const bool resumeValid = verifyPausedGeneration(hud, viewport, resumePoint.x, resumePoint.y) &&
+                             element("continue-planet-generation")->GetInnerRML() == "Finish generation";
     reading.failed = true;
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
-    const bool retryClicked = clickElement("retry-planet-generation");
-    const bool retryRequested = hud.takeRetryGenerationRequested();
+    const bool retryClicked = clickElement("continue-planet-generation");
+    const bool retryRequested = hud.takeContinueGenerationRequested();
     const bool generatingAndFailureRecoveryValid =
-        showsStepProgress && element("generation-banner-progress")->GetInnerRML() == "Age 27.4%" && navigation.opened &&
-        !navigation.pickedSurfaceDirection.has_value() &&
+        resumeValid && showsStepProgress && element("generation-banner-progress")->GetInnerRML() == "Age 27.4%" &&
+        navigation.opened && !navigation.pickedSurfaceDirection.has_value() &&
         isKeyBlockedByGlobeLock(resetKey, PlanetSessionStage::Generating, true, false) &&
         !isKeyBlockedByGlobeLock(resetKey, PlanetSessionStage::Generating, true, true) &&
         !isKeyBlockedByGlobeLock(escapeKey, PlanetSessionStage::LivePlay, false, false) &&
         element("generation-loading-section")->IsVisible(true) && !element("choose-landing-section")->IsVisible(true) &&
         !element("surface-time-controls")->IsVisible(true) && !element("surface-clock")->IsVisible(true) &&
         element("generation-banner-eon")->GetInnerRML() == "Archean" &&
-        element("retry-planet-generation")->IsVisible(true) && retryClicked && retryRequested;
+        element("continue-planet-generation")->IsVisible(true) && retryClicked && retryRequested &&
+        element("continue-planet-generation")->GetInnerRML() == "Retry generation";
 
     // 3. ChooseLanding: globe click previews site; clicking banner text does NOT fall through; legend does NOT overlap
     // banner.

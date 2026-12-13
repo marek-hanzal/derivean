@@ -99,7 +99,7 @@ class DiagnosticHud {
                                      PlanetLaunchMode launchMode = PlanetLaunchMode::Player,
                                      std::optional<double> pendingStepProgressFraction = std::nullopt);
     bool initializePlanetLandingControls();
-    [[nodiscard]] bool takeRetryGenerationRequested() noexcept;
+    [[nodiscard]] bool takeContinueGenerationRequested() noexcept;
     bool initializePlanetGridControls();
     [[nodiscard]] std::optional<PlanetGridControlAction> takePlanetGridControlAction() noexcept;
     void publishPlanetGridControls(bool visible, std::uint32_t activePanelWidth, std::size_t cellCount,
