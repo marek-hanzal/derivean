@@ -1,7 +1,9 @@
 #include "ui/service/DiagnosticHud.hpp"
 #include "world-archive/schema/BlockReadError.hpp"
 
+#include "planet-map-inspector/fn/FormatHydrostaticReading.hpp"
 #include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
+#include "planet-map-inspector/fn/PublishHydrostaticProfile.hpp"
 #include "planet-map-inspector/fn/PublishMaterialLegend.hpp"
 #include "planet-map-inspector/fn/PublishVoxelReading.hpp"
 #include "planet-surface-map/fn/ReadMapMaterial.hpp"
@@ -27,6 +29,10 @@ std::string formatCellValue(Mode mode, double value) {
         return "Unavailable";
     }
     switch (mode) {
+    case Mode::Gravity:
+        return formatGravity(value);
+    case Mode::Pressure:
+        return formatPressure(value);
     case Mode::Density:
         return formatDensity(value);
     case Mode::SpecificInternalEnergy:
@@ -48,6 +54,9 @@ std::string formatCellValue(Mode mode, double value) {
 
 std::string selectedCellLabel(const render::world::PlanetSurfaceMap& map,
                               const render::world::PlanetSurfaceMapLayer& layer, Mode mode, std::size_t cell) {
+    if (render::world::isHydrostaticLayer(mode)) {
+        return "All cells · " + formatCellValue(mode, layer.values.front());
+    }
     if (cell >= layer.values.size()) {
         return {};
     }
@@ -78,12 +87,29 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             element->SetProperty("display", visible ? "block" : "none");
         }
     };
+    const bool hasProfile = render::world::hasHydrostaticLayers(map);
+    setElementVisibility("surface-hydrostatic-profile", hasProfile);
+    if (hasProfile &&
+        (displayedProfile_.lock() != map.hydrostaticProfile || displayedProfileDepthMeters_ != map.volumeDepthMeters)) {
+        publishHydrostaticProfile(document, map);
+        displayedProfile_ = map.hydrostaticProfile;
+        displayedProfileDepthMeters_ = map.volumeDepthMeters;
+    }
+    if (auto* buttons = document.GetElementById("hydrostatic-layers")) {
+        buttons->SetProperty("display", hasProfile ? "flex" : "none");
+    }
     setElementVisibility("surface-map-panels", navigationOpen);
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
     setElementVisibility("surface-map-scale", navigationOpen && layer);
-    const bool showsVoxel = navigationOpen && render::world::usesVolumeDepth(mode) && layer;
-    setElementVisibility("volume-read-error", showsVoxel && map.depthReadFailed);
-    setElementVisibility("volume-depth-controls", showsVoxel);
+    const bool showsDepth = navigationOpen && render::world::usesVolumeDepth(mode) && layer;
+    const bool showsProfile = showsDepth && render::world::isHydrostaticLayer(mode);
+    const bool showsVoxel = showsDepth && !showsProfile;
+    if (auto* header = document.GetElementById("surface-hud")) {
+        header->SetClass("has-radial-legend", showsProfile);
+    }
+    setElementVisibility("hydrostatic-reading", showsProfile);
+    setElementVisibility("volume-read-error", showsDepth && map.depthReadFailed);
+    setElementVisibility("volume-depth-controls", showsDepth);
     setElementVisibility("voxel-reading", showsVoxel);
     // The document keeps its labels while hidden. A new immutable inventory invalidates
     // them even when the run, depth and probe cell are otherwise indistinguishable.
@@ -130,8 +156,18 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     } else {
         setElementVisibility("material-legend", false);
     }
-    if (showsVoxel) {
-        const char* title = mode == Mode::CellVolume               ? "Grid cell volume"
+    if (showsProfile) {
+        const auto& sample = map.hydrostatics->selected;
+        const auto other = mode == Mode::Gravity ? "Pressure " + formatPressure(sample.pressurePascals)
+                                                 : "Gravity " + formatGravity(sample.gravityMetersPerSecondSquared);
+        const auto summary =
+            other + " · Reference density " + formatDensity(sample.referenceDensityKilogramsPerCubicMeter);
+        setDocumentElementText(document, "hydrostatic-reading", summary.c_str());
+    }
+    if (showsDepth) {
+        const char* title = mode == Mode::Gravity                  ? "Gravity"
+                            : mode == Mode::Pressure               ? "Hydrostatic pressure"
+                            : mode == Mode::CellVolume             ? "Grid cell volume"
                             : mode == Mode::Density                ? "Density (kg/m³)"
                             : mode == Mode::SpecificInternalEnergy ? "Specific internal energy (J/kg)"
                                                                    : "Material";

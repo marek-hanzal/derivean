@@ -7,6 +7,7 @@
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "thermal-globe/GlobeProjectionChecks.hpp"
+#include "thermal-globe/HydrostaticLayerChecks.hpp"
 #include "thermal-globe/MaterialLayerChecks.hpp"
 
 #include <algorithm>
@@ -35,7 +36,9 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
         if (!landing || !renderFrame(view, &map, false, std::nullopt, mode)) {
             return false;
         }
-        const auto cell = world::locateSurfaceCell(*grid, {landing->x, landing->y, landing->z});
+        const auto cell = render::world::isHydrostaticLayer(mode)
+                              ? 0U
+                              : world::locateSurfaceCell(*map.grid, {landing->x, landing->y, landing->z});
         const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
         if (!layer || cell >= layer->colors.size()) {
             unmapPixels();
@@ -138,7 +141,14 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     const bool gridStable = stable(sphereWidth, sphereZoomedWidth) && stable(flatWidth, flatZoomedWidth);
     std::printf("[thermal-globe-grid] sphere %d/%d px, flat %d/%d px across zoom levels (%s)\n", sphereWidth,
                 sphereZoomedWidth, flatWidth, flatZoomedWidth, gridStable ? "PASS" : "FAIL");
-    return cellMatches && volumeMatches && materialMatches && gridStable;
+    // Check an oblique direction and the panel seam on both projections.
+    flatCamera.orbitalFlatZoom = 1.f;
+    const bool radialMatches = verifyHydrostaticLayers(map, [&](auto mode) {
+        return readsLandingCell(camera, mode) && readsLandingCell(edgeCamera, mode) &&
+               readsLandingCell(flatCamera, mode);
+    });
+    std::printf("[globe-hydrostatics] one color per depth on both projections (%s)\n", radialMatches ? "PASS" : "FAIL");
+    return cellMatches && volumeMatches && materialMatches && gridStable && radialMatches;
 }
 
 template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>

@@ -4,6 +4,7 @@
 #include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "world-archive/schema/BlockReadError.hpp"
@@ -100,6 +101,9 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
     const auto stage = resolveCurrentPlanetSessionStage(session);
     if (!view.mapOpen && isGlobeExitLocked(stage)) {
         return "Finish generation and choose a landing site before entering the surface.";
+    }
+    if (render::world::isHydrostaticLayer(view.layer) && !render::world::hasHydrostaticLayers(session.surfaceMap)) {
+        return "Hydrostatic profile unavailable.";
     }
     if (!setDepth(session, view.depthMeters)) {
         return session.surfaceMap.depthReadFailed ? "Checkpoint read failed. Previous depth retained."

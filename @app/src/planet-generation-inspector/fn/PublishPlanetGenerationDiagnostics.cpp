@@ -2,6 +2,7 @@
 
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
+#include "planet-map-inspector/fn/FormatHydrostaticReading.hpp"
 #include "planet-map-inspector/fn/FormatMaterialReading.hpp"
 #include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
@@ -135,6 +136,14 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
                            specific ? formatSpecificInternalEnergy(*specific).c_str()
                            : material.state == world::MaterialState::Empty ? "Undefined"
                                                                            : "Unavailable");
+    const auto& sample = cell.hydrostatics;
+    setDocumentElementText(document, "probe-gravity",
+                           sample ? formatGravity(sample->gravityMetersPerSecondSquared).c_str() : "Unavailable");
+    setDocumentElementText(document, "probe-pressure",
+                           sample ? formatPressure(sample->pressurePascals).c_str() : "Unavailable");
+    setDocumentElementText(document, "probe-reference-density",
+                           sample ? formatDensity(sample->referenceDensityKilogramsPerCubicMeter).c_str()
+                                  : "Unavailable");
     setDocumentElementNumber(document, "probe-cell-volume", "%.5g km³", cell.gridCellVolumeCubicMeters * 1.0e-9);
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
     setDocumentElementText(document, "probe-cell-solar-time", localSolarClock.c_str());

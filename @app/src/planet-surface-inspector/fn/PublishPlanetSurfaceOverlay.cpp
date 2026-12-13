@@ -33,6 +33,7 @@ void DiagnosticHud::publishPlanetSurfaceOverlay(bool navigationOpen, bool lookCa
     setDisplay("jump-solar-day", showSolarDay ? "inline-block" : "none");
     if (auto* header = document_->GetElementById("surface-hud")) {
         header->SetClass("has-inspector-jumps", showSolarDay);
+        header->SetClass("has-landing-banner", choosingLanding);
     }
     const bool showInspectorGeologicalJumps = generationInspectorMode && !livePlay;
     const bool showDefaultGenerationJumps = !generationInspectorMode && !livePlay;

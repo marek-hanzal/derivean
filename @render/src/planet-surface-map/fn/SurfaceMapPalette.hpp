@@ -22,6 +22,10 @@ namespace derivean::render::world {
         return {0.0, maximum};
     // Shared display scales across depths keep a homogeneous slice uniform and comparable.
     // These are color limits only. Expand for outliers, including signed energies.
+    case Mode::Gravity:
+        return {0., std::max(12., maximum)};
+    case Mode::Pressure:
+        return {0., std::max(400.e9, maximum)};
     case Mode::Density:
         return {0., std::max(12000., maximum)};
     case Mode::SpecificInternalEnergy:
@@ -61,11 +65,13 @@ namespace derivean::render::world {
     };
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::Pressure:
     case Mode::SolarIrradiance:
         return solarColors;
     case Mode::SpecificInternalEnergy:
     case Mode::SolarEnergy:
         return energyColors;
+    case Mode::Gravity:
     case Mode::CellVolume:
         return volumeColors;
     case Mode::Density:

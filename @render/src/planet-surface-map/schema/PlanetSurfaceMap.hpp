@@ -1,11 +1,14 @@
 #pragma once
 
+#include "hydrostatic-section/schema/HydrostaticSection.hpp"
+#include "hydrostatics/schema/HydrostaticProfile.hpp"
 #include "planet-surface-map/schema/MaterialSwatch.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
 #include "world-material/schema/MaterialInventory.hpp"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace derivean::render::world {
 
@@ -21,7 +24,12 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer density{}; // kg/m³. Undefined point quantities use NaN and their category color.
     PlanetSurfaceMapLayer specificInternalEnergy{}; // J/kg
     std::shared_ptr<const ::derivean::world::MaterialInventory> inventory;
-    double volumeDepthMeters = 0.0; // Depth below the reference sphere, negative above it.
+    std::shared_ptr<const simulation::planet::HydrostaticProfile> hydrostaticProfile{};
+    std::optional<engine::HydrostaticSection> hydrostatics{};
+    // Each radial layer stores one value and one display color for the entire sphere.
+    PlanetSurfaceMapLayer gravity{};  // m/s²
+    PlanetSurfaceMapLayer pressure{}; // Pa
+    double volumeDepthMeters = 0.0;   // Depth below the reference sphere, negative above it.
     bool depthReadFailed = false;
     PlanetSurfaceMapLayer solarIrradiance; // Incident watts per square meter at the same snapshot.
     PlanetSurfaceMapLayer solarEnergy;     // Incident joules per square meter over the last step, empty if unavailable.

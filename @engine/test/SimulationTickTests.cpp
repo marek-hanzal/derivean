@@ -1,3 +1,4 @@
+#include "HydrostaticSectionChecks.hpp"
 #include "MaterialSliceChecks.hpp"
 #include "SurfaceVoxelChecks.hpp"
 #include "gravity/constant/StandardGravity.hpp"
@@ -130,6 +131,10 @@ bool rejectedInputIsRetryable() {
 } // namespace
 
 int main() try {
+    if (!engine::test::verifyHydrostaticSection()) {
+        std::fputs("Hydrostatic section failed\n", stderr);
+        return 1;
+    }
     if (!engine::test::verifyMaterialSlice()) {
         std::fputs("Material slice failed\n", stderr);
         return 1;

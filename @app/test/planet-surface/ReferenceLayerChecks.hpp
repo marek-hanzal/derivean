@@ -53,7 +53,8 @@ template <typename ElementLookup, typename ClickElement>
     const auto shares = [&] {
         return element("voxel-parts")->GetInnerRML();
     };
-    if (!shares().contains("Material unavailable") || shares().contains("Empty space") ||
+    if (element("overlay-gravity")->IsVisible(true) || element("overlay-pressure")->IsVisible(true) ||
+        !shares().contains("Material unavailable") || shares().contains("Empty space") ||
         !element("voxel-frames")->GetInnerRML().empty() || !element("voxel-contacts")->GetInnerRML().empty()) {
         return false;
     }
@@ -88,7 +89,10 @@ template <typename ElementLookup, typename ClickElement>
         reading.probedCell.material = render::world::readMapMaterial(map, selectedCell);
         hud.publishPlanetGenerationDiagnostics(reading);
         context.Update();
-        return element("probe-material")->GetInnerRML() == name && element("probe-density")->GetInnerRML() == density &&
+        return element("probe-gravity")->GetInnerRML() == "Unavailable" &&
+               element("probe-reference-density")->GetInnerRML() == "Unavailable" &&
+               element("probe-pressure")->GetInnerRML() == "Unavailable" &&
+               element("probe-material")->GetInnerRML() == name && element("probe-density")->GetInnerRML() == density &&
                element("probe-specific-internal-energy")->GetInnerRML() == energy;
     };
     if (!checkProbe("Empty", "0 kg/m³", "Undefined") || !render::world::setVolumeDepth(map, .001) ||

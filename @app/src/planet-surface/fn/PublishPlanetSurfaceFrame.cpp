@@ -11,6 +11,7 @@
 #include "planet-surface-astronomy/fn/ObserveSurfaceSky.hpp"
 #include "planet-surface-inspector/schema/PlanetSurfaceInspectorReading.hpp"
 #include "planet-surface-map/fn/ReadMapMaterial.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -72,6 +73,9 @@ std::optional<ProbedPlanetCell> resolveCurrentProbedPlanetCell(const PlanetSurfa
     probe->volumeDepthMeters = session.surfaceMap.volumeDepthMeters;
     probe->gridCellVolumeCubicMeters = session.surfaceMap.cellVolume.values[probe->gridCellIndex];
     probe->material = render::world::readMapMaterial(session.surfaceMap, probe->gridCellIndex);
+    if (render::world::hasHydrostaticLayers(session.surfaceMap)) {
+        probe->hydrostatics = session.surfaceMap.hydrostatics->selected;
+    }
     return probe;
 }
 

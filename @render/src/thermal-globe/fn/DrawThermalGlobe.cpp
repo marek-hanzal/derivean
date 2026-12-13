@@ -121,7 +121,8 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             showRegionGrid ? 1.0f : 0.0f,
             metersPerOrbitalUnit,
         };
-        uniforms.regionalGridCounts = {grid.totalCellCount, grid.panelWidth, 0U, 0U};
+        const auto colorCount = layer ? static_cast<std::uint32_t>(layer->colors.size()) : 0U;
+        uniforms.regionalGridCounts = {grid.totalCellCount, grid.panelWidth, colorCount, 0U};
     }
 
     SDL_GPUColorTargetInfo target{};

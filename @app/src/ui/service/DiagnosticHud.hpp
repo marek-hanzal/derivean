@@ -40,6 +40,10 @@ namespace derivean::render::world {
 struct PlanetSurfaceMap;
 }
 
+namespace derivean::simulation::planet {
+struct HydrostaticProfile;
+}
+
 namespace derivean::simulation::astronomy {
 struct PlanetaryAstronomyState;
 struct LunarObservation;
@@ -155,6 +159,8 @@ class DiagnosticHud {
     bool visible_ = true;
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
+    std::weak_ptr<const simulation::planet::HydrostaticProfile> displayedProfile_;
+    double displayedProfileDepthMeters_{};
     std::weak_ptr<const world::MaterialInventory> displayedInventory_;
     std::size_t displayedVoxelCell_{};
     double displayedVoxelDepthMeters_{};

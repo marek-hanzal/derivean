@@ -35,7 +35,11 @@ GlobeRegion locateThermalGlobeRegion(float3 direction) {
     return region;
 }
 
-uint globeCellIndex(GlobeRegion region) {
+uint globeVisualIndex(GlobeRegion region) {
+    // Radial layers share one CPU color across the grid, including when the mesh is visible.
+    if (uniforms.regionalGridCounts.z == 1u) {
+        return 0u;
+    }
     const uint panelWidth = uniforms.regionalGridCounts.y;
     const uint2 tile = uint2(clamp(floor(region.coordinates), 0.0, float(panelWidth - 1u)));
     return (region.panel * panelWidth + tile.y) * panelWidth + tile.x;

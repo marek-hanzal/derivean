@@ -7,10 +7,15 @@
 
 namespace derivean::render::world {
 
+[[nodiscard]] inline bool isHydrostaticLayer(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    return mode == Mode::Gravity || mode == Mode::Pressure;
+}
+
 [[nodiscard]] inline bool usesVolumeDepth(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     return mode == Mode::CellVolume || mode == Mode::Material || mode == Mode::Density ||
-           mode == Mode::SpecificInternalEnergy;
+           mode == Mode::SpecificInternalEnergy || isHydrostaticLayer(mode);
 }
 
 [[nodiscard]] inline bool isEmptyPlanetSurfaceMapLayer(const PlanetSurfaceMapLayer& layer) noexcept {
@@ -39,12 +44,29 @@ namespace derivean::render::world {
         return &map.density;
     case Mode::SpecificInternalEnergy:
         return &map.specificInternalEnergy;
+    case Mode::Gravity:
+        return &map.gravity;
+    case Mode::Pressure:
+        return &map.pressure;
     case Mode::SolarIrradiance:
         return &map.solarIrradiance;
     case Mode::SolarEnergy:
         return &map.solarEnergy;
     }
     return nullptr;
+}
+
+[[nodiscard]] inline bool hasHydrostaticLayers(const PlanetSurfaceMap& map) noexcept {
+    if (!map.grid || !map.inventory || map.inventory->grid != map.grid || !map.hydrostaticProfile ||
+        !map.hydrostatics) {
+        return false;
+    }
+    const auto& selected = map.hydrostatics->selected;
+    const auto matches = [](const PlanetSurfaceMapLayer& layer, double value) {
+        return layer.values.size() == 1 && layer.colors.size() == 1 && layer.values.front() == value;
+    };
+    return matches(map.gravity, selected.gravityMetersPerSecondSquared) &&
+           matches(map.pressure, selected.pressurePascals);
 }
 
 [[nodiscard]] inline const PlanetSurfaceMapLayer* selectPlanetSurfaceMapLayer(
@@ -54,7 +76,11 @@ namespace derivean::render::world {
         return nullptr;
     }
     const auto* layer = planetSurfaceMapLayer(map, mode);
-    return layer && map.grid && coversPlanetGrid(*layer, *map.grid) ? layer : nullptr;
+    if (!layer || !map.grid || map.grid->totalCellCount == 0U) {
+        return nullptr;
+    }
+    const bool complete = isHydrostaticLayer(mode) ? hasHydrostaticLayers(map) : coversPlanetGrid(*layer, *map.grid);
+    return complete ? layer : nullptr;
 }
 
 } // namespace derivean::render::world

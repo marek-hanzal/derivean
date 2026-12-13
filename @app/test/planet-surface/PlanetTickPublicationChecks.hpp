@@ -5,6 +5,8 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/fn/PlanetState.hpp"
 
+#include <utility>
+
 namespace derivean::application::test {
 
 inline bool verifyPlanetPublication() {
@@ -57,6 +59,14 @@ inline bool verifyPlanetPublication() {
         return false;
     }
     colors.push_back(lastColor);
+    if (!map.hydrostatics || !map.hydrostaticProfile || requestPlanetAdvance(session, intervalSeconds)) {
+        return false;
+    }
+    const auto profile = std::exchange(session.surfaceMap.hydrostaticProfile, {});
+    if (drainPlanet(session) || !rolledBack()) {
+        return false;
+    }
+    session.surfaceMap.hydrostaticProfile = profile;
     if (requestPlanetAdvance(session, intervalSeconds) || !drainPlanet(session) ||
         map.visualRevision <= initialRevision || map.solarEnergy.durationSeconds != intervalSeconds ||
         !matchesPlanetSunlight(session.planetState, map.solarIrradiance, map.solarEnergy)) {
