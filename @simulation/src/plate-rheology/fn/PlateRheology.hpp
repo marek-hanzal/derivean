@@ -6,6 +6,8 @@
 #include "surface-strain/schema/SurfaceStrain.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
+#include <array>
+
 namespace derivean::simulation::planet {
 
 // England & McKenzie (1983), equations 1–6, with the invariant convention
@@ -86,16 +88,24 @@ inline void addIntactPlateResistance(PlateResistance& resistance, double viscosi
     return true;
 }
 
-// The conjugate loads are (east − vertical, north − vertical, twice shear).
-// Remove their hydrostatic part before measuring the second invariant.
-[[nodiscard]] inline double plateStressPascals(const PlateResistance& resistance, const SurfaceStrain& rate,
-                                               double volumeCubicMeters) noexcept {
+// Kd/V gives (east − vertical, north − vertical, twice shear).
+// Return the two normal differences and the tensor shear, all in Pa.
+[[nodiscard]] inline std::array<double, 3> plateStressComponentsPascals(const PlateResistance& resistance,
+                                                                        const SurfaceStrain& rate,
+                                                                        double volumeCubicMeters) noexcept {
     const auto load = [&](double east, double north, double shear) {
         return (east * rate.eastStrain + north * rate.northStrain + shear * rate.eastNorthStrain) / volumeCubicMeters;
     };
     const double east = load(resistance.eastEast, resistance.eastNorth, resistance.eastShear);
     const double north = load(resistance.eastNorth, resistance.northNorth, resistance.northShear);
     const double shear = 0.5 * load(resistance.eastShear, resistance.northShear, resistance.shearShear);
+    return {east, north, shear};
+}
+
+// Remove the hydrostatic part before measuring the second invariant.
+[[nodiscard]] inline double plateStressPascals(const PlateResistance& resistance, const SurfaceStrain& rate,
+                                               double volumeCubicMeters) noexcept {
+    const auto [east, north, shear] = plateStressComponentsPascals(resistance, rate, volumeCubicMeters);
     return std::sqrt((east * east + north * north - east * north) / 3. + shear * shear);
 }
 
