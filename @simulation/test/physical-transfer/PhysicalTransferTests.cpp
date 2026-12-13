@@ -124,8 +124,12 @@ void checkEnergy(int& failures) {
 }
 } // namespace
 
+int checkTransferPorts();
+int checkTransferRejections();
+
 int runPhysicalTransferTests() {
-    int failures = 0;
+    int failures = checkTransferPorts();
+    failures += checkTransferRejections();
     checkTiming(failures);
     checkEnergy(failures);
     return failures;
