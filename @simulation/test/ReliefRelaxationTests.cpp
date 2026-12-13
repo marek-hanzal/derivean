@@ -1,4 +1,4 @@
-// 461 lines. One reversible four-wall experiment follows both stocks from normal tractions to exact balances.
+// 520 lines. One reversible four-wall experiment follows both stocks from normal tractions to exact balances.
 #include "SimulationTestSupport.hpp"
 #include "isostatic-transfer/fn/IsostaticTransfer.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
@@ -89,11 +89,12 @@ StockResponse reference(const Experiment& experiment, const MantleNetwork& netwo
 
 MantleWorkspace request(const world::WorldGrid& grid, const MantleNetwork& network, const SilicateColumnState& columns,
                         const Experiment& experiment = uniform, double upperAcceleration = 0.,
-                        double deepAcceleration = 0.) {
+                        double deepAcceleration = 0., double surroundingUpperAcceleration = 0.) {
     MantleWorkspace workspace;
     auto& responses = workspace.responses;
     responses.resize(top, {network.basalDensityKilogramsPerCubicMeter, 0., experiment.basalViscosity});
-    responses.resize(4 * count, {network.densityKilogramsPerCubicMeter, 0., experiment.upperViscosity});
+    responses.resize(4 * count,
+                     {network.densityKilogramsPerCubicMeter, surroundingUpperAcceleration, experiment.upperViscosity});
     for (unsigned layer = 0; layer < 3; ++layer) {
         responses[layer * count + center].buoyancyMetersPerSecondSquared = deepAcceleration;
     }
@@ -303,21 +304,49 @@ void checkBasalPressure(int& failures, const world::WorldGrid& grid, const Mantl
 
 void checkSupport(int& failures, const world::WorldGrid& grid, const MantleNetwork& network,
                   SilicateColumnState columns) {
-    // All three lower layers share the same impulse. Integrate their single
-    // half-space mode from the contact down to the core (Eksinchol et al., Appendix A, eq. 2).
+    // Each nonzero source has the same isolated impulse. Its wave number follows
+    // from the four axial neighbours, independently of the wall response at kR=7.
     const double ratio = grid.cellAreasSquareMeters[center + 1] / grid.cellAreasSquareMeters[center];
-    const double scaledWaveNumber = std::sqrt(2. * (1. + ratio)) / std::sin(std::numbers::pi / (2. * width));
-    const double depth = scaledWaveNumber * (base - metalBoundaryRadiusMeters) / radius;
-    const double effectiveDepth = radius / scaledWaveNumber * (2. - (2. + depth) * std::exp(-depth));
+    const double waveNumber = std::sqrt(2. * (1. + ratio)) / (radius * std::sin(std::numbers::pi / (2. * width)));
+    const double contact = waveNumber * (radius - base);
+    const double core = waveNumber * (radius - metalBoundaryRadiusMeters);
+
+    // Equal viscosities. For x=kz and t=kD, reflect H(x)=(1+x)exp(-x) from
+    // Eksinchol et al., Appendix A (2). The odd image gives zero speed and shear
+    // at the surface and continuous velocity and shear at the contact (Bertin B5).
+    // The unit basal mode is B(x)=[H(|x-t|)-H(x+t)]/[1-H(2t)].
+    // The unit surface mode is H(x)-H(t)B(x). Integrate each against rho*a
+    // by reciprocity (Squires et al., A4), combining the three deep sources.
+    // Integrate H over a span directly, avoiding the difference of two long integrals at the core.
+    const auto integral = [](double start, double span) {
+        return std::exp(-start) * (-(2. + start) * std::expm1(-span) - span * std::exp(-span));
+    };
+    const auto deficit = [](double depth) {
+        return -std::expm1(std::log1p(depth) - depth);
+    };
+    // Factor the upper integral of the image difference as 2(1-exp(-t))(1-H(t)).
+    const double normalization = waveNumber * deficit(2. * contact);
+    const double basalFromUpperMeters = -2. * std::expm1(-contact) * deficit(contact) / normalization;
+    const double basalFromDeepMeters =
+        (integral(0., 2. * contact) - integral(core - contact, 2. * contact)) / normalization;
+    const double contactSpeed = (1. + contact) * std::exp(-contact);
+    const double surfaceFromUpperMeters = integral(0., contact) / waveNumber - contactSpeed * basalFromUpperMeters;
+    const double surfaceFromDeepMeters =
+        integral(contact, core - contact) / waveNumber - contactSpeed * basalFromDeepMeters;
     const double density = network.densityKilogramsPerCubicMeter;
     const double lowerDensity = network.basalDensityKilogramsPerCubicMeter;
     const double weight = density * network.gravityMetersPerSecondSquared;
     const double contrast = (lowerDensity - density) * network.basalGravityMetersPerSecondSquared;
     const double share = (1. + width / 64.) / std::exp(width / 64.);
+    // With a density contrast the last pair supports a rise over a depressed base.
     for (const auto& [upperAcceleration, deepAcceleration] :
-         {std::pair{0.001, 0.}, std::pair{0., 0.001}, std::pair{0.001, 0.001}}) {
-        const double surfaceSupportPascals = density * upperAcceleration * (radius - base) / 2.;
-        const double basalSupportPascals = surfaceSupportPascals + lowerDensity * deepAcceleration * effectiveDepth;
+         {std::pair{0.001, 0.}, std::pair{0., 0.001}, std::pair{0.001, 0.001}, std::pair{0.001, -0.00001}}) {
+        const double upperForceDensity = density * upperAcceleration;
+        const double deepForceDensity = lowerDensity * deepAcceleration;
+        const double surfaceSupportPascals =
+            upperForceDensity * surfaceFromUpperMeters + deepForceDensity * surfaceFromDeepMeters;
+        const double basalSupportPascals =
+            upperForceDensity * basalFromUpperMeters + deepForceDensity * basalFromDeepMeters;
         const double support = (surfaceSupportPascals + basalSupportPascals) / weight;
         columns.heightMeters[center] =
             (surfaceSupportPascals + (contrast == 0. ? share * basalSupportPascals : 0.)) / weight;
@@ -337,15 +366,15 @@ void checkSupport(int& failures, const world::WorldGrid& grid, const MantleNetwo
         // Allow rounding of the depth integral and cancellation against the imposed loads.
         const double massTolerance = 32. * rounding * support * density * wallArea() / 16.;
         if (contrast == 0.) {
-            // At zero surface speed the contact can still rise, with coefficient Fbb - Fhb².
+            // At zero surface speed the contact still moves with coefficient Fbb - Fhb².
             const double residual = uniform.basalExcess + share * (1. - share);
-            const double rising =
+            const double upperOutflow =
                 wallArea() * density * basalSupportPascals * residual * seconds * radius / (4. * viscosity * width);
             const auto face = network.edgeBySide[center][1];
-            requireSimulationNear(failures, inputs.c_str(), workspace.surfaceKilograms[face], rising, massTolerance,
-                                  "kg");
-            requireSimulationNear(failures, inputs.c_str(), workspace.basalKilograms[face], -rising, massTolerance,
-                                  "kg");
+            requireSimulationNear(failures, inputs.c_str(), workspace.surfaceKilograms[face], upperOutflow,
+                                  massTolerance, "kg");
+            requireSimulationNear(failures, inputs.c_str(), workspace.basalKilograms[face], -upperOutflow,
+                                  massTolerance, "kg");
             columns.heightMeters[center] = support;
             const auto full = request(grid, network, columns, uniform, upperAcceleration, deepAcceleration);
             // The complete support balances total pressure. The surface only sees Fhb times the basal force.
@@ -359,6 +388,19 @@ void checkSupport(int& failures, const world::WorldGrid& grid, const MantleNetwo
                 const auto [least, greatest] = std::ranges::minmax(*masses);
                 requireSimulationNear(failures, inputs.c_str(), std::max(-least, greatest), 0., massTolerance, "kg");
             }
+            // Remove just the basal displacement. The admitted flow must restore it,
+            // including the root under the rise driven by the opposing sources.
+            columns.basalDisplacementsMeters[center] = 0.;
+            auto displaced = request(grid, network, columns, uniform, upperAcceleration, deepAcceleration);
+            const auto flow = settle(grid, network, columns, displaced);
+            const auto face = network.edgeBySide[center][1];
+            const int direction = basalSupportPascals > 0. ? 1 : -1;
+            const auto label =
+                std::format("{}, restoring basal motion from 0 m toward {} m", inputs, basalSupportPascals / contrast);
+            requireSimulationCondition(failures,
+                                       direction * flow.basalTransfers.at(face) < 0 &&
+                                           direction * flow.surfaceTransfers.at(face) > 0,
+                                       label.c_str());
         }
     }
 }
@@ -384,14 +426,31 @@ void checkCompensation(int& failures, const world::WorldGrid& grid, MantleNetwor
     // Cancellation of the free response against the imposed reaction rounds on the scale of the free transfer.
     requireSimulationNear(failures, "Fixed upper rock, 8 m rise and 16 m root", std::max(-least, greatest), 0.,
                           16. * rounding * scale, "kg");
-    // Exact balanced tractions at both cuts with upper buoyancy alone.
+    // Only the spatially uniform limit has linear test speeds through the lid.
+    // Each cut receives exactly half its buoyancy, balancing +8 and +16 metres.
     network.gravityMetersPerSecondSquared = 8.;
     network.basalGravityMetersPerSecondSquared = 4.;
-    columns.basalDisplacementsMeters[center] = 16.;
-    auto balanced = request(grid, network, columns, uniform, 128. / (radius - base));
+    std::ranges::fill(columns.heightMeters, 8.);
+    std::ranges::fill(columns.basalDisplacementsMeters, 16.);
+    constexpr double acceleration = 128. / (radius - base);
+    auto balanced = request(grid, network, columns, uniform, acceleration, 0., acceleration);
+    const auto& reading = balanced.plate.exchange[center];
+    requireSimulationCondition(failures, reading.excessHeadMeters == 0. && reading.basalLoadPascals == 0.,
+                               "Uniform lid buoyancy cancels both tractions exactly");
     settle(grid, network, columns, balanced);
     requireSimulationCondition(failures, balanced.faceMassCounts == stationary,
                                "Zero residual at both displaced cuts keeps every face at rest");
+    // A one-unit change in the last place at the centre must break the balance in either direction.
+    for (int direction : {-1, 1}) {
+        columns.basalDisplacementsMeters[center] = std::nextafter(16., 16. + direction);
+        auto shifted = request(grid, network, columns, uniform, acceleration, 0., acceleration);
+        const auto flow = settle(grid, network, columns, shifted);
+        const auto inputs = std::format("Base {} m, opposite stock transfers across equilibrium at 16 m",
+                                        columns.basalDisplacementsMeters[center]);
+        requireSimulationCondition(
+            failures, direction * flow.basalTransfers.at(edge) > 0 && direction * flow.surfaceTransfers.at(edge) < 0,
+            inputs.c_str());
+    }
 }
 
 void checkHomogeneous(int& failures, const world::WorldGrid& grid, const MantleNetwork& network,
