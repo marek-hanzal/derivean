@@ -145,14 +145,58 @@ template <bool returnToRoot> bool checkRelay(WorkQueue& workers) {
                  result ? "committed" : result.error().reason.c_str());
     return false;
 }
+
+template <bool wrongArea> auto notifyOnce(const Previous& previous, const Context& context) {
+    Arrival changes;
+    if (previous.value == 0) {
+        const auto position = wrongArea ? interval::LocalCoordinate{1, 2} : interval::LocalCoordinate{3, 4};
+        changes.value.push_back(
+            {wrongArea ? 99U : 1U, interval::bindPosition(context.value.interval, position).value()});
+    }
+    return std::tuple{changes, Next{1}};
+}
+
+template <bool wrongArea> bool checkInvalidDelivery(WorkQueue& workers, std::uint64_t limit) {
+    using Plan = Graph<Source<Context>, Source<Initial>, Iteration<Previous, Initial, Next>,
+                       Node<"receive", "receiver", independent>, Node<"send", "sender", notifyOnce<wrongArea>>,
+                       Publish<Arrival>, Wake<Arrival, "receiver">>;
+    Store store(initialSample());
+    const auto base = store.read();
+    const auto prepared = chronology::prepareDayTimeSample(base->time, 1).value();
+    const auto root = interval::rootInterval(1);
+    const auto frame = interval::intervalPart(root, 0, 2).value();
+    Trace trace;
+    auto attempt = execution::beginSample<Plan>(store, base, prepared, ControlBindings{prepared.physical, trace},
+                                                {{1, "receiver", 1, frame}, {1, "sender", 2, root}}, {limit, 0});
+    const auto result = execution::executeSample(attempt, workers);
+    const auto expected =
+        wrongArea ? "wake area conflicts with recipient binding" : "wake outside receiving interval or unrepresentable";
+    if (!result && result.error().reason == expected && !attempt.counts.repetitions && store.read() == base) {
+        const auto& location = result.error().occurrence;
+        if (location.iteration == 1 && location.area == (wrongArea ? 2 : 1) &&
+            location.interval == (wrongArea ? root : frame) && location.node < Plan::plan.nodes.size() &&
+            Plan::plan.nodes[location.node].name == (wrongArea ? "send" : "receive")) {
+            return true;
+        }
+    }
+    std::fprintf(stderr, "Expected first-pass rejection (%s) with limit %llu, got %s after %llu repeats\n", expected,
+                 static_cast<unsigned long long>(limit), result ? "commit" : result.error().reason.c_str(),
+                 static_cast<unsigned long long>(attempt.counts.repetitions));
+    return false;
+}
 } // namespace
 
 bool checkWakeIteration() {
     for (const auto threads : {1U, 4U}) {
         WorkQueue workers(threads);
+        bool valid = true;
+        for (const auto limit : {1U, 4U}) {
+            valid &= checkInvalidDelivery<true>(workers, limit);
+            valid &= checkInvalidDelivery<false>(workers, limit);
+        }
         const bool committed = checkRelay<false>(workers);
         const bool limited = checkRelay<true>(workers);
-        if (!committed || !limited) {
+        if (!valid || !committed || !limited) {
             return false;
         }
     }

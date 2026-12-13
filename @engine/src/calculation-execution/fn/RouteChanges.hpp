@@ -14,6 +14,19 @@ inline auto reject(const Occurrence& occurrence, std::string reason) {
     return std::unexpected(ExecutionFailure{occurrence, std::move(reason)});
 }
 
+inline std::expected<interval::IntervalPosition, ExecutionFailure> receivingPosition(const Delivery& delivery,
+                                                                                     const Occurrence& source,
+                                                                                     const Occurrence& target) {
+    if (target.area != delivery.area) {
+        return reject(source, "wake area conflicts with recipient binding");
+    }
+    const auto transferred = interval::transferPosition(delivery.position, target.interval);
+    if (!transferred) {
+        return reject(target, "wake outside receiving interval or unrepresentable");
+    }
+    return *transferred;
+}
+
 template <class Graph>
 Evaluation deliver(ExecutionGroup<Graph>& group, const Delivery& delivery, const Occurrence& source,
                    const auto& bindings, ExecutionCounts& counts) {
@@ -32,12 +45,9 @@ Evaluation deliver(ExecutionGroup<Graph>& group, const Delivery& delivery, const
                       group.iteration,
                       group.generation};
         }
-        if (target.area != delivery.area) {
-            return reject(source, "wake area conflicts with recipient binding");
-        }
-        const auto transferred = interval::transferPosition(delivery.position, target.interval);
+        const auto transferred = receivingPosition(delivery, source, target);
         if (!transferred) {
-            return reject(target, "wake outside receiving interval or unrepresentable");
+            return std::unexpected(transferred.error());
         }
         group.active[node] = true;
         target.arrivals.push_back(*transferred);
@@ -123,6 +133,12 @@ Evaluation routeChanges(ExecutionGroup<Graph>& group, const auto& bindings, Exec
         bool late = false;
         for (std::size_t node = 0; node < group.size; ++node) {
             if (group.complete[node] && Graph::plan.nodes[node].subgraph == delivery.recipient) {
+                // Validate before deferring, even if this is the last pass or the sender later withdraws.
+                if (auto position =
+                        receivingPosition(delivery, group.occurrences[delivery.source], group.occurrences[node]);
+                    !position) {
+                    return std::unexpected(position.error());
+                }
                 late = true;
                 break;
             }

@@ -32,11 +32,15 @@ Evaluation ownRequests(ExecutionGroup<Graph>& group, const Occurrence& occurrenc
             if (previous == group.closed->end()) {
                 return reject(occurrence, "late transfer requires joint allocation in the ending interval");
             }
+            if (previous->replayGeneration == group.generation) {
+                return reject(occurrence, "duplicate transfer at shared position " + std::to_string(current->identity));
+            }
             const auto& original = previous->request;
             if (original.source != current->source || original.recipient != current->recipient ||
                 original.amount != current->amount) {
                 return reject(occurrence, "conflicting transfer at an accepted boundary");
             }
+            previous->replayGeneration = group.generation;
             continue;
         }
         if (closing) {
