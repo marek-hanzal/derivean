@@ -214,13 +214,13 @@ int runThermalArchiveTests() {
     const auto path = directory / ("thermal-" + std::to_string(stamp) + ".world");
     // Retain a large common offset in both budgets and advance from the
     // manufactured anchor so the last interval can also be replayed.
-    auto anchor = planet::initializePlanet({.seed=42}).value();
+    auto anchor = planet::initializePlanet({.seed = 42}).value();
     anchor.clock = chronology::planetGenerationEnd;
     anchor.thermal.anchor = state.thermal.anchor;
     constexpr QuantityCount common = world::UnsignedCount{1} << 110u;
-    anchor.thermal.anchorBudget = {{common,2},{common,2},{}};
+    anchor.thermal.anchorBudget = {{common, 2}, {common, 2}, {}};
     anchor.thermal.budget = anchor.thermal.anchorBudget;
-    auto advanced = planet::advancePlanet(anchor,state.clock).value();
+    auto advanced = planet::advancePlanet(anchor, state.clock).value();
     advanced.incidentSolarEnergy.reset();
     checkThermalArchive(failures, path, advanced);
     std::filesystem::remove(path);

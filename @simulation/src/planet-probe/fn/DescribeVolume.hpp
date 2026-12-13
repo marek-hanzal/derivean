@@ -1,8 +1,8 @@
 #pragma once
 
 #include "hydrostatics/fn/Hydrostatics.hpp"
-#include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet-probe/fn/DescribeMantleFlow.hpp"
+#include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
 #include "silicate-sample/fn/SampleSilicate.hpp"
@@ -102,8 +102,8 @@ namespace derivean::simulation::planet {
     // A privately refined cell has no independently solved face rates.
     if (materials.mantleFlow && sample->address == root && root.block != world::centerBlock &&
         root.root[2] >= grid.transitionIntervals &&
-        root.root[2]-grid.transitionIntervals < grid.sphericalRadiiMeters.size()-2) {
-        volume["mantleFlow"] = describeMantleFlow(*materials.mantleFlow,grid,root);
+        root.root[2] - grid.transitionIntervals < grid.sphericalRadiiMeters.size() - 2) {
+        volume["mantleFlow"] = describeMantleFlow(*materials.mantleFlow, grid, root);
     }
     return volume;
 }

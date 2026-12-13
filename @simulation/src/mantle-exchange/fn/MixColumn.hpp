@@ -31,8 +31,9 @@ using ColumnHeat = std::array<world::QuantityCount, mantleLayers - 1>;
     for (std::size_t layer = 0; layer < mantleLayers; ++layer) {
         const auto [solidus, liquidus] = intervals[layer];
         const double specific = energyJoules[layer] / massKilograms[layer];
-        phases[layer] = specific <= capacity * solidus ? Phase::Solid :
-                        specific >= capacity * liquidus + latent ? Phase::Liquid : Phase::Melting;
+        phases[layer] = specific <= capacity * solidus             ? Phase::Solid
+                        : specific >= capacity * liquidus + latent ? Phase::Liquid
+                                                                   : Phase::Melting;
     }
 
     // Piecewise linear energy law. Try the predicted phases first. A large

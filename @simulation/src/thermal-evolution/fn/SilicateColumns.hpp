@@ -81,8 +81,8 @@ namespace derivean::simulation::planet {
     return true;
 }
 
-[[nodiscard]] inline std::shared_ptr<const PlanetMaterials> publishSilicateColumns(const PlanetMaterials& previous,
-                                                                                   const SilicateColumnState& columns, std::shared_ptr<const MantleFlow> flow) {
+[[nodiscard]] inline std::shared_ptr<const PlanetMaterials> publishSilicateColumns(
+    const PlanetMaterials& previous, const SilicateColumnState& columns, std::shared_ptr<const MantleFlow> flow) {
     auto inventory = *previous.inventory;
     const auto& grid = *inventory.grid;
     const auto planeSize = grid.panelWidth * grid.panelWidth;

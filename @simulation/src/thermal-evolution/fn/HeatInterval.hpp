@@ -8,7 +8,8 @@
 
 namespace derivean::simulation::planet {
 
-[[nodiscard]] inline bool diffuse(SilicateColumnState& columns, std::span<const ThermalContact> contacts, double seconds) {
+[[nodiscard]] inline bool diffuse(SilicateColumnState& columns, std::span<const ThermalContact> contacts,
+                                  double seconds) {
     auto& energy = columns.energyCounts;
     const auto width = energy.size() / columns.meltingIntervals.size();
     auto& temperature = columns.temperatureKelvin;
@@ -34,8 +35,9 @@ namespace derivean::simulation::planet {
     return true;
 }
 
-[[nodiscard]] inline bool exchangeHeat(SilicateColumnState& columns, ThermalBudget& budget, const world::WorldGrid& grid,
-                  std::span<const double> incident, time::SimulationClock start, double seconds) {
+[[nodiscard]] inline bool exchangeHeat(SilicateColumnState& columns, ThermalBudget& budget,
+                                       const world::WorldGrid& grid, std::span<const double> incident,
+                                       time::SimulationClock start, double seconds) {
     const double heating = radiogenicJoulesPerKilogram(start, seconds);
     const auto firstSurface = columns.energyCounts.size() - grid.totalCellCount;
     for (std::size_t index = 0; index < columns.energyCounts.size(); ++index) {
@@ -63,22 +65,23 @@ namespace derivean::simulation::planet {
     return true;
 }
 
-[[nodiscard]] inline bool mixMantle(SilicateColumnState& columns, const PlanetState& confirmed, double seconds, time::SimulationClock start,
-               MantleFlow* flow, std::vector<MantleResponse>& responses, std::vector<double>& conductances) {
+[[nodiscard]] inline bool mixMantle(SilicateColumnState& columns, const PlanetState& confirmed, double seconds,
+                                    time::SimulationClock start, MantleFlow* flow,
+                                    std::vector<MantleResponse>& responses, std::vector<double>& conductances) {
     const auto& grid = *confirmed.grid;
     const auto& profile = *confirmed.materials->hydrostaticProfile;
     const auto& previous = confirmed.materials->mantleFlow;
-    if (previous && time::areSimulationClocksEqual(start,previous->start)) {
+    if (previous && time::areSimulationClocksEqual(start, previous->start)) {
         if (flow) {
             flow->responses = previous->responses;
             flow->motions = previous->motions;
             flow->conductanceWattsPerKelvin = previous->conductanceWattsPerKelvin;
         }
-        return transferMixingHeat(columns,*previous->conductanceWattsPerKelvin,seconds,flow);
+        return transferMixingHeat(columns, *previous->conductanceWattsPerKelvin, seconds, flow);
     }
-    if (!mantleResponses(columns,grid,profile,responses) ||
-        !mixingConductances(columns,grid,profile,responses,conductances) ||
-        !transferMixingHeat(columns,conductances,seconds,flow)) {
+    if (!mantleResponses(columns, grid, profile, responses) ||
+        !mixingConductances(columns, grid, profile, responses, conductances) ||
+        !transferMixingHeat(columns, conductances, seconds, flow)) {
         return false;
     }
     // Only the last interval's resolved rates are observed. They do
@@ -89,16 +92,16 @@ namespace derivean::simulation::planet {
         auto forcing = responses;
         for (std::size_t layer = 0; layer < mantleLayers; ++layer) {
             const auto& radii = grid.sphericalRadiiMeters;
-            const auto sample = sampleHydrostaticProfile(profile,std::midpoint(radii[layer],radii[layer+1]));
+            const auto sample = sampleHydrostaticProfile(profile, std::midpoint(radii[layer], radii[layer + 1]));
             if (!sample) {
                 return false;
             }
             const auto end = (layer + 1) * grid.totalCellCount;
-            for (auto index = layer * grid.totalCellCount; index<end; ++index) {
+            for (auto index = layer * grid.totalCellCount; index < end; ++index) {
                 forcing[index].densityKilogramsPerCubicMeter = sample->referenceDensityKilogramsPerCubicMeter;
             }
         }
-        auto motion = mantleCirculation(grid,forcing);
+        auto motion = mantleCirculation(grid, forcing);
         if (!motion) {
             return false;
         }

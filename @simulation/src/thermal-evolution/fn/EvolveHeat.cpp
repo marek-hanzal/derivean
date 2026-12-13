@@ -1,8 +1,8 @@
 #include "thermal-evolution/fn/EvolveHeat.hpp"
 
 #include "insolation-mean/fn/MeanSunlight.hpp"
-#include "thermal-evolution/fn/HeatInterval.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
+#include "thermal-evolution/fn/HeatInterval.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
 
 #include <span>
@@ -78,7 +78,7 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
         const auto midpoint = time::advanceSimulationClock(history.anchor, interval / 2.);
         const auto sunlight = insolation::meanSunlightWattsPerSquareMeter(grid, orbit, midpoint, &spin);
         if (!sunlight || !diffuse(columns, *contacts, seconds) ||
-            !mixMantle(columns,confirmed,seconds,history.anchor,flow.get(),responses,conductances) ||
+            !mixMantle(columns, confirmed, seconds, history.anchor, flow.get(), responses, conductances) ||
             !exchangeHeat(columns, history.budget, grid, *sunlight, history.anchor, seconds)) {
             return false;
         }

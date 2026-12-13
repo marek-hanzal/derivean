@@ -1,7 +1,7 @@
 #pragma once
 
-#include "planet/schema/PlanetState.hpp"
 #include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
+#include "planet/schema/PlanetState.hpp"
 
 namespace derivean::simulation::planet {
 
