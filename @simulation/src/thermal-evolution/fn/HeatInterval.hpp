@@ -155,7 +155,8 @@ namespace derivean::simulation::planet {
          (!releaseMagmaOutlets(columns, workspace.magma, reserved, network.basalDensityKilogramsPerCubicMeter,
                                seconds) ||
           !restoreSurfaceColumns(materials, columns))) ||
-        !evolveFaults(workspace.faults, grid, network, columns, workspace.faceMassCounts, start, seconds, flow) ||
+        !evolveFaults(workspace.faults, grid, network, columns, workspace.faceMassCounts, start, seconds, flow,
+                      workspace.magma.outlets) ||
         !transportMagma(materials, columns, start, seconds, workspace, flow)) {
         return false;
     }

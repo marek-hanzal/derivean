@@ -91,7 +91,7 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     if (!flow || !flow->faults) {
         return false;
     }
-    auto survey = surveyFaults(grid, columns, *flow->faults);
+    auto survey = surveyFaults(grid, columns, *flow->faults, workspace.magma.outlets);
     if (!survey) {
         return false;
     }

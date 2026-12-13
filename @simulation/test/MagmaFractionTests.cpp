@@ -1,5 +1,6 @@
 #include "SimulationTestSupport.hpp"
 #include "magma-outlet/fn/MagmaOutlets.hpp"
+#include "magma-outlet/fn/SurfaceHost.hpp"
 #include "thermal-evolution/fn/ConductionLimit.hpp"
 #include "world-balance/fn/Quantities.hpp"
 
@@ -135,8 +136,8 @@ void checkSolidusLimit(int& failures) {
 }
 
 void checkConductingMass(int& failures) {
-    constexpr auto kilogram = world::QuantityCount{1} << world::massFractionBits;
-    constexpr auto joule = world::QuantityCount{1} << world::internalEnergyFractionBits;
+    constexpr QuantityCount kilogram = world::UnsignedCount{1} << static_cast<unsigned>(world::massFractionBits);
+    constexpr QuantityCount joule = world::UnsignedCount{1} << static_cast<unsigned>(world::internalEnergyFractionBits);
     planet::SilicateColumnState columns;
     columns.heightMeters = {0.};
     columns.massCounts = {32 * kilogram, 32 * kilogram};
@@ -145,6 +146,20 @@ void checkConductingMass(int& failures) {
     columns.conductivityWattsPerMeterKelvin = 4.;
     world::MagmaInventory magma;
     magma.outlets.push_back({0, 0, {1., 0., 0.}, 0., 1., {8 * kilogram, 21'600'000 * joule}});
+    const auto single = planet::surfaceHostStocks(columns, magma.outlets);
+    requireSimulationCondition(failures, single && planet::hostSpecificEnergy(columns, *single, 0) == 1'600'000.,
+                               "The closing wall excludes the held 21.6 MJ from the full 60 MJ");
+    auto multiple = magma.outlets;
+    multiple.push_back({0, 1, {0., 1., 0.}, 0., 1., {4 * kilogram, 8'400'000 * joule}});
+    const auto pair = planet::surfaceHostStocks(columns, multiple);
+    requireSimulationCondition(failures,
+                               pair && planet::hostSpecificEnergy(columns, *pair, 0) == 1'500'000. &&
+                                   columns.massCounts.back() == 32 * kilogram &&
+                                   columns.energyCounts.back() == 60'000'000 * joule,
+                               "Two outlets leave 30 MJ in 20 kg without changing the bulk used for geometry");
+    multiple.back().liquid.mass = 24 * kilogram;
+    requireSimulationCondition(failures, !planet::surfaceHostStocks(columns, multiple),
+                               "Combined outlet claims cannot exhaust the wall");
     // At 2^48 s, k = 4 and unit face weight, A/d = 24000 / 2^50 m
     // consumes exactly the sensible capacity of the remaining 24 kg.
     const auto accepted = [&](double requirement) {

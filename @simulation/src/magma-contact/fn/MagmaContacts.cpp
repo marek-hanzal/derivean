@@ -21,6 +21,8 @@ double exposedWidthMeters(const world::TerrainRift& rift, const world::TerrainCo
     }
     // Require the whole projection uncertainty to fit the untapered
     // section. At a wall even a gap-free ray could be on the solid lip.
+    // The sample is the frame axis itself. Account for residual nonorthogonality
+    // of this stored frame even at the centre of an almost closed mouth.
     const auto& [normal, strike, direction] = rift.frame.axes;
     const double uncertaintyMeters = radiusMeters * world::projectionRoundoff;
     const double acrossMeters = radiusMeters * std::abs(world::computeDotProduct(direction, normal));

@@ -2,19 +2,19 @@
 
 #include "fault-response/fn/FaultTrial.hpp"
 #include "fault-survey/fn/IndexFaults.hpp"
+#include "magma-outlet/fn/SurfaceHost.hpp"
 #include "silicate-strength/fn/SilicateStrength.hpp"
 #include "silicate-thermal/fn/SilicateThermalState.hpp"
-#include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 namespace derivean::simulation::planet {
 
 std::shared_ptr<const FaultSurvey> surveyFaults(const world::WorldGrid& grid, const SilicateColumnState& columns,
-                                                const FaultState& state) {
+                                                const FaultState& state, std::span<const world::MagmaOutlet> outlets) {
     const auto width = grid.totalCellCount;
-    if (state.markers.size() != width || columns.heightMeters.size() != width || columns.massCounts.size() < width ||
-        columns.massCounts.size() != columns.energyCounts.size()) {
+    const auto hosts = surfaceHostStocks(columns, outlets);
+    if (!hosts || state.markers.size() != width || columns.heightMeters.size() != width) {
         return {};
     }
     auto survey = std::make_shared<FaultSurvey>();
@@ -28,9 +28,7 @@ std::shared_ptr<const FaultSurvey> surveyFaults(const world::WorldGrid& grid, co
         if (cell >= width) {
             return {};
         }
-        const auto stock = columns.massCounts.size() - width + cell;
-        const auto thermal = silicateThermalState(
-            world::specificEnergyJoulesPerKilogram(columns.energyCounts[stock], columns.massCounts[stock]), 0.);
+        const auto thermal = silicateThermalState(hostSpecificEnergy(columns, *hosts, cell), 0.);
         if (!thermal) {
             return {};
         }

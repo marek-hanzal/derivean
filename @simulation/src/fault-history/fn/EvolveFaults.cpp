@@ -3,10 +3,10 @@
 #include "fault-history/fn/AdvectFault.hpp"
 #include "fault-history/fn/SurfaceContact.hpp"
 #include "fault-response/fn/FaultResponse.hpp"
+#include "magma-outlet/fn/SurfaceHost.hpp"
 #include "silicate-strength/fn/SilicateStrength.hpp"
 #include "silicate-thermal/fn/SilicateThermalState.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world-balance/fn/Quantities.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,10 +14,12 @@
 namespace derivean::simulation::planet {
 namespace {
 
-bool surfaceSamples(FaultWorkspace& workspace, const SilicateColumnState& columns, double seconds, bool& connected) {
+bool surfaceSamples(FaultWorkspace& workspace, const SilicateColumnState& columns, double seconds, bool& connected,
+                    std::span<const world::MagmaOutlet> outlets) {
     const auto width = workspace.state.markers.size();
     const auto interval = silicateMeltingInterval(0.);
-    if (!interval || columns.massCounts.size() < width || columns.energyCounts.size() != columns.massCounts.size() ||
+    const auto hosts = surfaceHostStocks(columns, outlets);
+    if (!interval || !hosts || columns.heightMeters.size() != width ||
         workspace.openingSpecificEnergy.size() != width) {
         return false;
     }
@@ -25,9 +27,7 @@ bool surfaceSamples(FaultWorkspace& workspace, const SilicateColumnState& column
     workspace.temperatureChangeKelvin.resize(width);
     workspace.temperatureKelvin.resize(width);
     for (std::size_t cell = 0; cell < width; ++cell) {
-        const auto index = columns.energyCounts.size() - width + cell;
-        const double energy =
-            world::specificEnergyJoulesPerKilogram(columns.energyCounts[index], columns.massCounts[index]);
+        const double energy = hostSpecificEnergy(columns, *hosts, cell);
         const auto initial = silicateThermalState(workspace.openingSpecificEnergy[cell], *interval);
         const auto final = silicateThermalState(energy, *interval);
         if (!initial || !final) {
@@ -93,10 +93,11 @@ bool followContact(FaultMarker& marker, std::uint32_t index, const FaultWorkspac
 
 bool evolveFaults(FaultWorkspace& workspace, const world::WorldGrid& grid, const MantleNetwork& network,
                   const SilicateColumnState& columns, std::span<const world::QuantityCount> transferred,
-                  time::SimulationClock start, double seconds, MantleFlow* published) {
+                  time::SimulationClock start, double seconds, MantleFlow* published,
+                  std::span<const world::MagmaOutlet> outlets) {
     bool connected{};
     if (!network.strain || workspace.state.markers.size() != grid.totalCellCount ||
-        !surfaceSamples(workspace, columns, seconds, connected)) {
+        !surfaceSamples(workspace, columns, seconds, connected, outlets)) {
         return false;
     }
     if (published) {

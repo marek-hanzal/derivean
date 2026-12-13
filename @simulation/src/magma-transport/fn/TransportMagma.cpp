@@ -4,6 +4,7 @@
 #include "isostasy/fn/ReferenceIsostasy.hpp"
 #include "magma-contact/fn/MagmaContacts.hpp"
 #include "magma-donor/fn/RetainedMagma.hpp"
+#include "magma-outlet/fn/SurfaceHost.hpp"
 #include "magma-source/fn/SeparateMagma.hpp"
 #include "magma-transport/fn/TraceMagma.hpp"
 #include "mantle-transport/schema/MantleNetwork.hpp"
@@ -103,8 +104,10 @@ bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& colum
     // Only the accepted, energy-corrected faces can establish a residual donor.
     // Read every one before changing any of them, including on unpublished intervals.
     auto& transfers = flow ? flow->transfers : workspace.privateTransfers;
-    if (!materials.hydrostaticProfile || grid.cellAreasSquareMeters.size() != width ||
-        workspace.faults.strength.size() != width || columns.energyCounts.size() != workspace.opening.size() ||
+    const auto hosts = surfaceHostStocks(columns, workspace.magma.outlets);
+    if (!hosts || columns.heightMeters.size() != width || !materials.hydrostaticProfile ||
+        grid.cellAreasSquareMeters.size() != width || workspace.faults.strength.size() != width ||
+        columns.energyCounts.size() != workspace.opening.size() ||
         columns.massCounts.size() != workspace.opening.size() || workspace.faceMassCounts.size() != transfers.size() ||
         workspace.result.size() != workspace.opening.size() ||
         (!workspace.magma.byCell.empty() && workspace.magma.byCell.size() != width)) {
@@ -132,10 +135,7 @@ bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& colum
             return false;
         }
         const auto source = separateMagma(donor->retained, sample->pressurePascals);
-        const auto wall =
-            silicateThermalState(world::specificEnergyJoulesPerKilogram(columns.energyCounts[donor->targetIndex],
-                                                                        columns.massCounts[donor->targetIndex]),
-                                 0.);
+        const auto wall = silicateThermalState(hostSpecificEnergy(columns, *hosts, cell), 0.);
         if (!source || !wall) {
             return false;
         }

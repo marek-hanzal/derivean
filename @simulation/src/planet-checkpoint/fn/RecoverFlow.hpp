@@ -232,7 +232,7 @@ namespace derivean::simulation::planet {
             "Inconsistent mantle underthrusts");
     require(flow->openingMagma == openingMagma && workspace.magma == materials->inventory->magma,
             "Inconsistent mantle magma");
-    survey = surveyFaults(*state.grid, columns, *flow->faults);
+    survey = surveyFaults(*state.grid, columns, *flow->faults, workspace.magma.outlets);
     require(survey != nullptr, "Invalid reconstructed faults");
     return flow;
 }

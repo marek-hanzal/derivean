@@ -6,6 +6,7 @@
 #include "mantle-transport/schema/MantleNetwork.hpp"
 #include "thermal-evolution/schema/SilicateColumnState.hpp"
 #include "world-grid/schema/WorldGrid.hpp"
+#include "world-magma/schema/MagmaOutlet.hpp"
 
 #include <span>
 
@@ -18,10 +19,12 @@ namespace derivean::simulation::planet {
 
 [[nodiscard]] bool evolveFaults(FaultWorkspace& workspace, const world::WorldGrid& grid, const MantleNetwork& network,
                                 const SilicateColumnState& columns, std::span<const world::QuantityCount> transferred,
-                                time::SimulationClock start, double seconds, MantleFlow* published);
+                                time::SimulationClock start, double seconds, MantleFlow* published,
+                                std::span<const world::MagmaOutlet> outlets = {});
 
 [[nodiscard]] std::shared_ptr<const FaultSurvey> surveyFaults(const world::WorldGrid& grid,
                                                               const SilicateColumnState& columns,
-                                                              const FaultState& state);
+                                                              const FaultState& state,
+                                                              std::span<const world::MagmaOutlet> outlets = {});
 
 } // namespace derivean::simulation::planet

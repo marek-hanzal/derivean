@@ -1,4 +1,4 @@
-// 271 lines. One replay fixture checks flow identity, stock changes and continuation at both interval endpoints.
+// 281 lines. One replay fixture checks flow identity, stock changes and continuation at both interval endpoints.
 #include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
@@ -143,6 +143,16 @@ void checkSheetReplay(int& failures, const std::filesystem::path& path, planet::
     requireSimulationCondition(failures, equalFlow(partial, restored) && matchesStockChanges(restored),
                                "Partial sheet, exposed magma outlets and signed transfers match after replay");
     const auto direct = planet::advancePlanet(cooled, end).value();
+    // At 10^-30 s even diffusion from the held liquid cannot change the
+    // wall temperature at binary64 precision. The opening must not jump.
+    const auto instant = planet::advancePlanet(direct, time::advanceSimulationClock(end, 1.e-30)).value();
+    const auto& markers = direct.materials->mantleFlow->faults->markers;
+    const auto& after = instant.materials->mantleFlow->faults->markers;
+    const auto sameOpening = [](const auto& before, const auto& later) {
+        return before.response.openingMeters == later.response.openingMeters;
+    };
+    requireSimulationCondition(failures, std::ranges::equal(markers, after, sameOpening),
+                               "A retained outlet causes no instantaneous change of fault opening");
     const auto resumed = replay(planet::advancePlanet(restored, end).value());
     requireSimulationCondition(failures, equalFlow(direct, resumed) && matchesStockChanges(resumed),
                                "Closed replay reproduces sheet transport, exposed magma outlets and all stock changes");
