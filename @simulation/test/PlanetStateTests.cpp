@@ -16,6 +16,8 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <string>
+#include <string_view>
 
 namespace derivean::simulation::test {
 
@@ -33,14 +35,28 @@ void checkGeometry(int& failures, const planet::PlanetState& state) {
             std::ranges::adjacent_find(radii, std::greater_equal{}) == radii.end() &&
             radii.back() == grid.outerRadiusMeters && grid.outerRadiusMeters > grid.planetRadiusMeters,
         "A single grid spans the reference surface with strictly increasing radii");
-    for (double depth : {grid.planetRadiusMeters - grid.outerRadiusMeters, 0., 750., grid.planetRadiusMeters}) {
-        const auto sample = world::sampleVolume(grid, inventory.partition, grid.cellDirections.front(), depth);
-        requireSimulationCondition(failures,
-                                   sample && sample->volumeCubicMeters > 0. &&
-                                       world::materialAt(inventory, sample->address).state ==
-                                           world::MaterialState::Unavailable,
-                                   "Unassigned volumes from the outer boundary to the centre have no material reading");
-    }
+    // A cut belongs to the greater radial coordinate. A centimetre clears the
+    // projection tolerance by more than five orders of magnitude.
+    const auto checkDepth = [&](double depthMeters, std::string_view expected) {
+        const auto sample =
+            world::sampleVolume(grid, inventory.partition, grid.cellDirections.at(2681), depthMeters).value();
+        const auto view = world::materialAt(inventory, sample.address);
+        const bool matches = expected.empty() ? view.state == world::MaterialState::Empty && view.portions.empty()
+                                              : view.state == world::MaterialState::Single &&
+                                                    world::definitionAt(view, 0).identity.name == expected;
+        const auto description = "Cell 2681 at depth " + std::to_string(depthMeters) + " m expects " +
+                                 (expected.empty() ? "empty space" : std::string{expected});
+        requireSimulationCondition(failures, matches && sample.volumeCubicMeters > 0., description.c_str());
+    };
+    checkDepth(grid.planetRadiusMeters - grid.outerRadiusMeters, {});
+    checkDepth(-0.01, {});
+    checkDepth(0., {});
+    checkDepth(0.01, "silicate");
+    checkDepth(1'592'750.01, "silicate");
+    checkDepth(2'890'999.99, "silicate");
+    checkDepth(2'891'000., "silicate");
+    checkDepth(2'891'000.01, "metal");
+    checkDepth(6'371'000., "metal");
 }
 
 void checkTick(int& failures, const planet::PlanetState& initial) {
@@ -175,7 +191,8 @@ int runPlanetStateTests() {
     }
     const auto end = planet::advancePlanet(before, chronology::planetGenerationEnd);
     requireSimulationCondition(failures,
-                               end && end->grid == before.grid && time::areSimulationClocksEqual(initial->clock, {}) &&
+                               end && end->grid == before.grid && end->materials == before.materials &&
+                                   time::areSimulationClocksEqual(initial->clock, {}) &&
                                    time::areSimulationClocksEqual(end->clock, chronology::planetGenerationEnd),
                                "Read-only origin, one shared grid, exact generation boundary");
     if (end) {
@@ -184,7 +201,8 @@ int runPlanetStateTests() {
         const auto combined = first ? planet::advancePlanet(*first, target) : std::nullopt;
         const auto direct = planet::advancePlanet(before, target);
         requireSimulationCondition(failures,
-                                   combined && direct &&
+                                   combined && direct && direct->materials == before.materials &&
+                                       combined->materials == direct->materials &&
                                        time::areSimulationClocksEqual(combined->clock, direct->clock) &&
                                        combined->incidentSolarIrradianceWattsPerSquareMeter ==
                                            direct->incidentSolarIrradianceWattsPerSquareMeter,

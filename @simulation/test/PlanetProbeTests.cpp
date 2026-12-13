@@ -15,24 +15,39 @@ int runPlanetProbeTests() {
     const world::VoxelProbe probe{.yawDegrees = 15., .pitchDegrees = -25., .rollDegrees = 45.};
     const auto volume = planet::describeVolume(source, direction, depthMeters, 3, 2, probe);
     const auto& voxel = volume.at("voxel");
-    const auto& share = voxel.at("shares").at(0);
+    const auto& profile = volume.at("materialProfile");
+    const auto& portion = profile.at("portions").at(0);
+    requireSimulationCondition(
+        failures,
+        profile.at("state") == "single" && profile.at("scope") == "containing-volume" &&
+            profile.at("ownerVolumeCubicMeters") == sample.volumeCubicMeters && portion.at("material") == "silicate" &&
+            voxel.at("ownerStocks").size() == 1 &&
+            voxel.at("ownerStocks").at(0).at("exactBalance") == portion.at("exactBalance") &&
+            voxel.at("centerMaterial").at("owners").at(0).at("identifier") == portion.at("identifier"),
+        "Refined volume and rotated voxel refer to one original silicate stock at cell 2681, depth 750 m");
+    requireSimulationNear(failures, "Silicate profile at cell 2681, depth 750 m",
+                          profile.at("specificInternalEnergyJoulesPerKilogram"), 4.e6, 2.e-9, "J/kg");
     requireSimulationCondition(failures,
                                volume.at("address").at("horizontalLevel") == 3 &&
                                    volume.at("address").at("depthLevel") == 2 &&
                                    volume.at("volumeCubicMeters") < sample.volumeCubicMeters &&
                                    !volume.at("faceParts").empty() && source.inventory->partition.empty(),
                                "A rotated voxel and query refinements leave the production partition intact");
-    requireSimulationCondition(failures,
-                               volume.at("materialProfile") == nlohmann::json{{"state", "unavailable"}} &&
-                                   voxel.at("centerMaterial").at("state") == "unavailable" &&
-                                   voxel.at("ownerStocks").empty() && share.at("state") == "unavailable" &&
-                                   !share.contains("projectedMassKilograms") &&
-                                   !share.contains("projectedInternalEnergyJoules"),
-                               "An unassigned root has geometry and no inferred stock or energy");
-    auto assigned = std::make_shared<world::MaterialInventory>(*source.inventory);
-    requireSimulationCondition(failures, world::assignMaterial(*assigned, sample.address, {}),
+    auto control = std::make_shared<world::MaterialInventory>(world::makeInventory(initial.grid, {}, {}, {}).value());
+    const auto unassigned = planet::describeVolume({control}, direction, depthMeters, 3, 2, probe);
+    const auto& unknownVoxel = unassigned.at("voxel");
+    const auto& share = unknownVoxel.at("shares").at(0);
+    requireSimulationCondition(
+        failures,
+        unassigned.at("materialProfile").at("state") == "unavailable" &&
+            !unassigned.at("materialProfile").contains("specificInternalEnergyJoulesPerKilogram") &&
+            unknownVoxel.at("centerMaterial").at("state") == "unavailable" && unknownVoxel.at("ownerStocks").empty() &&
+            share.at("state") == "unavailable" && !share.contains("projectedMassKilograms") &&
+            !share.contains("projectedInternalEnergyJoules"),
+        "An unassigned root has geometry and no inferred stock or energy");
+    requireSimulationCondition(failures, world::assignMaterial(*control, sample.address, {}),
                                "The control explicitly assigns empty space");
-    const auto empty = planet::describeVolume({assigned}, direction, depthMeters, 3, 2, probe);
+    const auto empty = planet::describeVolume({control}, direction, depthMeters, 3, 2, probe);
     const auto& emptyVoxel = empty.at("voxel");
     const auto& emptyShare = emptyVoxel.at("shares").at(0);
     requireSimulationCondition(
@@ -40,7 +55,8 @@ int runPlanetProbeTests() {
         empty.at("materialProfile").at("state") == "empty" && emptyVoxel.at("centerMaterial").at("state") == "empty" &&
             emptyShare.at("state") == "empty" && emptyShare.at("projectedMassKilograms") == 0. &&
             emptyShare.at("projectedInternalEnergyJoules") == 0. && emptyVoxel.at("parts") == voxel.at("parts") &&
-            world::materialAt(*source.inventory, sample.address).state == world::MaterialState::Unavailable,
+            !empty.at("materialProfile").contains("specificInternalEnergyJoulesPerKilogram") &&
+            world::materialAt(*source.inventory, sample.address).state == world::MaterialState::Single,
         "Only an explicit empty assignment confirms zero mass in the same geometry");
     requireSimulationCondition(
         failures,

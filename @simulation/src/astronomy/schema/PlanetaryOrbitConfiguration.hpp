@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "solar-corona/schema/SolarCoronaDensityModel.hpp"
 #include "solar-orbit/schema/SolarOrbitElements.hpp"
 
@@ -31,10 +32,10 @@ struct PlanetaryOrbitConfiguration {
     double initialSpinPhaseRadians = 0.0;
 
     // Continuous Earth-Moon tidal braking parameters (Darwin 1879; Goldreich & Soter 1966; Farhat et al. 2022).
-    double earthMassKilograms = 5.9722e24;
+    double earthMassKilograms = static_cast<double>(planet::planetMassKilograms);
     double moonMassKilograms = 7.342e22;
     double earthMomentOfInertiaKilogramMetersSquared = 8.034e37;
-    double initialEarthMoonDistanceMeters = 4.0 * 6371000.0;
+    double initialEarthMoonDistanceMeters = 4.0 * planet::planetReferenceRadiusMeters;
     double presentEarthMoonDistanceMeters = 3.844e8;
     double tidalCalibrationHorizonSeconds = chronology::planetGenerationEnd.epochSeconds;
     double presentSiderealAngularVelocityRadiansPerSecond = 7.2921159e-5;
