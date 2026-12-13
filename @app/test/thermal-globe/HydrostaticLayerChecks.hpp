@@ -2,6 +2,7 @@
 
 #include "MantleLayerChecks.hpp"
 #include "SilicateLayerChecks.hpp"
+#include "SurfaceHeightChecks.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet-session/fn/PlanetSessionMap.hpp"
@@ -76,7 +77,7 @@ bool verifyHydrostaticLayers(render::world::PlanetSurfaceMap& map, const CheckPi
         selectPlanetSurfaceMapLayer(map, MeltFraction) || matchesPlanetGeometry(planet, map)) {
         return false;
     }
-    return verifyMantleLayers(map, planet, checkPixel);
+    return verifySurfaceHeight(map, planet, checkPixel) && verifyMantleLayers(map, planet, checkPixel);
 }
 
 } // namespace derivean::application::test

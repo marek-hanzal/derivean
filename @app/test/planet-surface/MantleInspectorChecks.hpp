@@ -106,7 +106,7 @@ bool verifyMantleInspector(ui::DiagnosticHud& inspector, Rml::Context& context,
     const auto here = text("surface-map-here");
     const bool velocity = fitsLegend() && here.contains("+1.2e-08 m/s up") && text("surface-map-zero") == "0 m/s" &&
                           summary.contains("Speed 1.3e-08") && summary.contains("East +3e-09") &&
-                          summary.contains("North +4e-09") && summary.contains("No rock moved");
+                          summary.contains("North +4e-09") && summary.contains("Velocity at start of 0.25 s interval");
     inspector.resizeViewport(2880, 1800, 2.f);
     context.Update();
     if (!velocity || !select("overlay-mixing-heat", Mode::MixingHeat) || !text("surface-map-here").contains("-3 J") ||

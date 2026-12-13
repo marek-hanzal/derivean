@@ -1,6 +1,5 @@
 #pragma once
 
-#include "mantle-slice/fn/MantleSlice.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "world-vector/fn/GeographicTangents.hpp"
 
@@ -27,15 +26,15 @@ inline std::string formatMantleReading(const render::world::PlanetSurfaceMap& ma
     if (!map.grid || !map.mantleFlow || cell >= map.grid->totalCellCount) {
         return {};
     }
+    if (cell >= map.mantleLayerIndices.size() || !std::isfinite(map.radialVelocity.values.at(cell))) {
+        return "Gray · No silicate at this depth";
+    }
     const auto duration = map.mantleFlow->durationSeconds;
     if (mode == engine::camera::OrbitalDiagnosticOverlayMode::MixingHeat) {
         return std::format("Heat from unresolved mixing over {:.6g} s<br/>Blue · loss &nbsp; Red · gain", duration);
     }
-    const auto offset = engine::mantleLayerOffset(*map.grid, map.volumeDepthMeters);
-    if (!offset) {
-        return {};
-    }
-    const auto& velocity = map.mantleFlow->motions->at(*offset + cell).velocityMetersPerSecond;
+    const auto index = static_cast<std::size_t>(map.mantleLayerIndices[cell]) * map.grid->totalCellCount + cell;
+    const auto& velocity = map.mantleFlow->motions->at(index).velocityMetersPerSecond;
     const auto speed = std::hypot(velocity.coordinateX, velocity.coordinateY, velocity.coordinateZ);
     world::Vector3Double east, north;
     world::computeGeographicEastNorthTangents(map.grid->cellDirections[cell], east, north);
@@ -43,9 +42,8 @@ inline std::string formatMantleReading(const render::world::PlanetSurfaceMap& ma
         const double value = world::computeDotProduct(velocity, tangent);
         return value == 0. ? std::string("0") : std::format("{:+.3g}", value);
     };
-    return std::format(
-        "Speed {:.3g} · East {} · North {} m/s<br/>Calculated at start of {:.6g} s interval · No rock moved", speed,
-        component(east), component(north), duration);
+    return std::format("Speed {:.3g} · East {} · North {} m/s<br/>Velocity at start of {:.6g} s interval", speed,
+                       component(east), component(north), duration);
 }
 
 } // namespace derivean::application::ui

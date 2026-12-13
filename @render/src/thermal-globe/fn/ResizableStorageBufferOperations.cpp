@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <glm/vec3.hpp>
 
 namespace derivean::render::world {
 
@@ -48,7 +49,13 @@ void releaseResizableStorageBuffer(SDL_GPUDevice* graphicsDevice, ResizableStora
 }
 
 bool stageResizableStorageBufferUpload(SDL_GPUDevice* graphicsDevice, ResizableStorageBuffer& slot,
-                                       const void* sourceData, std::uint32_t byteCount, bool cycleTransfer) noexcept {
+                                       std::span<const glm::vec4> colors, std::span<const double> heightsMeters,
+                                       bool cycleTransfer) noexcept {
+    if (colors.empty() || (!heightsMeters.empty() && colors.size() != 1 && colors.size() != heightsMeters.size())) {
+        return SDL_SetError("A globe upload requires a color for every visible column or one shared color");
+    }
+    const auto byteCount =
+        static_cast<std::uint32_t>(std::max(colors.size(), heightsMeters.size()) * sizeof(glm::vec4));
     if (!ensureResizableStorageBufferCapacity(graphicsDevice, slot, byteCount)) {
         return false;
     }
@@ -56,7 +63,17 @@ bool stageResizableStorageBufferUpload(SDL_GPUDevice* graphicsDevice, ResizableS
     if (mappedMemory == nullptr) {
         return false;
     }
-    std::memcpy(mappedMemory, sourceData, byteCount);
+    if (heightsMeters.empty()) {
+        std::memcpy(mappedMemory, colors.data(), byteCount);
+    } else {
+        // The fragment record is RGB plus radial displacement in metres. Pack directly
+        // into the upload, including a constant color for single-value hydrostatic layers.
+        auto* records = static_cast<glm::vec4*>(mappedMemory);
+        for (std::size_t cell = 0; cell < heightsMeters.size(); ++cell) {
+            const auto color = colors[colors.size() == 1 ? 0 : cell];
+            records[cell] = glm::vec4(glm::vec3(color), static_cast<float>(heightsMeters[cell]));
+        }
+    }
     SDL_UnmapGPUTransferBuffer(graphicsDevice, slot.transfer);
     return true;
 }

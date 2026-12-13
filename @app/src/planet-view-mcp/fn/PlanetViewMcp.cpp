@@ -47,7 +47,8 @@ json planetViewProperties() {
          {{"type", "number"},
           {"description",
            "Volume, material, mantle and hydrostatic sample depth from the reference surface. Negative above "
-           "it, positive toward the center. The outer interval owns each internal spherical boundary."}}},
+           "it, positive toward the center. The outer owner includes the rock/void boundary. "
+           "surface-height always reports the interface, independent of this depth."}}},
         {"hudVisible", {{"type", "boolean"}}}};
 }
 

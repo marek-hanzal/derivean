@@ -41,7 +41,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 "all MCP queries. elapsedClock ({epochSeconds, localSeconds}) is the authoritative accepted split "
                 "time and targetClock is the authoritative queued split target while computing; elapsedSeconds and "
                 "targetSeconds are legacy scalar approximations (~32 s resolution at 4.568 Gyr). Poll until computing "
-                "ends after a step. ") +
+                "ends after a step. probedCell.surfaceHeightMeters is signed outward from the reference sphere. ") +
                 tools.readingsDescription),
         buildToolDefinition(
             "game_step",
@@ -78,15 +78,17 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "game_set_view",
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
+            "surface-height shows signed rock surface height (m) from the reference sphere, independent of depth. "
+            "Blue is below, red above. Zero at initialization. "
             "cell-volume samples the world grid at depthMeters along each surface cell center ray (km³). "
             "cell-area shows each surface cell in km². At depthMeters, material identifies the stock, "
             "density shows mass per owner volume (kg/m³) and specific-internal-energy shows energy per mass (J/kg). "
             "energy-deviation shows the signed difference from the material's reference specific energy (J/kg). "
             "temperature (K, slice scale) and melt-fraction (mass percent on screen) sample dry silicate portions "
             "at local pressure. Gray indicates no applicable reading. "
-            "mantle-flow and mixing-heat require a completed thermal interval and a depth inside silicate "
+            "mantle-flow and mixing-heat require a thermal interval (even partial) and a cut through silicate "
             "(e.g. 750 m). Both use signed logarithmic slice scales. mantle-flow maps calculated radial velocity "
-            "at interval start (m/s, positive up). No rock has been moved by this flow. mixing-heat maps the actual "
+            "at interval start (m/s, positive up). Gray is empty. mixing-heat maps the actual "
             "net heat received by the volume from unresolved mixing over that interval (J, positive gain). "
             "gravity shows radial acceleration magnitude (m/s²) and pressure shows hydrostatic pressure (Pa). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
@@ -103,7 +105,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
         definitions.push_back(buildToolDefinition(
             "game_find_planet_events",
             "Read events recorded for the confirmed snapshot, optionally filtered by kind and displacement. "
-            "The reference sphere has no event source and returns an empty list.",
+            "The current material model has no event source and returns an empty list.",
             {{"minimumDisplacementMeters",
               {{"type", "number"}, {"minimum", 0.0}, {"default", defaultEventMinimumDisplacementMeters}}},
              {"kind", {{"type", "string"}, {"enum", {"crust_fracture", "terrain_movement"}}}}}));
@@ -114,24 +116,26 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Inspect a surface cell and four neighbors. Volume geometry, faces and adjacent cells appear under "
             "volume at the selected depth. Coordinates sample the exact ray. An index samples the cell center "
             "as on the map. volume.voxel reports cube geometry, leaf intersections and exterior in cubic meters. "
+            "volume.surfaceHeightMeters is the signed rock surface height above the reference sphere at that cell. "
             "volume.materialProfile reports owner portions, densityKilogramsPerCubicMeter and point "
             "specificInternalEnergyJoulesPerKilogram. For known materials, specificEnergyDeviationJoulesPerKilogram "
             "is the signed difference from that material's initial mean (J/kg). "
             "Density is zero in empty space and unknown when unavailable. Neither has specific energy or deviation. "
             "For a valid local dry silicate sample, volume.materialProfile.silicate reports temperatureKelvin, "
             "meltMassFraction (0 to 1), solidusKelvin and liquidusKelvin at the sample pressure. "
-            "For unrefined silicate volumes after a thermal interval, volume.mantleFlow gives start, "
+            "For unrefined silicate after even a partial thermal interval, volume.mantleFlow gives start, "
             "durationSeconds, calculated velocity (radialMetersPerSecond, speedMetersPerSecond), outward volume "
             "rates by face, buoyancy and viscous resistance at interval start, and actual mixingHeatGainJoules. "
-            "Calculated flow has not moved rock. "
+            "resolvedTransportApplied indicates resolved transport. outwardMassKilograms gives the six actual "
+            "transfers in the same face order, positive out of the volume. "
             "When a radial reference exists, volume.hydrostatics gives "
             "enclosedMassKilograms, gravityMetersPerSecondSquared (magnitude), pressurePascals and "
-            "referenceDensityKilogramsPerCubicMeter. Gravity persists in vacuum at and above the surface. "
+            "referenceDensityKilogramsPerCubicMeter. Gravity persists above the reference sphere. "
             "Solar irradiance (W/m²) and last-step energy (J/m²) precede eclipses. "
             "Solar energy is null when solarEnergyIntervalSeconds is null.",
             {{"depthMeters",
               {{"type", "number"},
-               {"description", "Defaults to map depth. Negative above the surface, positive toward the center."}}},
+               {"description", "Defaults to map depth. Negative above the reference sphere, positive inward."}}},
              {"voxelEdgeMeters",
               {{"type", "number"},
                {"exclusiveMinimum", 0},
@@ -189,8 +193,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 {"field",
                  {{"type", "string"},
                   {"enum", std::move(fieldNames)},
-                  {"description", "Surface area (m²), instantaneous solar irradiance (W/m²) or last-step "
-                                  "solar energy (J/m²). Solar fields are cell means before eclipses."}}},
+                  {"description",
+                   "Reference area (m²), signed surface height (m), instantaneous solar irradiance (W/m²) or last-step "
+                   "solar energy (J/m²). Solar fields are cell means before eclipses."}}},
                 {"order",
                  {{"type", "string"},
                   {"enum", {"descending", "ascending"}},

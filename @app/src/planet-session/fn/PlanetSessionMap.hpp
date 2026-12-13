@@ -22,12 +22,24 @@ namespace derivean::application {
                                                                   planet.clock, flow->start) != flow->durationSeconds) {
             return false;
         }
-        if (engine::mantleLayerOffset(*planet.grid, map.volumeDepthMeters)) {
+        if (render::world::intersectsMantle(map, map.volumeDepthMeters)) {
             return render::world::hasMantleLayers(map);
         }
     }
-    return render::world::isEmptyPlanetSurfaceMapLayer(map.radialVelocity) &&
+    return map.mantleLayerIndices.empty() && render::world::isEmptyPlanetSurfaceMapLayer(map.radialVelocity) &&
            render::world::isEmptyPlanetSurfaceMapLayer(map.mixingHeat);
+}
+
+[[nodiscard]] inline bool matchesSurfaceHeight(const render::world::PlanetSurfaceMap& map) {
+    if (!map.grid || !map.inventory || !render::world::coversPlanetGrid(map.surfaceHeight, *map.grid)) {
+        return false;
+    }
+    const auto& offsets = map.inventory->surfaceDisplacementsMeters;
+    return offsets.empty() ? std::ranges::all_of(map.surfaceHeight.values,
+                                                 [](double height) {
+                                                     return height == 0.;
+                                                 })
+                           : map.surfaceHeight.values == offsets;
 }
 
 [[nodiscard]] inline bool matchesPlanetGeometry(const simulation::planet::PlanetState& planet,
@@ -38,7 +50,7 @@ namespace derivean::application {
            (map.hydrostaticProfile ? render::world::hasHydrostaticLayers(map)
                                    : !map.hydrostatics && render::world::isEmptyPlanetSurfaceMapLayer(map.gravity) &&
                                          render::world::isEmptyPlanetSurfaceMapLayer(map.pressure)) &&
-           render::world::coversPlanetGrid(map.cellArea, *map.grid) &&
+           matchesSurfaceHeight(map) && render::world::coversPlanetGrid(map.cellArea, *map.grid) &&
            render::world::coversPlanetGrid(map.cellVolume, *map.grid) &&
            render::world::coversPlanetGrid(map.material, *map.grid) && !map.materialLegend.empty() &&
            std::ranges::all_of(render::world::materialQuantities, [&](const auto& quantity) {

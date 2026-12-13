@@ -44,11 +44,12 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
     setElementVisibility("surface-map-scale", navigationOpen && layer);
     const bool showsDepth = navigationOpen && render::world::usesVolumeDepth(mode) && layer;
+    const bool showsHeight = navigationOpen && mode == Mode::SurfaceHeight && layer;
     const bool showsProfile = showsDepth && render::world::isHydrostaticLayer(mode);
     const bool showsDeviation = showsDepth && mode == Mode::EnergyDeviation;
     const bool showsSilicate = showsDepth && render::world::isSilicateLayer(mode);
     const bool showsMantle = showsDepth && render::world::isMantleLayer(mode);
-    const bool shortLegend = showsProfile || showsDeviation || showsSilicate || showsMantle;
+    const bool shortLegend = showsHeight || showsProfile || showsDeviation || showsSilicate || showsMantle;
     const bool showsVoxel = showsDepth && !shortLegend;
     if (auto* header = document.GetElementById("surface-hud")) {
         header->SetClass("has-short-legend", shortLegend);
@@ -62,8 +63,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("mantle-depth-hint", hint);
     if (hint) {
         const auto* instruction = !showsDepth ? "Select Material and a silicate depth to see mantle flow and mixing."
-                                  : map.volumeDepthMeters <= 0. ? "Move inward for mantle flow and mixing."
-                                                                : "Move outward for mantle flow and mixing.";
+                                  : map.volumeDepthMeters <= -map.surfaceHeight.maximum
+                                      ? "Move inward for mantle flow and mixing."
+                                      : "Move outward for mantle flow and mixing.";
         setDocumentElementText(document, "mantle-depth-hint", instruction);
     }
     setElementVisibility("hydrostatic-reading", showsProfile);
@@ -110,7 +112,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             setDocumentElementText(document, "surface-map-scale-title", selector.legendTitle);
         }
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
-            if (render::world::usesVolumeDepth(selector.overlayMode)) {
+            if (render::world::usesVolumeDepth(selector.overlayMode) || selector.overlayMode == Mode::SurfaceHeight) {
                 const bool available = render::world::selectPlanetSurfaceMapLayer(map, selector.overlayMode) != nullptr;
                 button->SetProperty("display", available ? "block" : "none");
             }
@@ -136,9 +138,10 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             other + " · Reference density " + formatDensity(sample.referenceDensityKilogramsPerCubicMeter);
         setDocumentElementText(document, "hydrostatic-reading", summary.c_str());
     }
-    if (showsDepth) {
-        const auto depth =
-            std::format("{} {} m", map.volumeDepthMeters < 0. ? "Height" : "Depth", std::abs(map.volumeDepthMeters));
+    if (showsDepth || showsHeight) {
+        const auto depth = showsHeight ? "Blue below · Red above"
+                                       : std::format("{} {} m", map.volumeDepthMeters < 0. ? "Height" : "Depth",
+                                                     std::abs(map.volumeDepthMeters));
         setDocumentElementText(document, "surface-map-range", depth.c_str());
         setDocumentElementText(document, "surface-map-minimum",
                                showRamp ? formatCellValue(mode, lowerBound).c_str() : "");
@@ -158,8 +161,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setDocumentElementText(document, "surface-map-here", selectedCellLabel(map, *layer, mode, localCellIndex).c_str());
 
     if (auto* ramp = document.GetElementById("surface-map-ramp")) {
-        ramp->SetClass("is-diverging", showsDeviation || showsMantle);
-        const auto zero = showsMantle || (showsDeviation && showRamp) ? formatCellValue(mode, 0.) : std::string{};
+        const bool diverging = showsHeight || showsDeviation || showsMantle;
+        ramp->SetClass("is-diverging", diverging);
+        const auto zero = diverging && showRamp ? formatCellValue(mode, 0.) : std::string{};
         setDocumentElementText(document, "surface-map-zero", zero.c_str());
         ramp->SetProperty("display", showRamp ? "flex" : "none");
         if (!showRamp) {

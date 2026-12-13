@@ -23,6 +23,7 @@ namespace derivean::render::world {
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
         return {0.0, maximum};
+    case Mode::SurfaceHeight:
     case Mode::MantleFlow:
     case Mode::MixingHeat: {
         const double extent = std::max(std::abs(minimum), std::abs(maximum));
@@ -92,6 +93,7 @@ namespace derivean::render::world {
     };
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::SurfaceHeight:
     case Mode::MantleFlow:
     case Mode::MixingHeat:
     case Mode::EnergyDeviation:

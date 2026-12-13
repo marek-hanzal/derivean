@@ -123,6 +123,7 @@ std::vector<VolumeReading> readMaterialSlice(const world::MaterialInventory& inv
             return {};
         }
         const auto owner = world::displacedOwner(inventory, world::baseVolume(sample->address), radiusMeters);
+        readings[cell].ownerRadialIndex = owner.root[2];
         readings[cell].volumeCubicMeters = sample->volumeCubicMeters;
         const double ownerVolume =
             owner == sample->address ? sample->volumeCubicMeters : world::volumeCubicMeters(grid, owner);

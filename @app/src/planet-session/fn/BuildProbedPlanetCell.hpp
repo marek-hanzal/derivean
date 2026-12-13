@@ -8,6 +8,7 @@
 #include "planet/schema/PlanetState.hpp"
 #include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
 #include "time/schema/SimulationClock.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-grid/schema/WorldGrid.hpp"
 
@@ -36,6 +37,14 @@ namespace derivean::application {
         gridCellIndex >= planet.incidentSolarIrradianceWattsPerSquareMeter.size()) {
         return {};
     }
+    if (!planet.materials || !planet.materials->inventory || planet.materials->inventory->grid != planet.grid) {
+        return {};
+    }
+    const auto& inventory = *planet.materials->inventory;
+    if (!inventory.surfaceDisplacementsMeters.empty() &&
+        inventory.surfaceDisplacementsMeters.size() != grid.totalCellCount) {
+        return {};
+    }
     const double area = grid.cellAreasSquareMeters[gridCellIndex];
     const auto geographicCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(sphereDirection);
     const bool hasCalendar = simulation::chronology::isPlanetGenerationComplete(planet.clock);
@@ -50,6 +59,7 @@ namespace derivean::application {
         .unitDirection = normalizedDirection,
         .gridCellIndex = gridCellIndex,
         .gridTotalCellCount = grid.totalCellCount,
+        .surfaceHeightMeters = world::surfaceDisplacementMeters(inventory, gridCellIndex),
         .gridCellAreaSquareKilometers = area * 1.0e-6,
         .incidentSolarIrradianceWattsPerSquareMeter = planet.incidentSolarIrradianceWattsPerSquareMeter[gridCellIndex],
         .incidentSolarEnergyJoulesPerSquareMeter = readIncidentSolarEnergyJoulesPerSquareMeter(planet, gridCellIndex),

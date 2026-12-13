@@ -6,6 +6,7 @@
 #include "planet-surface-map/fn/BuildMantleLayers.hpp"
 #include "planet-surface-map/fn/BuildMaterialLayers.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 #include <utility>
@@ -62,11 +63,13 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
             slice.cellVolume.values.push_back(point.volumeCubicMeters);
         }
         buildMaterialLayers(slice, readings);
+        if (map.mantleFlow && !buildMantleLayers(slice, *map.grid, *map.mantleFlow, readings)) {
+            return false;
+        }
+    } else if (map.mantleFlow) {
+        return false;
     } else {
         slice.cellVolume.values = ::derivean::world::sampleVolumeSlice(*map.grid, depthMeters);
-    }
-    if (map.mantleFlow && !buildMantleLayers(slice, *map.grid, *map.mantleFlow, depthMeters)) {
-        return false;
     }
     colorPlanetSurfaceMapLayer(slice.cellVolume, engine::camera::OrbitalDiagnosticOverlayMode::CellVolume);
     if (slice.cellVolume.values.size() != map.grid->totalCellCount) {
@@ -78,6 +81,7 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     for (const auto& quantity : materialQuantities) {
         map.*quantity.layer = std::move(slice.*quantity.layer);
     }
+    map.mantleLayerIndices = std::move(slice.mantleLayerIndices);
     map.radialVelocity = std::move(slice.radialVelocity);
     map.mixingHeat = std::move(slice.mixingHeat);
     map.meltingInterval = slice.meltingInterval;
@@ -112,6 +116,18 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
         .solarEnergy = {},
     };
     if (surfaceMap.grid) {
+        if (surfaceMap.inventory) {
+            const auto& stock = *surfaceMap.inventory;
+            if (stock.grid != surfaceMap.grid || !::derivean::world::validSurfaceDisplacements(stock)) {
+                return {};
+            }
+            auto& height = surfaceMap.surfaceHeight;
+            height.values = stock.surfaceDisplacementsMeters;
+            if (height.values.empty()) {
+                height.values.resize(surfaceMap.grid->totalCellCount);
+            }
+            colorPlanetSurfaceMapLayer(height, engine::camera::OrbitalDiagnosticOverlayMode::SurfaceHeight);
+        }
         if (!setVolumeDepth(surfaceMap, depthMeters)) {
             return {};
         }

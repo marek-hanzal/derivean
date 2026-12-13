@@ -6,6 +6,7 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "silicate-sample/fn/SampleSilicate.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
 
@@ -90,7 +91,12 @@ inline bool verifyThermalTick() {
         const auto& before = original.portions.front();
         const auto& after = current.portions.front();
         const auto& reading = probe->material;
-        if (before.identifier != after.identifier || before.balance.mass != after.balance.mass ||
+        const double height = world::surfaceDisplacementMeters(*map.inventory, cell);
+        const auto support =
+            sample->volumeCubicMeters + world::surfaceVolumeChangeCubicMeters(*map.inventory, sample->address);
+        const auto density = world::massKilograms(after.balance) / support;
+        if (before.identifier != after.identifier || probe->surfaceHeightMeters != height ||
+            map.surfaceHeight.values.at(cell) != height || reading.densityKilogramsPerCubicMeter != density ||
             before.balance.internalEnergy <= after.balance.internalEnergy ||
             temperature <= thermal->temperatureKelvin || reading.specificInternalEnergyJoulesPerKilogram != energy ||
             reading.specificEnergyDeviationJoulesPerKilogram != specificEnergyDeviation(*reading.identity, *energy) ||
@@ -98,7 +104,7 @@ inline bool verifyThermalTick() {
             reading.silicate->temperatureKelvin != thermal->temperatureKelvin) {
             std::fprintf(stderr,
                          "[thermal-tick] Cell %zu at %.5f m, previous %.17g K, map %.17g K, expected %.17g K, "
-                         "map %.17g J/kg, expected %.17g J/kg and unchanged rock mass and identifier\n",
+                         "map %.17g J/kg, expected %.17g J/kg and matching height, density and stock identifier\n",
                          cell, depth, temperature, reading.silicate->temperatureKelvin, thermal->temperatureKelvin,
                          map.specificInternalEnergy.values.at(cell), *energy);
             return false;
@@ -144,6 +150,8 @@ inline bool verifyLiveThermalBatch(PlanetSurfaceSessionState& session, std::uint
     const auto actual = world::materialAt(*map.inventory, sample->address);
     return expected.portions.size() == 1 && actual.portions.size() == 1 &&
            expected.portions.front().balance.internalEnergy == actual.portions.front().balance.internalEnergy &&
+           expected.portions.front().balance.mass == actual.portions.front().balance.mass &&
+           world::surfaceDisplacementMeters(*direct->materials->inventory, cell) == map.surfaceHeight.values.at(cell) &&
            world::specificInternalEnergyJoulesPerKilogram(expected) == map.specificInternalEnergy.values.at(cell);
 }
 

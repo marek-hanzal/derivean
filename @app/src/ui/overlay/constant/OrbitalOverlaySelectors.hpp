@@ -10,7 +10,8 @@ namespace derivean::application::ui {
 inline constexpr auto orbitalOverlaySelectors = [] {
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
     return std::to_array<OrbitalOverlaySelector>({
-        {"overlay-natural-surface", NaturalSurface, "Reference sphere", ""},
+        {"overlay-natural-surface", NaturalSurface, "Surface", "", true},
+        {"overlay-surface-height", SurfaceHeight, "Surface height", "Height from reference sphere", true},
         {"overlay-solar-irradiance", SolarIrradiance, "Solar irradiance", "Unobstructed solar irradiance"},
         {"overlay-solar-energy", SolarEnergy, "Solar energy · last step", "Unobstructed solar energy"},
         {"overlay-cell-area", CellArea, "Cell area", "Surface cell area", true},

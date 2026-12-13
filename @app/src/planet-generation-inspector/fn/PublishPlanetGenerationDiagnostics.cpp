@@ -126,6 +126,7 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     const auto energy = cell.incidentSolarEnergyJoulesPerSquareMeter;
     setDocumentElementText(document, "probe-solar-energy", energy ? formatSolarEnergy(*energy).c_str() : "Unavailable");
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
+    setDocumentElementText(document, "probe-surface-height", formatSurfaceHeight(cell.surfaceHeightMeters).c_str());
     setDocumentElementText(document, "probe-cell-depth", std::format("{} m", cell.volumeDepthMeters).c_str());
     const auto& material = cell.material;
     setDocumentElementText(document, "probe-material", materialLabel(material.state, material.identity).c_str());

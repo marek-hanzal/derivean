@@ -59,6 +59,8 @@ namespace derivean::render::world {
     switch (mode) {
     case Mode::NaturalSurface:
         return nullptr;
+    case Mode::SurfaceHeight:
+        return map.inventory && map.inventory->grid == map.grid ? &map.surfaceHeight : nullptr;
     case Mode::CellArea:
         return &map.cellArea;
     case Mode::CellVolume:
@@ -96,9 +98,26 @@ namespace derivean::render::world {
            matches(map.pressure, selected.pressurePascals);
 }
 
+// Only the rock/void boundary changes the radial extent of the mantle. A slice can
+// cross both states. The outer owner includes the boundary, as in displacedOwner.
+[[nodiscard]] inline bool intersectsMantle(const PlanetSurfaceMap& map, double depthMeters) {
+    if (!map.grid || map.grid->cellDirections.empty() || !std::isfinite(depthMeters)) {
+        return false;
+    }
+    const double highest = map.surfaceHeight.maximum;
+    if (highest == 0.) {
+        return engine::mantleLayerOffset(*map.grid, depthMeters).has_value();
+    }
+    const double radius = map.grid->planetRadiusMeters;
+    const auto sample = ::derivean::world::sampleVolume(*map.grid, {}, map.grid->cellDirections.front(), depthMeters);
+    return sample && sample->address.block != ::derivean::world::centerBlock &&
+           sample->address.root[2] >= map.grid->transitionIntervals && radius - depthMeters < radius + highest;
+}
+
 [[nodiscard]] inline bool hasMantleLayers(const PlanetSurfaceMap& map) noexcept {
     return map.grid && map.mantleFlow && engine::coversMantleGrid(*map.mantleFlow, *map.grid) &&
-           hasHydrostaticLayers(map) && map.meltingInterval && !map.temperature.hasUndefinedValues &&
+           hasHydrostaticLayers(map) && map.meltingInterval &&
+           map.mantleLayerIndices.size() == map.grid->totalCellCount &&
            map.mixingHeat.durationSeconds == map.mantleFlow->durationSeconds &&
            coversPlanetGrid(map.radialVelocity, *map.grid) && coversPlanetGrid(map.mixingHeat, *map.grid);
 }

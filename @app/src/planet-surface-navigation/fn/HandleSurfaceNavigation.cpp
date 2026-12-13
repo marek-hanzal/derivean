@@ -3,7 +3,7 @@
 #include "input/orbit/fn/OrbitalPointerControls.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
-#include "surface-destination/fn/SurfaceDestination.hpp"
+#include "planet-surface-navigation/fn/PickMapDestination.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <SDL3/SDL_timer.h>
@@ -62,7 +62,7 @@ void setSurfaceNavigationOpen(bool opened, SDL_Window* window, SurfaceNavigation
 bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const input::DesktopViewport& viewport,
                              ui::DiagnosticHud& inspector, SurfaceNavigation& navigation, PlanetSurfaceInput& controls,
                              engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                             bool allowRelocation) {
+                             bool allowRelocation, const world::MaterialInventory* inventory) {
     using namespace engine::surfaceExplorer;
     const float aspectRatio = input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight);
     const bool globeExitLocked = navigation.opened && isGlobeExitLocked(navigation.sessionStage);
@@ -136,9 +136,9 @@ bool handleSurfaceNavigation(const SDL_Event& event, SDL_Window* window, const i
         const bool overControl = inspector.processMouseButtonUp(event.button.x, event.button.y, 0);
         if (!navigation.dragged && !overControl && navigation.sessionStage != PlanetSessionStage::Generating) {
             const glm::vec2 clickPositionPixels{event.button.x, event.button.y};
-            const auto destination = pickSurfaceDestination(
+            const auto destination = pickMapDestination(
                 navigation.camera, {clickPositionPixels.x / windowWidth, clickPositionPixels.y / windowHeight},
-                aspectRatio);
+                aspectRatio, inventory);
             if (destination) {
                 const std::uint64_t clickTimestampNanoseconds =
                     event.button.timestamp == 0U ? SDL_GetTicksNS() : event.button.timestamp;

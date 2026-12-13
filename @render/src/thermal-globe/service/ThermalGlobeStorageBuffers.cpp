@@ -4,6 +4,7 @@
 #include "thermal-globe/fn/ResizableStorageBufferOperations.hpp"
 #include "world-grid/constant/Resolution.hpp"
 
+#include <algorithm>
 #include <glm/vec4.hpp>
 #include <utility>
 
@@ -39,8 +40,7 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
 
     // A reference sphere still needs a bound fragment buffer before any layer is selected.
     const glm::vec4 fallbackVisual{};
-    if (!stageResizableStorageBufferUpload(graphicsDeviceHandle_, cellVisuals_, &fallbackVisual, sizeof(fallbackVisual),
-                                           false)) {
+    if (!stageResizableStorageBufferUpload(graphicsDeviceHandle_, cellVisuals_, {&fallbackVisual, 1}, {}, false)) {
         release();
         return false;
     }
@@ -77,10 +77,18 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         return SDL_SetError("Invalid cubed-sphere grid dimensions");
     }
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    if (mapMode == Mode::NaturalSurface) {
-        return true;
+    const auto& height = regionalMap->surfaceHeight;
+    const bool displaced = height.minimum != 0. || height.maximum != 0.;
+    if ((regionalMap->inventory || displaced) && !selectPlanetSurfaceMapLayer(*regionalMap, Mode::SurfaceHeight)) {
+        return SDL_SetError("The displaced globe requires one height per cell");
     }
     const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
+    if (mapMode == Mode::NaturalSurface) {
+        if (!displaced) {
+            return true;
+        }
+        layer = selectPlanetSurfaceMapLayer(*regionalMap, Mode::SurfaceHeight);
+    }
     if (layer == nullptr) {
         return SDL_SetError("The selected globe layer must cover the entire grid");
     }
@@ -89,8 +97,8 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         (!isMantleLayer(mapMode) || uploadedMantleFlow_.lock() == regionalMap->mantleFlow) &&
         (!requiresHydrostaticProfile(mapMode) ||
          uploadedHydrostaticProfile_.lock() == regionalMap->hydrostaticProfile) &&
-        (!usesVolumeDepth(mapMode) || (uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters &&
-                                       uploadedInventory_.lock() == regionalMap->inventory))) {
+        uploadedInventory_.lock() == regionalMap->inventory &&
+        (!usesVolumeDepth(mapMode) || uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters)) {
         return true;
     }
 
@@ -98,9 +106,13 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     // command must invalidate even the previously committed cache key.
     uploadedGrid_.reset();
     static_assert(sizeof(glm::vec4) == 16U);
-    const auto colorBytes = static_cast<std::uint32_t>(layer->colors.size() * sizeof(glm::vec4));
-    if (!stageResizableStorageBufferUpload(graphicsDeviceHandle_, cellVisuals_, layer->colors.data(), colorBytes,
-                                           true)) {
+    std::span<const double> heightsMeters;
+    if (displaced) {
+        heightsMeters = height.values;
+    }
+    const auto colorBytes =
+        static_cast<std::uint32_t>(std::max(layer->colors.size(), heightsMeters.size()) * sizeof(glm::vec4));
+    if (!stageResizableStorageBufferUpload(graphicsDeviceHandle_, cellVisuals_, layer->colors, heightsMeters, true)) {
         return false;
     }
     auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);

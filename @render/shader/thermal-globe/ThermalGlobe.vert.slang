@@ -10,10 +10,9 @@ ConstantBuffer<ThermalGlobeUniforms> uniforms;
 ThermalGlobeVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     static const float2 triangleCoordinates[3] = {float2(-1, -1), float2(3, -1), float2(-1, 3)};
     const float2 clipCoordinates = triangleCoordinates[vertexIdentifier];
-    const float4 worldPoint = mul(uniforms.inverseViewProjection, float4(clipCoordinates, 1.0, 1.0));
     ThermalGlobeVertexOutput output;
     output.clipPosition = float4(clipCoordinates, 0.0, 1.0);
-    output.worldRay = worldPoint.xyz / worldPoint.w - uniforms.cameraPositionAndRadius.xyz;
+    output.worldRay = mul(uniforms.clipToRay, float4(clipCoordinates, 1.0, 0.0)).xyz;
     output.clipCoordinates = clipCoordinates;
     return output;
 }
