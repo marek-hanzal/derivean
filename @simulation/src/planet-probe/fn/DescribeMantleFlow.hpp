@@ -43,6 +43,7 @@ namespace derivean::simulation::planet {
     std::array<std::string, 6> transferredEnergy{};
     std::array<std::string, 4> transferredSurface{};
     std::array<std::string, 4> transferredBasal{};
+    std::array<std::string, 4> transferredSheet{};
     auto neighbors = nlohmann::json::array();
     world::QuantityCount massGain{};
     world::QuantityCount energyGain{};
@@ -52,6 +53,7 @@ namespace derivean::simulation::planet {
         if (side < 4) {
             const auto edge = network.edgeBySide.at(cell)[side];
             face = layer * edges + edge;
+            transferredSheet[side] = world::encodeCount(layer + 1 == layers ? relief->outwardSheetMassCounts[side] : 0);
             transferredSurface[side] =
                 world::encodeCount(layer + 1 == layers ? relief->outwardSurfaceMassCounts[side] : 0);
             transferredBasal[side] = world::encodeCount(layer + 2 == layers ? relief->outwardBasalMassCounts[side] : 0);
@@ -101,6 +103,7 @@ namespace derivean::simulation::planet {
             {"outwardMassKilograms", outwardMass},
             {"outwardMassCounts", transferredMass},
             {"outwardSurfaceMassCounts", transferredSurface},
+            {"outwardSheetMassCounts", transferredSheet},
             {"outwardBasalMassCounts", transferredBasal},
             {"outwardAdvectedEnergyCounts", transferredEnergy},
             {"massGainCounts", world::encodeCount(massGain)},

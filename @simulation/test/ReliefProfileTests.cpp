@@ -54,7 +54,11 @@ void checkProbe(int& failures, const planet::PlanetMaterials& materials, std::ui
     const auto& bottom = lower.at("mantleFlow");
     requireSimulationCondition(
         failures,
-        change.at("surfaceMassGainCounts") == world::encodeCount(surfaceGain) &&
+        change.at("openingDynamicSupportMeters") == -2.75 &&
+            change.at("sheetMassGainCounts") == world::encodeCount(surfaceGain / 3) &&
+            top.at("outwardSheetMassCounts").at(side) == world::encodeCount(-surfaceGain / 3) &&
+            bottom.at("outwardSheetMassCounts").at(side) == world::encodeCount(0) &&
+            change.at("surfaceMassGainCounts") == world::encodeCount(surfaceGain) &&
             change.at("basalMassGainCounts") == world::encodeCount(basalGain) &&
             change.at("massFractionBits") == world::massFractionBits &&
             top.at("massGainCounts") == change.at("surfaceMassGainCounts") &&
@@ -105,6 +109,8 @@ int runReliefProfileTests() {
     flow->motions = std::make_shared<std::vector<planet::MantleMotion>>(4 * width);
     flow->outwardHeatCounts.resize(4 * width);
     flow->transfers.resize(network->faces.size());
+    flow->sheetTransfers.resize(edges);
+    flow->openingDynamicSupportMeters.resize(width, -2.75);
     flow->surfaceTransfers.resize(edges);
     flow->basalTransfers.resize(edges);
     flow->openingHeightsMeters.resize(width);
@@ -125,6 +131,7 @@ int runReliefProfileTests() {
     // Keep distinct low bits below the spacing of the floating point projections.
     const auto surfaceGain = counts(surfaceDepth * area * network->densityKilogramsPerCubicMeter) + 3;
     const auto basalGain = counts(basalDepth * area * network->basalDensityKilogramsPerCubicMeter) - 5;
+    flow->sheetTransfers[index] = -surfaceGain / 3;
     flow->surfaceTransfers[index] = -surfaceGain;
     flow->basalTransfers[index] = -basalGain;
     constexpr world::QuantityCount loop = 17;

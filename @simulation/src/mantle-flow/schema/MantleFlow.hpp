@@ -41,6 +41,7 @@ struct MantleFlow {
     std::vector<world::QuantityCount> surfaceTransfers;
     std::vector<double> openingBasalDisplacementsMeters;
     std::vector<double> openingHeightsMeters;
+    std::vector<double> openingDynamicSupportMeters;
     std::shared_ptr<const std::vector<double>> conductanceWattsPerKelvin;
     std::shared_ptr<const FaultState> openingFaults;
     std::shared_ptr<const FaultState> faults;

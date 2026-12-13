@@ -39,6 +39,11 @@ namespace derivean::simulation::planet {
         columns.energyCounts[index] = updated.internalEnergy;
     }
     if (flow) {
+        flow->openingDynamicSupportMeters.resize(grid.totalCellCount);
+        for (std::size_t cell = 0; cell < grid.totalCellCount; ++cell) {
+            flow->openingDynamicSupportMeters[cell] =
+                columns.heightMeters[cell] - workspace.plate.exchange[cell].excessHeadMeters;
+        }
         flow->openingHeightsMeters = columns.heightMeters;
         flow->openingBasalDisplacementsMeters = columns.basalDisplacementsMeters;
     }

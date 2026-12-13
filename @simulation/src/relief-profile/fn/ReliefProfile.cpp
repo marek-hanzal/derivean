@@ -57,10 +57,12 @@ std::optional<ReliefChange> reliefChange(const IsostaticProfile& reference, cons
                         .openingSurfaceHeightMeters = openingHeight,
                         .openingBasalDisplacementMeters = openingBase,
                         .openingPressureAnomalyPascals = *openingPressure,
+                        .openingDynamicSupportMeters = flow.openingDynamicSupportMeters[cell],
                         .surfaceMassGainKilograms = surfaceGain,
                         .basalMassGainKilograms = basalGain,
                         .surfaceHeightGainMeters = *surfaceRise,
                         .compensationHeightGainMeters = *basalRise,
+                        .sheetMassGainCounts = transfers->sheetMassGainCounts,
                         .surfaceMassGainCounts = transfers->surfaceMassGainCounts,
                         .basalMassGainCounts = transfers->basalMassGainCounts};
 }

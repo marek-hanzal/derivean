@@ -9,11 +9,14 @@ struct ReliefChange {
     double openingSurfaceHeightMeters{};
     double openingBasalDisplacementMeters{};
     double openingPressureAnomalyPascals{};
+    double openingDynamicSupportMeters{};
     double surfaceMassGainKilograms{};
     double basalMassGainKilograms{};
     // Attribute the simultaneous change to upper stock at the opening base, then movement of that base.
     double surfaceHeightGainMeters{};
     double compensationHeightGainMeters{};
+    // A component of the surface gain, already subtracted from the basal gain.
+    world::QuantityCount sheetMassGainCounts{};
     world::QuantityCount surfaceMassGainCounts{};
     world::QuantityCount basalMassGainCounts{};
 };

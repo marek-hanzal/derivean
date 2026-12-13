@@ -23,6 +23,8 @@ namespace derivean::simulation::planet {
                             {"openingSurfaceHeightMeters", change.openingSurfaceHeightMeters},
                             {"openingBasalDisplacementMeters", change.openingBasalDisplacementMeters},
                             {"openingPressureAnomalyPascals", change.openingPressureAnomalyPascals},
+                            {"openingDynamicSupportMeters", change.openingDynamicSupportMeters},
+                            {"sheetMassGainCounts", world::encodeCount(change.sheetMassGainCounts)},
                             {"surfaceMassGainKilograms", change.surfaceMassGainKilograms},
                             {"basalMassGainKilograms", change.basalMassGainKilograms},
                             {"surfaceHeightGainMeters", change.surfaceHeightGainMeters},

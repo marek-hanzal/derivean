@@ -86,9 +86,14 @@ namespace derivean::simulation::planet {
     const double ownerVolumeCubicMeters = world::volumeCubicMeters(*inventory.grid, view.owner) +
                                           world::surfaceVolumeChangeCubicMeters(inventory, view.owner);
     profile["ownerVolumeCubicMeters"] = ownerVolumeCubicMeters;
-    profile["scope"] = view.owner != world::baseVolume(address) ? "displaced-surface"
-                       : view.owner == address                  ? "volume"
-                                                                : "containing-volume";
+    const auto root = world::baseVolume(address);
+    if (view.owner == root) {
+        profile["scope"] = view.owner == address ? "volume" : "containing-volume";
+    } else {
+        const auto& grid = *inventory.grid;
+        profile["scope"] = world::surfaceSide(grid, root) == world::surfaceSide(grid, view.owner) ? "displaced-base"
+                                                                                                  : "displaced-surface";
+    }
     double massKilograms = 0.;
     auto portions = nlohmann::json::array();
     for (std::size_t portionIndex = 0; portionIndex < view.portions.size(); ++portionIndex) {

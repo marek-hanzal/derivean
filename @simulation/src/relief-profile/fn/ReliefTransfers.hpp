@@ -16,10 +16,12 @@ namespace derivean::simulation::planet {
                                                                     std::uint32_t cell) {
     const auto edges = network.edges.size();
     if (cell >= width || network.edgeBySide.size() != width || edges != 2 * width ||
-        flow.surfaceTransfers.size() != edges || flow.basalTransfers.size() != edges ||
-        flow.openingHeightsMeters.size() != width || flow.openingBasalDisplacementsMeters.size() != width ||
-        !std::isfinite(flow.openingHeightsMeters[cell]) || !std::isfinite(flow.openingBasalDisplacementsMeters[cell]) ||
-        !(flow.durationSeconds > 0.) || !std::isfinite(flow.durationSeconds)) {
+        flow.sheetTransfers.size() != edges || flow.surfaceTransfers.size() != edges ||
+        flow.basalTransfers.size() != edges || flow.openingDynamicSupportMeters.size() != width ||
+        !std::isfinite(flow.openingDynamicSupportMeters[cell]) || flow.openingHeightsMeters.size() != width ||
+        flow.openingBasalDisplacementsMeters.size() != width || !std::isfinite(flow.openingHeightsMeters[cell]) ||
+        !std::isfinite(flow.openingBasalDisplacementsMeters[cell]) || !(flow.durationSeconds > 0.) ||
+        !std::isfinite(flow.durationSeconds)) {
         return {};
     }
     ReliefTransfers result;
@@ -46,7 +48,8 @@ namespace derivean::simulation::planet {
             }
             return !__builtin_sub_overflow(gain, outward, &gain);
         };
-        if (!collect(flow.surfaceTransfers[index], result.outwardSurfaceMassCounts[side],
+        if (!collect(flow.sheetTransfers[index], result.outwardSheetMassCounts[side], result.sheetMassGainCounts) ||
+            !collect(flow.surfaceTransfers[index], result.outwardSurfaceMassCounts[side],
                      result.surfaceMassGainCounts) ||
             !collect(flow.basalTransfers[index], result.outwardBasalMassCounts[side], result.basalMassGainCounts)) {
             return {};
