@@ -3,14 +3,16 @@
 from mcp_client import discover, open_game
 from verify_planet_material_mcp import COOLING_DEPTH_METERS
 from verify_surface_mcp import verify_player_ground, verify_surface_extremes
+from verify_surface_visit_mcp import verify_surface_visits, verify_visit_schema
 from verify_thermal_evolution import (verify_cell_profiles, verify_inventory_evolution, verify_stock_change,
                                       verify_surface_cooling, verify_thermal_budget)
 
 
 def verify_planet_generation_boundary(binary, *, evolve=True):
     with open_game(binary, "--generation-inspector") as client:
-        discover(client)
+        tools = discover(client)
         origin = client.call("game_get_state")
+        verify_visit_schema(client, tools, origin)
         assert origin["generationInspector"] and not origin["running"]
         assert origin["elapsedSeconds"] == 0 and origin["calendar"] is None
         generation_end = origin["generationEndSeconds"]
@@ -96,4 +98,5 @@ def verify_planet_generation_boundary(binary, *, evolve=True):
         assert end["seed"] == "47" and end["elapsedClock"] == direct["elapsedClock"]
         verify_surface_extremes(client, end)
         assert end["calendar"] == direct["calendar"] and end["sun"] == direct["sun"]
+        verify_surface_visits(client)
         print("Direct, clipped and two-part generation, live limit and subsecond solar motion passed")

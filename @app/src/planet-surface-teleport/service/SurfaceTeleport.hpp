@@ -20,6 +20,11 @@ class SurfaceTeleport {
                                 const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                 std::uint64_t worldRunIdentifier = 0U, std::uint64_t reliefRevision = 0U) noexcept;
     void request();
+
+    [[nodiscard]] bool pending() const noexcept {
+        return awaitingDestination_;
+    }
+
     void cancel() noexcept;
     [[nodiscard]] bool applyCompleted(engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                       std::uint64_t currentWorldRunIdentifier = 0U,

@@ -4,6 +4,7 @@
 #include "planet-cell-mcp/constant/PlanetCellQueryFieldDescriptors.hpp"
 #include "planet-event-mcp/constant/PlanetEventMcpLimits.hpp"
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
+#include "surface-visit-mcp/fn/VisitSurfaceMcp.hpp"
 #include "world-grid/constant/Resolution.hpp"
 
 #include <cstdint>
@@ -72,6 +73,17 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                                 {{"worldRunIdentifier", {{"type", "integer"}, {"minimum", 1}}},
                                  {"snapshotRevision", {{"type", "integer"}, {"minimum", 1}}}},
                                 {"worldRunIdentifier", "snapshotRevision"}));
+    }
+    if (tools.visitSurface) {
+        definitions.push_back(buildToolDefinition(
+            "game_visit_surface",
+            "In --generation-inspector after generation, move the player from the current site to an exact "
+            "geographic point on the occupied voxel ground and enter 3D without advancing time. "
+            "Pause and wait for ready and player.stopped. Use the identifiers from game_get_state. "
+            "Returns the resulting state. Loading a checkpoint starts the player at the default spawn.",
+            surfaceVisitProperties(),
+            {"worldRunIdentifier", "snapshotRevision", "latitudeDegrees", "longitudeDegrees", "yawDegrees",
+             "pitchDegrees"}));
     }
     if (tools.setView) {
         definitions.push_back(buildToolDefinition(
