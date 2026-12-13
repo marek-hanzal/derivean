@@ -38,6 +38,8 @@ int runMantleTransportTests();
 int runBasalBoundaryTests();
 int runBasalSupportTests();
 int runIsostasyTests();
+int runReliefProfileTests();
+int runReliefArchiveTests();
 int runBasalSettlementTests();
 int runSilicateStrengthTests();
 int runFractureSectionTests();
@@ -101,6 +103,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "basalBoundary", .core = runBasalBoundaryTests},
     {.name = "basalSupport", .core = runBasalSupportTests},
     {.name = "isostasy", .core = runIsostasyTests},
+    {.name = "reliefProfile", .core = runReliefProfileTests, .integration = runReliefArchiveTests},
     {.name = "basalSettlement", .core = runBasalSettlementTests},
     {.name = "silicateStrength", .core = runSilicateStrengthTests},
     {.name = "fractureSection", .core = runFractureSectionTests},
