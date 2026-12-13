@@ -33,6 +33,40 @@ void setEnergy(world::MaterialInventory& inventory, std::uint32_t cell, std::uin
     balance.internalEnergy = (balance.mass / (world::UnsignedCount{1} << difference)) * joulesPerKilogram;
 }
 
+// Reference for the in-plane resultant in docs/architecture.md. Integrate Seager (1–2)
+// with M(r) = A + B*r³ for the two-density sphere. In each stock take the minimum
+// contact area through its outer face, then sum the local Maxwell response at equal
+// depth midpoints using Bower (14–15), Foley (5) and Head (Table 1). Refining
+// 32768 to 131072 strips per stock changes these lengths by < 0.000012 m.
+// Allow 1 mm for quadrature and 1 micrometre for rounding analytic lengths.
+constexpr double integralToleranceMeters = 1.e-3;
+constexpr double analyticToleranceMeters = 1.e-6;
+
+void checkPressure(int& failures, world::MaterialInventory inventory, planet::HydrostaticProfile profile) {
+    setEnergy(inventory, 0, 3, 450000);
+    requireSimulationNear(failures, "450 K, 0 to 4.33247 GPa, 100000 Julian years",
+                          shellThicknessMeters(inventory, profile, 0).value(), 52136.8787776, integralToleranceMeters,
+                          "m");
+
+    setEnergy(inventory, 0, 3, 700000);
+    requireSimulationNear(failures, "Reheat to 700 K at the same pressure, still fully solid after 100000 Julian years",
+                          shellThicknessMeters(inventory, profile, 0).value(), 6678.2244757, integralToleranceMeters,
+                          "m");
+    setEnergy(inventory, 0, 3, 450000);
+
+    // Halve density and enclosed mass in the spherical reference alone. The
+    // pressure gradient falls fourfold. A surface-only reading gives 33565.514 m
+    // in both experiments since both surfaces are at zero pressure.
+    for (auto& shell : profile.shells) {
+        shell.referenceDensityKilogramsPerCubicMeter *= 0.5;
+        shell.outerEnclosedMassKilograms *= 0.5;
+        shell.outerPressurePascals *= 0.25;
+    }
+    requireSimulationNear(failures, "450 K, 0 to 1.08312 GPa, 100000 Julian years",
+                          shellThicknessMeters(inventory, profile, 0).value(), 39478.976553, integralToleranceMeters,
+                          "m");
+}
+
 void checkConnectedPath(int& failures, world::MaterialInventory inventory, const planet::HydrostaticProfile& profile) {
     const auto& grid = *inventory.grid;
     const auto start = world::surfaceIndex(grid.panelWidth, 0, grid.panelWidth - 1, 4);
@@ -56,28 +90,23 @@ void checkConnectedPath(int& failures, world::MaterialInventory inventory, const
             shellThicknessMeters(inventory, profile, neighbor) == thickness &&
             std::ranges::count(map, 0.) == grid.totalCellCount - 2 && before == stock(inventory, start, 3).balance,
         "Only two cooled columns support rock, identical across the seam with unchanged counts");
-    // Integrate Seager (1–2) with M(r)=A+B*r³. At the two outer faces the
-    // pressures are 0 and 4.33247014072 GPa. Bower (14–15), Foley (5) and
-    // Head (7) give the retained fractions below. Allow a micrometre for
-    // rounding separate closed-form calculations through logs and powers.
-    constexpr double toleranceMeters = 1.e-6;
-    constexpr double expected = 99546.875 * 0.3371829989706805 + 298640.625 * 0.10274506451523646;
-    requireSimulationNear(failures, "450/750 K over 4 MJ/kg melt, 100000 Julian years", thickness, expected,
-                          toleranceMeters, "m");
+    requireSimulationNear(failures, "450/750 K over 4 MJ/kg melt, 100000 Julian years", thickness, 132307.5158938,
+                          integralToleranceMeters, "m");
     requireSimulationNear(failures, "Instantaneous response stops at 398187.5 m",
-                          shellThicknessMeters(inventory, profile, start, 0.).value(), 398187.5, toleranceMeters, "m");
-    requireSimulationNear(failures, "Ten times longer held strain in the same column",
+                          shellThicknessMeters(inventory, profile, start, 0.).value(), 398187.5,
+                          analyticToleranceMeters, "m");
+    requireSimulationNear(failures, "450/750 K at one million Julian years",
                           shellThicknessMeters(inventory, profile, start, 10. * planet::supportDurationSeconds).value(),
-                          1.89100777048, toleranceMeters, "m");
+                          380.1163832, integralToleranceMeters, "m");
 
     setEnergy(inventory, start, 2, 400000);
-    requireSimulationNear(failures, "A stronger second stock still transmits only the surface fraction",
-                          shellThicknessMeters(inventory, profile, start).value(), 398187.5 * 0.3371829989706805,
-                          toleranceMeters, "m");
+    requireSimulationNear(failures, "Cooling the second stock to 400 K increases its own retained stress",
+                          shellThicknessMeters(inventory, profile, start).value(), 293848.5255563,
+                          integralToleranceMeters, "m");
     setEnergy(inventory, start, 1, 400000);
-    requireSimulationNear(failures, "Cooling the only molten stock reconnects the column down to the core",
-                          shellThicknessMeters(inventory, profile, start).value(), 2891000. * 0.3371829989706805,
-                          toleranceMeters, "m");
+    requireSimulationNear(failures, "Cooling the gap to 400 K reconnects the column down to the core",
+                          shellThicknessMeters(inventory, profile, start).value(), 2547370.6323462,
+                          integralToleranceMeters, "m");
     setEnergy(inventory, start, 1, 4000000);
     setEnergy(inventory, start, 3, 4000000);
     requireSimulationCondition(failures,
@@ -93,10 +122,10 @@ void checkConnectedPath(int& failures, world::MaterialInventory inventory, const
     inventory.surfaceDisplacementsMeters[start] = 388.5;
     inventory.surfaceDisplacementsMeters[neighbor] = -19567.25;
     const auto shifted = shellThicknessesMeters(inventory, profile).value();
-    requireSimulationNear(failures, "388.5 m uplift adds material at reference pressure zero", shifted.at(start),
-                          64380.359728255, toleranceMeters, "m");
+    requireSimulationNear(failures, "388.5 m uplift adds material at reference pressure zero",
+                          shifted.at(start) - thickness, 388.5 * 0.3371829989706805, analyticToleranceMeters, "m");
     requireSimulationNear(failures, "19567.25 m depression raises starting pressure in the 450 K stock",
-                          shifted.at(neighbor), 65024.175736785, toleranceMeters, "m");
+                          shifted.at(neighbor), 124778.5584078, integralToleranceMeters, "m");
     requireSimulationCondition(failures,
                                shellThicknessMeters(inventory, profile, start) == shifted.at(start) &&
                                    shellThicknessMeters(inventory, profile, neighbor) == shifted.at(neighbor),
@@ -113,16 +142,50 @@ void checkPartialMelt(int& failures, world::MaterialInventory inventory, const p
     setEnergy(inventory, 0, 3, 1802086);
     requireSimulationCondition(failures, shellThicknessMeters(inventory, profile, 0, 0.) == 0.,
                                "Just above disconnection even the instantaneous response vanishes");
+    inventory.surfaceDisplacementsMeters.resize(inventory.grid->totalCellCount);
+    inventory.surfaceDisplacementsMeters[0] = -19567.25;
+    requireSimulationNear(failures, "At 1802086 J/kg the depressed surface has 0.208374394 contact at zero duration",
+                          shellThicknessMeters(inventory, profile, 0, 0.).value(), 16665.7058962,
+                          analyticToleranceMeters, "m");
+    inventory.surfaceDisplacementsMeters.clear();
+
     setEnergy(inventory, 0, 3, 1800860);
-    // An independent depth scan with the two-density spherical pressure,
-    // Hirschmann Table 2, Nikolaou A4 and the Maxwell law finds an interior
-    // minimum at 800.86 m. At 1/32 and 1/128 m spacing the prefix integrals
-    // give 10.279748265 and 10.279748262 m. Using only the top gives 31.74 m.
-    // Allow 4 mm for the half-metre trapezoids over a total variation <= 1/64.
-    requireSimulationNear(failures, "1.800860 MJ/kg surface at 100 s, internal minimum",
-                          shellThicknessMeters(inventory, profile, 0, 100.).value(), 10.279748262, 0.004, "m");
-    requireSimulationCondition(failures, shellThicknessMeters(inventory, profile, 0) == 0.,
-                               "The same partially molten stock relaxes over 100000 Julian years");
+    // Holding G at the limiting contact area instead of the local area in the
+    // Maxwell exponent gives 292.806 m. Holding the full response gives 31.744 m.
+    requireSimulationNear(failures, "1.800860 MJ/kg at 100 s, locally varying modulus and viscosity",
+                          shellThicknessMeters(inventory, profile, 0, 100.).value(), 280.358855,
+                          integralToleranceMeters, "m");
+    // A residual below 1e-41 m is negligible. Allow four binary64 epsilons over the top stock.
+    requireSimulationNear(failures, "1.800860 MJ/kg at 100000 Julian years, negligible residual support",
+                          shellThicknessMeters(inventory, profile, 0).value(), 7.2e-42,
+                          4. * std::numeric_limits<double>::epsilon() * 99546.875, "m");
+
+    setEnergy(inventory, 0, 3, 1750000);
+    requireSimulationNear(failures, "1.75 MJ/kg at 1000000 s, the surface relaxes while the interior carries shear",
+                          shellThicknessMeters(inventory, profile, 0, 1.e6).value(), 11312.7296227,
+                          integralToleranceMeters, "m");
+
+    // Contact drops again at the next face. At zero duration the integral is
+    // the sum of two rectangles, the second spanning both deeper stocks.
+    setEnergy(inventory, 0, 3, 1550000);
+    setEnergy(inventory, 0, 2, 2100000);
+    setEnergy(inventory, 0, 1, 400000);
+    constexpr double instantaneousMeters =
+        99546.875 * 0.6174403040683241 + (1592750. - 99546.875) * 0.22129746709943676;
+    requireSimulationNear(failures, "1.55/2.1/0.4 MJ/kg, a second partial melt limits the deeper solid",
+                          shellThicknessMeters(inventory, profile, 0, 0.).value(), instantaneousMeters,
+                          analyticToleranceMeters, "m");
+    requireSimulationNear(failures, "1.55/2.1/0.4 MJ/kg, deeper solid still carries shear after 100000 Julian years",
+                          shellThicknessMeters(inventory, profile, 0).value(), 233437.7782785, integralToleranceMeters,
+                          "m");
+
+    for (std::uint32_t layer = 0; layer < 4; ++layer) {
+        setEnergy(inventory, 0, layer, 6000000);
+    }
+    requireSimulationCondition(failures,
+                               shellThicknessMeters(inventory, profile, 0, 0.) == 0. &&
+                                   shellThicknessMeters(inventory, profile, 0) == 0.,
+                               "Fully liquid silicate at 6 MJ/kg has zero instantaneous and held support");
 }
 
 void checkUnavailable(int& failures, world::MaterialInventory inventory, planet::HydrostaticProfile profile) {
@@ -170,6 +233,7 @@ int runShellSupportTests() {
     const auto grid = world::buildWorldGrid(10, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
     const auto inventory = planet::makeInitialInventory(grid, std::nullopt).value();
     const auto profile = planet::deriveHydrostaticProfile(inventory).value();
+    checkPressure(failures, inventory, profile);
     checkConnectedPath(failures, inventory, profile);
     checkPartialMelt(failures, inventory, profile);
     checkUnavailable(failures, inventory, profile);
