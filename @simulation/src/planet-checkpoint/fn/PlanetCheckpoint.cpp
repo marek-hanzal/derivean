@@ -88,6 +88,7 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
                 verified->openingBasalDisplacementsMeters == flow->openingBasalDisplacementsMeters &&
                 verified->openingHeightsMeters == flow->openingHeightsMeters &&
                 verified->openingDynamicSupportMeters == flow->openingDynamicSupportMeters &&
+                verified->openingUpperSupportMeters == flow->openingUpperSupportMeters &&
                 sameSamples(verified->responses, flow->responses) && sameSamples(verified->motions, flow->motions) &&
                 sameSamples(verified->upperResistancePascalsPerVolumeRate, flow->upperResistancePascalsPerVolumeRate) &&
                 sameSamples(verified->loopRatesCubicMetersPerSecond, flow->loopRatesCubicMetersPerSecond) &&

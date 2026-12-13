@@ -10,6 +10,7 @@ struct ReliefChange {
     double openingBasalDisplacementMeters{};
     double openingPressureAnomalyPascals{};
     double openingDynamicSupportMeters{};
+    double openingUpperSupportMeters{};
     double surfaceMassGainKilograms{};
     double basalMassGainKilograms{};
     // Attribute the simultaneous change to upper stock at the opening base, then movement of that base.

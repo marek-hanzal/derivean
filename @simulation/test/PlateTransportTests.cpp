@@ -1,4 +1,4 @@
-// 335 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
+// 343 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/AdvectFault.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
@@ -65,6 +65,14 @@ MantleFlow transport(int& failures, const PlanetMaterials& materials, SilicateCo
                          workspace.upperResistancePascalsPerVolumeRate, seconds, workspace, &flow)) {
         throw std::runtime_error("Rejected coupled transport");
     }
+    const auto& exchange = workspace.plate.exchange;
+    requireSimulationCondition(
+        failures,
+        exchange.size() == opening.heightMeters.size() &&
+            std::ranges::equal(exchange, flow.openingDynamicSupportMeters, {},
+                               &SurfaceExchange::dynamicSupportMeters) &&
+            std::ranges::equal(exchange, flow.openingUpperSupportMeters, {}, &SurfaceExchange::upperSupportMeters),
+        "The interval records both support readings directly from every opening column");
     requireSimulationCondition(failures, balanced(opening, columns), "Mass and internal energy close in exact counts");
     requireSimulationCondition(failures, sameOpening(inputs, workspace),
                                "Keep opening contacts, heat, rates and resistances");

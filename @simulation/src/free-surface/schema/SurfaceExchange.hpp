@@ -11,6 +11,9 @@ struct SurfaceExchange {
     double outgoingKilograms{};
     double incomingFraction{1.};
     double outgoingFraction{1.};
+    // Opening normal support for the whole column and for the upper stock at a fixed base.
+    double dynamicSupportMeters{};
+    double upperSupportMeters{};
 };
 
 } // namespace derivean::simulation::planet

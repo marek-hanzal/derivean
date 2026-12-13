@@ -35,6 +35,7 @@ planet::MantleFlow emptyInterval(const planet::MantleNetwork& network) {
     flow.durationSeconds = 1.e12;
     flow.faults = faults;
     flow.openingDynamicSupportMeters.resize(width);
+    flow.openingUpperSupportMeters.resize(width);
     flow.openingHeightsMeters.resize(width);
     flow.openingBasalDisplacementsMeters.resize(width);
     flow.transfers.resize(network.faces.size());

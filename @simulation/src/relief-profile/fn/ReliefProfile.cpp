@@ -84,6 +84,7 @@ std::optional<ReliefChange> reliefChange(const IsostaticProfile& reference, cons
                         .openingBasalDisplacementMeters = openingBase,
                         .openingPressureAnomalyPascals = *openingPressure,
                         .openingDynamicSupportMeters = flow.openingDynamicSupportMeters[cell],
+                        .openingUpperSupportMeters = flow.openingUpperSupportMeters[cell],
                         .surfaceMassGainKilograms = surfaceGain,
                         .basalMassGainKilograms = basalGain,
                         .surfaceHeightGainMeters = *surfaceRise,

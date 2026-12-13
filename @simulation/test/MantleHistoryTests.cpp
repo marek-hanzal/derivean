@@ -1,3 +1,4 @@
+// 252 lines. One replay fixture checks flow identity, stock changes and continuation at both interval endpoints.
 #include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
@@ -38,6 +39,7 @@ bool equalFlow(const planet::PlanetState& first, const planet::PlanetState& seco
            left->transfers == right->transfers && left->surfaceTransfers == right->surfaceTransfers &&
            left->sheetTransfers == right->sheetTransfers && left->basalTransfers == right->basalTransfers &&
            left->openingDynamicSupportMeters == right->openingDynamicSupportMeters &&
+           left->openingUpperSupportMeters == right->openingUpperSupportMeters &&
            left->openingBasalDisplacementsMeters == right->openingBasalDisplacementsMeters &&
            left->openingHeightsMeters == right->openingHeightsMeters &&
            first.thermal.appliedSurfaceMassCounts == second.thermal.appliedSurfaceMassCounts &&

@@ -24,6 +24,7 @@ namespace derivean::simulation::planet {
                             {"openingBasalDisplacementMeters", change.openingBasalDisplacementMeters},
                             {"openingPressureAnomalyPascals", change.openingPressureAnomalyPascals},
                             {"openingDynamicSupportMeters", change.openingDynamicSupportMeters},
+                            {"openingUpperSupportMeters", change.openingUpperSupportMeters},
                             {"sheetMassGainCounts", world::encodeCount(change.sheetMassGainCounts)},
                             {"upperAdjustmentMassGainCounts", world::encodeCount(change.upperAdjustmentMassGainCounts)},
                             {"compensationMassGainCounts", world::encodeCount(change.compensationMassGainCounts)},

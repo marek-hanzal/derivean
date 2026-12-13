@@ -1,4 +1,4 @@
-// 306 lines. The same one-plane cold checkpoint verifies identity, continuation and rejection before publication.
+// 308 lines. The same one-plane cold checkpoint verifies identity, continuation and rejection before publication.
 #include "SimulationTestSupport.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "mantle-transport/schema/MantleNetwork.hpp"
@@ -206,6 +206,8 @@ void checkMovingLayers(int& failures, const std::filesystem::path& path, const p
         failures,
         matchesTransfers(flow.basalTransfers, 0) && matchesTransfers(flow.surfaceTransfers, width) &&
             sameHistory(paused.thermal, restored.thermal) &&
+            flow.openingDynamicSupportMeters == paused.materials->mantleFlow->openingDynamicSupportMeters &&
+            flow.openingUpperSupportMeters == paused.materials->mantleFlow->openingUpperSupportMeters &&
             flow.openingBasalDisplacementsMeters == paused.materials->mantleFlow->openingBasalDisplacementsMeters &&
             flow.openingHeightsMeters == paused.materials->mantleFlow->openingHeightsMeters,
         "Each partial mass change matches the signed transfers on that layer after cold replay");
