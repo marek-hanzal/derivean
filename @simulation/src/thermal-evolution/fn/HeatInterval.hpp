@@ -147,7 +147,10 @@ namespace derivean::simulation::planet {
         !evolveFaults(workspace.faults, grid, network, columns, workspace.faceMassCounts, start, seconds, flow)) {
         return false;
     }
-    if (flow && !surveyPlates(grid, network, columns.heightMeters, workspace.plate, *flow)) {
+    // Producing even one drive fits every upper rate after settlement. The
+    // counterflow correction changes energy alone. Faults use separate scratch.
+    const bool settled = flow && flow->durationSeconds == seconds && !workspace.thrustDrives.empty();
+    if (flow && !surveyPlates(grid, network, columns.heightMeters, workspace.plate, *flow, settled)) {
         return false;
     }
     if (flow && reuse) {

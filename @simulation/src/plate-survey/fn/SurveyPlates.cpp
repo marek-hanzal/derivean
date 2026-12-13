@@ -50,7 +50,7 @@ bool indexMarkers(const world::WorldGrid& grid, const FaultState& faults, PlateW
 }
 
 bool surveyLayers(const world::WorldGrid& grid, const MantleNetwork& network, std::span<const double> heights,
-                  PlateWorkspace& workspace, const MantleFlow& flow, PlateSurvey& survey) {
+                  PlateWorkspace& workspace, const MantleFlow& flow, PlateSurvey& survey, bool reuseSurfaceMotion) {
     const auto width = grid.totalCellCount;
     const auto edges = network.edges.size();
     constexpr auto top = mantleLayers - 1;
@@ -59,6 +59,10 @@ bool surveyLayers(const world::WorldGrid& grid, const MantleNetwork& network, st
     const double seconds = flow.durationSeconds;
     auto& kilogramsPerSecond = workspace.requestedKilogramsPerSecond;
     kilogramsPerSecond.resize(edges);
+    if (reuseSurfaceMotion && (workspace.motion.size() != width || radii[top + 1] != grid.planetRadiusMeters ||
+                               !(referenceVolume > 0.) || !std::isfinite(referenceVolume))) {
+        return false;
+    }
     workspace.motion.resize(width);
     survey.layers.resize(mantleLayers * width);
     survey.columns.resize(width);
@@ -66,24 +70,27 @@ bool surveyLayers(const world::WorldGrid& grid, const MantleNetwork& network, st
         return face == 0 ? world::QuantityCount{}
                          : flow.transfers[mantleLayers * edges + (face - 1) * width + cell].mass;
     };
-    for (std::size_t layer = 0; layer < mantleLayers; ++layer) {
+    // Consume the settled upper motion before reusing its storage for deeper layers.
+    for (std::size_t layer = mantleLayers; layer-- > 0;) {
         const double density =
             layer == top ? network.densityKilogramsPerCubicMeter : network.basalDensityKilogramsPerCubicMeter;
-        // The wall weights include the top density. Express the same volume rate
-        // as a mass rate at that density before rescaling the reference geometry.
-        const double densityRatio = network.densityKilogramsPerCubicMeter / density;
-        for (std::size_t edge = 0; edge < edges; ++edge) {
-            kilogramsPerSecond[edge] =
-                world::massKilograms(flow.transfers[layer * edges + edge]) / seconds * densityRatio;
-        }
         const double lower = radii[layer];
         const double upper = radii[layer + 1];
         const double radius = layer == top ? upper : std::midpoint(lower, upper);
         const double volume = world::sectorVolumeCubicMeters(1., lower, upper);
         const double fraction = world::sectorVolumeCubicMeters(1., lower, radius) / volume;
-        if (!reconstructLayerMotion(*network.strain, kilogramsPerSecond, volume / referenceVolume, radius,
-                                    workspace.motion)) {
-            return false;
+        if (layer != top || !reuseSurfaceMotion) {
+            // The wall weights include the top density. Express the same volume rate
+            // as a mass rate at that density before rescaling the reference geometry.
+            const double densityRatio = network.densityKilogramsPerCubicMeter / density;
+            for (std::size_t edge = 0; edge < edges; ++edge) {
+                kilogramsPerSecond[edge] =
+                    world::massKilograms(flow.transfers[layer * edges + edge]) / seconds * densityRatio;
+            }
+            if (!reconstructLayerMotion(*network.strain, kilogramsPerSecond, volume / referenceVolume, radius,
+                                        workspace.motion)) {
+                return false;
+            }
         }
         const double ratio = radius / grid.planetRadiusMeters;
         for (std::uint32_t cell = 0; cell < width; ++cell) {
@@ -164,7 +171,8 @@ bool surveyInterfaces(const world::WorldGrid& grid, const MantleNetwork& network
 } // namespace
 
 bool surveyPlates(const world::WorldGrid& grid, const MantleNetwork& network,
-                  std::span<const double> closingHeightsMeters, PlateWorkspace& workspace, MantleFlow& flow) {
+                  std::span<const double> closingHeightsMeters, PlateWorkspace& workspace, MantleFlow& flow,
+                  bool reuseSurfaceMotion) {
     const auto width = grid.totalCellCount;
     if (!network.strain || !flow.faults || !(flow.durationSeconds > 0.) || !std::isfinite(flow.durationSeconds) ||
         !(network.densityKilogramsPerCubicMeter > 0.) || !std::isfinite(network.densityKilogramsPerCubicMeter) ||
@@ -179,7 +187,7 @@ bool surveyPlates(const world::WorldGrid& grid, const MantleNetwork& network,
     }
     auto survey = std::make_shared<PlateSurvey>();
     if (!indexMarkers(grid, *flow.faults, workspace, *survey) ||
-        !surveyLayers(grid, network, closingHeightsMeters, workspace, flow, *survey) ||
+        !surveyLayers(grid, network, closingHeightsMeters, workspace, flow, *survey, reuseSurfaceMotion) ||
         !surveyInterfaces(grid, network, *survey) || !identifyPlateRegions(*survey)) {
         return false;
     }

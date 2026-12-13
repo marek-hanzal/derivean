@@ -6,6 +6,7 @@
 #include "planet-material/fn/InitialInventory.hpp"
 #include "plate-survey/fn/SurveyPlates.hpp"
 #include "plate-survey/schema/PlateSurvey.hpp"
+#include "surface-strain/fn/SurfaceStrain.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
@@ -46,7 +47,7 @@ planet::MantleFlow emptyInterval(const planet::MantleNetwork& network) {
 }
 
 bool survey(const world::WorldGrid& grid, const planet::MantleNetwork& network, planet::MantleFlow& flow,
-            std::span<const double> heights) {
+            std::span<const double> heights, bool prepareMotion = false) {
     planet::PlateWorkspace workspace;
     workspace.sections.resize(grid.totalCellCount);
     workspace.resistance.resize(grid.totalCellCount);
@@ -55,7 +56,18 @@ bool survey(const world::WorldGrid& grid, const planet::MantleNetwork& network, 
     for (unsigned cell = 0; cell < grid.totalCellCount; ++cell) {
         workspace.sections[cell].volumeCubicMeters = grid.cellAreasSquareMeters[cell] * volumePerArea;
     }
-    return planet::surveyPlates(grid, network, heights, workspace, flow);
+    if (prepareMotion) {
+        const auto edges = network.edges.size();
+        std::vector<double> rates(edges);
+        for (std::size_t edge = 0; edge < edges; ++edge) {
+            rates[edge] = world::massKilograms(flow.transfers[top * edges + edge]) / flow.durationSeconds;
+        }
+        workspace.motion.resize(grid.totalCellCount);
+        if (!planet::reconstructLayerMotion(*network.strain, rates, 1., surface, workspace.motion)) {
+            return false;
+        }
+    }
+    return planet::surveyPlates(grid, network, heights, workspace, flow, prepareMotion);
 }
 
 void checkRotation(int& failures, const world::WorldGrid& grid, const planet::MantleNetwork& network) {
@@ -86,6 +98,12 @@ void checkRotation(int& failures, const world::WorldGrid& grid, const planet::Ma
     if (!survey(grid, network, flow, flow.openingHeightsMeters)) {
         throw std::runtime_error("Rejected rotation of the four shells");
     }
+    auto reuse = flow;
+    reuse.plateSurvey.reset();
+    requireSimulationCondition(failures,
+                               survey(grid, network, reuse, flow.openingHeightsMeters, true) && reuse.plateSurvey &&
+                                   *reuse.plateSurvey == *flow.plateSurvey,
+                               "Settled surface motion and direct reconstruction agree across all layers");
     for (std::size_t layer = 0; layer < planet::mantleLayers; ++layer) {
         const double radius = layer == top ? radii[top + 1] : (radii[layer] + radii[layer + 1]) / 2.;
         const double density =
