@@ -45,7 +45,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 "ends after a step. probedCell.surfaceHeightMeters is signed outward from the reference sphere. "
                 "probedCell.shellThicknessMeters describes the full column. probedCell.silicateStrength reports "
                 "local strength at the map depth. supportDurationSeconds is the held load duration. "
-                "probedCell.faults reports the same material sections as game_get_planet_cell. ") +
+                "probedCell.faults and probedCell.plates match the sections and motion in game_get_planet_cell. ") +
                 tools.readingsDescription),
         buildToolDefinition(
             "game_step",
@@ -107,6 +107,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "faults draws finite surface traces. Cyan means open, amber records slip, pink indicates both, "
             "gray a closed trace without slip. Width scales to the current maximum of opening and accumulated slip. "
             "The HUD lists every trace crossing the probed column and whether depthMeters intersects its section. "
+            "plates shows accepted surface motion after a thermal interval. Gray is unconnected. The probe compares "
+            "depthMeters and both sides of each edge (second minus first, + opening, + slip along up cross normal). "
             "mantle-flow and mixing-heat require a thermal interval (even partial) and a cut through silicate "
             "(e.g. 750 m). Both use signed logarithmic slice scales. mantle-flow maps calculated radial velocity "
             "at interval start (m/s, positive up). Gray is empty. mixing-heat maps the actual "
@@ -146,16 +148,16 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "meltMassFraction (0 to 1), solidusKelvin and liquidusKelvin at the sample pressure. "
             "volume.silicateStrength.retainedShearStrengthPascals is the local shear limit retained after a "
             "fixed strain for volume.supportDurationSeconds (100 kyr). volume.shellThicknessMeters is the "
-            "equivalent supporting thickness of that column over the same duration, independent of depth. "
-            "Unavailable readings are omitted. "
+            "equivalent supporting thickness over that duration at all depths. Unavailable readings are omitted. "
             "For unrefined silicate after even a partial thermal interval, volume.mantleFlow gives start, "
             "durationSeconds, calculated velocity (radialMetersPerSecond, speedMetersPerSecond), outward volume "
             "rates by face, buoyancy and viscous resistance at interval start, and actual mixingHeatGainJoules. "
             "resolvedTransportApplied indicates resolved transport. outwardMassKilograms gives the six actual "
             "transfers in the same face order, positive out of the volume. "
-            "volume.faults.traces lists all indexed sections in this column, including closed ones. "
-            "atDepth means the local slice is within the vertical extent. insideOpening tests only this point "
-            "against the finite walls, without changing occupancy. "
+            "volume.plates reports the current region, accepted surface and layer motion, four interfaces and "
+            "material markers ending in this column. The layer is null outside silicate. "
+            "volume.faults.traces includes closed sections. atDepth tests the cut against their vertical extent. "
+            "insideOpening tests this point against the finite walls without changing occupancy. "
             "When a radial reference exists, volume.hydrostatics gives "
             "enclosedMassKilograms, gravityMetersPerSecondSquared (magnitude), pressurePascals and "
             "referenceDensityKilogramsPerCubicMeter. Gravity persists above the reference sphere. "

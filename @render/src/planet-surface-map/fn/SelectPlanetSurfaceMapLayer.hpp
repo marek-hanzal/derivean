@@ -3,6 +3,7 @@
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "mantle-slice/fn/MantleSlice.hpp"
 #include "planet-surface-map/constant/MaterialQuantities.hpp"
+#include "plate-survey/schema/PlateSurvey.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -48,8 +49,8 @@ namespace derivean::render::world {
 
 [[nodiscard]] inline bool usesVolumeDepth(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    return mode == Mode::CellVolume || mode == Mode::Faults || isMaterialLayer(mode) || isHydrostaticLayer(mode) ||
-           isMantleLayer(mode);
+    return mode == Mode::CellVolume || mode == Mode::Faults || mode == Mode::Plates || isMaterialLayer(mode) ||
+           isHydrostaticLayer(mode) || isMantleLayer(mode);
 }
 
 [[nodiscard]] inline bool isEmptyPlanetSurfaceMapLayer(const PlanetSurfaceMapLayer& layer) noexcept {
@@ -66,6 +67,7 @@ namespace derivean::render::world {
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::Plates:
     case Mode::Faults: // Finite traces have no scalar value per cell.
     case Mode::NaturalSurface:
         return nullptr;
@@ -97,6 +99,17 @@ namespace derivean::render::world {
         const auto* quantity = materialQuantity(mode);
         return quantity ? &(map.*quantity->layer) : nullptr;
     }
+}
+
+[[nodiscard]] inline bool hasPlateSurvey(const PlanetSurfaceMap& map) noexcept {
+    if (!map.grid || !map.inventory || map.inventory->grid != map.grid || !map.mantleFlow ||
+        !map.mantleFlow->plateSurvey || !engine::coversMantleGrid(*map.mantleFlow, *map.grid) ||
+        !coversPlanetGrid(map.surfaceHeight, *map.grid)) {
+        return false;
+    }
+    const auto& survey = *map.mantleFlow->plateSurvey;
+    return survey.columns.size() == map.grid->totalCellCount && survey.interfaces.size() == 2 * survey.columns.size() &&
+           survey.layers.size() == map.mantleFlow->motions->size();
 }
 
 [[nodiscard]] inline bool hasFaultSurvey(const PlanetSurfaceMap& map) noexcept {
@@ -164,7 +177,8 @@ namespace derivean::render::world {
 // Crossing a mantle boundary from the depth controls keeps the controls and shows what occupies the new slice.
 [[nodiscard]] inline engine::camera::OrbitalDiagnosticOverlayMode availableDepthLayer(
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
-    if (mode == engine::camera::OrbitalDiagnosticOverlayMode::Faults && !hasFaultSurvey(map)) {
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    if ((mode == Mode::Faults && !hasFaultSurvey(map)) || (mode == Mode::Plates && !hasPlateSurvey(map))) {
         return engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     }
     return isMantleLayer(mode) && !hasMantleLayers(map) ? engine::camera::OrbitalDiagnosticOverlayMode::Material : mode;

@@ -2,6 +2,7 @@
 
 #include "fault-map/fn/PackFaultMap.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
+#include "plate-map/fn/PackPlateMap.hpp"
 #include "thermal-globe/fn/ResizableStorageBufferOperations.hpp"
 #include "world-grid/constant/Resolution.hpp"
 
@@ -87,6 +88,11 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     }
     const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
     const bool faults = mapMode == Mode::Faults;
+    const bool plates = mapMode == Mode::Plates;
+    const bool survey = faults || plates;
+    if (plates && !hasPlateSurvey(*regionalMap)) {
+        return SDL_SetError("The plate layer requires a survey for the displayed grid");
+    }
     if (faults && !hasFaultSurvey(*regionalMap)) {
         return SDL_SetError("The fault layer requires a survey for the displayed grid");
     }
@@ -96,17 +102,18 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         }
         layer = selectPlanetSurfaceMapLayer(*regionalMap, Mode::SurfaceHeight);
     }
-    if (!faults && layer == nullptr) {
+    if (!survey && layer == nullptr) {
         return SDL_SetError("The selected globe layer must cover the entire grid");
     }
-    // A trace upload reads only immutable geometry and survey data. Changes
+    // A survey upload reads only immutable geometry and survey data. Changes
     // to the probe depth or the clock alone do not invalidate those records.
     const bool sameUpload = uploadedGrid_ == regionalMap->grid && uploadedMapMode_ == mapMode &&
                             uploadedInventory_.lock() == regionalMap->inventory;
-    if (faults && sameUpload && uploadedFaultSurvey_.lock() == regionalMap->faultSurvey) {
+    if (sameUpload && ((faults && uploadedFaultSurvey_.lock() == regionalMap->faultSurvey) ||
+                       (plates && uploadedMantleFlow_.lock() == regionalMap->mantleFlow))) {
         return true;
     }
-    if (!faults && sameUpload && regionalMap->visualRevision != 0U &&
+    if (!survey && sameUpload && regionalMap->visualRevision != 0U &&
         uploadedVisualRevision_ == regionalMap->visualRevision &&
         (!isMantleLayer(mapMode) || uploadedMantleFlow_.lock() == regionalMap->mantleFlow) &&
         (!requiresHydrostaticProfile(mapMode) ||
@@ -120,14 +127,14 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     uploadedGrid_.reset();
     static_assert(sizeof(glm::vec4) == 16U);
     std::span<const double> heightsMeters;
-    std::vector<glm::vec4> faultRecords;
+    std::vector<glm::vec4> surveyRecords;
     std::span<const glm::vec4> visuals;
-    if (faults) {
-        faultRecords = packFaultMap(*regionalMap);
-        if (faultRecords.empty()) {
-            return SDL_SetError("Invalid or oversized fault survey");
+    if (survey) {
+        surveyRecords = plates ? packPlateMap(*regionalMap) : packFaultMap(*regionalMap);
+        if (surveyRecords.empty()) {
+            return SDL_SetError("Invalid or oversized surface survey");
         }
-        visuals = faultRecords;
+        visuals = surveyRecords;
     } else {
         visuals = layer->colors;
         if (displaced) {

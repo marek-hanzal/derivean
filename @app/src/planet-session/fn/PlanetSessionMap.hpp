@@ -23,6 +23,9 @@ namespace derivean::application {
                                                                   planet.clock, flow->start) != flow->durationSeconds) {
             return false;
         }
+        if (flow->plateSurvey && !render::world::hasPlateSurvey(map)) {
+            return false;
+        }
         if (render::world::intersectsMantle(map, map.volumeDepthMeters)) {
             return render::world::hasMantleLayers(map);
         }

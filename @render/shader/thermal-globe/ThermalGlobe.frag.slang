@@ -6,6 +6,7 @@
 #include "thermal-globe/FaultTraces.slang"
 #include "thermal-globe/IntersectGlobeColumns.slang"
 #include "thermal-globe/SurfaceLocationArrow.slang"
+#include "thermal-globe/PlateMotion.slang"
 #include "world/CameraDisplayTransform.slang"
 
 // Positions in the eclipse geometry are in units of the reference radius.
@@ -32,7 +33,8 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const bool diagnosticMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.y > 0.5;
     const bool perCellColors = uniforms.regionalGridCounts.z > 1u;
     const bool displaced = any(uniforms.mapCenterRadiansAndHeightBoundsMeters.zw != 0.0);
-    const bool showFaults = uniforms.regionalGridCounts.w != 0u;
+    const bool showFaults = uniforms.regionalGridCounts.w == 1u;
+    const bool showPlates = uniforms.regionalGridCounts.w == 2u;
     const bool showGrid = regionalMap && uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.z > 0.5;
 
     if (uniforms.mapScaleAndVisibility.z > 0.5) {
@@ -42,13 +44,13 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         const float2 graticuleWidth = fwidth(degreesAtPixel);
         // An equirectangular pixel centered exactly at a pole would map
         // every longitude to one direction. Sample the inner half pixel
-        // for traces so a polar meridian does not fill the entire row.
+        // for lines so a polar meridian does not fill the entire row.
         const float latitudeLimit = 90.0 - 0.5 * graticuleWidth.y;
-        const float2 location = showFaults ?
+        const float2 location = showFaults || showPlates ?
             float2(degreesAtPixel.x, clamp(degreesAtPixel.y, -latitudeLimit, latitudeLimit)) : degreesAtPixel;
         const float3 direction = directionFromThermalMapCoordinates(location);
-        const float3 rightDirectionStep = showGrid || showFaults ? ddx(direction) : float3(0.0);
-        const float3 downDirectionStep = showGrid || showFaults ? ddy(direction) : float3(0.0);
+        const float3 rightDirectionStep = showGrid || showFaults || showPlates ? ddx(direction) : float3(0.0);
+        const float3 downDirectionStep = showGrid || showFaults || showPlates ? ddy(direction) : float3(0.0);
         const float2 graticuleDistance = abs(frac(degreesAtPixel / 30.0 + 0.5) - 0.5) * 30.0;
         const bool insideMap = abs(normalizedCoordinates.x) <= 1.0 && abs(degreesAtPixel.y) <= 90.0;
         const float2 lineWeight = 1.0 - smoothstep(float2(0.0), graticuleWidth, graticuleDistance);
@@ -78,6 +80,10 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
                     displayColor = drawFaultTraces(displayColor, region, direction, rightDirectionStep, downDirectionStep,
                                                    distancePixels, 1.0);
                 }
+            }
+            if (showPlates) {
+                displayColor = drawPlateMotion(displayColor, region, direction, rightDirectionStep, downDirectionStep,
+                                               input.clipCoordinates, pixelSize, 1.0);
             }
         }
         return float4(drawFlatSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.flatMarkerLocationAndHeading), 1.0);
@@ -109,7 +115,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const MoonDiscSample moon = evaluateMoonDisc(ray, pixelAngle, uniforms.spaceSky);
     const bool foregroundMoon = planetCoverage > 0.0 && moon.nearDistanceMeters > 0.0 &&
         moon.nearDistanceMeters < distanceToSurface * uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.w;
-    const bool sampleSurfaceDirections = showGrid || showFaults || uniforms.globeMarkerNormalAndDepth.w > 0.0;
+    const bool sampleSurfaceDirections = showGrid || showFaults || showPlates || uniforms.globeMarkerNormalAndDepth.w > 0.0;
     const float3 rightDirectionStep = sampleSurfaceDirections ? ddx(normal) : float3(0.0);
     const float3 downDirectionStep = sampleSurfaceDirections ? ddy(normal) : float3(0.0);
     float3 globeColor = float3(0.0);
@@ -156,6 +162,10 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     if (showFaults && surfaceOverlayCoverage > 0.0) {
         displayColor = drawFaultTraces(displayColor, locatedRegion, normal, rightDirectionStep, downDirectionStep,
                                       edgeDistancePixels, surfaceOverlayCoverage);
+    }
+    if (showPlates && surfaceOverlayCoverage > 0.0) {
+        displayColor = drawPlateMotion(displayColor, locatedRegion, normal, rightDirectionStep, downDirectionStep,
+                                       input.clipCoordinates, pixelSize, surfaceOverlayCoverage);
     }
     return float4(drawGlobeSurfaceLocationArrow(displayColor, normal, rightDirectionStep, downDirectionStep,
         pixelSize.y, planetCoverage, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale), 1.0);
