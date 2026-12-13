@@ -15,6 +15,7 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     SpecificInternalEnergy = 7U,
     Gravity = 8U,
     Pressure = 9U,
+    EnergyDeviation = 10U,
 };
 
 } // namespace derivean::engine::camera

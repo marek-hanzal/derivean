@@ -120,8 +120,17 @@
 
 .surface-map-ramp span {
     display: block;
-    flex-grow: 1;
+    flex: 1;
     height: 100%;
+}
+
+.surface-map-ramp.is-diverging {
+    height: 16dp;
+    font-family: "JetBrains Mono";
+    font-size: 10dp;
+    line-height: 16dp;
+    text-align: center;
+    color: #141c2c;
 }
 
 .surface-map-labels {

@@ -1,5 +1,5 @@
 <rml>
-<!-- 256 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
+<!-- 258 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -85,6 +85,7 @@
                             <div class="metric-row"><span class="metric-label">Gravity</span><span id="probe-gravity" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Hydrostatic pressure</span><span id="probe-pressure" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Specific internal energy</span><span id="probe-specific-internal-energy" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Energy deviation</span><span id="probe-energy-deviation" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="probe-cell-solar-time" class="metric-value"></span></div>
                         </div>
@@ -159,6 +160,7 @@
                     <button id="overlay-material" class="time-jump-button map-layer-button">Material</button>
                     <button id="overlay-density" class="time-jump-button map-layer-button">Density</button>
                     <button id="overlay-specific-internal-energy" class="time-jump-button map-layer-button">Specific internal energy</button>
+                    <button id="overlay-energy-deviation" class="time-jump-button map-layer-button">Energy deviation</button>
                     <div id="hydrostatic-layers" class="planet-input-options" style="display: none;">
                         <button id="overlay-gravity" class="time-jump-button">Gravity</button>
                         <button id="overlay-pressure" class="time-jump-button">Pressure</button>
@@ -203,7 +205,7 @@
                 <span id="surface-map-scale-title"></span><span id="surface-map-range" class="metric-value"></span>
             </div>
             <div id="surface-map-ramp" class="surface-map-ramp">
-                <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span><span id="surface-map-zero"></span><span></span><span></span><span></span><span></span>
             </div>
             <div class="metric-row surface-map-labels">
                 <span id="surface-map-minimum" class="metric-value"></span>

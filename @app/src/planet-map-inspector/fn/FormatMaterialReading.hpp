@@ -3,6 +3,7 @@
 #include "material-slice/schema/MaterialReading.hpp"
 
 #include <RmlUi/Core/StringUtilities.h>
+#include <cmath>
 #include <format>
 #include <string>
 
@@ -34,6 +35,12 @@ inline std::string formatDensity(double kilogramsPerCubicMeter) {
 
 inline std::string formatSpecificInternalEnergy(double joulesPerKilogram) {
     return std::format("{:.7g} J/kg", joulesPerKilogram);
+}
+
+inline std::string formatEnergyDeviation(double joulesPerKilogram) {
+    // Match the whole J/kg precision of the reference energies without showing a signed zero.
+    const double rounded = std::round(joulesPerKilogram);
+    return rounded == 0. ? "0 J/kg" : std::format("{:+.0f} J/kg", rounded);
 }
 
 } // namespace derivean::application::ui

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
+#include "planet-material/constant/InitialEnergy.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <glm/vec3.hpp>
+#include <span>
 #include <utility>
 
 namespace derivean::render::world {
@@ -20,6 +22,10 @@ namespace derivean::render::world {
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
         return {0.0, maximum};
+    case Mode::EnergyDeviation:
+        // A fixed material reference and scale keep zero centered across slices and seeds.
+        return {-simulation::planet::maximumEnergyDeviationJoulesPerKilogram,
+                simulation::planet::maximumEnergyDeviationJoulesPerKilogram};
     // Shared display scales across depths keep a homogeneous slice uniform and comparable.
     // These are color limits only. Expand for outliers, including signed energies.
     case Mode::Gravity:
@@ -45,7 +51,7 @@ namespace derivean::render::world {
 }
 
 // Diagnostic display colors shared by the grid and legend.
-[[nodiscard]] inline const std::array<glm::vec3, 5>& surfaceMapPalette(
+[[nodiscard]] inline std::span<const glm::vec3> surfaceMapPalette(
     engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     static constexpr std::array areaColors{
         glm::vec3{38.0f, 30.0f, 94.0f},   glm::vec3{48.0f, 80.0f, 150.0f},   glm::vec3{21.0f, 144.0f, 160.0f},
@@ -63,8 +69,15 @@ namespace derivean::render::world {
         glm::vec3{11, 16, 43},   glm::vec3{66, 68, 160},   glm::vec3{185, 71, 151},
         glm::vec3{251, 143, 88}, glm::vec3{255, 248, 183},
     };
+    static constexpr std::array deviationColors{
+        glm::vec3{20, 33, 99},   glm::vec3{23, 75, 156},   glm::vec3{23, 124, 191},
+        glm::vec3{76, 182, 232}, glm::vec3{245, 245, 245}, glm::vec3{255, 163, 83},
+        glm::vec3{226, 93, 34},  glm::vec3{174, 45, 28},   glm::vec3{105, 14, 32},
+    };
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::EnergyDeviation:
+        return deviationColors;
     case Mode::Pressure:
     case Mode::SolarIrradiance:
         return solarColors;
@@ -85,7 +98,7 @@ namespace derivean::render::world {
 
 [[nodiscard]] inline glm::vec3 surfaceMapColor(double fraction,
                                                engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
-    const auto& colors = surfaceMapPalette(mode);
+    const auto colors = surfaceMapPalette(mode);
     const double position = (std::isfinite(fraction) ? std::clamp(fraction, 0.0, 1.0) : 0.5) * (colors.size() - 1U);
     const auto first = std::min(static_cast<std::size_t>(position), colors.size() - 2U);
     const float weight = static_cast<float>(position - static_cast<double>(first));

@@ -12,6 +12,7 @@ struct MaterialSwatch {
     ::derivean::world::MaterialState state;
     std::optional<::derivean::world::MaterialIdentity> identity;
     glm::vec4 color;
+    bool hasEnergyReference = false;
 };
 
 } // namespace derivean::render::world

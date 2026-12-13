@@ -22,7 +22,8 @@ namespace derivean::application {
            render::world::coversPlanetGrid(map.cellVolume, *map.grid) &&
            render::world::coversPlanetGrid(map.material, *map.grid) && !map.materialLegend.empty() &&
            render::world::coversPlanetGrid(map.density, *map.grid) &&
-           render::world::coversPlanetGrid(map.specificInternalEnergy, *map.grid);
+           render::world::coversPlanetGrid(map.specificInternalEnergy, *map.grid) &&
+           render::world::coversPlanetGrid(map.energyDeviation, *map.grid);
 }
 
 [[nodiscard]] inline bool matchesPlanetSunlight(const simulation::planet::PlanetState& planet,

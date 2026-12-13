@@ -22,13 +22,17 @@ inline bool publishMaterialLegend(Rml::ElementDocument& document, engine::camera
     bool showRamp = false;
     std::string entries;
     for (const auto& swatch : map.materialLegend) {
-        if (mode != Mode::Material && (swatch.state == State::Single || swatch.state == State::Mixture)) {
+        const bool occupied = swatch.state == State::Single || swatch.state == State::Mixture;
+        const bool noReference = mode == Mode::EnergyDeviation && occupied && !swatch.hasEnergyReference;
+        if (mode != Mode::Material && occupied && !noReference) {
             showRamp = true;
             continue;
         }
         auto label = materialLabel(swatch.state, swatch.identity);
         if (swatch.state == State::Empty && mode != Mode::Material) {
             label += mode == Mode::Density ? " · 0 kg/m³" : " · Undefined";
+        } else if (noReference) {
+            label += " · No reference";
         }
         entries += std::format("<span class=\"material-swatch\" style=\"background-color: {};\"/>"
                                "<span class=\"metric-value\">{}</span>",

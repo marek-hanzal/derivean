@@ -7,6 +7,7 @@
 #include "world-grid/fn/WorldGrid.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 
@@ -40,11 +41,18 @@ inline bool verifyMaterialProbe() {
         !moveVolumeSlice(session, Depth::Surface) || probe(0).state != State::Empty) {
         return false;
     }
+    setPlanetLayer(session, Mode::EnergyDeviation);
+    if (!moveVolumeSlice(session, Depth::Inward) ||
+        std::round(probe(0).specificEnergyDeviationJoulesPerKilogram.value_or(0.)) != -20000.) {
+        return false;
+    }
     const auto revision = map.visualRevision;
+    const auto depthMeters = map.volumeDepthMeters;
     const auto expectedColors = map.material.colors;
+    const auto expectedDeviation = map.energyDeviation;
     const auto expectedVolumes = map.cellVolume.values;
 
-    // A checkpoint backing the previously valid surface has a missing central plane.
+    // A checkpoint backing the previously valid slice has a missing central plane.
     // Leave all other blocks intact and inject the bad disk offset only into the test stock.
     auto damaged = *inventory;
     damaged.blocks[world::centerBlock].clear();
@@ -62,13 +70,16 @@ inline bool verifyMaterialProbe() {
                                                           std::vector<std::size_t>{}, 1);
     session.surfaceMap.inventory = std::make_shared<const world::MaterialInventory>(std::move(damaged));
     const bool retained = !moveVolumeSlice(session, Depth::Center) && map.depthReadFailed &&
-                          map.visualRevision == revision && map.volumeDepthMeters == 0. &&
+                          map.visualRevision == revision && map.volumeDepthMeters == depthMeters &&
                           map.material.colors == expectedColors && map.cellVolume.values == expectedVolumes &&
-                          probe(0).state == State::Empty;
+                          map.energyDeviation.values == expectedDeviation.values &&
+                          map.energyDeviation.colors == expectedDeviation.colors &&
+                          probe(0).specificEnergyDeviationJoulesPerKilogram == expectedDeviation.values.front();
     session.surfaceMap.inventory = inventory;
     std::filesystem::remove(path);
     return retained && moveVolumeSlice(session, Depth::Center) && !map.depthReadFailed &&
-           probe(0).identity == world::MaterialIdentity{"metal", 1};
+           probe(0).identity == world::MaterialIdentity{"metal", 1} &&
+           std::round(probe(0).specificEnergyDeviationJoulesPerKilogram.value_or(0.)) == 20000.;
 }
 
 } // namespace derivean::application::test
