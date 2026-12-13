@@ -134,7 +134,8 @@ namespace derivean::simulation::planet {
 [[nodiscard]] inline bool exposedOpeningMagma(const world::WorldGrid& grid, const SilicateColumnState& columns,
                                               const world::MagmaInventory& magma, const FaultState& faults,
                                               double densityKilogramsPerCubicMeter) {
-    if (magma.outlets.empty()) {
+    // Check cold deposits before replay can redistribute an overfilled channel.
+    if (magma.outlets.empty() && magma.lava.empty()) {
         return true;
     }
     const auto terrain = reconstructTerrain(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults,

@@ -126,7 +126,16 @@ namespace derivean::simulation::planet {
         }
         // Follow the same markers at both endpoints even when motion crosses a panel edge.
         const auto& marker = flow->faults->markers[index];
-        const auto cell = world::locateSurfaceCell(grid, marker.direction);
+        // A melted frame no longer has a current host. Its receipt still belongs
+        // to the last known location, before the tagged material was assimilated.
+        auto direction = marker.direction;
+        if (opening && direction == world::Vector3Double{}) {
+            if (!flow->openingFaults || flow->openingFaults->markers.size() != grid.totalCellCount) {
+                return false;
+            }
+            direction = flow->openingFaults->markers[index].direction;
+        }
+        const auto cell = world::locateSurfaceCell(grid, direction);
         if (cell >= grid.totalCellCount) {
             return false;
         }

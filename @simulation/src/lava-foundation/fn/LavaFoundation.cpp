@@ -23,7 +23,14 @@ double volume(world::QuantityCount mass, double density) {
 // meet, the displaced plug joins the central surface stock. Reopening does
 // not resurrect a roof that has already fallen.
 bool fitChannel(world::TerrainRift* rift, world::LavaDeposit& deposit, double density, const ChannelSupport* support) {
-    const double area = rift ? world::lavaChannelAreaSquareMeters(*rift) : 0.;
+    if (!rift) {
+        deposit.stationMass.front() += deposit.floorMass + deposit.roofMass;
+        deposit.floorMass = 0;
+        deposit.roofMass = 0;
+        deposit.gapVolumeCubicMeters = 0.;
+        return true;
+    }
+    const double area = world::lavaChannelAreaSquareMeters(*rift);
     const double limit = area > 0. ? world::lavaChannelCapacityMeters(*rift) : 0.;
     world::QuantityCount capacity{};
     if (limit > 0. && !world::quantizeMass(density * world::lavaChannelVolumeCubicMeters(*rift, limit), capacity)) {

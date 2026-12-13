@@ -11,6 +11,7 @@
 #include <vector>
 
 namespace derivean::simulation::test {
+int runLavaBoundaryTests();
 int runLavaChannelTests();
 int runLavaSampleTests();
 int runLavaCutsTests();
@@ -155,6 +156,7 @@ struct SimulationTestSuite {
 };
 
 constexpr SimulationTestSuite simulationTestSuites[]{
+    {.name = "lavaBoundary", .core = runLavaBoundaryTests},
     {.name = "lavaChannel", .core = runLavaChannelTests},
     {.name = "lavaSample", .core = runLavaSampleTests},
     {.name = "lavaCuts", .core = runLavaCutsTests},

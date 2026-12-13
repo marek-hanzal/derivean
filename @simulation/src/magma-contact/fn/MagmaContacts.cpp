@@ -16,7 +16,10 @@ namespace {
 double exposedWidthMeters(const world::TerrainRift& rift, const world::TerrainColumn& column, double radiusMeters) {
     // A ray has at most one gap. Only inside the mouth is the floor the
     // exposed upper cut, with rock below it and exterior all the way out.
-    if (rift.halfMouthMeters == 0. || column.faultMarkerIndex != rift.markerIndex || world::hasTerrainGap(column)) {
+    // At altitude a narrow gap can round away in the absolute column
+    // endpoints. The positive thickness of its solid roof still seals it.
+    if (rift.lava.roofMeters > 0. || rift.halfMouthMeters == 0. || column.faultMarkerIndex != rift.markerIndex ||
+        world::hasTerrainGap(column)) {
         return 0.;
     }
     // Require the whole projection uncertainty to fit the untapered
