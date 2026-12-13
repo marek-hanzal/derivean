@@ -5,7 +5,10 @@
 
 #include <algorithm>
 #include <bit>
-#include <glm/vec2.hpp>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <limits>
 #include <numeric>
 
 namespace derivean::render::world {
@@ -14,6 +17,20 @@ namespace {
 
 [[nodiscard]] constexpr std::size_t wallRecord(std::uint32_t endpoint) noexcept {
     return (endpoint / 2U) * surfaceWallDrawWords;
+}
+
+// For finite binary32 coordinates the biased exponent and fraction increase with magnitude
+// (Sun Numerical Computation Guide, Fig. 2-1 and Table 2-2). Reverse negatives about the
+// midpoint so both signed zeros share one address, without rounding chart coordinates.
+[[nodiscard]] std::uint32_t coordinateOrder(float meters) noexcept {
+    static_assert(std::numeric_limits<float>::is_iec559);
+    constexpr std::uint32_t midpoint = 1U << 31U;
+    const auto magnitude = std::bit_cast<std::uint32_t>(std::abs(meters));
+    return meters < 0.0f ? midpoint - magnitude : midpoint + magnitude;
+}
+
+[[nodiscard]] std::uint64_t cornerOrder(float eastMeters, float southMeters) noexcept {
+    return (std::uint64_t{coordinateOrder(eastMeters)} << 32U) | coordinateOrder(southMeters);
 }
 
 // Keep the diagonal from the bottom of the end to the top of the start. Each extra triangle
@@ -61,28 +78,45 @@ void splitRegionalSurfaceWalls(RegionalSurfaceGeometry& geometry) {
         }
     }
 
-    // Chart lattice coordinates are exact binary fractions at all stream levels. All segments
-    // meeting at one coordinate must share the same vertical vertices after rasterizer rounding.
+    if (endpoints.empty()) {
+        return;
+    }
+
+    // Fetch each edge once. Keep sorting endpoint indices by east then south without a tie
+    // breaker, since the traversal of coincident corners determines triangle emission order.
+    std::vector<std::uint64_t> locations(endpoints.size());
+    for (std::size_t wall = 0; wall < walls.size() / surfaceWallDrawWords; ++wall) {
+        const auto edge = walls[wall * surfaceWallDrawWords];
+        locations[2U * wall] = cornerOrder(edge.x, edge.y);
+        locations[2U * wall + 1U] = cornerOrder(edge.z, edge.w);
+    }
     const auto location = [&](std::uint32_t endpoint) {
-        const auto edge = walls[wallRecord(endpoint)];
-        return (endpoint & 1U) == 0U ? glm::vec2{edge.x, edge.y} : glm::vec2{edge.z, edge.w};
+        return locations[endpoint];
     };
-    std::ranges::sort(
-        endpoints,
-        [](glm::vec2 first, glm::vec2 second) {
-            return first.x < second.x || (first.x == second.x && first.y < second.y);
-        },
-        location);
+    std::ranges::sort(endpoints, std::ranges::less{}, location);
+
     std::vector<float> heights;
     for (auto first = endpoints.begin(); first != endpoints.end();) {
-        auto last = first;
-        heights.clear();
-        do {
+        const auto corner = location(*first);
+        const auto initial = walls[wallRecord(*first) + 2U];
+        bool sameHeights = true;
+        auto last = first + 1;
+        while (last != endpoints.end() && location(*last) == corner) {
             const auto metadata = walls[wallRecord(*last) + 2U];
+            sameHeights &= metadata.x == initial.x && metadata.y == initial.y;
+            ++last;
+        }
+        // Identical spans already share both vertical vertices, even across a stream seam.
+        if (sameHeights) {
+            first = last;
+            continue;
+        }
+        heights.clear();
+        for (auto current = first; current != last; ++current) {
+            const auto metadata = walls[wallRecord(*current) + 2U];
             heights.push_back(metadata.x);
             heights.push_back(metadata.y);
-            ++last;
-        } while (last != endpoints.end() && location(*last) == location(*first));
+        }
         std::ranges::sort(heights);
         const auto uniqueEnd = std::unique(heights.begin(), heights.end());
         for (; first != last; ++first) {
