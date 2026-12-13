@@ -16,7 +16,6 @@ struct SilicateProfile {
     std::optional<pyrolite::LiquidState> homogeneousLiquid{};
     rheology::SilicateResponse response{};
     std::optional<double> dryDensityKilogramsPerCubicMeter{};
-    bool horizontalAggregate{};
     bool fixedCrystalAssemblage{};
     bool extrapolatedLiquidPressure{};
 };

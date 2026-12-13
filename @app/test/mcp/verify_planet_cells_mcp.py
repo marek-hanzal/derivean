@@ -1,4 +1,4 @@
-"""Observe both authoritative grids, coordinate lookups and reset semantics."""
+"""Observe the authoritative grid, coordinate lookups and reset semantics."""
 
 import math
 
@@ -19,7 +19,7 @@ def verify_materials(state, cell):
     elements = ocean["elementMassesKilograms"].keys()
     assert {"iron", "nickel", "silicon", "oxygen", "hydrogen", "carbon", "nitrogen"} <= elements
     assert all(reservoir["initialStateOnly"] is True for reservoir in (core, atmosphere, ocean))
-    # Allow accumulation error over both grids, up to 10,584 independently represented columns.
+    # Allow accumulation error across independently represented columns.
     for reservoir in (core, ocean, atmosphere, cell):
         masses = reservoir["elementMassesKilograms"]
         assert masses.keys() == elements and all(math.isfinite(value) and value >= 0 for value in masses.values())
@@ -166,10 +166,12 @@ def verify_planet_cells_and_snapshot_identity(binary):
         tools = discover(client)
         fields = tools["game_query_planet_cells"]["properties"]["field"]["enum"]
         assert {IRRADIANCE_FIELD, ENERGY_FIELD, *MAGMA_FIELDS}.issubset(fields)
-        assert set(tools["game_reset"]["properties"]["cellCount"]["enum"]) == {2646, 10584}
+        assert set(tools["game_reset"]["properties"]) == {"seed"}
         state = client.call("game_get_state")
-        verify_grid(client, state, "42", 10584)
-        for arguments in ({"seed": 73}, {"seed": "18446744073709551616"}, {"seed": "73", "cellCount": 1024}):
+        count = 6 * state["panelWidth"] ** 2
+        verify_grid(client, state, "42", count)
+        for arguments in ({"seed": 73}, {"seed": "18446744073709551616"},
+                          {"seed": "73", "cellCount": 2646}, {"cellCount": count}):
             client.call("game_reset", arguments, expect_error=True)
         assert client.call("game_get_state") == state
         initial = state
@@ -188,11 +190,8 @@ def verify_planet_cells_and_snapshot_identity(binary):
         state = client.await_step()
         assert state["solarEnergyIntervalSeconds"] == 1
         maximum_seed = "18446744073709551615"
-        for arguments, seed, count in (({"seed": "73", "cellCount": 2646}, "73", 2646),
-                                       ({}, "73", 2646),
-                                       ({"seed": maximum_seed}, maximum_seed, 2646),
-                                       ({"cellCount": 10584}, maximum_seed, 10584)):
-            previous_cell = client.call("game_get_planet_cell", {"cellIndex": 0, "depthMeters": 100.0})
+        for arguments, seed in (({"seed": "73"}, "73"), ({}, "73"),
+                                ({"seed": maximum_seed}, maximum_seed), ({}, maximum_seed)):
             reset = client.call("game_reset", arguments)
             assert reset["worldRunIdentifier"] != state["worldRunIdentifier"]
             verify_grid(client, reset, seed, count)
@@ -200,36 +199,19 @@ def verify_planet_cells_and_snapshot_identity(binary):
                 assert reset["preImpact"] == state["preImpact"]
                 assert reset["impact"] == state["impact"]
                 assert reset["planetRadiusMeters"] == state["planetRadiusMeters"]
-                for name in ("radiusMeters", "massKilograms", "elementMassesKilograms"):
-                    assert reset["liquidCore"][name] == state["liquidCore"][name]
                 assert reset["liquidCore"] == state["liquidCore"]
-                if count != state["cellCount"]:
-                    # Horizontal refinement preserves each radial interval. The first 2 × 2 block
-                    # covers exactly the first panel cell in the coarser run.
-                    width = reset["panelWidth"]
-                    assert width == 2 * state["panelWidth"]
-                    assert reset["magmaOcean"]["layerCount"] == state["magmaOcean"]["layerCount"]
-                    children = [client.call("game_get_planet_cell", {"cellIndex": index, "depthMeters": 100.0})
-                                for index in (0, 1, width, width + 1)]
-                    area = math.fsum(child["areaSquareMeters"] for child in children)
-                    volume = math.fsum(child["volume"]["volumeCubicMeters"] for child in children)
-                    for field in ("silicateMassKilograms", "enthalpyJoules"):
-                        assert math.isclose(previous_cell[field], math.fsum(child[field] for child in children), rel_tol=1e-11)
-                    assert math.isclose(previous_cell["areaSquareMeters"], area, rel_tol=1e-11)
-                    assert math.isclose(previous_cell["volume"]["volumeCubicMeters"], volume, rel_tol=1e-11)
                 assert reset["atmosphere"] == state["atmosphere"]
                 for element, mass in state["magmaOcean"]["elementMassesKilograms"].items():
                     actual = reset["magmaOcean"]["elementMassesKilograms"][element]
                     assert math.isclose(actual, mass, rel_tol=1e-11), (element, actual, mass)
             else:
                 assert reset["atmosphere"]["surfacePressurePascals"] != state["atmosphere"]["surfacePressurePascals"]
-            if count == state["cellCount"]:
-                before, after = state["probedCell"], reset["probedCell"]
-                assert before["gridCellIndex"] == after["gridCellIndex"]
-                if seed == state["seed"]:
-                    assert all(before[field] == after[field] for field in (*MAGMA_FIELDS, "elementMassesKilograms"))
-                else:
-                    assert reset["preImpact"] != state["preImpact"]
-                    # These two seeds give different volatile inventories on the very same grid resolution.
-                    assert reset["planetRadiusMeters"] != state["planetRadiusMeters"]
+            before, after = state["probedCell"], reset["probedCell"]
+            assert before["gridCellIndex"] == after["gridCellIndex"]
+            if seed == state["seed"]:
+                assert all(before[field] == after[field] for field in (*MAGMA_FIELDS, "elementMassesKilograms"))
+            else:
+                assert reset["preImpact"] != state["preImpact"]
+                # These two seeds give different volatile inventories on the very same grid resolution.
+                assert reset["planetRadiusMeters"] != state["planetRadiusMeters"]
             state = reset

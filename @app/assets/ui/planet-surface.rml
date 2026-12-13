@@ -1,5 +1,5 @@
 <rml>
-<!-- 259 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
+<!-- 254 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -126,18 +126,13 @@
             </div>
             <div id="surface-map-panels" class="surface-map-panels">
                 <div id="planet-grid-panel" class="diagnostic-card surface-map-panel" style="display: none;">
-                    <div class="panel-heading">Simulation inputs</div>
+                    <div class="panel-heading">Simulation input</div>
                     <div class="metric-row"><span class="metric-label">Seed</span><span id="simulation-input-seed" class="metric-value"></span></div>
                     <div class="planet-input-options">
                         <button id="previous-planet-seed" class="time-jump-button">Previous</button>
                         <button id="next-planet-seed" class="time-jump-button">Next</button>
                     </div>
-                    <div class="metric-label">Surface cells</div>
-                    <div class="planet-input-options">
-                        <button id="planet-grid-level-standard" class="time-jump-button">2 646</button>
-                        <button id="planet-grid-level-high-detail" class="time-jump-button">10 584</button>
-                    </div>
-                    <div class="surface-clock-status">Changing either restarts at year 0.</div>
+                    <div class="surface-clock-status">Changing the seed restarts at year 0.</div>
                 </div>
                 <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
                     <div class="panel-heading">Map layers</div>

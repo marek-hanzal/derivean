@@ -26,7 +26,7 @@ bool verifySlowPlanetTick() {
     session.planetWorker = &worker;
     session.playerWorker = &playerWorker;
     session.launchMode = PlanetLaunchMode::GenerationInspector;
-    session.planetState = initializePlanet({.panelWidth = world::standardPanelWidth}).value();
+    session.planetState = initializePlanet().value();
     const auto initialMaterials = session.planetState.materials;
     if (!initialMaterials) {
         return false;

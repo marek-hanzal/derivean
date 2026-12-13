@@ -34,8 +34,8 @@ def exact_stocks(client, cell):
     return totals
 
 
-def check_exchange(client, count, cell, tilted):
-    state = client.call("game_reset", {"seed": "42", "cellCount": count})
+def check_exchange(client, cell, tilted):
+    state = client.call("game_reset", {"seed": "42"})
     assert not state["running"] and not state["materialTransfers"]
     first = {"cellIndex": cell, "depthMeters": 1499.875}
     second = {"cellIndex": cell, "depthMeters": 1500.125}
@@ -117,10 +117,9 @@ def check_exchange(client, count, cell, tilted):
 def verify_material_transfers(binary):
     with open_game(binary, "--generation-inspector") as client:
         assert "game_transfer_material" in discover(client)
-        for count, cell in ((10584, 2681), (2646, 668)):
-            for tilted in (False, True):
-                check_exchange(client, count, cell, tilted)
-        print("Paused material exchanges, both probes and portion histories agree on both grids")
+        for tilted in (False, True):
+            check_exchange(client, 2681, tilted)
+        print("Paused material exchanges, both probes and portion histories agree")
 
 
 if __name__ == "__main__":

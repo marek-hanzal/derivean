@@ -88,8 +88,8 @@ void checkShells(int& failures, std::uint32_t columnCount) {
 int runMantleProfileTests() {
     int failures = 0;
     checkMelt(failures);
-    checkShells(failures, world::surfaceCellCount(world::standardPanelWidth));
-    checkShells(failures, world::surfaceCellCount(world::detailedPanelWidth));
+    checkShells(failures, world::surfaceCellCount(21));
+    checkShells(failures, world::planetSurfaceCellCount);
     requireSimulationCondition(
         failures,
         !interior::buildMantleProfile(1, 1, 1, 1, 0, 3600, 1) &&

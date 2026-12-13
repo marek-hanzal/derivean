@@ -4,6 +4,7 @@
 #include "planet/fn/PlanetState.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -115,24 +116,24 @@ void checkIncidentEnergy(int& failures, const planet::PlanetState& start) {
 int runPlanetStateTests() {
     int failures = 0;
     const auto initial = planet::initializePlanet();
-    const auto alternate = planet::initializePlanet({.seed = 73, .panelWidth = world::standardPanelWidth});
-    requireSimulationCondition(failures,
-                               initial && initial->grid->panelWidth == 42 && initial->grid->totalCellCount == 10584 &&
-                                   alternate && alternate->grid->panelWidth == 21 &&
-                                   alternate->grid->totalCellCount == 2646 && alternate->configuration.seed == 73,
-                               "The selected panel width determines all six surface panels independently of seed");
-    requireSimulationCondition(failures, !planet::initializePlanet({.panelWidth = 6}),
-                               "Unsupported grid must fail before building a world");
+    const auto alternate = planet::initializePlanet({.seed = 73});
     if (!initial || !alternate) {
+        requireSimulationCondition(failures, false, "Both histories must build on the native grid");
         return failures;
     }
     // The first five candidate paths for 73 cross the dry temperature
     // limits. Preserve the supported first draw on the default history.
     requireSimulationCondition(failures,
-                               initial->materials->preImpact.collisionCandidate == 0 &&
+                               initial->configuration.seed == 42 && alternate->configuration.seed == 73 &&
+                                   initial->materials->preImpact.collisionCandidate == 0 &&
                                    alternate->materials->preImpact.collisionCandidate == 5,
                                "First covered collision for the default seed and seed 73");
     for (const auto* state : {&*initial, &*alternate}) {
+        requireSimulationCondition(failures,
+                                   state->grid->panelWidth == world::planetPanelWidth &&
+                                       state->grid->totalCellCount == world::planetSurfaceCellCount &&
+                                       state->grid->transitionIntervals == 21,
+                                   "Every seed uses the native panel width and the same central transition");
         checkAssembly(failures, *state);
         checkTick(failures, *state);
         checkIncidentPower(failures, *state);

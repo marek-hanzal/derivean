@@ -16,7 +16,6 @@
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceVoxel.hpp"
-#include "world-grid/constant/Resolution.hpp"
 
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -44,7 +43,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .minimumStepSeconds = minimumStepSeconds,
         .maximumStepSeconds = std::numeric_limits<double>::max(),
         .readingsDescription =
-            "Read the last committed planet snapshot. Seed and cellCount identify the selected inputs. "
+            "Read the last committed planet snapshot. The seed selects the history and cellCount reports the grid "
+            "size. "
             "On checkpoint read failure, probeError accompanies only the confirmed clocks, counters and view. "
             "The inspector, map and cell queries use that same cubed sphere. Each cell reports instantaneous "
             "incident solar irradiance (W/m²) and energy (J/m²) integrated over the last committed interval "
@@ -185,14 +185,8 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                         return "Expected an unsigned 64-bit seed.";
                     }
                     configuration.seed = *seed;
-                } else if (key == "cellCount" && value.is_number_unsigned()) {
-                    const auto panelWidth = world::panelWidthForCellCount(value.get<std::uint64_t>());
-                    if (!panelWidth) {
-                        return "Expected 2646 or 10584 cells.";
-                    }
-                    configuration.panelWidth = *panelWidth;
                 } else {
-                    return "Supply an optional decimal string seed and integer cellCount.";
+                    return "Supply only an optional decimal string seed.";
                 }
             }
             return resetPlanetToOrigin(session, configuration, false) ? nullptr : "Failed to initialize the planet.";

@@ -137,17 +137,9 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             if (!moveVolumeSlice(session, *gridAction->depth)) {
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not display the requested world volume slice.");
             }
-        } else if (gridAction && session.launchMode == PlanetLaunchMode::GenerationInspector) {
-            if (gridAction->targetPanelWidth &&
-                *gridAction->targetPanelWidth != session.planetState.configuration.panelWidth) {
-                auto configuration = session.planetState.configuration;
-                configuration.panelWidth = *gridAction->targetPanelWidth;
-                static_cast<void>(resetPlanetToOrigin(session, configuration, false));
-                continue;
-            }
-            if (gridAction->toggleGrid) {
-                session.navigation.showRegionGrid = !session.navigation.showRegionGrid;
-            }
+        } else if (gridAction && gridAction->toggleGrid &&
+                   session.launchMode == PlanetLaunchMode::GenerationInspector) {
+            session.navigation.showRegionGrid = !session.navigation.showRegionGrid;
         }
         if (const auto step = session.inspector->takePlanetSeedStep()) {
             auto configuration = session.planetState.configuration;

@@ -2,7 +2,6 @@
 #include "planet-session/fn/PlanetInputs.hpp"
 #include "planet-session/schema/PlanetLaunchMode.hpp"
 #include "planet-surface/fn/RunPlanetSurface.hpp"
-#include "world-grid/constant/Resolution.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -15,7 +14,6 @@ static int runApplication(int argumentCount, char** argumentValues) {
     derivean::simulation::planet::CheckpointOptions checkpoint;
     bool capacityProvided = false;
     bool seedProvided = false;
-    bool resolutionProvided = false;
     derivean::simulation::planet::PlanetConfiguration configuration{};
     auto launchMode = derivean::application::PlanetLaunchMode::Player;
     for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
@@ -40,39 +38,27 @@ static int runApplication(int argumentCount, char** argumentValues) {
             enableMcp = true;
         } else if (option == "--headless" && !headless) {
             headless = true;
-        } else if (((option == "--seed" && !seedProvided) || (option == "--cells" && !resolutionProvided)) &&
-                   argumentIndex + 1 < argumentCount) {
+        } else if (option == "--seed" && !seedProvided && argumentIndex + 1 < argumentCount) {
             const auto value = derivean::application::parsePlanetInput(argumentValues[++argumentIndex]);
             if (!value) {
                 std::fprintf(stderr, "Expected an unsigned decimal integer.\n");
                 return 1;
             }
-            if (option == "--seed") {
-                configuration.seed = *value;
-                seedProvided = true;
-            } else {
-                const auto panelWidth = derivean::world::panelWidthForCellCount(*value);
-                if (!panelWidth) {
-                    std::fprintf(stderr, "Expected 2646 or 10584 cells.\n");
-                    return 1;
-                }
-                configuration.panelWidth = *panelWidth;
-                resolutionProvided = true;
-            }
+            configuration.seed = *value;
+            seedProvided = true;
         } else if (option == "--generation-inspector" &&
                    launchMode == derivean::application::PlanetLaunchMode::Player) {
             launchMode = derivean::application::PlanetLaunchMode::GenerationInspector;
         } else {
-            std::fprintf(stderr,
-                         "Usage: derivean [--seed N] [--cells 2646|10584] [--generation-inspector] [--load-checkpoint "
-                         "PATH] [--resident-blocks N] [--mcp [--headless] [--save-checkpoint PATH]]\n");
+            std::fprintf(stderr, "Usage: derivean [--seed N] [--generation-inspector] [--load-checkpoint "
+                                 "PATH] [--resident-blocks N] [--mcp [--headless] [--save-checkpoint PATH]]\n");
             return 1;
         }
     }
-    if ((!checkpoint.load.empty() && (seedProvided || resolutionProvided)) ||
+    if ((!checkpoint.load.empty() && seedProvided) ||
         (capacityProvided && checkpoint.load.empty() && checkpoint.save.empty()) ||
         (!checkpoint.save.empty() && !enableMcp)) {
-        std::fprintf(stderr, "Checkpoints supply seed and resolution. Saving requires --mcp.\n");
+        std::fprintf(stderr, "Checkpoints supply the seed. Saving requires --mcp.\n");
         return 1;
     }
     if (headless && !enableMcp) {

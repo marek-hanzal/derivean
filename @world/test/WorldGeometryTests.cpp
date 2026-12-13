@@ -178,7 +178,7 @@ void checkPointQueries(int& failures, const WorldGrid& grid) {
 }
 
 void checkBoundaryOwnership(int& failures) {
-    for (const auto width : {standardPanelWidth, detailedPanelWidth}) {
+    for (const auto width : {21U, planetPanelWidth}) {
         const auto grid = buildWorldGrid(
             width, std::array{3480000., 6707410.18290939, 6708910.18290939, 6710410.18290939}, 6708910.18290939);
         bool consistent = true;

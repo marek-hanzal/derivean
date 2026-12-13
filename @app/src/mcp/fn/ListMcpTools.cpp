@@ -62,14 +62,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
         buildToolDefinition(
             "game_reset",
             "Cancel pending work, start a new worldRunIdentifier, and reset the simulation clock to zero, paused, "
-            "preserving omitted inputs. Returns the resulting scene state.",
+            "keeping the current seed when omitted. Returns the resulting scene state.",
             {{"seed",
-              {{"type", "string"}, {"pattern", "^[0-9]{1,20}$"}, {"description", "Unsigned 64-bit decimal seed."}}},
-             {"cellCount",
-              {{"type", "integer"},
-               {"enum",
-                {world::surfaceCellCount(world::standardPanelWidth),
-                 world::surfaceCellCount(world::detailedPanelWidth)}}}}}),
+              {{"type", "string"}, {"pattern", "^[0-9]{1,20}$"}, {"description", "Unsigned 64-bit decimal seed."}}}}),
     });
     if (tools.saveCheckpoint) {
         definitions.push_back(

@@ -14,7 +14,7 @@ namespace derivean::application::test {
 inline std::optional<simulation::planet::PlanetState> livePlanetAtHandoff() {
     using namespace simulation::planet;
     const auto origin = simulation::chronology::planetGenerationEnd;
-    auto before = initializePlanet({.panelWidth = world::standardPanelWidth}).value();
+    auto before = initializePlanet().value();
     before.clock = simulation::time::advanceSimulationClock(origin, -0.25);
     return advancePlanet(before, origin);
 }

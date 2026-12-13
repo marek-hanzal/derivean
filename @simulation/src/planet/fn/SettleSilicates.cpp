@@ -105,7 +105,7 @@ Settlement settleSilicates(PlanetInterior& solution, std::uint32_t panelWidth) {
     const auto initial = interior::buildMantleProfile(
         solution.radiusMeters, core.radiusMeters, coreMass, sumMass(solution.retainedSilicate),
         solution.atmosphere.surfacePressurePascals, settled.profile.referencePotentialTemperatureKelvin,
-        world::surfaceCellCount(world::detailedPanelWidth));
+        world::planetSurfaceCellCount);
     const auto grid =
         world::buildWorldGrid(panelWidth, std::array{core.radiusMeters, solution.radiusMeters}, solution.radiusMeters);
     if (!initial || !grid) {

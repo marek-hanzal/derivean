@@ -128,7 +128,7 @@ int runPlanetChemistryTests() {
     int failures = 0;
     const auto history = formation::buildPreImpactState(42, 5.9722e24).value();
     auto solution = planet::solvePlanetInterior(history, 3).value();
-    const auto assembly = planet::assemblePlanet(solution, 3).value();
+    const auto assembly = planet::assemblePlanet(solution).value();
     const auto& original = *assembly.materials;
     checkCoverage(failures, original);
     checkLiquidProfile(failures, original);
@@ -163,7 +163,7 @@ int runPlanetChemistryTests() {
     auto& rock = solution.retainedSilicate;
     rock[chemistry::thorium] += rock[chemistry::uranium];
     rock[chemistry::uranium] = 0.;
-    requireSimulationCondition(failures, !planet::assemblePlanet(solution, 3),
+    requireSimulationCondition(failures, !planet::assemblePlanet(solution),
                                "Equal-mass substitution of a trace element cannot publish a planet");
     return failures;
 }

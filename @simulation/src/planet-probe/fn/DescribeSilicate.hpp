@@ -13,7 +13,6 @@ namespace derivean::simulation::planet {
                           {"storedDensityKilogramsPerCubicMeter", nullptr},
                           {"homogeneousLiquid", nullptr},
                           {"liquidViscosity", nullptr},
-                          {"horizontalAggregate", profile.horizontalAggregate},
                           {"fixedCrystalAssemblage", profile.fixedCrystalAssemblage},
                           {"extrapolatedLiquidPressure", profile.extrapolatedLiquidPressure},
                           {"dryDensityKilogramsPerCubicMeter", nullptr}};
@@ -37,7 +36,7 @@ namespace derivean::simulation::planet {
                       {"isobaricHeatCapacityJoulesPerKilogramKelvin", properties.heatCapacityJoulesPerKilogramKelvin},
                       {"isothermalCompressibilityPerPascal", 1. / properties.isothermalBulkModulusPascals},
                       {"thermalExpansionPerKelvin", properties.thermalExpansionPerKelvin}};
-        if (profile.storedDensityKilogramsPerCubicMeter && !profile.horizontalAggregate) {
+        if (profile.storedDensityKilogramsPerCubicMeter) {
             comparison["requiredToStoredVolumeRatio"] =
                 *profile.storedDensityKilogramsPerCubicMeter / liquid.densityKilogramsPerCubicMeter;
         }

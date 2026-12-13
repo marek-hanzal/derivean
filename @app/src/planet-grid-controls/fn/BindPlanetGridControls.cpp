@@ -1,7 +1,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "ui/binding/fn/SetDocumentElementText.hpp"
-#include "world-grid/constant/Resolution.hpp"
 
 #include <format>
 #include <memory>
@@ -42,12 +41,6 @@ void DiagnosticHud::publishPlanetGridControls(bool visible, std::uint32_t active
     const auto summary = std::format("{} cells · 6 × {} × {}", cellCount, activePanelWidth, activePanelWidth);
     setDocumentElementText(*document_, "planet-grid-summary", summary.c_str());
 
-    if (auto* button = document_->GetElementById("planet-grid-level-standard")) {
-        button->SetClass("is-active", activePanelWidth == world::standardPanelWidth);
-    }
-    if (auto* button = document_->GetElementById("planet-grid-level-high-detail")) {
-        button->SetClass("is-active", activePanelWidth == world::detailedPanelWidth);
-    }
     if (auto* button = document_->GetElementById("planet-grid-toggle-mesh")) {
         button->SetClass("is-active", showRegionGrid);
     }

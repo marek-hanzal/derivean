@@ -9,7 +9,7 @@ namespace derivean::application::test {
 
 [[nodiscard]] inline auto buildSurfaceTestGrid(double radiusMeters) {
     const std::array radii{0.5 * radiusMeters, radiusMeters, 1.01 * radiusMeters};
-    return world::buildWorldGrid(world::standardPanelWidth, radii, radiusMeters);
+    return world::buildWorldGrid(21U, radii, radiusMeters);
 }
 
 struct PanelSeam {

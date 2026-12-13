@@ -6,7 +6,7 @@ BUOYANCY_FIELD = "upperLayerBuoyancyMetersPerSecondSquared"
 
 
 def require_match(quantity, actual, expected):
-    # Covers summation over up to 10,584 polygons and roundoff in spherical volumes.
+    # Covers summation over surface polygons and roundoff in spherical volumes.
     assert math.isclose(actual, expected, rel_tol=1e-11), (quantity, actual, expected)
 
 

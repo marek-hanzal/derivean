@@ -8,6 +8,7 @@
 #include "interior/fn/MantleThermodynamics.hpp"
 #include "magma/fn/ReferenceSilicate.hpp"
 #include "planet/constant/PlanetConstants.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 #include <cmath>
 #include <numbers>
@@ -122,7 +123,7 @@ std::optional<PlanetInterior> selectPlanetInterior(std::uint64_t seed, double pl
         if (!solution) {
             return {};
         }
-        switch (settleSilicates(*solution, world::detailedPanelWidth)) {
+        switch (settleSilicates(*solution, world::planetPanelWidth)) {
         case Settlement::Converged:
             return solution;
         case Settlement::OutsideThermalDomain:

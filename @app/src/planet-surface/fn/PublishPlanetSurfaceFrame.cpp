@@ -102,8 +102,7 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
                                         probedCell->gridCellIndex, !session.planetEvents.empty());
     session.inspector->publishPlanetGridControls(
         showMapInterface && session.launchMode == PlanetLaunchMode::GenerationInspector,
-        session.planetState.configuration.panelWidth,
-        session.surfaceMap.grid != nullptr ? session.surfaceMap.grid->totalCellCount : 0U,
+        session.planetState.grid->panelWidth, session.planetState.grid->totalCellCount,
         session.navigation.showRegionGrid);
     session.inspector->publishPlanetEvents(showMapInterface, session.navigation.camera, session.planetEvents,
                                            realSeconds);

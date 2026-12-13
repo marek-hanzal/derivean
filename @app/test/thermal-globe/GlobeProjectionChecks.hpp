@@ -12,7 +12,7 @@
 
 namespace derivean::application::test {
 
-[[nodiscard]] inline auto buildGlobeTestGrid(std::uint32_t panelWidth = world::standardPanelWidth) {
+[[nodiscard]] inline auto buildGlobeTestGrid(std::uint32_t panelWidth = 21U) {
     constexpr double radius = simulation::planet::planetReferenceRadiusMeters;
     constexpr std::array radii{0.5 * radius, radius, 1.01 * radius};
     return world::buildWorldGrid(panelWidth, radii, radius);

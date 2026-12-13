@@ -31,7 +31,6 @@ std::optional<SilicateProfile> silicateProfile(const world::MaterialView& view, 
     }
     SilicateProfile result{*phase, shell.samplePressurePascals, shell.referenceDensityKilogramsPerCubicMeter};
     const auto& inventory = *view.inventory;
-    result.horizontalAggregate = inventory.grid->panelWidth == world::standardPanelWidth;
     result.dryDensityKilogramsPerCubicMeter =
         magma::silicateDensityKilogramsPerCubicMeter(shell.samplePressurePascals, *phase);
     result.extrapolatedLiquidPressure =

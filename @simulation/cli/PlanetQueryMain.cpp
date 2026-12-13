@@ -15,13 +15,13 @@
 
 namespace derivean::simulation::query {
 namespace {
-constexpr std::string_view usage = R"(derivean-simulation [--seed 42] [--cells 2646|10584] [--at 2s --at 4.125s ...]
+constexpr std::string_view usage = R"(derivean-simulation [--seed 42] [--at 2s --at 4.125s ...]
   [--load-checkpoint PATH [--resident-blocks N]] [--save-checkpoint PATH]
   [--cell INDEX | --latitude DEGREES --longitude DEGREES] [--depth METRES]
   [--transfer JSON | --coarsen JSON] [--history-portion NUMBER] [--horizontal-refinements COUNT] [--depth-refinements COUNT] [--format jsonl]
 
-Defaults to seed 42, 10584 cells, cell 0 at the surface and time zero.
-A checkpoint supplies the seed, grid and starting time. Omit --at to inspect that instant.
+Defaults to seed 42, cell 0 at the surface and time zero.
+A checkpoint supplies the seed and starting time. Omit --at to inspect that instant.
 Save writes the final confirmed planet after all requested operations succeed.
 Depth is positive inward and negative above the surface.
 Supply increasing absolute times in decimal seconds. Each produces one JSON line.

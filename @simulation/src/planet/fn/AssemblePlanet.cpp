@@ -6,7 +6,6 @@
 #include "magma/constant/InitialSilicate.hpp"
 #include "magma/fn/InitializeMagmaOcean.hpp"
 #include "magma/fn/SilicateInventory.hpp"
-#include "world-grid/constant/Resolution.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 
 #include <cmath>
@@ -34,10 +33,7 @@ std::vector<double> sphericalRadii(const interior::MantleProfile& profile, doubl
 
 } // namespace
 
-std::optional<PlanetAssembly> assemblePlanet(PlanetInterior solution, std::uint32_t panelWidth) {
-    if (!panelWidth || panelWidth > world::detailedPanelWidth) {
-        return std::nullopt;
-    }
+std::optional<PlanetAssembly> assemblePlanet(PlanetInterior solution) {
     auto& gas = solution.atmosphere;
     const auto& core = solution.liquidCore;
     const auto& retained = solution.retainedSilicate;
@@ -48,7 +44,7 @@ std::optional<PlanetAssembly> assemblePlanet(PlanetInterior solution, std::uint3
         return {};
     }
     const auto radii = sphericalRadii(profile, solution.radiusMeters);
-    auto grid = world::buildWorldGrid(panelWidth, radii, solution.radiusMeters);
+    auto grid = world::buildWorldGrid(solution.silicates.panelWidth, radii, solution.radiusMeters);
     if (!grid || !atmosphere::initializeGasColumns(gas, *grid)) {
         return {};
     }

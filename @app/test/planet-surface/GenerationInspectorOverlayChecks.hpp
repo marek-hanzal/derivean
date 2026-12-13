@@ -116,7 +116,8 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     const SDL_Event& centerUp, ElementLookup&& element, ClickElement&& clickElement, ElementCenter&& elementCenter,
     BoxesSeparated&& boxesSeparatedVertically) {
     const auto planet = simulation::planet::initializePlanet({.seed = reading.seed});
-    if (!planet || !planet->grid || !planet->materials || planet->grid->totalCellCount != 10'584U) {
+    if (!planet || !planet->grid || !planet->materials ||
+        planet->grid->totalCellCount != world::planetSurfaceCellCount) {
         return false;
     }
 
@@ -146,7 +147,7 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     hud.publishPlanetSurfaceOverlay(true, false, false, false, false, false, 0.0,
                                     PlanetSessionStage::GenerationInspector, PlanetLaunchMode::GenerationInspector);
     hud.publishPlanetMap(true, engine::camera::OrbitalDiagnosticOverlayMode::CellArea, map, selectedCell);
-    hud.publishPlanetGridControls(true, planet->configuration.panelWidth, grid.totalCellCount, true);
+    hud.publishPlanetGridControls(true, grid.panelWidth, grid.totalCellCount, true);
     hud.publishPlanetGenerationDiagnostics(reading);
     context->Update();
 
@@ -160,16 +161,15 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     }
     const bool nativeGridVisible =
         element("planet-grid-panel")->IsVisible(true) && element("simulation-input-seed")->GetInnerRML() == "42" &&
-        element("planet-grid-level-high-detail")->IsClassSet("is-active") &&
-        element("planet-grid-summary")->GetInnerRML() == "10584 cells · 6 × 42 × 42" &&
+        !element("planet-grid-level-standard") && !element("planet-grid-level-high-detail") &&
+        element("planet-grid-summary")->GetInnerRML() ==
+            std::format("{} cells · 6 × {} × {}", grid.totalCellCount, grid.panelWidth, grid.panelWidth) &&
         element("overlay-cell-area")->IsClassSet("is-active") && element("surface-map-scale")->IsVisible(true) &&
         element("probe-cell-area")->GetInnerRML() == std::format("{:.0f} km²", map.cellArea.values[selectedCell]) &&
         element("probe-cell-volume")->GetInnerRML() ==
             std::format("{:.5g} km³", map.cellVolume.values[selectedCell] * 1.0e-9) &&
         !element("planet-event-panel")->IsVisible(true);
-    const bool resolutionSeparated =
-        boxesSeparatedVertically(*element("next-planet-seed"), *element("planet-grid-level-high-detail"));
-    if (!nativeGridVisible || !resolutionSeparated ||
+    if (!nativeGridVisible || !boxesSeparatedVertically(*element("next-planet-seed"), *element("surface-map-layers")) ||
         !verifyInitialMagmaLayers(hud, *context, map, planet->materials->magmaOcean, selectedCell, element,
                                   clickElement) ||
         !clickElement("previous-planet-seed") || hud.takePlanetSeedStep() != PlanetSeedStep::Previous ||
@@ -179,20 +179,11 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     if (!verifyMaterialOverlay(hud, *context, map, selectedCell, element)) {
         return false;
     }
-    const auto requestedResolution = [&](const char* identifier, std::uint32_t panelWidth) {
-        if (!clickElement(identifier)) {
-            return false;
-        }
-        const auto action = hud.takePlanetGridControlAction();
-        return action && action->targetPanelWidth == panelWidth && !action->toggleGrid;
-    };
-    if (!requestedResolution("planet-grid-level-standard", world::standardPanelWidth) ||
-        !requestedResolution("planet-grid-level-high-detail", world::detailedPanelWidth) ||
-        !clickElement("planet-grid-toggle-mesh")) {
+    if (!clickElement("planet-grid-toggle-mesh")) {
         return false;
     }
     const auto toggle = hud.takePlanetGridControlAction();
-    if (!toggle || !toggle->toggleGrid || toggle->targetPanelWidth) {
+    if (!toggle || !toggle->toggleGrid) {
         return false;
     }
 

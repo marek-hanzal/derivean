@@ -35,7 +35,7 @@ DeRivean is a desktop voxel physics sandbox. The public name is DeRivean and the
 
 ## Inspect a running game
 
-For a standalone CPU query run `mise run planet -- --seed 42 --cells 10584 --at 0s --at 4s --cell 2681 --depth 750`. Compare the [same volume](docs/architecture.md#spatial-queries) on the paused map and through MCP. Keep the CPU command on the same production functions as the game.
+For a standalone CPU query run `mise run planet -- --seed 42 --at 0s --at 4s --cell 2681 --depth 750`. Compare the [same volume](docs/architecture.md#spatial-queries) on the paused map and through MCP. Keep the CPU command on the same production functions as the game.
 
 Use the [local DeRivean MCP](docs/architecture.md#mcp-control) in this trusted project. Start with `game_instances` and use the same instance name for every `game_call`. For visual investigation, call `game_screenshot` first and open its local PNG path before reading measurements. Inspect the relevant projection, layer and overlays via `game_set_view`, then compare state and cells at the matching run, revision and split clock. Preserve the player's settings after inspection. If project tools are unavailable in the current thread, use `mise run mcp` over stdio from the checkout. Both `mise run play` and `mise run inspect` already enable MCP.
 

@@ -101,9 +101,9 @@ void checkExchange(int& failures, const planet::PlanetState& initial, const plan
 
 int runPlanetTransferTests() {
     int failures = 0;
-    const auto state = planet::initializePlanet({42, world::standardPanelWidth}).value();
-    checkExchange(failures, state, {{668, 1499.875}, {668, 1500.125}});
-    checkExchange(failures, state, {{668, 1500., {world::voxelEdgeMeters, 13., 21., 37.}}, {668, 1500.25}});
+    const auto state = planet::initializePlanet().value();
+    checkExchange(failures, state, {{2681, 1499.875}, {2681, 1500.125}});
+    checkExchange(failures, state, {{2681, 1500., {world::voxelEdgeMeters, 13., 21., 37.}}, {2681, 1500.25}});
     return failures;
 }
 } // namespace derivean::simulation::test

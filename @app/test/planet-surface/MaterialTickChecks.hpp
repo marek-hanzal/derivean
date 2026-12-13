@@ -19,11 +19,11 @@ inline bool verifyInterruptedTransfer() {
     session.planetWorker = &worker;
     session.playerWorker = &player;
     session.launchMode = PlanetLaunchMode::GenerationInspector;
-    session.planetState = initializePlanet({42, world::standardPanelWidth}).value();
+    session.planetState = initializePlanet().value();
     const auto initial = session.planetState.materials;
     const auto nextIdentifier = initial->inventory->nextIdentifier;
     const auto& grid = *session.planetState.grid;
-    const MaterialTransfer transfer{{668, 1499.875}, {668, 1500.125}};
+    const MaterialTransfer transfer{{2681, 1499.875}, {2681, 1500.125}};
     const auto readings = [&](const PlanetState& state) {
         const auto& stock = *state.materials->inventory;
         const auto read = [&](const TransferSite& site) {

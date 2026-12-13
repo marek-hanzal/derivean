@@ -8,6 +8,8 @@
 namespace derivean::world {
 namespace {
 
+constexpr std::uint32_t maximumTransitionIntervals = 21;
+
 bool appendSurfaceCell(WorldGrid& grid, std::uint32_t panel, double column, double row) {
     const auto width = grid.panelWidth;
     const auto direction = panelDirection(panel, column + 0.5, row + 0.5, width);
@@ -37,8 +39,8 @@ bool appendSurfaceCell(WorldGrid& grid, std::uint32_t panel, double column, doub
 
 std::shared_ptr<const WorldGrid> buildWorldGrid(std::uint32_t panelWidth, std::span<const double> sphericalRadiiMeters,
                                                 double planetRadiusMeters) {
-    if (panelWidth == 0 || panelWidth > detailedPanelWidth || sphericalRadiiMeters.size() < 2 ||
-        sphericalRadiiMeters.size() > std::numeric_limits<std::uint32_t>::max() - standardPanelWidth ||
+    if (panelWidth == 0 || panelWidth > planetPanelWidth || sphericalRadiiMeters.size() < 2 ||
+        sphericalRadiiMeters.size() > std::numeric_limits<std::uint32_t>::max() - maximumTransitionIntervals ||
         std::ranges::find(sphericalRadiiMeters, planetRadiusMeters) == sphericalRadiiMeters.end()) {
         return {};
     }
@@ -58,7 +60,7 @@ std::shared_ptr<const WorldGrid> buildWorldGrid(std::uint32_t panelWidth, std::s
     grid->outerRadiusMeters = sphericalRadiiMeters.back();
     // Equal half-width and corner clearance keeps the transition strictly increasing along every ray.
     grid->centerHalfWidthMeters = sphericalRadiiMeters.front() / (1 + std::sqrt(3.));
-    grid->transitionIntervals = std::min(panelWidth, standardPanelWidth);
+    grid->transitionIntervals = std::min(panelWidth, maximumTransitionIntervals);
     grid->cellDirections.reserve(grid->totalCellCount);
     grid->cellAreasSquareMeters.reserve(grid->totalCellCount);
     grid->cellNormalIntegrals.reserve(grid->totalCellCount);

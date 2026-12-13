@@ -11,7 +11,6 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world-grid/constant/Resolution.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -71,8 +70,7 @@ inline bool verifyResetLocation() {
     PlanetSurfaceSessionState session;
     session.planetWorker = &worker;
     session.teleport = &teleport;
-    session.planetState =
-        simulation::planet::initializePlanet({.seed = 42, .panelWidth = world::standardPanelWidth}).value();
+    session.planetState = simulation::planet::initializePlanet().value();
     session.explorer = placeSurfaceExplorer({0.0, 0.0, 1.0});
     session.explorer.chartMeters = {4000.0, -750.0};
     const auto offset = session.explorer.chartMeters;
@@ -86,7 +84,7 @@ inline bool verifyResetLocation() {
         session.explorer.altitudeMeters = altitudeMeters;
         session.explorer.flying = altitudeMeters > 0.0;
         for (auto seed : {43U, 42U}) {
-            if (!resetPlanetToOrigin(session, {.seed = seed, .panelWidth = world::standardPanelWidth}, false)) {
+            if (!resetPlanetToOrigin(session, {.seed = seed}, false)) {
                 return false;
             }
             const double radius = session.planetState.grid->planetRadiusMeters;

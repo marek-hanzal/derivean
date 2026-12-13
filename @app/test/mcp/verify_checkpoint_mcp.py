@@ -64,47 +64,46 @@ def verify_checkpoints(binary):
     parent = Path(binary).resolve().parent
     with tempfile.TemporaryDirectory(dir=parent) as directory:
         path = str(Path(directory) / "planet")
-        for cells, cell in ((2646, 668), (10584, 2681)):
-            sites = (dict(cellIndex=cell, depthMeters=1500, yawDegrees=13, pitchDegrees=21, rollDegrees=37),
-                     dict(cellIndex=cell, depthMeters=1500.25))
-            arguments = ("--generation-inspector", "--cells", str(cells))
-            with open_game(binary, *arguments, "--save-checkpoint", path, "--resident-blocks", "6") as client:
-                assert "game_save_checkpoint" in discover(client)
-                current = exchange(client, client.call("game_get_state"), sites)
-                readings = [probe(client, site) for site in sites]
-                assert readings[1]["voxel"]["contacts"]
-                save(client, current)
-                assert [probe(client, site) for site in sites] == readings
+        cell = 2681
+        sites = (dict(cellIndex=cell, depthMeters=1500, yawDegrees=13, pitchDegrees=21, rollDegrees=37),
+                 dict(cellIndex=cell, depthMeters=1500.25))
+        with open_game(binary, "--generation-inspector", "--save-checkpoint", path, "--resident-blocks", "6") as client:
+            assert "game_save_checkpoint" in discover(client)
+            current = exchange(client, client.call("game_get_state"), sites)
+            readings = [probe(client, site) for site in sites]
+            assert readings[1]["voxel"]["contacts"]
+            save(client, current)
+            assert [probe(client, site) for site in sites] == readings
 
-            with open_game(binary, *arguments) as control, open_game(
-                    binary, "--generation-inspector", "--load-checkpoint", path, "--resident-blocks", "1",
-                    "--save-checkpoint", path) as restored:
-                discover(control)
-                discover(restored)
-                untouched = exchange(control, control.call("game_get_state"), sites)
-                state = restored.call("game_get_state")
-                compare(untouched, state)
-                assert not state["running"] and state["checkpoint"]["residentLimit"] == 1
-                for index in (1, 0):
-                    restored.call("game_set_view", {"layer": "specific-enthalpy", "depthMeters": sites[index]["depthMeters"]})
-                    assert probe(restored, sites[index]) == readings[index]
-                assert restored.call("game_get_state")["checkpoint"]["evictions"] > 0
-                expected = exchange(control, untouched, sites)
-                actual = exchange(restored, state, sites)
-                compare(expected, actual)
-                for site in sites:
-                    assert probe(restored, site) == probe(control, site)
-                save(restored, actual)
-                save(restored, restored.call("game_get_state"))
+        with open_game(binary, "--generation-inspector") as control, open_game(
+                binary, "--generation-inspector", "--load-checkpoint", path, "--resident-blocks", "1",
+                "--save-checkpoint", path) as restored:
+            discover(control)
+            discover(restored)
+            untouched = exchange(control, control.call("game_get_state"), sites)
+            state = restored.call("game_get_state")
+            compare(untouched, state)
+            assert not state["running"] and state["checkpoint"]["residentLimit"] == 1
+            for index in (1, 0):
+                restored.call("game_set_view", {"layer": "specific-enthalpy", "depthMeters": sites[index]["depthMeters"]})
+                assert probe(restored, sites[index]) == readings[index]
+            assert restored.call("game_get_state")["checkpoint"]["evictions"] > 0
+            expected = exchange(control, untouched, sites)
+            actual = exchange(restored, state, sites)
+            compare(expected, actual)
+            for site in sites:
+                assert probe(restored, site) == probe(control, site)
+            save(restored, actual)
+            save(restored, restored.call("game_get_state"))
 
-            with open_game(binary, "--load-checkpoint", path, "--generation-inspector",
-                           "--resident-blocks", "1") as reopened:
-                discover(reopened)
-                state = reopened.call("game_get_state")
-                compare(expected, state)
-                if sys.platform != "win32":  # Windows denies external writes to the open generation.
-                    verify_read_failure(reopened, Path(path), state, sites)
-            print(f"{cells} cells: paused save, cold restart, reversed probes and later transfer agree")
+        with open_game(binary, "--load-checkpoint", path, "--generation-inspector",
+                       "--resident-blocks", "1") as reopened:
+            discover(reopened)
+            state = reopened.call("game_get_state")
+            compare(expected, state)
+            if sys.platform != "win32":  # Windows denies external writes to the open generation.
+                verify_read_failure(reopened, Path(path), state, sites)
+        print("Paused save, cold restart, reversed probes and later transfer agree")
 
 
 if __name__ == "__main__":

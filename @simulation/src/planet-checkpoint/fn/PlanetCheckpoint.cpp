@@ -6,6 +6,7 @@
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
+#include "world-grid/constant/Resolution.hpp"
 
 namespace derivean::simulation::planet {
 namespace {
@@ -18,9 +19,8 @@ std::vector<std::string> names(const auto& basis) {
 
 void validate(const PlanetState& state, std::uint64_t revision, std::uint64_t ticks) {
     require(state.grid && state.materials && state.materials->inventory &&
-                state.materials->inventory->grid == state.grid &&
-                state.configuration.panelWidth == state.grid->panelWidth &&
-                world::panelWidthForCellCount(state.grid->totalCellCount).has_value(),
+                state.materials->inventory->grid == state.grid && state.grid->panelWidth == world::planetPanelWidth &&
+                state.grid->totalCellCount == world::planetSurfaceCellCount,
             "Inconsistent checkpoint grid");
     require(revision > ticks && revision < std::numeric_limits<std::uint64_t>::max() &&
                 time::isFiniteSimulationClock(state.clock) && time::compareSimulationClocks(state.clock, {}) >= 0,
@@ -63,7 +63,7 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     PlanetCheckpoint checkpoint;
     auto& state = checkpoint.planet;
     state.grid = inventory.grid;
-    state.configuration.panelWidth = state.grid->panelWidth;
+    require(state.grid && state.grid->panelWidth == world::planetPanelWidth, "Unsupported checkpoint grid");
     bool interval{};
     decoder(state.configuration.seed, checkpoint.revision, checkpoint.completedTicks, state.clock.epochSeconds,
             state.clock.localSeconds, interval);

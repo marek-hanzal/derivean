@@ -62,7 +62,7 @@ def coarsen(client, state, site):
     return result
 
 
-def verify_case(game, simulation, directory, cells, cell, tilted):
+def verify_case(game, simulation, directory, cell, tilted):
     path = str(directory / "planet")
     first = dict(cellIndex=cell, depthMeters=1499.875)
     second = dict(cellIndex=cell, depthMeters=1500.125)
@@ -70,7 +70,7 @@ def verify_case(game, simulation, directory, cells, cell, tilted):
         first.update(depthMeters=1500, yawDegrees=13, pitchDegrees=21, rollDegrees=37)
         second.update(depthMeters=1500.25)
     sites = (first, second)
-    options = ("--generation-inspector", "--cells", str(cells), "--seed", "42")
+    options = ("--generation-inspector", "--seed", "42")
     with open_game(game, *options, "--save-checkpoint", path, "--resident-blocks", "1") as client:
         assert "game_coarsen_volume" in discover(client)
         state = client.call("game_get_state")
@@ -145,13 +145,12 @@ def verify_case(game, simulation, directory, cells, cell, tilted):
     voxel = merged[1]["voxel"]
     area = math.fsum(contact["areaSquareMeters"] for contact in voxel["contacts"])
     assert (area > 0) == tilted
-    print(cells, cell, "tilted" if tilted else "straight", "4 -> 1", "owners",
+    print(cell, "tilted" if tilted else "straight", "4 -> 1", "owners",
           [(record["identifier"], record["massKilograms"]) for record in voxel["ownerStocks"]],
           "area", area, "m², work", math.fsum(event["externalWorkJoules"] for event in events), "J")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=Path(sys.argv[1]).resolve().parent) as temporary:
-        for count, column in ((2646, 668), (10584, 2681)):
-            for rotated in (False, True):
-                verify_case(sys.argv[1], sys.argv[2], Path(temporary), count, column, rotated)
+        for rotated in (False, True):
+            verify_case(sys.argv[1], sys.argv[2], Path(temporary), 2681, rotated)

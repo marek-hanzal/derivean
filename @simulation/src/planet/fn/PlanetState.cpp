@@ -47,16 +47,12 @@ std::optional<PlanetState> evaluatePlanet(PlanetConfiguration configuration,
 }
 
 std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
-    const auto panelWidth = configuration.panelWidth;
-    if (panelWidth != world::standardPanelWidth && panelWidth != world::detailedPanelWidth) {
-        return std::nullopt;
-    }
     auto solution =
         selectPlanetInterior(configuration.seed, astronomy::makeInitialOrbitConfiguration().earthMassKilograms);
     if (!solution) {
         return std::nullopt;
     }
-    auto assembly = assemblePlanet(std::move(*solution), panelWidth);
+    auto assembly = assemblePlanet(std::move(*solution));
     if (!assembly) {
         return std::nullopt;
     }

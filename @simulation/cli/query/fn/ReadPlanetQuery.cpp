@@ -100,12 +100,6 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
             }
         } else if (option == "--seed") {
             query.configuration.seed = readNumber<std::uint64_t>(value, option);
-        } else if (option == "--cells") {
-            const auto width = world::panelWidthForCellCount(readNumber<std::uint64_t>(value, option));
-            if (!width) {
-                throw std::invalid_argument("Use --cells 2646 or --cells 10584");
-            }
-            query.configuration.panelWidth = *width;
         } else if (option == "--history-portion") {
             query.historyPortionIdentifier = readNumber<std::uint64_t>(value, option);
             if (!*query.historyPortionIdentifier) {
@@ -147,8 +141,8 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
             throw std::invalid_argument("Unknown option " + std::string(option));
         }
     }
-    if (!query.checkpoint.load.empty() && (supplied.contains("--seed") || supplied.contains("--cells"))) {
-        throw std::invalid_argument("A checkpoint supplies both seed and resolution");
+    if (!query.checkpoint.load.empty() && supplied.contains("--seed")) {
+        throw std::invalid_argument("A checkpoint supplies the seed");
     }
     if (query.checkpoint.load.empty() && supplied.contains("--resident-blocks")) {
         throw std::invalid_argument("--resident-blocks requires --load-checkpoint");
@@ -162,7 +156,7 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
         }
         query.direction = sphere::computeDirectionFromGeographicDegrees(*latitude, *longitude);
     }
-    if (query.surfaceCellIndex >= world::surfaceCellCount(query.configuration.panelWidth)) {
+    if (query.surfaceCellIndex >= world::planetSurfaceCellCount) {
         throw std::invalid_argument("Cell index exceeds the active grid");
     }
     if (std::max(query.horizontalRefinements, query.depthRefinements) > world::maximumRefinements) {
@@ -173,7 +167,7 @@ PlanetQuery readPlanetQuery(std::span<char* const> arguments) {
     }
     if (action) {
         const auto payload = nlohmann::json::parse(*action, nullptr, false);
-        const auto count = world::surfaceCellCount(query.configuration.panelWidth);
+        const auto count = world::planetSurfaceCellCount;
         if (coarsen) {
             query.action = planet::readVolumeCoarsening(payload, count);
         } else {

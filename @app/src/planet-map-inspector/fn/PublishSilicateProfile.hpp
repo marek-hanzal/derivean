@@ -35,9 +35,7 @@ inline void publishSilicateProfile(Rml::ElementDocument& document, const render:
     if (profile->storedDensityKilogramsPerCubicMeter) {
         density = std::format("Stored {:.1f} kg/m³", *profile->storedDensityKilogramsPerCubicMeter);
     }
-    if (profile->horizontalAggregate) {
-        density += " · Cell average";
-    } else if (profile->dryDensityKilogramsPerCubicMeter) {
+    if (profile->dryDensityKilogramsPerCubicMeter) {
         density += std::format(" · Dry {:.1f} kg/m³", *profile->dryDensityKilogramsPerCubicMeter);
         if (profile->fixedCrystalAssemblage) {
             density += " · Fixed minerals";

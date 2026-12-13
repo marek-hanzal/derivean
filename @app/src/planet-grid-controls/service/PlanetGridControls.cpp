@@ -1,7 +1,5 @@
 #include "planet-grid-controls/service/PlanetGridControls.hpp"
 
-#include "world-grid/constant/Resolution.hpp"
-
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <utility>
@@ -11,8 +9,6 @@ namespace derivean::application::ui {
 namespace {
 using Depth = PlanetGridControlAction::Depth;
 constexpr std::array controls{
-    std::pair{"planet-grid-level-standard", PlanetGridControlAction{.targetPanelWidth = world::standardPanelWidth}},
-    std::pair{"planet-grid-level-high-detail", PlanetGridControlAction{.targetPanelWidth = world::detailedPanelWidth}},
     std::pair{"planet-grid-toggle-mesh", PlanetGridControlAction{.toggleGrid = true}},
     std::pair{"volume-outward", PlanetGridControlAction{.depth = Depth::Outward}},
     std::pair{"volume-inward", PlanetGridControlAction{.depth = Depth::Inward}},

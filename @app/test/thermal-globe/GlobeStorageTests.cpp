@@ -173,10 +173,10 @@ bool verifyGlobeStorage(const render::device::GraphicsDevice& graphicsDevice) {
         return matched;
     };
 
-    const bool standardMatched = verifyProjectionMatch(world::standardPanelWidth, 1U, false);
-    const bool detailedCancelledRetryMatched = verifyProjectionMatch(world::detailedPanelWidth, 2U, true);
-    const bool backToStandard = verifyProjectionMatch(world::standardPanelWidth, 3U, false);
-    return standardMatched && detailedCancelledRetryMatched && backToStandard;
+    const bool smallGridMatched = verifyProjectionMatch(21U, 1U, false);
+    const bool planetCancelledRetryMatched = verifyProjectionMatch(world::planetPanelWidth, 2U, true);
+    const bool backToSmallGrid = verifyProjectionMatch(21U, 3U, false);
+    return smallGridMatched && planetCancelledRetryMatched && backToSmallGrid;
 }
 
 } // namespace derivean::application::test
