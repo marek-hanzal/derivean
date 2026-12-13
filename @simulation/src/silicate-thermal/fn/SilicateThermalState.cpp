@@ -1,7 +1,5 @@
 #include "silicate-thermal/fn/SilicateThermalState.hpp"
 
-#include "silicate-thermal/constant/SilicateEnergy.hpp"
-
 #include <cmath>
 
 namespace derivean::simulation::planet {
@@ -58,30 +56,21 @@ double liquidusKelvin(double pressureGigapascals) {
 
 } // namespace
 
-std::optional<SilicateThermalState> silicateThermalState(double specificEnergyJoulesPerKilogram,
-                                                         double pressurePascals) noexcept {
-    if (!std::isfinite(specificEnergyJoulesPerKilogram) || specificEnergyJoulesPerKilogram < 0. ||
-        !(pressurePascals >= 0. && pressurePascals <= 140.e9)) {
+std::optional<SilicateMeltingInterval> silicateMeltingInterval(double pressurePascals) noexcept {
+    if (!(pressurePascals >= 0. && pressurePascals <= 140.e9)) {
         return {};
     }
     const double pressureGigapascals = pressurePascals / 1.e9;
-    const double solidus = solidusKelvin(pressureGigapascals);
-    const double liquidus = liquidusKelvin(pressureGigapascals);
-    constexpr double capacity = silicateHeatCapacityJoulesPerKilogramKelvin;
-    constexpr double fusion = silicateFusionEnergyJoulesPerKilogram;
-    const double onset = capacity * solidus;
-    const double completion = capacity * liquidus + fusion;
+    return SilicateMeltingInterval{solidusKelvin(pressureGigapascals), liquidusKelvin(pressureGigapascals)};
+}
 
-    // Invert u = capacity * temperature + fusion * melt mass fraction.
-    // The linear phase interval follows Nikolaou et al. (2019), equation 1.
-    if (specificEnergyJoulesPerKilogram <= onset) {
-        return SilicateThermalState{specificEnergyJoulesPerKilogram / capacity, 0., solidus, liquidus};
+std::optional<SilicateThermalState> silicateThermalState(double specificEnergyJoulesPerKilogram,
+                                                         double pressurePascals) noexcept {
+    const auto interval = silicateMeltingInterval(pressurePascals);
+    if (!interval) {
+        return {};
     }
-    if (specificEnergyJoulesPerKilogram >= completion) {
-        return SilicateThermalState{(specificEnergyJoulesPerKilogram - fusion) / capacity, 1., solidus, liquidus};
-    }
-    const double fraction = (specificEnergyJoulesPerKilogram - onset) / (completion - onset);
-    return SilicateThermalState{std::lerp(solidus, liquidus, fraction), fraction, solidus, liquidus};
+    return silicateThermalState(specificEnergyJoulesPerKilogram, *interval);
 }
 
 } // namespace derivean::simulation::planet

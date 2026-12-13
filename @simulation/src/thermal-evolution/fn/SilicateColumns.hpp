@@ -2,7 +2,7 @@
 
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet/schema/PlanetState.hpp"
-#include "silicate-thermal/constant/SilicateEnergy.hpp"
+#include "silicate-thermal/fn/SilicateThermalState.hpp"
 #include "thermal-evolution/schema/SilicateColumnState.hpp"
 #include "thermal-history/fn/ThermalInterval.hpp"
 #include "world-balance/fn/Quantities.hpp"
@@ -36,7 +36,11 @@ namespace derivean::simulation::planet {
         if (!sample || !(sample->referenceDensityKilogramsPerCubicMeter > 0.)) {
             return false;
         }
-        columns.layerPressurePascals.push_back(sample->pressurePascals);
+        const auto interval = silicateMeltingInterval(sample->pressurePascals);
+        if (!interval) {
+            return false;
+        }
+        columns.meltingIntervals.push_back(*interval);
         if (layer == 0) {
             // One dry, incompressible end member throughout. Lebrun et al.
             // (2013), Table 1 and section 2, k = diffusivity * density * capacity.
@@ -74,7 +78,7 @@ namespace derivean::simulation::planet {
     auto inventory = *previous.inventory;
     const auto& grid = *inventory.grid;
     const auto planeSize = grid.panelWidth * grid.panelWidth;
-    for (std::uint32_t layer = 0; layer < columns.layerPressurePascals.size(); ++layer) {
+    for (std::uint32_t layer = 0; layer < columns.meltingIntervals.size(); ++layer) {
         for (std::uint32_t cell = 0; cell < grid.totalCellCount; cell += planeSize) {
             const auto address = world::columnAddress(grid, grid.transitionIntervals + layer, cell);
             auto& block = world::writableBlock(inventory, address);

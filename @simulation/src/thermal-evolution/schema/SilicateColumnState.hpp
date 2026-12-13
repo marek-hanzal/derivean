@@ -2,6 +2,7 @@
 
 #include "world-balance/schema/MaterialBalance.hpp"
 
+#include "silicate-thermal/schema/SilicateMeltingInterval.hpp"
 #include <vector>
 
 namespace derivean::simulation::planet {
@@ -12,7 +13,7 @@ struct SilicateColumnState {
     std::vector<double> massKilograms;
     std::vector<world::QuantityCount> energyCounts;
     std::vector<double> temperatureKelvin;
-    std::vector<double> layerPressurePascals;
+    std::vector<SilicateMeltingInterval> meltingIntervals;
     double conductivityWattsPerMeterKelvin{};
 };
 

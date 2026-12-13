@@ -31,16 +31,18 @@ bool stableConduction(const SilicateColumnState& columns, std::span<const Therma
 
 bool diffuse(SilicateColumnState& columns, std::span<const ThermalContact> contacts, double seconds) {
     auto& energy = columns.energyCounts;
-    const auto width = energy.size() / columns.layerPressurePascals.size();
+    const auto width = energy.size() / columns.meltingIntervals.size();
     auto& temperature = columns.temperatureKelvin;
-    for (std::size_t index = 0; index < energy.size(); ++index) {
-        const double joules = world::internalEnergyJoules({.internalEnergy = energy[index]});
-        const auto state =
-            silicateThermalState(joules / columns.massKilograms[index], columns.layerPressurePascals[index / width]);
-        if (!state) {
-            return false;
+    std::size_t index = 0;
+    for (const auto& interval : columns.meltingIntervals) {
+        for (const auto end = index + width; index < end; ++index) {
+            const double joules = world::internalEnergyJoules({.internalEnergy = energy[index]});
+            const auto state = silicateThermalState(joules / columns.massKilograms[index], interval);
+            if (!state) {
+                return false;
+            }
+            temperature[index] = state->temperatureKelvin;
         }
-        temperature[index] = state->temperatureKelvin;
     }
     for (const auto& face : contacts) {
         if (!conductHeat(temperature[face.first], temperature[face.second],
