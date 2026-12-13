@@ -76,6 +76,17 @@ void checkHistory(int& failures) {
                                        !world::quantizeHeat(sign * std::numeric_limits<double>::infinity(), counts),
                                    "Pair flux rounds to even at half-count ties and rejects overflow");
     }
+    ThermalAmount negative{};
+    requireSimulationCondition(
+        failures,
+        addThermalCounts(negative, -1) && thermalJoules(negative) == -0x1p-32 &&
+            negative == ThermalAmount{-1, thermalCountsPerJoule - 1},
+        "One negative count survives projection from a signed whole joule and positive remainder");
+    ThermalAmount lowest{};
+    requireSimulationCondition(failures,
+                               addThermalCounts(lowest, std::numeric_limits<world::QuantityCount>::min()) &&
+                                   lowest.fractionalCounts == 0 && thermalJoules(lowest) == -0x1p95,
+                               "The most negative count converts to whole joules without negation");
     ThermalAmount positive{1, 0};
     const auto maximum = std::numeric_limits<world::QuantityCount>::max();
     requireSimulationCondition(

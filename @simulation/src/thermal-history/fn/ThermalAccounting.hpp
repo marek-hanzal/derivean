@@ -1,12 +1,13 @@
 #pragma once
 
 #include "thermal-history/schema/ThermalAmount.hpp"
-#include "world-balance/constant/Resolution.hpp"
+#include "world-balance/fn/Quantities.hpp"
+#include <cstdint>
 
 namespace derivean::simulation::planet {
 
-inline constexpr world::QuantityCount thermalCountsPerJoule = world::QuantityCount{1}
-                                                              << world::internalEnergyFractionBits;
+inline constexpr world::QuantityCount thermalCountsPerJoule =
+    std::uint64_t{1} << static_cast<unsigned>(world::internalEnergyFractionBits);
 
 // Both inputs have canonical tails. Combine the carry with an operand
 // before adding whole joules so cancellation at the signed limits is safe.
@@ -48,13 +49,17 @@ inline constexpr world::QuantityCount thermalCountsPerJoule = world::QuantityCou
 }
 
 [[nodiscard]] inline bool addThermalCounts(ThermalAmount& total, world::QuantityCount counts) noexcept {
-    const auto whole = counts >> world::internalEnergyFractionBits;
-    return addThermalAmount(total, {whole, counts & (thermalCountsPerJoule - 1)});
+    // Subtracting the unsigned low bits rounds towards minus infinity,
+    // including the smallest signed count which is already an exact multiple.
+    const auto tail = static_cast<world::QuantityCount>(static_cast<world::UnsignedCount>(counts) &
+                                                        static_cast<world::UnsignedCount>(thermalCountsPerJoule - 1));
+    return addThermalAmount(total, {(counts - tail) / thermalCountsPerJoule, tail});
 }
 
 [[nodiscard]] inline double thermalJoules(ThermalAmount amount) noexcept {
-    return static_cast<double>(amount.wholeJoules) +
-           static_cast<double>(amount.fractionalCounts) / static_cast<double>(thermalCountsPerJoule);
+    return world::wholeUnits(amount.wholeJoules) +
+           static_cast<double>(static_cast<std::uint32_t>(amount.fractionalCounts)) /
+               static_cast<double>(thermalCountsPerJoule);
 }
 
 } // namespace derivean::simulation::planet
