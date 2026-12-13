@@ -77,7 +77,8 @@ void checkHeatingAndCooling(int& failures) {
             const auto context = std::format("{} at 36 GPa, {} J/kg", heating ? "Heating" : "Cooling", energies[index]);
             const auto state = silicateThermalState(energies[index], 36.e9).value();
             const auto exact = [&](double actual, double expected, const char* unit) {
-                const auto details = std::format("{} | expected {} {}, actual {} {}", context, expected, unit, actual, unit);
+                const auto details =
+                    std::format("{} | expected {} {}, actual {} {}", context, expected, unit, actual, unit);
                 requireSimulationCondition(failures, actual == expected, details.c_str());
             };
             exact(state.temperatureKelvin, temperatures[index], "K");
