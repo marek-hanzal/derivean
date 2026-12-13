@@ -2,6 +2,10 @@
 
 #include "hydrostatics/fn/ShellMasses.hpp"
 #include "planet-material/fn/InitialPortions.hpp"
+#include "thermal-history/fn/ThermalAccounting.hpp"
+#include "thermal-history/fn/ThermalInterval.hpp"
+#include "thermal-history/schema/ThermalHistory.hpp"
+#include "world-grid/fn/Panel.hpp"
 #include "world-material/fn/Inventory.hpp"
 
 #include <array>
@@ -26,6 +30,36 @@ const auto& recipes() {
 
 constexpr auto originEvent = "initial assembly";
 
+bool validHistory(const world::WorldGrid& grid, time::SimulationClock clock, const ThermalHistory& history) {
+    const auto canonical = [](ThermalAmount amount) {
+        return amount.wholeJoules >= 0 && amount.fractionalCounts >= 0 &&
+               amount.fractionalCounts < thermalCountsPerJoule;
+    };
+    const auto cumulative = [&](ThermalAmount before, ThermalAmount after) {
+        return canonical(before) && canonical(after) && before <= after;
+    };
+    const auto& before = history.anchorBudget;
+    const auto& after = history.budget;
+    if (!validThermalInterval(history.anchor, clock) ||
+        (time::areSimulationClocksEqual(history.anchor, {}) && before != ThermalBudget{}) ||
+        !cumulative(before.absorbed, after.absorbed) || !cumulative(before.emitted, after.emitted) ||
+        !cumulative(before.radiogenic, after.radiogenic)) {
+        return false;
+    }
+    if (time::areSimulationClocksEqual(history.anchor, clock)) {
+        return history.appliedEnergyCounts.empty() && before == after;
+    }
+    // The final spherical interval covers empty space above the surface.
+    constexpr auto silicateIntervals = referenceRadiiMeters.size() - 2;
+    return history.appliedEnergyCounts.size() == silicateIntervals * grid.totalCellCount;
+}
+
+bool matchesBudget(ThermalAmount change, const ThermalBudget& budget) {
+    auto expected = budget.absorbed;
+    return subtractThermalAmount(expected, budget.emitted) && addThermalAmount(expected, budget.radiogenic) &&
+           expected == change;
+}
+
 } // namespace
 
 std::optional<world::MaterialInventory> makeInitialInventory(std::shared_ptr<const world::WorldGrid> grid,
@@ -46,15 +80,20 @@ std::optional<world::MaterialInventory> makeInitialInventory(std::shared_ptr<con
 }
 
 std::optional<HydrostaticProfile> validatedInitialProfile(const world::MaterialInventory& inventory) {
+    return validatedPlanetProfile(inventory, {}, {});
+}
+
+std::optional<HydrostaticProfile> validatedPlanetProfile(const world::MaterialInventory& inventory,
+                                                         time::SimulationClock clock, const ThermalHistory& history) {
     const auto definitions = initialMaterialCatalog();
     const auto& compositions = recipes();
-    if (!inventory.grid || inventory.definitions.size() != definitions.size() ||
-        inventory.compositions.size() != compositions.size() || inventory.events.size() != 1 ||
-        inventory.events.front() != originEvent || !inventory.remainders.empty() || !inventory.layouts.empty() ||
-        !inventory.movingParts.empty() || !inventory.partIndex.empty() || !inventory.partition.empty() ||
-        !inventory.faceContinuation.remainders.empty() || !inventory.faceContinuation.nextOutlet.empty() ||
-        !inventory.history.empty() || inventory.lastTransferInstant || !inventory.surfaceDisplacementsMeters.empty() ||
-        !inventory.massResiduals.empty()) {
+    if (!inventory.grid || !validHistory(*inventory.grid, clock, history) ||
+        inventory.definitions.size() != definitions.size() || inventory.compositions.size() != compositions.size() ||
+        inventory.events.size() != 1 || inventory.events.front() != originEvent || !inventory.remainders.empty() ||
+        !inventory.layouts.empty() || !inventory.movingParts.empty() || !inventory.partIndex.empty() ||
+        !inventory.partition.empty() || !inventory.faceContinuation.remainders.empty() ||
+        !inventory.faceContinuation.nextOutlet.empty() || !inventory.history.empty() || inventory.lastTransferInstant ||
+        !inventory.surfaceDisplacementsMeters.empty() || !inventory.massResiduals.empty()) {
         return {};
     }
     for (std::size_t index = 0; index < definitions.size(); ++index) {
@@ -65,14 +104,14 @@ std::optional<HydrostaticProfile> validatedInitialProfile(const world::MaterialI
             return {};
         }
     }
-    std::vector<HydrostaticMassCount> masses(inventory.grid->sphericalRadiiMeters.size());
-    // Split joules and sub-joule tails so the planetary sum never has to
-    // fit a local counter. Check each catalog entry separately, including
-    // the last fractional bit of a saved portion.
-    std::array<world::QuantityCount, assembly::componentMassKilograms.size()> whole{};
-    std::array<world::QuantityCount, assembly::componentMassKilograms.size()> tails{};
-    constexpr world::QuantityCount countsPerJoule = world::UnsignedCount{1}
-                                                    << static_cast<unsigned>(world::internalEnergyFractionBits);
+    const auto& grid = *inventory.grid;
+    std::vector<HydrostaticMassCount> masses(grid.sphericalRadiiMeters.size());
+    // Initial offsets sum to zero separately for each material. Subtract the
+    // homogeneous portions to measure the exact change at both endpoints.
+    ThermalAmount metalChange{};
+    ThermalAmount silicateChange{};
+    ThermalAmount anchorChange{};
+    const bool initialAnchor = time::areSimulationClocksEqual(history.anchor, {});
     world::MaterialView cursor{};
     std::uint64_t nextIdentifier = 1;
     const auto matches = [&](const world::VolumeAddress& address,
@@ -96,31 +135,43 @@ std::optional<HydrostaticProfile> validatedInitialProfile(const world::MaterialI
         const auto& initial = expected.front().portion;
         const auto& balance = portion.balance;
         if (balance.mass != initial.balance.mass || balance.momentum != initial.balance.momentum ||
-            balance.internalEnergy <= 0 || portion.composition != initial.composition) {
+            balance.internalEnergy <= 0 || portion.composition != initial.composition || portion.origin != address ||
+            portion.originEvent != initial.originEvent || portion.identifier != nextIdentifier++ ||
+            portion.entrySide != initial.entrySide || portion.throughSide != initial.throughSide ||
+            portion.donorRadialIndex != 0 || portion.entryRadialIndex != 0 ||
+            portion.transportedVolumeCubicMeters != 0.) {
             return false;
         }
-        const auto deviation = balance.internalEnergy - initial.balance.internalEnergy;
-        const auto limit = (balance.mass / assembly::massCountsPerUnit) * maximumEnergyDeviationJoulesPerKilogram;
-        if (deviation < -limit || deviation > limit) {
-            return false;
+        const bool metal = initial.composition == assembly::metal;
+        auto anchorEnergy = balance.internalEnergy;
+        if (!metal && !history.appliedEnergyCounts.empty()) {
+            const auto [column, row, plane] = address.root;
+            const auto cell = world::surfaceIndex(grid.panelWidth, address.block, column, row);
+            const auto index = (plane - grid.transitionIntervals) * grid.totalCellCount + cell;
+            if (__builtin_sub_overflow(balance.internalEnergy, history.appliedEnergyCounts.at(index), &anchorEnergy) ||
+                anchorEnergy <= 0) {
+                return false;
+            }
         }
-        whole[initial.composition] += deviation / countsPerJoule;
-        tails[initial.composition] += deviation % countsPerJoule;
-        return portion.origin == address && portion.originEvent == initial.originEvent &&
-               portion.identifier == nextIdentifier++ && portion.entrySide == initial.entrySide &&
-               portion.throughSide == initial.throughSide && portion.donorRadialIndex == 0 &&
-               portion.entryRadialIndex == 0 && portion.transportedVolumeCubicMeters == 0.;
+        const auto deviation = anchorEnergy - initial.balance.internalEnergy;
+        if (metal || initialAnchor) {
+            const auto limit = (balance.mass / assembly::massCountsPerUnit) * maximumEnergyDeviationJoulesPerKilogram;
+            if (deviation < -limit || deviation > limit) {
+                return false;
+            }
+        }
+        if (metal) {
+            return addThermalCounts(metalChange, deviation);
+        }
+        return addThermalCounts(anchorChange, deviation) &&
+               addThermalCounts(silicateChange, balance.internalEnergy - initial.balance.internalEnergy);
     };
-    if (!assembly::visitInitialPortions(*inventory.grid, std::nullopt, matches) ||
-        nextIdentifier != inventory.nextIdentifier) {
+    if (!assembly::visitInitialPortions(grid, std::nullopt, matches) || nextIdentifier != inventory.nextIdentifier ||
+        metalChange != ThermalAmount{} || !matchesBudget(silicateChange, history.budget) ||
+        !matchesBudget(anchorChange, history.anchorBudget)) {
         return {};
     }
-    for (std::size_t index = 0; index < whole.size(); ++index) {
-        if (whole[index] + tails[index] / countsPerJoule != 0 || tails[index] % countsPerJoule != 0) {
-            return {};
-        }
-    }
-    return integrateHydrostaticShells(*inventory.grid, masses);
+    return integrateHydrostaticShells(grid, masses);
 }
 
 } // namespace derivean::simulation::planet
