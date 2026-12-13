@@ -1,5 +1,6 @@
 #include "physical-transfer/fn/TransferArithmetic.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "physical-transfer/fn/OrderComponents.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
@@ -56,9 +57,8 @@ double kineticEnergyJoules(const TransferAmount& amount) {
 
 std::string prepareAmount(TransferAmount& amount, bool isRequest) {
     auto& components = amount.components;
-    std::ranges::sort(components, {}, &world::ComponentMass::component);
-    if (std::ranges::adjacent_find(components, {}, &world::ComponentMass::component) != components.end()) {
-        return "duplicate component";
+    if (auto reason = orderComponents(components); !reason.empty()) {
+        return reason;
     }
     for (const auto& component : components) {
         if (!std::isfinite(component.kilograms) || component.kilograms < 0) {

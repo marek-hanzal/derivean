@@ -1,5 +1,6 @@
 #pragma once
 #include "calculation-execution/fn/RouteChanges.hpp"
+#include "physical-transfer/fn/OrderComponents.hpp"
 #include "physical-transfer/schema/TransferStock.hpp"
 
 namespace derivean::engine::execution::detail {
@@ -15,7 +16,14 @@ Evaluation ownRequests(ExecutionGroup<Graph>& group, const Occurrence& occurrenc
         if (!local) {
             return reject(occurrence, "transfer outside originating interval or unrepresentable");
         }
-        if (local->coordinate == interval::LocalCoordinate{0, 1} && group.closed) {
+        const bool replay = local->coordinate == interval::LocalCoordinate{0, 1} && group.closed;
+        const bool closing = local->coordinate == interval::LocalCoordinate{1, 1} && !group.pending.empty();
+        if (replay || closing) {
+            if (auto reason = simulation::transfer::orderComponents(current->amount.components); !reason.empty()) {
+                return reject(occurrence, std::move(reason));
+            }
+        }
+        if (replay) {
             const auto position = interval::positionIdentity(current->position).value();
             auto previous = std::ranges::find_if(*group.closed, [&](const auto& earlier) {
                 return earlier.stock == stock && earlier.request.identity == current->identity &&
@@ -31,7 +39,7 @@ Evaluation ownRequests(ExecutionGroup<Graph>& group, const Occurrence& occurrenc
             }
             continue;
         }
-        if (local->coordinate == interval::LocalCoordinate{1, 1} && !group.pending.empty()) {
+        if (closing) {
             group.closing.push_back({stock, interval::positionIdentity(current->position).value(), *current});
         }
         if (destination != current) {
