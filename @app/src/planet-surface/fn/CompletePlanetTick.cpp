@@ -87,11 +87,8 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     const bool retainTerrain =
         changingTerrain && (!history.empty() || pendingInput ||
                             !areSimulationClocksEqual(session.motion.confirmed, session.playerTargetClock));
-    if (retainTerrain) {
-        if (history.size() >= playerMotionStepsPerWake) {
-            return false;
-        }
-        history.reserve(playerMotionStepsPerWake);
+    if (retainTerrain && history.size() >= playerMotionStepsPerWake) {
+        return false;
     }
     if (changingTerrain) {
         engine::surfaceExplorer::reconcileSurfaceSupport(explorer, next.grid->planetRadiusMeters, *session.terrain,
@@ -99,12 +96,15 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     }
     const bool generating = !isPlanetGenerationComplete(timeline.confirmedClock);
     const bool enteringLivePlay = generating && isPlanetGenerationComplete(target);
+    // Prepare the only allocating operation before the nonthrowing commit.
+    // Publication is single-threaded. Undo the append if the timeline rejects this tick.
+    const bool firstInterval = retainTerrain && history.empty();
+    if (retainTerrain) {
+        history.push_back({session.playerTargetClock, session.terrain});
+    }
     const bool committed = engine::commitSimulationTick(session.timeline, target, [&]() noexcept {
-        if (retainTerrain) {
-            if (history.empty()) {
-                session.playerBeforeTerrainChanges = session.explorer;
-            }
-            history.push_back({session.playerTargetClock, session.terrain});
+        if (firstInterval) {
+            session.playerBeforeTerrainChanges = session.explorer;
         }
         session.playerTargetClock = reservedPlayerClock(session);
         if (session.steppingPlayer) {
@@ -125,6 +125,9 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         }
         ++session.benchmark.completedStepCount;
     });
+    if (!committed && retainTerrain) {
+        history.pop_back();
+    }
     if (committed && enteringLivePlay) {
         session.runningClock = false;
         pausePlayerClock(session);
