@@ -154,10 +154,12 @@ std::optional<SilicateState> silicateAtEnergy(double density, double energy, dou
     // BM3 has another positive-modulus root far below the compressed
     // branch. Bound all phases by the lightest liquid and densest solid
     // in the supported table, leaving room for inverse-volume rounding.
-    static const double minimumDensity =
-        pyrolite::meltDensityKilogramsPerCubicMeter(0., temperatureLimit).value_or(std::numeric_limits<double>::quiet_NaN()) * (1. - silicateInversionTolerance);
-    static const double maximumDensity =
-        pyrolite::solidDensityKilogramsPerCubicMeter(pressureLimit, 300.).value_or(std::numeric_limits<double>::quiet_NaN()) * (1. + silicateInversionTolerance);
+    static const double minimumDensity = pyrolite::meltDensityKilogramsPerCubicMeter(0., temperatureLimit)
+                                             .value_or(std::numeric_limits<double>::quiet_NaN()) *
+                                         (1. - silicateInversionTolerance);
+    static const double maximumDensity = pyrolite::solidDensityKilogramsPerCubicMeter(pressureLimit, 300.)
+                                             .value_or(std::numeric_limits<double>::quiet_NaN()) *
+                                         (1. + silicateInversionTolerance);
     if (!(std::isfinite(energy) && density >= minimumDensity && density <= maximumDensity)) {
         return {};
     }

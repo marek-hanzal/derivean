@@ -7,7 +7,8 @@
 namespace derivean::simulation::motion {
 namespace {
 
-// Never mutate a recipe referenced by a transfer event or a different portion.
+// gather has detached every active plane, including those from cold storage.
+// coversAllOwners excludes stock outside those planes. History pins recipes too.
 std::vector<std::size_t> recipeUsers(const world::MaterialInventory& inventory) {
     std::vector<std::size_t> users(inventory.compositions.size());
     for (const auto& block : inventory.blocks) {

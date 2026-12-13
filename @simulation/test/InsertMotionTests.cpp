@@ -1,5 +1,5 @@
 #include "SimulationTestSupport.hpp"
-#include "insert-motion/fn/AdvanceInserts.hpp"
+#include "insert-motion/fn/FaceMotion.hpp"
 #include "silicate-stock/fn/LocalState.hpp"
 #include "world-body/fn/Ownership.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
@@ -55,6 +55,11 @@ std::pair<MaterialInventory, MagmaOcean> exchange(double highPressure, MetricCub
 QuantityCount totalEnergy(const MaterialInventory& inventory) {
     QuantityCount total{};
     for (const auto& [root, layout] : inventory.layouts) {
+        for (const auto& insert : layout.inserts) {
+            for (const auto& pulse : insert.outgoing) {
+                total += pulse.kineticEnergy;
+            }
+        }
         for (const auto& portion : materialAt(inventory, root).portions) {
             total += portion.balance.internalEnergy;
         }
@@ -100,6 +105,32 @@ void checkWork(int& failures) {
         localState(compressed.balance, portionSupportCubicMeters(inventory, address), 0., ocean.layers.front().shell)
             .value();
     requireSimulationNear(failures, "Compressed pressure", finalState.pressurePascals, highPressure, .1, "Pa");
+}
+
+void checkArrival(int& failures) {
+    auto [inventory, ocean] = exchange(2.2e9, shallower);
+    const auto energy = totalEnergy(inventory);
+    const auto root = intersectCube(*inventory.grid, {}, deeper)->parts.front().address;
+    const auto outside = silicateAtPressure(2.2e9, temperature).value();
+    const double seconds = 1.e-6;
+    const double travel = seconds * outside.soundSpeedMetersPerSecond;
+    const double face = deeper.centerMeters.coordinateX + .5 * deeper.edgeMeters;
+    const auto sample = [&](double distance) {
+        Vector3Double normal{};
+        return inserts::pulseAt(inventory.layouts.at(root).inserts.front(), {face + distance, 0., 0.}, normal);
+    };
+    requireSimulationCondition(failures, advanceInserts(inventory, ocean, seconds) && totalEnergy(inventory) == energy,
+                               "Face motion stores the kinetic share once");
+    const auto arriving = sample(.5 * travel);
+    requireSimulationCondition(failures,
+                               arriving && arriving->pressureChangePascals < 0. &&
+                                   arriving->normalSpeedMetersPerSecond < 0. && arriving->kineticEnergy > 0 &&
+                                   !sample(1.5 * travel),
+                               "Rarefaction reaches only points in the acoustic cone");
+    requireSimulationCondition(failures,
+                               advanceInserts(inventory, ocean, seconds) && sample(1.5 * travel) &&
+                                   !sample(2.5 * travel) && totalEnergy(inventory) == energy,
+                               "A later step propagates the earlier front without repeating work");
 }
 
 void checkCut(int& failures) {
@@ -151,6 +182,7 @@ void checkRollback(int& failures) {
 int runInsertMotionTests() {
     int failures = 0;
     checkWork(failures);
+    checkArrival(failures);
     checkCut(failures);
     checkRollback(failures);
     return failures;

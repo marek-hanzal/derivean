@@ -1,5 +1,6 @@
 #pragma once
 #include "world-cut/schema/CarriedCut.hpp"
+#include "world-layout/schema/FacePulse.hpp"
 #include "world-layout/schema/MaterialFill.hpp"
 #include "world-voxel/schema/MetricCube.hpp"
 
@@ -11,5 +12,6 @@ struct MaterialInsert {
     MaterialFill fill{};
     std::optional<CarriedCut> cut{};
     MaterialFill other{};
+    std::vector<FacePulse> outgoing{};
 };
 } // namespace derivean::world

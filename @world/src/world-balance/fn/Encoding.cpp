@@ -31,6 +31,13 @@ bool readCount(std::string_view& encoded, QuantityCount& count) {
 
 } // namespace
 
+std::string encodeCount(QuantityCount count) {
+    std::string encoded;
+    encoded.reserve(countDigits);
+    appendCount(encoded, count);
+    return encoded;
+}
+
 std::string encodeBalance(const MaterialBalance& balance) {
     std::string encoded(balancePrefix);
     encoded.reserve(balancePrefix.size() + 5 * countDigits);

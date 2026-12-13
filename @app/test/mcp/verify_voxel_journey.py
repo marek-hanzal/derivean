@@ -9,7 +9,7 @@ import tempfile
 
 from mcp_client import discover, open_game
 from verify_checkpoint_mcp import compare, identify, save
-from verify_material_transfer_mcp import internal_contact_area, probe, quantities
+from verify_material_transfer_mcp import exact_stocks, internal_contact_area, probe, quantities
 
 
 def stocks(client, cell):
@@ -23,7 +23,7 @@ def stocks(client, cell):
     return portions
 
 
-def verify_debits(control, after, events, readings):
+def verify_debits(control, after, events, readings, totals):
     # Compare against a no-transfer pulse at the identical clock. The exchanged
     # parcels do pressure work before the caller can observe them.
     expected = {key: quantities(stock)[0] for key, stock in control.items()}
@@ -42,7 +42,7 @@ def verify_debits(control, after, events, readings):
         assert not any(event["impulseKilogramMetersPerSecond"] + event["angularImpulseKilogramSquareMetersPerSecond"])
     balances = {key: quantities(stock) for key, stock in after.items()}
     assert expected == {key: balance[0] for key, balance in balances.items()}
-    assert tuple(map(sum, zip(*balances.values()))) == tuple(map(sum, zip(*map(quantities, control.values()))))
+    assert totals == list(map(sum, zip(*map(quantities, control.values()))))
     for reading in readings:
         assert reading["transferHistory"] == events
         voxel = reading["voxel"]
@@ -95,7 +95,7 @@ def verify_case(game, simulation, directory, cell, tilted):
         assert len(readings[1]["voxel"]["parts"]) == 4 and readings[1]["address"]["horizontalLevel"] == 1
         after = stocks(client, cell)
         events = refined["materialTransfers"]
-        verify_debits(before, after, events, readings)
+        verify_debits(before, after, events, readings, exact_stocks(client, cell))
         save(client, refined)
         client.call("game_step", {"seconds": 1e-10})
         reference = client.await_step()
@@ -124,7 +124,7 @@ def verify_case(game, simulation, directory, cell, tilted):
         for previous, result in zip(unmerged, merged):
             for field in ("shares", "contacts", "components", "ownerStocks"):
                 assert previous["voxel"][field] == result["voxel"][field], field
-        verify_debits(baseline, unmerged_stocks, final["materialTransfers"], merged)
+        verify_debits(baseline, unmerged_stocks, final["materialTransfers"], merged, exact_stocks(client, cell))
         standalone = json.loads(output)
         assert standalone["volume"] == merged[1] and standalone["observedClock"] == final["elapsedClock"]
         assert standalone["snapshotRevision"] == final["snapshotRevision"]

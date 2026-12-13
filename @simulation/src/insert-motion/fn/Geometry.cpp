@@ -3,6 +3,7 @@
 #include "world-body/fn/Ownership.hpp"
 #include "world-contact/fn/Window.hpp"
 #include "world-cut/fn/CarriedCut.hpp"
+#include "world-layout/fn/MaterialWindow.hpp"
 #include "world-transfer/fn/Parcel.hpp"
 #include "world-voxel/fn/IntersectCube.hpp"
 #include <algorithm>
@@ -109,12 +110,17 @@ bool compatible(const world::MaterialInventory& inventory, const InsertSystem& s
             geometry->parts.size() != (body.cut ? 1 : body.contacts.size())) {
             return false;
         }
+        const auto parts = world::materialParts(inventory, cube, geometry->parts);
+        if (!parts || parts->size() != geometry->parts.size()) {
+            return false;
+        }
         for (const auto& contact : body.contacts) {
             const auto& stock = system.portions[contact.stock];
             const auto& root = rootOf(stock);
-            const auto part = std::ranges::find(geometry->parts, root, &world::VoxelPart::address);
+            const auto part = std::ranges::find(*parts, root, &world::VoxelPart::address);
             const auto volume = clippedVolume(*inventory.grid, body, stock, contact);
-            if (part == geometry->parts.end() || !volume || !(*volume > 0.) ||
+            if (part == parts->end() || !volume ||
+                (!body.cut && std::abs(part->volumeCubicMeters - *volume) > 1.e-9 * *volume) || !(*volume > 0.) ||
                 std::abs(stock.supportCubicMeters - *volume) > 1.e-9 * *volume) {
                 return false;
             }

@@ -1,4 +1,5 @@
 #include "planet-probe/fn/PointMotion.hpp"
+#include "insert-motion/fn/FaceMotion.hpp"
 #include "planet-probe/fn/SilicateProfile.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-layout/fn/Layout.hpp"
@@ -29,9 +30,24 @@ std::optional<PointMotion> pointMotion(const PlanetMaterials& materials, world::
         return {};
     }
     const auto& balance = view.portions[address.ordinal].balance;
-    return PointMotion{profile->pressurePascals, profile->pressurePascals - layer->shell.samplePressurePascals,
-                       world::computeVectorLength(world::momentumKilogramMetersPerSecond(balance)) /
-                           world::massKilograms(balance),
-                       *profile->storedDensityKilogramsPerCubicMeter};
+    double pressure = profile->pressurePascals;
+    double density = *profile->storedDensityKilogramsPerCubicMeter;
+    auto velocity =
+        world::scaleVector(world::momentumKilogramMetersPerSecond(balance), 1. / world::massKilograms(balance));
+    const auto layout = inventory.layouts.find(*root);
+    if (layout != inventory.layouts.end() && std::ranges::find(layout->second.background.ordinals, address.ordinal) !=
+                                                 layout->second.background.ordinals.end()) {
+        for (const auto& insert : layout->second.inserts) {
+            world::Vector3Double normal{};
+            if (const auto* pulse = magma::inserts::pulseAt(insert, positionMeters, normal)) {
+                pressure += pulse->pressureChangePascals;
+                density += pulse->pressureChangePascals /
+                           (pulse->soundSpeedMetersPerSecond * pulse->soundSpeedMetersPerSecond);
+                velocity = world::addVectors(velocity, world::scaleVector(normal, pulse->normalSpeedMetersPerSecond));
+            }
+        }
+    }
+    return PointMotion{pressure, pressure - layer->shell.samplePressurePascals, world::computeVectorLength(velocity),
+                       density};
 }
 } // namespace derivean::simulation::planet

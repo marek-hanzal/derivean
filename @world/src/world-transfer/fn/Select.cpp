@@ -34,6 +34,9 @@ bool capturedInterface(const MaterialInventory& inventory, Parcel& parcel, const
         }
         for (const auto& insert : layout->second.inserts) {
             if (sameSite(insert.cube, cube)) {
+                if (!insert.outgoing.empty()) {
+                    return {};
+                }
                 if (insert.cut) {
                     parcel.cut = insert.cut;
                 }

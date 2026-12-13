@@ -28,6 +28,9 @@ def exact_stocks(client, cell):
     totals = [0] * 5
     for depth in (1499.875, 1500.125):
         profile = probe(client, {"cellIndex": cell, "depthMeters": depth})["materialProfile"]
+        # Symmetric face motion has zero net momentum. Its kinetic share
+        # has already been separated from host internal energy.
+        totals[1] += int(profile.get("acousticKineticEnergyCountHex", "0"), 16)
         for portion in profile["portions"]:
             for index, value in enumerate(quantities(portion)):
                 totals[index] += value

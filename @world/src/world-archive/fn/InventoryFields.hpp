@@ -49,7 +49,10 @@ template <class Stream, class Value> void inventoryFields(Stream& stream, Value&
         stream(value.centerInFrameMeters, value.edgeMeters, value.fill, value.boundsMeters.lower,
                value.boundsMeters.upper, value.cut, value.other, value.occupiedCubicMeters);
     } else if constexpr (std::is_same_v<Type, MaterialInsert>) {
-        stream(value.cube, value.fill, value.cut, value.other);
+        stream(value.cube, value.fill, value.cut, value.other, value.outgoing);
+    } else if constexpr (std::is_same_v<Type, FacePulse>) {
+        stream(value.innerMeters, value.outerMeters, value.soundSpeedMetersPerSecond, value.normalSpeedMetersPerSecond,
+               value.pressureChangePascals, value.kineticEnergy);
     } else if constexpr (std::is_same_v<Type, CarriedCut>) {
         stream(value.center, value.residual, value.inside);
     } else if constexpr (std::is_same_v<Type, DirectedFace>) {

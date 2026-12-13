@@ -32,6 +32,14 @@ void checkLayout(const MaterialLayout& layout, std::size_t count) {
     for (const auto& insert : layout.inserts) {
         check(insert.fill);
         check(insert.other);
+        for (const auto& pulse : insert.outgoing) {
+            require(!insert.fill.ordinals.empty() && pulse.innerMeters >= 0. && pulse.outerMeters > pulse.innerMeters &&
+                        std::isfinite(pulse.outerMeters) && pulse.soundSpeedMetersPerSecond > 0. &&
+                        std::isfinite(pulse.soundSpeedMetersPerSecond) &&
+                        std::isfinite(pulse.normalSpeedMetersPerSecond) && std::isfinite(pulse.pressureChangePascals) &&
+                        pulse.kineticEnergy >= 0,
+                    "Invalid outgoing motion");
+        }
     }
     require(layout.supportCubicMeters.size() == count && std::ranges::all_of(layout.supportCubicMeters,
                                                                              [](double volume) {

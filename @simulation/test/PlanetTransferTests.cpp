@@ -127,6 +127,16 @@ void checkPressureResponse(int& failures, const planet::PlanetState& initial) {
                                    after.balance.internalEnergy > before.balance.internalEnergy && point &&
                                    point->pressureAnomalyPascals < 0. && initial.materials->inventory->history.empty(),
                                "Exchange happens at the origin, followed by pressure work at fixed parcel mass");
+    const auto sample = [&](double depth) {
+        return planet::pointMotion(*first->materials,
+                                   world::probeCube(grid, grid.cellDirections[2681], depth, {}).centerMeters);
+    };
+    const auto nearFace = sample(100000.065);
+    const auto outside = sample(100001.);
+    requireSimulationCondition(failures,
+                               nearFace && outside && nearFace->pressurePascals < outside->pressurePascals &&
+                                   nearFace->speedMetersPerSecond > outside->speedMetersPerSecond,
+                               "Contact launches a local rarefaction in the surrounding material");
     const auto continued = planet::advancePlanet(*first, {0., .001});
     const auto direct = planet::advancePlanet(initial, {0., .001}, nullptr, &action);
     requireSimulationCondition(failures,
@@ -144,6 +154,11 @@ int runPlanetTransferTests() {
     int failures = 0;
     const auto state = planet::initializePlanet().value();
     checkPressureResponse(failures, state);
+    const planet::MaterialAction shallow = planet::MaterialTransfer{{2681, .063}, {2681, 750.}};
+    requireSimulationCondition(failures,
+                               !planet::advancePlanet(state, {0., .1}, nullptr, &shallow) &&
+                                   state.materials->inventory->history.empty(),
+                               "Surface recession cannot silently truncate an insert");
     checkExchange(failures, state, {{2681, 1499.875}, {2681, 1500.125}});
     checkExchange(failures, state, {{2681, 1500., {world::voxelEdgeMeters, 13., 21., 37.}}, {2681, 1500.25}});
     return failures;

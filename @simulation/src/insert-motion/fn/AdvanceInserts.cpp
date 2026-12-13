@@ -1,6 +1,6 @@
 #include "insert-motion/fn/AdvanceInserts.hpp"
 
-#include "insert-motion/fn/Geometry.hpp"
+#include "insert-motion/fn/FaceMotion.hpp"
 #include "silicate-motion/fn/Acoustics.hpp"
 #include "silicate-motion/fn/ConservativeFlux.hpp"
 #include "silicate-stock/fn/LocalState.hpp"
@@ -120,6 +120,9 @@ bool update(InsertSystem& result, const InsertSystem& rates, const world::WorldG
         if (!(next > 0.)) {
             return false;
         }
+        for (auto& contact : body.contacts) {
+            contact.sweepCubicMeters = 0.;
+        }
         if (next == edge) {
             continue;
         }
@@ -129,9 +132,11 @@ bool update(InsertSystem& result, const InsertSystem& rates, const world::WorldG
             body.cut->residual *= ratio * ratio;
         }
         edge = next;
-        for (const auto& contact : rate.contacts) {
+        for (std::size_t entry = 0; entry < rate.contacts.size(); ++entry) {
+            const auto& contact = rate.contacts[entry];
             auto& stock = result.portions[contact.stock];
             const auto volume = clippedVolume(grid, body, stock, contact);
+            body.contacts[entry].sweepCubicMeters = volume.value_or(0.) - stock.supportCubicMeters;
             if (!volume || !transferWork(stock, result.portions[contact.host], *volume, contact.pressurePascals)) {
                 return false;
             }
@@ -153,7 +158,10 @@ bool advanceInserts(world::MaterialInventory& inventory, const MagmaOcean& ocean
         return false;
     }
     auto limit = evaluate(*system, *inventory.grid);
-    bool changed = false;
+    Outgoing outgoing;
+    if (!propagate(outgoing, *system, inventory, seconds)) {
+        return false;
+    }
     // A nonconvergent interval fails as a whole, including earlier substeps.
     for (unsigned iteration = 0; iteration < 4096 && seconds > 0.; ++iteration) {
         if (!limit || !(*limit > 0.)) {
@@ -170,15 +178,18 @@ bool advanceInserts(world::MaterialInventory& inventory, const MagmaOcean& ocean
             return false;
         }
         limit = evaluate(*system, *inventory.grid);
-        changed = true;
+        if (!emit(outgoing, midpoint, *system, step, seconds - step)) {
+            return false;
+        }
         seconds -= step;
     }
     if (!limit || seconds > 0. || !compatible(inventory, *system)) {
         return false;
     }
-    if (changed) {
-        publish(inventory, *system);
+    if (!settle(outgoing, *system, inventory)) {
+        return false;
     }
+    publish(inventory, *system);
     return true;
 }
 

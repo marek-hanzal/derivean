@@ -88,7 +88,8 @@ Compression solidPrimitive(double density) noexcept {
 
 Compression crystalCompression(double density) noexcept {
     static const double reference =
-        solidPrimitive(pyrolite::solidDensityKilogramsPerCubicMeter(0., referenceSolidusKelvin).value_or(std::numeric_limits<double>::quiet_NaN()))
+        solidPrimitive(pyrolite::solidDensityKilogramsPerCubicMeter(0., referenceSolidusKelvin)
+                           .value_or(std::numeric_limits<double>::quiet_NaN()))
             .energyJoulesPerKilogram;
     const auto value = solidPrimitive(density);
     return {value.energyJoulesPerKilogram - reference, value.pressureInterceptPascals};
@@ -96,7 +97,8 @@ Compression crystalCompression(double density) noexcept {
 
 double meltCompressionEnergy(double density) noexcept {
     static const double reference =
-        meltPrimitive(pyrolite::meltDensityKilogramsPerCubicMeter(0., referenceLiquidusKelvin).value_or(std::numeric_limits<double>::quiet_NaN()));
+        meltPrimitive(pyrolite::meltDensityKilogramsPerCubicMeter(0., referenceLiquidusKelvin)
+                          .value_or(std::numeric_limits<double>::quiet_NaN()));
     return meltPrimitive(density) - reference;
 }
 

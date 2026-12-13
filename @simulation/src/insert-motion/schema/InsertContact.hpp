@@ -8,5 +8,6 @@ struct InsertContact {
     std::size_t layoutIndex;
     bool otherSide;
     double pressurePascals{};
+    double sweepCubicMeters{};
 };
 } // namespace derivean::simulation::magma::inserts

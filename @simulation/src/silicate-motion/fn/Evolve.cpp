@@ -1,5 +1,5 @@
 #include "silicate-motion/fn/Evolve.hpp"
-#include "insert-motion/fn/AdvanceInserts.hpp"
+#include "insert-motion/fn/FaceMotion.hpp"
 #include "magma/fn/RefreshMagmaOcean.hpp"
 #include "planet/fn/ChemicalBalance.hpp"
 #include "silicate-motion/fn/AdvanceFlow.hpp"
@@ -52,8 +52,12 @@ std::shared_ptr<const planet::PlanetMaterials> evolve(const planet::PlanetMateri
                                                      ocean.gasBoundaryWorkJoules, ocean.evolved};
         }
         auto inventory = std::make_shared<world::MaterialInventory>(*current->inventory);
-        if (!inventory->layouts.empty() && !magma::advanceInserts(*inventory, ocean, seconds)) {
-            return {};
+        if (!inventory->layouts.empty()) {
+            const double previous = magma::inserts::kineticJoules(*inventory);
+            if (!magma::advanceInserts(*inventory, ocean, seconds)) {
+                return {};
+            }
+            ocean.mechanicalChangeJoules += previous - magma::inserts::kineticJoules(*inventory);
         }
         if (cancelled() || !advanceFlow(*current, *inventory, sides, seconds)) {
             return {};

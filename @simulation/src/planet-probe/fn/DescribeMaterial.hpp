@@ -166,6 +166,21 @@ namespace derivean::simulation::planet {
     }
     profile["portions"] = std::move(portions);
     profile["accounting"] = describeBalanceResolution(view);
+    if (const auto layout = inventory.layouts.find(view.owner); layout != inventory.layouts.end()) {
+        world::QuantityCount kinetic{};
+        std::size_t count = 0;
+        for (const auto& insert : layout->second.inserts) {
+            for (const auto& pulse : insert.outgoing) {
+                if (__builtin_add_overflow(kinetic, pulse.kineticEnergy, &kinetic)) {
+                    return {{"state", "unavailable"}, {"error", "Kinetic energy overflow"}};
+                }
+                ++count;
+            }
+        }
+        profile["acousticKineticEnergyCountHex"] = world::encodeCount(kinetic);
+        profile["acousticKineticEnergyJoules"] = world::internalEnergyJoules({0, kinetic});
+        profile["outgoingPulseCount"] = count;
+    }
     if (const auto ownerSpecific = world::specificInternalEnergyJoulesPerKilogram(view)) {
         profile["ownerSpecificInternalEnergyJoulesPerKilogram"] = *ownerSpecific;
     }

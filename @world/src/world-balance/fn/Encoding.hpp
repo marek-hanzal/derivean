@@ -10,6 +10,7 @@ namespace derivean::world {
 
 // Each count is a signed two's-complement word, most significant byte first.
 // The version pins units, order and width independently of the compiler's native layout.
+[[nodiscard]] std::string encodeCount(QuantityCount count);
 [[nodiscard]] std::string encodeBalance(const MaterialBalance& balance);
 [[nodiscard]] std::optional<MaterialBalance> decodeBalance(std::string_view encoded);
 
