@@ -6,6 +6,7 @@
 #include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
+#include "plate-probe/fn/DescribePlates.hpp"
 #include "shell-support/fn/ShellThickness.hpp"
 #include "silicate-sample/fn/SampleSilicate.hpp"
 #include "silicate-strength/fn/SilicateStrength.hpp"
@@ -19,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <optional>
 
 namespace derivean::simulation::planet {
 
@@ -142,10 +144,17 @@ namespace derivean::simulation::planet {
             {"referenceDensityKilogramsPerCubicMeter", hydrostatics->referenceDensityKilogramsPerCubicMeter},
         };
     }
-    // A privately refined cell has no independently solved face rates.
-    if (materials.mantleFlow && materials.network && sample->address == root && owner.block != world::centerBlock &&
-        owner.root[2] >= grid.transitionIntervals &&
+    // A displaced surface can put a point above the reference sphere inside the top stock or vice versa.
+    std::optional<std::size_t> silicateLayer;
+    if (owner.block != world::centerBlock && owner.root[2] >= grid.transitionIntervals &&
         owner.root[2] - grid.transitionIntervals < grid.sphericalRadiiMeters.size() - 2) {
+        silicateLayer = owner.root[2] - grid.transitionIntervals;
+    }
+    if (materials.mantleFlow && materials.mantleFlow->plateSurvey) {
+        volume["plates"] = describePlates(*materials.mantleFlow, grid, column, silicateLayer);
+    }
+    // A privately refined cell has no independently solved face rates.
+    if (materials.mantleFlow && materials.network && sample->address == root && silicateLayer) {
         volume["mantleFlow"] = describeMantleFlow(*materials.mantleFlow, *materials.network, grid, owner);
     }
     return volume;
