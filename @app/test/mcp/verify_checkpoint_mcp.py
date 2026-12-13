@@ -13,6 +13,7 @@ from verify_planet_material_mcp import CORE_DEPTH_METERS, RADIUS_METERS, SHELL_D
 SITES = (dict(cellIndex=2681, depthMeters=750),
          dict(latitudeDegrees=13, longitudeDegrees=45, depthMeters=0, voxelEdgeMeters=0.25,
               voxelYawDegrees=13, voxelPitchDegrees=-21, voxelRollDegrees=40),
+         dict(latitudeDegrees=13, longitudeDegrees=45, depthMeters=750, horizontalRefinements=3, depthRefinements=2),
          dict(cellIndex=2681, depthMeters=-RADIUS_METERS / 4),
          dict(cellIndex=2681, depthMeters=-0.125),
          dict(cellIndex=2681, depthMeters=0),
@@ -105,7 +106,7 @@ def verify_restart(binary, path, seed, duration):
         for site, reading in reversed(list(zip(SITES, readings, strict=True))):
             assert probe(restored, site) == reading
         for layer, depth in (("gravity", -RADIUS_METERS / 4), ("gravity", 0), ("density", 0.125),
-                             ("pressure", SHELL_DEPTH_METERS), ("gravity", CORE_DEPTH_METERS),
+                             ("energy-deviation", 750), ("pressure", SHELL_DEPTH_METERS), ("gravity", CORE_DEPTH_METERS),
                              ("density", CORE_DEPTH_METERS + 0.125), ("pressure", RADIUS_METERS)):
             restored.call("game_set_view", {"layer": layer, "depthMeters": depth})
             current = restored.call("game_get_state")
