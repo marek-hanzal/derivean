@@ -1,4 +1,4 @@
-// 261 lines. One integer face replay fixture resolves competing loops and both relief budgets.
+// 353 lines. One integer face replay fixture resolves competing loops and both relief budgets.
 #include "SimulationTestSupport.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
 #include "silicate-strength/constant/StrengthReference.hpp"
@@ -40,11 +40,13 @@ planet::MantleNetwork makeNetwork(std::uint32_t width, std::vector<planet::Mantl
 }
 
 void checkCount(int& failures, const std::string& inputs, const char* quantity, QuantityCount actual,
-                QuantityCount expected) {
+                QuantityCount expected, QuantityCount tolerance = 0) {
     // All counts in these small fixtures fit in a signed 64-bit diagnostic.
-    const auto message = std::format("{} | {} expected {} mass counts, actual {}", inputs, quantity,
-                                     static_cast<long long>(expected), static_cast<long long>(actual));
-    requireSimulationCondition(failures, actual == expected, message.c_str());
+    const auto message = std::format("{} | {} expected {} mass counts, actual {}, tolerance {}", inputs, quantity,
+                                     static_cast<long long>(expected), static_cast<long long>(actual),
+                                     static_cast<long long>(tolerance));
+    requireSimulationCondition(failures, actual >= expected - tolerance && actual <= expected + tolerance,
+                               message.c_str());
 }
 
 planet::MantleFlow transport(int& failures, const std::string& inputs, const planet::MantleNetwork& network,
@@ -98,6 +100,9 @@ struct PairExchange {
     QuantityCount acceptedSurface{};
     QuantityCount acceptedBasal{};
     QuantityCount expectedSheet{};
+    // Non-dyadic reference fractions can round in the two divisions and
+    // the final shared remainder. All face and stock identities stay exact.
+    QuantityCount toleranceCounts{};
 };
 
 void checkPair(int& failures, int direction, const PairExchange& exchange) {
@@ -116,14 +121,19 @@ void checkPair(int& failures, int direction, const PairExchange& exchange) {
                                     exchange.firstConnection, exchange.secondConnection, rates[2], rates[1],
                                     workspace.surfaceKilograms.front(), workspace.basalKilograms.front());
     const auto flow = transport(failures, inputs, network, rates, workspace);
-    const auto sheet = direction * exchange.expectedSheet;
-    const auto upper = direction * exchange.acceptedUpper;
-    const auto lower = direction * exchange.acceptedLower;
-    const auto surface = direction * exchange.acceptedSurface;
-    const auto basal = direction * exchange.acceptedBasal;
-    checkCount(failures, inputs, "sheet", flow.sheetTransfers.at(0), sheet);
-    checkCount(failures, inputs, "surface budget", flow.surfaceTransfers.at(0), surface + sheet);
-    checkCount(failures, inputs, "basal budget", flow.basalTransfers.at(0), basal - sheet);
+    const auto sheet = flow.sheetTransfers.at(0);
+    const auto upper = flow.transfers.at(8).mass + sheet;
+    const auto lower = flow.transfers.at(6).mass;
+    const auto surface = flow.surfaceTransfers.at(0) - sheet;
+    const auto basal = flow.basalTransfers.at(0) + sheet;
+    const auto check = [&](const char* quantity, QuantityCount actual, QuantityCount expected) {
+        checkCount(failures, inputs, quantity, actual, direction * expected, expected ? exchange.toleranceCounts : 0);
+    };
+    check("sheet", sheet, exchange.expectedSheet);
+    check("upper", upper, exchange.acceptedUpper);
+    check("lower", lower, exchange.acceptedLower);
+    check("surface adjustment", surface, exchange.acceptedSurface);
+    check("basal adjustment", basal, exchange.acceptedBasal);
     const std::array<QuantityCount, 10> faces{0,     -lower, lower - upper + basal, upper + surface, 0, 0,
                                               lower, -lower, upper - sheet,         sheet - upper};
     for (std::size_t face = 0; face < faces.size(); ++face) {
@@ -139,6 +149,29 @@ void checkPair(int& failures, int direction, const PairExchange& exchange) {
     }
 }
 
+void checkDeepTurnover(int& failures) {
+    // Reduced from seed 42, cell 1292. A 1/2 loop turns over its basal
+    // donor hundreds of millions of times while the solid sheet moves slowly.
+    const auto network = makeNetwork(2, {{0, 1, 1, 0}});
+    planet::MantleWorkspace workspace;
+    workspace.plate.sections.resize(2);
+    for (auto& section : workspace.plate.sections) {
+        section.strength.shearModulusPascals = planet::intactShearModulusPascals;
+    }
+    workspace.surfaceKilograms = {0.};
+    constexpr double deep = 0x1p28;
+    constexpr double sheet = 0x1p-16;
+    const auto flow = transport(failures, "20 kg stocks, deep 2^28 and sheet 2^-16 turnovers", network,
+                                std::array{0., 5. * deep, 5. * sheet}, workspace);
+    // Closed form for two competing normalized demands. Allow eight
+    // roundoff units of the 20 kg stock for rounding the joint remainder.
+    const double expected =
+        20. * sheet * (deep + sheet) * (1. + deep) / ((1. + deep + sheet) * (deep + sheet + 2. * deep * sheet));
+    requireSimulationNear(failures, "Sheet survives rapid overturn of its basal donor",
+                          world::massKilograms({.mass = flow.sheetTransfers.at(0)}), expected,
+                          8. * std::numeric_limits<double>::epsilon() * 20., "kg");
+}
+
 void checkSquare(int& failures, int direction, bool converging) {
     const auto network = makeNetwork(4, {{0, 1, 1, 0}, {1, 2, 3, 2}, {2, 3, 0, 1}, {0, 3, 3, 2}});
     planet::MantleWorkspace workspace;
@@ -148,7 +181,8 @@ void checkSquare(int& failures, int direction, bool converging) {
     }
     workspace.surfaceKilograms.resize(4);
     workspace.basalKilograms.resize(4);
-    // Each corner supplies two 10 kg requests from 20 kg. Half of each is admitted.
+    // A circulating square has one outgoing 10 kg request per 20 kg stock.
+    // Convergence doubles the demand at one upper stock and one basal stock.
     const double forward = direction * 2.5;
     const double across = converging ? -forward : forward;
     const std::array rates{0., 0., 0., 0., 0., 0., 0., 0., forward, forward, across, -across};
@@ -157,7 +191,8 @@ void checkSquare(int& failures, int direction, bool converging) {
     // England & McKenzie (1982), p. 299 (18), Appendix B (B9). Integrate
     // over a flat cell and the interval. Density times area times thickness
     // change equals incoming minus outgoing mass on its lateral walls.
-    const auto amount = direction * 5 * kilogram;
+    // Binary64 rounds 10 * (20/30) down to the count below 20/3 kg.
+    const auto amount = direction * (converging ? 5 * kilogram : 20 * kilogram / 3);
     const auto other = converging ? -amount : amount;
     const std::vector<QuantityCount> expected{amount, amount, other, -other};
     requireSimulationCondition(failures, flow.sheetTransfers == expected && flow.surfaceTransfers == expected,
@@ -193,6 +228,7 @@ void checkSquare(int& failures, int direction, bool converging) {
 
 int runSheetContinuityTests() {
     int failures{};
+    checkDeepTurnover(failures);
     const auto network = makeNetwork(2, {{.first = 0, .second = 1}});
     for (const unsigned endpoint : {0u, 1u}) {
         planet::MantleWorkspace workspace;
@@ -211,47 +247,103 @@ int runSheetContinuityTests() {
         checkPair(failures, direction, {.firstConnection = 1.});
         checkPair(failures, direction, {.secondConnection = 1.});
         checkPair(failures, direction, {.firstConnection = 1., .secondConnection = 1., .expectedSheet = 10 * kilogram});
+        // A receiving corner can be fully occupied by an opposing request.
+        // Neither one supplies the sheet, so both faces cancel exactly.
         checkPair(failures, direction,
-                  {.firstConnection = 0.3, .secondConnection = 0.8, .expectedSheet = 3 * kilogram});
+                  {.firstConnection = 1.,
+                   .secondConnection = 1.,
+                   .surfaceKilograms = -20.,
+                   .basalKilograms = 20.,
+                   .acceptedSurface = -10 * kilogram,
+                   .acceptedBasal = 10 * kilogram,
+                   .expectedSheet = 10 * kilogram});
+        // Reverse both adjustments and each one now shares a donor with
+        // the sheet. Two requests per 20 kg donor have a common 1/3 factor.
+        constexpr auto third = 20 * kilogram / 3;
         checkPair(failures, direction,
-                  {.firstConnection = 0.8, .secondConnection = 0.3, .expectedSheet = 3 * kilogram});
-        // One admitted count at half connection. The radial half rounds to even zero.
+                  {.firstConnection = 1.,
+                   .secondConnection = 1.,
+                   .surfaceKilograms = 20.,
+                   .basalKilograms = -20.,
+                   .acceptedUpper = third,
+                   .acceptedSurface = third,
+                   .acceptedBasal = -third,
+                   .expectedSheet = third});
+        // For one turnover with connected fraction x, the sheet gets
+        // x(2-x)/(1+2x(1-x)) of the 10 kg joint budget. Check both limits
+        // using exact rational inputs, within one binary64 spacing at 20 kg.
+        constexpr QuantityCount denominator = 1u << 20u;
+        constexpr auto divisor = denominator * denominator + 2 * (denominator - 1);
         checkPair(failures, direction,
-                  {.firstConnection = 0.5,
+                  {.firstConnection = 0x1p-20,
+                   .secondConnection = 1.,
+                   .expectedSheet = 10 * kilogram * (2 * denominator - 1) / divisor,
+                   .toleranceCounts = 4});
+        checkPair(failures, direction,
+                  {.firstConnection = 1.,
+                   .secondConnection = 1. - 0x1p-20,
+                   .expectedSheet = 10 * kilogram * (denominator * denominator - 1) / divisor,
+                   .toleranceCounts = 4});
+        // The 10 kg budget splits in the ratio (14/34):(6/26) = 91:51.
+        // Allow one binary64 spacing at 20 kg (four counts) for fractions.
+        for (const double first : {0.3, 0.8}) {
+            checkPair(failures, direction,
+                      {.firstConnection = first,
+                       .secondConnection = first == 0.3 ? 0.8 : 0.3,
+                       .expectedSheet = 255 * kilogram / 71,
+                       .toleranceCounts = 4});
+        }
+        // At either endpoint one count stays intact. A half count
+        // cannot force a positive transfer even at full connection.
+        checkPair(failures, direction, {.upperCubicMetersPerSecond = 0x1p-52, .acceptedUpper = 1});
+        checkPair(failures, direction,
+                  {.firstConnection = 1.,
                    .secondConnection = 1.,
                    .upperCubicMetersPerSecond = 0x1p-52,
                    .acceptedUpper = 1,
                    .expectedSheet = 1});
+        checkPair(
+            failures, direction,
+            {.firstConnection = 1., .secondConnection = 1., .upperCubicMetersPerSecond = 0x1p-53, .acceptedUpper = 0});
+        // A single count split in half. Both independent requests round to even zero.
+        checkPair(
+            failures, direction,
+            {.firstConnection = 0.5, .secondConnection = 1., .upperCubicMetersPerSecond = 0x1p-52, .acceptedUpper = 0});
         // A sub-count connected contribution leaves that same single count circulating.
         checkPair(failures, direction,
                   {.firstConnection = 0.3,
                    .secondConnection = 0.8,
                    .upperCubicMetersPerSecond = 0x1p-52,
                    .acceptedUpper = 1});
-        // Both horizontal faces cancel, leaving only 3.5 kg of radial exchange.
+        // A 7 kg loop competes with the 3 kg sheet at its two donors,
+        // with 10 kg normal adjustments at the opposite corners. The latter
+        // limit the loop to 7 * 85/148 kg. Sheet fraction there is irrelevant.
         checkPair(failures, direction,
                   {.firstConnection = 0.3,
                    .secondConnection = 0.8,
                    .upperCubicMetersPerSecond = 2.5,
                    .surfaceKilograms = -10.,
                    .basalKilograms = 10.,
-                   .acceptedUpper = 5 * kilogram,
-                   .acceptedSurface = -5 * kilogram,
-                   .acceptedBasal = 5 * kilogram,
-                   .expectedSheet = 3 * kilogram / 2});
-        // Both loops and the basal request share a 20 kg corner with 60 kg
-        // demand. Surface demand at its donor is also 60 kg including the loop.
+                   .acceptedUpper = 595 * kilogram / 148 + 270 * kilogram / 121,
+                   .acceptedSurface = -765 * kilogram / 148,
+                   .acceptedBasal = 765 * kilogram / 148,
+                   .expectedSheet = 270 * kilogram / 121,
+                   .toleranceCounts = 4});
+        // Basal donors (closed, exchange) = (34,20), (34,6) kg. Upper
+        // donors = (14,6), (14,40) kg. The first basal stock limits both
+        // rings, the second limits only the sheet's horizontal return.
         checkPair(failures, direction,
                   {.firstConnection = 0.8,
                    .secondConnection = 0.3,
                    .lowerCubicMetersPerSecond = -5.,
                    .surfaceKilograms = -40.,
                    .basalKilograms = 20.,
-                   .acceptedUpper = 5 * kilogram,
-                   .acceptedLower = -5 * kilogram,
-                   .acceptedSurface = -10 * kilogram,
-                   .acceptedBasal = 5 * kilogram,
-                   .expectedSheet = 3 * kilogram / 2});
+                   .acceptedUpper = 7560 * kilogram / 2257 + 540 * kilogram / 151,
+                   .acceptedLower = -10800 * kilogram / 2257,
+                   .acceptedSurface = -3672 * kilogram / 407,
+                   .acceptedBasal = 14580 * kilogram / 2257,
+                   .expectedSheet = 540 * kilogram / 151,
+                   .toleranceCounts = 4});
         checkSquare(failures, direction, false);
         checkSquare(failures, direction, true);
     }
