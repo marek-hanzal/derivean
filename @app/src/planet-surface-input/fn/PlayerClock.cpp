@@ -13,6 +13,7 @@ namespace derivean::application {
 void resetPlayerClock(PlanetSurfaceSessionState& session) {
     // A replacement world can reuse its predecessor's terrain when the voxel profile is identical.
     ++session.playerPlacementRevision;
+    session.playerTerrainHistory.clear();
     session.motion = {};
     session.playerTargetClock = {};
     session.playerTickPending = false;
@@ -46,6 +47,7 @@ void placePlayerAtCurrentTime(PlanetSurfaceSessionState& session) {
     // Placement retires already granted travel only. A pending planet can
     // still fail, so its reserved endpoint cannot become a confirmed pose.
     ++session.playerPlacementRevision;
+    session.playerTerrainHistory.clear();
     if (session.steppingPlayer) {
         session.playerTickPending = false;
         session.steppingPlayer = false;
@@ -61,7 +63,15 @@ void placePlayerAtCurrentTime(PlanetSurfaceSessionState& session) {
 void pollPlayerMotion(PlanetSurfaceSessionState& session) {
     auto result = session.playerWorker->takeReady();
     // A replacement world, landing or teleport supersedes the old pose.
-    if (!result || result->terrain != session.terrain || result->placementRevision != session.playerPlacementRevision) {
+    if (!result || result->placementRevision != session.playerPlacementRevision) {
+        return;
+    }
+    // Only publication appends to this history while a step is in flight.
+    // A replacement outside that chain still invalidates the result.
+    auto& history = session.playerTerrainHistory;
+    const auto dispatched = result->terrainHistory.size();
+    if (dispatched > history.size() ||
+        result->terrain != (dispatched == history.size() ? session.terrain : history[dispatched].terrain)) {
         return;
     }
     if (result->progress == simulation::time::SimulationProgress::Rejected) {
@@ -75,13 +85,42 @@ void pollPlayerMotion(PlanetSurfaceSessionState& session) {
     }
     commitSurfaceMotion(session.motion, result->motion);
     session.explorer = result->explorer;
+    auto completed = result->completedIntervals;
+    // A successor published during the solve may start exactly at its
+    // endpoint. Retire that transition only after the last input there.
+    const bool settled = result->progress == simulation::time::SimulationProgress::CaughtUp &&
+                         !hasDuePlayerInput(session.motion, session.motion.confirmed);
+    for (std::size_t index = completed; index < history.size(); ++index) {
+        if (index == completed) {
+            session.playerBeforeTerrainChanges = session.explorer;
+        }
+        const auto& next = index + 1 == history.size() ? session.terrain : history[index + 1].terrain;
+        engine::surfaceExplorer::reconcileSurfaceSupport(session.explorer, session.planetState.grid->planetRadiusMeters,
+                                                         *history[index].terrain, *next);
+        if (settled && simulation::time::areSimulationClocksEqual(history[index].end, session.motion.confirmed)) {
+            ++completed;
+        }
+    }
+    history.erase(history.begin(), history.begin() + completed);
     if (session.steppingPlayer && playerStopped(session)) {
         session.steppingPlayer = false;
     }
 }
 
-void advancePlayerClock(PlanetSurfaceSessionState& session) {
+PlayerMotionStep preparePlayerMotionStep(const PlanetSurfaceSessionState& session) {
     using namespace engine::surfaceExplorer;
+    const auto& history = session.playerTerrainHistory;
+    return {session.terrain,
+            session.planetState.grid->planetRadiusMeters,
+            session.playerPlacementRevision,
+            history.empty() ? session.explorer : session.playerBeforeTerrainChanges,
+            beginSurfaceMotion(session.motion),
+            session.playerTargetClock,
+            MotionBoundary::TickEndpoint,
+            history};
+}
+
+void advancePlayerClock(PlanetSurfaceSessionState& session) {
     using namespace simulation::time;
     if (!session.hasLanded && session.launchMode == PlanetLaunchMode::GenerationInspector &&
         !session.navigation.opened && session.window) {
@@ -95,14 +134,11 @@ void advancePlayerClock(PlanetSurfaceSessionState& session) {
         return;
     }
     const auto target = session.playerTargetClock;
-    const auto& inputs = session.motion.inputs;
-    if (areSimulationClocksEqual(target, session.motion.confirmed) &&
-        (inputs.empty() || compareSimulationClocks(inputs.front().clock, target) > 0)) {
+    if (session.playerTerrainHistory.empty() && areSimulationClocksEqual(target, session.motion.confirmed) &&
+        !hasDuePlayerInput(session.motion, target)) {
         return;
     }
-    session.playerWorker->request({session.terrain, session.planetState.grid->planetRadiusMeters,
-                                   session.playerPlacementRevision, session.explorer,
-                                   beginSurfaceMotion(session.motion), target, MotionBoundary::TickEndpoint});
+    session.playerWorker->request(preparePlayerMotionStep(session));
 }
 
 } // namespace derivean::application

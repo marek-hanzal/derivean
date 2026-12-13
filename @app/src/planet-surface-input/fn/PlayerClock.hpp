@@ -18,12 +18,18 @@ namespace derivean::application {
     return advanceSimulationClock(session.playerTargetClock, interval);
 }
 
+[[nodiscard]] inline bool hasDuePlayerInput(const engine::surfaceExplorer::SurfaceMotionTimeline& motion,
+                                            simulation::time::SimulationClock through) noexcept {
+    return !motion.inputs.empty() &&
+           simulation::time::compareSimulationClocks(motion.inputs.front().clock, through) <= 0;
+}
+
 [[nodiscard]] inline bool playerStopped(const PlanetSurfaceSessionState& session) noexcept {
     if ((session.hasLanded && session.runningClock) || session.playerTickPending) {
         return false;
     }
     return session.playerMotionFailed ||
-           (session.motion.inputs.empty() &&
+           (session.playerTerrainHistory.empty() && session.motion.inputs.empty() &&
             simulation::time::areSimulationClocksEqual(session.motion.confirmed, session.playerTargetClock));
 }
 
@@ -32,6 +38,7 @@ void pollPlayerMotion(PlanetSurfaceSessionState& session);
 void resetPlayerClock(PlanetSurfaceSessionState& session);
 void discardUnissuedPlayerTime(PlanetSurfaceSessionState& session) noexcept;
 void pausePlayerClock(PlanetSurfaceSessionState& session) noexcept;
+[[nodiscard]] PlayerMotionStep preparePlayerMotionStep(const PlanetSurfaceSessionState& session);
 void advancePlayerClock(PlanetSurfaceSessionState& session);
 
 } // namespace derivean::application

@@ -9,6 +9,7 @@
 #include "planet-session/schema/PlanetLaunchMode.hpp"
 #include "planet-step/service/PlanetStepWorker.hpp"
 #include "planet-surface-input/schema/PlanetSurfaceInput.hpp"
+#include "planet-surface-input/schema/PlayerTerrainInterval.hpp"
 #include "planet-surface-input/service/PlayerMotionWorker.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/schema/SurfaceNavigation.hpp"
@@ -61,6 +62,10 @@ struct PlanetSurfaceSessionState {
 
     engine::SimulationTimeline timeline{};
     engine::surfaceExplorer::SurfaceMotionTimeline motion{};
+    // While motion lags, explorer is fitted to the visible planet. Resume Jolt from the
+    // unprojected pose at motion.confirmed on the first outstanding terrain instead.
+    std::vector<PlayerTerrainInterval> playerTerrainHistory{};
+    engine::surfaceExplorer::SurfaceExplorer playerBeforeTerrainChanges{};
     std::uint64_t playerPlacementRevision = 0;
     simulation::time::SimulationClock playerTargetClock{};
     bool playerTickPending = false;

@@ -2,6 +2,7 @@
 
 #include "planet-surface/PlanetTickPacingChecks.hpp"
 #include "planet-ticks/PlanetPulseChecks.hpp"
+#include "planet-ticks/PlayerTerrainHistoryChecks.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -18,6 +19,7 @@ inline bool verifyPublishedTerrain(const PlanetSurfaceSessionState& session) {
     const auto& map = session.surfaceMap;
     if (!matchesPlanetGeometry(session.planetState, map) || map.snapshotRevision != session.snapshotRevision ||
         !terrain || !terrain->planetaryCells || terrain->planetaryCells->grid != map.grid ||
+        terrain->planetaryCells->terrain != map.inventory->terrain ||
         terrain->planetaryCells->cellColumns.size() != map.grid->totalCellCount) {
         return false;
     }
@@ -104,8 +106,8 @@ inline bool verifyPlanetTerrain(const simulation::planet::PlanetState& planet) {
     PlanetSurfaceSessionState session;
     preparePacingSession(session, worker, playerWorker, planet);
     session.terrain = prepareSurfaceRelief(*session.surfaceMap.inventory);
-    if (!verifyPlanetPulses(planet) || !verifyTerrainDuringMotion(planet.grid) || !verifyPublishedTerrain(session) ||
-        requestPlanetAdvance(session, 1. / 128.)) {
+    if (!verifyPlayerTerrainHistory(planet) || !verifyPlanetPulses(planet) || !verifyTerrainDuringMotion(planet.grid) ||
+        !verifyPublishedTerrain(session) || requestPlanetAdvance(session, 1. / 128.)) {
         return false;
     }
 
@@ -136,6 +138,25 @@ inline bool verifyPlanetTerrain(const simulation::planet::PlanetState& planet) {
         return false;
     }
 
+    // The first reserved pulse preceded landing. Of the four subsequent paid
+    // pulses the fourth terrain is current, the preceding three are still owed.
+    if (session.terrain->planetaryCells->terrain) {
+        const auto& history = session.playerTerrainHistory;
+        if (history.size() != 3) {
+            std::fprintf(stderr, "[planet-ticks] Retained %zu of three prior live terrains\n", history.size());
+            return false;
+        }
+        for (std::size_t index = 0; index < history.size(); ++index) {
+            const auto& earlier = history[index].terrain;
+            const auto& later = index + 1 == history.size() ? session.terrain : history[index + 1].terrain;
+            if (!earlier->planetaryCells->terrain ||
+                earlier->planetaryCells->terrain == later->planetaryCells->terrain ||
+                later->revision != earlier->revision + 1 ||
+                !areSimulationClocksEqual(history[index].end, {static_cast<double>(index + 1) / 128.})) {
+                return false;
+            }
+        }
+    }
     const auto previous = session.terrain;
     const auto granted = session.playerTargetClock;
     advancePlayerClock(session);
@@ -144,13 +165,14 @@ inline bool verifyPlanetTerrain(const simulation::planet::PlanetState& planet) {
         !verifyPublishedTerrain(session) || !collectPlayerStep(session)) {
         return false;
     }
-    // A worker on an unchanged lattice may finish. A changed lattice must
-    // retire its result, while preserving all granted time for re-simulation.
+    // A committed successor does not retire the earlier grant. A new detailed
+    // terrain may change even if all coarse voxel tops remain the same.
     const bool unchanged =
+        previous->planetaryCells->terrain == session.terrain->planetaryCells->terrain &&
         std::ranges::equal(previous->planetaryCells->cellColumns, session.terrain->planetaryCells->cellColumns, {},
                            &SurfaceVoxelColumn::topLayer, &SurfaceVoxelColumn::topLayer);
-    if (unchanged != (previous == session.terrain) ||
-        !areSimulationClocksEqual(session.motion.confirmed, unchanged ? granted : SimulationClock{})) {
+    if (unchanged != (previous == session.terrain) || !session.playerTerrainHistory.empty() ||
+        !areSimulationClocksEqual(session.motion.confirmed, granted)) {
         return false;
     }
     return runPlayerStep(session) && areSimulationClocksEqual(session.motion.confirmed, {5. / 128.}) &&

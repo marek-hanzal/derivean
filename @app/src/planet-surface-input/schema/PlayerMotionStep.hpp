@@ -1,10 +1,12 @@
 #pragma once
 
+#include "planet-surface-input/schema/PlayerTerrainInterval.hpp"
 #include "surface-motion/fn/AdvanceSurfaceMotion.hpp"
-#include "surface-relief/schema/SurfaceRelief.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace derivean::application {
 
@@ -16,6 +18,8 @@ struct PlayerMotionStep {
     engine::surfaceExplorer::SurfaceMotionDraft motion;
     simulation::time::SimulationClock target;
     engine::surfaceExplorer::MotionBoundary boundary;
+    std::vector<PlayerTerrainInterval> terrainHistory{};
+    std::size_t completedIntervals = 0;
     simulation::time::SimulationProgress progress = simulation::time::SimulationProgress::Rejected;
 };
 

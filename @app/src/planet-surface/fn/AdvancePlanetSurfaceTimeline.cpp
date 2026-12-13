@@ -4,6 +4,7 @@
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-session/fn/PlanetSessionMap.hpp"
 #include "planet-session/fn/PlanetSessionTransitions.hpp"
+#include "planet-surface-input/constant/PlayerMotionBudget.hpp"
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
@@ -14,6 +15,7 @@
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <exception>
 #include <utility>
@@ -90,6 +92,9 @@ const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double dura
             return "Live time paused. A tick is finishing. Wait for ready and retry game_step.";
         }
         return "A step is already computing. Poll game_get_state.";
+    }
+    if (session.playerTerrainHistory.size() >= playerMotionStepsPerWake) {
+        return "Wait for pending player movement to drain before another time jump.";
     }
     if (!beginPlanetTick(session, *next, durationSeconds, 1)) {
         return "Could not admit the requested simulation tick.";
@@ -224,7 +229,8 @@ void pollPlanetStep(PlanetSurfaceSessionState& session) {
 
 void advanceLivePlanetClock(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
     const auto period = planetTickPeriodNanoseconds(session.timeline.confirmedClock);
-    const auto tickCount = duePlanetTicks(session, nowNanoseconds, period);
+    const auto available = playerMotionStepsPerWake - session.playerTerrainHistory.size();
+    const auto tickCount = std::min<std::size_t>(duePlanetTicks(session, nowNanoseconds, period), available);
     if (!tickCount) {
         return;
     }
