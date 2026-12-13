@@ -187,6 +187,17 @@ Vector3Double lavaGradient(const LavaRelief& relief, std::uint32_t cell, Vector3
     return scaleVector(projectOntoTangentPlane(gradient, direction), 1. / radiusMeters);
 }
 
+double lavaBoundaryHeightMeters(const LavaRelief& relief, std::uint32_t cell, Vector3Double direction,
+                                double referenceRadiusMeters, double angularReach,
+                                const std::array<Vector3Double, 3>& axes) noexcept {
+    double height = 0.;
+    for (const auto index : localLobes(relief, cell)) {
+        height += lavaBoundaryHeightMeters(relief.lobes[index], direction, referenceRadiusMeters,
+                                           angularReach + directionPadding, axes);
+    }
+    return height;
+}
+
 bool excludesLava(const LavaRelief& relief, std::uint32_t cell, double referenceRadiusMeters,
                   const std::array<Vector3Double, 4>& corners) noexcept {
     const auto indices = localLobes(relief, cell);

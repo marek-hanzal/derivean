@@ -66,7 +66,7 @@ Vector3Double cornerOffset(const MetricCube& cube, unsigned corner, double halfE
 // spherical coordinates. The position budget is one eighth of a voxel.
 // It controls subdivision only. No plane is snapped to a voxel boundary.
 bool fitsTangent(const Terrain& terrain, const MetricCube& cube, Vector3Double center, double radius, double reach,
-                 double edge, double bed, Vector3Double gradient, std::span<const std::uint32_t> indices) {
+                 double edge, double bed, Vector3Double gradient, std::uint32_t column) {
     constexpr double toleranceMeters = voxelEdgeMeters / 8.;
     const double reference = terrain.radiusMeters;
     const double angularReach = reach / (radius - reach);
@@ -82,7 +82,7 @@ bool fitsTangent(const Terrain& terrain, const MetricCube& cube, Vector3Double c
     // projected radius p the first and second directional derivatives
     // of atan2 are bounded by 1/p and 1/p². Dividing the linear term
     // by the common radius denominator adds the angularReach term.
-    for (const auto index : indices) {
+    for (const auto index : terrainRiftIndices(terrain, column)) {
         if (index >= terrain.rifts.size()) {
             return false;
         }
@@ -102,6 +102,11 @@ bool fitsTangent(const Terrain& terrain, const MetricCube& cube, Vector3Double c
         }
     }
     const auto direction = scaleVector(center, 1. / radius);
+    // Use the clipped column's lobes, even if the centre is on another panel.
+    if (!terrain.lava.lobes.empty() && !(lavaBoundaryHeightMeters(terrain.lava, column, direction, reference,
+                                                                  angularReach, cube.axes) <= toleranceMeters)) {
+        return false;
+    }
     for (unsigned corner = 0; corner < 8; ++corner) {
         const auto offset = cornerOffset(cube, corner, edge * .5);
         std::uint32_t cell{};
@@ -115,9 +120,9 @@ bool fitsTangent(const Terrain& terrain, const MetricCube& cube, Vector3Double c
     return true;
 }
 
-bool appendPatch(const Terrain& terrain, const MetricCube& cube, VolumeAddress rock,
-                 std::span<const std::uint32_t> indices, ContactWindow window, Vector3Double offset, double edge,
-                 unsigned depth, std::vector<TerrainPiece>& pieces) {
+bool appendPatch(const Terrain& terrain, const MetricCube& cube, VolumeAddress rock, std::uint32_t column,
+                 ContactWindow window, Vector3Double offset, double edge, unsigned depth,
+                 std::vector<TerrainPiece>& pieces) {
     const auto center = addVectors(cube.centerMeters, offset);
     const double radius = computeVectorLength(center);
     const double reach = std::sqrt(3.) * .5 * edge;
@@ -138,7 +143,7 @@ bool appendPatch(const Terrain& terrain, const MetricCube& cube, VolumeAddress r
     if (!std::isfinite(computeVectorLengthSquared(gradient))) {
         return false;
     }
-    if (fitsTangent(terrain, cube, center, radius, reach, edge, bed, gradient, indices)) {
+    if (fitsTangent(terrain, cube, center, radius, reach, edge, bed, gradient, column)) {
         // Compare in equivalent metres before inverting the radial volume
         // integral. Its derivative is (radius/reference)^2. Multiplying the
         // signed difference by r/r0 adds the product-rule term rise/r0.
@@ -153,7 +158,8 @@ bool appendPatch(const Terrain& terrain, const MetricCube& cube, VolumeAddress r
                                      reach,
                                      rise,
                                      subtractVectors(scaleVector(direction, ratio * ratio + rise / radius), gradient)};
-        return clipTerrain(cube, tangent, rock, std::move(window), terrain.rifts, indices, pieces);
+        return clipTerrain(cube, tangent, rock, std::move(window), terrain.rifts, terrainRiftIndices(terrain, column),
+                           pieces);
     }
 
     // Bound the number of octants entering the pairwise contact query.
@@ -171,7 +177,7 @@ bool appendPatch(const Terrain& terrain, const MetricCube& cube, VolumeAddress r
         }
         const auto childOffset = addVectors(offset, cornerOffset(cube, corner, edge * .25));
         if (intersection::windowVolume(child, cube) != 0. &&
-            !appendPatch(terrain, cube, rock, indices, std::move(child), childOffset, edge * .5, depth + 1, pieces)) {
+            !appendPatch(terrain, cube, rock, column, std::move(child), childOffset, edge * .5, depth + 1, pieces)) {
             return false;
         }
     }
@@ -203,8 +209,7 @@ bool appendTerrainPieces(const Terrain& terrain, const WorldGrid& grid, const Me
         return true;
     }
     const auto start = pieces.size();
-    if (!appendPatch(terrain, cube, rock, terrainRiftIndices(terrain, cellIndex), std::move(window), {},
-                     cube.edgeMeters, 0, pieces)) {
+    if (!appendPatch(terrain, cube, rock, cellIndex, std::move(window), {}, cube.edgeMeters, 0, pieces)) {
         pieces.resize(start);
         return false;
     }
