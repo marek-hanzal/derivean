@@ -182,6 +182,13 @@ void checkRejection(int& failures, const world::WorldGrid& grid, planet::MantleN
     flow.basalTransfers.clear();
     requireSimulationCondition(failures, rejected(), "Reject an incomplete basal transfer record");
     flow.basalTransfers.resize(network.edges.size());
+    const auto contact = network.plateContactGeometry.back();
+    network.plateContactGeometry.pop_back();
+    requireSimulationCondition(failures, rejected(), "Reject a missing wall in the common contact frame");
+    network.plateContactGeometry.push_back(contact);
+    network.plateContactGeometry.back().up = {};
+    requireSimulationCondition(failures, rejected(), "Reject a collapsed contact frame");
+    network.plateContactGeometry.back() = contact;
     network.basalDensityKilogramsPerCubicMeter = 0.;
     requireSimulationCondition(failures, rejected(), "Reject a missing basal density even at rest");
     network.basalDensityKilogramsPerCubicMeter = std::numeric_limits<double>::infinity();

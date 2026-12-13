@@ -136,16 +136,22 @@ bool surveyLayers(const world::WorldGrid& grid, const MantleNetwork& network, st
 bool surveyInterfaces(const world::WorldGrid& grid, const MantleNetwork& network, PlateSurvey& survey) {
     const auto surface = std::span{survey.layers}.last(grid.totalCellCount);
     survey.interfaces.reserve(network.edges.size());
-    for (const auto& edge : network.edges) {
-        const auto geometry = plateContactGeometry(grid, edge);
-        if (!geometry) {
+    if (network.plateContactGeometry.size() != network.edges.size()) {
+        return false;
+    }
+    for (std::size_t index = 0; index < network.edges.size(); ++index) {
+        const auto& edge = network.edges[index];
+        const auto& geometry = network.plateContactGeometry[index];
+        if (edge.first >= surface.size() || edge.second >= surface.size() || edge.first == edge.second ||
+            edge.firstSide >= 4 || edge.secondSide >= 4 || network.edgeBySide[edge.first][edge.firstSide] != index ||
+            network.edgeBySide[edge.second][edge.secondSide] != index) {
             return false;
         }
         try {
             const auto motion =
-                plateContactMotion(*geometry, surface[edge.first].angularVelocityRadiansPerSecond,
+                plateContactMotion(geometry, surface[edge.first].angularVelocityRadiansPerSecond,
                                    surface[edge.second].angularVelocityRadiansPerSecond, grid.planetRadiusMeters);
-            survey.interfaces.push_back({edge, *geometry, motion});
+            survey.interfaces.push_back({edge, geometry, motion});
         } catch (const std::invalid_argument&) {
             return false;
         } catch (const std::overflow_error&) {
