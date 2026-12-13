@@ -1,7 +1,13 @@
 #include "SimulationTestSupport.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
+#include "planet-material/fn/BuildPlanetMaterials.hpp"
+#include "planet-material/fn/InitialInventory.hpp"
 #include "planet/fn/PlanetState.hpp"
+#include "thermal-history/fn/ThermalAccounting.hpp"
 #include "thermal-history/fn/ThermalInterval.hpp"
+#include "world-material/fn/Inventory.hpp"
+#include "world-volume/fn/Volume.hpp"
+#include <algorithm>
 
 #include <chrono>
 #include <filesystem>
@@ -17,7 +23,46 @@ bool equalFlow(const planet::PlanetState& first, const planet::PlanetState& seco
            left->durationSeconds == right->durationSeconds && left->outwardHeatCounts == right->outwardHeatCounts &&
            *left->responses == *right->responses && *left->motions == *right->motions &&
            left->closedIntervalInputCounts == right->closedIntervalInputCounts &&
+           left->closedIntervalInputBudget == right->closedIntervalInputBudget &&
            *left->conductanceWattsPerKelvin == *right->conductanceWattsPerKelvin;
+}
+
+void checkUniformMantle(int& failures, planet::PlanetState initial) {
+    auto inventory = planet::makeInitialInventory(initial.grid, std::nullopt).value();
+    auto profile = planet::deriveHydrostaticProfile(inventory);
+    initial.materials = planet::buildPlanetMaterials(inventory, profile);
+    const auto still = planet::advancePlanet(initial, {4.}).value();
+    const auto& flow = *still.materials->mantleFlow;
+    requireSimulationCondition(failures,
+                               std::ranges::all_of(*flow.responses,
+                                                   [](const auto& response) {
+                                                       return response.buoyancyMetersPerSecondSquared == 0.;
+                                                   }) &&
+                                   std::ranges::all_of(*flow.motions,
+                                                       [](const auto& motion) {
+                                                           return motion == planet::MantleMotion{};
+                                                       }),
+                               "At 4 MJ/kg in every stock, all velocities and all six face rates must vanish");
+
+    // Exchange one millionth of a joule per kilogram between two neighbours.
+    const auto& grid = *initial.grid;
+    const auto address = world::columnAddress(grid, grid.transitionIntervals + 2, 0);
+    auto& block = world::writableBlock(inventory, address);
+    auto& first = block.portions.at(block.ranges.at(0).first).balance;
+    auto& second = block.portions.at(block.ranges.at(1).first).balance;
+    world::QuantityCount heat{};
+    const bool quantized = world::quantizeHeat(world::massKilograms(first) * 1.e-6, heat);
+    first.internalEnergy += heat;
+    second.internalEnergy -= heat;
+    initial.materials = planet::buildPlanetMaterials(std::move(inventory), std::move(profile));
+    const auto perturbed = planet::advancePlanet(initial, {4.}).value();
+    const auto& moving = *perturbed.materials->mantleFlow;
+    const auto index = 2 * grid.totalCellCount;
+    requireSimulationCondition(failures,
+                               quantized && moving.responses->at(index).buoyancyMetersPerSecondSquared > 0. &&
+                                   moving.responses->at(index + 1).buoyancyMetersPerSecondSquared < 0. &&
+                                   moving.motions->at(index) != planet::MantleMotion{},
+                               "A small conservative heat transfer must still start circulation");
 }
 
 } // namespace
@@ -25,6 +70,7 @@ bool equalFlow(const planet::PlanetState& first, const planet::PlanetState& seco
 int runMantleHistoryTests() {
     int failures{};
     const auto initial = planet::initializePlanet({.seed = 42}).value();
+    checkUniformMantle(failures, initial);
     const auto boundary = planet::nextThermalAnchor({});
     const auto shortStep = planet::advancePlanet(initial, {0.125}).value();
     const auto partial = planet::advancePlanet(shortStep, {0.5}).value();
@@ -65,6 +111,20 @@ int runMantleHistoryTests() {
     std::filesystem::remove(path);
     requireSimulationCondition(failures, rejected && restored.revision == 5 && equalFlow(finished, restored.planet),
                                "Reject opposite single-count edits and restore all rates at a closed boundary");
+    invalid = finished;
+    auto& budget = invalid.thermal.budget;
+    const bool subtracted = planet::subtractThermalAmount(budget.emitted, budget.absorbed);
+    budget.absorbed = {};
+    invalid.thermal.anchorBudget = budget;
+    rejected = false;
+    try {
+        planet::saveCheckpoint(path, invalid, 6, 5, 1);
+    } catch (const std::runtime_error& error) {
+        rejected = std::string_view(error.what()).contains("Inconsistent mantle energy");
+    }
+    std::filesystem::remove(path);
+    requireSimulationCondition(failures, subtracted && rejected,
+                               "Reject offsetting edits to absorbed and emitted heat at an exact boundary");
     const auto later = time::advanceSimulationClock(boundary, 0.125);
     const auto resumed = planet::advancePlanet(restored.planet, later).value();
     requireSimulationCondition(failures,
