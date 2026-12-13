@@ -2,6 +2,7 @@
 
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "material-mcp/fn/BuildMaterialReadings.hpp"
+#include "planet-probe/fn/VaporColumn.hpp"
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet/schema/PlanetState.hpp"
 
@@ -21,6 +22,9 @@ namespace derivean::application {
     if (!state.materials || state.materials->magmaOcean.cells.size() != state.grid->totalCellCount) {
         return "Magma ocean unavailable for the active grid.";
     }
+    if (state.materials->atmosphere.columns.size() != state.grid->totalCellCount) {
+        return "Gas columns unavailable for the active grid.";
+    }
     return nullptr;
 }
 
@@ -29,6 +33,7 @@ namespace derivean::application {
     const auto& grid = *state.grid;
     const auto coordinates = simulation::sphere::computeGeographicCoordinatesDegrees(grid.cellDirections[cellIndex]);
     const auto& magma = state.materials->magmaOcean.cells[cellIndex];
+    const auto& column = state.materials->atmosphere.columns[cellIndex];
     return {
         {"cellIndex", cellIndex},
         {"latitudeDegrees", coordinates.latitudeDegrees},
@@ -36,6 +41,9 @@ namespace derivean::application {
         {"areaSquareMeters", grid.cellAreasSquareMeters[cellIndex]},
         {"incidentSolarIrradianceWattsPerSquareMeter", state.incidentSolarIrradianceWattsPerSquareMeter[cellIndex]},
         {"incidentSolarEnergyJoulesPerSquareMeter", readIncidentSolarEnergyJoulesPerSquareMeter(state, cellIndex)},
+        {"contactTemperatureKelvin", column.contactTemperatureKelvin},
+        {"silicateVaporKilogramsPerSquareMeter",
+         simulation::planet::silicateVaporKilogramsPerSquareMeter(column, grid.cellAreasSquareMeters[cellIndex])},
         {"silicateMassKilograms", magma.silicateMassKilograms},
         {"elementMassesKilograms", buildElementMassReadings(magma.elements)},
         {"enthalpyJoules", magma.enthalpyJoules},

@@ -29,14 +29,16 @@ void reservoirs(Stream& stream, Materials& materials, const world::WorldGrid& gr
     auto& metal = materials.liquidCore;
     stream(metal.elements, metal.radiusMeters, metal.boundaryPressurePascals, metal.boundaryTemperatureKelvin);
     auto& gas = materials.atmosphere;
-    stream(gas.elements, gas.partialPressuresPascals, gas.surfacePressurePascals, gas.meanMolarMassKilogramsPerMole,
-           gas.equilibrationTemperatureKelvin, gas.oxygenFugacityOffsetLog10);
+    stream(gas.elements, gas.partialPressuresPascals, gas.vaporPressurePascals, gas.surfacePressurePascals,
+           gas.meanMolarMassKilogramsPerMole, gas.equilibrationTemperatureKelvin, gas.oxygenFugacityOffsetLog10);
     if constexpr (std::is_same_v<Stream, world::archive::Decoder>) {
         gas.columns.resize(grid.totalCellCount);
     }
     world::archive::require(gas.columns.size() == grid.totalCellCount, "Incomplete atmospheric columns");
     for (auto& column : gas.columns) {
-        stream(column.gasMoles, column.momentumKilogramMetersPerSecond);
+        stream(column.gasMoles, column.momentumKilogramMetersPerSecond, column.vaporElements,
+               column.contactTemperatureKelvin, column.surfacePressurePascals, column.gasEnthalpyJoules,
+               column.energyFromRockJoules, column.massFromRockKilograms, column.energyResidualJoules);
     }
 
     auto& ocean = materials.magmaOcean;

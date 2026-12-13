@@ -1,6 +1,5 @@
 #pragma once
 
-#include "impact/schema/ImpactBudget.hpp"
 #include "interior/schema/MantleProfile.hpp"
 #include "magma/schema/MagmaOcean.hpp"
 #include "magma/schema/SettledSilicates.hpp"
@@ -11,8 +10,6 @@
 namespace derivean::simulation::magma {
 
 [[nodiscard]] std::optional<MagmaOcean> initializeMagmaOcean(world::MaterialInventory& inventory,
-                                                             const chemistry::ElementMasses& elements,
-                                                             const SettledSilicates& settled,
-                                                             const impact::ImpactBudget& budget);
+                                                             const SettledSilicates& settled);
 
 } // namespace derivean::simulation::magma

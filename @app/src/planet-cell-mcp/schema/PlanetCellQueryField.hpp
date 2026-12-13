@@ -10,6 +10,8 @@ enum class PlanetCellQueryField {
     EnthalpyJoules,
     PotentialTemperatureKelvin,
     MeltFraction,
+    ContactTemperatureKelvin,
+    SilicateVaporKilogramsPerSquareMeter,
     UpperLayerBuoyancyMetersPerSecondSquared,
 };
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "material-mcp/fn/BuildMaterialReadings.hpp"
+#include "planet-probe/fn/DescribeAtmosphere.hpp"
 #include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet/schema/PlanetState.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -9,14 +9,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <numeric>
 #include <utility>
 
 namespace derivean::application {
-
-[[nodiscard]] inline nlohmann::json buildCartesianReadings(const simulation::math::Vector3Double& vector) {
-    return nlohmann::json::array({vector.coordinateX, vector.coordinateY, vector.coordinateZ});
-}
 
 // Only the requested column includes the full profile. Neighbors and rankings
 // share the compact column summary, and the core is reported once per planet.
@@ -60,10 +55,8 @@ namespace derivean::application {
         });
     }
     const auto& gas = materials.atmosphere.columns[cellIndex];
-    payload["atmosphereColumn"] = {
-        {"gasMoles", buildNamedMaterialReadings(simulation::atmosphere::gasNames, gas.gasMoles)},
-        {"momentumKilogramMetersPerSecond", buildCartesianReadings(gas.momentumKilogramMetersPerSecond)},
-    };
+    payload["atmosphereColumn"] =
+        simulation::planet::describeAtmosphereColumn(gas, grid.cellAreasSquareMeters[cellIndex]);
     payload["interiorLayers"] = std::move(layers);
     return nullptr;
 }

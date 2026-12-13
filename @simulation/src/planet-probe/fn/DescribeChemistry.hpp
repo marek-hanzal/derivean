@@ -1,6 +1,8 @@
 #pragma once
 
 #include "chemistry/constant/StandardState.hpp"
+#include "chemistry/schema/ElementMasses.hpp"
+#include "planet-probe/fn/DescribeNamedAmounts.hpp"
 #include "planet-probe/fn/PortionOxygen.hpp"
 #include "planet/fn/ChemicalBalance.hpp"
 
@@ -32,10 +34,6 @@ namespace derivean::simulation::planet {
                                                     {"silicate", balance->silicate[index]},
                                                     {"gas", balance->gas[index]}};
     }
-    auto gases = nlohmann::json::object();
-    for (std::size_t species = 0; species < atmosphere::gasCount; ++species) {
-        gases[atmosphere::gasNames[species]] = balance->gasMoles[species];
-    }
     auto equivalents = nlohmann::json::object();
     for (const auto& entry : chemistry::oxideBasis) {
         equivalents[entry.formula] = balance->equivalents.moles[entry.element];
@@ -49,9 +47,10 @@ namespace derivean::simulation::planet {
               {"dissolvedEquivalents", oxygen.dissolvedEquivalentsMoles},
               {"balanceWithFeO", oxygen.balanceWithFerrousIronMoles},
               {"balanceWithFe2O3", oxygen.balanceWithFerricIronMoles}}},
-            {"gasMoles", std::move(gases)},
+            {"gasMoles", describeNamedAmounts(atmosphere::gasNames, balance->gasMoles)},
             {"gasStandardReference",
-             {{"temperatureKelvin", chemistry::referenceTemperatureKelvin},
+             {{"scope", "molecular-and-atomic-species-only"},
+              {"temperatureKelvin", chemistry::referenceTemperatureKelvin},
               {"pressurePascals", chemistry::referencePressurePascals},
               {"formationEnthalpyJoules", balance->standardGasFormationEnthalpyJoules}}}};
 }

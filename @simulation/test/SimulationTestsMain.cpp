@@ -29,6 +29,7 @@ int runMaterialPropertiesTests();
 int runFormationChemistryTests();
 int runPlanetChemistryTests();
 int runInitialAtmosphereTests();
+int runSurfaceContactTests();
 int runPyroliteTests();
 int runMantleProfileTests();
 int runFormationTests();
@@ -79,6 +80,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "formationChemistry", .core = runFormationChemistryTests, .integration = runPlanetChemistryTests},
+    {.name = "surfaceContact", .core = runSurfaceContactTests},
     {.name = "initialAtmosphere", .core = runInitialAtmosphereTests},
     {.name = "mantleProfile", .core = runMantleProfileTests},
     {.name = "formation", .core = runFormationTests},

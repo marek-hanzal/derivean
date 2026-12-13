@@ -2,6 +2,7 @@
 
 #include "atmosphere/constant/MolarMass.hpp"
 #include "atmosphere/fn/GasElements.hpp"
+#include "atmosphere/fn/Solubility.hpp"
 #include "chemistry/constant/StandardState.hpp"
 #include "gravity/fn/GravityAt.hpp"
 
@@ -32,7 +33,7 @@ double waterPressureBars(double hydrogenKilograms, double meltKilograms, double 
     // Sossi et al. (2023), 524 ppm by mass per square root of bar.
     // In sqrt(pWater), gas is quadratic and dissolved hydrogen linear.
     const double gas = 2.0 * hydrogenMass * molesPerBar * (1.0 + 1.0 / waterToHydrogen);
-    const double dissolved = meltKilograms * 524.0e-6 * (2.0 * hydrogenMass / waterMass);
+    const double dissolved = meltKilograms * waterFractionPerRootBar * (2.0 * hydrogenMass / waterMass);
     const double root =
         2.0 * hydrogenKilograms / (dissolved + std::sqrt(dissolved * dissolved + 4.0 * gas * hydrogenKilograms));
     return root * root;
@@ -46,13 +47,11 @@ std::optional<double> carbonDioxidePressureBars(double carbonKilograms, double m
     const double gas = carbonMass * molesPerBar * (1.0 + 1.0 / dioxideToMonoxide);
     const auto inventory = [=](double pressureBars) {
         // Bower equations 2–3, basalt proxy. Convert ppm by mass to a fraction.
-        const double moleFraction =
-            3.8e-7 * pressureBars * std::exp(-2.3 * (pressureBars - 1.0) / thermalEnergyPerMole);
-        const double massFraction = 44.0 * moleFraction / (36.594 - 44.0 * moleFraction);
+        const double massFraction = pressureBars * carbonateFractionPerBar(pressureBars, temperatureKelvin);
         return gas * pressureBars + meltKilograms * massFraction * carbonMass / carbonDioxideMass;
     };
     double lower = 0.0;
-    double upper = std::min(815.0, carbonKilograms / gas);
+    double upper = std::min(maximumCarbonDioxideBars, carbonKilograms / gas);
     // The dissolved and gaseous inventories both increase up to the fit limit.
     if (inventory(upper) < carbonKilograms) {
         return std::nullopt;
@@ -70,8 +69,7 @@ std::optional<double> carbonDioxidePressureBars(double carbonKilograms, double m
 
 double nitrogenPressureBars(double nitrogenKilograms, double meltKilograms, double molesPerBar) noexcept {
     // Libourel et al. (2003), molecular branch, mol per gram per atmosphere.
-    constexpr double dissolvedMolesPerKilogramBar = 2.21e-9 * 1000.0 / 1.01325;
-    return nitrogenKilograms / (2.0 * nitrogenMass * (molesPerBar + meltKilograms * dissolvedMolesPerKilogramBar));
+    return nitrogenKilograms / (2.0 * nitrogenMass * (molesPerBar + meltKilograms * nitrogenMolesPerKilogramBar));
 }
 
 } // namespace
@@ -116,7 +114,7 @@ std::optional<InitialAtmosphere> partitionAtmosphere(const chemistry::ElementMas
         pressure[molecularNitrogen] = nitrogenPressureBars(primitiveMantle[chemistry::nitrogen], melt, molesPerBar);
         const double sum = std::accumulate(pressure.begin(), pressure.end(), 0.0);
         const double nextMelt = total - kilogramsPerBar * sum;
-        if (!(nextMelt > 0.0) || !(sum > 0.0) || !(pressure[water] < 2000.0)) {
+        if (!(nextMelt > 0.0) || !(sum > 0.0) || !(pressure[water] < maximumWaterBars)) {
             return std::nullopt;
         }
         const auto elements = gasElements(pressure, molesPerBar);

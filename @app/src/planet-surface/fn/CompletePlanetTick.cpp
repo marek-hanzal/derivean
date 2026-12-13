@@ -52,6 +52,8 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         (materialsChanged &&
          (result.map.grid != next.grid || !render::world::coversPlanetGrid(result.map.magmaTemperature, *next.grid) ||
           !render::world::coversPlanetGrid(result.map.magmaBuoyancy, *next.grid) ||
+          !render::world::coversPlanetGrid(result.map.surfaceContactTemperature, *next.grid) ||
+          !render::world::coversPlanetGrid(result.map.silicateVapor, *next.grid) ||
           !render::world::coversPlanetGrid(result.map.meltFraction, *next.grid))) ||
         !render::world::coversPlanetGrid(result.map.solarIrradiance, *next.grid) ||
         !matchesSolarEnergy(next, result.map.solarEnergy, timeline.confirmedClock)) {
@@ -87,6 +89,8 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
             session.surfaceMap.referencePotentialTemperatureKelvin = result.map.referencePotentialTemperatureKelvin;
             session.surfaceMap.cellVolume = std::move(result.map.cellVolume);
             session.surfaceMap.specificEnthalpy = std::move(result.map.specificEnthalpy);
+            session.surfaceMap.surfaceContactTemperature = std::move(result.map.surfaceContactTemperature);
+            session.surfaceMap.silicateVapor = std::move(result.map.silicateVapor);
             session.surfaceMap.magmaTemperature = std::move(result.map.magmaTemperature);
             session.surfaceMap.magmaBuoyancy = std::move(result.map.magmaBuoyancy);
             session.surfaceMap.meltFraction = std::move(result.map.meltFraction);

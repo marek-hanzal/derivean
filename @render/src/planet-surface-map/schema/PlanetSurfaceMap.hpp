@@ -24,8 +24,10 @@ struct PlanetSurfaceMap {
     double volumeDepthMeters = 0.0;         // Depth below the reference sphere, negative above it.
     PlanetSurfaceMapLayer solarIrradiance;  // Incident watts per square meter at the same snapshot.
     PlanetSurfaceMapLayer solarEnergy; // Incident joules per square meter over the last step, empty if unavailable.
-    PlanetSurfaceMapLayer magmaTemperature; // Column potential temperature in kelvin.
-    PlanetSurfaceMapLayer magmaBuoyancy;    // Radial buoyancy in the top mantle layer in m/s², positive outward.
+    PlanetSurfaceMapLayer surfaceContactTemperature; // Initial local gas and surface equilibrium in kelvin.
+    PlanetSurfaceMapLayer silicateVapor;             // Column vapor mass per square meter of footprint.
+    PlanetSurfaceMapLayer magmaTemperature;          // Column potential temperature in kelvin.
+    PlanetSurfaceMapLayer magmaBuoyancy; // Radial buoyancy in the top mantle layer in m/s², positive outward.
     double upperLayerDepthMeters = 0.0;
     PlanetSurfaceMapLayer meltFraction; // Column molten mass fraction, stored in [0, 1].
 };

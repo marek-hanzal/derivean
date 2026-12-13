@@ -2,8 +2,9 @@
 
 #include "atmosphere/fn/FormationEnthalpy.hpp"
 #include "atmosphere/fn/GasColumnMoles.hpp"
-#include "atmosphere/fn/GasElements.hpp"
 #include "chemistry/fn/OxideAmounts.hpp"
+#include "gravity/fn/GravityAt.hpp"
+#include "magma/fn/ConservesMantleInventory.hpp"
 #include "magma/fn/SilicateInventory.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-volume/fn/Coordinates.hpp"
@@ -137,14 +138,17 @@ std::optional<ChemicalBalance> chemistryFromReadings(const PlanetMaterials& mate
         materials.atmosphere.columns.size() != materials.inventory->grid->totalCellCount) {
         return {};
     }
-    const auto totals = atmosphere::gasColumnMoles(materials.atmosphere);
+    const auto& grid = *materials.inventory->grid;
+    const auto totals = atmosphere::gasColumnMoles(
+        materials.atmosphere, grid.cellAreasSquareMeters,
+        gravity::gravityAt(grid.planetRadiusMeters, target.massKilograms + impactor.massKilograms));
     const auto reference = totals ? atmosphere::standardFormationEnthalpyJoules(*totals) : std::nullopt;
-    if (!reference) {
+    if (!reference || !magma::conservesHeating(rock, materials.impactBudget, materials.atmosphere)) {
         return {};
     }
     result.gasMoles = *totals;
     result.standardGasFormationEnthalpyJoules = *reference;
-    const auto gas = atmosphere::gasElements(*totals, 1.);
+    const auto& gas = materials.atmosphere.elements;
     const auto equivalents = chemistry::oxideAmounts(rock.elements);
     if (!equivalents) {
         return {};
@@ -159,7 +163,6 @@ std::optional<ChemicalBalance> chemistryFromReadings(const PlanetMaterials& mate
     for (std::size_t index = 0; index < chemistry::elementCount; ++index) {
         const double metal = materials.liquidCore.elements[index];
         if (!closes(metal, target.metalElements[index] + impactor.metalElements[index]) ||
-            !closes(gas[index], materials.atmosphere.elements[index]) ||
             !closes((*restored)[index], rock.elements[index]) ||
             !closes(rock.elements[index] + gas[index],
                     target.silicateElements[index] + impactor.silicateElements[index])) {

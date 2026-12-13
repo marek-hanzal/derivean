@@ -166,6 +166,7 @@ def verify_volume_slices(client, state):
 def verify_column(state, cell):
     ocean, core, atmosphere = state["magmaOcean"], state["liquidCore"], state["atmosphere"]
     layers = cell["interiorLayers"]
+    column = cell["atmosphereColumn"]
     assert len(layers) == ocean["layerCount"] > 1
     at_origin = state["elapsedClock"] == {"epochSeconds": 0, "localSeconds": 0}
     surface_radius = state["planetRadiusMeters"]
@@ -209,22 +210,36 @@ def verify_column(state, cell):
         if at_origin:
             assert portion["momentumKilogramMetersPerSecond"] == [0, 0, 0]
         assert portion["potentialTemperatureKelvin"] > 0 and 0 <= portion["meltFraction"] <= 1
-        assert portion["impactHeatingBasis"] == "initial-enthalpy-excess"
+        assert portion["impactHeatingBasis"] == "before-surface-exchange"
         assert portion["impactHeatingJoules"] > 0
     for field in ("meltFraction", "potentialTemperatureKelvin"):
         weighted = math.fsum(part[field] * part["massKilograms"] for part in portions)
         require_match(field, weighted / cell["silicateMassKilograms"], cell[field])
     if at_origin:
-        inherited = state["impact"]["inheritedEnthalpyJoulesPerKilogram"] * cell["silicateMassKilograms"]
+        before_contact = cell["silicateMassKilograms"] + column["massFromRockKilograms"]
+        inherited = state["impact"]["inheritedEnthalpyJoulesPerKilogram"] * before_contact
         require_match("column heating", math.fsum(part["impactHeatingJoules"] for part in portions),
-                      cell["enthalpyJoules"] - inherited)
+                      cell["enthalpyJoules"] + column["energyFromRockJoules"] - inherited)
     for element, mass in cell["elementMassesKilograms"].items():
         require_match(element, math.fsum(part["elementMassesKilograms"][element] for part in portions), mass)
     require_match("enthalpy", math.fsum(part["enthalpyJoules"] for part in portions), cell["enthalpyJoules"])
-    column = cell["atmosphereColumn"]
     assert column["momentumKilogramMetersPerSecond"] == [0, 0, 0]
     assert column["gasMoles"].keys() == atmosphere["partialPressuresPascals"].keys()
-    planet_moles = atmosphere["massKilograms"] / atmosphere["meanMolarMassKilogramsPerMole"]
-    column_moles = planet_moles * cell["areaSquareMeters"] / state["totalSurfaceAreaSquareMeters"]
-    for gas, pressure in atmosphere["partialPressuresPascals"].items():
-        require_match(gas, column["gasMoles"][gas], column_moles * pressure / atmosphere["surfacePressurePascals"])
+    assert all(value >= 0 for value in column["gasMoles"].values())
+    assert column["contactTemperatureKelvin"] == cell["contactTemperatureKelvin"] > 0
+    assert column["extrapolatedVaporPressure"] == (column["contactTemperatureKelvin"] > 4000)
+    require_match("partial pressures", math.fsum(column["partialPressuresPascals"].values())
+                  + column["vaporPressurePascals"], column["surfacePressurePascals"])
+    assert column["silicateVaporKilogramsPerSquareMeter"] == cell["silicateVaporKilogramsPerSquareMeter"]
+    vapor = column["vaporElementMassesKilograms"]
+    assert vapor.keys() == cell["elementMassesKilograms"].keys() and all(value >= 0 for value in vapor.values())
+    vapor_mass = math.fsum(vapor.values())
+    require_match("vapor per area", vapor_mass / cell["areaSquareMeters"], cell["silicateVaporKilogramsPerSquareMeter"])
+    # CIAAW abridged weights on the same basis as the gas inventory, in g/mol.
+    weights = {"molecularHydrogen": 2.016, "water": 18.015, "carbonMonoxide": 28.010, "carbonDioxide": 44.009,
+               "molecularNitrogen": 28.014, "molecularOxygen": 31.998, "atomicHydrogen": 1.008, "atomicOxygen": 15.999,
+               "hydroxyl": 17.007, "atomicNitrogen": 14.007, "nitrogenMonoxide": 30.006}
+    mass = vapor_mass + math.fsum(weights[gas] * moles / 1000 for gas, moles in column["gasMoles"].items())
+    gravity = atmosphere["surfacePressurePascals"] * state["totalSurfaceAreaSquareMeters"] / atmosphere["massKilograms"]
+    require_match("local gas load", column["surfacePressurePascals"], gravity * mass / cell["areaSquareMeters"])
+    assert math.isfinite(column["gasEnthalpyJoules"]) and math.isfinite(column["energyResidualJoules"])

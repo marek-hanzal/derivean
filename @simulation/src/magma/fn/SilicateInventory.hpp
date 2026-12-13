@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <span>
 
 namespace derivean::simulation::magma {
 
@@ -13,14 +14,25 @@ namespace derivean::simulation::magma {
     return {{retainedSilicateIdentity(), "homogeneous"}};
 }
 
-[[nodiscard]] inline std::optional<world::MaterialInventory> silicateInventory(
-    std::shared_ptr<const world::WorldGrid> grid, const chemistry::ElementMasses& elements) {
+[[nodiscard]] inline world::MaterialComposition silicateRecipe(const chemistry::ElementMasses& elements) {
     const double mass = std::accumulate(elements.begin(), elements.end(), 0.);
     world::MaterialComposition composition;
     for (std::size_t index = 0; index < elements.size(); ++index) {
         composition.massFractions.emplace_back(chemistry::elementNames[index], elements[index] / mass);
     }
-    return world::makeInventory(std::move(grid), materialCatalog(), {std::move(composition)}, {"post-impact assembly"});
+    return composition;
+}
+
+[[nodiscard]] inline std::optional<world::MaterialInventory> silicateInventory(
+    std::shared_ptr<const world::WorldGrid> grid, const chemistry::ElementMasses& elements,
+    std::span<const chemistry::ElementMasses> surface = {}) {
+    std::vector<world::MaterialComposition> recipes;
+    recipes.reserve(surface.size() + 1);
+    recipes.push_back(silicateRecipe(elements));
+    for (const auto& local : surface) {
+        recipes.push_back(silicateRecipe(local));
+    }
+    return world::makeInventory(std::move(grid), materialCatalog(), std::move(recipes), {"post-impact assembly"});
 }
 
 // Resolve names once per recipe. The current silicate law only supports this chemical basis.

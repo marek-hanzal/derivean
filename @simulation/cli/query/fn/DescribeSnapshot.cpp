@@ -1,5 +1,6 @@
 #include "query/fn/DescribeSnapshot.hpp"
 
+#include "planet-probe/fn/DescribeAtmosphere.hpp"
 #include "planet-probe/fn/DescribeChemistry.hpp"
 #include "planet-probe/fn/DescribeVolume.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
@@ -21,7 +22,10 @@ nlohmann::json describeBalances(const planet::PlanetMaterials& materials) {
     const double gasMass = std::accumulate(gas.begin(), gas.end(), 0.0);
     const double totalMass = metalMass + gasMass + silicate.silicateMassKilograms;
     const double originalMass = history.target.massKilograms + history.impactor.massKilograms;
-    const double inherited = silicate.silicateMassKilograms * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram;
+    const double massBeforeContact =
+        silicate.silicateMassKilograms + atmosphere::massFromRockKilograms(materials.atmosphere);
+    const double heatBeforeContact = silicate.enthalpyJoules + atmosphere::energyFromRockJoules(materials.atmosphere);
+    const double inherited = massBeforeContact * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram;
     auto elements = nlohmann::json::object();
     for (std::size_t index = 0; index < silicate.elements.size(); ++index) {
         elements[chemistry::elementNames[index]] = silicate.elements[index];
@@ -35,7 +39,7 @@ nlohmann::json describeBalances(const planet::PlanetMaterials& materials) {
         {"gasMassKilograms", gasMass},
         {"silicateMassKilograms", silicate.silicateMassKilograms},
         {"silicateEnthalpyJoules", silicate.enthalpyJoules},
-        {"heatingResidualJoules", (silicate.enthalpyJoules - inherited) - materials.impactBudget.mantleHeatingJoules},
+        {"heatingResidualJoules", (heatBeforeContact - inherited) - materials.impactBudget.mantleHeatingJoules},
     };
 }
 
@@ -67,6 +71,9 @@ nlohmann::json describeSnapshot(const planet::PlanetState& state, const PlanetQu
          interval ? nlohmann::json(interval->joulesPerSquareMeter.at(cell)) : nullptr},
         {"solarEnergyIntervalSeconds", interval ? nlohmann::json(interval->durationSeconds) : nullptr},
         {"balances", describeBalances(*state.materials)},
+        {"atmosphere", planet::describeAtmosphere(state.materials->atmosphere)},
+        {"atmosphereColumn", planet::describeAtmosphereColumn(state.materials->atmosphere.columns.at(cell),
+                                                              grid.cellAreasSquareMeters.at(cell))},
         {"chemistry", planet::describeChemistry(*state.materials)},
         {"materialTransfers", planet::describeLatestTransfers(*state.materials->inventory)},
         {"volume", std::move(volume)},

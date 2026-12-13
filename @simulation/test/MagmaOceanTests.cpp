@@ -123,8 +123,8 @@ int runMagmaOceanTests() {
     }
     checkSettledProfile(failures, *assembly);
     checkLocalDeposits(failures, solution->silicates, *assembly);
-    checkMaterialTransfer(failures, *assembly, solution->retainedSilicate, 0,
-                          assembly->materials->magmaOcean.layers.front().radialIndex);
+    checkMaterialTransfer(failures, *assembly, solution->silicates.inheritedElements, 0,
+                          assembly->materials->magmaOcean.layers.at(1).radialIndex);
     const auto& grid = *assembly->grid;
     const auto& materials = assembly->materials;
     const auto& ocean = materials->magmaOcean;
@@ -172,7 +172,13 @@ int runMagmaOceanTests() {
     requireSimulationNear(failures, "Planet mass", (coreMass + totalMass + gasMass) / 5.9722e24, 1.0, 1.0e-11,
                           "relative");
     const auto& budget = solution->impactBudget;
-    const double deposited = totalEnthalpy - retainedMass * budget.inheritedEnthalpyJoulesPerKilogram;
+    double originalMass = retainedMass;
+    double exchanged = 0.;
+    for (const auto& column : materials->atmosphere.columns) {
+        originalMass += column.massFromRockKilograms;
+        exchanged += column.energyFromRockJoules;
+    }
+    const double deposited = totalEnthalpy + exchanged - originalMass * budget.inheritedEnthalpyJoulesPerKilogram;
     requireSimulationNear(failures, "Heat deposited once", deposited / budget.mantleHeatingJoules, 1.0, 1e-11,
                           "relative");
     requireSimulationNear(failures, "Lateral buoyancy has no uniform component", netForce / absoluteForce, 0.0, 1e-11,

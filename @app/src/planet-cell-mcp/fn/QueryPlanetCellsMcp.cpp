@@ -76,6 +76,13 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         case PlanetCellQueryField::IncidentSolarEnergyJoulesPerSquareMeter:
             fieldValue = state.incidentSolarEnergy->joulesPerSquareMeter[cellIndex];
             break;
+        case PlanetCellQueryField::ContactTemperatureKelvin:
+            fieldValue = state.materials->atmosphere.columns[cellIndex].contactTemperatureKelvin;
+            break;
+        case PlanetCellQueryField::SilicateVaporKilogramsPerSquareMeter:
+            fieldValue = simulation::planet::silicateVaporKilogramsPerSquareMeter(
+                state.materials->atmosphere.columns[cellIndex], areaSquareMeters);
+            break;
         case PlanetCellQueryField::SilicateMassKilograms:
             fieldValue = state.materials->magmaOcean.cells[cellIndex].silicateMassKilograms;
             break;

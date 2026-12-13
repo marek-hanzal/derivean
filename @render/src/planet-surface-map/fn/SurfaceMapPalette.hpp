@@ -40,6 +40,8 @@ namespace derivean::render::world {
     case Mode::CellArea:
     case Mode::CellVolume:
         return {minimum, maximum};
+    case Mode::SilicateVapor:
+    case Mode::SurfaceContactTemperature:
     case Mode::SpecificEnthalpy:
     case Mode::MagmaTemperature:
         if (maximum - minimum <= columnRoundoff * magnitude) {
@@ -90,6 +92,7 @@ namespace derivean::render::world {
     };
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::SurfaceContactTemperature:
     case Mode::SpecificEnthalpy:
     case Mode::MagmaTemperature:
         return magmaColors;
@@ -101,6 +104,7 @@ namespace derivean::render::world {
         return solarColors;
     case Mode::SolarEnergy:
         return energyColors;
+    case Mode::SilicateVapor:
     case Mode::CellVolume:
         return volumeColors;
     case Mode::NaturalSurface:

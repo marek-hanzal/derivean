@@ -96,6 +96,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
             "magma-temperature and melt-fraction show mass-weighted column means. "
+            "surface-contact-temperature (K) and silicate-vapor (kg/m²) show the year-zero contact. "
             "specific-enthalpy samples local silicate potential enthalpy in J/kg at depthMeters. "
             "cell-volume samples the world grid at depthMeters along each surface cell center ray (km³). "
             "magma-buoyancy shows top mantle radial buoyancy (m/s², positive outward). "
@@ -141,7 +142,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "returns the containing volume's stock and ownerAddress. An unavailable profile is distinct from empty "
             "space. accounting gives storage quanta and pendingRemainders outside stock. exactBalance v1 encodes "
             "mass, enthalpy and three momentum counts in that order as signed 128-bit big-endian hex words. "
-            "Gas inventory is column-integrated. "
+            "Gas inventory is column-integrated. atmosphereColumn separates vaporElementMassesKilograms from "
+            "gasMoles. Positive massFromRockKilograms means outgassing. energyFromRockJoules records silicate "
+            "potential enthalpy lost including the dissolved-species correction. "
             "Solar irradiance (W/m²) and last-step energy (J/m²) precede atmosphere and eclipses. "
             "Solar energy is null when solarEnergyIntervalSeconds is null. "
             "The column includes atmosphereColumn and interiorLayers. materialTransfers reports confirmed exchanges. "
@@ -212,7 +215,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                  {{"type", "string"},
                   {"enum", std::move(fieldNames)},
                   {"description", "Cell geometry, instantaneous solar irradiance (W/m²), last-step solar energy "
-                                  "(J/m²) or current magma properties. Solar fields are cell means before atmosphere "
+                                  "(J/m²), contactTemperatureKelvin, silicateVaporKilogramsPerSquareMeter or "
+                                  "current magma properties. Solar fields are cell means before atmosphere "
                                   "or eclipses. Magma fields give each cell's silicate mass (kg), enthalpy (J), "
                                   "potential temperature (K), melt fraction (0 to 1) and "
                                   "upperLayerBuoyancyMetersPerSecondSquared (m/s², positive outward)."}}},

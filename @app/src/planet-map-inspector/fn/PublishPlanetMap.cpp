@@ -34,6 +34,9 @@ std::string formatStepDuration(double seconds) {
 
 std::string formatCellValue(Mode mode, double value) {
     switch (mode) {
+    case Mode::SilicateVapor:
+        return std::format("{:.4g} kg/m²", value);
+    case Mode::SurfaceContactTemperature:
     case Mode::MagmaTemperature:
         return std::format("{:.1f} K", value);
     case Mode::MagmaBuoyancy:
@@ -115,8 +118,10 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     }
     for (const auto& selector : orbitalOverlaySelectors) {
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
-            if (selector.overlayMode == Mode::MagmaTemperature || selector.overlayMode == Mode::MeltFraction ||
-                selector.overlayMode == Mode::MagmaBuoyancy || selector.overlayMode == Mode::CellVolume) {
+            if (selector.overlayMode == Mode::SurfaceContactTemperature ||
+                selector.overlayMode == Mode::SilicateVapor || selector.overlayMode == Mode::MagmaTemperature ||
+                selector.overlayMode == Mode::MeltFraction || selector.overlayMode == Mode::MagmaBuoyancy ||
+                selector.overlayMode == Mode::CellVolume) {
                 const bool available = render::world::selectPlanetSurfaceMapLayer(map, selector.overlayMode) != nullptr;
                 button->SetProperty("display", available ? "block" : "none");
             }
@@ -133,6 +138,12 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementNumber(document, "surface-map-range", "Depth %.0f m", map.upperLayerDepthMeters);
         setDocumentElementNumber(document, "surface-map-minimum", "Inward %+.3g", lowerBound);
         setDocumentElementNumber(document, "surface-map-maximum", "Outward %+.3g", upperBound);
+    } else if (mode == Mode::SurfaceContactTemperature || mode == Mode::SilicateVapor) {
+        setDocumentElementText(document, "surface-map-scale-title",
+                               mode == Mode::SilicateVapor ? "Silicate vapor" : "Surface contact temperature");
+        setDocumentElementText(document, "surface-map-range", "Year 0");
+        setDocumentElementText(document, "surface-map-minimum", formatCellValue(mode, lowerBound).c_str());
+        setDocumentElementText(document, "surface-map-maximum", formatCellValue(mode, upperBound).c_str());
     } else if (mode == Mode::MagmaTemperature || mode == Mode::MeltFraction) {
         const bool temperature = mode == Mode::MagmaTemperature;
         setDocumentElementText(document, "surface-map-scale-title",

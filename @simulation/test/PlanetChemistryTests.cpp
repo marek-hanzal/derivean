@@ -1,10 +1,12 @@
 #include "SimulationTestSupport.hpp"
+#include "atmosphere/fn/GasElements.hpp"
 #include "formation/fn/BuildPreImpactState.hpp"
 #include "planet-probe/fn/PortionOxygen.hpp"
 #include "planet-probe/fn/SilicateProfile.hpp"
 #include "planet/fn/AssemblePlanet.hpp"
 #include "planet/fn/ChemicalBalance.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
+#include "world-balance/fn/Posting.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-body/fn/Placement.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -94,9 +96,24 @@ int runPlanetChemistryTests() {
     const auto balance = planet::chemicalBalance(original).value();
     const auto& recipe = original.inventory->compositions.front();
     const auto local = planet::portionOxygenPerKilogram(magma::retainedSilicateIdentity(), recipe).value();
-    requireSimulationNear(failures, "Homogeneous source and one kilogram agree",
-                          balance.oxygen.balanceWithFerrousIronMoles / original.magmaOcean.silicateMassKilograms,
-                          local.balanceWithFerrousIronMoles, 1.e-12, "mol/kg");
+    const auto& layer = original.magmaOcean.layers.front();
+    const auto& grid = *original.inventory->grid;
+    const auto first = world::columnAddress(grid, layer.radialIndex, 0);
+    const auto second = world::columnAddress(grid, layer.radialIndex, 1);
+    auto inventory = *original.inventory;
+    const auto& stored = inventory.compositions.at(world::materialAt(inventory, first).portions.front().composition);
+    const auto surface = planet::portionOxygenPerKilogram(magma::retainedSilicateIdentity(), stored).value();
+    requireSimulationCondition(
+        failures,
+        surface.balanceWithFerrousIronMoles != local.balanceWithFerrousIronMoles &&
+            !world::postBalance(inventory, {{first, 0}, {second, 0}}, world::makeBalance(1., 1.).value()),
+        "Surface has its own recipe and cannot overwrite a neighbour via homogeneous posting");
+    requireSimulationCondition(failures,
+                               original.atmosphere.columns.front().contactTemperatureKelvin !=
+                                       original.atmosphere.columns.back().contactTemperatureKelvin &&
+                                   original.atmosphere.columns.front().surfacePressurePascals !=
+                                       original.atmosphere.columns.back().surfacePressurePascals,
+                               "Impact creates distinct local contacts");
     requireSimulationCondition(failures,
                                balance.gas[chemistry::oxygen] > 0. && balance.standardGasFormationEnthalpyJoules < 0. &&
                                    !planet::portionOxygenPerKilogram({"unidentified", 1}, recipe),
@@ -108,6 +125,15 @@ int runPlanetChemistryTests() {
                                    other->balanceWithFerrousIronMoles == other->balanceWithFerricIronMoles,
                                "A different local recipe uses its own oxygen and iron");
     auto changed = original;
+    changed.atmosphere.columns.front().massFromRockKilograms *= .99;
+    requireSimulationCondition(failures, !planet::chemicalBalance(changed), "Changed local gas mass transfer");
+    changed = original;
+    changed.atmosphere.columns.front().energyFromRockJoules *= .99;
+    requireSimulationCondition(failures, !planet::chemicalBalance(changed), "Changed rock energy transfer");
+    changed = original;
+    changed.atmosphere.columns.front().gasEnthalpyJoules *= .99;
+    requireSimulationCondition(failures, !planet::chemicalBalance(changed), "Changed gas thermal state");
+    changed = original;
     changed.atmosphere.columns.front().gasMoles[atmosphere::molecularOxygen] = 0.;
     requireSimulationCondition(failures, !planet::chemicalBalance(changed), "Lost gas species despite intact totals");
     changed = original;

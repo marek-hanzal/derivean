@@ -10,8 +10,9 @@ from verify_planet_columns_mcp import (BUOYANCY_FIELD, verify_column, verify_gri
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
 ENERGY_FIELD = "incidentSolarEnergyJoulesPerSquareMeter"
-MAGMA_FIELDS = {"silicateMassKilograms": "kg", "enthalpyJoules": "J", "potentialTemperatureKelvin": "K",
-                "meltFraction": "1", BUOYANCY_FIELD: "m/s^2"}
+COLUMN_FIELDS = {"contactTemperatureKelvin": "K", "silicateVaporKilogramsPerSquareMeter": "kg/m^2",
+                 "silicateMassKilograms": "kg", "enthalpyJoules": "J", "potentialTemperatureKelvin": "K",
+                 "meltFraction": "1", BUOYANCY_FIELD: "m/s^2"}
 
 
 def verify_materials(state, cell):
@@ -30,19 +31,22 @@ def verify_materials(state, cell):
     assert math.isclose(outside_core + core["massKilograms"], 5.9722e24, rel_tol=1e-11)
     pressures = atmosphere["partialPressuresPascals"]
     assert set(pressures) == {"molecularHydrogen", "water", "carbonMonoxide", "carbonDioxide",
-                              "molecularNitrogen", "molecularOxygen"}
+                              "molecularNitrogen", "molecularOxygen", "atomicHydrogen", "atomicOxygen",
+                              "atomicNitrogen", "hydroxyl", "nitrogenMonoxide"}
     assert atmosphere["surfacePressurePascals"] > 0
     assert all(math.isfinite(value) and value >= 0 for value in pressures.values())
-    assert math.isclose(math.fsum(pressures.values()), atmosphere["surfacePressurePascals"], rel_tol=1e-11)
+    assert atmosphere["vaporPressurePascals"] >= 0
+    assert math.isclose(math.fsum(pressures.values()) + atmosphere["vaporPressurePascals"],
+                        atmosphere["surfacePressurePascals"], rel_tol=1e-11)
     assert atmosphere["meanMolarMassKilogramsPerMole"] > 0 and atmosphere["equilibrationTemperatureKelvin"] > 0
     assert math.isfinite(atmosphere["oxygenFugacityOffsetLog10"])
 
 
-def verify_magma_ocean(observe, state):
+def verify_column_rankings(observe, state):
     ocean = state["magmaOcean"]
     count = state["cellCount"]
-    rankings = {field: observe("game_query_planet_cells", field=field, limit=1) for field in MAGMA_FIELDS}
-    for field, unit in MAGMA_FIELDS.items():
+    rankings = {field: observe("game_query_planet_cells", field=field, limit=1) for field in COLUMN_FIELDS}
+    for field, unit in COLUMN_FIELDS.items():
         result = rankings[field]
         assert result["matchingCellCount"] == count and result["unit"] == unit
         top = result["cells"][0]
@@ -52,10 +56,12 @@ def verify_magma_ocean(observe, state):
             assert result["statistics"]["minimum"] < 0 < result["statistics"]["maximum"]
             verify_column(state, detail)
         assert top["value"] == result["statistics"]["maximum"] == top[field]
-        assert all(top[name] == detail[name] for name in (*MAGMA_FIELDS, "elementMassesKilograms"))
+        assert all(top[name] == detail[name] for name in (*COLUMN_FIELDS, "elementMassesKilograms"))
     for field in ("silicateMassKilograms", "enthalpyJoules"):
         statistics = rankings[field]["statistics"]
         assert statistics["minimum"] * count <= ocean[field] <= statistics["maximum"] * count
+    assert rankings["contactTemperatureKelvin"]["statistics"]["minimum"] > 0
+    assert rankings["silicateVaporKilogramsPerSquareMeter"]["statistics"]["minimum"] >= 0
     assert rankings["silicateMassKilograms"]["statistics"]["minimum"] > 0
     melt = rankings["meltFraction"]["statistics"]
     assert 0 <= melt["minimum"] <= melt["maximum"] <= 1
@@ -132,7 +138,7 @@ def verify_grid(client, state, seed, count):
     shared = cell["neighbors"][0]
     assert "interiorLayers" not in shared and "atmosphereColumn" not in shared
     neighbor = observe("game_get_planet_cell", cellIndex=shared["cellIndex"])
-    assert all(neighbor[field] == shared[field] for field in (IRRADIANCE_FIELD, *MAGMA_FIELDS, "elementMassesKilograms"))
+    assert all(neighbor[field] == shared[field] for field in (IRRADIANCE_FIELD, *COLUMN_FIELDS, "elementMassesKilograms"))
     reverse = next(edge for edge in neighbor["neighbors"] if edge["cellIndex"] == cell["cellIndex"])
     assert reverse["areaSquareMeters"] == cell["areaSquareMeters"]
     client.call("game_get_planet_cell", {"cellIndex": count}, expect_error=True)
@@ -147,11 +153,12 @@ def verify_grid(client, state, seed, count):
     assert areas["cells"][0]["value"] == areas["statistics"]["maximum"]
     probe = state["probedCell"]
     probed = observe("game_get_planet_cell", cellIndex=probe["gridCellIndex"])
-    assert all(probed[field] == probe[field] for field in (IRRADIANCE_FIELD, *MAGMA_FIELDS, "elementMassesKilograms"))
+    assert all(probed[field] == probe[field] for field in (IRRADIANCE_FIELD, *COLUMN_FIELDS, "elementMassesKilograms"))
+    assert probe["atmosphereColumn"] == probed["atmosphereColumn"]
     verify_pre_impact(state)
     verify_materials(state, probed)
     verify_column(state, probed)
-    verify_magma_ocean(observe, state)
+    verify_column_rankings(observe, state)
     incident = observe("game_query_planet_cells", field=IRRADIANCE_FIELD, limit=1)
     assert incident["matchingCellCount"] == count and incident["unit"] == "W/m^2"
     brightest = incident["cells"][0]
@@ -188,7 +195,7 @@ def verify_planet_cells_and_snapshot_identity(binary):
     with open_game(binary, "--generation-inspector") as client:
         tools = discover(client)
         fields = tools["game_query_planet_cells"]["properties"]["field"]["enum"]
-        assert {IRRADIANCE_FIELD, ENERGY_FIELD, *MAGMA_FIELDS}.issubset(fields)
+        assert {IRRADIANCE_FIELD, ENERGY_FIELD, *COLUMN_FIELDS}.issubset(fields)
         assert set(tools["game_reset"]["properties"]) == {"seed"}
         state = client.call("game_get_state")
         count = 6 * state["panelWidth"] ** 2
@@ -233,7 +240,7 @@ def verify_planet_cells_and_snapshot_identity(binary):
             before, after = state["probedCell"], reset["probedCell"]
             assert before["gridCellIndex"] == after["gridCellIndex"]
             if seed == state["seed"]:
-                assert all(before[field] == after[field] for field in (*MAGMA_FIELDS, "elementMassesKilograms"))
+                assert all(before[field] == after[field] for field in (*COLUMN_FIELDS, "elementMassesKilograms"))
             else:
                 assert reset["preImpact"] != state["preImpact"]
                 # These two seeds give different volatile inventories on the very same grid resolution.

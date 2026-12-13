@@ -9,7 +9,7 @@ def verify_pre_impact(state):
     history = state["preImpact"]
     assert isinstance(history["collisionCandidate"], int) and history["collisionCandidate"] >= 0
     bodies = history["target"], history["impactor"]
-    assert state["magmaOcean"]["thermalBasis"] == "impact-heating"
+    assert state["magmaOcean"]["thermalBasis"] == "impact-heating-and-surface-exchange"
     require_match("contact direction", math.hypot(*history["contactNormal"]), 1.0)
     budget = state["impact"]
     gain = budget["mantleEnergyGainJoules"]
@@ -17,8 +17,11 @@ def verify_pre_impact(state):
                   gain + budget["coreEnergyGainJoules"] + budget["unassignedEnergyJoules"])
     require_match("mantle work and heat", gain, budget["mantleCompressionJoules"] + budget["mantleHeatingJoules"])
     ocean = state["magmaOcean"]
-    inherited = budget["inheritedEnthalpyJoulesPerKilogram"] * ocean["silicateMassKilograms"]
-    require_match("retained heating", ocean["enthalpyJoules"] - inherited, budget["mantleHeatingJoules"])
+    atmosphere = state["atmosphere"]
+    before_contact = ocean["silicateMassKilograms"] + atmosphere["massFromRockKilograms"]
+    inherited = budget["inheritedEnthalpyJoulesPerKilogram"] * before_contact
+    require_match("impact heating", ocean["enthalpyJoules"] + atmosphere["energyFromRockJoules"] - inherited,
+                  budget["mantleHeatingJoules"])
     for body in bodies:
         silicates = body["silicateElementMassesKilograms"]
         metals = body["metalElementMassesKilograms"]

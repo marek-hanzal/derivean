@@ -3,6 +3,7 @@
 #include "astronomy/schema/PlanetaryAstronomyState.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
+#include "planet-probe/fn/VaporColumn.hpp"
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet-session/schema/ProbedPlanetCell.hpp"
 #include "planet/schema/PlanetState.hpp"
@@ -31,10 +32,13 @@ namespace derivean::application {
     const auto& grid = *planet.grid;
     const auto gridCellIndex = world::locateSurfaceCell(grid, sphereDirection);
     if (gridCellIndex >= grid.totalCellCount || gridCellIndex >= planet.materials->magmaOcean.cells.size() ||
+        gridCellIndex >= planet.materials->atmosphere.columns.size() ||
         gridCellIndex >= planet.incidentSolarIrradianceWattsPerSquareMeter.size()) {
         return {};
     }
     const auto& magma = planet.materials->magmaOcean.cells[gridCellIndex];
+    const auto& column = planet.materials->atmosphere.columns[gridCellIndex];
+    const double area = grid.cellAreasSquareMeters[gridCellIndex];
     const auto geographicCoordinates = simulation::sphere::computeGeographicCoordinatesDegrees(sphereDirection);
     const bool hasCalendar = simulation::chronology::isPlanetGenerationComplete(planet.clock);
     const double localSolarSecondOfDay =
@@ -48,9 +52,14 @@ namespace derivean::application {
         .unitDirection = normalizedDirection,
         .gridCellIndex = gridCellIndex,
         .gridTotalCellCount = grid.totalCellCount,
-        .gridCellAreaSquareKilometers = grid.cellAreasSquareMeters[gridCellIndex] * 1.0e-6,
+        .gridCellAreaSquareKilometers = area * 1.0e-6,
         .incidentSolarIrradianceWattsPerSquareMeter = planet.incidentSolarIrradianceWattsPerSquareMeter[gridCellIndex],
         .incidentSolarEnergyJoulesPerSquareMeter = readIncidentSolarEnergyJoulesPerSquareMeter(planet, gridCellIndex),
+        .contactTemperatureKelvin = column.contactTemperatureKelvin,
+        .surfacePressurePascals = column.surfacePressurePascals,
+        .silicateVaporKilogramsPerSquareMeter = simulation::planet::silicateVaporKilogramsPerSquareMeter(column, area),
+        .massFromRockKilogramsPerSquareMeter = column.massFromRockKilograms / area,
+        .energyFromRockJoulesPerSquareMeter = column.energyFromRockJoules / area,
         .silicateMassKilograms = magma.silicateMassKilograms,
         .enthalpyJoules = magma.enthalpyJoules,
         .potentialTemperatureKelvin = magma.potentialTemperatureKelvin,

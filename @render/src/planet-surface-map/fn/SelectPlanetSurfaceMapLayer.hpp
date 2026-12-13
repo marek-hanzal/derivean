@@ -32,6 +32,10 @@ namespace derivean::render::world {
         return selected(map.specificEnthalpy);
     case Mode::CellVolume:
         return selected(map.cellVolume);
+    case Mode::SurfaceContactTemperature:
+        return selected(map.surfaceContactTemperature);
+    case Mode::SilicateVapor:
+        return selected(map.silicateVapor);
     case Mode::MagmaTemperature:
         return selected(map.magmaTemperature);
     case Mode::MagmaBuoyancy:

@@ -1,4 +1,5 @@
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
+#include "planet-probe/fn/DescribeAtmosphere.hpp"
 #include "planet-probe/fn/DescribeChemistry.hpp"
 #include "planet-probe/fn/DescribeTransfers.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
@@ -79,19 +80,9 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"massKilograms", std::accumulate(liquidCore.elements.begin(), liquidCore.elements.end(), 0.0)},
             {"elementMassesKilograms", buildElementMassReadings(liquidCore.elements)},
         }},
-        {"atmosphere", {
-            {"initialStateOnly", true},
-            {"massKilograms", std::accumulate(atmosphere.elements.begin(), atmosphere.elements.end(), 0.0)},
-            {"elementMassesKilograms", buildElementMassReadings(atmosphere.elements)},
-            {"surfacePressurePascals", atmosphere.surfacePressurePascals},
-            {"partialPressuresPascals", buildNamedMaterialReadings(simulation::atmosphere::gasNames,
-                                                                    atmosphere.partialPressuresPascals)},
-            {"meanMolarMassKilogramsPerMole", atmosphere.meanMolarMassKilogramsPerMole},
-            {"equilibrationTemperatureKelvin", atmosphere.equilibrationTemperatureKelvin},
-            {"oxygenFugacityOffsetLog10", atmosphere.oxygenFugacityOffsetLog10},
-        }},
+        {"atmosphere", simulation::planet::describeAtmosphere(atmosphere)},
         {"magmaOcean", {
-            {"thermalBasis", "impact-heating"},
+            {"thermalBasis", "impact-heating-and-surface-exchange"},
             {"initialStateOnly", input.materials.inventory->history.empty()},
             {"layerCount", magmaOcean.layers.size()},
             {"upperLayerDepthMeters", magmaOcean.upperLayerDepthMeters},
@@ -142,6 +133,11 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"gridCellVolumeCubicMeters", input.probedCell.gridCellVolumeCubicMeters},
             {"volumeDepthMeters", input.probedCell.volumeDepthMeters},
             {"materialProfile", std::move(materialProfile)},
+            {"atmosphereColumn", simulation::planet::describeAtmosphereColumn(
+                atmosphere.columns.at(input.probedCell.gridCellIndex),
+                input.grid.cellAreasSquareMeters.at(input.probedCell.gridCellIndex))},
+            {"contactTemperatureKelvin", input.probedCell.contactTemperatureKelvin},
+            {"silicateVaporKilogramsPerSquareMeter", input.probedCell.silicateVaporKilogramsPerSquareMeter},
             {"incidentSolarIrradianceWattsPerSquareMeter", input.probedCell.incidentSolarIrradianceWattsPerSquareMeter},
             {"incidentSolarEnergyJoulesPerSquareMeter", input.probedCell.incidentSolarEnergyJoulesPerSquareMeter},
             {"silicateMassKilograms", input.probedCell.silicateMassKilograms},

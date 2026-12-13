@@ -9,6 +9,7 @@
 #include "planet/schema/PlanetMaterials.hpp"
 #include "world-balance/fn/Encoding.hpp"
 #include "world-balance/fn/Resolution.hpp"
+#include "world-grid/fn/Panel.hpp"
 #include "world-layout/fn/Layout.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -100,11 +101,21 @@ namespace derivean::simulation::planet {
             reading["temperatureKelvin"] = profile->phase.temperatureKelvin;
             reading["meltFraction"] = profile->phase.meltFraction;
             reading["silicateProfile"] = describeSilicate(*profile);
-            if (materials.inventory->history.empty()) {
-                // Initial inventory only. Deposited heat is already included in potential enthalpy.
-                reading["impactHeatingBasis"] = "initial-enthalpy-excess";
+            if (materials.inventory->history.empty() && view.portions.size() == 1) {
+                // Only the original surface owner exchanged material with its gas column.
+                double originalMass = mass;
+                double originalEnthalpy = enthalpy;
+                if (shell == ocean.layers.begin()) {
+                    const auto& address = view.owner;
+                    const auto index = world::surfaceIndex(view.inventory->grid->panelWidth, address.block,
+                                                           address.root[0], address.root[1]);
+                    const auto& column = materials.atmosphere.columns.at(index);
+                    originalMass += column.massFromRockKilograms;
+                    originalEnthalpy += column.energyFromRockJoules;
+                }
+                reading["impactHeatingBasis"] = "before-surface-exchange";
                 reading["impactHeatingJoules"] =
-                    enthalpy - mass * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram;
+                    originalEnthalpy - originalMass * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram;
             }
         }
         portions.push_back(std::move(reading));

@@ -1,5 +1,5 @@
 <rml>
-<!-- 254 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
+<!-- 265 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -82,6 +82,15 @@
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="probe-cell-solar-time" class="metric-value"></span></div>
                         </div>
+                        <div id="surface-contact-probe" class="surface-inspector-section" style="display: none;">
+                            <div class="panel-heading">Surface contact · year 0</div>
+                            <div class="metric-row"><span class="metric-label">Temperature</span><span id="probe-contact-temperature" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Gas pressure</span><span id="probe-contact-pressure" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Silicate vapor</span><span id="probe-silicate-vapor" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Vapor pressure model</span><span id="probe-vapor-law" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Net mass to gas</span><span id="probe-contact-mass" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Rock enthalpy loss</span><span id="probe-contact-energy" class="metric-value"></span></div>
+                        </div>
                         <div id="surface-explorer-readings" class="surface-inspector-section">
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="surface-location" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="surface-local-solar-time" class="metric-value"></span></div>
@@ -140,6 +149,8 @@
                     <button id="overlay-magma-temperature" class="time-jump-button map-layer-button">Potential temperature</button>
                     <button id="overlay-magma-buoyancy" class="time-jump-button map-layer-button">Magma buoyancy</button>
                     <button id="overlay-melt-fraction" class="time-jump-button map-layer-button">Melt fraction</button>
+                    <button id="overlay-surface-contact-temperature" class="time-jump-button map-layer-button">Surface contact temperature</button>
+                    <button id="overlay-silicate-vapor" class="time-jump-button map-layer-button">Silicate vapor</button>
                     <button id="overlay-solar-irradiance" class="time-jump-button map-layer-button">Solar irradiance</button>
                     <button id="overlay-solar-energy" class="time-jump-button map-layer-button">Solar energy · last step</button>
                     <button id="overlay-cell-area" class="time-jump-button map-layer-button">Cell area</button>

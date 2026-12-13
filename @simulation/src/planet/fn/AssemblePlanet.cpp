@@ -1,9 +1,9 @@
 #include "planet/fn/AssemblePlanet.hpp"
 #include "planet/fn/ChemicalBalance.hpp"
 
-#include "atmosphere/fn/InitializeGasColumns.hpp"
 #include "interior/fn/BuildMantleProfile.hpp"
 #include "magma/constant/InitialSilicate.hpp"
+#include "magma/fn/ConservesMantleInventory.hpp"
 #include "magma/fn/InitializeMagmaOcean.hpp"
 #include "magma/fn/SilicateInventory.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
@@ -45,16 +45,18 @@ std::optional<PlanetAssembly> assemblePlanet(PlanetInterior solution) {
     }
     const auto radii = sphericalRadii(profile, solution.radiusMeters);
     auto grid = world::buildWorldGrid(solution.silicates.panelWidth, radii, solution.radiusMeters);
-    if (!grid || !atmosphere::initializeGasColumns(gas, *grid)) {
+    if (!grid || gas.columns.size() != grid->totalCellCount ||
+        solution.silicates.surfaceElements.size() != grid->totalCellCount) {
         return {};
     }
-    auto inventory = magma::silicateInventory(grid, retained);
+    auto inventory =
+        magma::silicateInventory(grid, solution.silicates.inheritedElements, solution.silicates.surfaceElements);
     if (!inventory) {
         return {};
     }
-    auto ocean = magma::initializeMagmaOcean(*inventory, retained, solution.silicates, solution.impactBudget);
+    auto ocean = magma::initializeMagmaOcean(*inventory, solution.silicates);
     const double gasMass = std::accumulate(gas.elements.begin(), gas.elements.end(), 0.0);
-    if (!ocean ||
+    if (!ocean || !magma::conservesMantleInventory(*ocean, retained) ||
         !(std::abs((gasMass + ocean->silicateMassKilograms) / magma::bulkSilicateMassKilograms - 1.0) <= 1.0e-11)) {
         return {};
     }

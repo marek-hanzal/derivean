@@ -1,15 +1,12 @@
 #include "magma/fn/InitializeMagmaOcean.hpp"
 
-#include "magma/fn/ConservesMantleInventory.hpp"
 #include "magma/fn/RefreshMagmaOcean.hpp"
 #include "magma/fn/SilicateInventory.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 namespace derivean::simulation::magma {
-std::optional<MagmaOcean> initializeMagmaOcean(world::MaterialInventory& inventory,
-                                               const chemistry::ElementMasses& elements,
-                                               const SettledSilicates& settled, const impact::ImpactBudget& budget) {
+std::optional<MagmaOcean> initializeMagmaOcean(world::MaterialInventory& inventory, const SettledSilicates& settled) {
     const auto& grid = *inventory.grid;
     const auto& profile = settled.profile;
     const auto count = grid.totalCellCount;
@@ -38,13 +35,14 @@ std::optional<MagmaOcean> initializeMagmaOcean(world::MaterialInventory& invento
             if (!balance) {
                 return {};
             }
-            const world::MaterialContribution contribution{retainedSilicateIdentity(), {*balance, 0, 0, address}};
+            const world::MaterialContribution contribution{retainedSilicateIdentity(),
+                                                           {*balance, depth == 0 ? index + 1 : 0, 0, address}};
             if (!world::assignMaterial(inventory, address, std::span(&contribution, 1))) {
                 return {};
             }
         }
     }
-    if (!refreshMagmaOcean(ocean, inventory) || !conservesMantleInventory(ocean, elements, budget)) {
+    if (!refreshMagmaOcean(ocean, inventory)) {
         return {};
     }
     return ocean;

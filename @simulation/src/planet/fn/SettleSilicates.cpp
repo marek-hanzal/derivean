@@ -1,11 +1,12 @@
 #include "planet/fn/SettleSilicates.hpp"
 
+#include "atmosphere/fn/ExchangeTotals.hpp"
 #include "atmosphere/fn/PartitionAtmosphere.hpp"
 #include "impact/fn/ProjectHeating.hpp"
 #include "interior/fn/BuildMantleProfile.hpp"
 #include "interior/fn/SettleProfile.hpp"
-#include "magma/fn/ReadSilicate.hpp"
-#include "magma/fn/SilicateDensity.hpp"
+#include "planet/fn/DistributeSilicates.hpp"
+#include "planet/fn/SettleSurface.hpp"
 #include "world-grid/constant/Resolution.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include <algorithm>
@@ -47,53 +48,6 @@ double sumMass(const chemistry::ElementMasses& elements) {
     return std::accumulate(elements.begin(), elements.end(), 0.);
 }
 
-Settlement distribute(PlanetInterior& solution, const Moments& polygons, std::span<const double> sphereFractions,
-                      double heatingScale, double& totalMass, double& heatingWeight, double& densityChange) {
-    const auto& contact = solution.preImpact;
-    auto& settled = solution.silicates;
-    const auto radius = solution.radiusMeters;
-    const auto& budget = solution.impactBudget;
-    for (std::size_t depth = 0; depth < settled.profile.shells.size(); ++depth) {
-        auto& shell = settled.profile.shells[depth];
-        const auto moments = impact::shellHeating(contact.angleRadians, shell.innerRadiusMeters / radius,
-                                                  shell.outerRadiusMeters / radius);
-        const auto interval = magma::meltingInterval(shell.samplePressurePascals);
-        if (!moments || !interval) {
-            return Settlement::Invalid;
-        }
-        double shellMass = 0., weightedMass = 0.;
-        for (std::size_t index = 0; index < polygons.size(); ++index) {
-            const double weight = impact::heatingWeight(*moments, polygons[index]);
-            const double energy = budget.inheritedEnthalpyJoulesPerKilogram + heatingScale * weight;
-            auto& deposit = settled.deposits[depth * polygons.size() + index];
-            const double volume = sphereFractions[index] * shell.volumeCubicMeters;
-            const auto phase =
-                magma::readSilicate(1., energy, shell, settled.profile.referencePotentialTemperatureKelvin, *interval);
-            if (!phase || !(weight >= 0.)) {
-                return Settlement::Invalid;
-            }
-            if (phase->temperatureKelvin > pyrolite::maximumLiquidTemperatureKelvin ||
-                (phase->meltFraction > 0. && phase->temperatureKelvin < pyrolite::minimumLiquidTemperatureKelvin)) {
-                return Settlement::OutsideThermalDomain;
-            }
-            const auto mixture =
-                magma::silicateVolume(shell.samplePressurePascals, *phase, deposit.massKilograms / volume);
-            if (!mixture) {
-                return Settlement::Invalid;
-            }
-            deposit.massKilograms = volume * mixture->densityKilogramsPerCubicMeter;
-            deposit.enthalpyJoules = deposit.massKilograms * energy;
-            shellMass += deposit.massKilograms;
-            weightedMass += deposit.massKilograms * weight;
-        }
-        totalMass += shellMass;
-        heatingWeight += weightedMass;
-        const double mean = shellMass / shell.volumeCubicMeters;
-        densityChange = std::max(densityChange, std::abs(mean / shell.referenceDensityKilogramsPerCubicMeter - 1.));
-        shell.referenceDensityKilogramsPerCubicMeter = mean;
-    }
-    return Settlement::Converged;
-}
 } // namespace
 
 Settlement settleSilicates(PlanetInterior& solution, std::uint32_t panelWidth) {
@@ -123,6 +77,9 @@ Settlement settleSilicates(PlanetInterior& solution, std::uint32_t panelWidth) {
     settled.panelWidth = panelWidth;
     settled.profile = *initial;
     settled.deposits.resize(polygons->size() * initial->shells.size());
+    settled.surfaceElements.resize(fractions.size());
+    solution.atmosphere.columns.resize(fractions.size());
+    std::vector<double> areas(fractions.size());
     double normalization = 0.;
     for (const auto& shell : initial->shells) {
         const auto moments = impact::shellHeating(contact.angleRadians, shell.innerRadiusMeters / solution.radiusMeters,
@@ -147,38 +104,50 @@ Settlement settleSilicates(PlanetInterior& solution, std::uint32_t panelWidth) {
             return Settlement::Invalid;
         }
         for (std::size_t index = 0; index < mantle.size(); ++index) {
-            solution.retainedSilicate[index] = mantle[index] - gas->elements[index];
+            settled.inheritedElements[index] = mantle[index] - gas->elements[index];
         }
-        const double retained = sumMass(solution.retainedSilicate);
+        const double retained = sumMass(settled.inheritedElements);
+        const double transferred = atmosphere::massFromRockKilograms(solution.atmosphere);
+        const double exchangedHeat = atmosphere::energyFromRockJoules(solution.atmosphere);
         const auto& budget = solution.impactBudget;
-        const auto reference = magma::evaluateReferenceSilicate(
-            retained, retained * budget.inheritedEnthalpyJoulesPerKilogram + budget.mantleHeatingJoules);
+        const auto reference = magma::evaluateReferenceSilicate(retained - transferred,
+                                                                retained * budget.inheritedEnthalpyJoulesPerKilogram +
+                                                                    budget.mantleHeatingJoules - exchangedHeat);
         if (!reference || !(normalization > 0.)) {
             return Settlement::Invalid;
         }
         settled.profile.referencePotentialTemperatureKelvin = reference->potentialTemperatureKelvin;
-        if (!interior::settleProfile(settled.profile, *initial, radius, coreMass, gas->surfacePressurePascals)) {
+        const double pressure = solution.atmosphere.surfacePressurePascals;
+        if (!interior::settleProfile(settled.profile, *initial, radius, coreMass, pressure)) {
             return Settlement::Invalid;
         }
+        for (std::size_t index = 0; index < areas.size(); ++index) {
+            areas[index] = fractions[index] * (4. * std::numbers::pi * radius * radius);
+        }
         double mass = 0., weight = 0., change = 0.;
-        const auto outcome = distribute(solution, *polygons, fractions, budget.mantleHeatingJoules / normalization,
-                                        mass, weight, change);
+        const auto outcome = distributeSilicates(solution, *polygons, fractions, *gas, areas,
+                                                 budget.mantleHeatingJoules / normalization, mass, weight, change);
         if (outcome != Settlement::Converged) {
             return outcome;
         }
-        if (!(mass > 0. && weight > 0.)) {
+        if (!(mass > 0. && weight > 0.) ||
+            !atmosphere::summarizeColumns(solution.atmosphere, areas, surfaceGravity(solution))) {
             return Settlement::Invalid;
         }
+        for (std::size_t index = 0; index < mantle.size(); ++index) {
+            solution.retainedSilicate[index] = mantle[index] - solution.atmosphere.elements[index];
+        }
+        const double finalMass = sumMass(solution.retainedSilicate);
+        change = std::max(change, std::abs(pressure / solution.atmosphere.surfacePressurePascals - 1.));
         constexpr double tolerance = 5.e-13;
-        if (std::abs(mass / retained - 1.) < tolerance && std::abs(weight / normalization - 1.) < tolerance &&
+        if (std::abs(mass / finalMass - 1.) < tolerance && std::abs(weight / normalization - 1.) < tolerance &&
             change < tolerance) {
             core.boundaryPressurePascals = settled.profile.shells.back().innerPressurePascals;
-            solution.atmosphere = std::move(*gas);
             return Settlement::Converged;
         }
         // Change the available volume and the specific heating together. Never
         // rescale a converged cell's mass or deposit the collision energy twice.
-        const double adjustment = retained / mass;
+        const double adjustment = finalMass / mass;
         radius = std::cbrt(cube(core.radiusMeters) + (cube(radius) - cube(core.radiusMeters)) * adjustment);
         normalization = weight * adjustment;
     }

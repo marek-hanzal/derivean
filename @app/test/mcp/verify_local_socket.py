@@ -1,4 +1,5 @@
 """Exercise the local endpoint with and without a desktop, renderer, or attached host."""
+# 253 lines. Endpoint and frame checks share the same child process and socket lifecycle.
 
 import json
 import os
@@ -125,6 +126,7 @@ def verify_frames(binary, headless):
             assert "game_screenshot" in tools
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
             assert set(layers) == {"cell-area", "natural-surface", "solar-irradiance", "solar-energy",
+                                   "surface-contact-temperature", "silicate-vapor",
                                    "magma-temperature", "magma-buoyancy", "cell-volume", "specific-enthalpy", "melt-fraction"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
@@ -148,6 +150,7 @@ def verify_frames(binary, headless):
                           {"grid": True}, {"layer": "cell-volume", "depthMeters": state["planetRadiusMeters"]},
                           {"projection": "flat", "layer": "cell-area"}, {"layer": "solar-irradiance"},
                           {"layer": "solar-energy"}, {"layer": "magma-temperature"},
+                          {"layer": "surface-contact-temperature"}, {"layer": "silicate-vapor"},
                           {"layer": "magma-buoyancy"}, {"layer": "cell-volume", "depthMeters": -2000},
                           {"depthMeters": state["planetRadiusMeters"]},
                           {"layer": "melt-fraction"}, {"layer": "natural-surface"}]

@@ -1,5 +1,6 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
+#include "planet-probe/fn/VaporColumn.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
 #include "world-layout/fn/Layout.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -101,6 +102,8 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
         .specificEnthalpy = {},
         .solarIrradiance = buildSolarIrradianceLayer(wattsPerSquareMeter),
         .solarEnergy = {},
+        .surfaceContactTemperature = {},
+        .silicateVapor = {},
         .magmaTemperature = {},
         .magmaBuoyancy = {},
         .meltFraction = {},
@@ -115,6 +118,19 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
             layer.values.push_back(areaSquareMeters / squareMetersPerSquareKilometer);
         }
         colorPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::CellArea);
+    }
+    if (surfaceMap.grid && materials && materials->atmosphere.columns.size() == surfaceMap.grid->totalCellCount) {
+        const auto& columns = materials->atmosphere.columns;
+        surfaceMap.surfaceContactTemperature.values.reserve(columns.size());
+        surfaceMap.silicateVapor.values.reserve(columns.size());
+        for (std::size_t index = 0; index < columns.size(); ++index) {
+            surfaceMap.surfaceContactTemperature.values.push_back(columns[index].contactTemperatureKelvin);
+            surfaceMap.silicateVapor.values.push_back(simulation::planet::silicateVaporKilogramsPerSquareMeter(
+                columns[index], surfaceMap.grid->cellAreasSquareMeters[index]));
+        }
+        using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+        colorPlanetSurfaceMapLayer(surfaceMap.surfaceContactTemperature, Mode::SurfaceContactTemperature);
+        colorPlanetSurfaceMapLayer(surfaceMap.silicateVapor, Mode::SilicateVapor);
     }
     const auto* magmaOcean = materials ? &materials->magmaOcean : nullptr;
     if (surfaceMap.grid && magmaOcean && magmaOcean->cells.size() == surfaceMap.grid->totalCellCount) {
