@@ -3,6 +3,7 @@
 #include "counterflow-heat/schema/HeatAllowance.hpp"
 #include "fault-history/schema/FaultWorkspace.hpp"
 #include "mantle-flow/schema/MantleResponse.hpp"
+#include "mantle-transport/schema/MantleDonor.hpp"
 #include "plate-transport/schema/PlateWorkspace.hpp"
 #include "world-balance/schema/MaterialBalance.hpp"
 
@@ -20,7 +21,8 @@ struct MantleWorkspace {
     // Signed lateral requests over the interval. An empty basal span requests no adjustment.
     std::vector<double> basalKilograms;
     std::vector<double> surfaceKilograms;
-    std::vector<double> demands;
+    std::vector<double> sheetFractions;
+    std::vector<MantleDonor> donors;
     std::vector<world::QuantityCount> faceMassCounts;
     std::vector<world::MaterialBalance> opening;
     std::vector<world::MaterialBalance> result;
