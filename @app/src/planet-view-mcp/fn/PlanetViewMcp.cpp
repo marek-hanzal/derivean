@@ -49,6 +49,7 @@ json planetViewProperties() {
            "Volume, material, mantle and hydrostatic sample depth from the reference surface. Negative above "
            "it, positive toward the center. The outer owner includes the rock/void boundary. "
            "For faults the map stays at the surface. The probe adds local surface height to depthMeters. "
+           "For plates, only the probe samples this depth. Use a silicate layer for accepted material velocity. "
            "shear-strength samples this depth. surface-height and shell-thickness are independent of depth."}}},
         {"hudVisible", {{"type", "boolean"}}}};
 }

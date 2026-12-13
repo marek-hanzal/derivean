@@ -107,6 +107,7 @@
     pointer-events: auto;
 }
 
+#plate-legend,
 #fault-legend,
 #mantle-reading,
 #silicate-reading,
@@ -169,6 +170,7 @@
     border-radius: 2dp;
 }
 
+#plate-key,
 #fault-key {
     justify-content: space-around;
     align-items: center;
@@ -191,4 +193,21 @@
 .fault-section {
     margin-bottom: 7dp;
     line-height: 16dp;
+}
+
+#probe-plates div {
+    display: block;
+    line-height: 16dp;
+}
+
+#plate-key {
+    margin-top: 3dp;
+    margin-bottom: 0;
+}
+
+#plate-contacts .metric-value,
+#plate-markers {
+    border-top: 1dp #243044a8;
+    padding-top: 4dp;
+    margin-top: 4dp;
 }
