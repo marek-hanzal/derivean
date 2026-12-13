@@ -1,5 +1,5 @@
 <rml>
-<!-- 239 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
+<!-- 256 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -81,6 +81,9 @@
                             <div class="metric-row"><span class="metric-label">Grid cell volume</span><span id="probe-cell-volume" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Material</span><span id="probe-material" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Density</span><span id="probe-density" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Reference density</span><span id="probe-reference-density" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Gravity</span><span id="probe-gravity" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Hydrostatic pressure</span><span id="probe-pressure" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Specific internal energy</span><span id="probe-specific-internal-energy" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="probe-cell-solar-time" class="metric-value"></span></div>
@@ -98,6 +101,15 @@
                         </div>
                     </div>
                     <div id="surface-inspector-planet" class="surface-inspector-page" style="display: none;">
+                        <div id="surface-hydrostatic-profile" class="surface-inspector-section" style="display: none;">
+                            <div class="panel-heading">Radial profile</div>
+                            <div class="profile-row profile-units"><span class="profile-location"></span><span>Depth<br/>km</span><span>Gravity<br/>m/s²</span><span>Pressure<br/>GPa</span><span>Density<br/>kg/m³</span></div>
+                            <div id="profile-probe" class="profile-row"></div>
+                            <div id="profile-surface" class="profile-row"></div>
+                            <div id="profile-boundary" class="profile-row"></div>
+                            <div id="profile-center" class="profile-row"></div>
+                            <div class="surface-clock-status">The boundary row shows the silicate side of the metal core.</div>
+                        </div>
                         <div id="surface-planet-size" class="surface-inspector-section">
                             <div class="panel-heading">Planet size</div>
                             <div class="metric-row"><span class="metric-label">Planet radius</span><span id="planet-reference-radius" class="metric-value"></span></div>
@@ -147,6 +159,10 @@
                     <button id="overlay-material" class="time-jump-button map-layer-button">Material</button>
                     <button id="overlay-density" class="time-jump-button map-layer-button">Density</button>
                     <button id="overlay-specific-internal-energy" class="time-jump-button map-layer-button">Specific internal energy</button>
+                    <div id="hydrostatic-layers" class="planet-input-options" style="display: none;">
+                        <button id="overlay-gravity" class="time-jump-button">Gravity</button>
+                        <button id="overlay-pressure" class="time-jump-button">Pressure</button>
+                    </div>
                     <div id="volume-depth-controls" style="display: none;">
                         <div class="planet-input-options">
                             <button id="volume-outward" class="time-jump-button">Outward</button>
@@ -194,6 +210,7 @@
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
             </div>
+            <div id="hydrostatic-reading" class="metric-value" style="display: none;"></div>
             <div id="material-legend" style="display: none;"></div>
             <div id="volume-read-error" class="metric-warm" style="display: none;">Checkpoint read failed · Previous depth retained</div>
             <div id="voxel-reading" style="display: none;">

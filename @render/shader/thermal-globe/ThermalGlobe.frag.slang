@@ -26,6 +26,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const float2 pixelSize = max(fwidth(input.clipCoordinates), float2(0.00001));
     const bool regionalMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.x > 0.5;
     const bool diagnosticMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.y > 0.5;
+    const bool perCellColors = uniforms.regionalGridCounts.z > 1u;
     const bool showGrid = regionalMap && uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.z > 0.5;
 
     if (uniforms.mapScaleAndVisibility.z > 0.5) {
@@ -42,11 +43,11 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         float3 displayColor = float3(0.015, 0.014, 0.022);
         if (insideMap) {
             GlobeRegion region = {};
-            if (diagnosticMap || showGrid) {
+            if (perCellColors || showGrid) {
                 region = locateThermalGlobeRegion(direction);
             }
             if (diagnosticMap) {
-                displayColor = loadGlobeCellVisual(globeCellIndex(region)).xyz;
+                displayColor = loadGlobeCellVisual(globeVisualIndex(region)).xyz;
             } else {
                 const float3 linearColor = shadeReferenceSphere(direction, 1.0, exposure);
                 const float graticule = regionalMap ? 0.0 : max(lineWeight.x, lineWeight.y) * 0.14;
@@ -86,14 +87,14 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     float edgeDistancePixels = 1.0e6;
     if (planetCoverage > 0.0) {
         GlobeRegion locatedRegion = {};
-        if (diagnosticMap || showGrid) {
+        if (perCellColors || showGrid) {
             locatedRegion = locateThermalGlobeRegion(normal);
         }
         if (showGrid) {
             edgeDistancePixels = gridDistancePixels(locatedRegion, normal, rightDirectionStep, downDirectionStep);
         }
         if (diagnosticMap) {
-            globeColor = loadGlobeCellVisual(globeCellIndex(locatedRegion)).xyz;
+            globeColor = loadGlobeCellVisual(globeVisualIndex(locatedRegion)).xyz;
         } else {
             globeColor = shadeReferenceSphere(normal, saturate(dot(normal, -ray)), exposure);
         }

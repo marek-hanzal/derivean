@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hydrostatics/schema/HydrostaticSample.hpp"
 #include "material-slice/schema/MaterialReading.hpp"
 
 #include <cstddef>
@@ -16,6 +17,7 @@ struct ProbedPlanetCell {
     double volumeDepthMeters = 0.0;
     double gridCellVolumeCubicMeters = 0.0;
     engine::MaterialReading material{};
+    std::optional<simulation::planet::HydrostaticSample> hydrostatics{};
     double gridCellAreaSquareKilometers = 0.0;
     double incidentSolarIrradianceWattsPerSquareMeter = 0.0;
     std::optional<double> incidentSolarEnergyJoulesPerSquareMeter{};

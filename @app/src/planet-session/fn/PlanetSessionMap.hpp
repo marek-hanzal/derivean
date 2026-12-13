@@ -14,6 +14,10 @@ namespace derivean::application {
                                                 const render::world::PlanetSurfaceMap& map) noexcept {
     return planet.grid && planet.grid == map.grid && planet.materials && map.inventory &&
            planet.materials->inventory == map.inventory && map.inventory->grid == map.grid &&
+           planet.materials->hydrostaticProfile == map.hydrostaticProfile &&
+           (map.hydrostaticProfile ? render::world::hasHydrostaticLayers(map)
+                                   : !map.hydrostatics && render::world::isEmptyPlanetSurfaceMapLayer(map.gravity) &&
+                                         render::world::isEmptyPlanetSurfaceMapLayer(map.pressure)) &&
            render::world::coversPlanetGrid(map.cellArea, *map.grid) &&
            render::world::coversPlanetGrid(map.cellVolume, *map.grid) &&
            render::world::coversPlanetGrid(map.material, *map.grid) && !map.materialLegend.empty() &&
@@ -45,7 +49,7 @@ namespace derivean::application {
     }
     auto map = render::world::buildPlanetSurfaceMap(planet.grid, visualRevision, worldRunIdentifier, snapshotRevision,
                                                     planet.incidentSolarIrradianceWattsPerSquareMeter,
-                                                    planet.materials->inventory);
+                                                    planet.materials->inventory, planet.materials->hydrostaticProfile);
     if (const auto& energy = planet.incidentSolarEnergy) {
         map.solarEnergy = render::world::buildSolarEnergyLayer(energy->joulesPerSquareMeter, energy->durationSeconds);
     }

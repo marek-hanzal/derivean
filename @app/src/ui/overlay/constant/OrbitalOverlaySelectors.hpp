@@ -6,7 +6,7 @@
 
 namespace derivean::application::ui {
 
-inline constexpr std::array<OrbitalOverlaySelector, 8> orbitalOverlaySelectors = {{
+inline constexpr std::array<OrbitalOverlaySelector, 10> orbitalOverlaySelectors = {{
     {"overlay-natural-surface", engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface},
     {"overlay-solar-irradiance", engine::camera::OrbitalDiagnosticOverlayMode::SolarIrradiance},
     {"overlay-solar-energy", engine::camera::OrbitalDiagnosticOverlayMode::SolarEnergy},
@@ -15,6 +15,8 @@ inline constexpr std::array<OrbitalOverlaySelector, 8> orbitalOverlaySelectors =
     {"overlay-material", engine::camera::OrbitalDiagnosticOverlayMode::Material},
     {"overlay-density", engine::camera::OrbitalDiagnosticOverlayMode::Density},
     {"overlay-specific-internal-energy", engine::camera::OrbitalDiagnosticOverlayMode::SpecificInternalEnergy},
+    {"overlay-gravity", engine::camera::OrbitalDiagnosticOverlayMode::Gravity},
+    {"overlay-pressure", engine::camera::OrbitalDiagnosticOverlayMode::Pressure},
 }};
 
 } // namespace derivean::application::ui

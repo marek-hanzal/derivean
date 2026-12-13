@@ -92,6 +92,13 @@
     pointer-events: auto;
 }
 
+#hydrostatic-reading {
+    text-align: center;
+    border-top: 1dp #243044a8;
+    padding-top: 4dp;
+    margin-top: 4dp;
+}
+
 #voxel-reading {
     margin-top: 5dp;
     border-top: 1dp #243044a8;

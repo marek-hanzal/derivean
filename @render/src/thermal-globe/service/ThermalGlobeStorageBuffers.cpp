@@ -20,8 +20,10 @@ void ThermalGlobeStorageBuffers::release() noexcept {
     }
     uploadedGrid_.reset();
     uploadedInventory_.reset();
+    uploadedHydrostaticProfile_.reset();
     pendingGrid_.reset();
     pendingInventory_.reset();
+    pendingHydrostaticProfile_.reset();
 }
 
 bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -78,10 +80,11 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     }
     const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
     if (layer == nullptr) {
-        return SDL_SetError("The selected globe layer must provide one value and color per cell");
+        return SDL_SetError("The selected globe layer must cover the entire grid");
     }
     if (uploadedGrid_ == regionalMap->grid && regionalMap->visualRevision != 0U &&
         uploadedVisualRevision_ == regionalMap->visualRevision && uploadedMapMode_ == mapMode &&
+        (!isHydrostaticLayer(mapMode) || uploadedHydrostaticProfile_.lock() == regionalMap->hydrostaticProfile) &&
         (!usesVolumeDepth(mapMode) || (uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters &&
                                        uploadedInventory_.lock() == regionalMap->inventory))) {
         return true;
@@ -104,6 +107,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     SDL_EndGPUCopyPass(copyPass);
     pendingGrid_ = regionalMap->grid;
     pendingInventory_ = regionalMap->inventory;
+    pendingHydrostaticProfile_ = regionalMap->hydrostaticProfile;
     pendingVisualRevision_ = regionalMap->visualRevision;
     pendingVolumeDepthMeters_ = regionalMap->volumeDepthMeters;
     pendingMapMode_ = mapMode;
@@ -114,6 +118,7 @@ void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
     if (wasSubmitted && pendingGrid_) {
         uploadedGrid_ = std::move(pendingGrid_);
         uploadedInventory_ = std::move(pendingInventory_);
+        uploadedHydrostaticProfile_ = std::move(pendingHydrostaticProfile_);
         uploadedVisualRevision_ = pendingVisualRevision_;
         uploadedVolumeDepthMeters_ = pendingVolumeDepthMeters_;
         uploadedMapMode_ = pendingMapMode_;

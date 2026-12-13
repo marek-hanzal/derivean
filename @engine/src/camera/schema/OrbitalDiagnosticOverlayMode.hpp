@@ -13,6 +13,8 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     Material = 5U,
     Density = 6U,
     SpecificInternalEnergy = 7U,
+    Gravity = 8U,
+    Pressure = 9U,
 };
 
 } // namespace derivean::engine::camera

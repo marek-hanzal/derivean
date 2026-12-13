@@ -1,5 +1,6 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
+#include "hydrostatic-section/fn/ReadHydrostaticSection.hpp"
 #include "material-slice/fn/ReadMaterialSlice.hpp"
 #include "planet-surface-map/fn/BuildMaterialLayers.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
@@ -33,6 +34,20 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     }
     // Complete the entire slice before changing any displayed value, including on a failed disk read.
     PlanetSurfaceMap slice;
+    if (map.hydrostaticProfile) {
+        slice.hydrostatics = engine::readHydrostaticSection(*map.grid, *map.hydrostaticProfile, depthMeters);
+        if (!slice.hydrostatics || !map.inventory) {
+            return false;
+        }
+        const auto& selected = slice.hydrostatics->selected;
+        slice.gravity.values.push_back(selected.gravityMetersPerSecondSquared);
+        slice.pressure.values.push_back(selected.pressurePascals);
+        colorPlanetSurfaceMapLayer(slice.gravity, engine::camera::OrbitalDiagnosticOverlayMode::Gravity);
+        colorPlanetSurfaceMapLayer(slice.pressure, engine::camera::OrbitalDiagnosticOverlayMode::Pressure);
+        if (slice.gravity.values.empty() || slice.pressure.values.empty()) {
+            return false;
+        }
+    }
     if (map.inventory) {
         const auto readings = engine::readMaterialSlice(*map.inventory, depthMeters);
         if (readings.size() != map.grid->totalCellCount) {
@@ -55,6 +70,9 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     map.materialLegend = std::move(slice.materialLegend);
     map.density = std::move(slice.density);
     map.specificInternalEnergy = std::move(slice.specificInternalEnergy);
+    map.hydrostatics = slice.hydrostatics;
+    map.gravity = std::move(slice.gravity);
+    map.pressure = std::move(slice.pressure);
     map.volumeDepthMeters = depthMeters;
     if (map.visualRevision != 0U) {
         ++map.visualRevision;
@@ -62,10 +80,11 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     return true;
 }
 
-PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::WorldGrid> grid,
-                                       std::uint64_t visualRevision, std::uint64_t worldRunIdentifier,
-                                       std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter,
-                                       std::shared_ptr<const ::derivean::world::MaterialInventory> inventory) {
+PlanetSurfaceMap buildPlanetSurfaceMap(
+    std::shared_ptr<const ::derivean::world::WorldGrid> grid, std::uint64_t visualRevision,
+    std::uint64_t worldRunIdentifier, std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter,
+    std::shared_ptr<const ::derivean::world::MaterialInventory> inventory,
+    std::shared_ptr<const simulation::planet::HydrostaticProfile> hydrostaticProfile) {
     PlanetSurfaceMap surfaceMap{
         .grid = std::move(grid),
         .worldRunIdentifier = worldRunIdentifier,
@@ -74,6 +93,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
         .cellArea = {},
         .cellVolume = {},
         .inventory = std::move(inventory),
+        .hydrostaticProfile = std::move(hydrostaticProfile),
         .solarIrradiance = buildSolarIrradianceLayer(wattsPerSquareMeter),
         .solarEnergy = {},
     };
