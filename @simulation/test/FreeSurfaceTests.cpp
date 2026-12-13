@@ -1,4 +1,4 @@
-// 645 lines. One equal-density fixture follows both interface loads through relaxation, seams and joint bounds.
+// 739 lines. One equal-density fixture follows both interface loads through relaxation, seams and joint bounds.
 #include "SimulationTestSupport.hpp"
 #include "free-surface/fn/FreeSurface.hpp"
 #include "free-surface/fn/SurfaceInputs.hpp"
@@ -173,46 +173,110 @@ std::size_t edgeIndex(const SurfaceCase& state, unsigned first, unsigned second)
            state.network.edges.begin();
 }
 
-void checkShortPulse(int& failures, SurfaceCase& state, double relaxation, double massPerMeter, double expected) {
+struct LoadHeights {
+    double surfaceMeters;
+    double basalMeters;
+};
+
+// Lorentz work (Squires et al., A4) with depth x = k z measured down from the surface, t = k D.
+// At equal viscosities the unit basal mode in the lid is [(1+t)sinh(x) - x cosh(x)] / [sinh(t) - t exp(-t)].
+// This satisfies Bertin et al. B4-B5 with zero surface speed and continuous shear into the decaying half-space.
+// Subtract its share of the homogeneous mode P(x) = (1+x)exp(-x) (Eksinchol et al., Appendix A, (2))
+// to get unit surface speed at fixed base. Below the lid only the value and slope at the base are needed.
+double basalSlope(double depth) {
+    return 2. * depth / (std::expm1(2. * depth) - 2. * depth);
+}
+
+LoadHeights deepImpulse(int& failures, const world::WorldGrid& grid, double acceleration, bool freeFilm) {
+    const double waveNumber = centralImpulseWaveNumber(grid);
+    const auto& radii = grid.sphericalRadiiMeters;
+    const double depth = waveNumber * (radii[4] - radii[3]);
+    const double share = (1. + depth) * std::exp(-depth);
+    // With zero shear at both ends the basal mode is [(1+t coth(t))sinh(x) - x cosh(x)] / sinh(t).
+    // Reflect it about the midplane for the other mode. The 1e-24 ratio changes the mean weights by < 2e-25.
+    const double sine = std::sinh(depth);
+    const double baseSlope = freeFilm ? depth / (sine * sine) : basalSlope(depth);
+    const double surfaceSlope =
+        freeFilm ? -std::cosh(depth) * baseSlope : -depth * std::exp(-depth) - share * baseSlope;
+    // Integrate each pair of subintervals with a quadratic. Even a micrometre of
+    // residual head could dominate the short pulse when converted to a sector mass.
+    const auto integrate = [&](unsigned pairs) {
+        const auto intervals = 2 * pairs;
+        const double spacing = (radii[3] - radii[2]) / intervals;
+        double surface = 0., basal = 0.;
+        for (unsigned sample = 0; sample <= intervals; ++sample) {
+            const double below = waveNumber * sample * spacing;
+            const double weight = sample == 0 || sample == intervals ? 1. : (sample % 2 ? 4. : 2.);
+            const double weightedDecay = weight * std::exp(-below);
+            surface += surfaceSlope * below * weightedDecay;
+            basal += (1. + (1. + baseSlope) * below) * weightedDecay;
+        }
+        const double scale = spacing * acceleration / (3. * gravity);
+        return LoadHeights{surface * scale, basal * scale};
+    };
+    const auto coarse = integrate(512);
+    const auto fine = integrate(1024);
+    requireSimulationNear(failures, "Surface work of the 100 kg/m³ load", coarse.surfaceMeters, fine.surfaceMeters,
+                          1.e-9, "m");
+    requireSimulationNear(failures, "Basal work of the 100 kg/m³ load", coarse.basalMeters, fine.basalMeters, 1.e-9,
+                          "m");
+    return fine;
+}
+
+void checkShortPulse(int& failures, SurfaceCase& state, double relaxation, double massPerMeter, double ratio,
+                     LoadHeights support) {
     const auto count = state.grid.totalCellCount;
     const auto center = state.grid.panelWidth * state.grid.panelWidth / 2;
     const double scaledDepth = state.grid.panelWidth / 64.;
     const double share = (1. + scaledDepth) * std::exp(-scaledDepth);
     const auto east = edgeIndex(state, center, center + 1);
-    for (double ratio : {1., 1.e-24}) {
-        for (auto& response : std::span{state.workspace.responses}.subspan(2 * count, count)) {
-            response.dynamicViscosityPascalSeconds = viscosity * ratio;
-        }
-        constexpr double seconds = 0.125;
+    for (auto& response : std::span{state.workspace.responses}.subspan(2 * count, count)) {
+        response.dynamicViscosityPascalSeconds = viscosity * ratio;
+    }
+    constexpr double seconds = 0.125;
+    // Differences Fbb - Fhb and Fhh - Fhb, then Fhb at the response scale W/R.
+    // In the free-film limit the two differences coincide (Bertin et al., 2020, (3a,b)).
+    const double sine = std::sinh(scaledDepth);
+    const double cosine = std::cosh(scaledDepth);
+    const double depthFactor = scaledDepth * std::exp(-scaledDepth);
+    const double basalExcess = ratio == 1. ? 0.5 * ((1. - share) * (1. - share) + depthFactor * depthFactor)
+                                           : (cosine - 1.) / (sine + scaledDepth);
+    const double surfaceExcess = ratio == 1. ? 1. - share : basalExcess;
+    const double common =
+        ratio == 1. ? share : (sine + scaledDepth * cosine) / (sine * sine - scaledDepth * scaledDepth);
+    // Each of the four identical walls supplies one quarter of the central impulse.
+    const double massScale = massPerMeter * seconds / (4. * relaxation);
+    // First keep the surface flat. Then cancel Qh with height to isolate the basal pulse.
+    for (double height : {0., support.surfaceMeters}) {
+        state.columns.heightMeters[center] = height;
         if (!request(state, seconds)) {
             requireSimulationCondition(failures, false, "Basal pulse accepted");
-            return;
+            break;
         }
-        // Fbb - Fhb at equal viscosities and in the free-film limit of the relief contract.
-        const double sine = std::sinh(scaledDepth);
-        const double cosine = std::cosh(scaledDepth);
-        const double depthFactor = scaledDepth * std::exp(-scaledDepth);
-        const double thinning = ratio == 1. ? 0.5 * ((1. - share) * (1. - share) + depthFactor * depthFactor)
-                                            : (cosine - 1.) / (sine + scaledDepth);
-        const double uplift =
-            ratio == 1. ? share : (sine + scaledDepth * cosine) / (sine * sine - scaledDepth * scaledDepth);
-        // Each of the four identical walls supplies one quarter of the central impulse.
-        const double massScale = massPerMeter * seconds / (4. * relaxation);
         const double upper = state.workspace.surfaceKilograms.at(east);
         const double basal = state.workspace.basalKilograms.at(east);
-        const auto inputs = std::format("Basal pulse, {} s, viscosity ratio {}, upper {} kg, basal {} kg", seconds,
-                                        ratio, upper, basal);
+        const auto inputs = std::format("Basal pulse, {} s, viscosity ratio {}, height {} m, upper {} kg, basal {} kg",
+                                        seconds, ratio, height, upper, basal);
         requireSimulationCondition(failures, upper > 0. && basal < -upper, inputs.c_str());
-        // The fastest mode traverses < 5e-10 decay times. Allow the same 0.1 mm as for quadrature.
-        requireSimulationNear(failures, ("Thinning from " + inputs).c_str(), upper / (massScale * thinning), expected,
-                              1.e-4, "m");
-        requireSimulationNear(failures, ("Uplift from " + inputs).c_str(), -(upper + basal) / (massScale * uplift),
-                              expected, 1.e-4, "m");
+        const auto& exchange = state.workspace.plate.exchange.at(center);
+        const double netSurface = support.surfaceMeters - height;
+        requireSimulationNear(failures, ("Surface drive from " + inputs).c_str(), -exchange.excessHeadMeters,
+                              netSurface, 1.e-9, "m");
+        requireSimulationNear(failures, ("Basal drive from " + inputs).c_str(),
+                              -exchange.basalLoadPascals / (density * gravity), support.basalMeters, 1.e-9, "m");
+        // The fastest mode traverses < 5e-10 decay times. Keep the 0.1 mm bound in equivalent basal load.
+        const double thinning = support.basalMeters - (surfaceExcess / basalExcess) * netSurface;
+        const double uplift = support.basalMeters + (1. + surfaceExcess / common) * netSurface;
+        requireSimulationNear(failures, ("Thinning from " + inputs).c_str(), upper / (massScale * basalExcess),
+                              thinning, 1.e-4, "m");
+        requireSimulationNear(failures, ("Uplift from " + inputs).c_str(), -(upper + basal) / (massScale * common),
+                              uplift, 1.e-4, "m");
         requireSimulationCondition(failures,
                                    limit(state) && state.workspace.surfaceKilograms.at(east) == upper &&
                                        state.workspace.basalKilograms.at(east) == basal,
-                                   "Uncorrected pressure pulse survives the bounds at a flat upper head");
+                                   "Uncorrected pressure pulse survives the bounds");
     }
+    state.columns.heightMeters[center] = 0.;
 }
 
 // With Kb = 0 the combination b - p h has no restoring force. Apply a local upper-layer
@@ -225,15 +289,30 @@ void checkNeutralMode(int& failures, SurfaceCase& state, double relaxation, doub
     const double determinant = 0.5 * (1. - (1. + 2. * depth) / std::exp(2. * depth));
     constexpr double acceleration = 0.002;
     const double thickness = grid.planetRadiusMeters - grid.sphericalRadiiMeters[3];
-    const double support = acceleration * thickness / (2. * gravity);
+    // Integrate P and the unit basal mode over the lid at the load wave number.
+    const double waveNumber = centralImpulseWaveNumber(grid);
+    const double span = waveNumber * thickness;
+    const double factor = acceleration / (gravity * waveNumber);
+    const double homogeneous = factor * (2. - (2. + span) * std::exp(-span));
+    const double halfSine = std::sinh(0.5 * span);
+    const double basal = factor * ((2. + span) * 2. * halfSine * halfSine - span * std::sinh(span)) /
+                         (std::sinh(span) - span * std::exp(-span));
+    const double surface = homogeneous - (1. + span) * std::exp(-span) * basal;
     std::ranges::fill(state.columns.heightMeters, 0.);
-    state.columns.heightMeters[center] = (1. + share) * support;
+    state.columns.heightMeters[center] = surface + share * basal;
     state.workspace.responses[3 * grid.totalCellCount + center].buoyancyMetersPerSecondSquared = acceleration;
     requireSimulationCondition(failures, measure(state, relaxation), "Neutral mode at one surface decay time");
     // Fbb - p² multiplies the full step, even when the fast exponential is capped.
     // Allow cancellation in the independent determinant and the opposed volume changes.
-    const double scale = massPerMeter * support / 4.;
-    const double tolerance = 32. * std::numeric_limits<double>::epsilon() * scale;
+    const double scale = massPerMeter * basal / 4.;
+    const double heightTolerance =
+        32. * std::numeric_limits<double>::epsilon() * acceleration * thickness / (2. * gravity);
+    const auto& exchange = state.workspace.plate.exchange.at(center);
+    requireSimulationNear(failures, "Surface work in neutral mode", exchange.upperSupportMeters, surface,
+                          heightTolerance, "m");
+    requireSimulationNear(failures, "Basal work in neutral mode", -exchange.basalLoadPascals / (density * gravity),
+                          basal, heightTolerance, "m");
+    const double tolerance = massPerMeter * heightTolerance / 4.;
     const auto east = edgeIndex(state, center, center + 1);
     requireSimulationNear(failures, "Thinning with a stationary surface", state.workspace.surfaceKilograms.at(east),
                           determinant * scale, tolerance, "kg");
@@ -251,19 +330,7 @@ void checkUplift(int& failures) {
     const double waveNumber = grid->panelWidth / radius;
     constexpr double acceleration = gravity * 100. / density; // Crameri Case 2 density contrast
     const double relaxation = 2. * viscosity * waveNumber / (density * gravity);
-    const double loadWaveNumber = centralImpulseWaveNumber(*grid);
-    // Independent midpoint quadrature of the load work through the layer below the top.
-    const auto support = [&](unsigned samples) {
-        const double spacing = (grid->sphericalRadiiMeters[3] - grid->sphericalRadiiMeters[2]) / samples;
-        double sum = 0.;
-        for (unsigned sample = 0; sample < samples; ++sample) {
-            const double depth = (sample + 0.5) * spacing;
-            sum += (1. + loadWaveNumber * depth) * std::exp(-loadWaveNumber * depth);
-        }
-        return sum * spacing * acceleration / gravity;
-    };
-    const double expected = support(4096);
-    requireSimulationNear(failures, "Convergence of the 100 kg/m³ load", support(2048), expected, 1.e-4, "m");
+    const auto support = deepImpulse(failures, *grid, acceleration, false);
     // All four sides of a central panel square subtend 2 atan(sin(a))
     // and span a perpendicular chord of 2 sin(a) at half-angle a.
     const double halfAngle = std::numbers::pi / (4. * grid->panelWidth);
@@ -271,12 +338,14 @@ void checkUplift(int& failures) {
     const double side = 2. * halfAngle * radius;
     const double massPerMeter = 2. * density * side * side * std::atan(projection) / projection;
     auto& buoyancy = state.workspace.responses[2 * count + center].buoyancyMetersPerSecondSquared;
-    // A force below the lid acts on the base alone. Its surface response is weighted
-    // by the homogeneous velocity at the base at the relaxation wave number W/R.
+    // Both loads contribute to uplift. Propagate them at W/R after projection at the impulse wave number.
     const double scaledDepth = grid->panelWidth / 64.;
     const double share = (1. + scaledDepth) * std::exp(-scaledDepth);
     buoyancy = acceleration;
-    checkShortPulse(failures, state, relaxation, massPerMeter, expected);
+    const double expected = support.surfaceMeters + share * support.basalMeters;
+    checkShortPulse(failures, state, relaxation, massPerMeter, 1., support);
+    checkShortPulse(failures, state, relaxation, massPerMeter, 1.e-24,
+                    deepImpulse(failures, *grid, acceleration, true));
     // With a homogeneous half-space, compare both sides of the gravity
     // timescale (Singla et al., (1), gravity term) and the viscous branch using the same body force.
     const double gravityTime = 1. / std::sqrt(gravity * waveNumber);
@@ -288,26 +357,35 @@ void checkUplift(int& failures) {
         requireSimulationCondition(failures, measure(state, 0.01 * gravityTime), "Molten load accepted");
         const double decay = 1. - std::exp(-0.01 / std::max(contrast, 1.));
         requireSimulationNear(failures, std::format("Viscosity {} Pa s", crossover * contrast).c_str(),
-                              state.changes[center] / (massPerMeter * decay), share * expected, 1.e-4, "m");
+                              state.changes[center] / (massPerMeter * decay), expected, 1.e-4, "m");
     }
     for (auto& response : std::span{state.workspace.responses}.last(2 * count)) {
         response.dynamicViscosityPascalSeconds = viscosity;
     }
     for (double sign : {1., -1.}) {
         buoyancy = sign * acceleration;
-        requireSimulationCondition(failures, request(state, 0.01 * relaxation), "Subsurface load accepted");
-        // The upper head is flat. Only the opening pressure budget admits the opposing upper motion.
-        // Doubling every demand should exhaust that same allowance in either direction.
+        const double massScale = massPerMeter * (1. - std::exp(-0.01));
+        requireSimulationCondition(failures, measure(state, 0.01 * relaxation), "Subsurface load accepted");
+        requireSimulationNear(failures, "Signed uplift from both loads", state.changes[center] / massScale,
+                              sign * expected, 1.e-4, "m");
+        // Cancel the surface load with height. Only the opening pressure budget can now supply
+        // the opposing upper motion. Doubling each demand should exhaust it in either direction.
+        state.columns.heightMeters[center] = sign * support.surfaceMeters;
+        requireSimulationCondition(failures, request(state, 0.01 * relaxation), "Compensated pulse accepted");
+        requireSimulationNear(failures, "Flat upper head", state.workspace.plate.exchange.at(center).excessHeadMeters,
+                              0., 1.e-9, "m");
         const auto opening = state.workspace.surfaceKilograms;
+        requireSimulationCondition(failures, sign * opening.at(edgeIndex(state, center, center + 1)) > 0.,
+                                   "Upper stock opposes the basal pulse in either direction");
         for (auto& mass : state.workspace.surfaceKilograms) {
             mass *= 2.;
         }
         requireSimulationCondition(failures, limit(state) && state.workspace.surfaceKilograms == opening,
                                    "Doubled requests exhaust the opening pressure budget");
         collectChanges(state);
-        requireSimulationNear(failures, "Support inferred from signed mass received",
-                              state.changes[center] / (massPerMeter * (1. - std::exp(-0.01))), sign * share * expected,
-                              1.e-4, "m");
+        requireSimulationNear(failures, "Basal support inferred from signed mass received",
+                              state.changes[center] / massScale, sign * share * support.basalMeters, 1.e-4, "m");
+        state.columns.heightMeters[center] = 0.;
         requireSimulationCondition(failures, sign * state.changes[center] > 0.,
                                    "Limited surface follows the deep force");
     }
@@ -335,32 +413,48 @@ void checkLayerSupport(int& failures) {
     const auto& radii = grid->sphericalRadiiMeters;
     // The constant and unloaded layers have k = 0. No pressure drop
     // remains even though each column has nonzero vertical support.
+    constexpr double deepAcceleration = 0.001, surfaceAcceleration = -0.002;
     for (unsigned cell = 0; cell < count; ++cell) {
-        state.workspace.responses[cell].buoyancyMetersPerSecondSquared = 0.001;
-        state.workspace.responses[3 * count + cell].buoyancyMetersPerSecondSquared = -0.002;
+        state.workspace.responses[cell].buoyancyMetersPerSecondSquared = deepAcceleration;
+        state.workspace.responses[3 * count + cell].buoyancyMetersPerSecondSquared = surfaceAcceleration;
     }
-    const double uniform = (0.001 * (radii[1] - radii[0]) - 0.002 * (radii[4] - radii[3])) / gravity;
+    const double deepLoad = deepAcceleration * (radii[1] - radii[0]) / gravity;
+    const double lidLoad = surfaceAcceleration * (radii[4] - radii[3]) / gravity;
+    const double uniform = deepLoad + lidLoad;
     requireSimulationCondition(failures, request(state, 1.e10) && stationary(state),
                                "Uniform buoyancy leaves every wall stationary");
     // Impose a different horizontal scale only in the second layer.
     // For the impulse use the primitive at both endpoints, away from k = 0.
     state.workspace.responses[count + center].buoyancyMetersPerSecondSquared = 0.003;
     const double waveNumber = centralImpulseWaveNumber(*grid);
-    const auto remaining = [&](double radius) {
-        const double depth = (radii[3] - radius) * waveNumber;
-        return (2. + depth) / (std::exp(depth) * waveNumber);
+    const double thickness = radii[4] - radii[3];
+    const double span = waveNumber * thickness;
+    const double slope = basalSlope(span);
+    const auto remaining = [&](double depth, double derivative) {
+        return (2. + depth + derivative * (1. + depth)) / (std::exp(depth) * waveNumber);
     };
-    const double extra = 0.003 * (remaining(radii[2]) - remaining(radii[1])) / gravity;
+    const auto integral = [&](double origin, double derivative) {
+        return 0.003 *
+               (remaining((origin - radii[2]) * waveNumber, derivative) -
+                remaining((origin - radii[1]) * waveNumber, derivative)) /
+               gravity;
+    };
+    const double basal = integral(radii[3], slope);
+    const double surface = integral(radii[4], 0.) - (1. + span) * std::exp(-span) * basal;
+    // At k = 0 the surface mode is 1 - z/D. Its mean is the value at the layer midpoint.
+    const double below = radii[3] - 0.5 * (radii[0] + radii[1]);
+    const double uniformSurface = 0.5 * lidLoad - deepLoad * below / thickness;
     requireSimulationCondition(failures, request(state, 1.e10), "Accept independent layer wave numbers");
     // Allow geometry and exponential rounding through the endpoint difference.
-    const double tolerance = 32. * std::numeric_limits<double>::epsilon() * (uniform + extra);
-    const double upper = -0.002 * (radii[4] - radii[3]) / (2. * gravity);
+    const double tolerance = 32. * std::numeric_limits<double>::epsilon() * (uniform + surface + basal);
     for (unsigned cell : {center, center + 1}) {
         const auto& exchange = state.workspace.plate.exchange.at(cell);
-        const double support = uniform + (cell == center ? extra : 0.);
+        const double support = uniform + (cell == center ? surface + basal : 0.);
+        const double upper = uniformSurface + (cell == center ? surface : 0.);
         const auto label = std::format("Cell {}, impulse in layer 1", cell);
         requireSimulationNear(failures, label.c_str(), exchange.dynamicSupportMeters, support, tolerance, "m");
-        requireSimulationNear(failures, "Half the upper load", exchange.upperSupportMeters, upper, tolerance, "m");
+        requireSimulationNear(failures, "Surface work including deep shear", exchange.upperSupportMeters, upper,
+                              tolerance, "m");
         requireSimulationNear(failures, "Head at fixed base", exchange.excessHeadMeters, -upper, tolerance, "m");
         const double weight = density * gravity;
         requireSimulationNear(failures, "Basal load", exchange.basalLoadPascals, (upper - support) * weight,
