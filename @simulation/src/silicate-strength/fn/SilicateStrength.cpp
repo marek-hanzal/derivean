@@ -14,7 +14,7 @@ constexpr double tensileStrengthPascals = (0.2e6 + 2.e6) / 2.;
 constexpr double cohesionPascals = (1.e6 + 4.e6) / 2.;
 
 // Foley & Becker (2009), section 2.1, equation 6. Approximate their 150 km
-// gradient scale by the reference planet's overburden there (6.52 GPa).
+// gradient scale by the reference planet's overburden there (6.435 GPa).
 // The cap is a game choice in their constant-yield range, not a measured limit.
 constexpr double ductileLimitPascals = 100.e6;
 constexpr double pressureSlope = ductileLimitPascals / 6.5e9;
