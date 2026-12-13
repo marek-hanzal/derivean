@@ -23,7 +23,7 @@ using Decision = Field<"decision", Quantity::decision, Scope::interval>;
 inline auto propose(const Context& context, const Previous& previous) {
     Decision decision{};
     const auto& range = context.value.physicalInterval;
-    if (range.durationSeconds > 1) {
+    if (range.durationSeconds == 2) {
         decision.value = {CalculationAction::split, interval::bindPosition(context.value.interval, {1, 2}).value()};
     } else if (previous.value == 0) {
         decision.value = {CalculationAction::repeat};
@@ -104,7 +104,7 @@ struct ControlBindings {
             state.points.at(0).internalEnergyJoules -= output.value;
             state.points.at(1).internalEnergyJoules += output.value;
             state.continuation.pendingJoules -= output.value;
-            if (breakBalance && state.continuation.pendingJoules == 4) {
+            if (breakBalance && (state.continuation.pendingJoules == 4 || state.continuation.pendingJoules == 14)) {
                 state.points.at(1).internalEnergyJoules += 1;
             }
         } else if constexpr (std::same_as<Output, SeparateValue>) {

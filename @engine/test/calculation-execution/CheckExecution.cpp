@@ -1,5 +1,6 @@
 #include "CheckExecution.hpp"
 #include "ExecutionControl.hpp"
+#include "calculation-execution/fn/ExecuteSequence.hpp"
 #include <cstdio>
 
 namespace derivean::engine::test {
@@ -90,6 +91,48 @@ void checkAttempts(WorkQueue& workers) {
             "a balance alone cannot accept an unconverged iteration");
 }
 
+void checkSequence(WorkQueue& workers) {
+    auto initial = initialSample();
+    initial.time = chronology::deepTimeBoundary(0, 7).value();
+    initial.continuation.pendingJoules = 20;
+    Store store(initial);
+    Trace trace;
+    const auto request = [&](int steps, bool rejectThird) {
+        const auto first = store.read();
+        const auto target = chronology::deepTimeTarget(first->time, steps).value();
+        return execution::beginSequence(first, target - first->time.step, [&, rejectThird](const Store::View& view) {
+            const auto next = chronology::prepareDeepTimeSample(view->time).value();
+            return execution::beginSample<Control>(
+                store, view, next, ControlBindings{next.physical, trace, rejectThird && next.after.step == 3},
+                {{1, "paired", 1, interval::rootInterval(next.after.step)}});
+        });
+    };
+    auto failed = request(5, true);
+    const auto result = execution::executeSequence(failed, workers);
+    require(!result && result.error().reason == "energy imbalance" && failed.remaining == 3 &&
+                failed.current == store.read() && store.read()->time.step == 2 &&
+                store.read()->continuation.pendingJoules == 16,
+            "requested five steps, failed on third, expected two committed and 16 J pending");
+    auto resume = request(3, false);
+    require(execution::executeSequence(resume, workers, 3) == ExecutionStatus::paused && store.read()->time.step == 3 &&
+                resume.remaining == 2 && resume.active.has_value(),
+            "a work pause lost the pending fourth step");
+    require(execution::executeSequence(resume, workers) == ExecutionStatus::committed && store.read()->time.step == 5 &&
+                store.read()->continuation.pendingJoules == 10,
+            "resume to fifth boundary");
+    const auto fifth = store.read();
+    store.replace(initial);
+    auto straight = request(5, false);
+    require(execution::executeSequence(straight, workers) == ExecutionStatus::committed &&
+                store.read()->time == fifth->time && store.read()->continuation == fifth->continuation &&
+                store.read()->matter->fields->internalEnergyJoules == fifth->matter->fields->internalEnergyJoules,
+            "direct +5 differs from rejection and retry");
+    auto capped = request(5, false);
+    require(execution::executeSequence(capped, workers) == ExecutionStatus::committed && store.read()->time.step == 7 &&
+                store.read()->matter->fields->revision == 8 && store.read()->continuation.pendingJoules == 6,
+            "Deep Time target cap or persistent continuation");
+}
+
 void checkLateResult(WorkQueue& workers) {
     Store store(initialSample());
     const auto base = store.read();
@@ -117,6 +160,7 @@ bool checkExecution() try {
     WorkQueue workers(3);
     checkRetry(workers);
     checkAttempts(workers);
+    checkSequence(workers);
     checkLateResult(workers);
     require(checkWakeIteration(), "late activation");
     std::puts("Execution | rollback, bounded work, repeat, concurrent replacement and retry PASS");
