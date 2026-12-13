@@ -1,5 +1,6 @@
 #pragma once
 #include "calculation-execution/schema/ExecutionCounts.hpp"
+#include "calculation-execution/schema/ExecutionFailure.hpp"
 #include "calculation-execution/schema/ExecutionGroup.hpp"
 #include "calculation-execution/schema/ExecutionLimits.hpp"
 #include "calculation-execution/schema/WorkIndex.hpp"
@@ -16,6 +17,7 @@ template <class Graph, class Time, class Continuation, class Bindings> struct Ex
     std::vector<Activation> roots;
     ExecutionLimits limits;
     ExecutionCounts counts{};
+    std::optional<ExecutionFailure> invalid{};
     std::optional<WorkingState<Continuation>> working{};
     std::vector<detail::ExecutionGroup<Graph>> groups{};
     std::vector<detail::WorkIndex> work{};

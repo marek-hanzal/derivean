@@ -17,14 +17,13 @@ WorkingState<Continuation> workingCopy(const world::MaterialFields& fields, cons
     return state;
 }
 
-template <typename Attempt> Evaluation prepare(Attempt& attempt) {
-    const auto& base = **attempt.lease;
+template <typename Attempt> Evaluation prepare(Attempt& attempt, const auto& base) {
     if (!base.matter || !base.matter->fields || attempt.roots.empty() || !attempt.limits.maximumIterations) {
         return reject(attempt.current, "sample requires matter, activations and a positive iteration limit");
     }
-    if constexpr (requires { attempt.bindings.validateTime(base.time, attempt.targetTime); }) {
-        if (auto result = attempt.bindings.validateTime(base.time, attempt.targetTime); !result) {
-            return reject(attempt.current, result.error());
+    if constexpr (requires { std::as_const(attempt.bindings).validateTime(base.time, attempt.targetTime); }) {
+        if (auto valid = std::as_const(attempt.bindings).validateTime(base.time, attempt.targetTime); !valid) {
+            return reject(attempt.current, valid.error());
         }
     }
     std::ranges::sort(attempt.roots, {}, [](const auto& entry) {
@@ -52,7 +51,6 @@ template <typename Attempt> Evaluation prepare(Attempt& attempt) {
             return reject(attempt.current, "group has no active calculation");
         }
     }
-    attempt.working.emplace(workingCopy(*base.matter->fields, base.continuation));
     return {};
 }
 } // namespace derivean::engine::execution::detail

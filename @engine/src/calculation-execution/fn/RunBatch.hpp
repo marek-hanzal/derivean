@@ -62,10 +62,12 @@ template <class Attempt> Evaluation schedule(Attempt& attempt) {
 
 template <class Attempt>
 std::expected<ExecutionStatus, ExecutionFailure> run(Attempt& attempt, auto& queue, std::size_t budget) {
+    if (!attempt.store.isActive(attempt.lease)) {
+        return reject(attempt.current, "superseded sample or session");
+    }
     if (!attempt.working) {
-        if (auto result = prepare(attempt); !result) {
-            return std::unexpected(result.error());
-        }
+        const auto& base = **attempt.lease;
+        attempt.working.emplace(workingCopy(*base.matter->fields, base.continuation));
     }
     while (!attempt.groups.empty()) {
         if (attempt.work.empty()) {
@@ -79,6 +81,9 @@ std::expected<ExecutionStatus, ExecutionFailure> run(Attempt& attempt, auto& que
         if (budget == 0) {
             return ExecutionStatus::paused;
         }
+        if (!attempt.store.isActive(attempt.lease)) {
+            return reject(attempt.current, "superseded sample or session");
+        }
         const auto count = std::min(budget, attempt.work.size() - attempt.next);
         queue.runBatch(count, [&](std::size_t index) {
             const auto& task = attempt.work[attempt.next + index];
@@ -86,6 +91,9 @@ std::expected<ExecutionStatus, ExecutionFailure> run(Attempt& attempt, auto& que
         });
         ++attempt.counts.batches;
         attempt.counts.evaluations += count;
+        if (!attempt.store.isActive(attempt.lease)) {
+            return reject(attempt.current, "superseded sample or session");
+        }
         budget -= count;
         attempt.next += count;
         if (attempt.next == attempt.work.size()) {

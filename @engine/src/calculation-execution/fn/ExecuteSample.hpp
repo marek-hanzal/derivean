@@ -4,16 +4,33 @@
 #include <limits>
 
 namespace derivean::engine::execution {
-template <class Graph, class Time, class Continuation, class Bindings>
-[[nodiscard]] auto beginSample(SampleStore<Time, Continuation>& store, std::type_identity_t<Time> targetTime,
+// A stale request or an invalid plan must not revoke a valid paused attempt.
+// The time owner checks the whole proposed transition against the retained base.
+template <class Graph, class Time, class Continuation, class Prepared, class Bindings>
+[[nodiscard]] auto beginSample(SampleStore<Time, Continuation>& store,
+                               const typename SampleStore<Time, Continuation>::View& base, const Prepared& prepared,
                                Bindings bindings, std::vector<Activation> roots, ExecutionLimits limits = {}) {
-    return ExecutionAttempt<Graph, Time, Continuation, Bindings>{
-        store, store.begin(), std::move(targetTime), std::move(bindings), std::move(roots), limits};
+    ExecutionAttempt<Graph, Time, Continuation, Bindings> attempt{
+        store, {}, prepared.after, std::move(bindings), std::move(roots), limits};
+    if (!base || !validatePreparedSample(base->time, prepared)) {
+        attempt.invalid = ExecutionFailure{attempt.current, "invalid sample time transition"};
+    } else if (auto result = detail::prepare(attempt, *base); !result) {
+        attempt.invalid = result.error();
+    } else {
+        attempt.lease = store.begin(base);
+        if (!attempt.lease) {
+            attempt.invalid = ExecutionFailure{attempt.current, "superseded sample or session"};
+        }
+    }
+    return attempt;
 }
 
 template <class Attempt>
 [[nodiscard]] std::expected<ExecutionStatus, ExecutionFailure> executeSample(
-    Attempt& attempt, WorkQueue& queue, std::size_t workBudget = std::numeric_limits<std::size_t>::max()) {
+    Attempt& attempt, auto& queue, std::size_t workBudget = std::numeric_limits<std::size_t>::max()) {
+    if (attempt.invalid) {
+        return std::unexpected(*attempt.invalid);
+    }
     if (!attempt.lease) {
         return detail::reject(attempt.current, "sample attempt is closed");
     }

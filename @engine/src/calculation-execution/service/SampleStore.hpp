@@ -27,11 +27,19 @@ template <typename Time, typename Continuation> class SampleStore {
         current.swap(replacement);
     }
 
-    [[nodiscard]] Lease begin() {
+    [[nodiscard]] Lease begin(const View& expected) {
         const std::lock_guard lock(mutex);
+        if (!expected || expected != current) {
+            return {};
+        }
         auto lease = std::make_shared<const View>(current);
         active = lease;
         return lease;
+    }
+
+    [[nodiscard]] bool isActive(const Lease& lease) const {
+        const std::lock_guard lock(mutex);
+        return lease && active.lock() == lease;
     }
 
     [[nodiscard]] bool publish(const Lease& lease, Sample sample) {
