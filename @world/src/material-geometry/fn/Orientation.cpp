@@ -112,22 +112,26 @@ int orientationSign(const DirectedSegment& first, const DirectedSegment& second,
     return filteredSign(first, second, displacement, false);
 }
 
-namespace {
-bool withinContactBand(const ExactVector& faceNormal, const ExactVector& sectionNormal, std::size_t axis,
-                       const ExactVector& facePosition, const ExactVector& sectionPosition,
-                       const std::array<Vector3Double, 3>& corners, int exponent) {
-    // Normalize slopes on the dominant axis, including zero slope components.
-    const Integer denominator = abs(sectionNormal[axis] * faceNormal[axis]);
-    constexpr int slopeShift = std::numeric_limits<double>::digits - 1 - 2;
-    for (std::size_t index = 0; index < 3; ++index) {
-        const Integer difference = faceNormal[index] * sectionNormal[axis] - sectionNormal[index] * faceNormal[axis];
-        if ((abs(difference) << slopeShift) > denominator) {
-            return false;
+bool withinContactBand(std::span<const Vector3Double> corners, Vector3Double origin, Vector3Double horizontal,
+                       Vector3Double vertical) {
+    if (corners.empty()) {
+        return false;
+    }
+    int exponent = commonExponent({origin, horizontal, vertical});
+    for (auto corner : corners) {
+        exponent = std::min(exponent, commonExponent({corner}));
+    }
+    const auto sectionNormal =
+        exactNormal(relativePosition(horizontal, {}, exponent), relativePosition(vertical, {}, exponent));
+    const auto sectionPosition = relativePosition(origin, {}, exponent);
+    std::size_t axis = 0;
+    for (std::size_t index = 1; index < 3; ++index) {
+        if (abs(sectionNormal[index]) > abs(sectionNormal[axis])) {
+            axis = index;
         }
     }
-    // Test the three stored corners, independent of the rectangle currently
-    // requested. Measure the possible input rounding in the same integer units.
-    Integer extent = 0;
+    auto lower = relativePosition(corners.front(), {}, exponent);
+    auto upper = lower;
     Integer maximumResidual = 0;
     int spacingExponent = exponent;
     const auto sectionOffset = projection(sectionNormal, sectionPosition);
@@ -140,15 +144,35 @@ bool withinContactBand(const ExactVector& faceNormal, const ExactVector& section
             spacingExponent = std::max(spacingExponent, exponentOf(coordinates[axis]));
         }
         for (std::size_t index = 0; index < 3; ++index) {
-            const Integer length = abs(position[index] - facePosition[index]);
-            extent = std::max(extent, length);
+            lower[index] = std::min(lower[index], position[index]);
+            upper[index] = std::max(upper[index], position[index]);
         }
     }
-    // Half a coordinate spacing plus three machine epsilons of the edge
-    // scale for forming an origin and two spans. Compare without division.
+    // One uncertainty scale for the entire planar region. Repeated subdivision
+    // must not change its diameter or hide an extreme vertex on another triangle.
     constexpr int shift = std::numeric_limits<double>::digits - 1;
-    const Integer spacing = powerOfTwo(spacingExponent - exponent);
-    return (maximumResidual << shift) < abs(sectionNormal[axis]) * (3 * extent + (spacing << (shift - 1)));
+    const auto halfSpacing = powerOfTwo(spacingExponent - exponent + shift - 1);
+    Integer allowance = 0;
+    for (std::size_t index = 0; index < 3; ++index) {
+        const Integer arithmetic = 3 * (upper[index] - lower[index]);
+        allowance = std::max(allowance, arithmetic);
+    }
+    const Integer distance = maximumResidual << shift;
+    return distance <= abs(sectionNormal[axis]) * halfSpacing || distance < abs(sectionNormal[axis]) * allowance;
+}
+
+namespace {
+bool parallelCandidate(const ExactVector& faceNormal, const ExactVector& sectionNormal, std::size_t axis) {
+    // Normalize slopes on the dominant axis, including zero slope components.
+    const Integer denominator = abs(sectionNormal[axis] * faceNormal[axis]);
+    constexpr int slopeShift = std::numeric_limits<double>::digits - 1 - 2;
+    for (std::size_t index = 0; index < 3; ++index) {
+        const Integer difference = faceNormal[index] * sectionNormal[axis] - sectionNormal[index] * faceNormal[axis];
+        if ((abs(difference) << slopeShift) > denominator) {
+            return false;
+        }
+    }
+    return true;
 }
 
 SectionInequality scaledInequality(const ExactVector& coefficients, const Integer& changePerMeter, int direction) {
@@ -190,9 +214,7 @@ SectionInequality preciseSectionInequality(const BoundaryPlane& boundary, Vector
     auto result = scaledInequality({projection(faceNormal, sectionPosition) - projection(faceNormal, facePosition),
                                     projection(faceNormal, across), projection(faceNormal, up)},
                                    projection(faceNormal, relativePosition(movement, {}, exponent)), direction);
-    result.withinContactBand =
-        sectionNormal[axis] != 0 &&
-        withinContactBand(faceNormal, sectionNormal, axis, facePosition, sectionPosition, face, exponent);
+    result.parallelCandidate = sectionNormal[axis] != 0 && parallelCandidate(faceNormal, sectionNormal, axis);
     return result;
 }
 

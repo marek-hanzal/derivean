@@ -9,6 +9,6 @@ struct SectionInequality {
     double vertical;
     double changePerMeter;
     // Rounding can represent a shared interface with a slightly different query plane.
-    bool withinContactBand = false;
+    bool parallelCandidate = false;
 };
 } // namespace derivean::world

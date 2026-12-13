@@ -13,7 +13,8 @@ Vector3Double sectionPosition(const SectionPlane& plane, SectionCoordinate coord
 }
 
 namespace {
-SectionInequality sectionInequality(const BoundaryPlane& boundary, const SectionPlane& plane, Vector3Double movement) {
+SectionInequality sectionInequality(const BoundaryPlane& boundary, const SectionPlane& plane, Vector3Double movement,
+                                    double marginMeters) {
     const auto horizontal = plane.horizontalSpanMeters;
     const auto vertical = plane.verticalSpanMeters;
     const auto offset = subtractVectors(plane.originMeters, boundary.cornersMeters.front());
@@ -50,21 +51,18 @@ SectionInequality sectionInequality(const BoundaryPlane& boundary, const Section
     // arithmetic. Include every vertex contributing to the projected scale.
     const double separation = std::abs(result.offset) - std::abs(result.horizontal) - std::abs(result.vertical);
     if (separation > 0) {
-        // The exact contact test uses the full triangle's edge scale. Even a
-        // small tile must cover that term before it can rule out contact.
-        const double edgeScale = normalLength * std::max(computeVectorLength(subtractVectors(corners[1], corners[0])),
-                                                         computeVectorLength(subtractVectors(corners[2], corners[0])));
+        // A connected plane can extend far beyond this triangle. The
+        // spatial search margin bounds contact over the full inventory.
         const double reference = scale(plane.originMeters) + scale(corners[0]) + scale(corners[1]) + scale(corners[2]) +
-                                 2 * magnitude + slopeScale + edgeScale;
-        if (separation > 64 * std::numeric_limits<double>::epsilon() * reference) {
+                                 2 * magnitude + slopeScale;
+        if (separation > normalLength * marginMeters + 64 * std::numeric_limits<double>::epsilon() * reference) {
             return result;
         }
     }
     return preciseSectionInequality(boundary, plane.originMeters, horizontal, vertical, movement);
 }
 
-SpaceBox sectionBounds(const MaterialVolume& rectangle, SpaceBox coverage) {
-    auto bounds = volumeBounds(rectangle);
+double sectionMargin(SpaceBox bounds, SpaceBox coverage) {
     double scaleMeters = 0;
     for (const auto& corner : {bounds.lowerMeters, bounds.upperMeters, coverage.lowerMeters, coverage.upperMeters}) {
         scaleMeters = std::max(
@@ -72,9 +70,7 @@ SpaceBox sectionBounds(const MaterialVolume& rectangle, SpaceBox coverage) {
     }
     // Include both owners across a cell wall even when the rounded rectangle
     // lies entirely on one side. The bound is derived in docs/matter.md.
-    const double marginMeters = 128 * std::numeric_limits<double>::epsilon() * scaleMeters;
-    const Vector3Double margin{marginMeters, marginMeters, marginMeters};
-    return {subtractVectors(bounds.lowerMeters, margin), addVectors(bounds.upperMeters, margin)};
+    return 128 * std::numeric_limits<double>::epsilon() * scaleMeters;
 }
 
 using Constraints = std::array<SectionInequality, 4>;
@@ -127,19 +123,22 @@ std::expected<SectionReading, std::string> readSection(const MatterView& view, S
         }
     }
     const auto movement = sectionDirection(normal, plane.positiveNormalSide);
-    const auto bounds = sectionBounds(rectangle, view->layout.coverage);
+    const auto bounds = volumeBounds(rectangle);
+    const double marginMeters = sectionMargin(bounds, view->layout.coverage);
+    const Vector3Double margin{marginMeters, marginMeters, marginMeters};
+    const SpaceBox search{subtractVectors(bounds.lowerMeters, margin), addVectors(bounds.upperMeters, margin)};
     SectionReading reading{view->fields, plane, {}};
     std::vector<SectionContact> contacts;
-    for (const auto point : candidates(*view, bounds)) {
+    for (const auto point : candidates(*view, search)) {
         const auto planes = volumePlanes(view->fields->extents[point]);
         Constraints constraints{};
         for (std::size_t face = 0; face < planes.size(); ++face) {
-            constraints[face] = sectionInequality(planes[face], plane, movement);
+            constraints[face] = sectionInequality(planes[face], plane, movement, marginMeters);
         }
         appendSectionPatch(reading.patches, area, point, sectionFootprint(constraints));
         for (std::size_t face = 0; face < planes.size(); ++face) {
             const auto& surface = constraints[face];
-            if (surface.withinContactBand && surface.changePerMeter != 0) {
+            if (surface.parallelCandidate && surface.changePerMeter != 0) {
                 auto projected = projectContact(constraints, point, face, planes[face]);
                 const auto footprint = sectionFootprint(projected.edges);
                 if (sectionPolygonArea(footprint) > 0) {
@@ -154,7 +153,7 @@ std::expected<SectionReading, std::string> readSection(const MatterView& view, S
             }
         }
     }
-    resolveContacts(reading, area, contacts);
+    resolveContacts(reading, area, contacts, *view);
     return reading;
 }
 } // namespace derivean::world
