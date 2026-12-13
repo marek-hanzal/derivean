@@ -29,6 +29,14 @@ struct SurfaceStrainGeometry;
                                             std::span<const double> closingHeightsMeters,
                                             std::span<SurfaceStrain> output);
 
+// One signed lateral value per MantleEdge (first to second), no uplift. Use the same prepared
+// geometry and density. relativeVolume is the layer's volume per steradian divided by the top
+// layer's. Evaluate the tangent displacement at radiusMeters. With kg/s instead of kg, read
+// displacement, rotation and strain as rates (m/s, rad/s and 1/s). Only consume output on success.
+[[nodiscard]] bool reconstructLayerMotion(const SurfaceStrainGeometry& geometry,
+                                          std::span<const double> lateralKilograms, double relativeVolume,
+                                          double radiusMeters, std::span<SurfaceStrain> output);
+
 // Second side minus first for a unit tangent normal directed from first to second.
 // Subtract the common rotation (transport on the sphere and local spin) but retain differential uplift.
 [[nodiscard]] inline world::Vector3Double surfaceRelativeDisplacementMeters(const SurfaceStrain& strain,
