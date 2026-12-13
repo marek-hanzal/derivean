@@ -36,7 +36,7 @@ inline FaultMarker initialContact(const SurfaceStrainStencil& stencil, const Sur
 inline double differentialContraction(double changeKelvin, double otherChangeKelvin, double modulusPascals,
                                       double otherModulusPascals) {
     // One third of the volumetric Boussinesq coefficient. Compare with
-    // Lamur et al. (2018), Fig. 3, in docs/credits.md.
+    // Lamur et al. (2018), Fig. 4, in docs/credits.md.
     constexpr double linearExpansivityPerKelvin = 1.e-5;
     const auto total = modulusPascals + otherModulusPascals;
     return total > 0. ? linearExpansivityPerKelvin * (otherChangeKelvin - changeKelvin) * (otherModulusPascals / total)
