@@ -17,29 +17,14 @@ bool samePlane(const SectionContact& first, const SectionContact& second) {
     });
 }
 
-void removeRegion(std::vector<SectionPatch>& patches, double area, std::span<const SectionInequality> edges) {
+void extractRegion(std::vector<SectionPatch>& patches, std::vector<SectionPatch>& interior, double area,
+                   std::span<const SectionInequality> edges) {
     std::vector<SectionPatch> retained;
     retained.reserve(patches.size() + 1);
     for (auto& patch : patches) {
-        subtractSectionContact(retained, patch, area, edges);
+        splitSectionPatch(retained, interior, patch, area, edges);
     }
     patches.swap(retained);
-}
-
-std::vector<SectionInequality> boundaryOf(const SectionPolygon& polygon) {
-    // All clipping operations preserve the counterclockwise order of the unit square.
-    std::vector<SectionInequality> edges;
-    auto previous = polygon.back();
-    for (auto current : polygon) {
-        const double horizontal = previous.vertical - current.vertical;
-        const double vertical = current.horizontal - previous.horizontal;
-        if (horizontal != 0 || vertical != 0) {
-            edges.push_back(
-                {-horizontal * previous.horizontal - vertical * previous.vertical, horizontal, vertical, 0});
-        }
-        previous = current;
-    }
-    return edges;
 }
 
 void applyInterface(SectionReading& reading, double area, const SectionContact& selected,
@@ -53,28 +38,23 @@ void applyInterface(SectionReading& reading, double area, const SectionContact& 
     if (!(area * sectionPolygonArea(polygon) > 0)) {
         return;
     }
-    // A second nearby plane makes snapping ambiguous. Keep the actual
-    // intersection there, regardless of inventory order or requested side.
+    // Split both the original reading and the replacement on the same
+    // inequalities. Reconstructing edges from rounded polygon vertices can
+    // turn a short edge around and leave the original patch underneath.
+    std::vector<SectionPatch> original;
+    extractRegion(reading.patches, original, area, edges);
     std::vector<SectionPatch> replacements;
     appendSectionPatch(replacements, area, selected.point, std::move(polygon));
-    bool trimmed = false;
     for (const auto& other : surfaces) {
         if (&other != &selected && &other != &opposite && overlapping(selected, other) &&
             overlapping(opposite, other) && !samePlane(selected, other)) {
-            removeRegion(replacements, area, other.edges);
-            if (replacements.empty()) {
-                return;
-            }
-            trimmed = true;
+            // In an ambiguous region put back the true intersection once.
+            std::vector<SectionPatch> discarded;
+            extractRegion(replacements, discarded, area, other.edges);
+            extractRegion(original, reading.patches, area, other.edges);
         }
     }
-    if (!trimmed) {
-        removeRegion(reading.patches, area, edges);
-        reading.patches.push_back(std::move(replacements.front()));
-        return;
-    }
     for (auto& replacement : replacements) {
-        removeRegion(reading.patches, area, boundaryOf(replacement.polygon));
         reading.patches.push_back(std::move(replacement));
     }
 }

@@ -82,28 +82,28 @@ inline void appendSectionPatch(std::vector<SectionPatch>& patches, double area, 
     }
 }
 
-// Split a convex patch along the edges of a projected contact region. Each
-// exterior piece belongs to the first inequality that excludes it. Only the
-// interior is replaced, so every retained piece still has its original owner.
-inline void subtractSectionContact(std::vector<SectionPatch>& retained, SectionPatch& patch, double area,
-                                   std::span<const SectionInequality> edges) {
+// Each exterior piece belongs to the first inequality that excludes it.
+// The remaining interior keeps its owner until the caller resolves contact.
+inline void splitSectionPatch(std::vector<SectionPatch>& outside, std::vector<SectionPatch>& inside,
+                              SectionPatch& patch, double area, std::span<const SectionInequality> edges) {
     for (const auto& edge : edges) {
         if (std::ranges::all_of(patch.polygon, [&](SectionCoordinate vertex) {
                 return sectionValue(edge, vertex) <= 0;
             })) {
-            retained.push_back(std::move(patch));
+            outside.push_back(std::move(patch));
             return;
         }
     }
     auto remainder = std::move(patch.polygon);
     for (const auto& edge : edges) {
-        auto inside = clipSectionPolygon(remainder, edge);
-        if (inside.empty()) {
-            appendSectionPatch(retained, area, patch.point, std::move(remainder));
+        auto interior = clipSectionPolygon(remainder, edge);
+        if (interior.empty()) {
+            appendSectionPatch(outside, area, patch.point, std::move(remainder));
             return;
         }
-        appendSectionPatch(retained, area, patch.point, clipSectionPolygon(remainder, edge, false));
-        remainder = std::move(inside);
+        appendSectionPatch(outside, area, patch.point, clipSectionPolygon(remainder, edge, false));
+        remainder = std::move(interior);
     }
+    appendSectionPatch(inside, area, patch.point, std::move(remainder));
 }
 } // namespace derivean::world

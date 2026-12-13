@@ -98,6 +98,62 @@ void checkFreeSurface(int& failures) {
                                "reject invalid section windows and absent state");
 }
 
+void checkAdjacentFaces(int& failures) {
+    // Four pieces at the edge of a 12 by 12 partition. Rounding the inclined
+    // heights creates distinct nearly parallel faces that meet along an edge.
+    ControlPoints pieces;
+    ControlPoints band;
+    const auto lower = [](double) {
+        return -0.0625;
+    };
+    const auto contact = [](double) {
+        return 0.;
+    };
+    const auto upper = [](double) {
+        return 0.25;
+    };
+    const auto material = [](unsigned component) {
+        return [=](MaterialVolume extent) {
+            return MaterialPointInput{extent, {{component, 1}}, 0, {}};
+        };
+    };
+    appendLayer(band, 0, 1, lower, contact, material(1));
+    appendLayer(band, 0, 1, contact, upper, material(0));
+    for (int column : {0, 1}) {
+        for (int row : {10, 11}) {
+            for (auto piece : band) {
+                for (auto& corner : piece.extent.cornersMeters) {
+                    corner.coordinateX = (corner.coordinateX + column) / 12;
+                    corner.coordinateY = (corner.coordinateY + row) / 12;
+                    corner.coordinateZ =
+                        corner.coordinateZ > 0 ? 1 : 0.5 + 0.25 * corner.coordinateX + corner.coordinateZ;
+                }
+                piece.components.front().kilograms = 1000 * materialVolumeCubicMeters(piece.extent);
+                pieces.push_back(piece);
+            }
+        }
+    }
+    const double area = std::hypot(1., 0.25) / 144;
+    for (int iteration = 0; iteration < 2; ++iteration) {
+        MatterView view;
+        commitMatter(view, pieces, controlLayout).value();
+        for (bool positive : {false, true}) {
+            const auto full = readSection(view, {{0, 0, 0.5}, {1, 0, 0.25}, {0, 1, 0}, positive}).value();
+            requireSimulationNear(failures, "four adjacent pieces", componentArea(full, 0) + componentArea(full, 1),
+                                  4 * area, 1e-14, "m2");
+            for (int column : {0, 1}) {
+                for (int row : {10, 11}) {
+                    const auto tile =
+                        clipSection(full, {column / 12., row / 12.}, {(column + 1) / 12., (row + 1) / 12.}).value();
+                    requireSimulationNear(failures, "each shared piece counted once",
+                                          componentArea(tile, 0) + componentArea(tile, 1), area, 1e-14, "m2");
+                }
+            }
+        }
+        std::ranges::reverse(pieces);
+    }
+}
+
 void checkShallowSlope(int& failures) {
     for (const double rise : {0x1p-10, 0x1p-512, 0x1p-513, 0x1p-1000}) {
         ControlPoints points;
@@ -152,6 +208,7 @@ int runSectionInterfaceTests() {
     exposed.resize(30);
     checkBand(failures, exposed, true);
     checkFreeSurface(failures);
+    checkAdjacentFaces(failures);
     checkShallowSlope(failures);
     return failures;
 }
