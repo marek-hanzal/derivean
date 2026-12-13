@@ -1,4 +1,4 @@
-// 343 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
+// 483 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/AdvectFault.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
@@ -68,11 +68,13 @@ MantleFlow transport(int& failures, const PlanetMaterials& materials, SilicateCo
     const auto& exchange = workspace.plate.exchange;
     requireSimulationCondition(
         failures,
-        exchange.size() == opening.heightMeters.size() &&
+        flow.openingHeightsMeters == opening.heightMeters &&
+            flow.openingBasalDisplacementsMeters == opening.basalDisplacementsMeters &&
+            exchange.size() == opening.heightMeters.size() &&
             std::ranges::equal(exchange, flow.openingDynamicSupportMeters, {},
                                &SurfaceExchange::dynamicSupportMeters) &&
             std::ranges::equal(exchange, flow.openingUpperSupportMeters, {}, &SurfaceExchange::upperSupportMeters),
-        "The interval records both support readings directly from every opening column");
+        "The interval records both cuts and both support readings from every opening column");
     requireSimulationCondition(failures, balanced(opening, columns), "Mass and internal energy close in exact counts");
     requireSimulationCondition(failures, sameOpening(inputs, workspace),
                                "Keep opening contacts, heat, rates and resistances");
@@ -91,8 +93,9 @@ void checkRejection(int& failures, const PlanetMaterials& materials, const Silic
             !transportMantle(columns, materials, workspace.responses, workspace.rates,
                              workspace.upperResistancePascalsPerVolumeRate, seconds, workspace, nullptr) &&
                 columns.massCounts == opening.massCounts && columns.energyCounts == opening.energyCounts &&
-                columns.heightMeters == opening.heightMeters && columns.massKilograms == opening.massKilograms &&
-                sameOpening(inputs, workspace),
+                columns.heightMeters == opening.heightMeters &&
+                columns.basalDisplacementsMeters == opening.basalDisplacementsMeters &&
+                columns.massKilograms == opening.massKilograms && sameOpening(inputs, workspace),
             description);
         input = std::move(original);
     };
@@ -140,7 +143,9 @@ void checkDirection(int& failures, const PlanetState& state, const SilicateColum
     std::swap(markers.front(), markers.back());
     const auto reordered = sample();
     requireSimulationCondition(
-        failures, reordered.transfers == alongY.transfers && reordered.surfaceTransfers == alongY.surfaceTransfers,
+        failures,
+        reordered.transfers == alongY.transfers && reordered.surfaceTransfers == alongY.surfaceTransfers &&
+            reordered.basalTransfers == alongY.basalTransfers && reordered.sheetTransfers == alongY.sheetTransfers,
         "Material index alone cannot redirect any transfer");
     advectFault(markers.back(), {std::numbers::pi / 2., 0., 0.});
     const auto alongZ = sample();
@@ -189,50 +194,150 @@ double symmetricResistance(const MantleNetwork& network, const SilicateColumnSta
     const auto specificEnergy =
         world::specificEnergyJoulesPerKilogram(opening.energyCounts[stock], opening.massCounts[stock]);
     const auto thermal = silicateThermalState(specificEnergy, 0.).value();
-    const auto depth = radius - base + opening.heightMeters[center];
+    const auto depth = radius - base + opening.heightMeters[center] - opening.basalDisplacementsMeters[center];
     const auto strength = silicateStrength(thermal, density * gravity * depth / 2., 0.).value();
     const auto yieldViscosity = strength.shearStrengthPascals * mass / (2. * std::sqrt(3.) * std::abs(requested));
     const auto effective = 1. / (1. / viscosity + 1. / yieldViscosity);
     return 3. * effective * opening.massKilograms[stock] / (density * mass * mass);
 }
 
-void checkTransport(int& failures, const PlanetState& state, double height, double mobilityRatio, double loopMultiple) {
+struct WallResponse {
+    double surfaceRate;
+    double basalRate;
+    double referenceMobility;
+    double surfaceMobility;
+    double basalMobility;
+};
+
+WallResponse permeableWall(const MantleNetwork& network, const SilicateColumnState& opening) {
+    // All four neighbours remain molten even when the centre freezes. In the game's
+    // permeable limit only the surface-driven half-space mode can cross each wall.
+    // Eksinchol et al. (2019), Appendix A, (2) at z = -D gives speeds in ratio (1,p).
+    const double waveNumber = width / radius;
+    const double depth = waveNumber * (radius - referenceRadiiMeters[top]);
+    const double share = (1. + depth) * std::exp(-depth);
+    const double density = network.densityKilogramsPerCubicMeter;
+    const double basalDensity = network.basalDensityKilogramsPerCubicMeter;
+    const double surfaceWeight = density * network.gravityMetersPerSecondSquared;
+    const double basalWeight = (basalDensity - density) * network.basalGravityMetersPerSecondSquared;
+    // Project both hydrostatic loads (Hemingway & Matsuyama, §2.3) onto (1,p).
+    // A unit displacement changes b by p, so its stiffness carries p twice.
+    const double pressure =
+        surfaceWeight * opening.heightMeters[center] + share * basalWeight * opening.basalDisplacementsMeters[center];
+    const double stiffness = surfaceWeight + share * share * basalWeight;
+    // Crameri et al. (2012), (9–11, 23). One of two aligned walls relaxes half
+    // the cosine. This interval is viscous and below the per-wall 1/16 bound.
+    const double relaxation = 2. * viscosity * waveNumber / stiffness;
+    const double fraction = -0.5 * std::expm1(-seconds / relaxation);
+    if (fraction >= 1. / 16. || relaxation <= 1. / std::sqrt(network.gravityMetersPerSecondSquared * waveNumber)) {
+        throw std::runtime_error("Wall reference requires uncapped viscous relaxation");
+    }
+    // Wall half arc atan(sin(a)), normal centre separation 2 sin(a).
+    const double spacing = std::numbers::pi / (2. * waveNumber);
+    const double area = spacing * spacing * halfArc() / std::sin(halfAngle);
+    const double response = area * fraction / (seconds * stiffness);
+    // Upper stock follows h - b, lower stock follows b. A potential on the upper
+    // stock adds opposite pressures on the cuts, so its projection is rho (1-p)
+    // per J/kg. A surface head alone applies rho per J/kg.
+    const double upper = density * (1. - share);
+    const double lower = basalDensity * share;
+    // Prescribe the same loop and resistance as the single-load experiment.
+    // Use the homogeneous half-space timescale only to set these inputs, so
+    // changing the basal load leaves the imposed circulation alone.
+    const double referenceTime = 2. * viscosity * waveNumber / surfaceWeight;
+    const double referenceMobility =
+        -0.5 * upper * area * std::expm1(-seconds / referenceTime) / (seconds * network.gravityMetersPerSecondSquared);
+    return {upper * response * pressure, lower * response * pressure, referenceMobility, upper * response * upper,
+            lower * response * upper};
+}
+
+SilicateColumnState loadedColumns(const PlanetState& state, double height, double basalVolumePerArea) {
+    const auto& grid = *state.grid;
+    const auto& network = *state.materials->network;
+    SilicateColumnState opening;
+    if (!readSilicateColumns(state, opening)) {
+        throw std::runtime_error("Missing surface mass");
+    }
+    // Exchange equal counts with a distant column. Hold the total volume
+    // perturbation fixed while repartitioning it between the two stocks.
+    const auto loadLayer = [&](unsigned layer, double volumePerArea, double layerDensity) {
+        world::QuantityCount offset{};
+        if (!world::quantizeMass(volumePerArea * layerDensity * grid.cellAreasSquareMeters[center], offset)) {
+            throw std::runtime_error("Unrepresentable load");
+        }
+        opening.massCounts[layer * grid.totalCellCount + center] += offset;
+        opening.massCounts[(layer + 1) * grid.totalCellCount - 1] -= offset;
+    };
+    loadLayer(top, height - basalVolumePerArea, network.densityKilogramsPerCubicMeter);
+    loadLayer(top - 1, basalVolumePerArea, network.basalDensityKilogramsPerCubicMeter);
+    if (!restoreSurfaceColumns(*state.materials, opening)) {
+        throw std::runtime_error("Invalid surface perturbation");
+    }
+    return opening;
+}
+
+struct AdmittedMass {
+    world::QuantityCount surface;
+    world::QuantityCount basal;
+    world::QuantityCount returnLeg;
+};
+
+AdmittedMass checkAdmission(int& failures, const MantleNetwork& network, const SilicateColumnState& opening,
+                            const SilicateColumnState& closing, const MantleFlow& flow) {
+    const auto edges = network.edges.size();
+    const auto wall = network.edgeBySide[center][1];
+    const auto loop = (top - 1) * edges + wall;
+    const auto acceptedSurface = flow.surfaceTransfers.at(wall) - flow.sheetTransfers.at(wall);
+    const auto acceptedBasal = flow.basalTransfers.at(wall) + flow.sheetTransfers.at(wall);
+    const auto lower = flow.transfers.at(loop).mass - acceptedBasal;
+    if (currentTest.verbose) {
+        const auto rate = [](world::QuantityCount mass) {
+            return world::massKilograms({.mass = mass}) / seconds;
+        };
+        std::printf("Admitted upper %.12g, basal %.12g, loop %.12g kg/s, closing surface %.12g m, base %.12g m\n",
+                    rate(acceptedSurface), rate(acceptedBasal), rate(-lower), closing.heightMeters[center],
+                    closing.basalDisplacementsMeters[center]);
+    }
+    requireSimulationCondition(failures, flow.transfers.at(loop + edges).mass == acceptedSurface - lower,
+                               "Accepted circulation and its return leg cancel in exact counts");
+    world::QuantityCount upperLoss{}, basalLoss{};
+    bool permeable = true;
+    for (auto edge : network.edgeBySide[center]) {
+        permeable = permeable && flow.sheetTransfers.at(edge) == 0;
+        const int outward = network.edges[edge].first == center ? 1 : -1;
+        upperLoss += outward * flow.surfaceTransfers.at(edge);
+        basalLoss += outward * flow.basalTransfers.at(edge);
+    }
+    requireSimulationCondition(failures, permeable, "No wall to a molten neighbour retains a sheet");
+    const auto stock = opening.massCounts.size() - opening.heightMeters.size() + center;
+    const auto basalStock = stock - opening.heightMeters.size();
+    requireSimulationCondition(failures,
+                               opening.massCounts[stock] - closing.massCounts[stock] == upperLoss &&
+                                   opening.massCounts[basalStock] - closing.massCounts[basalStock] == basalLoss,
+                               "Each central stock loses exactly the signed sum of its four wall transfers");
+    return {acceptedSurface, acceptedBasal, lower};
+}
+
+enum class ReversedFlow { Circulation, Neither, FreeSurface };
+
+void checkTransport(int& failures, const PlanetState& state, double height, double mobilityRatio, double loopMultiple,
+                    ReversedFlow reversed, double basalVolumePerArea = 0.) {
     const auto& grid = *state.grid;
     const auto& network = *state.materials->network;
     const auto edges = network.edges.size();
     const auto density = network.densityKilogramsPerCubicMeter;
-    const auto gravity = network.gravityMetersPerSecondSquared;
     const auto stock = top * grid.totalCellCount + center;
     const auto wall = network.edgeBySide[center][1];
     const auto loop = (top - 1) * edges + wall;
-    SilicateColumnState opening;
-    world::QuantityCount offset{};
-    if (!readSilicateColumns(state, opening) ||
-        !world::quantizeMass(height * density * grid.cellAreasSquareMeters[center], offset)) {
-        throw std::runtime_error("Missing surface mass");
-    }
-    opening.massCounts[stock] += offset;
-    opening.massCounts.back() -= offset;
-    if (!restoreSurfaceColumns(*state.materials, opening)) {
-        throw std::runtime_error("Invalid surface perturbation");
-    }
-
-    // Uniform prescribed viscosity and zero body force isolate the two mobilities.
-    // Crameri et al. (2012), equations 9–11 and 23. At the panel centre the wall
-    // half arc is atan(sin(a)), and the two centres lie sin(a) from the wall.
-    const double wavelength = 2. * std::numbers::pi * radius / width;
-    const double relaxation = 4. * std::numbers::pi * viscosity / (density * gravity * wavelength);
-    // For incompressible flow the upper-layer lateral share equals
-    // one minus the remaining vertical motion at its base.
-    const double depth = 2. * std::numbers::pi * (radius - referenceRadiiMeters[top]) / wavelength;
-    const double upperShare = 1. - (1. + depth) * std::exp(-depth);
-    const double surfaceMobility = -upperShare * std::expm1(-seconds / relaxation) * density * wavelength * wavelength *
-                                   halfArc() / (32. * seconds * gravity * std::sin(halfAngle));
-    const double loopMobility = mobilityRatio * surfaceMobility;
-    const double surfaceRate = gravity * opening.heightMeters[center] * surfaceMobility;
-    const double loopRate = surfaceRate * loopMultiple;
+    auto opening = loadedColumns(state, height, basalVolumePerArea);
+    const auto [surfaceRate, basalRate, referenceMobility, surfaceMobility, basalMobility] =
+        permeableWall(network, opening);
+    const double loopMobility = mobilityRatio * referenceMobility;
+    const double loopRate =
+        network.gravityMetersPerSecondSquared * opening.heightMeters[center] * referenceMobility * loopMultiple;
     MantleWorkspace workspace;
-    workspace.responses.assign(opening.massCounts.size(), {density, 0., viscosity});
+    workspace.responses.resize(top * grid.totalCellCount, {network.basalDensityKilogramsPerCubicMeter, 0., viscosity});
+    workspace.responses.resize(opening.massCounts.size(), {density, 0., viscosity});
     workspace.rates.resize(top * edges);
     workspace.upperResistancePascalsPerVolumeRate.assign(edges, density * density / loopMobility);
     workspace.faults.state.markers.resize(grid.totalCellCount);
@@ -254,9 +359,12 @@ void checkTransport(int& failures, const PlanetState& state, double height, doub
     request(seconds);
     requireSimulationCondition(failures, workspace.plate.coupledRates == workspace.rates,
                                "Melt leaves every loop unchanged");
-    // Allow binary64 roundoff in the two independent arc and separation calculations.
-    requireSimulationNear(failures, "Melt under the same pressure head", workspace.surfaceKilograms[wall] / seconds,
-                          surfaceRate, 1.e-14 * std::abs(surfaceRate), "kg/s");
+    // Allow binary64 roundoff in the independent geometry and mode projection.
+    requireSimulationNear(failures, "Melt under both pressures, upper stock",
+                          workspace.surfaceKilograms[wall] / seconds, surfaceRate, 1.e-14 * std::abs(surfaceRate),
+                          "kg/s");
+    requireSimulationNear(failures, "Melt under both pressures, lower stock", workspace.basalKilograms[wall] / seconds,
+                          basalRate, 1.e-14 * std::abs(basalRate), "kg/s");
 
     if (!world::quantizeHeat(1.2e6 * opening.massKilograms[stock], opening.energyCounts[stock])) {
         throw std::runtime_error("Cold stock energy outside the counting range");
@@ -265,57 +373,84 @@ void checkTransport(int& failures, const PlanetState& state, double height, doub
         world::specificEnergyJoulesPerKilogram(opening.energyCounts[stock], opening.massCounts[stock]);
     request(seconds);
 
+    requireSimulationNear(failures, "Upper mobility under opposite pressures", workspace.plate.mobility[wall],
+                          surfaceMobility, 1.e-14 * surfaceMobility, "kg s/m²");
+    requireSimulationNear(failures, "Basal mobility under opposite pressures", workspace.plate.basalMobility[wall],
+                          basalMobility, 1.e-14 * basalMobility, "kg s/m²");
     const double requested = surfaceRate + loopRate;
     const auto resistance = symmetricResistance(network, opening, requested);
     const double potential = -requested / (1. / resistance + surfaceMobility + loopMobility);
     const double surface = workspace.surfaceKilograms[wall] / seconds;
+    const double basal = workspace.basalKilograms[wall] / seconds;
     const double circulation = workspace.plate.coupledRates[loop] * density;
     const double freeRequest = surfaceRate + surfaceMobility * potential;
-    // At a local extremum a reversed free flow has no height budget. Recover the
-    // raw balance from the total correction before checking both outgoing requests.
-    const bool limited = freeRequest * surfaceRate < 0.;
+    const double basalRequest = basalRate + basalMobility * potential;
+    // The local bound applies to the upper stock after the coupled reaction.
+    // The gross exchange records the actual demand before this bound.
+    const bool limited = reversed == ReversedFlow::FreeSurface;
     const double correction = workspace.plate.correctionKilogramsPerSecond[wall];
     const double residual = correction + (surfaceMobility + loopMobility) * resistance * (requested + correction);
     // Solver target per symmetry-equivalent wall plus 0.1% for independent geometry and arithmetic.
     const auto tolerance = 1.001e-8 * std::abs(potential) * (surfaceMobility + loopMobility);
     if (currentTest.verbose) {
-        std::printf("Head %.9g m, mobility ratio %.9g, surface %.12g -> %.12g, loop %.12g -> %.12g kg/s\n",
-                    opening.heightMeters[center], mobilityRatio, surfaceRate, surface, loopRate, circulation);
+        std::printf("Surface %.9g m, base %.9g m, loop/reference mobility %.9g, upper %.12g -> %.12g, "
+                    "basal %.12g -> %.12g, loop %.12g -> %.12g kg/s\n",
+                    opening.heightMeters[center], opening.basalDisplacementsMeters[center], mobilityRatio, surfaceRate,
+                    surface, basalRate, basal, loopRate, circulation);
     }
     requireSimulationNear(failures, "Free demand before the height limit", requested + correction - circulation,
                           freeRequest, tolerance, "kg/s");
+    const auto& exchange = workspace.plate.exchange[center];
+    requireSimulationNear(failures, "Signed upper demand over four walls",
+                          (exchange.outgoingKilograms - exchange.incomingKilograms) / (4. * seconds), freeRequest,
+                          tolerance, "kg/s");
     requireSimulationNear(failures, "Free surface before admission", surface, limited ? 0. : freeRequest, tolerance,
                           "kg/s");
+    requireSimulationNear(failures, "Basal reaction before admission", basal, basalRequest,
+                          1.001e-8 * std::abs(potential) * basalMobility, "kg/s");
     requireSimulationNear(failures, "Circulation before admission", circulation, loopRate + loopMobility * potential,
                           tolerance, "kg/s");
     requireSimulationNear(failures, "Independent wall balance", residual, 0., tolerance, "kg/s");
 
     const auto inputs = workspace;
     request(seconds / 2.);
-    requireSimulationCondition(failures,
-                               sameOpening(inputs, workspace) &&
-                                   workspace.plate.coupledRates[loop] != inputs.plate.coupledRates[loop] &&
-                                   workspace.surfaceKilograms != inputs.surfaceKilograms,
-                               "A shorter request changes the mass demand without advancing the opening state");
+    requireSimulationCondition(
+        failures,
+        sameOpening(inputs, workspace) && workspace.plate.coupledRates[loop] != inputs.plate.coupledRates[loop] &&
+            workspace.surfaceKilograms != inputs.surfaceKilograms && workspace.basalKilograms != inputs.basalKilograms,
+        "A shorter request changes the mass demand without advancing the opening state");
     auto closing = opening;
     const auto flow = transport(failures, *state.materials, closing, workspace);
     requireSimulationCondition(failures,
                                workspace.surfaceKilograms == inputs.surfaceKilograms &&
+                                   workspace.basalKilograms == inputs.basalKilograms &&
                                    workspace.plate.coupledRates == inputs.plate.coupledRates,
-                               "Replaying the full duration recovers both opening requests exactly");
-    const auto lower = flow.transfers.at(loop).mass - flow.basalTransfers.at(wall) - flow.sheetTransfers.at(wall);
-    const auto acceptedSurface = flow.surfaceTransfers.at(wall) - flow.sheetTransfers.at(wall);
-    requireSimulationCondition(failures, flow.transfers.at(loop + edges).mass == acceptedSurface - lower,
-                               "Accepted circulation and its return leg cancel in exact counts");
+                               "Replaying the full duration recovers all three opening requests exactly");
+    const auto [acceptedSurface, acceptedBasal, returnLeg] = checkAdmission(failures, network, opening, closing, flow);
+    requireSimulationCondition(failures, basalRequest > 0. ? acceptedBasal > 0 : acceptedBasal < 0,
+                               "Admission preserves the direction of the basal reaction");
     if (limited) {
-        requireSimulationCondition(failures, freeRequest > 0. && acceptedSurface == 0 && lower > 0,
-                                   "The stronger inward loop reverses the free demand, which cannot drain the trough");
-    } else {
         requireSimulationCondition(
             failures,
-            circulation * loopRate < 0. && surface * surfaceRate > 0. &&
-                (height > 0. ? lower > 0 && acceptedSurface > 0 : lower < 0 && acceptedSurface < 0),
-            "Only circulation reverses under the stronger free demand");
+            freeRequest > 0. && surfaceRate < 0. && surface == 0. && acceptedSurface == 0 && returnLeg > 0 &&
+                closing.massCounts[stock] == opening.massCounts[stock],
+            "The stronger inward loop reverses the free demand, which cannot drain the upper stock");
+    } else {
+        const bool reverseLoop = reversed == ReversedFlow::Circulation;
+        requireSimulationCondition(
+            failures, surface * surfaceRate > 0. && (surfaceRate > 0. ? acceptedSurface > 0 : acceptedSurface < 0),
+            "The admitted upper stock follows the projected load");
+        requireSimulationCondition(failures,
+                                   (reverseLoop ? circulation * loopRate < 0. : circulation * loopRate > 0.) &&
+                                       (circulation < 0. ? returnLeg > 0 : returnLeg < 0),
+                                   reverseLoop ? "Only circulation reverses under the stronger free demand"
+                                               : "Both demands keep their original sign");
+    }
+    if (basalVolumePerArea > 0.) {
+        requireSimulationCondition(failures,
+                                   opening.heightMeters[center] < 0. && opening.basalDisplacementsMeters[center] > 0. &&
+                                       loopRate < 0. && acceptedSurface > 0 && acceptedBasal > 0,
+                                   "Raising the base drives both stocks outward against the same inward circulation");
     }
     if (height > 0.) {
         checkDirection(failures, state, opening, closing, workspace);
@@ -332,11 +467,16 @@ int runPlateTransportTests() {
     const auto profile = planet::deriveHydrostaticProfile(inventory);
     state.materials = planet::buildPlanetMaterials(std::move(inventory), profile);
     if (!state.materials) {
-        throw std::runtime_error("Cannot prepare the seven-wide mantle");
+        throw std::runtime_error("Cannot prepare the four-wall mantle experiment");
     }
-    checkTransport(failures, state, 5000., 1. / 3., 0.02);
-    checkTransport(failures, state, -25., 3., 0.02);
-    checkTransport(failures, state, -25., 3., 30.);
+    checkTransport(failures, state, 5000., 1. / 3., 0.02, ReversedFlow::Circulation);
+    checkTransport(failures, state, -25., 3., 0.02, ReversedFlow::Circulation);
+    // The projected membrane mobility is smaller than the reference mobility.
+    // Bracket reversal of the upper demand while keeping the same depression.
+    checkTransport(failures, state, -25., 3., 30., ReversedFlow::Neither);
+    checkTransport(failures, state, -25., 3., 100., ReversedFlow::FreeSurface);
+    // A raised base outweighs the same negative surface head.
+    checkTransport(failures, state, -25., 3., 0.02, ReversedFlow::Neither, 2000.);
     return failures;
 }
 
