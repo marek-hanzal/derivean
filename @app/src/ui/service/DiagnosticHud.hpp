@@ -13,7 +13,11 @@ namespace derivean::application::ui {
 
 class DiagnosticHud final : public Rml::EventListener {
   public:
-    DiagnosticHud() = default;
+    explicit DiagnosticHud(
+        InterfaceRenderBackend::TransferBufferMapper& mapTransferBuffer = SDL_MapGPUTransferBuffer) noexcept
+        : renderBackend_(mapTransferBuffer) {
+    }
+
     ~DiagnosticHud() override;
     DiagnosticHud(const DiagnosticHud&) = delete;
     DiagnosticHud& operator=(const DiagnosticHud&) = delete;

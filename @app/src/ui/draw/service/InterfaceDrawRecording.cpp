@@ -60,10 +60,10 @@ void InterfaceRenderBackend::SetTransform(const Rml::Matrix4f* transform) {
     activeProjectionMatrix_ *= elementTransform;
 }
 
-void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer,
+bool InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer,
                                                 SDL_GPUTexture* colorTargetTexture) {
     if (gpuDevice_ == nullptr || commandBuffer == nullptr || colorTargetTexture == nullptr) {
-        return;
+        return false;
     }
 
     uploadBatchRecorded_ = recordPendingUploads(commandBuffer);
@@ -76,7 +76,7 @@ void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuf
 
         SDL_GPURenderPass* renderPass = SDL_BeginGPURenderPass(commandBuffer, &colorTarget, 1U, nullptr);
         if (renderPass == nullptr) {
-            return;
+            return false;
         }
         SDL_BindGPUGraphicsPipeline(renderPass, interfacePipeline_);
 
@@ -111,7 +111,9 @@ void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuf
             SDL_DrawGPUIndexedPrimitives(renderPass, drawCommand.indexCount, 1U, 0U, 0, 0U);
         }
         SDL_EndGPURenderPass(renderPass);
+        return uploadBatchRecorded_ || (pendingBufferBytes_.empty() && pendingTextureBytes_.empty());
     }
+    return false;
 }
 
 } // namespace derivean::application::ui

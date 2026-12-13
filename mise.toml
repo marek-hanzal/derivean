@@ -107,10 +107,13 @@ for database in databases:
     with open(os.path.join(database, "compile_commands.json"), encoding="utf-8") as handle:
         for entry in json.load(handle):
             full_path = os.path.normpath(os.path.join(entry["directory"], entry["file"]))
-            if f"{os.sep}.out{os.sep}" in full_path or full_path in seen:
+            if os.path.relpath(full_path).split(os.sep, 1)[0] == ".out" or full_path in seen:
                 continue
             seen.add(full_path)
             jobs.append((database, full_path))
+
+if not jobs:
+    sys.exit("No source files found in compile databases.")
 
 def check_unit(job):
     database, full_path = job

@@ -63,6 +63,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         return 1;
     }
     std::fprintf(stderr, "[desktop] No planet available. This build has no planetary simulation.\n");
+    bool redraw = window != nullptr;
     const McpTools tools{
         .readState =
             [&] {
@@ -71,36 +72,48 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                                       {"inspectorVisible", desktop ? desktop->inspectorVisible() : inspect}};
             },
         .screenshot = [&]() -> nlohmann::json {
+            if (redraw) {
+                return nullptr;
+            }
             if (!window) {
                 if (!graphics &&
                     ((!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_InitSubSystem(SDL_INIT_VIDEO)) || !initializeGraphics())) {
                     return nullptr;
                 }
-                if (!drawDesktop(*graphics, *desktop, &frame)) {
+                if (drawDesktop(*graphics, *desktop, &frame) != DesktopFrameResult::Complete) {
                     return nullptr;
                 }
             }
             return connection->capture(frame);
         }};
 
+    // The status screen has no animation or clock. Poll local control even when there is nothing to present.
     while (!stopRequested.load(std::memory_order_relaxed)) {
         if (desktop) {
             SDL_Event event{};
             while (events.poll(event)) {
                 desktop->handleEvent(event);
+                redraw = window != nullptr;
             }
             if (!desktop->running()) {
                 break;
             }
         }
-        if (window && !drawDesktop(*graphics, *desktop, connection ? &frame : nullptr)) {
-            std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
-            return 1;
+        if (redraw && !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))) {
+            const auto outcome = drawDesktop(*graphics, *desktop, connection ? &frame : nullptr);
+            if (outcome == DesktopFrameResult::Failed) {
+                std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
+                return 1;
+            }
+            redraw = outcome == DesktopFrameResult::Retry;
         }
         if (connection) {
             connection->poll(tools);
         }
-        if (!window) {
+        if (window) {
+            // A null event leaves the first input in the queue for DesktopEventQueue.
+            SDL_WaitEventTimeout(nullptr, connection || redraw ? 5 : 100);
+        } else {
             SDL_Delay(5);
         }
     }

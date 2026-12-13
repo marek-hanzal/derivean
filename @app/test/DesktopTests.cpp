@@ -1,6 +1,6 @@
 #include "GpuContractTests.hpp"
 
-#include "frame-capture/service/PresentedFrame.hpp"
+#include "desktop/fn/DrawDesktop.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -9,6 +9,51 @@
 
 namespace derivean::application::test {
 namespace {
+
+thread_local bool failFirstUpload = true;
+
+void* SDLCALL mapDesktopTransfer(SDL_GPUDevice* device, SDL_GPUTransferBuffer* transfer, bool cycle) {
+    if (failFirstUpload) {
+        failFirstUpload = false;
+        SDL_SetError("Injected first desktop upload failure");
+        return nullptr;
+    }
+    return SDL_MapGPUTransferBuffer(device, transfer, cycle);
+}
+
+bool checkCaptureRecovery() {
+    render::device::GraphicsDevice graphics;
+    PresentedFrame frame;
+    ui::DiagnosticHud desktop(mapDesktopTransfer);
+    if (!graphics.initialize(nullptr) || !desktop.initialize(graphics, 640, 380, 1.0f, true, true)) {
+        return false;
+    }
+    failFirstUpload = true;
+    const auto first = drawDesktop(graphics, desktop, &frame);
+    if (failFirstUpload || first != DesktopFrameResult::Retry || frame.identity() || frame.download()) {
+        std::fprintf(stderr, "A failed first upload must not publish a screenshot (published=%d).\n",
+                     frame.identity().has_value());
+        return false;
+    }
+    if (drawDesktop(graphics, desktop, &frame) != DesktopFrameResult::Complete || !frame.identity() ||
+        !frame.identity()->inspectorVisible) {
+        return false;
+    }
+    const auto image = frame.download();
+    if (!image) {
+        return false;
+    }
+    // A successful retry must contain visible interface pixels above the dark background.
+    for (int row = 0; row < image->h; ++row) {
+        const auto* pixels = static_cast<const std::uint8_t*>(image->pixels) + row * image->pitch;
+        for (int column = 0; column < image->w; ++column) {
+            if (pixels[column * 3] > 128) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 bool checkDepthResize(render::device::GraphicsDevice& graphics) {
     auto* original = graphics.prepareDepthTarget(640, 380);
@@ -118,7 +163,9 @@ bool verifyDesktop(render::device::GraphicsDevice& graphics) {
     const bool depth = checkDepthResize(graphics);
     std::printf("Resize queue %d, inspector click, key repeat and Escape %d, depth recovery %d\n", ordered, controls,
                 depth);
-    return ordered && controls && depth;
+    const bool recovered = checkCaptureRecovery();
+    std::printf("First upload failure and complete capture retry %d\n", recovered);
+    return ordered && controls && depth && recovered;
 }
 
 } // namespace derivean::application::test

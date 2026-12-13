@@ -84,12 +84,6 @@ void GraphicsDevice::shutdown() noexcept {
     SDL_WaitForGPUIdle(gpuDevice_);
     {
         std::scoped_lock lock(pipelineCacheMutex_);
-        for (const auto& [cacheKey, computePipeline] : computePipelineCache_) {
-            if (computePipeline != nullptr) {
-                SDL_ReleaseGPUComputePipeline(gpuDevice_, computePipeline);
-            }
-        }
-        computePipelineCache_.clear();
         for (const auto& [cacheKey, graphicsPipeline] : graphicsPipelineCache_) {
             if (graphicsPipeline != nullptr) {
                 SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, graphicsPipeline);
@@ -151,32 +145,6 @@ SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecificatio
     return createEmbeddedGraphicsShader(gpuDevice_, specification);
 }
 
-SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
-    const ComputePipelineSpecification& specification) const {
-    return createEmbeddedGpuComputePipeline(gpuDevice_, specification);
-}
-
-SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
-    const ComputePipelineSpecification& specification) const {
-    if (gpuDevice_ == nullptr) {
-        return nullptr;
-    }
-    const std::string cacheKey =
-        std::string(specification.resourcePath) + "|" + std::to_string(specification.readOnlyStorageBufferCount) + "," +
-        std::to_string(specification.readWriteStorageBufferCount) + "," +
-        std::to_string(specification.uniformBufferCount) + "," + std::to_string(specification.samplerCount) + "|" +
-        std::to_string(specification.threadCountX) + "x" + std::to_string(specification.threadCountY) + "x" +
-        std::to_string(specification.threadCountZ);
-    return acquireCachedDevicePipeline(
-        pipelineCacheMutex_, computePipelineCache_, cacheKey,
-        [&] {
-            return createEmbeddedComputePipeline(specification);
-        },
-        [&](SDL_GPUComputePipeline* pipeline) {
-            SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline);
-        });
-}
-
 SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
     std::string_view cacheName, SDL_GPUTextureFormat colorFormat,
     const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder) const {
@@ -192,12 +160,6 @@ SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
         [&](SDL_GPUGraphicsPipeline* pipeline) {
             SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, pipeline);
         });
-}
-
-SDL_GPUBuffer* GraphicsDevice::createInitializedStorageBuffer(SDL_GPUBufferUsageFlags usageFlags,
-                                                              const void* initialDataPointer,
-                                                              std::uint32_t byteCount) const {
-    return uploadInitializedStorageBuffer(gpuDevice_, usageFlags, initialDataPointer, byteCount);
 }
 
 SDL_GPUTexture* GraphicsDevice::createTextureRgba8(const std::uint8_t* pixelData, std::uint32_t widthPixels,

@@ -87,9 +87,10 @@ The [previous implementation and its sources](https://github.com/marek-hanzal/de
   - Factory lifecycle and type registration in `@engine/src/jolt/service/JoltLibrary.hpp`.
 - **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. https://libsdl.org/
   - Display scale, High-DPI, event filtering (`SDL_events.c`, `SDL_windowevents.c`), swapchain acquisition, and deferred GPU resource release (`SDL_SubmitGPUCommandBufferAndAcquireFence`, `SDL_QueryGPUFence`, `SDL_DownloadFromGPUBuffer`, `SDL_UploadToGPUTexture`, `SDL_MapGPUTransferBuffer`).
-  - [SDL 3.4.22 GPU device driver](https://wiki.libsdl.org/SDL3/SDL_GetGPUDeviceDriver) supplies the inspector's backend name.
+  - [SDL 3.4.22 GPU device driver](https://wiki.libsdl.org/SDL3/SDL_GetGPUDeviceDriver) supplies the inspector's backend name. [Event waiting](https://wiki.libsdl.org/SDL3/SDL_WaitEventTimeout) keeps input queued while the idle window waits for work.
 - **Shader Slang** (`slangc`, Apache-2.0 with LLVM Exception) — Build-time compilation of `.slang` shaders to Metal libraries and DXIL. https://shader-slang.org/
 - **Apple Inc.** [Building a shader library by precompiling source files](https://developer.apple.com/documentation/metal/building-a-shader-library-by-precompiling-source-files) — Precompiled Metal library generation embedded directly in binary memory.
+- **The FreeType Project (2025).** [FreeType 2.14.1](https://freetype.org/). RmlUi uses the static library to rasterize embedded fonts.
 - **RmlUi** (MIT License) — Embedded HTML/CSS-style C++ diagnostic HUD. [Documentation](https://mikke89.github.io/RmlUiDoc/).
 - **GLM** (MIT License) — Graphics vector and matrix math. https://github.com/g-truc/glm
 - **Inter** (Rasmus Andersson, SIL OFL 1.1) and **JetBrains Mono** (JetBrains, SIL OFL 1.1) — Embedded HUD typefaces.

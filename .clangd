@@ -1,2 +1,7 @@
 CompileFlags:
   CompilationDatabase: .out/clangd/app
+---
+If:
+  PathMatch: '@(simulation|world)/.*'
+CompileFlags:
+  CompilationDatabase: .out/clangd/simulation

@@ -171,6 +171,9 @@ void DiagnosticHud::handleEvent(const SDL_Event& event) {
             }
         }
         break;
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        context_->ProcessMouseLeave();
+        break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         context_->ProcessMouseMove(-1, -1, 0);
         context_->ProcessMouseButtonUp(0, 0);
@@ -189,8 +192,7 @@ bool DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commands, SDL_GPUTexture
     if (!context_->Render()) {
         return false;
     }
-    renderBackend_.uploadAndDrawFrame(commands, target);
-    return true;
+    return renderBackend_.uploadAndDrawFrame(commands, target);
 }
 
 void DiagnosticHud::finishFrameSubmission(bool wasSubmitted) noexcept {

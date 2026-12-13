@@ -42,31 +42,6 @@ template <typename CopyCallback>
 
 } // namespace
 
-SDL_GPUBuffer* uploadInitializedStorageBuffer(SDL_GPUDevice* gpuDevice, SDL_GPUBufferUsageFlags usageFlags,
-                                              const void* initialDataPointer, std::uint32_t byteCount) noexcept {
-    if (gpuDevice == nullptr || byteCount == 0U) {
-        return nullptr;
-    }
-    const SDL_GPUBufferCreateInfo bufferInformation{usageFlags, byteCount, 0U};
-    SDL_GPUBuffer* gpuBuffer = SDL_CreateGPUBuffer(gpuDevice, &bufferInformation);
-    if (gpuBuffer == nullptr || initialDataPointer == nullptr) {
-        return gpuBuffer;
-    }
-
-    const bool uploaded =
-        submitOneShotStagingUpload(gpuDevice, initialDataPointer, byteCount,
-                                   [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* stagingBuffer) noexcept {
-                                       const SDL_GPUTransferBufferLocation source{stagingBuffer, 0U};
-                                       const SDL_GPUBufferRegion destination{gpuBuffer, 0U, byteCount};
-                                       SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
-                                   });
-    if (!uploaded) {
-        SDL_ReleaseGPUBuffer(gpuDevice, gpuBuffer);
-        return nullptr;
-    }
-    return gpuBuffer;
-}
-
 SDL_GPUTexture* uploadTextureRgba8(SDL_GPUDevice* gpuDevice, const std::uint8_t* pixelData, std::uint32_t widthPixels,
                                    std::uint32_t heightPixels) noexcept {
     if (gpuDevice == nullptr || pixelData == nullptr || widthPixels == 0U || heightPixels == 0U) {

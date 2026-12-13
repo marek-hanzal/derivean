@@ -123,7 +123,7 @@ target("derivean-gpu-tests")
     set_warnings("all", "extra")
     add_rules("embed-application-resources")
     add_files("test/**.cpp", "src/ui/**.cpp", "src/input/**.cpp",
-        "src/frame-capture/service/PresentedFrame.cpp")
+        "src/frame-capture/service/PresentedFrame.cpp", "src/desktop/fn/DrawDesktop.cpp")
     add_includedirs("src", "test")
     add_deps("derivean-engine", "derivean-render")
     add_packages("libsdl3", "rmlui")

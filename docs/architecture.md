@@ -6,7 +6,7 @@ DeRivean is a desktop voxel game. [V5 #463](https://github.com/marek-hanzal/deri
 
 `@app/src/main.cpp` validates arguments before starting local control or opening a window. The application currently has no planet. There is no seed input, simulation worker, save format, map, collision surface, planetary clock or CPU world query. Both checkpoint options fail before any file access. No input, shader or camera provides a substitute world.
 
-`runDesktop` owns the event loop. The status screen reports the missing simulation. Click the inspector button or press **I** to show the graphics driver and whether the local listener is enabled. Click Quit, press **Esc** or close the window to exit. The inspector starts open with `--inspect`. Both window modes use the same process, input and rendering path.
+`runDesktop` owns the event loop. The status screen reports the missing simulation. Click the inspector button or press **I** to show the graphics driver and whether the local listener is enabled. Click Quit, press **Esc** or close the window to exit. The inspector starts open with `--inspect`. Both window modes use the same process, input and rendering path. The static window redraws on events and retries incomplete frames. Local control stays responsive between redraws.
 
 ## Module ownership
 
@@ -34,7 +34,7 @@ For other stdio hosts, `python3 @app/tools/mcp_bridge.py --list` lists paths and
 - `game_get_state` reports `worldAvailable: false`, `headless` and `inspectorVisible`. In headless mode the last field selects the interface shown on capture.
 - `game_screenshot` returns the absolute local PNG `path`, pixel `width` and `height`, and the submitted frame's `inspectorVisible`. Open the file before reading state. The private directory retains the last eight images until exit. A worker saves a temporary PNG and renames it before replying. Pixels stay local.
 
-Windowed capture retains the submitted interface target and blits it to the write-only swapchain. Headless capture renders at 1440 × 900 on demand without interactive controls. The desktop uses the drawable size and window density to size RmlUi and convert pointer input. The [SDL3](credits.md#third-party-libraries--fonts) event queue preserves logical and drawable resize order. A command buffer with an acquired swapchain image must be submitted even on draw failure.
+Windowed capture retains the submitted interface target and blits it to the write-only swapchain. A pending redraw or failed upload makes the capture unavailable until the next complete frame. Headless capture renders at 1440 × 900 on demand without interactive controls. The desktop uses the drawable size and window density to size RmlUi and convert pointer input. The [SDL3](credits.md#third-party-libraries--fonts) event queue preserves logical and drawable resize order. A command buffer with an acquired swapchain image must be submitted even on draw failure.
 
 ## HUD GPU uploads
 

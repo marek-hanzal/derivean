@@ -31,7 +31,8 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     void shutdown() noexcept;
 
     void beginFrameRecording(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels);
-    void uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
+    // A partial draw may still contain resident resources. Only complete frames may be captured.
+    bool uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     // Resolve the recorded upload batch after this frame's command buffer is submitted or cancelled.
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 
