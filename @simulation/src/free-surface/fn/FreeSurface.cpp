@@ -1,6 +1,7 @@
 #include "free-surface/fn/FreeSurface.hpp"
 
 #include "free-surface/fn/SurfaceInputs.hpp"
+#include "layered-relaxation/fn/LayeredMode.hpp"
 #include "mantle-circulation/fn/FaceNormalStencil.hpp"
 
 #include <algorithm>
@@ -102,28 +103,33 @@ bool requestSurfaceTransfer(const world::WorldGrid& grid, std::span<const Mantle
 
     const double waveNumber = grid.panelWidth / radius;
     return pressureHeads(grid, responses, heightMeters, gravityMetersPerSecondSquared, waveNumber, columns) &&
-           requestNormalTransfer(grid, edges, responses.last(count), densityKilogramsPerCubicMeter,
-                                 gravityMetersPerSecondSquared, seconds, columns, signedMassKilograms, mobility);
+           requestNormalTransfer(grid, edges, responses.last(2 * count), NormalStock::Upper,
+                                 densityKilogramsPerCubicMeter, gravityMetersPerSecondSquared, seconds, columns,
+                                 signedMassKilograms, mobility);
 }
 
 bool requestNormalTransfer(const world::WorldGrid& grid, std::span<const MantleEdge> edges,
-                           std::span<const MantleResponse> surface, double densityKilogramsPerCubicMeter,
-                           double gravityMetersPerSecondSquared, double seconds,
+                           std::span<const MantleResponse> layers, NormalStock stock,
+                           double densityKilogramsPerCubicMeter, double gravityMetersPerSecondSquared, double seconds,
                            std::span<const SurfaceExchange> columns, std::span<double> signedMassKilograms,
                            std::span<double> mobility) {
     const auto count = grid.totalCellCount;
     const auto radius = grid.planetRadiusMeters;
-    if (!count || surface.size() != count || columns.size() != count || signedMassKilograms.size() != edges.size() ||
+    if (!count || layers.size() != 2 * count || columns.size() != count || signedMassKilograms.size() != edges.size() ||
         (!mobility.empty() && mobility.size() != edges.size()) || !positiveFinite(densityKilogramsPerCubicMeter) ||
         !positiveFinite(gravityMetersPerSecondSquared) || !std::isfinite(seconds) || seconds < 0.) {
         return false;
     }
     // One representative cosine, four equatorial samples per wavelength.
-    // Crameri et al. (2012), equations 9–11 and 23. Both top stocks
-    // resist in series. Use only the gravity part of Singla, Gorce &
+    // Crameri et al. (2012), equations 9–11 and 23. Each adjacent pair contributes
+    // its mean viscosity in each layer. Use only the gravity part of Singla, Gorce &
     // Falcon (2026), equation 1, for a minimum response time in melt.
     // The overdamped approximation omits inertial oscillations.
     const double waveNumber = grid.panelWidth / radius;
+    const auto& radii = grid.sphericalRadiiMeters;
+    const auto mode = layeredMode(waveNumber * (radius - radii[surfaceLoadLayers - 1]));
+    const auto surface = layers.last(count);
+    const auto substrate = layers.first(count);
     const double spacing = std::numbers::pi / (2. * waveNumber);
     const double gravityTime = 1. / std::sqrt(gravityMetersPerSecondSquared * waveNumber);
     const double resistance = waveNumber / (densityKilogramsPerCubicMeter * gravityMetersPerSecondSquared);
@@ -136,8 +142,14 @@ bool requestNormalTransfer(const world::WorldGrid& grid, std::span<const MantleE
             return false;
         }
         const auto& edge = edges[index];
-        const double viscositySum =
+        const double upperSum =
             surface[edge.first].dynamicViscosityPascalSeconds + surface[edge.second].dynamicViscosityPascalSeconds;
+        const double basalSum =
+            substrate[edge.first].dynamicViscosityPascalSeconds + substrate[edge.second].dynamicViscosityPascalSeconds;
+        const double viscositySum = effectiveViscositySum(mode, stock, upperSum, basalSum);
+        if (!positiveFinite(viscositySum)) {
+            return false;
+        }
         const double relaxation = std::max(gravityTime, resistance * viscositySum);
         double dropMeters{}, widthToDistance{};
         if (!positiveFinite(relaxation) || !normalDifference(grid, edge, columns, dropMeters, widthToDistance)) {

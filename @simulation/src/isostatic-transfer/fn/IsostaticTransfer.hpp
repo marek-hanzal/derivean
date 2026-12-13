@@ -52,8 +52,8 @@ namespace derivean::simulation::planet {
         const double supportedPressure = reference.surfaceDensityKilogramsPerCubicMeter * gravity * support;
         exchange[cell] = {.excessHeadMeters = (*pressure - supportedPressure) / weight};
     }
-    const auto substrate = responses.last(2 * count).first(count);
-    if (!requestNormalTransfer(grid, network.edges, substrate, density, gravity, seconds, exchange, basal, {})) {
+    if (!requestNormalTransfer(grid, network.edges, responses.last(2 * count), NormalStock::Basal, density, gravity,
+                               seconds, exchange, basal, {})) {
         return false;
     }
 

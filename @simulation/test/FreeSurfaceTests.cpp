@@ -1,4 +1,4 @@
-// 425 lines. One shared sector and edge fixture checks the load, relaxation, seams and simultaneous bounds.
+// 426 lines. One shared sector and edge fixture checks the load, relaxation, seams and simultaneous bounds.
 #include "SimulationTestSupport.hpp"
 #include "free-surface/fn/FreeSurface.hpp"
 #include "planet/constant/PlanetConstants.hpp"
@@ -161,13 +161,13 @@ void checkUplift(int& failures) {
     const double side = 2. * halfAngle * radius;
     const double massPerMeter = 2. * density * side * side * std::atan(projection) / projection;
     auto& buoyancy = state.responses[2 * count + center].buoyancyMetersPerSecondSquared;
-    // With only the top stocks mobile, compare both sides of the
+    // With equal viscosity on both sides of the base, compare the
     // gravity timescale and the viscous branch using the same body force.
     buoyancy = acceleration;
     const double gravityTime = 1. / std::sqrt(gravity * waveNumber);
     const double crossover = density * gravity * gravityTime / (2. * waveNumber);
     for (double contrast : {0.5, 1., 2.}) {
-        for (auto& response : std::span{state.responses}.last(count)) {
+        for (auto& response : std::span{state.responses}.last(2 * count)) {
             response.dynamicViscosityPascalSeconds = crossover * contrast;
         }
         requireSimulationCondition(failures, measure(state, 0.01 * gravityTime), "Molten load accepted");
@@ -175,7 +175,7 @@ void checkUplift(int& failures) {
         requireSimulationNear(failures, std::format("Viscosity {} Pa s", crossover * contrast).c_str(),
                               state.changes[center] / (massPerMeter * decay), expected, 1.e-4, "m");
     }
-    for (auto& response : std::span{state.responses}.last(count)) {
+    for (auto& response : std::span{state.responses}.last(2 * count)) {
         response.dynamicViscosityPascalSeconds = viscosity;
     }
     for (double sign : {1., -1.}) {
@@ -242,6 +242,7 @@ void checkMobility(int& failures) {
         requireSimulationCondition(failures, false, "Rotated seam joins +X and +Z");
         return;
     }
+    state.responses[2 * grid->totalCellCount + second].dynamicViscosityPascalSeconds = 3. * viscosity;
     state.responses[3 * grid->totalCellCount + second].dynamicViscosityPascalSeconds = 3. * viscosity;
     // Endpoints are proportional to (1, ±tan(a), 1). The centres lie a on either side of the seam.
     const double halfAngle = std::numbers::pi / (4. * width);

@@ -1,3 +1,4 @@
+// 253 lines. One reversible loading fixture follows both stocks from requests to exact balances.
 #include "SimulationTestSupport.hpp"
 #include "isostatic-transfer/fn/IsostaticTransfer.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
@@ -101,6 +102,8 @@ void checkLoad(int& failures, const PlanetMaterials& materials, const SilicateCo
     const double geometry = std::atan(halfChord) / halfChord;
     // Eksinchol et al. (2019), Appendix A (2), depth R/64.
     const double share = (1. + width / 64.) / std::exp(width / 64.);
+    // Independent Stokes propagator at kD=7/64 and viscosity ratio 1/3 (see relief contract).
+    const double basalDecay = decay * 3. * share / 2.9838843075879586;
     const auto perturb = [&](SilicateColumnState& columns, world::QuantityCount change) {
         columns.massCounts[top + center] += change;
         if (!restoreSurfaceColumns(materials, columns)) {
@@ -117,7 +120,7 @@ void checkLoad(int& failures, const PlanetMaterials& materials, const SilicateCo
         perturb(columns, load);
         relax(failures, materials, columns);
         const double demand = share * geometry * upperDensity * height * wavelength * wavelength *
-                              (1. - std::exp(-seconds / decay)) / 32.;
+                              (1. - std::exp(-seconds / basalDecay)) / 32.;
         const bool loading = height > 0.;
         const double donor = initial.massKilograms[basal + (loading ? center : center + 1)];
         const double accepted = demand / (1. + (loading ? 4. : 1.) * std::abs(demand) / donor);

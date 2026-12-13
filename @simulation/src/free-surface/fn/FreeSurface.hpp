@@ -1,6 +1,7 @@
 #pragma once
 
 #include "free-surface/schema/SurfaceExchange.hpp"
+#include "layered-relaxation/schema/LayeredMode.hpp"
 #include "mantle-flow/schema/MantleEdge.hpp"
 #include "mantle-flow/schema/MantleResponse.hpp"
 #include "world-grid/schema/WorldGrid.hpp"
@@ -22,11 +23,11 @@ namespace derivean::simulation::planet {
                                           std::span<SurfaceExchange> columns);
 
 // Project a pressure head on the same validated grid, edge geometry and
-// normal mode. Supply a single layer. The mobility output can be omitted.
+// normal mode. Supply the basal and upper layers in that order. The mobility output can be omitted.
 [[nodiscard]] bool requestNormalTransfer(const world::WorldGrid& grid, std::span<const MantleEdge> edges,
-                                         std::span<const MantleResponse> surface, double densityKilogramsPerCubicMeter,
-                                         double gravityMetersPerSecondSquared, double seconds,
-                                         std::span<const SurfaceExchange> columns,
+                                         std::span<const MantleResponse> layers, NormalStock stock,
+                                         double densityKilogramsPerCubicMeter, double gravityMetersPerSecondSquared,
+                                         double seconds, std::span<const SurfaceExchange> columns,
                                          std::span<double> signedMassKilograms, std::span<double> mobility);
 
 // Keep the opening heads from requestSurfaceTransfer. Recount both directions after
