@@ -6,6 +6,7 @@
 #include "plate-regions/fn/PlateRegions.hpp"
 #include "plate-rheology/fn/PlateRheology.hpp"
 #include "plate-survey/schema/PlateSurvey.hpp"
+#include "relief-profile/fn/ReliefTransfers.hpp"
 #include "surface-strain/fn/SurfaceStrain.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-volume/fn/SectorVolume.hpp"
@@ -61,12 +62,19 @@ bool surveyLayers(const world::WorldGrid& grid, const MantleNetwork& network, st
     workspace.motion.resize(width);
     survey.layers.resize(mantleLayers * width);
     survey.columns.resize(width);
-    const auto radialMass = [&](std::size_t face, std::size_t cell) {
-        return face == 0 ? 0. : world::massKilograms(flow.transfers[mantleLayers * edges + (face - 1) * width + cell]);
+    const auto radialMassCounts = [&](std::size_t face, std::size_t cell) {
+        return face == 0 ? world::QuantityCount{}
+                         : flow.transfers[mantleLayers * edges + (face - 1) * width + cell].mass;
     };
     for (std::size_t layer = 0; layer < mantleLayers; ++layer) {
+        const double density =
+            layer == top ? network.densityKilogramsPerCubicMeter : network.basalDensityKilogramsPerCubicMeter;
+        // The wall weights include the top density. Express the same volume rate
+        // as a mass rate at that density before rescaling the reference geometry.
+        const double densityRatio = network.densityKilogramsPerCubicMeter / density;
         for (std::size_t edge = 0; edge < edges; ++edge) {
-            kilogramsPerSecond[edge] = world::massKilograms(flow.transfers[layer * edges + edge]) / seconds;
+            kilogramsPerSecond[edge] =
+                world::massKilograms(flow.transfers[layer * edges + edge]) / seconds * densityRatio;
         }
         const double lower = radii[layer];
         const double upper = radii[layer + 1];
@@ -78,7 +86,7 @@ bool surveyLayers(const world::WorldGrid& grid, const MantleNetwork& network, st
             return false;
         }
         const double ratio = radius / grid.planetRadiusMeters;
-        for (std::size_t cell = 0; cell < width; ++cell) {
+        for (std::uint32_t cell = 0; cell < width; ++cell) {
             const auto& motion = workspace.motion[cell];
             auto& sample = survey.layers[layer * width + cell];
             sample.radiusMeters = radius;
@@ -98,13 +106,24 @@ bool surveyLayers(const world::WorldGrid& grid, const MantleNetwork& network, st
                     return false;
                 }
             } else {
+                auto upperMassCounts = radialMassCounts(layer + 1, cell);
+                if (layer + 1 == top) {
+                    // Springel (2010), equations 9–12. Exchange is relative to the moving face.
+                    // With a fixed base and constant density the stock gain is the swept mass.
+                    // Add it before rounding to recover the outward flow in the planet frame.
+                    const auto relief = reliefTransfers(network, flow, width, cell);
+                    if (!relief ||
+                        __builtin_add_overflow(upperMassCounts, relief->basalMassGainCounts, &upperMassCounts)) {
+                        return false;
+                    }
+                }
                 // A constant angular field through a layer has lateral
                 // divergence proportional to sector volume. Integrate
                 // continuity from the lower face to the radial midpoint.
-                const double outward = std::lerp(radialMass(layer, cell), radialMass(layer + 1, cell), fraction);
+                const double outward = std::lerp(world::massKilograms({.mass = radialMassCounts(layer, cell)}),
+                                                 world::massKilograms({.mass = upperMassCounts}), fraction);
                 const double area = grid.cellAreasSquareMeters[cell] * ratio * ratio;
-                sample.outwardVelocityMetersPerSecond =
-                    outward / (network.densityKilogramsPerCubicMeter * area * seconds);
+                sample.outwardVelocityMetersPerSecond = outward / (density * area * seconds);
             }
             if (!std::isfinite(sample.outwardVelocityMetersPerSecond) || !std::isfinite(sample.strainRatePerSecond)) {
                 return false;
@@ -142,8 +161,11 @@ bool surveyPlates(const world::WorldGrid& grid, const MantleNetwork& network,
                   std::span<const double> closingHeightsMeters, PlateWorkspace& workspace, MantleFlow& flow) {
     const auto width = grid.totalCellCount;
     if (!network.strain || !flow.faults || !(flow.durationSeconds > 0.) || !std::isfinite(flow.durationSeconds) ||
-        network.edges.size() != 2 * width || network.edgeBySide.size() != width ||
-        grid.sphericalRadiiMeters.size() != mantleLayers + 2 || grid.cellAreasSquareMeters.size() != width ||
+        !(network.densityKilogramsPerCubicMeter > 0.) || !std::isfinite(network.densityKilogramsPerCubicMeter) ||
+        !(network.basalDensityKilogramsPerCubicMeter > 0.) ||
+        !std::isfinite(network.basalDensityKilogramsPerCubicMeter) || network.edges.size() != 2 * width ||
+        network.edgeBySide.size() != width || grid.sphericalRadiiMeters.size() != mantleLayers + 2 ||
+        grid.cellAreasSquareMeters.size() != width ||
         flow.transfers.size() != mantleLayers * network.edges.size() + (mantleLayers - 1) * width ||
         closingHeightsMeters.size() != width || flow.openingHeightsMeters.size() != width ||
         workspace.sections.size() != width || workspace.resistance.size() != width) {
