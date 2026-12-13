@@ -2,7 +2,9 @@
 
 #include "PlanetTickTestSteps.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
+#include "planet/fn/EvaluatePlanet.hpp"
 #include "planet/fn/PlanetState.hpp"
+#include "thermal-history/fn/ThermalInterval.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -11,13 +13,21 @@
 
 namespace derivean::application::test {
 
-// Exercise the generation boundary without stepping through the entire history.
-inline std::optional<simulation::planet::PlanetState> livePlanetAtHandoff() {
+// Start a hot test fixture at the last thermal anchor before generation ends. Compute only
+// the interval under test, including its continuation for a pulse clipped at the boundary.
+inline std::optional<simulation::planet::PlanetState> planetAtHandoff(double remainingSeconds) {
     using namespace simulation::planet;
-    const auto origin = simulation::chronology::planetGenerationEnd;
+    using namespace simulation::time;
+    const auto end = simulation::chronology::planetGenerationEnd;
     auto before = initializePlanet().value();
-    before.clock = simulation::time::advanceSimulationClock(origin, -0.25);
-    return advancePlanet(before, origin);
+    while (compareSimulationClocks(nextThermalAnchor(before.clock), end) < 0) {
+        before.clock = nextThermalAnchor(before.clock);
+    }
+    before.thermal.anchor = before.clock;
+    if (!evaluatePlanet(before)) {
+        return std::nullopt;
+    }
+    return advancePlanet(before, advanceSimulationClock(end, -remainingSeconds));
 }
 
 inline void preparePacingSession(PlanetSurfaceSessionState& session, PlanetStepWorker& worker,
@@ -77,15 +87,13 @@ inline bool verifyBoundedPacing(const simulation::planet::PlanetState& planet) {
            areSimulationClocksEqual(session.motion.confirmed, {2.0 / 128}) && session.explorer.chartMeters == stopped;
 }
 
-inline bool verifyMovementBudget(const simulation::planet::PlanetState& planet) {
+inline bool verifyMovementBudget() {
     using namespace simulation::time;
     using Action = orbit::DesktopTimeControl::Action;
     PlanetStepWorker worker;
     PlayerMotionWorker playerWorker;
     PlanetSurfaceSessionState session;
-    preparePacingSession(session, worker, playerWorker, planet);
-    session.planetState.clock = advanceSimulationClock(planet.clock, -1.0);
-    session.timeline.targetClock = session.timeline.confirmedClock = session.planetState.clock;
+    preparePacingSession(session, worker, playerWorker, simulation::planet::initializePlanet().value());
     session.controls.heldKeys.set(SDL_SCANCODE_W);
     applyPlanetTimeControl(session, {Action::Live});
     const auto start = session.liveOriginNanoseconds;
@@ -165,20 +173,22 @@ inline bool verifyRejectedMotion(const simulation::planet::PlanetState& planet) 
            areSimulationClocksEqual(session.motion.confirmed, session.playerTargetClock);
 }
 
-inline bool verifyFinalGenerationPulse(const simulation::planet::PlanetState& planet) {
+inline bool verifyFinalGenerationPulse() {
     using namespace simulation::time;
     PlanetStepWorker worker;
     PlayerMotionWorker playerWorker;
     PlanetSurfaceSessionState session;
-    preparePacingSession(session, worker, playerWorker, planet);
     constexpr double remainingSeconds = 1.0 / 256;
-    session.planetState.clock = advanceSimulationClock(planet.clock, -remainingSeconds);
-    session.timeline.targetClock = session.timeline.confirmedClock = session.planetState.clock;
+    const auto before = planetAtHandoff(remainingSeconds);
+    if (!before) {
+        return false;
+    }
+    preparePacingSession(session, worker, playerWorker, *before);
     session.controls.heldKeys.set(SDL_SCANCODE_W);
     applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Live});
     advanceLivePlanetClock(session, session.liveOriginNanoseconds + SDL_NS_PER_SECOND / 4);
     return drainPlanet(session) && !session.runningClock && runPlayerStep(session) && playerStopped(session) &&
-           areSimulationClocksEqual(session.timeline.confirmedClock, planet.clock) &&
+           areSimulationClocksEqual(session.timeline.confirmedClock, simulation::chronology::planetGenerationEnd) &&
            areSimulationClocksEqual(session.playerTargetClock, {remainingSeconds}) &&
            areSimulationClocksEqual(session.motion.confirmed, {remainingSeconds});
 }

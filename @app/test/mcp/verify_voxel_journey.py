@@ -10,6 +10,7 @@ from mcp_client import discover, open_game
 from verify_checkpoint_mcp import SITES, compare, save
 from verify_planet_geometry_mcp import verify_intersection
 from verify_planet_material_mcp import verify_volume_profiles
+from verify_thermal_evolution import verify_fixed_inventory, verify_surface_cooling
 
 OPTIONS = {"cellIndex": "--cell", "latitudeDegrees": "--latitude", "longitudeDegrees": "--longitude",
            "depthMeters": "--depth", "voxelEdgeMeters": "--voxel-edge", "voxelYawDegrees": "--voxel-yaw",
@@ -23,7 +24,7 @@ def observe(client, state, site):
     assert cell["snapshotRevision"] == state["snapshotRevision"] and cell["observedClock"] == state["elapsedClock"]
     assert cell["seed"] == state["seed"] and cell["totalCellCount"] == state["cellCount"]
     assert cell["solarEnergyIntervalSeconds"] == state["solarEnergyIntervalSeconds"]
-    verify_volume_profiles(cell["volume"], site["depthMeters"])
+    verify_volume_profiles(cell["volume"], site["depthMeters"], initial=state["completedTicks"] == 0)
     verify_intersection(cell["volume"]["voxel"], site.get("voxelEdgeMeters", 0.125))
     # Run identifiers belong to one process. Compare the saved revision across restarts.
     return {field: value for field, value in cell.items() if field != "worldRunIdentifier"}
@@ -31,7 +32,7 @@ def observe(client, state, site):
 
 def compare_query(simulation, arguments, site, expected):
     options = [item for key, value in site.items() for item in (OPTIONS[key], str(value))]
-    output = subprocess.check_output([simulation, *arguments, *options], timeout=60, text=True)
+    output = subprocess.check_output([simulation, *arguments, *options], timeout=600, text=True)
     for record, cell in zip(output.splitlines(), expected, strict=True):
         snapshot = json.loads(record)
         verify_volume_profiles(snapshot["volume"], site["depthMeters"])
@@ -63,11 +64,22 @@ def verify_case(game, simulation, path, seed, sites):
         assert final["elapsedClock"] == {"epochSeconds": end, "localSeconds": 0}
         complete = observe_sites(client, final)
         for before, saved, after in zip(initial, paused, complete, strict=True):
-            assert before["volume"] == saved["volume"] == after["volume"]
+            verify_fixed_inventory(before["volume"], saved["volume"])
+            verify_fixed_inventory(saved["volume"], after["volume"])
+        verify_surface_cooling(initial[0]["volume"], complete[0]["volume"])
 
-    for site, before, saved, after in zip(sites, initial, paused, complete, strict=True):
-        compare_query(simulation, ["--seed", seed, "--at", "0s", "--at", f"{seconds}s", "--at", f"{end}s"],
-                      site, [before, saved, after])
+    # Compute each long CLI trajectory once. Every subsequent probe reads its independently saved stocks,
+    # including the final on-grid and sub-voxel observations of the uninterrupted CLI run.
+    paused_path = path.with_name("paused.world")
+    complete_path = path.with_name("complete.world")
+    compare_query(simulation, ["--seed", seed, "--at", "0s", "--at", f"{seconds}s", "--at", f"{end}s",
+                               "--save-checkpoint", complete_path], sites[0], [initial[0], paused[0], complete[0]])
+    compare_query(simulation, ["--seed", seed, "--at", f"{seconds}s", "--save-checkpoint", paused_path],
+                  sites[0], [paused[0]])
+    for site, before, saved, after in zip(sites[1:], initial[1:], paused[1:], complete[1:], strict=True):
+        compare_query(simulation, ["--seed", seed], site, [before])
+        compare_query(simulation, ["--load-checkpoint", paused_path], site, [saved])
+        compare_query(simulation, ["--load-checkpoint", complete_path], site, [after])
     with open_game(game, "--generation-inspector", "--load-checkpoint", path, "--resident-blocks", "1") as client:
         discover(client)
         restored = client.call("game_get_state")
@@ -79,10 +91,13 @@ def verify_case(game, simulation, path, seed, sites):
         first_live = client.step(0.25)
         assert first_live["elapsedClock"] == {"epochSeconds": end, "localSeconds": 0.25}
         live = observe_sites(client, first_live)
+    compare_query(simulation, ["--load-checkpoint", path, "--at", f"{seconds}s", "--at", f"{end}s",
+                               "--save-checkpoint", complete_path], sites[0], [paused[0], complete[0]])
     for site, saved, after, current in zip(sites, paused, complete, live, strict=True):
-        assert current["volume"] == after["volume"]
-        compare_query(simulation, ["--load-checkpoint", path, "--at", f"{seconds}s", "--at", f"{end}s",
-                                   "--at", f"{end}.25s"], site, [saved, after, current])
+        verify_fixed_inventory(after["volume"], current["volume"])
+        compare_query(simulation, ["--load-checkpoint", path], site, [saved])
+        compare_query(simulation, ["--load-checkpoint", complete_path, "--at", f"{end}s", "--at", f"{end}.25s"],
+                      site, [after, current])
     print(f"Seed {seed}, {len(sites)} probes through the center, CLI and MCP agree through live time")
 
 
