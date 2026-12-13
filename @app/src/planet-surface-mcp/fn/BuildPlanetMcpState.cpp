@@ -1,17 +1,11 @@
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
-#include "planet-probe/fn/DescribeAtmosphere.hpp"
-#include "planet-probe/fn/DescribeChemistry.hpp"
-#include "planet-probe/fn/DescribeTransfers.hpp"
-#include "planet-probe/fn/DescribeVoxel.hpp"
 
 #include "eclipse-hud/constant/EclipseNames.hpp"
 #include "lunar-hud/constant/LunarPhaseNames.hpp"
-#include "material-mcp/fn/BuildMaterialReadings.hpp"
-#include "material-mcp/fn/BuildPreImpactReadings.hpp"
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
-#include "planet-probe/fn/DescribeMaterial.hpp"
+#include "planet-probe/fn/DescribeVolume.hpp"
 #include "planet-session/fn/PlanetSessionStageName.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -19,7 +13,6 @@
 #include <nlohmann/json.hpp>
 
 #include <limits>
-#include <numeric>
 #include <string>
 #include <utility>
 
@@ -36,18 +29,12 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
     const char* orbitSource = orbit.source == Source::La2004     ? "la2004"
                               : orbit.source == Source::Boundary ? "la2004-boundary"
                                                                  : "prescribed";
-    const auto& liquidCore = input.materials.liquidCore;
-    const auto& atmosphere = input.materials.atmosphere;
-    const auto& magmaOcean = input.materials.magmaOcean;
-    const auto volumeSample = world::sampleVolume(input.grid, input.materials.inventory->partition,
-                                                  input.grid.cellDirections.at(input.probedCell.gridCellIndex),
-                                                  input.probedCell.volumeDepthMeters);
-    const auto probe = world::probeCube(input.grid, input.grid.cellDirections.at(input.probedCell.gridCellIndex),
-                                        input.probedCell.volumeDepthMeters);
-    auto materialProfile =
-        volumeSample ? simulation::planet::describeMaterial(input.materials, volumeSample->address, probe.centerMeters)
-                     : nlohmann::json(nullptr);
-    const auto& probedMagma = magmaOcean.cells[input.probedCell.gridCellIndex];
+    const auto& direction = input.grid.cellDirections.at(input.probedCell.gridCellIndex);
+    auto volume =
+        simulation::planet::describeVolume(input.materials, direction, input.probedCell.volumeDepthMeters, 0, 0, {});
+    if (volume.is_null()) {
+        return nullptr;
+    }
     const auto& moon = input.skyObservation.moon;
     const auto& lunarPosition = input.astronomy.moon.earthCenteredPositionMeters;
     const GeologicalEon eon = classifyGeologicalEon(input.confirmedClock);
@@ -60,8 +47,6 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"snapshotRevision", input.snapshotRevision},
         {"acceptedTicks", input.acceptedTicks},
         {"completedTicks", input.completedTicks},
-        {"chemistry", simulation::planet::describeChemistry(input.materials)},
-        {"materialTransfers", simulation::planet::describeLatestTransfers(*input.materials.inventory)},
         {"pendingStepProgressFraction", input.pendingStepProgressFraction},
         {"seed", std::to_string(input.seed)},
         {"cellCount", input.grid.totalCellCount},
@@ -70,32 +55,6 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
         {"panelWidth", input.grid.panelWidth},
         {"totalSurfaceAreaSquareMeters", input.grid.totalSurfaceAreaSquareMeters},
         {"solarEnergyIntervalSeconds", input.solarEnergyIntervalSeconds},
-        {"preImpact", buildPreImpactReadings(input.materials.preImpact)},
-        {"impact", buildImpactReadings(input.materials.impactBudget)},
-        {"liquidCore", {
-            {"initialStateOnly", true},
-            {"radiusMeters", liquidCore.radiusMeters},
-            {"boundaryTemperatureKelvin", liquidCore.boundaryTemperatureKelvin},
-            {"boundaryPressurePascals", liquidCore.boundaryPressurePascals},
-            {"massKilograms", std::accumulate(liquidCore.elements.begin(), liquidCore.elements.end(), 0.0)},
-            {"elementMassesKilograms", buildElementMassReadings(liquidCore.elements)},
-        }},
-        {"atmosphere", simulation::planet::describeAtmosphere(atmosphere)},
-        {"magmaOcean", {
-            {"thermalBasis", "impact-heating-and-surface-exchange"},
-            {"initialStateOnly", !magmaOcean.evolved && input.materials.inventory->history.empty()},
-            {"layerCount", magmaOcean.layers.size()},
-            {"upperLayerDepthMeters", magmaOcean.upperLayerDepthMeters},
-            {"elementMassesKilograms", buildElementMassReadings(magmaOcean.elements)},
-            {"silicateMassKilograms", magmaOcean.silicateMassKilograms},
-            {"internalEnergyJoules", magmaOcean.internalEnergyJoules},
-            {"internalEnergyReference", "Dry silicate solidus at 0 Pa plus dissolved formation offset at 298.15 K"},
-            {"potentialEnthalpyJoules", magmaOcean.potentialEnthalpyJoules},
-            {"assemblyReferenceChangeJoules", magmaOcean.assemblyReferenceChangeJoules},
-            {"mechanicalChangeJoules", magmaOcean.mechanicalChangeJoules},
-            {"gasBoundaryWorkJoules", magmaOcean.gasBoundaryWorkJoules},
-            {"meanPotentialTemperatureKelvin", magmaOcean.meanPotentialTemperatureKelvin},
-        }},
         {"phase", calendar ? "live" : "generation"},
         {"sessionStage", std::string(planetSessionStageName(input.sessionStage))},
         {"generationInspector", input.launchMode == PlanetLaunchMode::GenerationInspector},
@@ -131,28 +90,15 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"altitudeMeters", input.playerAltitudeMeters},
         }},
         {"probedCell", {
-            {"voxel", simulation::planet::describeVoxel(*input.materials.inventory, input.materials.inventory->partition, probe)},
+            {"voxel", std::move(volume.at("voxel"))},
+            {"materialProfile", std::move(volume.at("materialProfile"))},
             {"gridCellIndex", input.probedCell.gridCellIndex},
             {"gridTotalCellCount", input.probedCell.gridTotalCellCount},
             {"gridCellAreaSquareKilometers", input.probedCell.gridCellAreaSquareKilometers},
             {"gridCellVolumeCubicMeters", input.probedCell.gridCellVolumeCubicMeters},
             {"volumeDepthMeters", input.probedCell.volumeDepthMeters},
-            {"surfaceDisplacementMeters", input.probedCell.surfaceDisplacementMeters},
-            {"materialProfile", std::move(materialProfile)},
-            {"atmosphereColumn", simulation::planet::describeAtmosphereColumn(
-                atmosphere.columns.at(input.probedCell.gridCellIndex),
-                input.grid.cellAreasSquareMeters.at(input.probedCell.gridCellIndex))},
-            {"contactTemperatureKelvin", input.probedCell.contactTemperatureKelvin},
-            {"silicateVaporKilogramsPerSquareMeter", input.probedCell.silicateVaporKilogramsPerSquareMeter},
             {"incidentSolarIrradianceWattsPerSquareMeter", input.probedCell.incidentSolarIrradianceWattsPerSquareMeter},
             {"incidentSolarEnergyJoulesPerSquareMeter", input.probedCell.incidentSolarEnergyJoulesPerSquareMeter},
-            {"silicateMassKilograms", input.probedCell.silicateMassKilograms},
-            {"elementMassesKilograms", buildElementMassReadings(probedMagma.elements)},
-            {"upperLayerBuoyancyMetersPerSecondSquared", probedMagma.upperLayerBuoyancyMetersPerSecondSquared},
-            {"internalEnergyJoules", input.probedCell.internalEnergyJoules},
-            {"potentialEnthalpyJoules", probedMagma.potentialEnthalpyJoules},
-            {"potentialTemperatureKelvin", input.probedCell.potentialTemperatureKelvin},
-            {"meltFraction", input.probedCell.meltFraction},
             {"latitudeDegrees", input.probedCell.latitudeDegrees},
             {"longitudeDegrees", input.probedCell.longitudeDegrees},
         }},

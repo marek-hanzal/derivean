@@ -54,6 +54,15 @@ class Client:
         assert json.loads(result["content"][0]["text"]) == data, result
         return data
 
+    def step(self, seconds):
+        queued = self.call("game_step", {"seconds": seconds})
+        state = self.await_step()
+        assert state["status"] == "ready" and not state["running"], state["status"]
+        assert state["worldRunIdentifier"] == queued["worldRunIdentifier"]
+        assert state["elapsedClock"] == state["targetClock"] == queued["targetClock"]
+        assert state["acceptedTicks"] == state["completedTicks"] == queued["acceptedTicks"]
+        return state
+
     def await_step(self, timeout_seconds=600):
         start = time.monotonic()
         deadline = start + timeout_seconds

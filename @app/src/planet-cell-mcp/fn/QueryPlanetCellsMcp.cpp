@@ -63,13 +63,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     if (descriptor == planetCellQueryFieldDescriptors.end()) {
         return {{}, std::string("Unsupported cell query field.")};
     }
-    const render::world::PlanetSurfaceMapLayer* layer = nullptr;
-    if (descriptor->depthLayer) {
-        layer = confirmedDepthLayer(context, *descriptor->depthLayer);
-        if (!layer) {
-            return {{}, std::string("Material field unavailable at the selected depth.")};
-        }
-    }
     std::vector<MatchedPlanetCellSample> matchedSamples;
     matchedSamples.reserve(grid.totalCellCount);
     double matchingAreaSquareMeters = 0.0;
@@ -77,9 +70,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         const double areaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
         double fieldValue = 0.0;
         switch (request.field) {
-        case PlanetCellQueryField::SurfaceDisplacementMeters:
-            fieldValue = world::surfaceDisplacementMeters(*state.materials->inventory, cellIndex);
-            break;
         case PlanetCellQueryField::AreaSquareMeters:
             fieldValue = areaSquareMeters;
             break;
@@ -88,34 +78,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             break;
         case PlanetCellQueryField::IncidentSolarEnergyJoulesPerSquareMeter:
             fieldValue = state.incidentSolarEnergy->joulesPerSquareMeter[cellIndex];
-            break;
-        case PlanetCellQueryField::ContactTemperatureKelvin:
-            fieldValue = state.materials->atmosphere.columns[cellIndex].contactTemperatureKelvin;
-            break;
-        case PlanetCellQueryField::SilicateVaporKilogramsPerSquareMeter:
-            fieldValue = simulation::planet::silicateVaporKilogramsPerSquareMeter(
-                state.materials->atmosphere.columns[cellIndex], areaSquareMeters);
-            break;
-        case PlanetCellQueryField::SilicateMassKilograms:
-            fieldValue = state.materials->magmaOcean.cells[cellIndex].silicateMassKilograms;
-            break;
-        case PlanetCellQueryField::InternalEnergyJoules:
-            fieldValue = state.materials->magmaOcean.cells[cellIndex].internalEnergyJoules;
-            break;
-        case PlanetCellQueryField::PotentialTemperatureKelvin:
-            fieldValue = state.materials->magmaOcean.cells[cellIndex].potentialTemperatureKelvin;
-            break;
-        case PlanetCellQueryField::MeltFraction:
-            fieldValue = state.materials->magmaOcean.cells[cellIndex].meltFraction;
-            break;
-        case PlanetCellQueryField::UpperLayerBuoyancyMetersPerSecondSquared:
-            fieldValue = state.materials->magmaOcean.cells[cellIndex].upperLayerBuoyancyMetersPerSecondSquared;
-            break;
-        default:
-            if (!layer) {
-                return {{}, std::string("Missing depth layer for material field.")};
-            }
-            fieldValue = layer->values[cellIndex];
             break;
         }
         if (!std::isfinite(fieldValue) || !std::isfinite(areaSquareMeters) || areaSquareMeters <= 0.0) {
@@ -182,19 +144,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
              }},
         };
 
-        if (request.field == PlanetCellQueryField::PotentialTemperatureKelvin) {
-            double totalMass = 0., weightedTemperature = 0.;
-            for (const auto& sample : matchedSamples) {
-                const double mass = state.materials->magmaOcean.cells[sample.cellIndex].silicateMassKilograms;
-                totalMass += mass;
-                weightedTemperature += mass * (sample.value - minimumMatchedValue);
-            }
-            if (!(totalMass > 0.)) {
-                return {{}, std::string("Missing silicate mass for temperature average.")};
-            }
-            statistics["massWeightedMean"] = minimumMatchedValue + weightedTemperature / totalMass;
-        }
-
         const std::size_t resultCount = std::min(request.limit, matchedSamples.size());
         if (resultCount > 0U) {
             if (request.order == PlanetCellQueryOrder::Descending) {
@@ -211,9 +160,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             for (std::size_t rank = 0U; rank < resultCount; ++rank) {
                 const auto& sample = matchedSamples[rank];
                 auto cell = buildPlanetCellMcpReadings(state, sample.cellIndex);
-                if (layer) {
-                    cell[std::string(descriptor->name)] = sample.value;
-                }
                 cell["value"] = sample.value;
                 selectedCells.push_back(std::move(cell));
             }
@@ -241,9 +187,6 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         {"statistics", std::move(statistics)},
         {"cells", std::move(selectedCells)},
     };
-    if (layer) {
-        payload["depthMeters"] = context.depthMeters;
-    }
     return {std::move(payload), std::nullopt};
 }
 
