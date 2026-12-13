@@ -7,6 +7,7 @@
 namespace derivean::render::world {
 
 inline constexpr std::size_t surfaceChunkDrawWords = 2U;
+inline constexpr std::size_t surfaceGapDrawWords = 2U;
 inline constexpr std::size_t surfaceWallDrawWords = 3U;
 inline constexpr std::size_t mixedSurfaceChunkDrawWords =
     1U +

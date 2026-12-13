@@ -11,6 +11,7 @@ struct PlanetSurfaceUniforms {
     uint4 regionalGeometry; // x: wall offset, y: solar shadow possible, z: mixed roofs, w: transition roofs. Offsets count float4 words.
     EclipseGeometry localEclipseGeometry;
     uint voxelGridVisible;
+    uint gapOffset;
 };
 
 struct PlanetSurfaceVertexOutput {

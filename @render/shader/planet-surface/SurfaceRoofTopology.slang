@@ -6,25 +6,14 @@ struct SurfaceRoofVertex {
     float2 coarseChordOffset;
 };
 
-// Emit two triangles per column, plus one triangle per outer edge that meets a finer tile.
-// Both sides of a 2:1 interface then share the same two segments in the rasterizer.
-SurfaceRoofVertex readSurfaceRoofVertex(uint vertexIdentifier, int cellsPerSide, uint finerEdges) {
+// A horizontal face has two base triangles, then optional vertical and horizontal edge splits.
+// The roof, floor and ceiling all meet the same two segments on the fine side of a 2:1 interface.
+SurfaceRoofVertex readSurfaceCellVertex(uint vertexIdentifier, int2 cell, int cellsPerSide, uint finerEdges) {
     const uint triangle = vertexIdentifier / 3u;
     const uint corner = vertexIdentifier % 3u;
-    const uint roofTriangleCount = uint(2 * cellsPerSide * cellsPerSide);
-    const bool extraTriangle = triangle >= roofTriangleCount;
-    const uint outerEdgeSegment = extraTriangle ? triangle - roofTriangleCount : 0u;
-    const uint outerSide = outerEdgeSegment / uint(cellsPerSide);
-    const int outerCell = int(outerEdgeSegment % uint(cellsPerSide));
-    const bool secondTriangle = extraTriangle ? (outerSide & 1u) != 0u : (triangle & 1u) != 0u;
-    const uint roofCell = triangle / 2u;
-    int2 cell = int2(roofCell % uint(cellsPerSide), roofCell / uint(cellsPerSide));
-    if (extraTriangle) {
-        const int maximumCellIndex = cellsPerSide - 1;
-        const int2 perimeterCells[4] = {int2(0, outerCell), int2(maximumCellIndex, outerCell),
-            int2(outerCell, 0), int2(outerCell, maximumCellIndex)};
-        cell = perimeterCells[outerSide];
-    }
+    const bool extraTriangle = triangle >= 2u;
+    const bool horizontal = triangle == 3u;
+    const bool secondTriangle = extraTriangle ? (horizontal ? cell.y : cell.x) == cellsPerSide - 1 : triangle == 1u;
 
     // The first triangle starts at the northwest corner, the second at the southeast.
     // The first edge runs vertically on the chart; the last edge runs horizontally.
@@ -47,14 +36,33 @@ SurfaceRoofVertex readSurfaceRoofVertex(uint vertexIdentifier, int cellsPerSide,
         if (corner == 2u) return {cell, splitHorizontal ? horizontalMidpoint : third, splitHorizontal ? horizontalOffset : float2(0.0)};
         return {cell, first, float2(0.0)};
     }
-    if ((outerSide & 2u) == 0u && splitVertical) {
+    if (!horizontal && splitVertical) {
         if (corner == 0u) return {cell, verticalMidpoint, verticalOffset};
         return {cell, corner == 1u ? second : third, float2(0.0)};
     }
-    if ((outerSide & 2u) != 0u && splitHorizontal) {
+    if (horizontal && splitHorizontal) {
         if (corner == 0u) return {cell, horizontalMidpoint, horizontalOffset};
         if (corner == 1u && splitVertical) return {cell, verticalMidpoint, verticalOffset};
         return {cell, corner == 1u ? second : third, float2(0.0)};
     }
     return {cell, first, float2(0.0)};
+}
+
+int2 readSurfaceCellCoordinates(uint index, int cellsPerSide) {
+    return int2(index % uint(cellsPerSide), index / uint(cellsPerSide));
+}
+
+// Full chunks reserve the extra triangles only along their perimeter.
+SurfaceRoofVertex readSurfaceRoofVertex(uint vertexIdentifier, int cellsPerSide, uint finerEdges) {
+    const uint baseCount = uint(6 * cellsPerSide * cellsPerSide);
+    if (vertexIdentifier < baseCount) {
+        const int2 cell = readSurfaceCellCoordinates(vertexIdentifier / 6u, cellsPerSide);
+        return readSurfaceCellVertex(vertexIdentifier % 6u, cell, cellsPerSide, finerEdges);
+    }
+    const uint segment = (vertexIdentifier - baseCount) / 3u;
+    const uint side = segment / uint(cellsPerSide);
+    const int along = int(segment % uint(cellsPerSide));
+    const int edge = (side & 1u) == 0u ? 0 : cellsPerSide - 1;
+    const int2 cell = side < 2u ? int2(edge, along) : int2(along, edge);
+    return readSurfaceCellVertex((side < 2u ? 6u : 9u) + vertexIdentifier % 3u, cell, cellsPerSide, finerEdges);
 }

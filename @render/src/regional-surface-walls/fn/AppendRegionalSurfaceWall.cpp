@@ -1,6 +1,8 @@
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 namespace derivean::render::world {
 
@@ -31,6 +33,39 @@ void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 ch
                              readStitchOffset(coarseEdges, end, spacingMeters));
     destination.emplace_back(static_cast<float>(lowerElevationMeters), static_cast<float>(upperElevationMeters),
                              surfaceTemperatureKelvin, 0.0f);
+}
+
+void appendExposedSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
+                               const SampledSurfaceCell& inside, const SampledSurfaceCell& outside) {
+    if (inside.column == outside.column) {
+        return;
+    }
+    // Both sides can expose rock at different heights along the same edge.
+    const auto appendSide = [&](const SampledSurfaceCell& rock, const SampledSurfaceCell& neighbor, glm::ivec2 first,
+                                glm::ivec2 second) {
+        forEachExposedSurfaceWall(rock.column, neighbor.column, [&](std::int32_t bottomLayer, std::int32_t topLayer) {
+            appendRegionalSurfaceWall(destination, chunk, first, second, bottomLayer * surfaceVoxelHeightMeters,
+                                      topLayer * surfaceVoxelHeightMeters, rock.surfaceTemperatureKelvin);
+        });
+    };
+    appendSide(inside, outside, start, end);
+    appendSide(outside, inside, end, start);
+}
+
+void appendInteriorSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk, const SampledChunkCells& cells) {
+    std::size_t index = 0U;
+    for (int south = 0; south < cellsPerSide; ++south) {
+        for (int east = 0; east < cellsPerSide; ++east, ++index) {
+            if (east + 1 < cellsPerSide) {
+                appendExposedSurfaceWalls(destination, chunk, {east + 1, south + 1}, {east + 1, south}, cells[index],
+                                          cells[index + 1U]);
+            }
+            if (south + 1 < cellsPerSide) {
+                appendExposedSurfaceWalls(destination, chunk, {east, south + 1}, {east + 1, south + 1}, cells[index],
+                                          cells[index + cellsPerSide]);
+            }
+        }
+    }
 }
 
 } // namespace derivean::render::world

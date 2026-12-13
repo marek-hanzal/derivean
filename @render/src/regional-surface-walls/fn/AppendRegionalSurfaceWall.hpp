@@ -1,5 +1,7 @@
 #pragma once
 
+#include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
+
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 #include <vector>
@@ -10,5 +12,10 @@ namespace derivean::render::world {
 void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
                                double lowerElevationMeters, double upperElevationMeters,
                                float surfaceTemperatureKelvin = 0.0f);
+
+void appendExposedSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
+                               const SampledSurfaceCell& inside, const SampledSurfaceCell& outside);
+
+void appendInteriorSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk, const SampledChunkCells& cells);
 
 } // namespace derivean::render::world
