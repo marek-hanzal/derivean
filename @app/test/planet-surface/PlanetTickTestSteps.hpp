@@ -35,8 +35,8 @@ inline bool surfaceObserverMatchesGrid(const PlanetSurfaceSessionState& session)
     const auto radiusMeters = session.planetState.grid->planetRadiusMeters;
     const auto groundMeters = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
         session.explorer, radiusMeters, session.terrain.get());
-    const double expectedMeters = radiusMeters + groundMeters + session.explorer.altitudeMeters +
-                                  engine::surfaceExplorer::eyeHeightMeters;
+    const double expectedMeters =
+        radiusMeters + groundMeters + session.explorer.altitudeMeters + engine::surfaceExplorer::eyeHeightMeters;
     // Allow roundoff from subtracting lunar distances in double precision.
     constexpr double toleranceMeters = 1.0e-6;
     if (std::abs(observedMeters - expectedMeters) <= toleranceMeters) {

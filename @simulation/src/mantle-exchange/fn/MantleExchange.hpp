@@ -97,7 +97,6 @@ namespace derivean::simulation::planet {
 [[nodiscard]] inline bool transferMixingHeat(SilicateColumnState& columns, std::span<const double> wattsPerKelvin,
                                              double seconds, MantleFlow* flow) {
     const auto width = columns.massKilograms.size() / mantleLayers;
-    const std::span<const SilicateMeltingInterval, mantleLayers> intervals{columns.meltingIntervals};
     if (flow) {
         flow->outwardHeatCounts.resize(columns.massKilograms.size());
     }
@@ -115,7 +114,7 @@ namespace derivean::simulation::planet {
             }
         }
         ColumnHeat heat{};
-        if (!mixColumn(mass, specificEnergy, intervals, conductance, heat)) {
+        if (!mixColumn(mass, specificEnergy, conductance, heat)) {
             return false;
         }
         world::QuantityCount incoming{};

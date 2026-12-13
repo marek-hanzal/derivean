@@ -7,8 +7,8 @@
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
-#include "planet-view/fn/PlanetView.hpp"
 #include "planet-ticks/PlanetTerrainChecks.hpp"
+#include "planet-view/fn/PlanetView.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 
@@ -222,9 +222,9 @@ bool verifyPlanetTicks() {
     const bool synchronized = verifySlowPlanetTick() && verifyBoundedPacing(*planet) &&
                               verifyLandingDuringBatch(*planet) && verifyMovementBudget() &&
                               verifyFinalGenerationPulse();
-    const bool atomic = verifyPlanetTerrain(*planet) && verifyMaterialProbe() && verifyThermalTick() && verifyPlanetPublication() &&
-                        verifyPlanetPacingAndRollback(*planet) && verifyRejectedMotion(*planet) &&
-                        verifyResetLocation();
+    const bool atomic = verifyPlanetTerrain(*planet) && verifyMaterialProbe() && verifyThermalTick() &&
+                        verifyPlanetPublication() && verifyPlanetPacingAndRollback(*planet) &&
+                        verifyRejectedMotion(*planet) && verifyResetLocation();
     const bool gravity = verifySurfaceFreeFall();
     const bool replay = verifySteadyPulseBudget() && verifyLiveSource(*planet, 30, slow) &&
                         verifyLiveSource(*planet, 60, regular) && verifyLiveSource(*planet, 144, fast) &&
