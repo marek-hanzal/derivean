@@ -12,7 +12,7 @@ namespace derivean::world {
 struct Terrain;
 
 // Bound all radial surface heights in the spherical convex hull of four unit directions.
-// Success guarantees a single patch and no rift. Otherwise sample terrainColumn directly.
+// Success guarantees a single patch free of rifts and lava lobes. Otherwise sample terrainColumn directly.
 // Also return the common corner cell for per-cell attributes, or surfaceCellCount(width)
 // when the corners disagree. This avoids a second projection even on a possible rift.
 [[nodiscard]] std::optional<TerrainHeightRange> terrainHeightRange(const Terrain& terrain,

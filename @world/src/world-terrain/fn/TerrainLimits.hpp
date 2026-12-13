@@ -21,12 +21,14 @@ namespace derivean::world {
         lower = std::min(lower, bounds.min);
         upper = std::max(upper, bounds.max);
     }
-    if (!terrain.base.patches.empty()) {
-        const auto bounds = terrainPatchLimits(terrain.base.patches[cell]);
-        lower += bounds.min;
-        upper += bounds.max;
+    // Lobes can overlap each other and a rift. Their summed thickness
+    // raises the bed, whereas a channel fill stays inside its rift limits.
+    const double lava = terrain.lava.maximumThicknessMeters.empty() ? 0. : terrain.lava.maximumThicknessMeters[cell];
+    if (terrain.base.patches.empty()) {
+        return {lower, lava + upper};
     }
-    return {lower, upper};
+    const auto bed = terrainPatchLimits(terrain.base.patches[cell]);
+    return {bed.min + lower, bed.max + lava + upper};
 }
 
 } // namespace derivean::world

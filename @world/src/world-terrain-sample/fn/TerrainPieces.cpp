@@ -2,6 +2,7 @@
 
 #include "world-contact/fn/Window.hpp"
 #include "world-cut/fn/SpherePolynomial.hpp"
+#include "world-lava/fn/LavaRelief.hpp"
 #include "world-terrain-base/fn/TerrainBase.hpp"
 #include "world-terrain-sample/fn/ClipTerrain.hpp"
 #include "world-terrain/fn/BuildTerrain.hpp"
@@ -20,20 +21,31 @@
 namespace derivean::world {
 namespace {
 
-double thickness(const TerrainBase& base, Vector3Double direction) {
-    std::uint32_t cellIndex{};
-    return terrainBaseThicknessMeters(base, direction, cellIndex);
+double bedThicknessMeters(const Terrain& terrain, Vector3Double direction, std::uint32_t& cell) {
+    // Each corner and subdivision centre can have a different angular owner.
+    const double base = terrainBaseThicknessMeters(terrain.base, direction, cell);
+    if (!std::isfinite(base) || terrain.lava.lobes.empty()) {
+        return base;
+    }
+    return base + lavaThicknessMeters(terrain.lava, cell, direction, terrain.radiusMeters);
 }
 
-Vector3Double bedGradient(const TerrainBase& base, Vector3Double direction, double radius, std::uint32_t panelWidth) {
+Vector3Double baseGradient(const TerrainBase& base, Vector3Double direction, double radius) {
+    if (base.patches.empty()) {
+        return {};
+    }
     // Centred differences on the scale of one panel interval. See Driscoll
-    // and Braun (5.4.5, 5.5.10) in docs/credits.md. Only the continuous
-    // bed is sampled. A difference across a fault would move its walls.
-    const double step = std::cbrt(std::numeric_limits<double>::epsilon()) / panelWidth;
+    // and Braun (5.4.5, 5.5.10) in docs/credits.md. A difference across a
+    // fault would move its walls. Small lava lobes have their own derivative.
+    const double step = std::cbrt(std::numeric_limits<double>::epsilon()) / base.panelWidth;
+    const auto thickness = [&](Vector3Double sample) {
+        std::uint32_t cell{};
+        return terrainBaseThicknessMeters(base, sample, cell);
+    };
     const auto derivative = [&](Vector3Double axis) {
         const auto offset = scaleVector(axis, step);
-        const double upper = thickness(base, normalizeVector(addVectors(direction, offset)));
-        const double lower = thickness(base, normalizeVector(subtractVectors(direction, offset)));
+        const double upper = thickness(normalizeVector(addVectors(direction, offset)));
+        const double lower = thickness(normalizeVector(subtractVectors(direction, offset)));
         return scaleVector(axis, (upper - lower) / (2. * radius * step));
     };
     Vector3Double east, north;
@@ -92,7 +104,8 @@ bool fitsTangent(const Terrain& terrain, const MetricCube& cube, Vector3Double c
     const auto direction = scaleVector(center, 1. / radius);
     for (unsigned corner = 0; corner < 8; ++corner) {
         const auto offset = cornerOffset(cube, corner, edge * .5);
-        const double actual = thickness(terrain.base, normalizeVector(addVectors(center, offset)));
+        std::uint32_t cell{};
+        const double actual = bedThicknessMeters(terrain, normalizeVector(addVectors(center, offset)), cell);
         const double denominator = 1. + computeDotProduct(direction, offset) / radius;
         const double predicted = bed + computeDotProduct(gradient, offset) / denominator;
         if (!(std::abs(actual - predicted) <= toleranceMeters)) {
@@ -102,7 +115,7 @@ bool fitsTangent(const Terrain& terrain, const MetricCube& cube, Vector3Double c
     return true;
 }
 
-bool appendPatch(const Terrain& terrain, const WorldGrid& grid, const MetricCube& cube, VolumeAddress rock,
+bool appendPatch(const Terrain& terrain, const MetricCube& cube, VolumeAddress rock,
                  std::span<const std::uint32_t> indices, ContactWindow window, Vector3Double offset, double edge,
                  unsigned depth, std::vector<TerrainPiece>& pieces) {
     const auto center = addVectors(cube.centerMeters, offset);
@@ -112,10 +125,17 @@ bool appendPatch(const Terrain& terrain, const WorldGrid& grid, const MetricCube
         return false;
     }
     const auto direction = scaleVector(center, 1. / radius);
-    const double bed = thickness(terrain.base, direction);
-    const auto gradient = bedGradient(terrain.base, direction, radius, grid.panelWidth);
+    std::uint32_t cell{};
+    const double bed = bedThicknessMeters(terrain, direction, cell);
+    if (!std::isfinite(bed)) {
+        return false;
+    }
     const double reference = terrain.radiusMeters;
-    if (!std::isfinite(bed) || !std::isfinite(computeVectorLengthSquared(gradient))) {
+    auto gradient = baseGradient(terrain.base, direction, radius);
+    if (!terrain.lava.lobes.empty()) {
+        gradient = addVectors(gradient, lavaGradient(terrain.lava, cell, direction, reference, radius));
+    }
+    if (!std::isfinite(computeVectorLengthSquared(gradient))) {
         return false;
     }
     if (fitsTangent(terrain, cube, center, radius, reach, edge, bed, gradient, indices)) {
@@ -151,8 +171,7 @@ bool appendPatch(const Terrain& terrain, const WorldGrid& grid, const MetricCube
         }
         const auto childOffset = addVectors(offset, cornerOffset(cube, corner, edge * .25));
         if (intersection::windowVolume(child, cube) != 0. &&
-            !appendPatch(terrain, grid, cube, rock, indices, std::move(child), childOffset, edge * .5, depth + 1,
-                         pieces)) {
+            !appendPatch(terrain, cube, rock, indices, std::move(child), childOffset, edge * .5, depth + 1, pieces)) {
             return false;
         }
     }
@@ -167,8 +186,9 @@ bool appendTerrainPieces(const Terrain& terrain, const WorldGrid& grid, const Me
     const auto& radii = grid.sphericalRadiiMeters;
     const auto surface = std::ranges::find(radii, grid.planetRadiusMeters);
     if (!(volume > 0.) || !std::isnormal(volume) || !grid.panelWidth || cellIndex >= grid.totalCellCount ||
-        terrain.radiusMeters != grid.planetRadiusMeters || surface == radii.end() || surface == radii.begin() ||
-        std::next(surface) == radii.end() || terrain.offsets.size() != grid.totalCellCount + 1 ||
+        terrain.base.panelWidth != grid.panelWidth || terrain.radiusMeters != grid.planetRadiusMeters ||
+        surface == radii.end() || surface == radii.begin() || std::next(surface) == radii.end() ||
+        terrain.offsets.size() != grid.totalCellCount + 1 ||
         terrain.offsets[cellIndex] > terrain.offsets[cellIndex + 1] ||
         terrain.offsets[cellIndex + 1] > terrain.indices.size()) {
         return false;
@@ -183,7 +203,7 @@ bool appendTerrainPieces(const Terrain& terrain, const WorldGrid& grid, const Me
         return true;
     }
     const auto start = pieces.size();
-    if (!appendPatch(terrain, grid, cube, rock, terrainRiftIndices(terrain, cellIndex), std::move(window), {},
+    if (!appendPatch(terrain, cube, rock, terrainRiftIndices(terrain, cellIndex), std::move(window), {},
                      cube.edgeMeters, 0, pieces)) {
         pieces.resize(start);
         return false;
