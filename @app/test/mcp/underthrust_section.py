@@ -98,15 +98,22 @@ def verify_section(host, source, body):
         assert top < bottom, (location, top, bottom)
         check(location, "cover m³/m²", sector_volume(1, -top, entrance), distance**2 / (2 * radius), RADIUS_METERS)
         check(location, "thickness m³/m²", sector_volume(1, -bottom, -top), thickness, RADIUS_METERS)
+        spans = station["localSpans"]
+        assert 1 <= len(spans) <= 2 and all(span["topDepthMeters"] < span["bottomDepthMeters"] for span in spans)
+        if len(spans) == 2:
+            assert spans[0]["bottomDepthMeters"] < spans[1]["topDepthMeters"]
+        displaced = sum(sector_volume(1, -span["bottomDepthMeters"], -span["topDepthMeters"]) for span in spans)
+        check(location, "local solid m³/m²", displaced, thickness, RADIUS_METERS)
     assert stations[-1]["topDepthMeters"] > stations[0]["topDepthMeters"], (site, "unresolved bend")
 
 
 def station_sites(body):
     middle = body["stations"][8]
-    top, bottom = middle["topDepthMeters"], middle["bottomDepthMeters"]
+    spans = middle["localSpans"]
+    top, bottom = spans[0]["topDepthMeters"], spans[0]["bottomDepthMeters"]
     ray = {field: middle[field] for field in ("latitudeDegrees", "longitudeDegrees")}
     inside = dict(ray, depthMeters=(top + bottom) / 2)
-    return (dict(ray, depthMeters=top - 1), inside, dict(ray, depthMeters=bottom + 1),
+    return (dict(ray, depthMeters=top - 1), inside, dict(ray, depthMeters=spans[-1]["bottomDepthMeters"] + 1),
             dict(inside, horizontalRefinements=3, depthRefinements=2))
 
 

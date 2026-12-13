@@ -10,6 +10,7 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-archive/fn/Encoding.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
+#include "world-underthrust/fn/UnderthrustSection.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -148,7 +149,8 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     if (auto flow = recoverFlow(state, start, std::move(input), std::move(surfaceMass), inputBudget, &openingFaults,
                                 openingUnderthrusts, survey)) {
         auto restored = std::make_shared<world::MaterialInventory>(*state.materials->inventory);
-        require(flow->faults && publishTerrain(*restored, *flow->faults), "Cannot reconstruct checkpoint terrain");
+        require(flow->faults && publishTerrain(*restored, *flow->faults) && world::validUnderthrusts(*restored),
+                "Cannot reconstruct checkpoint terrain or local underthrust intervals");
         auto materials = std::make_shared<PlanetMaterials>(*state.materials);
         materials->inventory = std::move(restored);
         materials->mantleFlow = std::move(flow);

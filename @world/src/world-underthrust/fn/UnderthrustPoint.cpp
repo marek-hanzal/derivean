@@ -28,7 +28,7 @@ std::optional<UnderthrustSpan> pointBounds(const MaterialInventory& inventory, c
         return {};
     }
     // Only the two ends of the marked rock are ownership cuts. At a gap
-    // the actual terrain owns the floor and excludes the ceiling. A cap
+    // the void includes the floor and excludes the ceiling. A cap
     // seated at the base uses the same radial tie rule as a free cap.
     return UnderthrustSpan{column->outer.topRadiusMeters, column->inner.value_or(column->outer).bottomRadiusMeters};
 }
