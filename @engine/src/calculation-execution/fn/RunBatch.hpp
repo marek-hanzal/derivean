@@ -55,6 +55,11 @@ template <class Attempt> Evaluation schedule(Attempt& attempt) {
         allAccepted &= group.accepted;
     }
     if (allAccepted) {
+        for (const auto& group : attempt.groups) {
+            if (auto result = validateBalances(group); !result) {
+                return result;
+            }
+        }
         return acceptIntervals(attempt);
     }
     return {};

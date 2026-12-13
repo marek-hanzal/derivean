@@ -1,5 +1,6 @@
 #pragma once
 #include "calculation-execution/fn/OwnBoundary.hpp"
+#include "calculation-execution/fn/ValidateActivation.hpp"
 #include "calculation-execution/schema/ExecutionAttempt.hpp"
 
 namespace derivean::engine::execution::detail {
@@ -47,11 +48,16 @@ template <typename Attempt> Evaluation prepare(Attempt& attempt, const auto& bas
     }
     attempt.roots.clear();
     for (auto& group : attempt.groups) {
+        const auto& root = group.roots.front();
+        attempt.current = {graph::noIndex, root.area, root.interval, root.group, group.iteration, group.generation + 1};
         if (auto result = startPass(group, attempt.bindings, attempt.counts); !result) {
             return result;
         }
         if (!std::ranges::any_of(group.active, std::identity{})) {
             return reject(attempt.current, "group has no active calculation");
+        }
+        if (auto result = validateActivation(group); !result) {
+            return result;
         }
     }
     return {};
