@@ -1,11 +1,14 @@
 #include "SimulationTestSupport.hpp"
 #include "magma-outlet/fn/MagmaOutlets.hpp"
+#include "thermal-evolution/fn/ConductionLimit.hpp"
 #include "world-balance/fn/Quantities.hpp"
 
 #include <cmath>
 #include <format>
 #include <numbers>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace derivean::simulation::test {
 namespace {
@@ -131,6 +134,32 @@ void checkSolidusLimit(int& failures) {
     checkExposure(failures, {mass, 246'449'700}, 1064.497, seconds, {mass, 242'449'700});
 }
 
+void checkConductingMass(int& failures) {
+    constexpr auto kilogram = world::QuantityCount{1} << world::massFractionBits;
+    constexpr auto joule = world::QuantityCount{1} << world::internalEnergyFractionBits;
+    planet::SilicateColumnState columns;
+    columns.heightMeters = {0.};
+    columns.massCounts = {32 * kilogram, 32 * kilogram};
+    columns.massKilograms = {32., 32.};
+    columns.energyCounts = {60'000'000 * joule, 60'000'000 * joule};
+    columns.conductivityWattsPerMeterKelvin = 4.;
+    world::MagmaInventory magma;
+    magma.outlets.push_back({0, 0, {1., 0., 0.}, 0., 1., {8 * kilogram, 21'600'000 * joule}});
+    // At 2^48 s, k = 4 and unit face weight, A/d = 24000 / 2^50 m
+    // consumes exactly the sensible capacity of the remaining 24 kg.
+    const auto accepted = [&](double requirement) {
+        const planet::ThermalContact face{0, 1, 0, 1, requirement * 0x1p-50, 0., 0.};
+        auto stock = columns;
+        std::vector<double> requirements;
+        return planet::prepareConduction(stock, magma, std::span(&face, 1), requirements) &&
+               stock.massKilograms.back() == 24.;
+    };
+    requireSimulationCondition(failures, accepted(24'000.), "24 kg conducting rock accepts exactly 24000 J/K");
+    requireSimulationCondition(failures, !accepted(std::nextafter(24'000., 32'000.)),
+                               "The first representable requirement above 24000 J/K exceeds the 24 kg host capacity");
+    requireSimulationCondition(failures, !accepted(32'000.), "An 8 kg outlet cannot supply the missing 8000 J/K");
+}
+
 void checkWallTemperature(int& failures) {
     // Both endpoints are inside the freezing interval for this segregate.
     // The secant is 1000 + 400000 / (1600 - 1393.81061) = 2939.964 J/(kg K).
@@ -150,6 +179,7 @@ int runMagmaFractionTests() {
     checkFirstHeatCount(failures);
     checkSolidusLimit(failures);
     checkWallTemperature(failures);
+    checkConductingMass(failures);
     return failures;
 }
 

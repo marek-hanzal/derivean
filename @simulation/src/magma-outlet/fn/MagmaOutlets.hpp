@@ -10,8 +10,8 @@ namespace derivean::simulation::planet {
 // Before conduction, isolate the liquid already included in the opening surface stocks.
 [[nodiscard]] bool reserveMagmaOutlets(SilicateColumnState& columns, const world::MagmaInventory& magma);
 
-// After transport and radiation, restore the reserved amounts and include new deliveries.
-// Only the first oldCount batches have spent this interval at their outlets.
+// Restore the reserved prefix after transport and radiation. Any appended batches bypass cooling.
+// In the planetary interval new deliveries are posted separately after the fault frames move.
 [[nodiscard]] bool releaseMagmaOutlets(SilicateColumnState& columns, world::MagmaInventory& magma, std::size_t oldCount,
                                        double densityKilogramsPerCubicMeter, double seconds);
 

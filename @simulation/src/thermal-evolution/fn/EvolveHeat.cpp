@@ -7,44 +7,7 @@
 #include "world-magma/fn/ValidateMagma.hpp"
 #include "world-underthrust/fn/UnderthrustSection.hpp"
 
-#include <span>
-#include <vector>
-
 namespace derivean::simulation::planet {
-namespace {
-
-std::vector<double> conductionRequirements(const SilicateColumnState& columns,
-                                           std::span<const ThermalContact> contacts) {
-    std::vector<double> conductance(columns.massKilograms.size());
-    for (const auto& face : contacts) {
-        const double value = columns.conductivityWattsPerMeterKelvin * face.areaOverDistanceMeters;
-        // Assembly has checked all off-diagonal weights. Each row
-        // loses only its own share of the reconstructed face sample.
-        conductance[face.first] += value * (1. - face.firstFraction);
-        conductance[face.second] += value * (1. - face.secondFraction);
-    }
-    // A convex temperature update at the largest step. Latent heat can
-    // only increase the heat capacity above the sensible contribution.
-    const double longest = thermalIntervalSeconds(chronology::planetGenerationEnd);
-    for (double& value : conductance) {
-        value *= longest;
-    }
-    return conductance;
-}
-
-bool stableConduction(const SilicateColumnState& columns, std::span<const double> requiredJoulesPerKelvin) {
-    // The contact geometry stays fixed but both outer masses can change
-    // after each transfer. Use the actual opening stocks for every interval.
-    for (std::size_t index = 0; index < requiredJoulesPerKelvin.size(); ++index) {
-        if (!(requiredJoulesPerKelvin[index] <=
-              columns.massKilograms[index] * silicateHeatCapacityJoulesPerKilogramKelvin)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-} // namespace
 
 bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
                 const astronomy::PlanetaryOrbitConfiguration& orbit, StepProgress* progress) {
@@ -56,7 +19,6 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
         return false;
     }
     MantleWorkspace workspace;
-    const auto requiredJoulesPerKelvin = conductionRequirements(columns, *contacts);
     const auto firstMobileStock = columns.massCounts.size() - 2 * grid.totalCellCount;
     std::shared_ptr<MantleFlow> flow;
     auto spin = confirmed.spinProjection;
@@ -83,7 +45,7 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
         const double interval = time::computeSimulationClockDifferenceSeconds(next, history.anchor);
         const double seconds =
             partial ? time::computeSimulationClockDifferenceSeconds(target, history.anchor) : interval;
-        if (!(seconds > 0.) || !std::isfinite(seconds) || !stableConduction(columns, requiredJoulesPerKelvin)) {
+        if (!(seconds > 0.) || !std::isfinite(seconds)) {
             return false;
         }
         if (time::compareSimulationClocks(target, next) <= 0) {

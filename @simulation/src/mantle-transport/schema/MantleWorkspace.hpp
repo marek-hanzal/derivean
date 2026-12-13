@@ -25,6 +25,7 @@ struct MantleWorkspace {
     std::vector<std::size_t> thrustIndex;
     std::vector<MantleResponse> responses;
     std::vector<MantleResponse> forcing;
+    std::vector<double> requiredJoulesPerKelvin;
     std::vector<double> conductances;
     std::vector<double> rates;
     std::vector<double> upperResistancePascalsPerVolumeRate;

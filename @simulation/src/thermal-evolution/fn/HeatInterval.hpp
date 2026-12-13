@@ -8,6 +8,7 @@
 #include "planet/schema/PlanetState.hpp"
 #include "plate-survey/fn/SurveyPlates.hpp"
 #include "radiogenic/fn/RadiogenicEnergy.hpp"
+#include "thermal-evolution/fn/ConductionLimit.hpp"
 #include "thermal-exchange/fn/RadiateHeat.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -98,7 +99,8 @@ namespace derivean::simulation::planet {
     const auto& previous = materials.mantleFlow;
     const auto reserved = workspace.magma.outlets.size();
     workspace.faults.openingSpecificEnergy.resize(grid.totalCellCount);
-    if (!materials.network || !materials.contacts || !reserveMagmaOutlets(columns, workspace.magma) ||
+    if (!materials.network || !materials.contacts ||
+        !prepareConduction(columns, workspace.magma, *materials.contacts, workspace.requiredJoulesPerKelvin) ||
         !diffuse(columns, *materials.contacts, seconds, workspace.faults.openingSpecificEnergy)) {
         return false;
     }
