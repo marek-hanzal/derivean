@@ -1,5 +1,6 @@
 #include "HydrostaticSectionChecks.hpp"
 #include "MaterialSliceChecks.hpp"
+#include "SurfaceInventoryChecks.hpp"
 #include "SurfaceVoxelChecks.hpp"
 #include "gravity/constant/StandardGravity.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
@@ -137,6 +138,10 @@ int main() try {
     }
     if (!engine::test::verifyMaterialSlice()) {
         std::fputs("Material slice failed\n", stderr);
+        return 1;
+    }
+    if (!verifyInventoryRelief(radiusMeters, gravity)) {
+        std::fputs("Material displacement, voxel profile or Jolt support failed\n", stderr);
         return 1;
     }
     if (!verifyFootVoxelReanchor(radiusMeters, gravity)) {

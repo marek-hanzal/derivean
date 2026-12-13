@@ -5,6 +5,7 @@
 #include "planet-surface-input/fn/PlayerClock.hpp"
 #include "planet-surface/fn/PlanetPacing.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <cmath>
@@ -33,6 +34,8 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     if (!result.candidate || !areSimulationClocksEqual(result.inputClock, timeline.confirmedClock) ||
         !areSimulationClocksEqual(confirmed.clock, timeline.confirmedClock) ||
         !areSimulationClocksEqual(result.target, target) || result.inputMaterials != confirmed.materials ||
+        !result.inputTerrain || result.inputTerrain != session.terrain || !result.terrain ||
+        !result.terrain->planetaryCells || result.terrain->planetaryCells->grid != confirmed.grid ||
         map.worldRunIdentifier != session.worldRunIdentifier || map.snapshotRevision != session.snapshotRevision ||
         !matchesPlanetGeometry(confirmed, map) ||
         !matchesPlanetSunlight(confirmed, map.solarIrradiance, map.solarEnergy)) {
@@ -76,6 +79,13 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         session.playerTargetClock = reservedPlayerClock(session);
         session.navigation = navigation;
         session.planetState = std::move(next);
+        // Landing and movement can finish after admission. Only the current pose
+        // belongs to this publication, and only a new voxel profile changes its support.
+        if (result.terrain != session.terrain) {
+            engine::surfaceExplorer::reconcileSurfaceSupport(
+                session.explorer, session.planetState.grid->planetRadiusMeters, *session.terrain, *result.terrain);
+            session.terrain = std::move(result.terrain);
+        }
         projection.visualRevision = session.nextSurfaceMapRevision++;
         projection.depthReadFailed = map.depthReadFailed;
         session.snapshotRevision = projection.snapshotRevision;

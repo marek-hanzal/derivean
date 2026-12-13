@@ -52,6 +52,12 @@ glm::dvec3 surfaceDirectionToWorld(const SurfaceExplorer& explorer, glm::dvec3 d
     return explorer.east * direction.x + explorer.up * direction.y + explorer.south * direction.z;
 }
 
+glm::dvec3 surfaceGroundDirection(const SurfaceExplorer& explorer, double radiusMeters) noexcept {
+    const auto cell = glm::ivec2(glm::floor(explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter)));
+    const auto center = readSurfaceVoxelCellCenterMeters(cell) / radiusMeters;
+    return glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
+}
+
 double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
                                                 const SurfaceRelief* relief) noexcept {
     if (!relief) {
@@ -60,10 +66,23 @@ double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer,
     if (!relief->planetaryCells || !hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
         return surfaceVoxelColumnElevationMeters(relief->reference);
     }
-    const auto cell = glm::ivec2(glm::floor(explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter)));
-    const auto center = readSurfaceVoxelCellCenterMeters(cell) / radiusMeters;
-    const auto voxelDirection = glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
-    return sampleSurfaceReliefElevationMeters(*relief, voxelDirection, radiusMeters);
+    return sampleSurfaceReliefElevationMeters(*relief, surfaceGroundDirection(explorer, radiusMeters));
+}
+
+void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& previous,
+                             const SurfaceRelief& next) noexcept {
+    // At rest on the ground the feet follow the column. Airborne feet keep their
+    // radial position unless the new roof overtakes them. No player time elapses.
+    if (!explorer.flying && explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond == 0.0) {
+        return;
+    }
+    const auto direction = surfaceGroundDirection(explorer, radiusMeters);
+    const double rise =
+        sampleSurfaceReliefElevationMeters(next, direction) - sampleSurfaceReliefElevationMeters(previous, direction);
+    explorer.altitudeMeters = std::max(0.0, explorer.altitudeMeters - rise);
+    if (rise > 0.0 && explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond < 0.0) {
+        explorer.radialVelocityMetersPerSecond = 0.0;
+    }
 }
 
 SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, double radiusMeters,

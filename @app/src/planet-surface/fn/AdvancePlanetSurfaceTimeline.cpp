@@ -11,7 +11,7 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
-#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <cstdio>
@@ -57,7 +57,7 @@ bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& 
         session.activeGenerationStepStart = std::chrono::steady_clock::now();
     }
     session.planetWorker->request({session.planetState, target, session.worldRunIdentifier, session.snapshotRevision,
-                                   session.surfaceMap.volumeDepthMeters, intervalSeconds, tickCount});
+                                   session.surfaceMap.volumeDepthMeters, session.terrain, intervalSeconds, tickCount});
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[surface] Tick admission failed: %s\n", failure.what());
@@ -113,10 +113,10 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     if (!map) {
         return false;
     }
-    auto relief = engine::surfaceExplorer::buildPlanetarySurfaceRelief(initial->grid);
-    using engine::surfaceExplorer::SurfaceRelief;
-    auto terrain = std::make_shared<const SurfaceRelief>(
-        SurfaceRelief{.planetaryCells = std::move(relief), .revision = session.terrain->revision + 1});
+    auto terrain = engine::surfaceExplorer::prepareSurfaceRelief(*map->inventory, session.terrain);
+    if (!terrain) {
+        return false;
+    }
     session.planetWorker->discardPending();
     session.terrain = std::move(terrain);
     session.stream = {};
