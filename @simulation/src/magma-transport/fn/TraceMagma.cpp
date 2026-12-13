@@ -25,10 +25,8 @@ bool validFeed(const MagmaFeed& feed, const MagmaContact& contact, world::MagmaA
     const auto nonnegative = [](double value) {
         return value >= 0. && std::isfinite(value);
     };
-    return liquid.mass >= 0 && liquid.internalEnergy >= 0 && (!liquid.mass == !liquid.internalEnergy) &&
-           assigned.mass >= 0 && assigned.mass <= liquid.mass && assigned.internalEnergy >= 0 &&
-           assigned.internalEnergy <= liquid.internalEnergy && (!assigned.mass == !assigned.internalEnergy) &&
-           nonnegative(source.temperatureKelvin) && source.meltMassFraction >= 0. && source.meltMassFraction <= 1. &&
+    return takeMagma(liquid, assigned.mass) == assigned && nonnegative(source.temperatureKelvin) &&
+           source.meltMassFraction >= 0. && source.meltMassFraction <= 1. &&
            nonnegative(feed.host.shearModulusPascals) && nonnegative(feed.host.tensileStrengthPascals) &&
            positive(feed.hostTemperatureKelvin) && feed.pressurePascals >= 0. && feed.pressurePascals <= 10.e9 &&
            positive(feed.densityKilogramsPerCubicMeter) && positive(feed.hostDensityKilogramsPerCubicMeter) &&

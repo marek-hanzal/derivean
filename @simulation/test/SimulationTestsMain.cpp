@@ -1,4 +1,4 @@
-// 375 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
+// 377 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
 #include "SimulationTestSupport.hpp"
 
 #include <algorithm>
@@ -23,6 +23,7 @@ int runMagmaCheckpointTests();
 int runMagmaDonorTests();
 int runMagmaCoolingTests();
 int runMagmaOutletTests();
+int runMagmaTraceTests();
 int runWorldGeometryTests();
 int runVoxelIntersectionTests();
 int runWorldMaterialTests();
@@ -151,6 +152,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "magmaDonor", .core = runMagmaDonorTests},
     {.name = "magmaCooling", .core = runMagmaCoolingTests},
     {.name = "magmaOutlet", .core = runMagmaOutletTests},
+    {.name = "magmaTrace", .core = runMagmaTraceTests},
     {.name = "initialEnergyField", .core = runInitialEnergyFieldTests},
     {.name = "initialInventory", .core = runInitialInventoryTests},
     {.name = "mantleRheology", .core = runMantleRheologyTests},

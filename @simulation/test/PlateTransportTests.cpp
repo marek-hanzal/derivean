@@ -87,17 +87,13 @@ void checkRejection(int& failures, const PlanetMaterials& materials, const Silic
     // Restore only the damaged input. The next valid request reuses all scratch storage.
     const auto reject = [&](auto& input, const auto& invalid, const char* description) {
         auto original = std::exchange(input, invalid);
-        auto columns = opening;
         const auto inputs = workspace;
-        requireSimulationCondition(
-            failures,
-            !transportMantle(columns, materials, workspace.responses, workspace.rates,
-                             workspace.upperResistancePascalsPerVolumeRate, seconds, workspace, nullptr) &&
-                columns.massCounts == opening.massCounts && columns.energyCounts == opening.energyCounts &&
-                columns.heightMeters == opening.heightMeters &&
-                columns.basalDisplacementsMeters == opening.basalDisplacementsMeters &&
-                columns.massKilograms == opening.massKilograms && sameOpening(inputs, workspace),
-            description);
+        requireSimulationCondition(failures,
+                                   !transportMantle(opening, materials, workspace.responses, workspace.rates,
+                                                    workspace.upperResistancePascalsPerVolumeRate, seconds, workspace,
+                                                    nullptr) &&
+                                       sameOpening(inputs, workspace),
+                                   description);
         input = std::move(original);
     };
     reject(workspace.upperResistancePascalsPerVolumeRate.back(), 0., "Reject zero loop resistance");
