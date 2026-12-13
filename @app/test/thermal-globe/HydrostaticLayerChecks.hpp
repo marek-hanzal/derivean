@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DisplacedMantleChecks.hpp"
 #include "MantleLayerChecks.hpp"
 #include "SilicateLayerChecks.hpp"
 #include "SupportLayerChecks.hpp"
@@ -72,7 +73,7 @@ bool verifyHydrostaticLayers(render::world::PlanetSurfaceMap& map, const CheckPi
         return false;
     }
     return verifySupportLayers(map, planet, checkPixel) && verifySurfaceHeight(map, planet, checkPixel) &&
-           verifyMantleLayers(map, planet, checkPixel);
+           verifyMantleLayers(map, planet, checkPixel) && verifyDisplacedMantleLayers(map, planet, checkPixel);
 }
 
 } // namespace derivean::application::test
