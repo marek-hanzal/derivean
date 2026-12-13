@@ -1,10 +1,12 @@
 #include "SimulationTestSupport.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 #include "planet/fn/PlanetState.hpp"
+#include "terrain-publication/fn/PublishTerrain.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
 #include "world-archive/fn/Encoding.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
 #include "world-archive/fn/MagmaFields.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -45,11 +47,14 @@ planet::PlanetState makeBoundary() {
     }
     inventory->surfaceDisplacementsMeters = columns.heightMeters;
     inventory->basalDisplacementsMeters = columns.basalDisplacementsMeters;
-    inventory->terrain.reset();
+    if (!planet::publishTerrain(*inventory, *materials->mantleFlow->faults) || !inventory->terrain) {
+        throw std::runtime_error("Cannot expose the manufactured outlet");
+    }
+    const auto column = world::terrainColumn(*inventory->terrain, grid.cellDirections.front());
     inventory->magma.byCell.resize(grid.totalCellCount);
     inventory->magma.byCell.front() = {{2 * mass, 2 * energy}, {mass, energy}};
     inventory->magma.outlets.push_back(
-        {0, 0, grid.cellDirections.front(), columns.heightMeters.front(), 1., {mass, energy}});
+        {0, 0, grid.cellDirections.front(), column.surfaceHeightMeters, 1., {mass, energy}});
     return state;
 }
 
@@ -100,6 +105,10 @@ void checkCorruption(int& failures, const std::filesystem::path& path, const pla
     };
     requireSimulationCondition(failures, rejectsArchive("Inconsistent mantle magma"),
                                "A fresh checksum cannot hide a one-count change to prior extraction energy");
+    flow->openingMagma = state.materials->mantleFlow->openingMagma;
+    flow->openingMagma.outlets.at(0).heightMeters -= 1.;
+    requireSimulationCondition(failures, rejectsArchive("Invalid opening magma"),
+                               "An opening outlet below the exposed surface cannot disappear in cooling");
     flow->openingMagma = state.materials->mantleFlow->openingMagma;
     flow->openingMagma.outlets.at(0).cellIndex = state.grid->totalCellCount;
     requireSimulationCondition(failures, rejectsArchive("Invalid opening magma"),
