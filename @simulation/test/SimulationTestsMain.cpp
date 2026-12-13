@@ -18,6 +18,7 @@ int runInsolationTests();
 int runLunarAstronomyTests();
 int runOwnershipTests();
 int runSpatialIndexTests();
+int runSectionPartitionTests();
 int runInclinedLayerTests();
 int runMatterTests();
 int runMaterialGeometryTests();
@@ -51,6 +52,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
     {.name = "matterOwnership", .integration = runOwnershipTests},
     {.name = "spatialIndex", .integration = runSpatialIndexTests},
+    {.name = "sectionPartition", .integration = runSectionPartitionTests},
     {.name = "inclinedLayer", .integration = runInclinedLayerTests},
     {.name = "matter", .integration = runMatterTests},
     {.name = "materialGeometry", .core = runMaterialGeometryTests},

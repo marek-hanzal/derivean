@@ -1,6 +1,6 @@
 #include "matter-section/fn/ReadSection.hpp"
+#include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include <algorithm>
 #include <limits>
 
 namespace derivean::world {
@@ -25,30 +25,21 @@ double sectionProjection(const BoundaryPlane& boundary, Vector3Double span) {
 }
 
 bool insideParallelFace(const SectionPlane& plane, Vector3Double normal, const BoundaryPlane& boundary) {
-    // At a parallel face compare heights along the most stable coordinate.
-    // Always use the same material corner with coarsest coordinate spacing,
-    // independent of the query origin, direction or tile size.
-    constexpr std::array axes{&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ};
-    const auto height = std::ranges::max(axes, {}, [&](auto axis) {
-        return std::abs(boundary.inward.*axis);
-    });
+    const bool inwardPositive = computeDotProduct(boundary.inward, normal) > 0;
     const auto& corners = boundary.cornersMeters;
-    const auto reference = std::ranges::max(corners, {}, [&](auto corner) {
-        return std::abs(corner.*height);
-    });
-    const auto [lower, upper] = std::ranges::minmax(corners, {}, height);
-    double projected = plane.originMeters.*height;
-    for (const auto axis : axes) {
-        if (axis != height) {
-            projected = std::fma(normal.*axis / normal.*height, plane.originMeters.*axis - reference.*axis, projected);
+    // On aligned planes the coordinate is the intercept. Preserve adjacent heights exactly.
+    for (auto axis : {&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
+        if (plane.horizontalSpanMeters.*axis == 0 && plane.verticalSpanMeters.*axis == 0 &&
+            corners[0].*axis == corners[1].*axis && corners[0].*axis == corners[2].*axis) {
+            if (plane.originMeters.*axis == corners[0].*axis) {
+                return plane.positiveNormalSide == inwardPositive;
+            }
+            return (plane.originMeters.*axis > corners[0].*axis) == (boundary.inward.*axis > 0);
         }
     }
-    const double separation = projected - reference.*height;
-    const double uncertainty = relativeUncertainty * (upper.*height - lower.*height);
-    if (std::abs(separation) <= uncertainty) {
-        return plane.positiveNormalSide == (computeDotProduct(boundary.inward, normal) > 0);
-    }
-    return (separation > 0) == (boundary.inward.*height > 0);
+    const int separation =
+        parallelPlaneSeparation(corners, plane.originMeters, plane.horizontalSpanMeters, plane.verticalSpanMeters);
+    return (separation == 0 ? plane.positiveNormalSide : separation > 0) == inwardPositive;
 }
 
 Polygon intersectPlane(const SectionPlane& plane, Vector3Double normal, const MaterialVolume& volume) {

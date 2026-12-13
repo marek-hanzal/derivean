@@ -2,6 +2,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
 #include <boost/multiprecision/cpp_int.hpp>
+#include <initializer_list>
 #include <limits>
 
 namespace derivean::world {
@@ -32,23 +33,37 @@ ExactVector relativePosition(Vector3Double point, Vector3Double origin, int mini
 
 // All endpoints are binary64 values. Scaling them by one common power of two preserves
 // the sign of the determinant, even for adjacent or subnormal coordinates.
-int exactSign(const DirectedSegment& first, const DirectedSegment& second, const DirectedSegment& displacement,
-              bool assignContact) {
+int commonExponent(std::initializer_list<Vector3Double> endpoints) {
     int minimumExponent = std::numeric_limits<int>::max();
-    for (const auto& point : {first[0], first[1], second[0], second[1], displacement[0], displacement[1]}) {
+    for (const auto& point : endpoints) {
         for (const auto coordinate : {point.coordinateX, point.coordinateY, point.coordinateZ}) {
             if (coordinate != 0) {
                 minimumExponent = std::min(minimumExponent, exponentOf(coordinate));
             }
         }
     }
+    return minimumExponent;
+}
+
+ExactVector exactNormal(const ExactVector& firstEdge, const ExactVector& secondEdge) {
+    return {firstEdge[1] * secondEdge[2] - firstEdge[2] * secondEdge[1],
+            firstEdge[2] * secondEdge[0] - firstEdge[0] * secondEdge[2],
+            firstEdge[0] * secondEdge[1] - firstEdge[1] * secondEdge[0]};
+}
+
+Integer projection(const ExactVector& normal, const ExactVector& offset) {
+    return normal[0] * offset[0] + normal[1] * offset[1] + normal[2] * offset[2];
+}
+
+int exactSign(const DirectedSegment& first, const DirectedSegment& second, const DirectedSegment& displacement,
+              bool assignContact) {
+    const int minimumExponent =
+        commonExponent({first[0], first[1], second[0], second[1], displacement[0], displacement[1]});
     const auto firstEdge = relativePosition(first[1], first[0], minimumExponent);
     const auto secondEdge = relativePosition(second[1], second[0], minimumExponent);
     const auto offset = relativePosition(displacement[1], displacement[0], minimumExponent);
-    const ExactVector normal{firstEdge[1] * secondEdge[2] - firstEdge[2] * secondEdge[1],
-                             firstEdge[2] * secondEdge[0] - firstEdge[0] * secondEdge[2],
-                             firstEdge[0] * secondEdge[1] - firstEdge[1] * secondEdge[0]};
-    const Integer determinant = normal[0] * offset[0] + normal[1] * offset[1] + normal[2] * offset[2];
+    const auto normal = exactNormal(firstEdge, secondEdge);
+    const auto determinant = projection(normal, offset);
     if (determinant != 0 || !assignContact) {
         return determinant.sign();
     }
@@ -92,6 +107,33 @@ int orientationSign(const DirectedSegment& first, const DirectedSegment& second,
         return 0;
     }
     return filteredSign(first, second, displacement, false);
+}
+
+int parallelPlaneSeparation(const std::array<Vector3Double, 3>& face, Vector3Double origin, Vector3Double horizontal,
+                            Vector3Double vertical) {
+    // All coordinates use one integer scale. For a common normal axis, the intercept is
+    // dot(normal, origin) / normal[axis]. Cross multiply to avoid rounding either slope.
+    const int exponent = commonExponent({face[0], face[1], face[2], origin, horizontal, vertical});
+    const auto faceNormal =
+        exactNormal(relativePosition(face[1], face[0], exponent), relativePosition(face[2], face[0], exponent));
+    const auto sectionNormal =
+        exactNormal(relativePosition(horizontal, {}, exponent), relativePosition(vertical, {}, exponent));
+    std::size_t axis = 0;
+    for (std::size_t index = 1; index < 3; ++index) {
+        if (abs(sectionNormal[index]) > abs(sectionNormal[axis])) {
+            axis = index;
+        }
+    }
+    const Integer sectionValue = projection(sectionNormal, relativePosition(origin, {}, exponent)) * faceNormal[axis];
+    const Integer faceValue = projection(faceNormal, relativePosition(face[0], {}, exponent)) * sectionNormal[axis];
+    const Integer difference = sectionValue - faceValue;
+    // 16 binary64 epsilons. This band belongs to the plane equations, not the
+    // sizes of the incident triangles or the parameter origin of an individual tile.
+    constexpr int shift = std::numeric_limits<double>::digits - 1 - 4;
+    if ((abs(difference) << shift) <= std::max(abs(sectionValue), abs(faceValue))) {
+        return 0;
+    }
+    return difference.sign() * faceNormal[axis].sign();
 }
 
 bool containsPosition(const MaterialVolume& volume, Vector3Double position) {
