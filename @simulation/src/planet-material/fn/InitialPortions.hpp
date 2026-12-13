@@ -5,7 +5,7 @@
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "world-balance/constant/Resolution.hpp"
-#include "world-flux/fn/Proportion.hpp"
+#include "world-flux/fn/PreparedProportion.hpp"
 #include "world-volume/fn/Coordinates.hpp"
 #include "world-volume/fn/Volume.hpp"
 
@@ -121,13 +121,18 @@ bool visitInitialPortions(const world::WorldGrid& grid, std::optional<std::uint6
     if (field) {
         offsets.reserve(cumulative.size());
     }
+    if (totals[metal] == 0 || totals[silicate] == 0) {
+        return false;
+    }
+    const std::array volumeShares{world::flux::prepareProportion(totals[metal]),
+                                  world::flux::prepareProportion(totals[silicate])};
     auto weight = cumulative.begin();
     const auto apportion = [&](const world::VolumeAddress& address, std::size_t material) {
         if (material == exterior) {
             return true;
         }
-        const auto assigned =
-            world::flux::proportion(componentMassKilograms[material] * massUnitsPerKilogram, *weight, totals[material]);
+        const auto assigned = world::flux::proportion(componentMassKilograms[material] * massUnitsPerKilogram, *weight,
+                                                      volumeShares[material]);
         const auto amount = assigned - previous[material];
         if (amount <= 0) {
             return false;
@@ -153,6 +158,11 @@ bool visitInitialPortions(const world::WorldGrid& grid, std::optional<std::uint6
     const auto definitions = initialMaterialCatalog();
     std::array<world::QuantityCount, componentMassKilograms.size()> removed{};
     previous.fill(0);
+    const auto prepareMaterial = [](std::size_t material) {
+        return world::flux::prepareProportion(
+            static_cast<world::UnsignedCount>(componentMassKilograms[material] * massUnitsPerKilogram));
+    };
+    const std::array massShares{prepareMaterial(metal), prepareMaterial(silicate)};
     auto mass = cumulative.begin();
     auto offset = offsets.begin();
     return visitRoots(grid, [&](const world::VolumeAddress& address, std::size_t material) {
@@ -169,8 +179,7 @@ bool visitInitialPortions(const world::WorldGrid& grid, std::optional<std::uint6
         }
         if (field) {
             const auto correction = world::flux::proportion(
-                weightedOffsets[material], static_cast<world::UnsignedCount>(assigned),
-                static_cast<world::UnsignedCount>(componentMassKilograms[material] * massUnitsPerKilogram));
+                weightedOffsets[material], static_cast<world::UnsignedCount>(assigned), massShares[material]);
             const auto deviation = amount * *offset++ - (correction - removed[material]);
             removed[material] = correction;
             if (__builtin_add_overflow(balance.internalEnergy, deviation * energyIncrementJoulesPerKilogram,

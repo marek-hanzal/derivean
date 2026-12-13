@@ -27,7 +27,7 @@ Save writes the final confirmed planet after all requested operations succeed.
 Depth is positive inward and negative above the surface. The outer interval owns each internal spherical boundary.
 volume.materialProfile reports owner portions, density in kg/m³ and point specific internal energy in J/kg.
 For a single known material, specificEnergyDeviationJoulesPerKilogram is the signed point energy
-difference from its initial reference (metal 4.5 MJ/kg, silicate 4 MJ/kg), in J/kg.
+difference from the material's initial mean, in J/kg.
 Empty has zero density. Unavailable omits density. Both omit specific energy and its deviation.
 volume.hydrostatics gives enclosedMassKilograms, gravityMetersPerSecondSquared (magnitude),
 pressurePascals and referenceDensityKilogramsPerCubicMeter when a radial reference exists.

@@ -71,7 +71,8 @@ std::optional<HydrostaticProfile> validatedInitialProfile(const world::MaterialI
     // the last fractional bit of a saved portion.
     std::array<world::QuantityCount, assembly::componentMassKilograms.size()> whole{};
     std::array<world::QuantityCount, assembly::componentMassKilograms.size()> tails{};
-    constexpr auto countsPerJoule = world::QuantityCount{1} << world::internalEnergyFractionBits;
+    constexpr world::QuantityCount countsPerJoule = world::UnsignedCount{1}
+                                                    << static_cast<unsigned>(world::internalEnergyFractionBits);
     world::MaterialView cursor{};
     std::uint64_t nextIdentifier = 1;
     const auto matches = [&](const world::VolumeAddress& address,

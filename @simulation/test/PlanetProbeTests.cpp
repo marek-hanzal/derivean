@@ -55,7 +55,8 @@ void checkStoredProfile(int& failures, const world::MaterialInventory& inventory
                           tolerance, "J/kg");
     const auto deviation = profile.value(deviationField, std::numeric_limits<double>::quiet_NaN());
     requireSimulationNear(failures, description, deviation, specificEnergy - reference, tolerance, "J/kg");
-    requireSimulationNear(failures, description, deviation, 0., 131'072. + tolerance, "J/kg");
+    requireSimulationCondition(failures, std::abs(deviation) <= 131'072. + tolerance,
+                               "Point energy must remain within 131072 J/kg of the material reference");
 }
 
 void checkLocalDeviation(int& failures, const std::shared_ptr<const world::WorldGrid>& grid) {

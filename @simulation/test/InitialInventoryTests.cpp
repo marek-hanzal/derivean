@@ -68,16 +68,18 @@ void checkRegion(int& failures, const Region& region, std::size_t material, bool
     // spheres. Specific energy only rounds two projections and their quotient.
     requireSimulationNear(failures, metal ? "Metal density maximum error" : "Silicate density maximum error",
                           region.maximumDensityError, 0., expectedDensity[material] * 1.e-12, "kg/m³");
+    const double projectionTolerance = 3. * std::numeric_limits<double>::epsilon() * expectedSpecificEnergy[material];
     if (varied) {
-        requireSimulationCondition(
-            failures, region.maximumSpecificEnergyError > 0. && region.maximumSpecificEnergyError <= 131'072. + 4.e-9,
-            metal ? "Bounded, nonuniform metal energy (J/kg)" : "Bounded, nonuniform silicate energy (J/kg)");
+        requireSimulationCondition(failures,
+                                   region.maximumSpecificEnergyError > projectionTolerance &&
+                                       region.maximumSpecificEnergyError <= 131'072. + projectionTolerance,
+                                   metal ? "Bounded, nonuniform metal energy (J/kg)"
+                                         : "Bounded, nonuniform silicate energy (J/kg)");
         return;
     }
     requireSimulationNear(failures,
                           metal ? "Metal specific energy maximum error" : "Silicate specific energy maximum error",
-                          region.maximumSpecificEnergyError, 0.,
-                          3. * std::numeric_limits<double>::epsilon() * expectedSpecificEnergy[material], "J/kg");
+                          region.maximumSpecificEnergyError, 0., projectionTolerance, "J/kg");
 }
 
 void checkOwners(int& failures, const world::MaterialInventory& inventory, bool varied) {
@@ -189,7 +191,7 @@ int runInitialInventoryTests() {
     auto excess = inventory;
     auto& nearCenter = world::writableBlock(excess, core).portions;
     // 2^50 mass counts per kg and 2^32 energy counts per joule.
-    const auto limit = (nearCenter[0].balance.mass >> 18) * 131'072;
+    const auto limit = (nearCenter[0].balance.mass / 262'144) * 131'072;
     nearCenter[0].balance.internalEnergy += limit + 1;
     nearCenter[1].balance.internalEnergy -= limit + 1;
     requireSimulationCondition(failures, !planet::validatedInitialProfile(excess),
