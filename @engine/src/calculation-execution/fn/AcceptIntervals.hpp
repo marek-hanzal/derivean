@@ -17,7 +17,8 @@ template <class Graph> void continueActive(const ExecutionGroup<Graph>& group, s
             found->sleeping = false;
         } else {
             const auto& occurrence = group.occurrences[node];
-            next.push_back({occurrence.group, std::string(subgraph), occurrence.area, next.front().interval});
+            next.push_back(
+                {occurrence.group, std::string(subgraph), occurrence.area, next.at(group.frameOwners[node]).interval});
         }
     }
 }

@@ -2,6 +2,7 @@
 #include "calculation-execution/fn/OwnBoundary.hpp"
 #include "calculation-execution/fn/PlannedCalls.hpp"
 #include "calculation-execution/schema/ExecutionLimits.hpp"
+#include <iterator>
 
 namespace derivean::engine::execution::detail {
 template <class Graph>
@@ -81,7 +82,8 @@ template <class Graph> Evaluation inspect(ExecutionGroup<Graph>& group, std::siz
 
 template <class Graph> void resetInterval(ExecutionGroup<Graph>& group) {
     group.iteration = 1;
-    group.incoming.clear();
+    group.feedback.clear();
+    group.feedbackSources.clear();
     group.previous = {};
     group.previouslyComplete.fill(false);
     group.accepted = false;
@@ -123,7 +125,8 @@ Evaluation finishPass(ExecutionGroup<Graph>& group, const ExecutionLimits& limit
     // Removing a previous wake invalidates its recipient even if no replacement was emitted.
     for (const auto& delivery : group.incoming) {
         if (std::ranges::find(group.outgoing, delivery) == group.outgoing.end()) {
-            group.repeat = delivery.source;
+            // The sender may no longer be bound. Report the affected calculation in the current pass.
+            group.repeat = activeRecipient(group, delivery);
             break;
         }
     }
@@ -138,11 +141,17 @@ Evaluation finishPass(ExecutionGroup<Graph>& group, const ExecutionLimits& limit
     ++group.iteration;
     group.previouslyComplete = group.complete;
     group.previous = std::move(group.results);
-    // Forward wakes must be emitted anew by the next trial. Only a back edge can seed that trial.
+    // Feedback can refine an active recipient. Activation itself must be justified anew in each trial.
     std::erase_if(group.outgoing, [](const auto& delivery) {
         return !delivery.feedback;
     });
-    group.incoming = std::move(group.outgoing);
+    group.feedback = std::move(group.outgoing);
+    if (!group.feedback.empty()) {
+        group.feedbackSources.assign(std::make_move_iterator(group.occurrences.begin()),
+                                     std::make_move_iterator(group.occurrences.end()));
+    } else {
+        group.feedbackSources.clear();
+    }
     return startPass(group, bindings, counts);
 }
 } // namespace derivean::engine::execution::detail

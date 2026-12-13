@@ -13,9 +13,8 @@ inline auto reject(const Occurrence& occurrence, std::string reason) {
 }
 
 template <class Graph>
-Evaluation deliver(ExecutionGroup<Graph>& group, const Delivery& delivery, const auto& bindings,
-                   ExecutionCounts& counts) {
-    const auto& source = group.occurrences[delivery.source];
+Evaluation deliver(ExecutionGroup<Graph>& group, const Delivery& delivery, const Occurrence& source,
+                   const auto& bindings, ExecutionCounts& counts) {
     bool first = true;
     for (std::size_t node = 0; node < group.size; ++node) {
         if (Graph::plan.nodes[node].subgraph != delivery.recipient) {
@@ -23,6 +22,7 @@ Evaluation deliver(ExecutionGroup<Graph>& group, const Delivery& delivery, const
         }
         auto& target = group.occurrences[node];
         if (!target.interval) {
+            group.frameOwners[node] = group.frameOwners[source.node];
             target = {static_cast<std::uint32_t>(node),
                       delivery.area,
                       source.interval,
@@ -54,6 +54,36 @@ Evaluation deliver(ExecutionGroup<Graph>& group, const Delivery& delivery, const
 }
 
 template <class Graph>
+std::optional<std::size_t> activeRecipient(const ExecutionGroup<Graph>& group, const Delivery& delivery) {
+    for (std::size_t node = 0; node < group.size; ++node) {
+        if (group.active[node] && group.occurrences[node].area == delivery.area &&
+            Graph::plan.nodes[node].subgraph == delivery.recipient) {
+            return node;
+        }
+    }
+    return {};
+}
+
+// Retained feedback is only an input for recipients reached from this pass's active roots.
+// A withdrawn forward wake cannot leave an isolated cycle running on last pass's back edge.
+template <class Graph>
+Evaluation deliverFeedback(ExecutionGroup<Graph>& group, const auto& bindings, ExecutionCounts& counts) {
+    for (const auto& delivery : group.feedback) {
+        if (std::ranges::find(group.incoming, delivery) != group.incoming.end()) {
+            continue;
+        }
+        if (activeRecipient(group, delivery)) {
+            if (auto result = deliver(group, delivery, group.feedbackSources.at(delivery.source), bindings, counts);
+                !result) {
+                return result;
+            }
+            group.incoming.push_back(delivery);
+        }
+    }
+    return {};
+}
+
+template <class Graph>
 Evaluation routeChanges(ExecutionGroup<Graph>& group, const auto& bindings, ExecutionCounts& counts) {
     std::ranges::stable_sort(group.outgoing, [](const auto& left, const auto& right) {
         return left.identity < right.identity;
@@ -78,12 +108,12 @@ Evaluation routeChanges(ExecutionGroup<Graph>& group, const auto& bindings, Exec
             group.repeat = delivery.source;
             continue;
         }
-        if (auto result = deliver(group, delivery, bindings, counts); !result) {
+        if (auto result = deliver(group, delivery, group.occurrences[delivery.source], bindings, counts); !result) {
             return result;
         }
         group.incoming.push_back(delivery);
     }
-    return {};
+    return deliverFeedback(group, bindings, counts);
 }
 
 template <class Graph>
@@ -97,7 +127,7 @@ Evaluation emitChange(ExecutionGroup<Graph>& group, const Occurrence& source, st
         if (!identity || !interval::transferPosition(change.position, source.interval)) {
             return reject(source, "invalid change position in source interval");
         }
-        Delivery delivery{source.node, field, route.recipient, change.area, change.position, *identity};
+        Delivery delivery{source.node, source.area, field, route.recipient, change.area, change.position, *identity};
         if (std::ranges::find(group.previousChanges, delivery) == group.previousChanges.end() &&
             std::ranges::find(group.outgoing, delivery) == group.outgoing.end()) {
             group.outgoing.push_back(std::move(delivery));
@@ -113,11 +143,13 @@ Evaluation startPass(ExecutionGroup<Graph>& group, const auto& bindings, Executi
     group.occurrences.fill({});
     group.results = {};
     group.outgoing.clear();
+    group.incoming.clear();
     group.closing.clear();
     group.cut.reset();
     group.repeat.reset();
     ++group.generation;
-    for (const auto& root : group.roots) {
+    for (std::size_t index = 0; index < group.roots.size(); ++index) {
+        const auto& root = group.roots[index];
         bool selected = false;
         for (std::size_t node = 0; node < group.size; ++node) {
             if (!root.subgraph.empty() && Graph::plan.nodes[node].subgraph != root.subgraph) {
@@ -133,6 +165,9 @@ Evaluation startPass(ExecutionGroup<Graph>& group, const auto& bindings, Executi
                       root.group,
                       group.iteration,
                       group.generation};
+            if (group.generation == 1) {
+                group.frameOwners[node] = index;
+            }
             group.active[node] = !root.sleeping;
             selected = true;
         }
@@ -141,11 +176,6 @@ Evaluation startPass(ExecutionGroup<Graph>& group, const auto& bindings, Executi
                           "unknown subgraph");
         }
     }
-    for (const auto& delivery : group.incoming) {
-        if (auto result = deliver(group, delivery, bindings, counts); !result) {
-            return result;
-        }
-    }
-    return {};
+    return deliverFeedback(group, bindings, counts);
 }
 } // namespace derivean::engine::execution::detail

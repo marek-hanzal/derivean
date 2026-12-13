@@ -13,6 +13,8 @@ template <class Graph> struct ExecutionGroup {
     std::vector<Activation> roots;
     std::vector<std::vector<Activation>> pending;
     std::array<Occurrence, size> occurrences{};
+    // Original activation index in every pending sibling, including for a chain of unbound recipients.
+    std::array<std::size_t, size> frameOwners{};
     std::array<bool, size> active{};
     std::array<bool, size> complete{};
     std::array<bool, size> previouslyComplete{};
@@ -23,6 +25,9 @@ template <class Graph> struct ExecutionGroup {
     std::optional<std::vector<ClosingRequest>> closed;
     std::vector<ClosingRequest> closing;
     std::vector<Delivery> previousChanges;
+    std::vector<Delivery> feedback;
+    // Keep each sender once, even when it emits many positions before the next trial binds it again.
+    std::vector<Occurrence> feedbackSources;
     std::vector<Delivery> incoming;
     std::vector<Delivery> outgoing;
     std::optional<interval::IntervalPosition> cut;
