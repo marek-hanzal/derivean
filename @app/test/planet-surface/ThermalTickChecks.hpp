@@ -2,6 +2,7 @@
 
 #include "PlanetTickTestSteps.hpp"
 #include "planet-material/fn/SpecificEnergyDeviation.hpp"
+#include "planet-surface/fn/PlanetPacing.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "silicate-sample/fn/SampleSilicate.hpp"
@@ -9,6 +10,32 @@
 #include "world-volume/fn/Volume.hpp"
 
 namespace derivean::application::test {
+
+// Exercise one source opportunity per frame with a worker that is always ready.
+// Draining a backlog repeatedly within the same frame can mask lost time.
+inline bool verifySteadyPulseBudget() {
+    constexpr std::uint64_t durationSeconds = 10;
+    constexpr std::uint64_t period = SDL_NS_PER_SECOND / 128;
+    for (const std::uint64_t rate : {30, 60, 144}) {
+        PlanetSurfaceSessionState session;
+        session.runningClock = true;
+        session.timeline.confirmedClock = session.timeline.targetClock = simulation::chronology::planetGenerationEnd;
+        session.liveOriginNanoseconds = 0;
+        std::uint64_t issued = 0;
+        for (std::uint64_t frame = 1; frame <= durationSeconds * rate; ++frame) {
+            const auto time = frame * SDL_NS_PER_SECOND / rate;
+            const auto due = duePlanetTicks(session, time, period);
+            session.liveOriginNanoseconds += due * period;
+            issued += due;
+        }
+        if (issued != durationSeconds * 128) {
+            std::fprintf(stderr, "[planet-ticks] %llu frames/s issued %llu pulses in 10 s, expected 1280\n",
+                         static_cast<unsigned long long>(rate), static_cast<unsigned long long>(issued));
+            return false;
+        }
+    }
+    return true;
+}
 
 inline bool verifyThermalTick() {
     using namespace simulation::planet;
@@ -86,9 +113,9 @@ inline bool verifyLiveThermalBatch(PlanetSurfaceSessionState& session, std::uint
     const auto& map = session.surfaceMap;
     advanceLivePlanetClock(session, now);
     if (!session.computing || session.timeline.acceptedTicks != 1 || !drainPlanet(session) ||
-        session.timeline.completedTicks != 4 || map.inventory == initial.materials->inventory ||
+        session.timeline.completedTicks != 5 || map.inventory == initial.materials->inventory ||
         !matchesPlanetGeometry(session.planetState, map) || map.snapshotRevision != session.snapshotRevision) {
-        std::fprintf(stderr, "[planet-ticks] Published %llu of 16 due thermal ticks, expected four fresh maps\n",
+        std::fprintf(stderr, "[planet-ticks] Published %llu of 16 due thermal ticks, expected five fresh maps\n",
                      static_cast<unsigned long long>(session.timeline.completedTicks));
         return false;
     }
@@ -97,7 +124,7 @@ inline bool verifyLiveThermalBatch(PlanetSurfaceSessionState& session, std::uint
     // must pick up the rest from the next committed snapshot, without losing their time.
     advanceLivePlanetClock(session, now);
     if (!moveVolumeSlice(session, ui::PlanetGridControlAction::Depth::Inward) || !drainPlanet(session) ||
-        session.timeline.completedTicks != 5 || map.volumeDepthMeters <= 0.) {
+        session.timeline.completedTicks != 6 || map.volumeDepthMeters <= 0.) {
         return false;
     }
     const double depth = map.volumeDepthMeters;

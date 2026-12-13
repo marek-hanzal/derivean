@@ -24,9 +24,12 @@ namespace derivean::simulation::planet {
     if (!(massKilograms > 0.) || !(areaSeconds >= 0.) || available <= 0) {
         return false;
     }
-    static const auto surface = silicateThermalState(0., 0.).value();
-    const double solidus = surface.solidusKelvin;
-    const double liquidus = surface.liquidusKelvin;
+    static const auto surface = silicateMeltingInterval(0.);
+    if (!surface) {
+        return false;
+    }
+    const double solidus = surface->solidusKelvin;
+    const double liquidus = surface->liquidusKelvin;
     constexpr double capacity = silicateHeatCapacityJoulesPerKilogramKelvin;
     constexpr double latent = silicateFusionEnergyJoulesPerKilogram;
     const double exposure =

@@ -18,9 +18,9 @@ namespace derivean::application {
 [[nodiscard]] inline std::uint64_t duePlanetTicks(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds,
                                                   std::uint64_t period) noexcept {
     constexpr std::uint64_t maximumLiveBacklogTicks = 16;
-    // Each pending result owns a full inventory and map. Prepare at most 31.25 ms of live
-    // time at once, leaving the remaining due pulses on the source clock for the next poll.
-    constexpr std::uint64_t maximumPreparedTicks = 4;
+    // Each pending result owns a full inventory and map. One poll per frame at
+    // 30 frames/s must admit ceil(128/30) pulses, leaving any excess on the source clock.
+    constexpr std::uint64_t maximumPreparedTicks = 5;
     if (!session.runningClock || nowNanoseconds < session.liveOriginNanoseconds) {
         return 0;
     }

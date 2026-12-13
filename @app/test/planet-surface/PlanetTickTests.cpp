@@ -225,9 +225,9 @@ bool verifyPlanetTicks() {
                         verifyPlanetPacingAndRollback(*planet) && verifyRejectedMotion(*planet) &&
                         verifyResetLocation();
     const bool gravity = verifySurfaceFreeFall();
-    const bool replay = verifyLiveSource(*planet, 30, slow) && verifyLiveSource(*planet, 60, regular) &&
-                        verifyLiveSource(*planet, 144, fast) && slow.chartMeters == regular.chartMeters &&
-                        slow.chartMeters == fast.chartMeters;
+    const bool replay = verifySteadyPulseBudget() && verifyLiveSource(*planet, 30, slow) &&
+                        verifyLiveSource(*planet, 60, regular) && verifyLiveSource(*planet, 144, fast) &&
+                        slow.chartMeters == regular.chartMeters && slow.chartMeters == fast.chartMeters;
     const bool stationary =
         verifyJumpPreservesPlayer(false) && verifyJumpPreservesPlayer(true) && verifyPlacementDuringMotion();
     std::printf("[planet-ticks] synchronized %d, atomic %d, gravity %d, replay %d, jump preserves player %d\n",

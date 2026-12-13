@@ -12,6 +12,8 @@ namespace derivean::world {
                                                          Vector3Double momentumKilogramMetersPerSecond = {}) noexcept;
 // Signed heat transfer. A sub-quantum contribution can round to zero.
 [[nodiscard]] bool quantizeHeat(double joules, QuantityCount& counts) noexcept;
+// Project a signed whole-unit aggregate without a native 128-bit floating conversion.
+[[nodiscard]] double wholeUnits(QuantityCount units) noexcept;
 [[nodiscard]] double massKilograms(const MaterialBalance& balance) noexcept;
 [[nodiscard]] double internalEnergyJoules(const MaterialBalance& balance) noexcept;
 [[nodiscard]] Vector3Double momentumKilogramMetersPerSecond(const MaterialBalance& balance) noexcept;
