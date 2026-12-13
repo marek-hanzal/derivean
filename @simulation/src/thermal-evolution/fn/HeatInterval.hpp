@@ -122,7 +122,9 @@ namespace derivean::simulation::planet {
             }
         }
         workspace.rates.resize((mantleLayers - 1) * network.edges.size());
-        if (!mantleLoopRates(*network.circulation, forcing, workspace.rates)) {
+        workspace.upperResistancePascalsPerVolumeRate.resize(network.edges.size());
+        if (!mantleLoopRates(*network.circulation, forcing, workspace.rates,
+                             workspace.upperResistancePascalsPerVolumeRate)) {
             return false;
         }
     }
@@ -143,6 +145,7 @@ namespace derivean::simulation::planet {
         flow->motions = previous->motions;
         flow->conductanceWattsPerKelvin = previous->conductanceWattsPerKelvin;
         flow->loopRatesCubicMetersPerSecond = previous->loopRatesCubicMetersPerSecond;
+        flow->upperResistancePascalsPerVolumeRate = previous->upperResistancePascalsPerVolumeRate;
     } else if (flow) {
         auto motion = mantleCirculation(grid, workspace.forcing);
         if (!motion) {
@@ -153,6 +156,8 @@ namespace derivean::simulation::planet {
         flow->conductanceWattsPerKelvin =
             std::make_shared<const std::vector<double>>(std::move(workspace.conductances));
         flow->loopRatesCubicMetersPerSecond = std::make_shared<const std::vector<double>>(std::move(workspace.rates));
+        flow->upperResistancePascalsPerVolumeRate =
+            std::make_shared<const std::vector<double>>(std::move(workspace.upperResistancePascalsPerVolumeRate));
     }
     return true;
 }

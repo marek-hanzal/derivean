@@ -64,7 +64,7 @@ bool circulateBetweenColumns(const CirculationEdge& edge, std::span<const Circul
         if (!balance) {
             return false;
         }
-        recordRate(layer, balance->volumeRateCubicMetersPerSecond);
+        recordRate(layer, *balance);
         bottom = top;
     }
     return true;
@@ -140,17 +140,22 @@ std::shared_ptr<const MantleCirculationGeometry> prepareMantleCirculation(const 
 }
 
 bool mantleLoopRates(const MantleCirculationGeometry& geometry, std::span<const MantleResponse> responses,
-                     std::span<double> volumeRatesCubicMetersPerSecond) {
+                     std::span<double> volumeRatesCubicMetersPerSecond,
+                     std::span<double> upperResistancePascalsPerVolumeRate) {
     const auto edgeCount = geometry.edges.size();
-    if (geometry.columns == 0 || geometry.layers.empty() || edgeCount != 2 * geometry.columns ||
-        responses.size() != geometry.layers.size() * geometry.columns ||
+    if (geometry.columns == 0 || geometry.layers.size() < 2 ||
+        (!upperResistancePascalsPerVolumeRate.empty() && upperResistancePascalsPerVolumeRate.size() != edgeCount) ||
+        edgeCount != 2 * geometry.columns || responses.size() != geometry.layers.size() * geometry.columns ||
         volumeRatesCubicMetersPerSecond.size() != (geometry.layers.size() - 1) * edgeCount ||
         !validResponses(responses)) {
         return false;
     }
     for (std::size_t index = 0; index < edgeCount; ++index) {
-        const auto store = [&](std::size_t layer, double rate) {
-            volumeRatesCubicMetersPerSecond[(layer - 1) * edgeCount + index] = rate;
+        const auto store = [&](std::size_t layer, const CirculationBalance& balance) {
+            volumeRatesCubicMetersPerSecond[(layer - 1) * edgeCount + index] = balance.volumeRateCubicMetersPerSecond;
+            if (layer + 1 == geometry.layers.size() && !upperResistancePascalsPerVolumeRate.empty()) {
+                upperResistancePascalsPerVolumeRate[index] = balance.resistancePascalsPerVolumeRate;
+            }
         };
         if (!circulateBetweenColumns(geometry.edges[index], geometry.layers, geometry.columns, responses, store)) {
             return false;
@@ -171,7 +176,8 @@ std::optional<std::vector<MantleMotion>> mantleCirculation(const world::WorldGri
     const auto scale = circulationScale(columns);
     const auto layers = circulationLayers(grid, scale);
     const auto accumulate = [&](const MantleEdge& edge, const CirculationEdge& prepared) {
-        const auto transferAroundLoop = [&](std::size_t layer, double rate) {
+        const auto transferAroundLoop = [&](std::size_t layer, const CirculationBalance& balance) {
+            const double rate = balance.volumeRateCubicMetersPerSecond;
             const auto first = layer * columns + edge.first;
             const auto second = layer * columns + edge.second;
             transfer(motions[first - columns], 5, motions[first], 4, rate);

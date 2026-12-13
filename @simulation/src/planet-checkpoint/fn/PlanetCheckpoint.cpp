@@ -76,16 +76,17 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
         const auto verified =
             recoverFlow(state, flow->start, flow->closedIntervalInputCounts, flow->closedIntervalSurfaceMassCounts,
                         flow->closedIntervalInputBudget, flow->openingFaults.get(), survey);
-        require(verified->durationSeconds == flow->durationSeconds && flow->faults &&
-                    sameFaultState(*verified->faults, *flow->faults) &&
-                    verified->outwardHeatCounts == flow->outwardHeatCounts && verified->transfers == flow->transfers &&
-                    verified->surfaceTransfers == flow->surfaceTransfers &&
-                    verified->openingHeightsMeters == flow->openingHeightsMeters &&
-                    sameSamples(verified->responses, flow->responses) &&
-                    sameSamples(verified->motions, flow->motions) &&
-                    sameSamples(verified->loopRatesCubicMetersPerSecond, flow->loopRatesCubicMetersPerSecond) &&
-                    sameSamples(verified->conductanceWattsPerKelvin, flow->conductanceWattsPerKelvin),
-                "Mismatched mantle interval");
+        require(
+            verified->durationSeconds == flow->durationSeconds && flow->faults &&
+                sameFaultState(*verified->faults, *flow->faults) &&
+                verified->outwardHeatCounts == flow->outwardHeatCounts && verified->transfers == flow->transfers &&
+                verified->surfaceTransfers == flow->surfaceTransfers &&
+                verified->openingHeightsMeters == flow->openingHeightsMeters &&
+                sameSamples(verified->responses, flow->responses) && sameSamples(verified->motions, flow->motions) &&
+                sameSamples(verified->upperResistancePascalsPerVolumeRate, flow->upperResistancePascalsPerVolumeRate) &&
+                sameSamples(verified->loopRatesCubicMetersPerSecond, flow->loopRatesCubicMetersPerSecond) &&
+                sameSamples(verified->conductanceWattsPerKelvin, flow->conductanceWattsPerKelvin),
+            "Mismatched mantle interval");
         encoder(flow->start.epochSeconds, flow->start.localSeconds, flow->closedIntervalInputCounts,
                 flow->closedIntervalSurfaceMassCounts);
         budgetFields(encoder, flow->closedIntervalInputBudget);

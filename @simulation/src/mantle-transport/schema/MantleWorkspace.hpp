@@ -14,6 +14,7 @@ struct MantleWorkspace {
     std::vector<MantleResponse> forcing;
     std::vector<double> conductances;
     std::vector<double> rates;
+    std::vector<double> upperResistancePascalsPerVolumeRate;
     std::vector<double> surfaceKilograms;
     std::vector<double> demands;
     std::vector<world::QuantityCount> faceMassCounts;

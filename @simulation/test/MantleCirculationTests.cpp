@@ -1,4 +1,4 @@
-// 296 lines. One circulation fixture checks pressure, the normal drive and the resulting closed face rates.
+// 298 lines. One circulation fixture checks pressure, the normal drive and the resulting closed face rates.
 #include "SimulationTestSupport.hpp"
 #include "mantle-circulation/fn/CirculationBalance.hpp"
 #include "mantle-circulation/fn/MantleCirculation.hpp"
@@ -30,6 +30,8 @@ void checkPressure(int& failures) {
         const auto balance = planet::balanceCirculation(legs).value();
         requireSimulationNear(failures, "136 Pa net drive, two materials in series",
                               balance.volumeRateCubicMetersPerSecond, sign, 1.e-14, "m³/s");
+        requireSimulationNear(failures, "Four 18 Pa viscous and 16 Pa inertial losses at 1 cubic metre per second",
+                              balance.resistancePascalsPerVolumeRate, 136., 1.e-12, "Pa s/m³");
         constexpr std::array expected{0., 111., 77., 34., 0.};
         for (std::size_t node = 0; node < expected.size(); ++node) {
             const auto description = std::format("Pressure at node {}, drive {} Pa", node, sign * 136.);

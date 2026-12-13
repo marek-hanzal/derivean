@@ -29,6 +29,7 @@ struct MantleFlow {
     ThermalBudget closedIntervalInputBudget{};
     std::vector<world::QuantityCount> closedIntervalSurfaceMassCounts;
     std::shared_ptr<const std::vector<double>> loopRatesCubicMetersPerSecond;
+    std::shared_ptr<const std::vector<double>> upperResistancePascalsPerVolumeRate;
     // One signed balance per shared face in MantleNetwork order. The free
     // surface contribution is already included in the net top lateral flux.
     std::vector<world::MaterialBalance> transfers;

@@ -54,7 +54,7 @@ namespace derivean::simulation::planet {
         return {};
     }
     const double rate = drivingPascals / denominator;
-    CirculationBalance result{rate};
+    CirculationBalance result{rate, denominator};
     for (std::size_t index = 0; index < legs.size(); ++index) {
         const auto& leg = legs[index];
         const double loss =

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <limits>
 
@@ -89,18 +90,28 @@ int runMantleLoopRatesTests() {
         }
     }
     std::vector<double> rates(3 * edges.size(), std::numeric_limits<double>::quiet_NaN());
+    std::vector<double> resistance(edges.size());
     const auto solve = [&]() {
-        return planet::mantleLoopRates(*geometry, responses, rates);
+        return planet::mantleLoopRates(*geometry, responses, rates, resistance);
     };
     requireSimulationCondition(failures, solve(), "Solve all three loop depths with liquid and solid resistance");
     const auto motions = planet::mantleCirculation(*grid, responses).value();
     checkFaceRates(failures, *grid, edges, rates, motions);
     const auto original = rates;
+    const auto originalResistance = resistance;
+    requireSimulationCondition(
+        failures,
+        std::ranges::all_of(resistance,
+                            [](double value) {
+                                return value > 0. && std::isfinite(value);
+                            }) &&
+            !planet::mantleLoopRates(*geometry, responses, rates, std::span(resistance).subspan(1)),
+        "One finite resistance for each upper loop");
     for (auto& response : responses) {
         response.buoyancyMetersPerSecondSquared *= -1.;
     }
     requireSimulationCondition(failures,
-                               solve() &&
+                               solve() && resistance == originalResistance &&
                                    std::ranges::equal(rates, original,
                                                       [](double reversed, double forward) {
                                                           return reversed == -forward;

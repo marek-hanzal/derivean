@@ -31,6 +31,7 @@ bool equalFlow(const planet::PlanetState& first, const planet::PlanetState& seco
            left->closedIntervalSurfaceMassCounts == right->closedIntervalSurfaceMassCounts &&
            left->transfers == right->transfers && left->surfaceTransfers == right->surfaceTransfers &&
            left->openingHeightsMeters == right->openingHeightsMeters &&
+           *left->upperResistancePascalsPerVolumeRate == *right->upperResistancePascalsPerVolumeRate &&
            *left->loopRatesCubicMetersPerSecond == *right->loopRatesCubicMetersPerSecond &&
            first.materials->inventory->surfaceDisplacementsMeters ==
                second.materials->inventory->surfaceDisplacementsMeters &&

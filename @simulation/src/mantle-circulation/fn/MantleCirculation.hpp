@@ -21,9 +21,11 @@ struct MantleCirculationGeometry;
 
 // One signed rate per loop, indexed by lower layer * edge count + edge.
 // Positive goes up the first column and returns down the second. Use reference
-// density for inertia and head. Discard the output on failure.
+// density for inertia and head. The optional upper resistance has one entry
+// per edge of the top layer. Discard both outputs on failure.
 [[nodiscard]] bool mantleLoopRates(const MantleCirculationGeometry& geometry, std::span<const MantleResponse> responses,
-                                   std::span<double> volumeRatesCubicMetersPerSecond);
+                                   std::span<double> volumeRatesCubicMetersPerSecond,
+                                   std::span<double> upperResistancePascalsPerVolumeRate = {});
 
 // Unrefined silicate layers from the core outwards, indexed by layer * totalCellCount + surface cell.
 [[nodiscard]] std::optional<std::vector<MantleMotion>> mantleCirculation(const world::WorldGrid& grid,
