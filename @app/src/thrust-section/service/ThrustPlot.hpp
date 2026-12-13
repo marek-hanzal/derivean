@@ -20,19 +20,21 @@ class ThrustPlot final : public Rml::Element {
     static constexpr float aspectRatio = 3.f;
 
     static Rml::ElementPtr create(Rml::Element& parent, const simulation::planet::ThrustProfile& profile,
-                                  double depthMeters) {
+                                  double depthMeters, bool detail) {
         static Rml::ElementInstancerGeneric<ThrustPlot> instancer;
         auto element = instancer.InstanceElement(&parent, "thrust-plot", {});
         element->SetInstancer(&instancer);
         auto& plot = static_cast<ThrustPlot&>(*element);
         plot.samples_.reserve(profile.stations.size());
+        const double origin = detail ? profile.stations.front().topDepthMeters : -profile.hostHeightMeters;
+        const auto project = [&](double depth) {
+            return static_cast<float>(std::clamp((depth - origin) / depthMeters, 0., 1.));
+        };
         for (const auto& station : profile.stations) {
             // Convert both edges from the reference sphere to the local surface
             // in double precision before projecting into the unit rectangle.
-            plot.samples_.push_back(
-                {static_cast<float>(station.distanceMeters / profile.reachMeters),
-                 static_cast<float>((station.topDepthMeters + profile.hostHeightMeters) / depthMeters),
-                 static_cast<float>((station.bottomDepthMeters + profile.hostHeightMeters) / depthMeters)});
+            plot.samples_.push_back({static_cast<float>(station.distanceMeters / profile.reachMeters),
+                                     project(station.topDepthMeters), project(station.bottomDepthMeters)});
         }
         return element;
     }
