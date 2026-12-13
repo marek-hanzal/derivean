@@ -1,114 +1,86 @@
 #include "planet/fn/PlanetState.hpp"
-#include "planet/fn/EvaluatePlanet.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "insolation/fn/IncidentSunlight.hpp"
-#include "planet-transfer/fn/ApplyMaterialTransfer.hpp"
-#include "planet/fn/AssemblePlanet.hpp"
-#include "planet/fn/SolvePlanetInterior.hpp"
+#include "planet/constant/PlanetConstants.hpp"
+#include "planet/fn/EvaluatePlanet.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "world-volume/fn/Volume.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
+#include "world-material/fn/Inventory.hpp"
 
-#include "silicate-motion/fn/Evolve.hpp"
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
 namespace derivean::simulation::planet {
+namespace {
 
-std::optional<PlanetState> evaluatePlanet(PlanetConfiguration configuration,
-                                          std::shared_ptr<const world::WorldGrid> grid,
-                                          std::shared_ptr<const PlanetMaterials> materials,
-                                          time::SimulationClock target, const PlanetState* confirmed) {
+astronomy::PlanetaryOrbitConfiguration planetOrbit() {
     auto orbit = astronomy::makeInitialOrbitConfiguration();
     orbit.modernSolarCoronaDensityModel = astronomy::SolarCoronaDensityModel::PredictiveScienceEclipse2020;
-    PlanetState candidate{};
-    candidate.configuration = configuration;
-    candidate.grid = std::move(grid);
-    candidate.materials = std::move(materials);
-    if (!candidate.materials || !candidate.materials->inventory ||
-        candidate.materials->inventory->grid != candidate.grid ||
-        candidate.materials->magmaOcean.cells.size() != candidate.grid->totalCellCount) {
-        return std::nullopt;
+    return orbit;
+}
+
+} // namespace
+
+bool hasReferenceGrid(const PlanetState& state) {
+    return state.grid && state.materials && state.materials->inventory &&
+           state.materials->inventory->grid == state.grid && state.grid->panelWidth == world::planetPanelWidth &&
+           state.grid->totalCellCount == world::planetSurfaceCellCount &&
+           state.grid->planetRadiusMeters == planetReferenceRadiusMeters &&
+           state.grid->outerRadiusMeters == referenceRadiiMeters.back() &&
+           std::ranges::equal(state.grid->sphericalRadiiMeters, referenceRadiiMeters);
+}
+
+bool evaluatePlanet(PlanetState& candidate) {
+    if (!hasReferenceGrid(candidate) || !time::isFiniteSimulationClock(candidate.clock) ||
+        time::compareSimulationClocks(candidate.clock, {}) < 0) {
+        return false;
     }
-    candidate.clock = target;
-    candidate.astronomy = astronomy::evaluatePlanetSkyAstronomy(orbit, target);
+    candidate.astronomy = astronomy::evaluatePlanetSkyAstronomy(planetOrbit(), candidate.clock);
     const auto& planet = candidate.astronomy.planet;
-    if (!std::isfinite(planet.wrappedSpinPhaseRadians) || !std::isfinite(planet.earthMoonDistanceMeters) ||
-        !insolation::evaluateIncidentIrradiance(*candidate.grid, planet,
-                                                candidate.incidentSolarIrradianceWattsPerSquareMeter)) {
-        return std::nullopt;
-    }
-    if (confirmed && !insolation::integrateIncidentSunlight(*candidate.grid, orbit, confirmed->clock, target,
-                                                            confirmed->astronomy.planet.solarDaySeconds,
-                                                            candidate.incidentSolarEnergy)) {
-        return std::nullopt;
-    }
-    return candidate;
+    return std::isfinite(planet.wrappedSpinPhaseRadians) && std::isfinite(planet.earthMoonDistanceMeters) &&
+           insolation::evaluateIncidentIrradiance(*candidate.grid, planet,
+                                                  candidate.incidentSolarIrradianceWattsPerSquareMeter);
 }
 
 std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
-    auto solution =
-        selectPlanetInterior(configuration.seed, astronomy::makeInitialOrbitConfiguration().earthMassKilograms);
-    if (!solution) {
+    PlanetState initial{};
+    initial.configuration = configuration;
+    initial.grid = world::buildWorldGrid(world::planetPanelWidth, referenceRadiiMeters, planetReferenceRadiusMeters);
+    // No assigned ranges. Only an explicit empty assignment would establish vacuum.
+    auto inventory = world::makeInventory(initial.grid, {}, {}, {});
+    if (!inventory) {
         return std::nullopt;
     }
-    auto assembly = assemblePlanet(std::move(*solution));
-    if (!assembly) {
+    initial.materials = std::make_shared<const PlanetMaterials>(
+        std::make_shared<const world::MaterialInventory>(std::move(*inventory)));
+    if (!evaluatePlanet(initial)) {
         return std::nullopt;
     }
-    return evaluatePlanet(configuration, std::move(assembly->grid), std::move(assembly->materials), {}, nullptr);
-}
-
-std::shared_ptr<const PlanetMaterials> coarsenCalculation(const PlanetMaterials& materials, VolumeCoarsening site) {
-    if (!materials.inventory || !materials.inventory->grid) {
-        return {};
-    }
-    const auto& grid = *materials.inventory->grid;
-    if (site.cellIndex >= grid.totalCellCount) {
-        return {};
-    }
-    const auto leaf = world::sampleVolume(grid, materials.inventory->partition, grid.cellDirections[site.cellIndex],
-                                          site.depthMeters);
-    if (!leaf) {
-        return {};
-    }
-    auto inventory = std::make_shared<world::MaterialInventory>(*materials.inventory);
-    if (!world::coarsenAtLeaf(grid, inventory->partition, leaf->address)) {
-        return {};
-    }
-    auto result = std::make_shared<PlanetMaterials>(materials);
-    if (result->flowOrigin) {
-        auto origin = std::make_shared<world::MaterialInventory>(*result->flowOrigin->inventory);
-        origin->partition = inventory->partition;
-        result->flowOrigin->inventory = std::move(origin);
-    }
-    result->inventory = std::move(inventory);
-    return result;
+    return initial;
 }
 
 std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::SimulationClock target,
-                                         StepProgress* progress, const MaterialAction* action) {
-    if (!confirmed.grid || !confirmed.materials || !time::isFiniteSimulationClock(confirmed.clock) ||
+                                         StepProgress* progress) {
+    if (!time::isFiniteSimulationClock(confirmed.clock) || time::compareSimulationClocks(confirmed.clock, {}) < 0 ||
         !time::isFiniteSimulationClock(target) || time::compareSimulationClocks(target, confirmed.clock) <= 0 ||
         (progress && progress->cancelled.load(std::memory_order_relaxed))) {
         return std::nullopt;
     }
-    auto materials = confirmed.materials;
-    if (action) {
-        const auto* transfer = std::get_if<MaterialTransfer>(action);
-        materials = transfer ? applyMaterialTransfer(*materials, *transfer, confirmed.clock, progress)
-                             : coarsenCalculation(*materials, std::get<VolumeCoarsening>(*action));
-        if (!materials) {
-            return {};
-        }
+    PlanetState candidate{};
+    candidate.configuration = confirmed.configuration;
+    candidate.grid = confirmed.grid;
+    candidate.materials = confirmed.materials;
+    candidate.clock = target;
+    if (!evaluatePlanet(candidate) ||
+        !insolation::integrateIncidentSunlight(*candidate.grid, planetOrbit(), confirmed.clock, target,
+                                               confirmed.astronomy.planet.solarDaySeconds,
+                                               candidate.incidentSolarEnergy, progress)) {
+        return std::nullopt;
     }
-    materials = motion::evolve(*materials, confirmed.clock, target, progress);
-    if (!materials) {
-        return {};
-    }
-    auto candidate = evaluatePlanet(confirmed.configuration, confirmed.grid, std::move(materials), target, &confirmed);
-    if (progress && candidate) {
+    if (progress) {
         if (progress->cancelled.load(std::memory_order_relaxed)) {
             return std::nullopt;
         }

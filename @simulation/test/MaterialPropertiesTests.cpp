@@ -1,8 +1,8 @@
 #include "SimulationTestSupport.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 
 #include <cmath>
-#include <limits>
 #include <numbers>
 
 namespace derivean::simulation::test {
@@ -30,24 +30,9 @@ int runMaterialPropertiesTests() {
     const double radiationConstant =
         2.0 * std::pow(std::numbers::pi, 5) * std::pow(boltzmannConstant, 4) /
         (15.0 * std::pow(planckConstant, 3) * lightSpeedMetersPerSecond * lightSpeedMetersPerSecond);
-    const double expectedCooling = 0.8 * radiationConstant * (std::pow(300.0, 4) - std::pow(200.0, 4));
-    using material::computeRadiativeHeatFluxWattsPerSquareMeter;
-    requireSimulationNear(failures, "Emissivity 0.8 at 300 K surrounded by 200 K",
-                          computeRadiativeHeatFluxWattsPerSquareMeter(0.8, 300.0, 200.0), expectedCooling,
-                          1.0e-10 * expectedCooling, "W/m²");
-    requireSimulationNear(failures, "Emissivity 0.8 at 200 K surrounded by 300 K",
-                          computeRadiativeHeatFluxWattsPerSquareMeter(0.8, 200.0, 300.0), -expectedCooling,
-                          1.0e-10 * expectedCooling, "W/m²");
-    requireSimulationCondition(failures,
-                               computeRadiativeHeatFluxWattsPerSquareMeter(1.0, 300.0, 300.0) == 0.0 &&
-                                   computeRadiativeHeatFluxWattsPerSquareMeter(0.0, 300.0, 200.0) == 0.0,
-                               "Equal temperatures or zero emissivity give zero net flux");
-    requireSimulationCondition(failures,
-                               std::isnan(computeRadiativeHeatFluxWattsPerSquareMeter(1.1, 200.0, 300.0)) &&
-                                   std::isnan(computeRadiativeHeatFluxWattsPerSquareMeter(1.0, -1.0, 300.0)) &&
-                                   std::isnan(computeRadiativeHeatFluxWattsPerSquareMeter(
-                                       1.0, 200.0, std::numeric_limits<double>::infinity())),
-                               "Reject emissivity outside [0,1] and invalid temperatures");
+    requireSimulationNear(failures, "Solar effective temperature uses the Stefan-Boltzmann constant",
+                          material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth, radiationConstant,
+                          1.0e-10 * radiationConstant, "W/(m² K⁴)");
     return failures;
 }
 

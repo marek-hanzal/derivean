@@ -1,12 +1,10 @@
 #pragma once
 
-#include "world-voxel/schema/VoxelProbe.hpp"
-
 #include "planet-checkpoint/schema/CheckpointOptions.hpp"
-#include "planet/schema/MaterialAction.hpp"
 #include "planet/schema/PlanetConfiguration.hpp"
 #include "time/schema/SimulationClock.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
+#include "world-voxel/schema/VoxelProbe.hpp"
 
 #include <optional>
 #include <vector>
@@ -23,8 +21,6 @@ struct PlanetQuery {
     unsigned horizontalRefinements = 0;
     unsigned depthRefinements = 0;
     world::VoxelProbe voxel{};
-    std::optional<planet::MaterialAction> action;
-    std::optional<std::uint64_t> historyPortionIdentifier;
 };
 
 } // namespace derivean::simulation::query

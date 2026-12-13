@@ -1,15 +1,15 @@
 #pragma once
 
+#include <array>
+
 namespace derivean::simulation::planet {
 
 // Mean reference sphere, rounded to the nearest kilometre (see docs/credits.md).
 inline constexpr double planetReferenceRadiusMeters = 6'371'000.0;
 
-// Wang et al. (2018), section 4.1. Scenario geometry for a differentiated Earth.
-inline constexpr double liquidCoreRadiusMeters = 3'480'000.0;
-
-// Monteux et al. (2016), figure 3 hot-core case. Temperature on the
-// metal side of the interface. No temperature at the centre is inferred.
-inline constexpr double initialCoreBoundaryTemperatureKelvin = 7000.0;
+// One geometric interval on either side of the reference surface. A quarter radius
+// fits within 24 depth cuts at the 0.125 m voxel scale. These are not material interfaces.
+inline constexpr std::array referenceRadiiMeters{0.75 * planetReferenceRadiusMeters, planetReferenceRadiusMeters,
+                                                 1.25 * planetReferenceRadiusMeters};
 
 } // namespace derivean::simulation::planet

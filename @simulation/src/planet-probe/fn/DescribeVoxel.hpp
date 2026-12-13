@@ -18,8 +18,6 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
         record["identifier"] = std::to_string(portion.identifier);
         record["name"] = identity.name;
         record["version"] = identity.version;
-        record["oxygenBalanceMilligramsPerKilogram"] =
-            describePortionOxygen(identity, inventory.compositions.at(portion.composition));
         record["specificInternalEnergyJoulesPerKilogram"] =
             world::internalEnergyJoules(balance) / world::massKilograms(balance);
         owners.push_back(std::move(record));
