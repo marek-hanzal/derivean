@@ -10,7 +10,8 @@
 namespace derivean::application::test {
 
 // The test supplies different stocks than the scenario. Leave only the last exterior cell unassigned.
-inline auto materialMapFixture(const std::shared_ptr<const world::WorldGrid>& grid) {
+inline auto materialMapFixture(const std::shared_ptr<const world::WorldGrid>& grid,
+                               double rockEnergyJoulesPerKilogram = 3'980'000.) {
     const world::MaterialIdentity metal{"metal", 1}, rock{"silicate", 1};
     auto stock =
         world::makeInventory(grid, {{rock, "solid"}, {metal, "solid"}}, {{{{"sample", 1.}}}}, {"origin"}).value();
@@ -27,7 +28,7 @@ inline auto materialMapFixture(const std::shared_ptr<const world::WorldGrid>& gr
     const auto surface = grid->transitionIntervals +
                          static_cast<std::uint32_t>(std::ranges::find(radii, grid->planetRadiusMeters) - radii.begin());
     for (std::uint32_t cell = 0; cell < grid->totalCellCount; ++cell) {
-        fill(world::columnAddress(*grid, surface - 1, cell), rock, 3210., 3900000.);
+        fill(world::columnAddress(*grid, surface - 1, cell), rock, 3210., rockEnergyJoulesPerKilogram);
         if (cell + 1 < grid->totalCellCount &&
             !world::assignMaterial(stock, world::columnAddress(*grid, surface, cell), {})) {
             throw std::runtime_error("Could not assign exterior map volume");
@@ -39,7 +40,7 @@ inline auto materialMapFixture(const std::shared_ptr<const world::WorldGrid>& gr
     for (auto column = first; column <= middle; ++column) {
         for (auto row = first; row <= middle; ++row) {
             for (auto plane = first; plane <= middle; ++plane) {
-                fill({world::centerBlock, {column, row, plane}}, metal, 9520., 4750000.);
+                fill({world::centerBlock, {column, row, plane}}, metal, 9520., 4'520'000.);
             }
         }
     }

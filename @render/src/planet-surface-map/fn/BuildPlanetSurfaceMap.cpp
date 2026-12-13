@@ -70,6 +70,7 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     map.materialLegend = std::move(slice.materialLegend);
     map.density = std::move(slice.density);
     map.specificInternalEnergy = std::move(slice.specificInternalEnergy);
+    map.energyDeviation = std::move(slice.energyDeviation);
     map.hydrostatics = slice.hydrostatics;
     map.gravity = std::move(slice.gravity);
     map.pressure = std::move(slice.pressure);

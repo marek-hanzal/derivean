@@ -9,6 +9,7 @@
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
 
+#include <RmlUi/Core/Box.h>
 #include <RmlUi/Core/Core.h>
 #include <format>
 
@@ -26,9 +27,10 @@ template <typename ElementLookup, typename ClickElement>
         hud.publishPlanetMap(true, mode, map, selectedCell);
         context.Update();
         const bool available = render::world::selectPlanetSurfaceMapLayer(map, mode) != nullptr;
+        const bool voxelVisible = render::world::usesVolumeDepth(mode) && mode != Mode::EnergyDeviation;
         return element(identifier)->IsClassSet("is-active") &&
                element("surface-map-scale")->IsVisible(true) == available &&
-               element("voxel-reading")->IsVisible(true) == render::world::usesVolumeDepth(mode) &&
+               element("voxel-reading")->IsVisible(true) == voxelVisible &&
                element("volume-depth-controls")->IsVisible(true) == render::world::usesVolumeDepth(mode);
     };
     if (!selectLayer("overlay-cell-volume", Mode::CellVolume) ||
@@ -77,11 +79,14 @@ template <typename ElementLookup, typename ClickElement>
         element("surface-map-ramp")->IsVisible(true) || !selectLayer("overlay-density", Mode::Density) ||
         !textContains("surface-map-here", "Empty · 0 kg/m³") ||
         !selectLayer("overlay-specific-internal-energy", Mode::SpecificInternalEnergy) ||
+        !textContains("surface-map-here", "Empty · Undefined") ||
+        !selectLayer("overlay-energy-deviation", Mode::EnergyDeviation) ||
+        element("surface-map-ramp")->IsVisible(true) || !textContains("material-legend", "Unavailable") ||
         !textContains("surface-map-here", "Empty · Undefined")) {
         return false;
     }
     replace(materialMapFixture(map.grid));
-    const auto checkProbe = [&](const char* name, const char* density, const char* energy) {
+    const auto checkProbe = [&](const char* name, const char* density, const char* energy, const char* deviation) {
         PlanetGenerationDiagnosticsReading reading{};
         reading.launchMode = PlanetLaunchMode::GenerationInspector;
         reading.navigationOpen = true;
@@ -93,17 +98,47 @@ template <typename ElementLookup, typename ClickElement>
                element("probe-reference-density")->GetInnerRML() == "Unavailable" &&
                element("probe-pressure")->GetInnerRML() == "Unavailable" &&
                element("probe-material")->GetInnerRML() == name && element("probe-density")->GetInnerRML() == density &&
-               element("probe-specific-internal-energy")->GetInnerRML() == energy;
+               element("probe-specific-internal-energy")->GetInnerRML() == energy &&
+               element("probe-energy-deviation")->GetInnerRML() == deviation;
     };
-    if (!checkProbe("Empty", "0 kg/m³", "Undefined") || !render::world::setVolumeDepth(map, .001) ||
+    const auto checkDeviation = [&](const char* signedValue) {
+        return selectLayer("overlay-energy-deviation", Mode::EnergyDeviation) &&
+               textContains("surface-map-here", signedValue) && textContains("surface-map-minimum", "-131072 J/kg") &&
+               textContains("surface-map-maximum", "+131072 J/kg") && textContains("surface-map-zero", "0 J/kg") &&
+               element("surface-map-ramp")->IsVisible(true);
+    };
+    if (!checkProbe("Empty", "0 kg/m³", "Undefined", "Undefined") || !render::world::setVolumeDepth(map, .001) ||
         !selectLayer("overlay-density", Mode::Density) || !textContains("surface-map-here", "3210 kg/m³") ||
         !textContains("surface-map-maximum", "kg/m³") || !element("surface-map-ramp")->IsVisible(true) ||
-        !checkProbe("silicate v1", "3210 kg/m³", "3900000 J/kg") ||
+        !checkProbe("silicate v1", "3210 kg/m³", "3980000 J/kg", "-20000 J/kg") || !checkDeviation("-20000 J/kg") ||
         !render::world::setVolumeDepth(map, map.grid->planetRadiusMeters) ||
         !selectLayer("overlay-specific-internal-energy", Mode::SpecificInternalEnergy) ||
-        !textContains("surface-map-here", "4750000 J/kg") || !textContains("surface-map-maximum", "J/kg") ||
-        !checkProbe("metal v1", "9520 kg/m³", "4750000 J/kg") || !selectLayer("overlay-material", Mode::Material) ||
-        !textContains("material-legend", "metal v1") || !textContains("voxel-parts", "metal")) {
+        !textContains("surface-map-here", "4520000 J/kg") || !textContains("surface-map-maximum", "J/kg") ||
+        !element("surface-map-zero")->GetInnerRML().empty() ||
+        !checkProbe("metal v1", "9520 kg/m³", "4520000 J/kg", "+20000 J/kg") || !checkDeviation("+20000 J/kg")) {
+        return false;
+    }
+    hud.resizeViewport(1600, 1200, 2.f);
+    context.Update();
+    const auto bottom = [&](const char* identifier) {
+        auto* panel = element(identifier);
+        return panel->GetAbsoluteOffset(Rml::BoxArea::Border).y + panel->GetBox().GetSize(Rml::BoxArea::Border).y;
+    };
+    const auto legendTop = element("surface-map-scale")->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+    auto* zero = element("surface-map-zero");
+    const bool readable =
+        bottom("surface-inspector") <= legendTop && bottom("surface-map-panels") <= legendTop &&
+        bottom("probe-energy-deviation") <= bottom("surface-inspector-scroll") &&
+        zero->GetScrollWidth() <= zero->GetClientWidth() + 1.f &&
+        zero->GetScrollHeight() <= zero->GetClientHeight() + 1.f &&
+        element("surface-map-scale")->GetScrollWidth() <= element("surface-map-scale")->GetClientWidth() + 1.f;
+    std::printf("[energy-deviation] 800x600, probe %.0f, panels %.0f, legend %.0f, zero %.0f x %.0f, %s\n",
+                bottom("probe-energy-deviation"), bottom("surface-map-panels"), legendTop, zero->GetClientWidth(),
+                zero->GetClientHeight(), readable ? "PASS" : "FAIL");
+    hud.resizeViewport(2880, 1800, 2.f);
+    context.Update();
+    if (!readable || !selectLayer("overlay-material", Mode::Material) || !textContains("material-legend", "metal v1") ||
+        !textContains("voxel-parts", "metal")) {
         return false;
     }
     // With an even panel width the origin touches eight cells. Their shares and contacts need a scrollbar.

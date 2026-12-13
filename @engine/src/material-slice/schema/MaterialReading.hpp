@@ -13,6 +13,7 @@ struct MaterialReading {
     std::optional<world::MaterialIdentity> identity{};
     std::optional<double> densityKilogramsPerCubicMeter{};
     std::optional<double> specificInternalEnergyJoulesPerKilogram{};
+    std::optional<double> specificEnergyDeviationJoulesPerKilogram{};
 };
 
 } // namespace derivean::engine

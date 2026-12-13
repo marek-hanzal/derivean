@@ -37,6 +37,8 @@ std::string formatCellValue(Mode mode, double value) {
         return formatDensity(value);
     case Mode::SpecificInternalEnergy:
         return formatSpecificInternalEnergy(value);
+    case Mode::EnergyDeviation:
+        return formatEnergyDeviation(value);
     case Mode::CellVolume:
         return std::format("{:.5g} km³", value * 1.0e-9);
     case Mode::SolarEnergy:
@@ -61,11 +63,16 @@ std::string selectedCellLabel(const render::world::PlanetSurfaceMap& map,
         return {};
     }
     const double value = layer.values[cell];
-    if (mode == Mode::Material || !std::isfinite(value) || (mode == Mode::Density && value == 0.)) {
+    if (mode == Mode::Material || mode == Mode::EnergyDeviation || !std::isfinite(value) ||
+        (mode == Mode::Density && value == 0.)) {
         const auto reading = render::world::readMapMaterial(map, cell);
         const auto name = materialLabel(reading.state, reading.identity);
         if (reading.state == world::MaterialState::Empty && mode != Mode::Material) {
             return std::format("Cell {} · {} · {}", cell, name, mode == Mode::Density ? "0 kg/m³" : "Undefined");
+        }
+        if (mode == Mode::EnergyDeviation && reading.specificInternalEnergyJoulesPerKilogram) {
+            return std::format("Cell {} · {} · {}", cell, name,
+                               std::isfinite(value) ? formatEnergyDeviation(value) : "No reference");
         }
         return std::format("Cell {} · {}", cell, name);
     }
@@ -103,9 +110,10 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("surface-map-scale", navigationOpen && layer);
     const bool showsDepth = navigationOpen && render::world::usesVolumeDepth(mode) && layer;
     const bool showsProfile = showsDepth && render::world::isHydrostaticLayer(mode);
-    const bool showsVoxel = showsDepth && !showsProfile;
+    const bool showsDeviation = showsDepth && mode == Mode::EnergyDeviation;
+    const bool showsVoxel = showsDepth && !showsProfile && !showsDeviation;
     if (auto* header = document.GetElementById("surface-hud")) {
-        header->SetClass("has-radial-legend", showsProfile);
+        header->SetClass("has-short-legend", showsProfile || showsDeviation);
     }
     setElementVisibility("hydrostatic-reading", showsProfile);
     setElementVisibility("volume-read-error", showsDepth && map.depthReadFailed);
@@ -151,7 +159,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
 
     const auto [lowerBound, upperBound] = render::world::surfaceMapScaleBounds(mode, layer->minimum, layer->maximum);
     bool showRamp = true;
-    if (mode == Mode::Material || mode == Mode::Density || mode == Mode::SpecificInternalEnergy) {
+    if (render::world::isMaterialLayer(mode)) {
         showRamp = publishMaterialLegend(document, mode, map);
     } else {
         setElementVisibility("material-legend", false);
@@ -170,6 +178,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
                             : mode == Mode::CellVolume             ? "Grid cell volume"
                             : mode == Mode::Density                ? "Density (kg/m³)"
                             : mode == Mode::SpecificInternalEnergy ? "Specific internal energy (J/kg)"
+                            : showsDeviation                       ? "Energy deviation from material reference"
                                                                    : "Material";
         setDocumentElementText(document, "surface-map-scale-title", title);
         const auto depth =
@@ -196,6 +205,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setDocumentElementText(document, "surface-map-here", selectedCellLabel(map, *layer, mode, localCellIndex).c_str());
 
     if (auto* ramp = document.GetElementById("surface-map-ramp")) {
+        ramp->SetClass("is-diverging", showsDeviation);
+        setDocumentElementText(document, "surface-map-zero", showsDeviation && showRamp ? "0 J/kg" : "");
         ramp->SetProperty("display", showRamp ? "flex" : "none");
         if (!showRamp) {
             return;

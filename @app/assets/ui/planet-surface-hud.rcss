@@ -122,11 +122,11 @@
 }
 
 /* Reserve room for the bottom legend when it would cover the side controls. */
-.surface-hud.is-compact.has-radial-legend .surface-hud-panels {
+.surface-hud.is-compact.has-short-legend .surface-hud-panels {
     margin-bottom: 110dp;
 }
 
-.surface-hud.is-compact.has-radial-legend.has-landing-banner .surface-hud-panels {
+.surface-hud.is-compact.has-short-legend.has-landing-banner .surface-hud-panels {
     margin-bottom: 240dp;
 }
 

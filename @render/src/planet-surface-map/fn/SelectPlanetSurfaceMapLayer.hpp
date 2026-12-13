@@ -12,10 +12,15 @@ namespace derivean::render::world {
     return mode == Mode::Gravity || mode == Mode::Pressure;
 }
 
-[[nodiscard]] inline bool usesVolumeDepth(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+[[nodiscard]] inline bool isMaterialLayer(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    return mode == Mode::CellVolume || mode == Mode::Material || mode == Mode::Density ||
-           mode == Mode::SpecificInternalEnergy || isHydrostaticLayer(mode);
+    return mode == Mode::Material || mode == Mode::Density || mode == Mode::SpecificInternalEnergy ||
+           mode == Mode::EnergyDeviation;
+}
+
+[[nodiscard]] inline bool usesVolumeDepth(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    return mode == engine::camera::OrbitalDiagnosticOverlayMode::CellVolume || isMaterialLayer(mode) ||
+           isHydrostaticLayer(mode);
 }
 
 [[nodiscard]] inline bool isEmptyPlanetSurfaceMapLayer(const PlanetSurfaceMapLayer& layer) noexcept {
@@ -44,6 +49,8 @@ namespace derivean::render::world {
         return &map.density;
     case Mode::SpecificInternalEnergy:
         return &map.specificInternalEnergy;
+    case Mode::EnergyDeviation:
+        return &map.energyDeviation;
     case Mode::Gravity:
         return &map.gravity;
     case Mode::Pressure:

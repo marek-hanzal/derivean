@@ -1,5 +1,6 @@
 #include "material-slice/fn/ReadMaterialSlice.hpp"
 
+#include "planet-material/fn/SpecificEnergyDeviation.hpp"
 #include "world-body/fn/Ownership.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-layout/fn/Layout.hpp"
@@ -99,8 +100,12 @@ std::vector<VolumeReading> readMaterialSlice(const world::MaterialInventory& inv
     world::MaterialView cursor{};
     const auto read = [&](const Request& request) {
         world::readMaterialRange(inventory, request.owner, cursor);
-        readings[request.cell].material =
-            describeVolume(cursor, request.ownerVolumeCubicMeters, request.cell, depthMeters);
+        auto& material = readings[request.cell].material;
+        material = describeVolume(cursor, request.ownerVolumeCubicMeters, request.cell, depthMeters);
+        if (material.identity && material.specificInternalEnergyJoulesPerKilogram) {
+            material.specificEnergyDeviationJoulesPerKilogram = simulation::planet::specificEnergyDeviation(
+                *material.identity, *material.specificInternalEnergyJoulesPerKilogram);
+        }
     };
     for (std::size_t cell = 0; cell < readings.size(); ++cell) {
         const auto sample = world::sampleVolume(grid, inventory.partition, grid.cellDirections[cell], depthMeters);

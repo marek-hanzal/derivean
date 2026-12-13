@@ -132,10 +132,14 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     const auto density = material.densityKilogramsPerCubicMeter;
     setDocumentElementText(document, "probe-density", density ? formatDensity(*density).c_str() : "Unavailable");
     const auto specific = material.specificInternalEnergyJoulesPerKilogram;
+    const auto deviation = material.specificEnergyDeviationJoulesPerKilogram;
+    const auto* missingEnergy = material.state == world::MaterialState::Empty ? "Undefined" : "Unavailable";
     setDocumentElementText(document, "probe-specific-internal-energy",
-                           specific ? formatSpecificInternalEnergy(*specific).c_str()
-                           : material.state == world::MaterialState::Empty ? "Undefined"
-                                                                           : "Unavailable");
+                           specific ? formatSpecificInternalEnergy(*specific).c_str() : missingEnergy);
+    setDocumentElementText(document, "probe-energy-deviation",
+                           deviation  ? formatEnergyDeviation(*deviation).c_str()
+                           : specific ? "No reference"
+                                      : missingEnergy);
     const auto& sample = cell.hydrostatics;
     setDocumentElementText(document, "probe-gravity",
                            sample ? formatGravity(sample->gravityMetersPerSecondSquared).c_str() : "Unavailable");

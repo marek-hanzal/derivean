@@ -23,6 +23,7 @@ struct PlanetSurfaceMap {
     std::vector<MaterialSwatch> materialLegend{};
     PlanetSurfaceMapLayer density{}; // kg/m³. Undefined point quantities use NaN and their category color.
     PlanetSurfaceMapLayer specificInternalEnergy{}; // J/kg
+    PlanetSurfaceMapLayer energyDeviation{};        // J/kg relative to the initial material reference.
     std::shared_ptr<const ::derivean::world::MaterialInventory> inventory;
     std::shared_ptr<const simulation::planet::HydrostaticProfile> hydrostaticProfile{};
     std::optional<engine::HydrostaticSection> hydrostatics{};

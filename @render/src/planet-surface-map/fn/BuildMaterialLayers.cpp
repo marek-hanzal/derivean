@@ -42,7 +42,8 @@ void addMaterial(PlanetSurfaceMap& slice, const engine::MaterialReading& reading
     });
     const auto index = static_cast<std::size_t>(found - legend.begin());
     if (found == legend.end()) {
-        legend.push_back({reading.state, reading.identity, materialColor(reading)});
+        legend.push_back({reading.state, reading.identity, materialColor(reading),
+                          reading.specificEnergyDeviationJoulesPerKilogram.has_value()});
     }
     slice.material.values.push_back(static_cast<double>(index));
     slice.material.colors.push_back(legend[index].color);
@@ -80,15 +81,19 @@ void buildMaterialLayers(PlanetSurfaceMap& slice, std::span<const engine::Volume
     slice.material.colors.reserve(readings.size());
     slice.density.values.reserve(readings.size());
     slice.specificInternalEnergy.values.reserve(readings.size());
+    slice.energyDeviation.values.reserve(readings.size());
     constexpr double undefined = std::numeric_limits<double>::quiet_NaN();
     for (const auto& point : readings) {
         addMaterial(slice, point.material);
         slice.density.values.push_back(point.material.densityKilogramsPerCubicMeter.value_or(undefined));
         slice.specificInternalEnergy.values.push_back(
             point.material.specificInternalEnergyJoulesPerKilogram.value_or(undefined));
+        slice.energyDeviation.values.push_back(
+            point.material.specificEnergyDeviationJoulesPerKilogram.value_or(undefined));
     }
     colorQuantity(slice.density, Mode::Density, slice);
     colorQuantity(slice.specificInternalEnergy, Mode::SpecificInternalEnergy, slice);
+    colorQuantity(slice.energyDeviation, Mode::EnergyDeviation, slice);
 }
 
 } // namespace derivean::render::world
