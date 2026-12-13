@@ -10,9 +10,12 @@
 namespace derivean::application {
 
 void resetPlayerClock(PlanetSurfaceSessionState& session) {
+    // A replacement world can reuse its predecessor's terrain when the voxel profile is identical.
+    ++session.playerPlacementRevision;
     session.motion = {};
     session.playerTargetClock = {};
     session.playerTickPending = false;
+    session.steppingPlayer = false;
     session.playerMotionFailed = false;
 }
 
@@ -38,6 +41,10 @@ void placePlayerAtCurrentTime(PlanetSurfaceSessionState& session) {
     // Placement retires already granted travel only. A pending planet can
     // still fail, so its reserved endpoint cannot become a confirmed pose.
     ++session.playerPlacementRevision;
+    if (session.steppingPlayer) {
+        session.playerTickPending = false;
+        session.steppingPlayer = false;
+    }
     session.playerMotionFailed = false;
     auto& motion = session.motion;
     motion.confirmed = session.playerTargetClock;
@@ -57,11 +64,15 @@ void pollPlayerMotion(PlanetSurfaceSessionState& session) {
         // Keep the entire uncommitted command queue and its granted target.
         // Only an explicit resume, placement or reset may retry a failed solve.
         session.playerMotionFailed = true;
+        session.steppingPlayer = false;
         applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Pause});
         return;
     }
     commitSurfaceMotion(session.motion, result->motion);
     session.explorer = result->explorer;
+    if (session.steppingPlayer && playerStopped(session)) {
+        session.steppingPlayer = false;
+    }
 }
 
 void advancePlayerClock(PlanetSurfaceSessionState& session) {
@@ -73,7 +84,9 @@ void advancePlayerClock(PlanetSurfaceSessionState& session) {
         session.hasLanded = true;
         queuePlanetSurfaceMotion(session, session.liveOriginNanoseconds, requestedSurfacePose(session));
     }
-    if (!session.hasLanded || session.playerMotionFailed || session.playerWorker->pending()) {
+    // A transition at the current instant must not reach the worker before its planetary tick commits.
+    if ((session.steppingPlayer && session.playerTickPending) || !session.hasLanded || session.playerMotionFailed ||
+        session.playerWorker->pending()) {
         return;
     }
     const auto target = session.playerTargetClock;

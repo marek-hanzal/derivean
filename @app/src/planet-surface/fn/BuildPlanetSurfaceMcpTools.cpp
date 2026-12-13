@@ -13,6 +13,8 @@
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
+#include "surface-control-mcp/fn/ControlPlayerMcp.hpp"
+#include "surface-control-mcp/fn/DescribePlayerControls.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceVoxel.hpp"
@@ -68,10 +70,13 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "player.latitudeDegrees and longitudeDegrees follow the feet even with a map probe selected. "
             "player.lookDirectionUnit uses planet-fixed axes. yawRadians is relative to the local voxel chart. "
             "player.cellIndex follows the feet. groundCellIndex uses the local voxel center, which can fall "
-            "across a cell boundary. player.surfaceDisplacementMeters gives that column’s exact shift and "
-            "groundElevationMeters its nearest 0.125 m collision and terrain height above the reference sphere. "
+            "across a cell boundary. player.surfaceDisplacementMeters gives the planetary cell shift. "
+            "groundElevationMeters is the player's local reference for altitudeMeters. Their sum gives the feet "
+            "elevation above the reference sphere. player.input reports the last committed axes. "
             "player.footVoxel is a geometric probe centered at the player’s feet in the geographic frame. "
-            "player.targetClock sums committed automatic intervals since landing, excluding manual jumps. "
+            "player.voxelColumn gives the occupied top and optional gap at the ground voxel center in 0.125 m "
+            "layers above the reference sphere. player.heightMeters and radiusMeters describe the collision body. "
+            "player.targetClock sums committed automatic and game_control_player time, excluding game_step jumps. "
             "player.elapsedClock reports completed movement up to that limit. Player pose may change within "
             "one planet revision. After pausing, wait for ready and player.stopped to observe both at rest. "
             "player.failed indicates a rejected movement awaiting resume, placement or reset. "
@@ -128,6 +133,7 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     }
                     auto& player = state["player"];
                     player["groundCellIndex"] = column;
+                    describePlayerControls(player, session, direction);
                     player["surfaceDisplacementMeters"] =
                         world::surfaceDisplacementMeters(*session.planetState.materials->inventory, column);
                     player["footVoxel"] = simulation::planet::describeVoxel(
@@ -191,7 +197,14 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             [&session](const nlohmann::json& arguments) {
                 return visitSurfaceMcp(session, arguments);
             },
+        .controlPlayer =
+            [&session](const nlohmann::json& arguments) {
+                return controlPlayerMcp(session, arguments);
+            },
         .setRunning = [&session](bool running) -> const char* {
+            if (running && session.steppingPlayer) {
+                return "Wait for the current player step to finish.";
+            }
             applyPlanetTimeControl(session, {running ? TimeAction::Live : TimeAction::Pause});
             return nullptr;
         },
