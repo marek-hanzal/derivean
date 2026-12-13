@@ -95,7 +95,8 @@ bool visitInitialPortions(const world::WorldGrid& grid, std::optional<std::uint6
     // bits. Sum these weights exactly so no rounded global volume is fed back.
     std::array<world::UnsignedCount, componentMassKilograms.size()> totals{};
     std::vector<world::UnsignedCount> cumulative;
-    cumulative.reserve(grid.totalCellCount * (grid.transitionIntervals + 2) + width * width * width);
+    cumulative.reserve(grid.totalCellCount * (grid.transitionIntervals + grid.sphericalRadiiMeters.size() - 2) +
+                       width * width * width);
     const auto measure = [&](const world::VolumeAddress& address, std::size_t material) {
         if (material == exterior) {
             return true;

@@ -52,7 +52,9 @@ void checkCoordinates(int& failures, const world::WorldGrid& grid) {
     const double angle = std::numbers::pi / 5.;
     const double transitionMeters = (halfWidthMeters / std::cos(angle) + 3'480'000.) / 2.;
     constexpr double innerMantleMeters = (3'480'000. + 4'778'250.) / 2.;
-    constexpr double outerMantleMeters = (4'778'250. + 6'371'000.) / 2.;
+    constexpr double outerMantleMeters = (4'778'250. + 5'972'812.5) / 2.;
+    constexpr double surfaceMeters = (6'271'453.125 + 6'371'000.) / 2.;
+    check({0, {2, 2, 8}}, surfaceMeters, "Surface layer on the X axis");
     check(origin, 0., "Cartesian centre has no preferred ray");
     check({world::centerBlock, {0, 3, 1}}, -halfWidthMeters * std::tan(angle), "Cartesian off-axis root");
     check({0, {4, 2, 2}}, transitionMeters * std::cos(angle), "Transition on +X side of seam");

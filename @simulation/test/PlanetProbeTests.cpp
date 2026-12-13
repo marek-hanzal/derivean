@@ -117,7 +117,7 @@ void checkRadialCuts(int& failures, const world::WorldGrid& grid) {
     // At this radius the metric allowance is 28.293 nm. These two rays
     // previously rounded to different planes at the same core depth.
     for (const auto cell : {11u, 2681u}) {
-        for (unsigned index = 0; index < 3; ++index) {
+        for (unsigned index = 0; index + 1 < grid.sphericalRadiiMeters.size(); ++index) {
             const double cutDepth = grid.planetRadiusMeters - grid.sphericalRadiiMeters[index];
             const auto plane = [&](double offset) {
                 return world::sampleVolume(grid, {}, grid.cellDirections.at(cell), cutDepth + offset)

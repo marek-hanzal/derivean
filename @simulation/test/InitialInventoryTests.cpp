@@ -126,9 +126,9 @@ void checkOwners(int& failures, const world::MaterialInventory& inventory, bool 
     // Cartesian centre explicitly. No column ever enters that block.
     bool valid = true;
     for (std::uint32_t column = 0; column < grid.totalCellCount; ++column) {
-        for (std::uint32_t radial = 0; radial < grid.transitionIntervals + 3; ++radial) {
+        for (std::uint32_t radial = 0; radial < grid.transitionIntervals + 5; ++radial) {
             const auto material = radial < grid.transitionIntervals       ? 0u
-                                  : radial < grid.transitionIntervals + 2 ? 1u
+                                  : radial < grid.transitionIntervals + 4 ? 1u
                                                                           : 2u;
             valid &= visit(world::columnAddress(grid, radial, column), material);
         }
@@ -140,7 +140,7 @@ void checkOwners(int& failures, const world::MaterialInventory& inventory, bool 
     requireSimulationCondition(failures,
                                valid && emptyCount == grid.totalCellCount &&
                                    identifiers.size() ==
-                                       grid.totalCellCount * (grid.transitionIntervals + 2) + width * width * width,
+                                       grid.totalCellCount * (grid.transitionIntervals + 4) + width * width * width,
                                "Every root is explicitly empty or has one distinct, stationary owner and one recipe");
     for (std::size_t material = 0; material < regions.size(); ++material) {
         checkRegion(failures, regions[material], material, varied);
@@ -150,7 +150,7 @@ void checkOwners(int& failures, const world::MaterialInventory& inventory, bool 
 
 int runInitialInventoryTests() {
     int failures = 0;
-    constexpr std::array radii{3'480'000., 4'778'250., 6'371'000., 7'963'750.};
+    constexpr std::array radii{3'480'000., 4'778'250., 5'972'812.5, 6'271'453.125, 6'371'000., 7'963'750.};
     const auto grid = world::buildWorldGrid(10, radii, 6'371'000.);
     const auto inventory = planet::makeInitialInventory(grid, std::nullopt).value();
     checkOwners(failures, inventory, false);
@@ -164,7 +164,7 @@ int runInitialInventoryTests() {
     changed.compositions.front().massFractions.front().first = "silicate";
     requireSimulationCondition(failures, !planet::validatedInitialProfile(changed), "Reject a changed recipe");
     changed = inventory;
-    const auto outer = world::columnAddress(*grid, grid->transitionIntervals + 2, 0);
+    const auto outer = world::columnAddress(*grid, grid->transitionIntervals + 4, 0);
     world::writableBlock(changed, outer).ranges.front().state = world::MaterialState::Unavailable;
     requireSimulationCondition(failures, !planet::validatedInitialProfile(changed),
                                "A missing exterior root is not empty");
