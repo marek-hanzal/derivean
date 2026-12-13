@@ -17,6 +17,8 @@ struct PlateSurvey {
     std::vector<PlateColumn> columns;
     std::vector<PlateInterface> interfaces;
     std::vector<PlateLayerMotion> layers; // Layer-major like MantleFlow, deep to shallow.
+
+    bool operator==(const PlateSurvey&) const = default;
 };
 
 } // namespace derivean::simulation::planet

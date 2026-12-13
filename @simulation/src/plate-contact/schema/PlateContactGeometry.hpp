@@ -11,6 +11,8 @@ struct PlateContactGeometry {
     world::Vector3Double strike; // Up cross normal.
     double lengthMeters{};       // Arc length on the reference sphere.
     double separationMeters{};   // Centre chord projected onto the normal.
+
+    bool operator==(const PlateContactGeometry&) const = default;
 };
 
 } // namespace derivean::simulation::planet

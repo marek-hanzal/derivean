@@ -13,6 +13,8 @@ struct PlateColumn {
     double fracturedThicknessFraction{};
     double stressPascals{}; // Invariant of the in-plane response including vertical shortening.
     std::array<std::uint32_t, 4> interfaces{};
+
+    bool operator==(const PlateColumn&) const = default;
 };
 
 } // namespace derivean::simulation::planet

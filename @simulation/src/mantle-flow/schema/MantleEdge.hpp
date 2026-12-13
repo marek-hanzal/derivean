@@ -10,6 +10,8 @@ struct MantleEdge {
     std::uint32_t second{};
     unsigned firstSide{};
     unsigned secondSide{};
+
+    bool operator==(const MantleEdge&) const = default;
 };
 
 } // namespace derivean::simulation::planet

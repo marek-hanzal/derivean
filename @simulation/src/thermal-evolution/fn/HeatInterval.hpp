@@ -4,6 +4,7 @@
 #include "mantle-exchange/fn/MantleExchange.hpp"
 #include "mantle-transport/fn/TransportMantle.hpp"
 #include "planet/schema/PlanetState.hpp"
+#include "plate-survey/fn/SurveyPlates.hpp"
 #include "radiogenic/fn/RadiogenicEnergy.hpp"
 #include "thermal-exchange/fn/RadiateHeat.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -140,6 +141,9 @@ namespace derivean::simulation::planet {
                          seconds, workspace, flow) ||
         !exchangeHeat(columns, budget, grid, incident, start, seconds) ||
         !evolveFaults(workspace.faults, grid, network, columns, workspace.faceMassCounts, start, seconds, flow)) {
+        return false;
+    }
+    if (flow && !surveyPlates(grid, network, columns.heightMeters, workspace.plate, *flow)) {
         return false;
     }
     if (flow && reuse) {

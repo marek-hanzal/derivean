@@ -12,6 +12,8 @@ struct PlateLayerMotion {
     world::Vector3Double angularVelocityRadiansPerSecond;
     double outwardVelocityMetersPerSecond{};
     double strainRatePerSecond{}; // Second invariant with normal shortening from continuity.
+
+    bool operator==(const PlateLayerMotion&) const = default;
 };
 
 } // namespace derivean::simulation::planet

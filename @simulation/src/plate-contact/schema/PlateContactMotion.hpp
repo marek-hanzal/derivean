@@ -11,6 +11,8 @@ struct PlateContactMotion {
     world::Vector3Double secondVelocityMetersPerSecond;
     double separationMetersPerSecond{};
     double slidingMetersPerSecond{};
+
+    bool operator==(const PlateContactMotion&) const = default;
 };
 
 } // namespace derivean::simulation::planet

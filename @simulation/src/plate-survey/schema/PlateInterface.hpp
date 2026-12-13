@@ -12,6 +12,8 @@ struct PlateInterface {
     MantleEdge edge;
     PlateContactGeometry geometry;
     PlateContactMotion motion;
+
+    bool operator==(const PlateInterface&) const = default;
 };
 
 } // namespace derivean::simulation::planet

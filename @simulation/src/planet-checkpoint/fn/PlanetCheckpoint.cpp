@@ -5,6 +5,7 @@
 #include "planet-material/fn/BuildPlanetMaterials.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
+#include "plate-survey/schema/PlateSurvey.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-archive/fn/Encoding.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
@@ -79,6 +80,7 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
         require(
             verified->durationSeconds == flow->durationSeconds && flow->faults &&
                 sameFaultState(*verified->faults, *flow->faults) &&
+                sameSamples(verified->plateSurvey, flow->plateSurvey) &&
                 verified->outwardHeatCounts == flow->outwardHeatCounts && verified->transfers == flow->transfers &&
                 verified->surfaceTransfers == flow->surfaceTransfers &&
                 verified->openingHeightsMeters == flow->openingHeightsMeters &&
