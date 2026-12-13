@@ -45,7 +45,12 @@ namespace derivean::simulation::planet {
         if (!pressure) {
             return false;
         }
-        exchange[cell] = {.excessHeadMeters = *pressure / weight};
+        // H is the equivalent surface traction of the whole vertical
+        // mode. Omitting it here would pump opposing fluxes forever in
+        // the homogeneous limit, even with no basal displacement.
+        const double support = columns.heightMeters[cell] - plate.exchange[cell].excessHeadMeters;
+        const double supportedPressure = reference.surfaceDensityKilogramsPerCubicMeter * gravity * support;
+        exchange[cell] = {.excessHeadMeters = (*pressure - supportedPressure) / weight};
     }
     const auto substrate = responses.last(2 * count).first(count);
     if (!requestNormalTransfer(grid, network.edges, substrate, density, gravity, seconds, exchange, basal, {})) {
