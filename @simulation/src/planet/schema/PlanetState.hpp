@@ -4,6 +4,7 @@
 #include "insolation/schema/IncidentSolarEnergy.hpp"
 #include "planet/schema/PlanetConfiguration.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
+#include "thermal-history/schema/ThermalHistory.hpp"
 #include "time/schema/SimulationClock.hpp"
 #include "world-grid/schema/WorldGrid.hpp"
 
@@ -21,6 +22,7 @@ struct PlanetState {
     astronomy::PlanetSkyAstronomyState astronomy;
     std::vector<double> incidentSolarIrradianceWattsPerSquareMeter; // Whole-cell means at clock, before attenuation.
     std::optional<insolation::IncidentSolarEnergy> incidentSolarEnergy;
+    ThermalHistory thermal{};
 };
 
 } // namespace derivean::simulation::planet
