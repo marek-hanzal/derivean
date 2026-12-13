@@ -14,7 +14,7 @@ namespace {
 // Bin centres give symmetric nonzero components in (-1, 1). The sum of their
 // three squares is exact in binary64, keeping rejection and draw order stable.
 double unitFraction(std::mt19937_64& generator) {
-    return (static_cast<double>(generator() >> 39) + 0.5) * 0x1p-25;
+    return (static_cast<double>(generator() >> 39U) + 0.5) * 0x1p-25;
 }
 
 world::Vector3Double waveDirection(std::mt19937_64& generator) {
