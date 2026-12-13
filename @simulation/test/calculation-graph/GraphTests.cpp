@@ -22,6 +22,10 @@ using Reverse = Graph<LimitBranch, EastBranch, Publish<Initial>, Collect, Refine
 
 constexpr auto& plan = Control::plan;
 static_assert(plan == Reverse::plan);
+static_assert(std::is_same_v<Control::Operation<3>, Collect>);
+static_assert(std::is_same_v<Reverse::Operation<3>, Collect>);
+static_assert(Control::outputFields<3> == std::array<std::uint32_t, 2>{7, 1});
+static_assert(Control::outputFields<4> == std::array<std::uint32_t, 1>{3});
 static_assert(std::is_const_v<std::remove_reference_t<decltype(plan)>>);
 
 // Verify every binding against independently indexed nodes and fields, including parameter order.
@@ -29,7 +33,7 @@ constexpr std::array expectedNodes{PlannedNode{"eastBranch", "offers", 0}, Plann
                                    PlannedNode{"westBranch", "offers", 0}, PlannedNode{"combine", "offers", 1, 6},
                                    PlannedNode{"adjust", "bounds", 2}};
 constexpr std::array expectedInputs{PlannedInput{0, 6}, PlannedInput{1, 5}, PlannedInput{2, 6}, PlannedInput{3, 6},
-                                    PlannedInput{3, 7}, PlannedInput{3, 0}, PlannedInput{4, 4}, PlannedInput{4, 2}};
+                                    PlannedInput{3, 8}, PlannedInput{3, 0}, PlannedInput{4, 4}, PlannedInput{4, 2}};
 constexpr std::array expectedFields{
     PlannedField{"east", "kg", Quantity::requestedMass, Shape::transfer, Scope::point, Origin::proposal, 0, 6},
     PlannedField{"initial", "kg", Quantity::requestedMass, Shape::scalar, Scope::point, Origin::intermediate, 3,
@@ -39,6 +43,7 @@ constexpr std::array expectedFields{
     PlannedField{"previous", "kg", Quantity::requestedMass, Shape::scalar, Scope::point, Origin::previous},
     PlannedField{"signal", "kg", Quantity::componentMass, Shape::component, Scope::point, Origin::committed},
     PlannedField{"stock", "kg", Quantity::componentMass, Shape::component, Scope::point, Origin::committed},
+    PlannedField{"total", "kg", Quantity::requestedMass, Shape::scalar, Scope::point, Origin::intermediate, 3},
     PlannedField{"west", "kg", Quantity::requestedMass, Shape::transfer, Scope::point, Origin::proposal, 2, 6}};
 
 void checkStructure(int& failures) {
@@ -59,17 +64,17 @@ void checkStructure(int& failures) {
 }
 
 void checkOperations(int& failures) {
-    const Stock stock{{19, 11}};
+    const Stock stock{{19, 6}};
     const auto east = Control::evaluate<"eastBranch">(stock);
     const auto west = Control::evaluate<"westBranch">(stock);
-    const auto initial = Control::evaluate<"combine">(stock, west, east);
+    const auto [total, initial] = Control::Operation<3>::calculate(stock, west, east);
     requireSimulationCondition(failures,
                                east.value.source == 12 && west.value.source == 12 && east.value.recipient == 14 &&
                                    west.value.recipient == 10 && east.value.amount == world::ComponentMass{19, 5} &&
                                    west.value.amount == world::ComponentMass{19, 2},
                                "transfer endpoints stay paired with component 19 and distinct amounts");
-    requireSimulationCondition(failures, initial.value == 7 && stock.value.kilograms == 11,
-                               "requests of 5 and 2 kg total exactly 7 kg against an unchanged 11 kg");
+    requireSimulationCondition(failures, total.value == 7 && initial.value == 6 && stock.value.kilograms == 6,
+                               "requests of 5 and 2 kg total exactly 7 kg against an unchanged 6 kg");
     const auto first =
         Control::evaluate<"adjust">(Previous{initial.value}, Control::evaluate<"readLimit">(Signal{{19, 4}}));
     const auto repeated =
