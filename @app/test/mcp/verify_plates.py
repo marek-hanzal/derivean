@@ -9,60 +9,19 @@ import sys
 import time
 
 from mcp_client import discover, open_game
+from plate_motion import verify_contact, verify_layer, verify_marker
 from verify_faults import seconds
-from verify_planet_material_mcp import CORE_DEPTH_METERS, DENSITY, PARTIAL_MELT_DEPTH_METERS, SILICATE_CUTS_METERS
+from verify_planet_material_mcp import (BASAL_DENSITY, CORE_DEPTH_METERS, PARTIAL_MELT_DEPTH_METERS, RADIUS_METERS,
+                                        SILICATE_CUTS_METERS, balance_counts, signed_count)
 from verify_surface_mcp import verify_snapshot
-from verify_thermal_evolution import verify_mantle_flow
+from verify_thermal_evolution import verify_cell_profiles
 
 SEED = "42"
+BASAL_DEPTH_METERS = 120_000
+DEEP_LAYERS = {PARTIAL_MELT_DEPTH_METERS: 1, BASAL_DEPTH_METERS: 2}
 # Stop at the thermal anchor before 100,000 Julian years to observe the marker before its last move.
 OPENING_SECONDS = 3_023_656_976_384
 TARGETS = (0, 4, OPENING_SECONDS, 100_000 * 31_557_600)
-
-
-def scale(vector, factor):
-    return [component * factor for component in vector]
-
-
-def difference(second, first):
-    return [after - before for after, before in zip(second, first, strict=True)]
-
-
-def cross(first, second):
-    first_x, first_y, first_z = first
-    second_x, second_y, second_z = second
-    return (first_y * second_z - first_z * second_y, first_z * second_x - first_x * second_z,
-            first_x * second_y - first_y * second_x)
-
-
-def dot(first, second):
-    return math.fsum(left * right for left, right in zip(first, second, strict=True))
-
-
-def unit(vector):
-    return scale(vector, 1 / math.hypot(*vector))
-
-
-def check(site, quantity, actual, expected, magnitude):
-    # Bound accumulated binary64 roundoff in normalization, products and projections by the input
-    # scale. A fixed absolute epsilon would accept stationary rock at the late, very low speeds.
-    tolerance = 32 * math.ulp(magnitude)
-    error = math.dist(actual, expected) if isinstance(expected, (list, tuple)) else abs(actual - expected)
-    assert math.isfinite(tolerance) and error <= tolerance, (site, quantity, actual, expected, tolerance)
-
-
-def verify_layer(cell, layer, radius, radial_speed):
-    site = cell["cellIndex"], cell["observedClock"], layer["silicateLayer"]
-    assert layer["radiusMeters"] == radius and 0 <= layer["strainRatePerSecond"] < math.inf, site
-    rotation = layer["angularVelocityRadiansPerSecond"]
-    velocity = layer["tangentVelocityMetersPerSecond"]
-    speed = math.hypot(*velocity)
-    assert speed > 0 and math.isfinite(speed), (site, velocity, "m/s")
-    check(site, "tangent m/s", velocity, cross(rotation, scale(cell["unitDirection"], radius)),
-          math.hypot(*rotation) * radius)
-    check(site, "speed m/s", layer["tangentSpeedMetersPerSecond"], speed, speed)
-    check(site, "direction", layer["tangentDirectionUnit"], unit(velocity), 1)
-    check(site, "outward m/s", layer["outwardVelocityMetersPerSecond"], radial_speed, abs(radial_speed))
 
 
 def verify_column(cell):
@@ -80,25 +39,35 @@ def verify_column(cell):
     else:
         assert 0 < plates["connectedFraction"] <= 1 and plates["stressPascals"] > 0
     radius = volume["planetRadiusMeters"]
+    assert radius == RADIUS_METERS
     assert plates["surface"]["silicateLayer"] == len(SILICATE_CUTS_METERS)
     uplift = volume["surfaceHeightMeters"] - flow["openingHeightMeters"]
     verify_layer(cell, plates["surface"], radius, uplift / duration)
     layer = plates["layer"]
     assert layer["silicateLayer"] == flow["silicateLayer"]
-    if volume["depthMeters"] != PARTIAL_MELT_DEPTH_METERS:
+    depth = volume["depthMeters"]
+    if depth not in DEEP_LAYERS:
         assert layer == plates["surface"]
         return
-    # Integrate continuity to the radial midpoint. Flux is linear in swept sector volume,
-    # and the lower face's outward sign points towards the core.
-    inner, outer = volume["innerRadiusOnRayMeters"], volume["outerRadiusOnRayMeters"]
+    # The survey uses reference sectors even while the base moves. Integrate continuity
+    # to the radial midpoint, with the volume fraction measured from the inner face.
+    site = cell["cellIndex"], cell["observedClock"], depth
+    layer_index = DEEP_LAYERS[depth]
+    assert layer["silicateLayer"] == layer_index, (site, layer["silicateLayer"], layer_index)
+    inner, outer = (radius - cut for cut in SILICATE_CUTS_METERS[layer_index - 1:layer_index + 1])
+    bounds = volume["innerRadiusOnRayMeters"], volume["outerRadiusOnRayMeters"]
+    assert bounds == (inner, outer), (site, bounds, (inner, outer), "reference radii in m")
     middle = (inner + outer) / 2
     fraction = (middle**3 - inner**3) / (outer**3 - inner**3)
-    lower, upper = flow["outwardMassKilograms"][4:]
-    mass = fraction * upper - (1 - fraction) * lower
+    # Springel (2010), equations 9–12. Face 4 points inward. Face 5 reports relative
+    # exchange, so add the mass swept by the moving base before rounding to kilograms.
+    lower_counts = -signed_count(flow["outwardMassCounts"][4])
+    upper_counts = signed_count(flow["outwardMassCounts"][5]) + signed_count(flow["massGainCounts"])
+    counts_per_kilogram = 1 << flow["massFractionBits"]
+    mass = (1 - fraction) * (lower_counts / counts_per_kilogram) + fraction * (upper_counts / counts_per_kilogram)
     area = cell["areaSquareMeters"] * (middle / radius)**2
-    assert layer["silicateLayer"] < plates["surface"]["silicateLayer"]
     assert layer["tangentVelocityMetersPerSecond"] != plates["surface"]["tangentVelocityMetersPerSecond"]
-    verify_layer(cell, layer, middle, mass / (area * DENSITY["silicate"] * duration))
+    verify_layer(cell, layer, middle, mass / (area * BASAL_DENSITY * duration))
 
 
 def probe(client, state, index, depth=750):
@@ -113,135 +82,112 @@ def probe(client, state, index, depth=750):
     assert sample["gridTotalCellCount"] == cell["totalCellCount"] == state["cellCount"]
     assert volume["panelWidth"] == state["panelWidth"]
     assert sample["volumeDepthMeters"] == volume["depthMeters"] == view["depthMeters"] == depth
+    verify_cell_profiles(cell, depth, sample)
     if seconds(state["elapsedClock"]) == 0:
         assert "plates" not in sample and "plates" not in volume
     else:
         assert sample["plates"] == volume["plates"], (index, depth, state["elapsedClock"])
         if depth <= CORE_DEPTH_METERS:
-            verify_mantle_flow(cell)
             verify_column(cell)
     return cell
 
 
-def contact_frame(cell, side):
-    # Intersect the actual lateral face planes to recover the arc ends independently of the survey.
-    normals = {part["side"]: unit(part["outwardAreaVectorSquareMeters"]) for part in cell["volume"]["faceParts"]}
-    normal = normals[side]
-    ends = []
-    for other in ((2, 3) if side < 2 else (0, 1)):
-        direction = unit(cross(normal, normals[other]))
-        ends.append(direction if dot(direction, cell["unitDirection"]) > 0 else scale(direction, -1))
-    up = unit([left + right for left, right in zip(*ends, strict=True)])
-    return up, normal, cross(up, normal), 2 * math.asin(math.dist(*ends) / 2)
+def verify_basal_interval(opening, closing):
+    # The socket and integrator can split the same epoch into different clock components.
+    first, last = opening["volume"], closing["volume"]
+    flow = last["mantleFlow"]
+    site = closing["cellIndex"], closing["observedClock"]
+    assert seconds(flow["start"]) == seconds(opening["observedClock"]), site
+    assert flow["openingBasalDisplacementMeters"] == first["relief"]["basalDisplacementMeters"], site
+    stocks = [balance_counts(volume["materialProfile"]["portions"][0])[0] for volume in (first, last)]
+    gain = signed_count(flow["massGainCounts"])
+    assert stocks[1] - stocks[0] == gain != 0, (site, stocks, gain, "basal mass counts")
+    if seconds(opening["observedClock"]) == 0:
+        # Exercise simultaneous exchange and motion of the face in the first interval.
+        assert signed_count(flow["outwardMassCounts"][5]) != 0, (site, "no exchange across the base")
+    displacement = last["relief"]["basalDisplacementMeters"] - flow["openingBasalDisplacementMeters"]
+    assert displacement * gain > 0, (site, displacement, "m", gain, "basal mass counts")
 
 
-def verify_contact(cell, side, neighbor):
-    first, second = sorted((cell, neighbor), key=lambda reading: reading["cellIndex"])
-    face = cell["volume"]["plates"]["interfaces"][side]
-    site = first["cellIndex"], second["cellIndex"], cell["observedClock"]
-    radius = cell["volume"]["planetRadiusMeters"]
-    velocities = []
-    for name, owner, opposite in (("first", first, second), ("second", second, first)):
-        local = face[name + "Side"]
-        plates = owner["volume"]["plates"]
-        assert face[name + "CellIndex"] == owner["cellIndex"] and face[name + "Region"] == plates["region"], site
-        assert 0 <= local < 4 and owner["neighbors"][local]["cellIndex"] == opposite["cellIndex"], site
-        assert plates["interfaces"][local] == face, (site, name, local, "reciprocal interface")
-        assert plates["start"] == cell["volume"]["plates"]["start"], site
-        # Bogusz et al. (2014), equation 1. Evaluate each local rotation at the same contact.
-        rotation = plates["surface"]["angularVelocityRadiansPerSecond"]
-        velocity = face[name + "VelocityMetersPerSecond"]
-        check(site, name + " m/s", velocity, cross(rotation, face["pointMeters"]), math.hypot(*rotation) * radius)
-        assert math.hypot(*velocity) > 0, (site, name, velocity, "m/s")
-        velocities.append(velocity)
-    up, normal, strike, angle = contact_frame(first, face["firstSide"])
-    for field, expected in (("upUnit", up), ("normalUnit", normal), ("strikeUnit", strike)):
-        check(site, field, face[field], expected, 1)
-    check(site, "point m", face["pointMeters"], scale(up, radius), radius)
-    check(site, "length m", face["lengthMeters"], angle * radius, radius)
-    spacing = dot(difference(second["unitDirection"], first["unitDirection"]), normal) * radius
-    check(site, "separation m", face["separationMeters"], spacing, radius)
-    relative = difference(velocities[1], velocities[0])
-    magnitude = max(math.hypot(*velocity) for velocity in velocities)
-    for field, axis in (("separationMetersPerSecond", normal), ("slidingMetersPerSecond", strike)):
-        check(site, field, face[field], dot(relative, axis), magnitude)
+def verify_depths(client, state, deep, basal):
+    index = deep["cellIndex"]
+    plates = deep["volume"]["plates"]
+    surface = probe(client, state, index)
+    core = probe(client, state, index, CORE_DEPTH_METERS + 0.125)
+    for cell, layer in ((basal, basal["volume"]["plates"]["layer"]), (surface, plates["surface"]), (core, None)):
+        assert cell["volume"]["plates"] == dict(plates, layer=layer)
+        assert cell["volume"]["relief"] == deep["volume"]["relief"]
+    # Exchange is reciprocal at both interfaces before the moving-face correction.
+    for lower, upper in ((deep, basal), (basal, surface)):
+        outward = signed_count(lower["volume"]["mantleFlow"]["outwardMassCounts"][5])
+        inward = signed_count(upper["volume"]["mantleFlow"]["outwardMassCounts"][4])
+        assert outward == -inward, (index, state["elapsedClock"], outward, inward, "mass counts")
 
 
-def verify_marker(opening, closing):
-    index = closing["cellIndex"]
-    plates = closing["volume"]["plates"]
-    assert seconds(plates["start"]) == seconds(opening["observedClock"]) == OPENING_SECONDS
-    previous, = opening["volume"]["plates"]["markers"]
-    marker, = plates["markers"]
-    assert previous["markerIndex"] == marker["markerIndex"] and previous["cellIndex"] == index
-    assert 0 <= marker["markerIndex"] < closing["totalCellCount"]
-    assert marker["openingCellIndex"] == marker["cellIndex"] == index
-    start, end = marker["openingDirectionUnit"], marker["directionUnit"]
-    assert start == previous["directionUnit"], (index, marker, previous)
-    for direction in (start, end):
-        check(index, "marker norm", math.hypot(*direction), 1, 1)
-    radius = plates["surface"]["radiusMeters"]
-    angle = scale(plates["surface"]["angularVelocityRadiansPerSecond"], plates["durationSeconds"])
-    displacement = scale(difference(end, start), radius)
-    expected = scale(cross(angle, start), radius)
-    # For constant rotation the acceleration magnitude is at most radius times angular speed squared.
-    # Bound the first-order Taylor remainder plus roundoff of both endpoint directions.
-    tolerance = radius * (math.hypot(*angle)**2 / 2 + 16 * math.ulp(1.0))
-    distance = math.hypot(*displacement)
-    assert distance > tolerance and math.dist(displacement, expected) <= tolerance, (
-        index, displacement, expected, tolerance, "m")
-    return distance
-
-
-def reference_history(binary, index):
+def reference_history(binary, index, depth):
     targets = [argument for target in TARGETS for argument in ("--at", f"{target}s")]
-    command = [binary, "--seed", SEED, "--cell", str(index), "--depth", str(PARTIAL_MELT_DEPTH_METERS), *targets]
+    command = [binary, "--seed", SEED, "--cell", str(index), "--depth", str(depth), *targets]
     result = subprocess.run(command, capture_output=True, timeout=600)
     assert result.returncode == 0, (command, result.stderr.decode(errors="replace"))
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
+def compare_history(readings, reference):
+    for cell, expected in zip(readings, reference, strict=True):
+        site = cell["cellIndex"], cell["observedClock"], cell["volume"]["depthMeters"]
+        for field in ("seed", "snapshotRevision", "cellIndex", "totalCellCount", "areaSquareMeters"):
+            assert cell[field] == expected[field], (site, field, cell[field], expected[field])
+        assert seconds(cell["observedClock"]) == seconds(expected["observedClock"]), site
+        assert cell["volume"] == expected["volume"], (site, "CLI volume mismatch")
+
+
 def verify_plates(game, simulation):
-    with open_game(game, "--generation-inspector", "--seed", SEED) as client, ThreadPoolExecutor(1) as worker:
+    with (
+        open_game(game, "--generation-inspector", "--seed", SEED) as client,
+        ThreadPoolExecutor(len(DEEP_LAYERS)) as workers,
+    ):
         discover(client)
         initial = client.call("game_get_state")
         width = initial["panelWidth"]
         index = width**2 - 1
-        reference = worker.submit(reference_history, simulation, index)
-        readings = []
+        references = {depth: workers.submit(reference_history, simulation, index, depth) for depth in DEEP_LAYERS}
+        readings = {depth: [] for depth in DEEP_LAYERS}
         previous = 0
         for target in TARGETS:
             state = client.step(target - previous) if target else initial
             previous = target
             assert state["worldRunIdentifier"] == initial["worldRunIdentifier"] and state["seed"] == SEED
             assert seconds(state["elapsedClock"]) == target
-            cell = probe(client, state, index, PARTIAL_MELT_DEPTH_METERS)
-            readings.append(cell)
+            for depth in DEEP_LAYERS:
+                readings[depth].append(probe(client, state, index, depth))
             if not target:
                 continue
-            plates = cell["volume"]["plates"]
-            for depth, layer in ((750, plates["surface"]), (CORE_DEPTH_METERS + 0.125, None)):
-                assert probe(client, state, index, depth)["volume"]["plates"] == dict(plates, layer=layer)
-            corners = cell, probe(client, state, width - 1)
-            for corner in corners:
-                for side, neighbor in enumerate(corner["neighbors"]):
-                    verify_contact(corner, side, probe(client, state, neighbor["cellIndex"]))
-        # These panel corners sample both signs across seams and a connected pair beside an edge.
-        contacts = [face for corner in corners for face in corner["volume"]["plates"]["interfaces"]]
+            deep = readings[PARTIAL_MELT_DEPTH_METERS][-1]
+            verify_depths(client, state, deep, readings[BASAL_DEPTH_METERS][-1])
+            # Include the cell one row back from the corner for a connected pair across a seam.
+            sites = deep, probe(client, state, width - 1), probe(client, state, index - width)
+            for cell in sites:
+                for side, neighbor in enumerate(cell["neighbors"]):
+                    verify_contact(cell, side, probe(client, state, neighbor["cellIndex"]))
+        contacts = [face for cell in sites for face in cell["volume"]["plates"]["interfaces"]]
         seams = [face for face in contacts if face["firstCellIndex"] // width**2 != face["secondCellIndex"] // width**2]
         for field in ("separationMetersPerSecond", "slidingMetersPerSecond"):
             values = [face[field] for face in seams]
             assert min(values) < 0 < max(values), (field, values, "across panel seams")
         assert any(face["firstRegion"] is not None and face["firstRegion"] == face["secondRegion"] for face in contacts)
         assert any(face["firstRegion"] != face["secondRegion"] for face in contacts)
-        distance = verify_marker(*readings[-2:])
-        for cell, expected in zip(readings, reference.result(), strict=True):
-            for field in ("seed", "snapshotRevision", "cellIndex", "totalCellCount", "areaSquareMeters"):
-                assert cell[field] == expected[field], (field, cell[field], expected[field])
-            assert seconds(cell["observedClock"]) == seconds(expected["observedClock"])
-            assert cell["volume"] == expected["volume"], (index, cell["observedClock"], "CLI volume mismatch")
+        basal = readings[BASAL_DEPTH_METERS]
+        verify_basal_interval(*basal[:2])
+        verify_basal_interval(*basal[-2:])
+        opening, closing = readings[PARTIAL_MELT_DEPTH_METERS][-2:]
+        plates = closing["volume"]["plates"]
+        assert seconds(plates["start"]) == seconds(opening["observedClock"]) == OPENING_SECONDS
+        distance = verify_marker(opening, closing)
+        for depth in DEEP_LAYERS:
+            compare_history(readings[depth], references[depth].result())
         print(f"Seed {SEED}, marker {plates['markers'][0]['markerIndex']} moved {distance:.9g} m in "
-              f"{plates['durationSeconds']:.0f} s. Contacts, depth and all {len(readings)} CLI snapshots agree.")
+              f"{plates['durationSeconds']:.0f} s. Contacts, basal motion and all "
+              f"{len(TARGETS) * len(DEEP_LAYERS)} CLI snapshots agree.")
 
 
 if __name__ == "__main__":
