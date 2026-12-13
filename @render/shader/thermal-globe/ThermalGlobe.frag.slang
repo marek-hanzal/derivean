@@ -3,6 +3,7 @@
 #include "thermal-globe/ThermalGlobeBuffers.slang"
 #include "thermal-globe/SampleThermalGlobeRegions.slang"
 #include "thermal-globe/ThermalGlobeGrid.slang"
+#include "thermal-globe/FaultTraces.slang"
 #include "thermal-globe/IntersectGlobeColumns.slang"
 #include "thermal-globe/SurfaceLocationArrow.slang"
 #include "world/CameraDisplayTransform.slang"
@@ -31,26 +32,35 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const bool diagnosticMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.y > 0.5;
     const bool perCellColors = uniforms.regionalGridCounts.z > 1u;
     const bool displaced = any(uniforms.mapCenterRadiansAndHeightBoundsMeters.zw != 0.0);
+    const bool showFaults = uniforms.regionalGridCounts.w != 0u;
     const bool showGrid = regionalMap && uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.z > 0.5;
 
     if (uniforms.mapScaleAndVisibility.z > 0.5) {
         const float2 normalizedCoordinates = input.clipCoordinates / uniforms.mapScaleAndVisibility.xy;
         const float2 degreesAtPixel =
             normalizedCoordinates * float2(180.0, 90.0) + degrees(uniforms.mapCenterRadiansAndHeightBoundsMeters.xy);
-        const float3 direction = directionFromThermalMapCoordinates(degreesAtPixel);
-        const float3 rightDirectionStep = showGrid ? ddx(direction) : float3(0.0);
-        const float3 downDirectionStep = showGrid ? ddy(direction) : float3(0.0);
-        const float2 graticuleDistance = abs(frac(degreesAtPixel / 30.0 + 0.5) - 0.5) * 30.0;
         const float2 graticuleWidth = fwidth(degreesAtPixel);
+        // An equirectangular pixel centered exactly at a pole would map
+        // every longitude to one direction. Sample the inner half pixel
+        // for traces so a polar meridian does not fill the entire row.
+        const float latitudeLimit = 90.0 - 0.5 * graticuleWidth.y;
+        const float2 location = showFaults ?
+            float2(degreesAtPixel.x, clamp(degreesAtPixel.y, -latitudeLimit, latitudeLimit)) : degreesAtPixel;
+        const float3 direction = directionFromThermalMapCoordinates(location);
+        const float3 rightDirectionStep = showGrid || showFaults ? ddx(direction) : float3(0.0);
+        const float3 downDirectionStep = showGrid || showFaults ? ddy(direction) : float3(0.0);
+        const float2 graticuleDistance = abs(frac(degreesAtPixel / 30.0 + 0.5) - 0.5) * 30.0;
         const bool insideMap = abs(normalizedCoordinates.x) <= 1.0 && abs(degreesAtPixel.y) <= 90.0;
         const float2 lineWeight = 1.0 - smoothstep(float2(0.0), graticuleWidth, graticuleDistance);
         float3 displayColor = float3(0.015, 0.014, 0.022);
         if (insideMap) {
             GlobeRegion region = {};
-            if (perCellColors || showGrid || displaced) {
+            if (perCellColors || showGrid || showFaults || displaced) {
                 region = locateThermalGlobeRegion(direction);
             }
-            if (diagnosticMap) {
+            if (showFaults) {
+                displayColor = faultBackground;
+            } else if (diagnosticMap) {
                 displayColor = loadGlobeCellVisual(globeVisualIndex(region)).xyz;
             } else {
                 const float height = displaced ? loadGlobeCellVisual(globeColumnIndex(region)).w : 0.0;
@@ -59,9 +69,15 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
                 const float graticule = regionalMap ? 0.0 : max(lineWeight.x, lineWeight.y) * 0.14;
                 displayColor = encodeLinearToSrgb(lerp(linearColor, float3(0.45, 0.58, 0.72), graticule));
             }
-            if (showGrid) {
+            if (showGrid || showFaults) {
                 const float distancePixels = gridDistancePixels(region, direction, rightDirectionStep, downDirectionStep);
-                displayColor = drawThermalGlobeGrid(displayColor, distancePixels, 1.0);
+                if (showGrid) {
+                    displayColor = drawThermalGlobeGrid(displayColor, distancePixels, 1.0);
+                }
+                if (showFaults) {
+                    displayColor = drawFaultTraces(displayColor, region, direction, rightDirectionStep, downDirectionStep,
+                                                   distancePixels, 1.0);
+                }
             }
         }
         return float4(drawFlatSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.flatMarkerLocationAndHeading), 1.0);
@@ -93,19 +109,21 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const MoonDiscSample moon = evaluateMoonDisc(ray, pixelAngle, uniforms.spaceSky);
     const bool foregroundMoon = planetCoverage > 0.0 && moon.nearDistanceMeters > 0.0 &&
         moon.nearDistanceMeters < distanceToSurface * uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.w;
-    const bool sampleSurfaceDirections = showGrid || uniforms.globeMarkerNormalAndDepth.w > 0.0;
+    const bool sampleSurfaceDirections = showGrid || showFaults || uniforms.globeMarkerNormalAndDepth.w > 0.0;
     const float3 rightDirectionStep = sampleSurfaceDirections ? ddx(normal) : float3(0.0);
     const float3 downDirectionStep = sampleSurfaceDirections ? ddy(normal) : float3(0.0);
     float3 globeColor = float3(0.0);
     float edgeDistancePixels = 1.0e6;
     if (planetCoverage > 0.0) {
-        if (!displaced && (perCellColors || showGrid)) {
+        if (!displaced && (perCellColors || showGrid || showFaults)) {
             locatedRegion = locateThermalGlobeRegion(normal);
         }
-        if (showGrid) {
+        if (showGrid || showFaults) {
             edgeDistancePixels = gridDistancePixels(locatedRegion, normal, rightDirectionStep, downDirectionStep);
         }
-        if (diagnosticMap) {
+        if (showFaults) {
+            globeColor = faultBackground;
+        } else if (diagnosticMap) {
             globeColor = loadGlobeCellVisual(globeVisualIndex(locatedRegion)).xyz;
         } else {
             const float3 facingNormal = displaced ? surfaceNormal : normal;
@@ -133,8 +151,12 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     }
     const float surfaceOverlayCoverage = foregroundMoon ? planetCoverage * (1.0 - moon.coverage) : planetCoverage;
     const float3 overlaidColor = showGrid ? drawThermalGlobeGrid(shadedColor, edgeDistancePixels, surfaceOverlayCoverage) : shadedColor;
-    const float3 displayColor = regionalMap ? drawGlobeAxis(overlaidColor, input.clipCoordinates, pixelSize,
+    float3 displayColor = regionalMap ? drawGlobeAxis(overlaidColor, input.clipCoordinates, pixelSize,
         uniforms.projectedGlobeAxis, planetCoverage, cameraPosition.y, radius) : overlaidColor;
+    if (showFaults && surfaceOverlayCoverage > 0.0) {
+        displayColor = drawFaultTraces(displayColor, locatedRegion, normal, rightDirectionStep, downDirectionStep,
+                                      edgeDistancePixels, surfaceOverlayCoverage);
+    }
     return float4(drawGlobeSurfaceLocationArrow(displayColor, normal, rightDirectionStep, downDirectionStep,
         pixelSize.y, planetCoverage, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale), 1.0);
 }

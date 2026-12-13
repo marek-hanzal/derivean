@@ -62,6 +62,7 @@ namespace derivean::render::world {
     case Mode::SpecificInternalEnergy:
         return {std::min(0., minimum), std::max(5000000., maximum)};
     case Mode::Material:
+    case Mode::Faults:
     case Mode::NaturalSurface:
     case Mode::CellArea:
     case Mode::CellVolume:
@@ -125,6 +126,7 @@ namespace derivean::render::world {
     case Mode::ShearStrength:
     case Mode::Density:
     case Mode::Material:
+    case Mode::Faults:
     case Mode::NaturalSurface:
     case Mode::CellArea:
         return areaColors;

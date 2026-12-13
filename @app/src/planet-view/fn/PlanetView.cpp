@@ -81,6 +81,26 @@ bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAc
         }
     };
     consider(0.0);
+    // A shallow fracture can end well above the first shell midpoint. Include
+    // the local surface, each section midpoint and its base in the depth walk.
+    const auto& survey = session.surfaceMap.faultSurvey;
+    if (session.navigation.mapMode == Mode::Faults && survey) {
+        const auto probe = resolveCurrentProbedPlanetCell(session, resolveCurrentPlanetSessionStage(session));
+        if (probe && probe->gridCellIndex < survey->tracesByCell.size()) {
+            const double top = -probe->surfaceHeightMeters;
+            for (const auto index : survey->tracesByCell[probe->gridCellIndex]) {
+                if (index >= survey->traces.size()) {
+                    return false;
+                }
+                consider(top);
+                const auto depth = survey->traces[index].depthMeters;
+                if (action == Depth::Inward || action == Depth::Outward) {
+                    consider(top + 0.5 * depth);
+                }
+                consider(top + depth);
+            }
+        }
+    }
     const auto& radii = grid.sphericalRadiiMeters;
     if (action == Depth::InnerBoundary || action == Depth::OuterBoundary) {
         // Only spherical faces have one depth across every ray on this map.
@@ -129,6 +149,9 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
     if (render::world::requiresHydrostaticProfile(view.layer) &&
         !render::world::hasHydrostaticLayers(session.surfaceMap)) {
         return "Hydrostatic profile unavailable.";
+    }
+    if (view.layer == Mode::Faults && !render::world::hasFaultSurvey(session.surfaceMap)) {
+        return "Fault survey unavailable.";
     }
     if (view.layer == engine::camera::OrbitalDiagnosticOverlayMode::SurfaceHeight &&
         !render::world::selectPlanetSurfaceMapLayer(session.surfaceMap, view.layer)) {

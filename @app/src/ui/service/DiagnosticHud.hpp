@@ -42,7 +42,8 @@ struct PlanetSurfaceMap;
 
 namespace derivean::simulation::planet {
 struct HydrostaticProfile;
-}
+struct FaultSurvey;
+} // namespace derivean::simulation::planet
 
 namespace derivean::simulation::astronomy {
 struct PlanetaryAstronomyState;
@@ -148,6 +149,7 @@ class DiagnosticHud {
             engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     };
 
+    void publishFaultReadings(const render::world::PlanetSurfaceMap& map, std::size_t cell);
     void publishSupportReadings(const render::world::PlanetSurfaceMap& map, std::size_t cell);
     void attachTimeControlButton(const char* elementIdentifier, orbit::DesktopTimeControl control);
     void attachOverlayModeButton(const char* elementIdentifier,
@@ -166,6 +168,10 @@ class DiagnosticHud {
     std::weak_ptr<const simulation::planet::HydrostaticProfile> displayedShellProfile_;
     std::size_t displayedShellCell_{};
     bool displayedShellFromLayer_ = false;
+    std::weak_ptr<const simulation::planet::FaultSurvey> displayedFaultSurvey_;
+    std::size_t displayedFaultCell_{};
+    double displayedFaultDepthMeters_{};
+    double displayedFaultHeightMeters_{};
     std::weak_ptr<const world::MaterialInventory> displayedInventory_;
     std::size_t displayedVoxelCell_{};
     double displayedVoxelDepthMeters_{};

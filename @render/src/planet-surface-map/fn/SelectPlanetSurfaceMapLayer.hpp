@@ -47,8 +47,9 @@ namespace derivean::render::world {
 }
 
 [[nodiscard]] inline bool usesVolumeDepth(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
-    return mode == engine::camera::OrbitalDiagnosticOverlayMode::CellVolume || isMaterialLayer(mode) ||
-           isHydrostaticLayer(mode) || isMantleLayer(mode);
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    return mode == Mode::CellVolume || mode == Mode::Faults || isMaterialLayer(mode) || isHydrostaticLayer(mode) ||
+           isMantleLayer(mode);
 }
 
 [[nodiscard]] inline bool isEmptyPlanetSurfaceMapLayer(const PlanetSurfaceMapLayer& layer) noexcept {
@@ -65,6 +66,7 @@ namespace derivean::render::world {
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::Faults: // Finite traces have no scalar value per cell.
     case Mode::NaturalSurface:
         return nullptr;
     case Mode::SurfaceHeight:
@@ -95,6 +97,12 @@ namespace derivean::render::world {
         const auto* quantity = materialQuantity(mode);
         return quantity ? &(map.*quantity->layer) : nullptr;
     }
+}
+
+[[nodiscard]] inline bool hasFaultSurvey(const PlanetSurfaceMap& map) noexcept {
+    return map.grid && map.inventory && map.inventory->grid == map.grid && map.faultSurvey &&
+           map.faultSurvey->tracesByCell.size() == map.grid->totalCellCount &&
+           coversPlanetGrid(map.surfaceHeight, *map.grid);
 }
 
 [[nodiscard]] inline bool hasHydrostaticLayers(const PlanetSurfaceMap& map) noexcept {
@@ -156,6 +164,9 @@ namespace derivean::render::world {
 // Crossing a mantle boundary from the depth controls keeps the controls and shows what occupies the new slice.
 [[nodiscard]] inline engine::camera::OrbitalDiagnosticOverlayMode availableDepthLayer(
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    if (mode == engine::camera::OrbitalDiagnosticOverlayMode::Faults && !hasFaultSurvey(map)) {
+        return engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
+    }
     return isMantleLayer(mode) && !hasMantleLayers(map) ? engine::camera::OrbitalDiagnosticOverlayMode::Material : mode;
 }
 

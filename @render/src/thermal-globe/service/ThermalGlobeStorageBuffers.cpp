@@ -1,5 +1,6 @@
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
+#include "fault-map/fn/PackFaultMap.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "thermal-globe/fn/ResizableStorageBufferOperations.hpp"
 #include "world-grid/constant/Resolution.hpp"
@@ -23,10 +24,12 @@ void ThermalGlobeStorageBuffers::release() noexcept {
     uploadedInventory_.reset();
     uploadedHydrostaticProfile_.reset();
     uploadedMantleFlow_.reset();
+    uploadedFaultSurvey_.reset();
     pendingGrid_.reset();
     pendingInventory_.reset();
     pendingHydrostaticProfile_.reset();
     pendingMantleFlow_.reset();
+    pendingFaultSurvey_.reset();
 }
 
 bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -83,21 +86,31 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         return SDL_SetError("The displaced globe requires one height per cell");
     }
     const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
+    const bool faults = mapMode == Mode::Faults;
+    if (faults && !hasFaultSurvey(*regionalMap)) {
+        return SDL_SetError("The fault layer requires a survey for the displayed grid");
+    }
     if (mapMode == Mode::NaturalSurface) {
         if (!displaced) {
             return true;
         }
         layer = selectPlanetSurfaceMapLayer(*regionalMap, Mode::SurfaceHeight);
     }
-    if (layer == nullptr) {
+    if (!faults && layer == nullptr) {
         return SDL_SetError("The selected globe layer must cover the entire grid");
     }
-    if (uploadedGrid_ == regionalMap->grid && regionalMap->visualRevision != 0U &&
-        uploadedVisualRevision_ == regionalMap->visualRevision && uploadedMapMode_ == mapMode &&
+    // A trace upload reads only immutable geometry and survey data. Changes
+    // to the probe depth or the clock alone do not invalidate those records.
+    const bool sameUpload = uploadedGrid_ == regionalMap->grid && uploadedMapMode_ == mapMode &&
+                            uploadedInventory_.lock() == regionalMap->inventory;
+    if (faults && sameUpload && uploadedFaultSurvey_.lock() == regionalMap->faultSurvey) {
+        return true;
+    }
+    if (!faults && sameUpload && regionalMap->visualRevision != 0U &&
+        uploadedVisualRevision_ == regionalMap->visualRevision &&
         (!isMantleLayer(mapMode) || uploadedMantleFlow_.lock() == regionalMap->mantleFlow) &&
         (!requiresHydrostaticProfile(mapMode) ||
          uploadedHydrostaticProfile_.lock() == regionalMap->hydrostaticProfile) &&
-        uploadedInventory_.lock() == regionalMap->inventory &&
         (!usesVolumeDepth(mapMode) || uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters)) {
         return true;
     }
@@ -107,12 +120,23 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     uploadedGrid_.reset();
     static_assert(sizeof(glm::vec4) == 16U);
     std::span<const double> heightsMeters;
-    if (displaced) {
-        heightsMeters = height.values;
+    std::vector<glm::vec4> faultRecords;
+    std::span<const glm::vec4> visuals;
+    if (faults) {
+        faultRecords = packFaultMap(*regionalMap);
+        if (faultRecords.empty()) {
+            return SDL_SetError("Invalid or oversized fault survey");
+        }
+        visuals = faultRecords;
+    } else {
+        visuals = layer->colors;
+        if (displaced) {
+            heightsMeters = height.values;
+        }
     }
     const auto colorBytes =
-        static_cast<std::uint32_t>(std::max(layer->colors.size(), heightsMeters.size()) * sizeof(glm::vec4));
-    if (!stageResizableStorageBufferUpload(graphicsDeviceHandle_, cellVisuals_, layer->colors, heightsMeters, true)) {
+        static_cast<std::uint32_t>(std::max(visuals.size(), heightsMeters.size()) * sizeof(glm::vec4));
+    if (!stageResizableStorageBufferUpload(graphicsDeviceHandle_, cellVisuals_, visuals, heightsMeters, true)) {
         return false;
     }
     auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
@@ -125,6 +149,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     pendingInventory_ = regionalMap->inventory;
     pendingHydrostaticProfile_ = regionalMap->hydrostaticProfile;
     pendingMantleFlow_ = regionalMap->mantleFlow;
+    pendingFaultSurvey_ = regionalMap->faultSurvey;
     pendingVisualRevision_ = regionalMap->visualRevision;
     pendingVolumeDepthMeters_ = regionalMap->volumeDepthMeters;
     pendingMapMode_ = mapMode;
@@ -137,6 +162,7 @@ void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
         uploadedInventory_ = std::move(pendingInventory_);
         uploadedHydrostaticProfile_ = std::move(pendingHydrostaticProfile_);
         uploadedMantleFlow_ = std::move(pendingMantleFlow_);
+        uploadedFaultSurvey_ = std::move(pendingFaultSurvey_);
         uploadedVisualRevision_ = pendingVisualRevision_;
         uploadedVolumeDepthMeters_ = pendingVolumeDepthMeters_;
         uploadedMapMode_ = pendingMapMode_;

@@ -1,5 +1,5 @@
 <rml>
-<!-- 254 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
+<!-- 262 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -71,6 +71,10 @@
                 </div>
                 <div id="surface-inspector-scroll" class="surface-inspector-scroll">
                     <div id="surface-inspector-location" class="surface-inspector-page">
+                        <div id="probe-faults" class="surface-inspector-section" style="display: none;">
+                            <div class="panel-heading">Fault sections in column</div>
+                            <div id="probe-fault-sections"></div>
+                        </div>
                         <div id="surface-cell-probe" class="surface-inspector-section" style="display: none;">
                             <div class="panel-heading">Cell probe</div>
                             <div class="metric-row"><span class="metric-label">Surface cell</span><span id="probe-cell-grid-index" class="metric-value"></span></div>
@@ -205,6 +209,10 @@
                 <span id="surface-map-minimum" class="metric-value"></span>
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
+            </div>
+            <div id="fault-legend" style="display: none;">
+                <div id="fault-key" class="metric-row"></div>
+                <div id="fault-scale" class="metric-label"></div>
             </div>
             <div id="mantle-reading" class="metric-value" style="display: none;"></div>
             <div id="silicate-reading" class="metric-value" style="display: none;"></div>

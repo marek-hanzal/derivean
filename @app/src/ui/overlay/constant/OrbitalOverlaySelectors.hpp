@@ -30,6 +30,7 @@ inline constexpr auto orbitalOverlaySelectors = [] {
         {"overlay-shear-strength", ShearStrength, "Shear strength", "Retained shear strength · 100 kyr load", true},
         {"overlay-shell-thickness", ShellThickness, "Shell thickness", "Equivalent shell thickness · 100 kyr load",
          true},
+        {"overlay-faults", Faults, "Faults", "Fault traces · surface"},
         {"overlay-mantle-flow", MantleFlow, "Mantle flow", "Radial velocity · log scale", true},
         {"overlay-mixing-heat", MixingHeat, "Mixing heat", "Net mixing heat · log scale", true},
         {"overlay-gravity", Gravity, "Gravity", "Gravity", true},
