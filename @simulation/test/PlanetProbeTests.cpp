@@ -33,6 +33,27 @@ int runPlanetProbeTests() {
                                    volume.at("volumeCubicMeters") < sample.volumeCubicMeters &&
                                    !volume.at("faceParts").empty() && source.inventory->partition.empty(),
                                "A rotated voxel and query refinements leave the production partition intact");
+    // Just beyond the cut tolerance, reconstructing depth from the projected
+    // Cartesian centre can select the opposite side of the radial interface.
+    const auto checkCut = [&](std::size_t cell, double depth, const char* material, const char* description) {
+        const auto cut = planet::describeVolume(source, grid.cellDirections.at(cell), depth);
+        const auto& stock = cut.at("materialProfile");
+        const auto& cube = cut.at("voxel");
+        const auto& owners = cube.at("centerMaterial").at("owners");
+        const auto& owner = stock.at("portions").at(0);
+        requireSimulationCondition(failures,
+                                   owner.at("material") == material && owners.size() == 1 &&
+                                       owners.at(0).at("identifier") == owner.at("identifier") &&
+                                       stock.contains("specificInternalEnergyJoulesPerKilogram") &&
+                                       stock.at("specificInternalEnergyJoulesPerKilogram") ==
+                                           stock.at("ownerSpecificInternalEnergyJoulesPerKilogram") &&
+                                       cube.at("centerSpecificInternalEnergyJoulesPerKilogram") ==
+                                           stock.at("specificInternalEnergyJoulesPerKilogram"),
+                                   description);
+    };
+    checkCut(2681, 2891000.0000000284, "metal",
+             "Cell 2681, depth 2891000.0000000284 m must read metal everywhere at the point");
+    checkCut(0, 0.000000032, "silicate", "Cell 0, depth 0.000000032 m must read silicate everywhere at the point");
     auto control = std::make_shared<world::MaterialInventory>(world::makeInventory(initial.grid, {}, {}, {}).value());
     const auto unassigned = planet::describeVolume({control}, direction, depthMeters, 3, 2, probe);
     const auto& unknownVoxel = unassigned.at("voxel");

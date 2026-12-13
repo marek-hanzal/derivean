@@ -55,7 +55,7 @@ def verify_material_profile(volume):
     mass = portion["massKilograms"]
     assert mass > 0 and profile["densityKilogramsPerCubicMeter"] == mass / profile["ownerVolumeCubicMeters"]
     require_match("density (kg/m³)", profile["densityKilogramsPerCubicMeter"], DENSITY[material])
-    require_match("sum of component masses (kg)", math.fsum(portion["elementMassesKilograms"].values()), mass)
+    require_match("sum of component masses (kg)", math.fsum(portion["componentMassesKilograms"].values()), mass)
     energy = portion["internalEnergyJoules"] / mass
     require_match("specific internal energy (J/kg)", energy, SPECIFIC_ENERGY[material])
     assert profile["ownerSpecificInternalEnergyJoulesPerKilogram"] == profile["specificInternalEnergyJoulesPerKilogram"]

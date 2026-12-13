@@ -132,7 +132,15 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
     if (!sample) {
         return {};
     }
-    const auto view = materialAt(inventory, displacedOwner(inventory, sample->address, radius));
+    return materialWithinView(materialAt(inventory, displacedOwner(inventory, sample->address, radius)),
+                              positionMeters);
+}
+
+MaterialRegion materialWithinView(const MaterialView& view, Vector3Double positionMeters) {
+    if (!view.inventory) {
+        return {};
+    }
+    const auto& inventory = *view.inventory;
     if (const auto entries = inventory.partIndex.find(view.owner); entries != inventory.partIndex.end()) {
         for (const auto& entry : entries->second) {
             const auto& layout = inventory.movingParts.at(entry.part).layout;
@@ -166,7 +174,10 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
 }
 
 std::optional<double> specificInternalEnergyAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters) {
-    const auto region = materialAtPoint(inventory, positionMeters);
+    return specificInternalEnergyInRegion(inventory, materialAtPoint(inventory, positionMeters));
+}
+
+std::optional<double> specificInternalEnergyInRegion(const MaterialInventory& inventory, const MaterialRegion& region) {
     double massDensity = 0., internalEnergyDensity = 0.;
     for (const auto& owner : region.owners) {
         const double support = portionSupportCubicMeters(inventory, owner);

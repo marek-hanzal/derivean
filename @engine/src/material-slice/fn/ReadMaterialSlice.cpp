@@ -16,8 +16,9 @@ namespace {
 
 using namespace world;
 
-MaterialReading describeRegion(const MaterialInventory& inventory, Vector3Double position) {
-    const auto region = materialAtPoint(inventory, position);
+MaterialReading describeRegion(const MaterialView& view, Vector3Double position) {
+    const auto& inventory = *view.inventory;
+    const auto region = materialWithinView(view, position);
     MaterialReading reading{region.state};
     if (region.state == MaterialState::Empty) {
         reading.densityKilogramsPerCubicMeter = 0.;
@@ -37,7 +38,7 @@ MaterialReading describeRegion(const MaterialInventory& inventory, Vector3Double
             return {};
         }
         reading.densityKilogramsPerCubicMeter = density;
-        reading.specificInternalEnergyJoulesPerKilogram = specificInternalEnergyAtPoint(inventory, position);
+        reading.specificInternalEnergyJoulesPerKilogram = specificInternalEnergyInRegion(inventory, region);
     }
     return reading;
 }
@@ -48,7 +49,7 @@ MaterialReading describeVolume(const MaterialView& view, double ownerVolumeCubic
     if (inventory.layouts.contains(view.owner) || inventory.partIndex.contains(view.owner) ||
         std::ranges::any_of(view.portions, isAdvected)) {
         const auto& grid = *inventory.grid;
-        return describeRegion(inventory, probeCube(grid, grid.cellDirections[cell], depthMeters).centerMeters);
+        return describeRegion(view, probeCube(grid, grid.cellDirections[cell], depthMeters).centerMeters);
     }
 
     MaterialReading reading{view.state};

@@ -1,12 +1,9 @@
 #pragma once
 #include "planet-probe/fn/DescribeFrame.hpp"
-#include "planet/schema/PlanetMaterials.hpp"
 #include "world-balance/fn/Encoding.hpp"
 #include "world-balance/fn/Resolution.hpp"
 #include "world-body/fn/Surface.hpp"
-#include "world-layout/fn/Layout.hpp"
 #include "world-material/fn/Inventory.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include "world-volume/fn/Volume.hpp"
 
@@ -65,7 +62,7 @@ namespace derivean::simulation::planet {
             {"version", identity.version},
             {"originEvent", inventory.events.at(portion.originEvent)},
             {"originAddress", describeAddress(portion.origin)},
-            {"elementMassesKilograms", std::move(masses)},
+            {"componentMassesKilograms", std::move(masses)},
             {"exactBalance", world::encodeBalance(portion.balance)},
             {"binary64MassStepKilograms", world::massProjectionStepKilograms(portion.balance)},
             {"massKilograms", mass},
@@ -73,13 +70,10 @@ namespace derivean::simulation::planet {
             {"momentumKilogramMetersPerSecond", {momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ}}};
 }
 
-[[nodiscard]] inline nlohmann::json describeMaterial(const PlanetMaterials& materials,
+[[nodiscard]] inline nlohmann::json describeMaterial(const world::MaterialView& view,
                                                      const world::VolumeAddress& address,
-                                                     world::Vector3Double position) {
-    const auto& inventory = *materials.inventory;
-    const auto requested = world::baseVolume(address);
-    const auto actual = world::displacedOwner(inventory, requested, world::computeVectorLength(position));
-    const auto view = world::materialAt(inventory, actual);
+                                                     std::optional<double> specificEnergy) {
+    const auto& inventory = *view.inventory;
     nlohmann::json profile{{"state", materialStateName(view.state)}};
     if (view.state == world::MaterialState::Unavailable) {
         return profile;
@@ -88,9 +82,9 @@ namespace derivean::simulation::planet {
     const double ownerVolumeCubicMeters = world::volumeCubicMeters(*inventory.grid, view.owner) +
                                           world::surfaceVolumeChangeCubicMeters(inventory, view.owner);
     profile["ownerVolumeCubicMeters"] = ownerVolumeCubicMeters;
-    profile["scope"] = actual != requested     ? "displaced-surface"
-                       : view.owner == address ? "volume"
-                                               : "containing-volume";
+    profile["scope"] = view.owner != world::baseVolume(address) ? "displaced-surface"
+                       : view.owner == address                  ? "volume"
+                                                                : "containing-volume";
     double massKilograms = 0.;
     auto portions = nlohmann::json::array();
     for (std::size_t portionIndex = 0; portionIndex < view.portions.size(); ++portionIndex) {
@@ -110,8 +104,8 @@ namespace derivean::simulation::planet {
     }
     // A sub-voxel edit changes the material at the probe without necessarily
     // changing the rounded mean of its much larger containing volume.
-    if (const auto specific = world::specificInternalEnergyAtPoint(inventory, position)) {
-        profile["specificInternalEnergyJoulesPerKilogram"] = *specific;
+    if (specificEnergy) {
+        profile["specificInternalEnergyJoulesPerKilogram"] = *specificEnergy;
     }
     return profile;
 }

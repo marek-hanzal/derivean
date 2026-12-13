@@ -3,7 +3,9 @@
 #include "planet-probe/fn/DescribeMaterial.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-face/fn/FaceParts.hpp"
+#include "world-volume/fn/Partition.hpp"
 #include "world-volume/fn/Volume.hpp"
 #include "world-voxel/fn/ProbeVoxel.hpp"
 
@@ -38,7 +40,13 @@ namespace derivean::simulation::planet {
     }
 
     const auto cube = world::probeCube(grid, direction, depthMeters, probe);
-    auto voxel = describeVoxel(*materials.inventory, partition, cube);
+    const auto& inventory = *materials.inventory;
+    const auto root = world::baseVolume(sample->address);
+    const auto view =
+        world::materialAt(inventory, world::displacedOwner(inventory, root, grid.planetRadiusMeters - depthMeters));
+    const auto center = world::materialWithinView(view, cube.centerMeters);
+    const auto specificEnergy = world::specificInternalEnergyInRegion(inventory, center);
+    auto voxel = describeVoxel(inventory, partition, cube, center, specificEnergy);
     if (voxel.is_null()) {
         return nullptr;
     }
@@ -67,7 +75,7 @@ namespace derivean::simulation::planet {
             {"panelWidth", grid.panelWidth},
             {"voxel", std::move(voxel)},
             {"faceParts", std::move(faces)},
-            {"materialProfile", describeMaterial(materials, sample->address, cube.centerMeters)}};
+            {"materialProfile", describeMaterial(view, sample->address, specificEnergy)}};
 }
 
 } // namespace derivean::simulation::planet

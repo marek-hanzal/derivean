@@ -34,7 +34,8 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
 
 [[nodiscard]] inline nlohmann::json describeVoxel(const world::MaterialInventory& inventory,
                                                   const world::VolumePartition& partition,
-                                                  const world::MetricCube& cube) {
+                                                  const world::MetricCube& cube, const world::MaterialRegion& center,
+                                                  std::optional<double> internalEnergy) {
     const auto sample = world::sampleMaterial(inventory, partition, cube);
     if (!sample) {
         return nullptr;
@@ -83,7 +84,6 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
     for (const auto& component : sample->components) {
         components.push_back({{"share", component.share}, {"boundarySquareMeters", component.boundarySquareMeters}});
     }
-    const auto internalEnergy = world::specificInternalEnergyAtPoint(inventory, cube.centerMeters);
     return {
         {"centerMeters", describeCoordinates(cube.centerMeters)},
         {"centerSpecificInternalEnergyJoulesPerKilogram", internalEnergy ? nlohmann::json(*internalEnergy) : nullptr},
@@ -91,7 +91,7 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
         {"edgeMeters", cube.edgeMeters},
         {"volumeCubicMeters", volume},
         {"parts", std::move(parts)},
-        {"centerMaterial", describeRegion(inventory, world::materialAtPoint(inventory, cube.centerMeters))},
+        {"centerMaterial", describeRegion(inventory, center)},
         {"minimumSpecificInternalEnergyJoulesPerKilogram",
          sample->minimumSpecificInternalEnergy ? nlohmann::json(*sample->minimumSpecificInternalEnergy) : nullptr},
         {"maximumSpecificInternalEnergyJoulesPerKilogram",
