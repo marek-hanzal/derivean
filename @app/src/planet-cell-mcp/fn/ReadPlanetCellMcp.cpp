@@ -1,7 +1,6 @@
 #include "planet-cell-mcp/fn/ReadPlanetCellMcp.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
-#include "planet-cell-mcp/fn/BuildPlanetColumnReadings.hpp"
 #include "planet-cell-mcp/fn/PlanetCellMcpReadings.hpp"
 #include "planet-probe/fn/DescribeVolume.hpp"
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
@@ -53,9 +52,8 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
 
     const auto& cellDirection = grid.cellDirections[resolvedCellIndex];
     const double depth = lookup.depthMeters.value_or(context.depthMeters);
-    auto volume =
-        simulation::planet::describeVolume(*state.materials, queryDirection, depth, lookup.horizontalRefinements,
-                                           lookup.depthRefinements, lookup.voxel, lookup.historyPortionIdentifier);
+    auto volume = simulation::planet::describeVolume(
+        *state.materials, queryDirection, depth, lookup.horizontalRefinements, lookup.depthRefinements, lookup.voxel);
     if (volume.is_null()) {
         return {{}, std::string("Cannot resolve depth, refinement or voxel geometry on this grid.")};
     }
@@ -64,9 +62,6 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
         neighbors.push_back(buildPlanetCellMcpReadings(state, neighbor));
     }
     auto payload = buildPlanetCellMcpReadings(state, resolvedCellIndex);
-    if (const char* error = appendPlanetColumnReadings(payload, state, resolvedCellIndex)) {
-        return {{}, std::string(error)};
-    }
     payload["worldRunIdentifier"] = context.worldRunIdentifier;
     payload["snapshotRevision"] = context.snapshotRevision;
     payload["seed"] = std::to_string(state.configuration.seed);
@@ -75,7 +70,6 @@ McpToolCallOutcome readPlanetCellMcp(const PlanetCellMcpContext& context, const 
     payload["totalCellCount"] = grid.totalCellCount;
     payload["unitDirection"] = {cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ};
     payload["solarEnergyIntervalSeconds"] = readSolarEnergyIntervalSeconds(state);
-    payload["materialTransfers"] = simulation::planet::describeLatestTransfers(*state.materials->inventory);
     payload["volume"] = std::move(volume);
     payload["neighbors"] = std::move(neighbors);
     return {std::move(payload), std::nullopt};

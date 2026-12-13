@@ -1,13 +1,11 @@
 #include "mcp/fn/ListMcpTools.hpp"
-#include "mcp/fn/MaterialActionProperties.hpp"
 
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
 #include "planet-cell-mcp/constant/PlanetCellQueryFieldDescriptors.hpp"
 #include "planet-event-mcp/constant/PlanetEventMcpLimits.hpp"
-#include "world-grid/constant/Resolution.hpp"
-#include "world-volume/fn/Volume.hpp"
-
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
+#include "world-grid/constant/Resolution.hpp"
+
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -75,32 +73,13 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                                  {"snapshotRevision", {{"type", "integer"}, {"minimum", 1}}}},
                                 {"worldRunIdentifier", "snapshotRevision"}));
     }
-    if (tools.materialAction) {
-        definitions.push_back(buildToolDefinition(
-            "game_transfer_material",
-            "Exchange two 0.125 m voxels in one manual tick while paused. Use the confirmed run and revision. "
-            "Angles are intrinsic yaw, pitch and roll at each cell centre. The second site's calculation is refined. "
-            "Poll game_get_state until ready or failed. Rejection preserves the confirmed snapshot.",
-            materialActionProperties(tools, false),
-            {"worldRunIdentifier", "snapshotRevision", "durationSeconds", "transfer"}));
-        definitions.push_back(buildToolDefinition(
-            "game_coarsen_volume",
-            "Merge the selected leaf and its direct siblings in one paused tick. Requires all siblings to be leaves. "
-            "Use the confirmed run and revision. Poll game_get_state until ready or failed.",
-            materialActionProperties(tools, true),
-            {"worldRunIdentifier", "snapshotRevision", "durationSeconds", "volume"}));
-    }
     if (tools.setView) {
         definitions.push_back(buildToolDefinition(
             "game_set_view",
             "Set globe, flat map or surface. Map settings open the map unless projection is explicit. "
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
-            "free-surface shows surfaceDisplacementMeters relative to the reference sphere, positive outward. "
-            "magma-temperature and melt-fraction show mass-weighted column means. "
-            "surface-contact-temperature (K) and silicate-vapor (kg/m²) show the year-zero contact. "
-            "specific-internal-energy samples local silicate internal energy (J/kg). "
             "cell-volume samples the world grid at depthMeters along each surface cell center ray (km³). "
-            "magma-buoyancy shows top mantle radial buoyancy (m/s², positive outward). "
+            "cell-area shows each surface cell in km². "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
     }
@@ -114,12 +93,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
     if (tools.findPlanetEvents) {
         definitions.push_back(buildToolDefinition(
             "game_find_planet_events",
-            "Find tectonic plate-boundary fractures and terrain elevation steps in the last accepted planetary "
-            "snapshot. Filters crust_fracture on unrounded annual relative fault slip in metres and "
-            "terrain_movement on the reported quantized voxel elevation step in metres. Replies include "
-            "worldRunIdentifier, snapshotRevision, authoritative observedClock "
-            "({epochSeconds, localSeconds}) alongside legacy scalar observedAtSeconds, plus stable site identifiers "
-            "within the seed, geographic coordinates, lithosphere depth, and the current signed voxel step.",
+            "Read events recorded for the confirmed snapshot, optionally filtered by kind and displacement. "
+            "The reference sphere has no event source and returns an empty list.",
             {{"minimumDisplacementMeters",
               {{"type", "number"}, {"minimum", 0.0}, {"default", defaultEventMinimumDisplacementMeters}}},
              {"kind", {{"type", "string"}, {"enum", {"crust_fracture", "terrain_movement"}}}}}));
@@ -130,36 +105,12 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Inspect a surface cell and four neighbors. Volume geometry, faces and adjacent cells appear under "
             "volume at the selected depth. Coordinates sample the exact ray. An index samples the cell center "
             "as on the map. volume.voxel reports cube geometry, leaf intersections and exterior in cubic meters. "
-            "Its shares identify volume fractions and material owners. For each located share, frame gives the "
-            "local probe, owner axes, reconstructed volume fraction and point agreement. "
-            "Contacts reference shares and connected "
-            "components by zero-based index. Each area in m² is clipped to the voxel with the vector pointing "
-            "out of the first share. The centerMaterial field samples a point. "
-            "volume.materialProfile reports local portions, kg, J, J/kg, pressure and its anomaly from the shell "
-            "(Pa), bulk density (kg/m³) and speed (m/s). Each supported silicate portion has "
-            "meltFraction by mass and silicateProfile with meltVolumeFraction, density, "
-            "effectiveViscosityPascalSeconds "
-            "and limits of the dry model. specificInternalEnergyJoulesPerKilogram samples "
-            "the centre. ownerSpecificInternalEnergyJoulesPerKilogram covers all stock in ownerAddress. "
-            "advectedMassFraction divides face arrivals and a replacement host of foreign origin by total mass "
-            "including inserts. A refined query returns the containing volume's stock and ownerAddress. "
-            "An unavailable profile is distinct from empty "
-            "space. accounting gives storage quanta and pendingRemainders outside stock. exactBalance v2 encodes "
-            "mass, internal energy and three momentum counts in that order as signed 128-bit big-endian hex words. "
-            "Gas inventory is column-integrated. atmosphereColumn separates vaporElementMassesKilograms from "
-            "gasMoles. Positive massFromRockKilograms means outgassing. energyFromRockJoules records silicate "
-            "potential enthalpy lost including the dissolved-species correction. "
-            "Solar irradiance (W/m²) and last-step energy (J/m²) precede atmosphere and eclipses. "
-            "Solar energy is null when solarEnergyIntervalSeconds is null. "
-            "The column includes atmosphereColumn and interiorLayers. materialTransfers reports confirmed exchanges. "
-            "See game_get_state.liquidCore for the shared core.",
+            "volume.materialProfile reports the inventory state. Unavailable means unassigned, distinct from "
+            "confirmed empty space. Solar irradiance (W/m²) and last-step energy (J/m²) precede eclipses. "
+            "Solar energy is null when solarEnergyIntervalSeconds is null.",
             {{"depthMeters",
               {{"type", "number"},
                {"description", "Defaults to map depth. Negative above the surface, positive toward the center."}}},
-             {"historyPortionIdentifier",
-              {{"type", "string"},
-               {"pattern", "^[0-9]{1,20}$"},
-               {"description", "Filter volume.transferHistory by portion and descendants instead of probe centre."}}},
              {"voxelEdgeMeters",
               {{"type", "number"},
                {"exclusiveMinimum", 0},
@@ -212,20 +163,13 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Compute area-weighted statistics (minimum, mean, maximum, standard deviation, and percentiles) and return "
             "up to 32 ranked surface cells for one cell field on the latest confirmed "
             "snapshot. Supports optional value bounds and limit=0 for statistics only. Solar energy queries fail "
-            "when game_get_state reports null solarEnergyIntervalSeconds. Ranked cells include current magma "
-            "elementMassesKilograms. Use game_get_state.magmaOcean for mass and internal energy totals. "
-            "Specific internal energy, pressure, pressure anomaly, density, speed and advectedMassFraction (0 to 1) "
-            "use depthMeters from game_set_view. Cells without readings at that depth are excluded.",
+            "when game_get_state reports null solarEnergyIntervalSeconds.",
             {
                 {"field",
                  {{"type", "string"},
                   {"enum", std::move(fieldNames)},
-                  {"description", "Cell geometry, instantaneous solar irradiance (W/m²), last-step solar energy "
-                                  "(J/m²), contactTemperatureKelvin, silicateVaporKilogramsPerSquareMeter or "
-                                  "current magma properties. Solar fields are cell means before atmosphere "
-                                  "or eclipses. Magma fields give each cell's silicate mass (kg), internal energy (J), "
-                                  "potential temperature (K), melt fraction (0 to 1) and "
-                                  "upperLayerBuoyancyMetersPerSecondSquared (m/s², positive outward)."}}},
+                  {"description", "Surface area (m²), instantaneous solar irradiance (W/m²) or last-step "
+                                  "solar energy (J/m²). Solar fields are cell means before eclipses."}}},
                 {"order",
                  {{"type", "string"},
                   {"enum", {"descending", "ascending"}},

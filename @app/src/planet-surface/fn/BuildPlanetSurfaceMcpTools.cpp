@@ -1,5 +1,4 @@
 #include "planet-surface/fn/BuildPlanetSurfaceMcpTools.hpp"
-#include "world-archive/schema/BlockReadError.hpp"
 
 #include "orbit/time/schema/DesktopTimeControl.hpp"
 #include "planet-cell-mcp/fn/QueryPlanetCellsMcp.hpp"
@@ -11,7 +10,6 @@
 #include "planet-session/fn/ReadIncidentSolarEnergy.hpp"
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet-surface-mcp/fn/BuildPlanetMcpState.hpp"
-#include "planet-surface-mcp/fn/MaterialActionMcp.hpp"
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -19,6 +17,9 @@
 
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "world-archive/schema/BlockReadError.hpp"
+#include "world-material/schema/MaterialInventory.hpp"
+
 #include <limits>
 
 namespace derivean::application {
@@ -32,49 +33,24 @@ using TimeAction = orbit::DesktopTimeControl::Action;
         .worldRunIdentifier = session.worldRunIdentifier,
         .snapshotRevision = session.snapshotRevision,
         .depthMeters = session.surfaceMap.volumeDepthMeters,
-        .surfaceMap = &session.surfaceMap,
     };
 }
 
 } // namespace
 
 McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
-    constexpr double minimumStepSeconds = 1.0e-10;
     return McpTools{
-        .minimumStepSeconds = minimumStepSeconds,
+        .minimumStepSeconds = 1.0e-10,
         .maximumStepSeconds = std::numeric_limits<double>::max(),
         .readingsDescription =
-            "Read the last committed planet snapshot. The seed selects the history and cellCount reports the grid "
-            "size. "
+            "The seed identifies the run and cellCount reports the grid size. "
             "On checkpoint read failure, probeError accompanies only the confirmed clocks, counters and view. "
             "The inspector, map and cell queries use that same cubed sphere. Each cell reports instantaneous "
             "incident solar irradiance (W/m²) and energy (J/m²) integrated over the last committed interval "
-            "before atmosphere or eclipses. Energy and solarEnergyIntervalSeconds are null at initialization, "
+            "before eclipses. Energy and solarEnergyIntervalSeconds are null at initialization, "
             "on reset and after steps longer than one mean solar day measured at the start of the step. "
-            "preImpact is immutable history at first contact. The two bodies supply the initial elements. "
-            "Mechanical energy includes both self energies and relative orbital energy. Pre-impact mantle internal "
-            "energies "
-            "use the dunite reference. impact records the merger budget. Core energy gain is known only as "
-            "an increment. The top portion exchanges mass and energy with its gas column after impact heating. "
-            "liquidCore, magmaOcean and atmosphere report current elementMassesKilograms. probedCell.materialProfile "
-            "reports the depth sample, exact balances and pending remainders outside stock. "
-            "advectedMassFraction is the fraction of the containing cell's mass that entered through a face. "
-            "Column temperature and melt fraction are mass-weighted over depth. "
-            "magmaOcean includes silicate mass, internal energy and mass-weighted mean potential "
-            "temperature. upperLayerBuoyancyMetersPerSecondSquared is positive outward in the moving top layer. "
-            "magmaOcean.upperLayerDepthMeters is its original sample depth. "
-            "probedCell.surfaceDisplacementMeters is signed outward from the reference sphere. "
-            "game_get_planet_cell returns interiorLayers and atmosphereColumn for the selected column. "
-            "liquidCore is shared by the whole planet. Its temperature and pressure refer to its outer boundary. "
-            "probedCell.atmosphereColumn measures the year-zero contact. Atmospheric mean pressure in Pa "
-            "includes area-weighted partialPressuresPascals plus the dry vaporPressurePascals. "
-            "Equilibration temperature and the "
-            "log10 oxygen fugacity offset from iron-wüstite describe the initial partition. "
-            "Columns report confirmed material inventories. materialTransfers lists external exchanges. "
-            "Local pressure, its anomaly relative to the shell, bulk density and flow speed sample the probe centre. "
-            "impactHeatingJoules reconstructs heating before gas exchange only for the initial state. "
-            "Surface cooling, relief evolution and "
-            "tectonics have no model yet. "
+            "probedCell.materialProfile and probedCell.voxel use the selected cell center and map depth. "
+            "An unavailable material profile means no inventory has been assigned at this point. "
             "Sun distance and normal irradiance are geocentric. The reference flux is at one astronomical unit. "
             "Orbit source la2004-boundary holds the nearest supported elements outside the modeled interval. "
             "For comparisons across views, use moon.earthCenteredPositionMeters in planet-fixed axes. "
@@ -125,6 +101,9 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                         .computing = session.computing || session.advancing,
                         .failed = session.failed,
                     });
+                    if (state.is_null()) {
+                        return state;
+                    }
                     auto& player = state["player"];
                     player["footVoxel"] = simulation::planet::describeVoxel(
                         *session.planetState.materials->inventory, session.planetState.materials->inventory->partition,
@@ -169,10 +148,6 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
         .step =
             [&session](double durationSeconds) {
                 return requestPlanetAdvance(session, durationSeconds);
-            },
-        .materialAction =
-            [&session](const nlohmann::json& arguments, bool coarsen) {
-                return materialActionMcp(session, arguments, minimumStepSeconds, coarsen);
             },
         .saveCheckpoint =
             [&session](const nlohmann::json& arguments) {

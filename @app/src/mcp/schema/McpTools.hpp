@@ -21,7 +21,6 @@ struct McpTools {
     std::function<McpToolCallOutcome(const nlohmann::json&)> setView{};
     // A non-null return describes why the command was rejected.
     std::function<const char*(double seconds)> step;
-    std::function<const char*(const nlohmann::json&, bool coarsen)> materialAction{};
     std::function<const char*(const nlohmann::json&)> saveCheckpoint{};
     std::function<const char*(bool running)> setRunning;
     std::function<const char*(const nlohmann::json&)> reset;
