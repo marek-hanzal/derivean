@@ -52,8 +52,14 @@ std::string intervalReading(const ReliefChange& change) {
            metric("Opening surface", formatSurfaceHeight(change.openingSurfaceHeightMeters)) +
            metric("Opening base offset", formatSurfaceHeight(change.openingBasalDisplacementMeters)) +
            metric("Opening anomaly", signedValue(change.openingPressureAnomalyPascals) + " Pa") +
-           metric("Rise from upper mass", formatSurfaceHeight(change.surfaceHeightGainMeters)) +
-           metric("Rise from compensation", formatSurfaceHeight(change.compensationHeightGainMeters));
+           metric("Opening support", formatSurfaceHeight(change.openingDynamicSupportMeters)) +
+           R"(<div class="panel-heading">Height change by stock · + up</div>)" +
+           metric("Upper stock", formatSurfaceHeight(change.surfaceHeightGainMeters)) +
+           metric("Lower stock", formatSurfaceHeight(change.basalHeightGainMeters)) +
+           R"(<div class="panel-heading">Same change by process · + up</div>)" +
+           metric("Sheet and return", formatSurfaceHeight(change.sheetHeightGainMeters)) +
+           metric("Upper adjustment", formatSurfaceHeight(change.upperAdjustmentHeightGainMeters)) +
+           metric("Basal compensation", formatSurfaceHeight(change.compensationHeightGainMeters));
 }
 
 std::string neighborTable(const render::world::PlanetSurfaceMap& map, const PlanetMaterials& materials,

@@ -1,3 +1,4 @@
+// 275 lines. One seam fixture checks both directions, physical attribution, serialization and rejection.
 #include "SimulationTestSupport.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "mantle-transport/fn/BuildMantleNetwork.hpp"
@@ -56,6 +57,8 @@ void checkProbe(int& failures, const planet::PlanetMaterials& materials, std::ui
         failures,
         change.at("openingDynamicSupportMeters") == -2.75 &&
             change.at("sheetMassGainCounts") == world::encodeCount(surfaceGain / 3) &&
+            change.at("upperAdjustmentMassGainCounts") == world::encodeCount(surfaceGain - surfaceGain / 3) &&
+            change.at("compensationMassGainCounts") == world::encodeCount(basalGain + surfaceGain / 3) &&
             top.at("outwardSheetMassCounts").at(side) == world::encodeCount(-surfaceGain / 3) &&
             bottom.at("outwardSheetMassCounts").at(side) == world::encodeCount(0) &&
             change.at("surfaceMassGainCounts") == world::encodeCount(surfaceGain) &&
@@ -155,9 +158,13 @@ int runReliefProfileTests() {
     requireSimulationNear(failures, "Surface-only change at opening base -32.25 m",
                           sweptDepth(radius, opening + change.surfaceHeightGainMeters) - sweptDepth(radius, opening),
                           surfaceDepth, tolerance, "m");
-    requireSimulationNear(failures, "Surface and compensation together",
-                          change.surfaceHeightGainMeters + change.compensationHeightGainMeters, closing - opening,
-                          tolerance, "m");
+    requireSimulationNear(failures, "Changes in both stocks",
+                          change.surfaceHeightGainMeters + change.basalHeightGainMeters, closing - opening, tolerance,
+                          "m");
+    requireSimulationNear(failures, "Sheet and the two normal flows",
+                          change.sheetHeightGainMeters + change.upperAdjustmentHeightGainMeters +
+                              change.compensationHeightGainMeters,
+                          closing - opening, tolerance, "m");
     requireSimulationNear(failures, "Closing stock at the reference base",
                           sweptDepth(radius, profile.uncompensatedHeightMeters),
                           sweptDepth(radius, closing) - sweptDepth(base, closingBase), tolerance, "m");
@@ -173,6 +180,28 @@ int runReliefProfileTests() {
     requireSimulationNear(failures, "Pressure at the confirmed interfaces", profile.pressureAnomalyPascals,
                           pressure(closing, closingBase), 2.e-9, "Pa");
 
+    // A connected sheet moves a positive upper mass and displaces exactly its mass below.
+    flow->sheetTransfers[index] = -surfaceGain;
+    flow->basalTransfers[index] = surfaceGain;
+    const auto onlySheet = planet::reliefProfile(materials, cell).value().change.value();
+    requireSimulationCondition(failures, onlySheet.compensationHeightGainMeters == 0.,
+                               "Sheet return without basal pressure relief");
+    requireSimulationCondition(failures,
+                               onlySheet.compensationMassGainCounts == 0 &&
+                                   onlySheet.upperAdjustmentMassGainCounts == 0 &&
+                                   onlySheet.upperAdjustmentHeightGainMeters == 0.,
+                               "No independent normal transport on either layer in pure sheet transfer");
+    requireSimulationNear(
+        failures, "Connected exchange displaces the volume difference",
+        sweptDepth(radius, opening + onlySheet.sheetHeightGainMeters) - sweptDepth(radius, opening),
+        surfaceDepth * (1. - network->densityKilogramsPerCubicMeter / network->basalDensityKilogramsPerCubicMeter),
+        tolerance, "m");
+    flow->basalTransfers[index] = surfaceGain / 2;
+    const auto opposing = planet::reliefProfile(materials, cell).value().change.value();
+    requireSimulationCondition(failures,
+                               opposing.compensationHeightGainMeters > 0. && opposing.basalHeightGainMeters < 0.,
+                               "Basal relaxation raises the surface even as sheet return lowers the base");
+
     // Two individually large transfers leave a single count, too small to change a rounded elevation.
     const auto other = network->edgeBySide.at(cell)[0];
     const auto large = counts(0x1p40);
@@ -184,7 +213,7 @@ int runReliefProfileTests() {
     const auto tiny = planet::reliefProfile(materials, cell).value().change.value();
     requireSimulationCondition(failures,
                                tiny.surfaceMassGainCounts == 1 && tiny.basalMassGainCounts == -1 &&
-                                   tiny.surfaceHeightGainMeters > 0. && tiny.compensationHeightGainMeters < 0.,
+                                   tiny.surfaceHeightGainMeters > 0. && tiny.basalHeightGainMeters < 0.,
                                "Opposing transfers retain both signs after cancellation to one mass count");
 
     flow->basalTransfers[index] = std::numeric_limits<world::QuantityCount>::min();
