@@ -97,7 +97,8 @@ inline bool verifyThermalTick() {
         const auto density = world::massKilograms(after.balance) / support;
         if (before.identifier != after.identifier || probe->surfaceHeightMeters != height ||
             map.surfaceHeight.values.at(cell) != height || reading.densityKilogramsPerCubicMeter != density ||
-            before.balance.internalEnergy <= after.balance.internalEnergy ||
+            // An incoming parcel can increase total joules while the stock cools.
+            world::specificEnergyJoulesPerKilogram(before.balance.internalEnergy, before.balance.mass) <= *energy ||
             temperature <= thermal->temperatureKelvin || reading.specificInternalEnergyJoulesPerKilogram != energy ||
             reading.specificEnergyDeviationJoulesPerKilogram != specificEnergyDeviation(*reading.identity, *energy) ||
             reading.silicate->meltMassFraction != thermal->meltMassFraction ||
