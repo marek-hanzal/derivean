@@ -13,9 +13,17 @@ namespace derivean::simulation::planet {
                           {"storedDensityKilogramsPerCubicMeter", nullptr},
                           {"fixedCrystalAssemblage", profile.fixedCrystalAssemblage},
                           {"extrapolatedLiquidPressure", profile.extrapolatedLiquidPressure},
+                          {"meltVolumeFraction", nullptr},
+                          {"effectiveViscosityPascalSeconds", nullptr},
+                          {"extrapolatedLiquidViscosity", nullptr},
                           {"dryDensityKilogramsPerCubicMeter", nullptr}};
-    if (profile.dryDensityKilogramsPerCubicMeter) {
-        result["dryDensityKilogramsPerCubicMeter"] = *profile.dryDensityKilogramsPerCubicMeter;
+    if (profile.dryVolume) {
+        result["dryDensityKilogramsPerCubicMeter"] = profile.dryVolume->densityKilogramsPerCubicMeter;
+        result["meltVolumeFraction"] = profile.dryVolume->meltVolumeFraction;
+    }
+    if (profile.viscosity) {
+        result["effectiveViscosityPascalSeconds"] = profile.viscosity->effectivePascalSeconds;
+        result["extrapolatedLiquidViscosity"] = profile.viscosity->extrapolatedLiquidViscosity;
     }
     if (profile.storedDensityKilogramsPerCubicMeter) {
         result["storedDensityKilogramsPerCubicMeter"] = *profile.storedDensityKilogramsPerCubicMeter;

@@ -49,9 +49,8 @@ int runPyroliteTests() {
             !solidDensityKilogramsPerCubicMeter(140.e9 + 1., 4500.) &&
             !solidDensityKilogramsPerCubicMeter(120.e9, 5501.) && !solidDensityKilogramsPerCubicMeter(0., 299.),
         "Reject unsupported crystal states");
-    // The dry liquidus increases on both pressure branches. Check both endpoints
-    // and both sides of their junction before extending only high-pressure crystals.
-    for (double pressure : {0., 22.5e9, 22.5e9 + 1., 70.e9}) {
+    // The hot-crystal extension starts deeper than all of these knots.
+    for (double pressure : {0., 22.5e9, 36.e9, 61.e9, 70.e9}) {
         requireSimulationCondition(failures,
                                    magma::meltingInterval(pressure).value().liquidusKelvin <
                                        pyrolite::maximumSolidTableTemperatureKelvin,
@@ -71,10 +70,19 @@ int runPyroliteTests() {
     }
     const double liquidDensity = pyrolite::meltDensityKilogramsPerCubicMeter(120.e9, 4500.).value();
     for (double fraction : {0., .25, 1.}) {
-        const auto density = magma::silicateDensityKilogramsPerCubicMeter(120.e9, {0., 4500., fraction});
-        requireSimulationNear(failures, "Volume of four kilograms", 4. / density.value(),
-                              (4. - 4. * fraction) / 5266.31 + 4. * fraction / liquidDensity, 1.e-14, "m³");
+        const auto mixture = magma::silicateVolume(120.e9, {0., 4500., fraction}).value();
+        const double meltVolume = 4. * fraction / liquidDensity;
+        const double volume = (4. - 4. * fraction) / 5266.31 + meltVolume;
+        requireSimulationNear(failures, "Volume of four kilograms", 4. / mixture.densityKilogramsPerCubicMeter, volume,
+                              1.e-14, "m³");
+        requireSimulationNear(failures, "Liquid volume fraction", mixture.meltVolumeFraction, meltVolume / volume,
+                              1.e-14, "1");
     }
+    requireSimulationCondition(failures,
+                               magma::silicateVolume(0., {0., 1000., 0.}) &&
+                                   !magma::silicateVolume(0., {0., 1700., .5}) &&
+                                   !magma::silicateVolume(0., {0., 2500., 1.1}),
+                               "A missing phase needs no density, an unsupported mixture remains unavailable");
     using pyrolite::meltDensityKilogramsPerCubicMeter;
     for (double pressure : {1.e5, 47.e9, 135.e9}) {
         for (double temperature : {2100., 3500., 4000., 5000., 5400.}) {

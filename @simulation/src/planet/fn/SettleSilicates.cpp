@@ -76,12 +76,12 @@ Settlement distribute(PlanetInterior& solution, const Moments& polygons, std::sp
                 (phase->meltFraction > 0. && phase->temperatureKelvin < pyrolite::minimumLiquidTemperatureKelvin)) {
                 return Settlement::OutsideThermalDomain;
             }
-            const auto density = magma::silicateDensityKilogramsPerCubicMeter(shell.samplePressurePascals, *phase,
-                                                                              deposit.massKilograms / volume);
-            if (!density) {
+            const auto mixture =
+                magma::silicateVolume(shell.samplePressurePascals, *phase, deposit.massKilograms / volume);
+            if (!mixture) {
                 return Settlement::Invalid;
             }
-            deposit.massKilograms = volume * *density;
+            deposit.massKilograms = volume * mixture->densityKilogramsPerCubicMeter;
             deposit.enthalpyJoules = deposit.massKilograms * energy;
             shellMass += deposit.massKilograms;
             weightedMass += deposit.massKilograms * weight;

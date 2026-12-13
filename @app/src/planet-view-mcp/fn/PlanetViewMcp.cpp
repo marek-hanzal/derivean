@@ -1,7 +1,11 @@
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
 
+#include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-surface-astronomy/fn/KeepGlobeCameraOutsideMoon.hpp"
+#include "planet-surface-navigation/fn/CenterSurfaceNavigation.hpp"
 #include "planet-surface/schema/PlanetSurfaceSessionState.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "ui/overlay/constant/OrbitalOverlaySelectors.hpp"
 #include <algorithm>
 #include <string_view>
@@ -22,22 +26,28 @@ json planetViewProperties() {
     for (const auto& selector : ui::orbitalOverlaySelectors) {
         layers.push_back(layerName(selector));
     }
-    return {{"projection", {{"type", "string"}, {"enum", {"globe", "flat", "surface"}}}},
-            {"mapProjection",
-             {{"type", "string"},
-              {"enum", {"globe", "flat"}},
-              {"description", "Projection remembered on the surface. Requires projection=surface."}}},
-            {"layer", {{"type", "string"}, {"enum", std::move(layers)}}},
-            {"inspectorPage",
-             {{"type", "string"},
-              {"enum", inspectorPages},
-              {"description", "Select a tab in the windowed generation inspector."}}},
-            {"grid", {{"type", "boolean"}}},
-            {"depthMeters",
-             {{"type", "number"},
-              {"description", "Volume and specific enthalpy sample depth from the reference surface. Negative above "
-                              "it, positive toward the center."}}},
-            {"hudVisible", {{"type", "boolean"}}}};
+    return {
+        {"projection", {{"type", "string"}, {"enum", {"globe", "flat", "surface"}}}},
+        {"mapProjection",
+         {{"type", "string"},
+          {"enum", {"globe", "flat"}},
+          {"description", "Projection remembered on the surface. Requires projection=surface."}}},
+        {"layer", {{"type", "string"}, {"enum", std::move(layers)}}},
+        {"inspectorPage",
+         {{"type", "string"},
+          {"enum", inspectorPages},
+          {"description", "Select a tab in the windowed generation inspector."}}},
+        {"grid", {{"type", "boolean"}}},
+        {"probeCellIndex",
+         {{"type", {"integer", "null"}},
+          {"minimum", 0},
+          {"description", "Generation inspector map only. Focus a surface cell or return to the player with null. Read "
+                          "back through game_get_state.probedCell.gridCellIndex."}}},
+        {"depthMeters",
+         {{"type", "number"},
+          {"description", "Volume and specific enthalpy sample depth from the reference surface. Negative above "
+                          "it, positive toward the center."}}},
+        {"hudVisible", {{"type", "boolean"}}}};
 }
 
 json describePlanetView(const PlanetView& view) {
@@ -64,6 +74,7 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
     }
     auto view = readPlanetView(session);
     bool mapSetting = false;
+    std::optional<glm::dvec3> probeDirection;
     for (const auto& [key, value] : arguments.items()) {
         if (key == "projection") {
             if (value != "surface" && value != "flat" && value != "globe") {
@@ -98,6 +109,19 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
             }
             view.layer = found->overlayMode;
             mapSetting = true;
+        } else if (key == "probeCellIndex") {
+            if (session.launchMode != PlanetLaunchMode::GenerationInspector || !session.navigation.opened) {
+                return {.errorMessage = "A probe pick requires the open generation inspector map."};
+            }
+            if (!value.is_null()) {
+                const auto& directions = session.planetState.grid->cellDirections;
+                if (!value.is_number_unsigned() || value.get<std::uint64_t>() >= directions.size()) {
+                    return {.errorMessage = "Expected a surface cell index in this world."};
+                }
+                const auto& direction = directions[value.get<std::size_t>()];
+                probeDirection = glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
+            }
+            mapSetting = true;
         } else if (key == "depthMeters" && value.is_number()) {
             view.depthMeters = value.get<double>();
             mapSetting = true;
@@ -117,8 +141,23 @@ McpToolCallOutcome setPlanetViewMcp(PlanetSurfaceSessionState& session, const js
     if (mapSetting && !arguments.contains("projection")) {
         view.mapOpen = true;
     }
+    if (arguments.contains("probeCellIndex") && !view.mapOpen) {
+        return {.errorMessage = "A map probe cannot be selected on the surface."};
+    }
     if (const char* error = applyPlanetView(session, view)) {
         return {.errorMessage = error};
+    }
+    if (arguments.contains("probeCellIndex")) {
+        auto& navigation = session.navigation;
+        navigation.lastClickPositionPixels.reset();
+        navigation.pickedSurfaceDirection = probeDirection;
+        const double radiusMeters = session.planetState.grid->planetRadiusMeters;
+        const auto direction =
+            probeDirection.value_or(engine::surfaceExplorer::surfaceExplorerDirection(session.explorer, radiusMeters));
+        centerSurfaceNavigationOn(
+            navigation.camera, direction,
+            input::computeDrawableAspectRatio(session.viewport.pixelWidth, session.viewport.pixelHeight));
+        keepGlobeCameraOutsideMoon(navigation.camera, session.planetState.astronomy.moon, radiusMeters);
     }
     return {.structuredContent = describePlanetView(readPlanetView(session))};
 }

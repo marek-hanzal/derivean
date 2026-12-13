@@ -94,6 +94,12 @@ def verify_volume_slices(client, state):
             assert profile["portions"] == cell["interiorLayers"][0]["portions"]
             portion = profile["portions"][0]
             assert portion["originAddress"] == profile["ownerAddress"]
+            local = portion["silicateProfile"]
+            assert 0 <= portion["meltFraction"] <= 1 and 0 <= local["meltVolumeFraction"] <= 1
+            assert 0 < local["effectiveViscosityPascalSeconds"] < math.inf
+            assert isinstance(local["extrapolatedLiquidViscosity"], bool)
+            assert math.isclose(local["dryDensityKilogramsPerCubicMeter"],
+                                local["storedDensityKilogramsPerCubicMeter"], rel_tol=1e-11)
             accounting = profile["accounting"]
             assert accounting["pendingRemainders"] == []
             assert accounting["massQuantumKilograms"] == 2.0**-50

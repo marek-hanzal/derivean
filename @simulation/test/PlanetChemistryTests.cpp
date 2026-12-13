@@ -30,10 +30,22 @@ void checkLiquidProfile(int& failures, const planet::PlanetMaterials& materials)
     const double mass = world::massKilograms(view.portions.front().balance);
     requireSimulationNear(failures, "Density from stored volume", *reading.storedDensityKilogramsPerCubicMeter,
                           mass / volume, 1.e-10, "kg/m³");
-    requireSimulationCondition(failures, reading.dryDensityKilogramsPerCubicMeter.has_value(),
-                               "Dry profile is available");
-    requireSimulationNear(failures, "Settled density", reading.dryDensityKilogramsPerCubicMeter.value_or(-1.),
-                          mass / volume, 1.e-9, "kg/m³");
+    requireSimulationCondition(failures,
+                               reading.dryVolume && reading.viscosity && reading.dryVolume->meltVolumeFraction == 1. &&
+                                   reading.viscosity->effectivePascalSeconds > 0.,
+                               "A supported liquid owner supplies its entire volume and viscosity");
+    if (reading.dryVolume) {
+        requireSimulationNear(failures, "Settled density", reading.dryVolume->densityKilogramsPerCubicMeter,
+                              mass / volume, 1.e-9, "kg/m³");
+    }
+    auto unknownRecipe = view.portions.front();
+    unknownRecipe.composition = static_cast<decltype(unknownRecipe.composition)>(inventory.compositions.size());
+    auto missing = view;
+    missing.portions = {&unknownRecipe, 1};
+    requireSimulationCondition(
+        failures,
+        !planet::silicateProfile(missing, 0, layer.shell, materials.magmaOcean.referencePotentialTemperatureKelvin),
+        "An unknown recipe cannot supply a dry response");
 }
 
 void checkCoverage(int& failures, const planet::PlanetMaterials& original) {

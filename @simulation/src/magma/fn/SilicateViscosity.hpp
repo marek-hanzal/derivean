@@ -1,5 +1,9 @@
 #pragma once
 
+#include "magma/schema/MeltingInterval.hpp"
+#include "magma/schema/SilicateReading.hpp"
+#include "magma/schema/SilicateViscosity.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -18,6 +22,17 @@ namespace derivean::simulation::magma {
 [[nodiscard]] inline double dynamicViscosityPascalSeconds(double meltFraction, double liquidLogarithm) noexcept {
     const double liquidWeight = 0.5 * (1.0 + std::tanh((meltFraction - 0.4) / 0.15));
     return std::exp(std::lerp(std::log(1.0e21), liquidLogarithm, liquidWeight));
+}
+
+// Evaluate after volume closure. In a partially molten parcel the liquid
+// endpoint describes the same material at complete melting. Its temperature
+// does not replace the parcel temperature or alter the phase balance.
+[[nodiscard]] inline SilicateViscosity silicateViscosity(double pressurePascals, const SilicateReading& phase,
+                                                         MeltingInterval interval) noexcept {
+    const double liquidTemperature = std::max(interval.liquidusKelvin, phase.temperatureKelvin);
+    const double logarithm = liquidLogViscosity(pressurePascals, liquidTemperature);
+    return {dynamicViscosityPascalSeconds(phase.meltFraction, logarithm),
+            liquidTemperature < 3000. || liquidTemperature > 6000. || pressurePascals > 135.e9};
 }
 
 } // namespace derivean::simulation::magma

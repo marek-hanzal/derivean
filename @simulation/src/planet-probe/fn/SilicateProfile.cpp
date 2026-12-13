@@ -1,8 +1,9 @@
 #include "planet-probe/fn/SilicateProfile.hpp"
 
-#include "magma/constant/RetainedSilicate.hpp"
 #include "magma/fn/ReadSilicate.hpp"
 #include "magma/fn/SilicateDensity.hpp"
+#include "magma/fn/SilicateInventory.hpp"
+#include "magma/fn/SilicateViscosity.hpp"
 #include "pyrolite/fn/LiquidState.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/constant/Resolution.hpp"
@@ -23,6 +24,10 @@ std::optional<SilicateProfile> silicateProfile(const world::MaterialView& view, 
         return {};
     }
     const auto& portion = view.portions[ordinal];
+    if (portion.composition >= view.inventory->compositions.size() ||
+        !magma::silicateFractions(view.inventory->compositions[portion.composition])) {
+        return {};
+    }
     const double mass = world::massKilograms(portion.balance);
     const auto phase = magma::readSilicate(mass, world::enthalpyJoules(portion.balance), shell,
                                            referencePotentialTemperatureKelvin, *interval);
@@ -31,8 +36,10 @@ std::optional<SilicateProfile> silicateProfile(const world::MaterialView& view, 
     }
     SilicateProfile result{*phase, shell.samplePressurePascals, shell.referenceDensityKilogramsPerCubicMeter};
     const auto& inventory = *view.inventory;
-    result.dryDensityKilogramsPerCubicMeter =
-        magma::silicateDensityKilogramsPerCubicMeter(shell.samplePressurePascals, *phase);
+    result.dryVolume = magma::silicateVolume(shell.samplePressurePascals, *phase);
+    if (result.dryVolume) {
+        result.viscosity = magma::silicateViscosity(shell.samplePressurePascals, *phase, *interval);
+    }
     result.extrapolatedLiquidPressure =
         phase->meltFraction > 0. && pyrolite::extrapolatedThermalPressure(phase->temperatureKelvin);
     result.fixedCrystalAssemblage =

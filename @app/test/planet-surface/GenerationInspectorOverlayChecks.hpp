@@ -38,6 +38,17 @@ template <typename ElementLookup, typename ClickElement>
         sample.colors[2] != glm::vec4{surfaceMapColor(0.75, Mode::MagmaBuoyancy), 1.0f}) {
         return false;
     }
+    // Uniform energy per kilogram on unequal volumes leaves roundoff in column sums.
+    for (const auto mode : {Mode::MagmaTemperature, Mode::SpecificEnthalpy, Mode::MagmaBuoyancy}) {
+        const double center = mode == Mode::MagmaBuoyancy ? 0. : 3000.;
+        const double noise = center == 0. ? 4.e-15 : 2.e-12;
+        sample.values = {center - noise, center, center + noise};
+        colorPlanetSurfaceMapLayer(sample, mode);
+        if (sample.minimum == sample.maximum || sample.colors.front() != sample.colors.back() ||
+            sample.colors.front() != glm::vec4{surfaceMapColor(0.5, mode), 1.0f}) {
+            return false;
+        }
+    }
     sample.values = {0.0};
     colorPlanetSurfaceMapLayer(sample, Mode::MagmaBuoyancy);
     if (sample.colors[0] != neutral || selectPlanetSurfaceMapLayer(map, Mode::MagmaBuoyancy) != &map.magmaBuoyancy ||

@@ -43,15 +43,14 @@ inline void checkSettledProfile(int& failures, const planet::PlanetAssembly& ass
             shellMass += mass;
             const auto phase = magma::readSilicate(mass, world::enthalpyJoules(balance), shell,
                                                    ocean.referencePotentialTemperatureKelvin, *interval);
-            const auto density = phase
-                                     ? magma::silicateDensityKilogramsPerCubicMeter(shell.samplePressurePascals, *phase)
-                                     : std::nullopt;
-            if (!density) {
+            const auto mixture = phase ? magma::silicateVolume(shell.samplePressurePascals, *phase) : std::nullopt;
+            if (!mixture) {
                 requireSimulationCondition(failures, false, "Missing density in accepted dry state");
                 return;
             }
-            maximumDensityError =
-                std::max(maximumDensityError, std::abs(mass / world::volumeCubicMeters(grid, address) / *density - 1.));
+            maximumDensityError = std::max(
+                maximumDensityError,
+                std::abs(mass / world::volumeCubicMeters(grid, address) / mixture->densityKilogramsPerCubicMeter - 1.));
         }
         const double mean = shellMass / shell.volumeCubicMeters;
         requireSimulationNear(failures, "Pressure reference follows deposited mass", mean,

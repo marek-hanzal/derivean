@@ -6,6 +6,8 @@
 #include <array>
 #include <cmath>
 #include <glm/vec3.hpp>
+#include <limits>
+#include <numeric>
 #include <utility>
 
 namespace derivean::render::world {
@@ -14,10 +16,17 @@ namespace derivean::render::world {
 [[nodiscard]] inline std::pair<double, double> surfaceMapScaleBounds(engine::camera::OrbitalDiagnosticOverlayMode mode,
                                                                      double minimum, double maximum) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    // Two rounded column sums can differ by a few dozen ulps on a uniform
+    // mantle. Suppress that contrast only in the display, never in the data.
+    constexpr double columnRoundoff = 64. * std::numeric_limits<double>::epsilon();
+    const double magnitude = std::max(std::abs(minimum), std::abs(maximum));
     switch (mode) {
     case Mode::MagmaBuoyancy: {
         // Equal magnitudes in either direction must be equally far from neutral.
-        const double magnitude = std::max(std::abs(minimum), std::abs(maximum));
+        // Density subtraction near equilibrium leaves absolute noise in m/s².
+        if (magnitude <= columnRoundoff) {
+            return {0., 0.};
+        }
         return {-magnitude, magnitude};
     }
     case Mode::MeltFraction:
@@ -30,8 +39,13 @@ namespace derivean::render::world {
     case Mode::NaturalSurface:
     case Mode::CellArea:
     case Mode::CellVolume:
+        return {minimum, maximum};
     case Mode::SpecificEnthalpy:
     case Mode::MagmaTemperature:
+        if (maximum - minimum <= columnRoundoff * magnitude) {
+            const double center = std::midpoint(minimum, maximum);
+            return {center, center};
+        }
         return {minimum, maximum};
     }
     return {minimum, maximum};

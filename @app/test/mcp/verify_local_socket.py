@@ -184,11 +184,11 @@ def verify_frames(binary, headless):
 
 
 def verify_player_reset(binary):
-    settings = {"projection": "flat", "layer": "natural-surface", "grid": False,
-                "hudVisible": False}
+    settings = {"projection": "flat", "layer": "natural-surface", "grid": False, "hudVisible": False}
     with game_process(binary, headless=False) as (_, endpoint), connected(endpoint) as client:
         discover(client)
         client.call("game_reset")
+        client.call("game_set_view", {"probeCellIndex": 0}, expect_error=True)
         client.call("game_set_view", {"layer": "cell-area"})
         reset = client.call("game_reset")
         view = client.call("game_set_view", settings)

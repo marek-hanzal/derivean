@@ -161,6 +161,22 @@ def verify_grid(client, state, seed, count):
           f"panel width {state['panelWidth']}")
 
 
+def verify_probe_focus(client, state):
+    # At startup the camera faces the player. A reset can retain a previous viewing angle.
+    cell_index = state["probedCell"]["gridCellIndex"]
+    for invalid in (-1, 0.1, True, 2**40):
+        client.call("game_set_view", {"probeCellIndex": invalid, "depthMeters": 100}, expect_error=True)
+    assert client.call("game_get_state") == state
+    for selection in (0, 1, None):
+        client.call("game_set_view", {"probeCellIndex": selection})
+        selected = client.call("game_get_state")
+        assert selected["probedCell"]["gridCellIndex"] == (cell_index if selection is None else selection)
+        assert selected["player"] == state["player"]
+        assert selected["snapshotRevision"] == state["snapshotRevision"]
+        assert selected["elapsedClock"] == state["elapsedClock"]
+    assert client.call("game_get_state") == state
+
+
 def verify_planet_cells_and_snapshot_identity(binary):
     with open_game(binary, "--generation-inspector") as client:
         tools = discover(client)
@@ -169,6 +185,7 @@ def verify_planet_cells_and_snapshot_identity(binary):
         assert set(tools["game_reset"]["properties"]) == {"seed"}
         state = client.call("game_get_state")
         count = 6 * state["panelWidth"] ** 2
+        verify_probe_focus(client, state)
         verify_grid(client, state, "42", count)
         for arguments in ({"seed": 73}, {"seed": "18446744073709551616"},
                           {"seed": "73", "cellCount": 2646}, {"cellCount": count}):

@@ -2,6 +2,8 @@
 
 #include "magma/schema/SilicateReading.hpp"
 
+#include "magma/schema/SilicateViscosity.hpp"
+#include "magma/schema/SilicateVolume.hpp"
 #include <optional>
 
 namespace derivean::simulation::planet {
@@ -11,7 +13,8 @@ struct SilicateProfile {
     double samplePressurePascals;
     double shellDensityKilogramsPerCubicMeter;
     std::optional<double> storedDensityKilogramsPerCubicMeter{};
-    std::optional<double> dryDensityKilogramsPerCubicMeter{};
+    std::optional<magma::SilicateVolume> dryVolume{};
+    std::optional<magma::SilicateViscosity> viscosity{};
     bool fixedCrystalAssemblage{};
     bool extrapolatedLiquidPressure{};
 };
