@@ -1,6 +1,7 @@
 #include "shell-support/fn/SupportSection.hpp"
 
 #include "hydrostatics/fn/Hydrostatics.hpp"
+#include "mantle-rheology/fn/MantleRheology.hpp"
 #include "silicate-strength/fn/SilicateStrength.hpp"
 #include "silicate-thermal/fn/SilicateThermalState.hpp"
 #include "world-volume/fn/Quadrature.hpp"
@@ -42,11 +43,31 @@ bool prepareSection(const HydrostaticProfile& profile, SupportSection& section) 
     std::size_t index{};
     world::integrateSegment(std::midpoint(outer, inner), (outer - inner) * 0.5, [&](double radius, double weight) {
         if (const auto sample = sampleAt(profile, radius)) {
-            section.samples[index] = *sample;
+            section.samples.at(index) = *sample;
             section.weightsMeters[index++] = weight;
         }
     });
     return index == section.samples.size();
+}
+
+std::optional<SupportSample> atPressure(const HydrostaticProfile& profile, SupportSample outer, SupportSample inner,
+                                        double pressurePascals) {
+    // Interpolate inside the pressure bracket. Fall back to bisection on
+    // strongly curved profiles. Stop when no representable radius remains.
+    for (unsigned iteration = 0;; ++iteration) {
+        const double fraction =
+            (pressurePascals - outer.pressurePascals) / (inner.pressurePascals - outer.pressurePascals);
+        const double radius = iteration < 8 ? std::lerp(outer.radiusMeters, inner.radiusMeters, fraction)
+                                            : std::midpoint(outer.radiusMeters, inner.radiusMeters);
+        if (radius == outer.radiusMeters || radius == inner.radiusMeters) {
+            return fraction < 0.5 ? outer : inner;
+        }
+        const auto sample = sampleAt(profile, radius);
+        if (!sample || sample->pressurePascals == pressurePascals) {
+            return sample;
+        }
+        (sample->pressurePascals > pressurePascals ? inner : outer) = *sample;
+    }
 }
 
 bool prepareSections(const HydrostaticProfile& profile, std::size_t layer, std::vector<SupportSection>& sections) {
@@ -61,17 +82,7 @@ bool prepareSections(const HydrostaticProfile& profile, std::size_t layer, std::
         if (pressure <= outer->pressurePascals || pressure >= inner->pressurePascals) {
             continue;
         }
-        double lower = inner->radiusMeters;
-        double upper = outer->radiusMeters;
-        while (upper - lower > 1.e-6) {
-            const double middle = std::midpoint(lower, upper);
-            const auto sample = sampleHydrostaticProfile(profile, middle);
-            if (!sample) {
-                return false;
-            }
-            (sample->pressurePascals > pressure ? lower : upper) = middle;
-        }
-        const auto boundary = sampleAt(profile, std::midpoint(lower, upper));
+        const auto boundary = atPressure(profile, *outer, *inner, pressure);
         if (!boundary || !prepareSection(profile, sections.emplace_back(*outer, *boundary))) {
             return false;
         }
@@ -82,34 +93,56 @@ bool prepareSections(const HydrostaticProfile& profile, std::size_t layer, std::
 
 bool integrateSection(const HydrostaticProfile& profile, const SupportSection& section, double energyJoulesPerKilogram,
                       double durationSeconds, double& integralMeters) {
-    if (energyJoulesPerKilogram > silicateHeatCapacityJoulesPerKilogramKelvin * section.outer.interval.solidusKelvin) {
-        const auto top = strength(section.outer, energyJoulesPerKilogram, durationSeconds);
-        const auto bottom = strength(section.inner, energyJoulesPerKilogram, durationSeconds);
-        if (!top || !bottom) {
-            return false;
-        }
-        // Both modulus and viscosity are nondecreasing. Their opposite
-        // endpoints bound the exponent even near loss of crystal contact.
-        const double leastDecay = (top->shearModulusPascals / bottom->dynamicViscosityPascalSeconds) * durationSeconds;
-        const double mostDecay = (bottom->shearModulusPascals / top->dynamicViscosityPascalSeconds) * durationSeconds;
-        const double width = section.outer.radiusMeters - section.inner.radiusMeters;
-        const bool freezes = energyJoulesPerKilogram <=
-                             silicateHeatCapacityJoulesPerKilogramKelvin * section.inner.interval.solidusKelvin;
-        // Refine sharp partial-melt transitions and isolate the solidus kink.
-        // If retention is below roundoff everywhere, still integrate it.
-        if (std::exp(-leastDecay) > std::numeric_limits<double>::epsilon() && width > 1.e-6 &&
-            (freezes || mostDecay - leastDecay > 1.)) {
-            const auto middle =
-                sampleAt(profile, std::midpoint(section.outer.radiusMeters, section.inner.radiusMeters));
-            if (!middle) {
+    const auto thermal = silicateThermalState(energyJoulesPerKilogram, section.outer.interval);
+    if (!thermal) {
+        return false;
+    }
+    if (thermal->meltMassFraction == 0.) {
+        // Every node of a solid stock has the same temperature and intact modulus.
+        const double temperatureKelvin = thermal->temperatureKelvin;
+        for (std::size_t index = 0; index < section.samples.size(); ++index) {
+            const auto viscosity =
+                silicateViscosityPascalSeconds(temperatureKelvin, 0., section.samples[index].interval.solidusKelvin);
+            if (!viscosity) {
                 return false;
             }
-            SupportSection upper{section.outer, *middle};
-            SupportSection lower{*middle, section.inner};
-            return prepareSection(profile, upper) && prepareSection(profile, lower) &&
-                   integrateSection(profile, upper, energyJoulesPerKilogram, durationSeconds, integralMeters) &&
-                   integrateSection(profile, lower, energyJoulesPerKilogram, durationSeconds, integralMeters);
+            integralMeters +=
+                section.weightsMeters[index] * std::exp(-(intactShearModulusPascals / *viscosity) * durationSeconds);
         }
+        return true;
+    }
+    const auto top = silicateStrength(*thermal, section.outer.pressurePascals, durationSeconds);
+    const auto bottom = strength(section.inner, energyJoulesPerKilogram, durationSeconds);
+    if (!top || !bottom || top->shearModulusPascals == 0. || bottom->shearModulusPascals == 0.) {
+        return false;
+    }
+    // Both modulus and viscosity are nondecreasing. Their opposite
+    // endpoints bound the exponent even near loss of crystal contact.
+    const double leastDecay = (top->shearModulusPascals / bottom->dynamicViscosityPascalSeconds) * durationSeconds;
+    const double mostDecay = (bottom->shearModulusPascals / top->dynamicViscosityPascalSeconds) * durationSeconds;
+    const double width = section.outer.radiusMeters - section.inner.radiusMeters;
+    const bool freezes =
+        energyJoulesPerKilogram <= silicateHeatCapacityJoulesPerKilogramKelvin * section.inner.interval.solidusKelvin;
+    // A trapezoid suffices if even its worst absolute error is below
+    // machine epsilon times the section width. Keep both endpoint stresses.
+    if (std::exp(-leastDecay) <= std::numeric_limits<double>::epsilon()) {
+        integralMeters += width * 0.5 * (retention(*top) + retention(*bottom));
+        return true;
+    }
+    // On each partial-melt panel span at most a factor two in viscosity
+    // and one e-fold in relaxation. Bracket a solidus kink to a micrometre.
+    if (width > 1.e-6 && (freezes || mostDecay - leastDecay > 1. ||
+                          bottom->dynamicViscosityPascalSeconds > 2. * top->dynamicViscosityPascalSeconds)) {
+        const auto middle = sampleAt(profile, std::midpoint(section.outer.radiusMeters, section.inner.radiusMeters));
+        if (!middle || middle->radiusMeters == section.outer.radiusMeters ||
+            middle->radiusMeters == section.inner.radiusMeters) {
+            return false;
+        }
+        SupportSection upper{section.outer, *middle};
+        SupportSection lower{*middle, section.inner};
+        return prepareSection(profile, upper) && prepareSection(profile, lower) &&
+               integrateSection(profile, upper, energyJoulesPerKilogram, durationSeconds, integralMeters) &&
+               integrateSection(profile, lower, energyJoulesPerKilogram, durationSeconds, integralMeters);
     }
     for (std::size_t index = 0; index < section.samples.size(); ++index) {
         const auto response = strength(section.samples[index], energyJoulesPerKilogram, durationSeconds);
