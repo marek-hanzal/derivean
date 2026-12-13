@@ -1,4 +1,4 @@
-// 748 lines. One equal-density fixture follows both interface loads through relaxation, seams and joint bounds.
+// 749 lines. One equal-density fixture follows both interface loads through relaxation, seams and joint bounds.
 #include "SimulationTestSupport.hpp"
 #include "buoyancy-spectrum/fn/BuoyancySpectrum.hpp"
 #include "free-surface/fn/FreeSurface.hpp"
@@ -44,6 +44,7 @@ SurfaceCase surfaceCase(const world::WorldGrid& grid) {
     state.network.basalDensityKilogramsPerCubicMeter = density;
     state.network.gravityMetersPerSecondSquared = gravity;
     state.network.basalGravityMetersPerSecondSquared = gravity;
+    state.columns.meltMassFraction.resize(4 * count);
     state.columns.heightMeters.resize(count);
     state.columns.basalDisplacementsMeters.resize(count);
     state.workspace.responses.resize(4 * count, {density, 0., viscosity});

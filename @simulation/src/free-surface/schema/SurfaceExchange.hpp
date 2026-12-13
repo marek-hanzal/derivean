@@ -15,6 +15,8 @@ struct SurfaceExchange {
     double dynamicSupportMeters{};
     double upperSupportMeters{};
     double basalLoadPascals{};
+    // Coherent plate area above substrate lacking connected crystals.
+    double slidingFraction{};
     // The second load can drive either way even with a level upper head.
     double pressureInflowKilograms{};
     double pressureOutflowKilograms{};

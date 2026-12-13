@@ -3,6 +3,7 @@
 #include "buoyancy-spectrum/fn/BuoyancyOperator.hpp"
 #include "buoyancy-spectrum/fn/ShearSeries.hpp"
 #include "mantle-exchange/fn/MixColumn.hpp"
+#include "relief-potential/fn/ReliefPotential.hpp"
 
 #include <cmath>
 #include <utility>
@@ -20,7 +21,10 @@ std::shared_ptr<const BuoyancySpectrum> prepareBuoyancySpectrum(const world::Wor
         return {};
     }
     auto spectrum = std::make_shared<BuoyancySpectrum>();
-    spectrum->transform = std::move(*transform);
+    spectrum->factors = prepareReliefFactors(*transform);
+    if (!spectrum->factors) {
+        return {};
+    }
     spectrum->coefficients = std::move(coefficients);
     // At k = 0 the surface mode below the lid is linear in depth from its base.
     const auto& radii = grid.sphericalRadiiMeters;
@@ -35,7 +39,10 @@ std::shared_ptr<const BuoyancySpectrum> prepareBuoyancySpectrum(const world::Wor
 
 bool projectDeepShear(const world::WorldGrid& grid, const BuoyancySpectrum& spectrum,
                       std::span<const MantleResponse> responses, ShearWorkspace& workspace) {
-    const auto& transform = spectrum.transform;
+    if (!spectrum.factors) {
+        return false;
+    }
+    const auto& transform = spectrum.factors->transform;
     const auto& coefficients = spectrum.coefficients;
     const auto count = grid.totalCellCount;
     if (!count || transform.starts.size() != count + 1 || coefficients.empty() ||

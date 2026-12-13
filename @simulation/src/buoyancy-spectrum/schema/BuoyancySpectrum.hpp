@@ -1,14 +1,15 @@
 #pragma once
 
-#include "buoyancy-spectrum/schema/BuoyancyOperator.hpp"
+#include "relief-potential/schema/ReliefFactors.hpp"
 
 #include <array>
+#include <memory>
 #include <vector>
 
 namespace derivean::simulation::planet {
 
 struct BuoyancySpectrum {
-    BuoyancyOperator transform;
+    std::shared_ptr<const ReliefFactors> factors;
     std::vector<std::array<double, 3>> coefficients;
     std::array<double, 2> constantMeters{};
 };

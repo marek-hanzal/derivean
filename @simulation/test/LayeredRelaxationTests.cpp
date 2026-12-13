@@ -35,6 +35,7 @@ void checkPulse(int& failures, const world::WorldGrid& grid, const MantleNetwork
     const double lowerDensity = network.basalDensityKilogramsPerCubicMeter;
     const double gravity = network.gravityMetersPerSecondSquared;
     SilicateColumnState columns;
+    columns.meltMassFraction.resize(4 * count);
     columns.heightMeters.resize(count);
     columns.heightMeters[center] = loadMeters;
     columns.basalDisplacementsMeters.resize(count);
@@ -82,6 +83,7 @@ void checkOpenSurface(int& failures) {
     network.basalDensityKilogramsPerCubicMeter = density;
     SilicateColumnState columns;
     const auto cells = grid->totalCellCount;
+    columns.meltMassFraction.resize(4 * cells);
     columns.heightMeters.resize(cells);
     columns.basalDisplacementsMeters.resize(cells);
     MantleWorkspace workspace;

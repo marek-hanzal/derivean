@@ -6,8 +6,10 @@
 #include "mantle-flow/schema/MantleResponse.hpp"
 #include "mantle-transport/schema/MantleDonor.hpp"
 #include "plate-transport/schema/PlateWorkspace.hpp"
+#include "relief-potential/schema/ReliefWorkspace.hpp"
 #include "world-balance/schema/MaterialBalance.hpp"
 
+#include <array>
 #include <vector>
 
 namespace derivean::simulation::planet {
@@ -30,6 +32,8 @@ struct MantleWorkspace {
     std::vector<HeatAllowance> heatAllowances;
     std::vector<double> counterflowJoules;
     ShearWorkspace shear;
+    ReliefWorkspace relief;
+    std::vector<std::array<double, 2>> reliefLoads;
     FaultWorkspace faults;
     PlateWorkspace plate;
 };

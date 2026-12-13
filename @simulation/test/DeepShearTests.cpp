@@ -1,4 +1,4 @@
-// 258 lines. One spherical forcing fixture follows the same two modes from deep shear to both wall requests.
+// 259 lines. One spherical forcing fixture follows the same two modes from deep shear to both wall requests.
 #include "SimulationTestSupport.hpp"
 #include "buoyancy-load/fn/BuoyancyLoad.hpp"
 #include "buoyancy-spectrum/fn/BuoyancySpectrum.hpp"
@@ -145,6 +145,7 @@ void checkMixedWaves(int& failures, const world::WorldGrid& grid, const MantleNe
         throw std::runtime_error("Rejected deep projection " + label);
     }
     SilicateColumnState columns;
+    columns.meltMassFraction.resize(4 * count);
     columns.heightMeters.resize(count);
     columns.basalDisplacementsMeters.resize(count);
     // Saturate both modes for one request. The volume sum cancels the basal
