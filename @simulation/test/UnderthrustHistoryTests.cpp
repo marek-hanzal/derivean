@@ -113,6 +113,16 @@ int runUnderthrustHistoryTests() {
     requireSimulationCondition(
         failures, !planet::evolveHeat(partial, rejected, planet::planetOrbit(), nullptr) && !rejected.materials,
         "A partial interval cannot use opening portions from another interval");
+    auto narrow = boundary;
+    auto oversized = opening;
+    oversized.front().footprintSquareMeters = 1.;
+    setPortions(narrow, oversized);
+    planet::PlanetState overflow;
+    overflow.grid = boundary.grid;
+    overflow.clock = secondPulse;
+    requireSimulationCondition(
+        failures, !planet::evolveHeat(narrow, overflow, planet::planetOrbit(), nullptr) && !overflow.materials,
+        "A one-square-metre footprint cannot hold 10^15 kg above the moving base");
     return failures;
 }
 

@@ -4,6 +4,7 @@
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "thermal-evolution/fn/HeatInterval.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
+#include "world-underthrust/fn/UnderthrustSection.hpp"
 
 #include <span>
 #include <vector>
@@ -132,8 +133,14 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     if (!survey) {
         return false;
     }
-    candidate.materials = publishSilicateColumns(*confirmed.materials, columns, std::move(workspace.underthrusts),
-                                                 std::move(flow), std::move(survey));
+    auto materials = publishSilicateColumns(*confirmed.materials, columns, std::move(workspace.underthrusts),
+                                            std::move(flow), std::move(survey));
+    // The final stocks and both moving faces must support every buried section.
+    // Accept exactly the geometry a subsequent checkpoint will reconstruct.
+    if (!world::validUnderthrusts(*materials->inventory)) {
+        return false;
+    }
+    candidate.materials = std::move(materials);
     return true;
 }
 
