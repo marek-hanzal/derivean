@@ -17,7 +17,7 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 15;
+constexpr std::uint32_t physicsVersion = 16;
 
 // Keep both directions on the same field order. The interval's signed changes
 // and all fractional tails use the world's exact quantity representation.

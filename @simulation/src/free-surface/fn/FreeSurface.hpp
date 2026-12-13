@@ -27,12 +27,6 @@ namespace derivean::simulation::planet {
                                         std::span<const double> heightMeters, double densityKilogramsPerCubicMeter,
                                         std::span<SurfaceExchange> columns, std::span<double> signedMassKilograms);
 
-// Temporary adapter for transportMantle until the coupled solve is connected.
-[[nodiscard]] bool freeSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEdge> edges,
-                                       std::span<const MantleResponse> responses, std::span<const double> heightMeters,
-                                       double densityKilogramsPerCubicMeter, double gravityMetersPerSecondSquared,
-                                       double seconds, std::span<double> signedMassKilograms);
-
 // Net change since assembly in a sector of fixed solid angle. Positive is outward.
 [[nodiscard]] std::optional<double> surfaceHeightMeters(double referenceRadiusMeters, double cellAreaSquareMeters,
                                                         double densityKilogramsPerCubicMeter,

@@ -134,8 +134,10 @@ namespace derivean::simulation::planet {
     if (!transferMixingHeat(columns, reuse ? *previous->conductanceWattsPerKelvin : workspace.conductances, seconds,
                             flow) ||
         !transportMantle(columns, materials, reuse ? *previous->responses : workspace.responses,
-                         reuse ? *previous->loopRatesCubicMetersPerSecond : workspace.rates, seconds, workspace,
-                         flow) ||
+                         reuse ? *previous->loopRatesCubicMetersPerSecond : workspace.rates,
+                         reuse ? *previous->upperResistancePascalsPerVolumeRate
+                               : workspace.upperResistancePascalsPerVolumeRate,
+                         seconds, workspace, flow) ||
         !exchangeHeat(columns, budget, grid, incident, start, seconds) ||
         !evolveFaults(workspace.faults, grid, network, columns, workspace.faceMassCounts, start, seconds, flow)) {
         return false;

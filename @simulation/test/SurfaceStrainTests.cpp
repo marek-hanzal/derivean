@@ -1,3 +1,4 @@
+// 257 lines. Checks the same surface strain reconstruction from analytic and admitted face transfers.
 #include "SimulationTestSupport.hpp"
 #include "mantle-exchange/fn/MixColumn.hpp"
 #include "mantle-transport/fn/TransportMantle.hpp"
@@ -184,8 +185,14 @@ void checkTransport(int& failures, const planet::PlanetState& state, const plane
     const double openingMass = columns.massKilograms[surfaceLayer * width + edge.first];
     workspace.rates[(surfaceLayer - 1) * edges + edgeIndex] = openingMass / (density * seconds);
     std::vector<planet::SurfaceStrain> output(width);
-    if (!planet::transportMantle(columns, *state.materials, workspace.responses, workspace.rates, seconds, workspace,
-                                 &flow) ||
+    workspace.upperResistancePascalsPerVolumeRate.assign(edges, 1.);
+    workspace.faults.state.markers.resize(width);
+    for (std::size_t index = surfaceLayer * width; index < columns.massCounts.size(); ++index) {
+        workspace.faults.openingSpecificEnergy.push_back(
+            world::specificEnergyJoulesPerKilogram(columns.energyCounts[index], columns.massCounts[index]));
+    }
+    if (!planet::transportMantle(columns, *state.materials, workspace.responses, workspace.rates,
+                                 workspace.upperResistancePascalsPerVolumeRate, seconds, workspace, &flow) ||
         !planet::reconstructSurfaceStrain(geometry, workspace.faceMassCounts, flow.openingHeightsMeters,
                                           columns.heightMeters, output)) {
         throw std::runtime_error("Rejected settled circulation with free-surface motion");

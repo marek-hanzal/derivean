@@ -2,6 +2,7 @@
 
 #include "fault-history/schema/FaultWorkspace.hpp"
 #include "mantle-flow/schema/MantleResponse.hpp"
+#include "plate-transport/schema/PlateWorkspace.hpp"
 #include "world-balance/schema/MaterialBalance.hpp"
 
 #include <vector>
@@ -21,6 +22,7 @@ struct MantleWorkspace {
     std::vector<world::MaterialBalance> opening;
     std::vector<world::MaterialBalance> result;
     FaultWorkspace faults;
+    PlateWorkspace plate;
 };
 
 } // namespace derivean::simulation::planet

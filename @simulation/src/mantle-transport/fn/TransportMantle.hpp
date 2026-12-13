@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mantle-transport/fn/SettleCirculation.hpp"
+#include "plate-transport/fn/PlateTransport.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
 #include "world-flux/fn/UniformTransport.hpp"
 
@@ -8,14 +9,12 @@ namespace derivean::simulation::planet {
 
 [[nodiscard]] inline bool transportMantle(SilicateColumnState& columns, const PlanetMaterials& materials,
                                           std::span<const MantleResponse> responses, std::span<const double> rates,
-                                          double seconds, MantleWorkspace& workspace, MantleFlow* flow) {
+                                          std::span<const double> upperResistance, double seconds,
+                                          MantleWorkspace& workspace, MantleFlow* flow) {
     const auto& network = *materials.network;
     const auto& grid = *materials.inventory->grid;
-    workspace.surfaceKilograms.resize(network.edges.size());
-    if (!freeSurfaceTransfer(grid, network.edges, responses, columns.heightMeters,
-                             network.densityKilogramsPerCubicMeter, network.gravityMetersPerSecondSquared, seconds,
-                             workspace.surfaceKilograms) ||
-        !settleCirculation(network, columns.massKilograms, rates, seconds, workspace, flow)) {
+    if (!couplePlateTransport(grid, network, columns, responses, rates, upperResistance, seconds, workspace) ||
+        !settleCirculation(network, columns.massKilograms, workspace.plate.coupledRates, seconds, workspace, flow)) {
         return false;
     }
     const auto count = columns.massCounts.size();
