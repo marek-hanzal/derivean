@@ -8,16 +8,19 @@ void checkContacts();
 }
 
 void checkWakeRoutes();
+void checkWakeFrames();
 void checkShortEvents();
 void checkSteps();
 
 bool checkCalculationAcceptance() try {
     contacts::checkContacts();
     checkWakeRoutes();
+    checkWakeFrames();
     checkShortEvents();
     checkSteps();
     std::puts(
-        "S03 | contacts, timed withdrawals, nested wakes, 40-tick reference, feedback, retry, jumps and resume PASS");
+        "S03 | contacts, timed withdrawals, nested wakes, cycles and frames, 40-tick reference, feedback, retry, jumps "
+        "and resume PASS");
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "S03 acceptance failed: %s\n", failure.what());
