@@ -38,7 +38,7 @@ echo "OK: 100% single-binary static link (system frameworks only)."
 """
 
 [tasks.test-engine]
-description = "Verify camera math, thread scheduling and Jolt initialization without creating a graphics device"
+description = "Verify CPU graph execution, work scheduling, camera math and Jolt without a graphics device"
 run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-engine-tests && ../.out/engine/derivean-engine-tests"
 
 [tasks.test-sections]
