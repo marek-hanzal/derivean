@@ -13,6 +13,13 @@ constexpr std::uint32_t dependency(const auto& plan, std::uint32_t field) {
 }
 
 template <std::size_t nodeCount> constexpr void reindex(auto& plan, const std::array<std::uint32_t, nodeCount>& order) {
+    std::array<std::size_t, nodeCount + 1> begin{};
+    for (const auto& input : plan.inputs) {
+        ++begin[input.node + 1];
+    }
+    for (std::size_t index = 1; index < begin.size(); ++index) {
+        begin[index] += begin[index - 1];
+    }
     std::array<std::uint32_t, nodeCount> inverse{};
     const auto originalNodes = plan.nodes;
     const auto originalInputs = plan.inputs;
@@ -21,10 +28,8 @@ template <std::size_t nodeCount> constexpr void reindex(auto& plan, const std::a
         const auto previous = order[index];
         inverse[previous] = index;
         plan.nodes[index] = originalNodes[previous];
-        for (const auto& input : originalInputs) {
-            if (input.node == previous) {
-                plan.inputs[offset++] = {index, input.field};
-            }
+        for (auto input = begin[previous]; input < begin[previous + 1]; ++input) {
+            plan.inputs[offset++] = {index, originalInputs[input].field};
         }
     }
     for (auto& field : plan.fields) {
@@ -34,40 +39,72 @@ template <std::size_t nodeCount> constexpr void reindex(auto& plan, const std::a
     }
 }
 
-// Kahn's algorithm (docs/credits.md), emitting the complete ready set in name order at each level.
+// A residual consumer may simply be downstream of a cycle. Follow unsatisfied inputs to an actual repeated node.
+template <std::size_t nodeCount>
+constexpr Diagnostic cycle(const auto& plan, const std::array<std::uint32_t, nodeCount>& pending) {
+    std::array<std::uint32_t, nodeCount> blockedBy{};
+    blockedBy.fill(noIndex);
+    for (const auto& input : plan.inputs) {
+        const auto producer = dependency(plan, input.field);
+        if (producer != noIndex && pending[producer] != 0 && blockedBy[input.node] == noIndex) {
+            blockedBy[input.node] = input.field;
+        }
+    }
+    std::array<bool, nodeCount> visited{};
+    std::size_t node = 0;
+    while (pending[node] == 0) {
+        ++node;
+    }
+    while (!visited[node]) {
+        visited[node] = true;
+        node = dependency(plan, blockedBy[node]);
+    }
+    return {Problem::cycle, plan.nodes[node].name, plan.fields[blockedBy[node]].name};
+}
+
+// Kahn's algorithm (docs/credits.md). Link each producer's readers once, only during constant evaluation.
 constexpr Diagnostic orderNodes(auto& plan) {
     constexpr auto count = std::tuple_size_v<decltype(plan.nodes)>;
     std::array<std::uint32_t, count> order{};
     std::array<std::uint32_t, count> pending{};
-    std::size_t scheduled = 0;
-    for (const auto& input : plan.inputs) {
-        if (dependency(plan, input.field) != noIndex) {
+    std::array<std::uint32_t, count> firstReader{};
+    std::array<std::uint32_t, std::tuple_size_v<decltype(plan.inputs)>> nextReader{};
+    firstReader.fill(noIndex);
+    for (std::uint32_t index = 0; index < plan.inputs.size(); ++index) {
+        const auto& input = plan.inputs[index];
+        const auto producer = dependency(plan, input.field);
+        if (producer != noIndex) {
             ++pending[input.node];
+            nextReader[index] = firstReader[producer];
+            firstReader[producer] = index;
         }
     }
-    for (std::uint32_t level = 0; scheduled < count; ++level) {
-        const auto begin = scheduled;
-        for (std::uint32_t index = 0; index < count; ++index) {
-            if (pending[index] == 0) {
-                pending[index] = noIndex;
-                plan.nodes[index].level = level;
-                order[scheduled++] = index;
-            }
+    std::size_t ready = 0;
+    for (std::uint32_t index = 0; index < count; ++index) {
+        if (pending[index] == 0) {
+            order[ready++] = index;
         }
-        if (begin == scheduled) {
-            for (const auto& input : plan.inputs) {
-                const auto producer = dependency(plan, input.field);
-                if (producer != noIndex && pending[producer] != noIndex) {
-                    return {Problem::cycle, plan.nodes[input.node].name, plan.fields[input.field].name};
+    }
+    std::size_t begin = 0;
+    for (std::uint32_t level = 0; begin < ready; ++level) {
+        const auto end = ready;
+        // Indices still follow declaration names. Only independent nodes compete for order.
+        if (end - begin > 1) {
+            std::sort(order.begin() + begin, order.begin() + end);
+        }
+        for (; begin < end; ++begin) {
+            const auto producer = order[begin];
+            plan.nodes[producer].level = level;
+            for (auto input = firstReader[producer]; input != noIndex; input = nextReader[input]) {
+                const auto reader = plan.inputs[input].node;
+                if (--pending[reader] == 0) {
+                    order[ready++] = reader;
                 }
             }
         }
-        for (const auto& input : plan.inputs) {
-            const auto producer = dependency(plan, input.field);
-            if (producer != noIndex && pending[producer] == noIndex && plan.nodes[producer].level == level) {
-                --pending[input.node];
-            }
-        }
+    }
+    if (ready != count) {
+        return cycle(plan, pending);
     }
     reindex(plan, order);
     return {};
