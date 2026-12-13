@@ -7,6 +7,8 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <cstdio>
+#include <format>
+#include <string>
 
 namespace derivean::application::ui {
 
@@ -74,6 +76,15 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     attachTimeControlButton("jump-solar-day", {TimeAction::SolarDay});
     for (const auto& preset : orbit::desktopTimeJumpPresets) {
         attachTimeControlButton(preset.elementIdentifier, {TimeAction::Jump, preset.durationSeconds});
+    }
+    if (auto* panel = document_->GetElementById("surface-layer-buttons")) {
+        std::string buttons;
+        for (const auto& selector : orbitalOverlaySelectors) {
+            buttons +=
+                std::format(R"(<button id="{}" class="time-jump-button map-layer-button{}">{}</button>)",
+                            selector.elementIdentifier, selector.halfWidth ? " half-width" : "", selector.buttonLabel);
+        }
+        panel->SetInnerRML(buttons);
     }
     for (const auto& selector : orbitalOverlaySelectors) {
         attachOverlayModeButton(selector.elementIdentifier, selector.overlayMode);

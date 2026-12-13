@@ -82,6 +82,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "cell-area shows each surface cell in km². At depthMeters, material identifies the stock, "
             "density shows mass per owner volume (kg/m³) and specific-internal-energy shows energy per mass (J/kg). "
             "energy-deviation shows the signed difference from the material's reference specific energy (J/kg). "
+            "temperature (K, slice scale) and melt-fraction (mass percent on screen) sample dry silicate portions "
+            "at local pressure. Gray indicates no applicable reading. "
             "gravity shows radial acceleration magnitude (m/s²) and pressure shows hydrostatic pressure (Pa). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
@@ -112,6 +114,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "specificInternalEnergyJoulesPerKilogram. For known materials, specificEnergyDeviationJoulesPerKilogram "
             "is the signed difference from that material's initial mean (J/kg). "
             "Density is zero in empty space and unknown when unavailable. Neither has specific energy or deviation. "
+            "For a valid local dry silicate sample, volume.materialProfile.silicate reports temperatureKelvin, "
+            "meltMassFraction (0 to 1), solidusKelvin and liquidusKelvin at the sample pressure. "
             "When a radial reference exists, volume.hydrostatics gives "
             "enclosedMassKilograms, gravityMetersPerSecondSquared (magnitude), pressurePascals and "
             "referenceDensityKilogramsPerCubicMeter. Gravity persists in vacuum at and above the surface. "

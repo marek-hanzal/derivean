@@ -6,18 +6,25 @@
 
 namespace derivean::application::ui {
 
-inline constexpr std::array<OrbitalOverlaySelector, 11> orbitalOverlaySelectors = {{
-    {"overlay-natural-surface", engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface},
-    {"overlay-solar-irradiance", engine::camera::OrbitalDiagnosticOverlayMode::SolarIrradiance},
-    {"overlay-solar-energy", engine::camera::OrbitalDiagnosticOverlayMode::SolarEnergy},
-    {"overlay-cell-area", engine::camera::OrbitalDiagnosticOverlayMode::CellArea},
-    {"overlay-cell-volume", engine::camera::OrbitalDiagnosticOverlayMode::CellVolume},
-    {"overlay-material", engine::camera::OrbitalDiagnosticOverlayMode::Material},
-    {"overlay-density", engine::camera::OrbitalDiagnosticOverlayMode::Density},
-    {"overlay-specific-internal-energy", engine::camera::OrbitalDiagnosticOverlayMode::SpecificInternalEnergy},
-    {"overlay-energy-deviation", engine::camera::OrbitalDiagnosticOverlayMode::EnergyDeviation},
-    {"overlay-gravity", engine::camera::OrbitalDiagnosticOverlayMode::Gravity},
-    {"overlay-pressure", engine::camera::OrbitalDiagnosticOverlayMode::Pressure},
-}};
+// The same selectors populate the map panel, legend titles and MCP layer names.
+inline constexpr auto orbitalOverlaySelectors = [] {
+    using enum engine::camera::OrbitalDiagnosticOverlayMode;
+    return std::to_array<OrbitalOverlaySelector>({
+        {"overlay-natural-surface", NaturalSurface, "Reference sphere", ""},
+        {"overlay-solar-irradiance", SolarIrradiance, "Solar irradiance", "Unobstructed solar irradiance"},
+        {"overlay-solar-energy", SolarEnergy, "Solar energy · last step", "Unobstructed solar energy"},
+        {"overlay-cell-area", CellArea, "Cell area", "Surface cell area", true},
+        {"overlay-cell-volume", CellVolume, "Cell volume", "Grid cell volume", true},
+        {"overlay-material", Material, "Material", "Material", true},
+        {"overlay-density", Density, "Density", "Density (kg/m³)", true},
+        {"overlay-specific-internal-energy", SpecificInternalEnergy, "Specific internal energy",
+         "Specific internal energy (J/kg)"},
+        {"overlay-energy-deviation", EnergyDeviation, "Energy deviation", "Energy deviation from material reference"},
+        {"overlay-temperature", Temperature, "Temperature", "Silicate temperature · slice scale", true},
+        {"overlay-melt-fraction", MeltFraction, "Melt fraction", "Silicate melt fraction by mass", true},
+        {"overlay-gravity", Gravity, "Gravity", "Gravity", true},
+        {"overlay-pressure", Pressure, "Pressure", "Hydrostatic pressure", true},
+    });
+}();
 
 } // namespace derivean::application::ui

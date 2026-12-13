@@ -8,6 +8,7 @@ namespace derivean::render::world {
 struct PlanetSurfaceMapLayer {
     std::vector<double> values;
     std::vector<glm::vec4> colors;
+    bool hasUndefinedValues = false;
     double minimum = 0.0;
     double maximum = 0.0;
     double durationSeconds = 0.0; // Positive only for a field integrated over a confirmed interval.

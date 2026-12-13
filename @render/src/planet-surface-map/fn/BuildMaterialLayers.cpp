@@ -1,5 +1,6 @@
 #include "planet-surface-map/fn/BuildMaterialLayers.hpp"
 
+#include "planet-surface-map/constant/MaterialQuantities.hpp"
 #include "planet-surface-map/fn/SurfaceMapPalette.hpp"
 
 #include <algorithm>
@@ -49,13 +50,17 @@ void addMaterial(PlanetSurfaceMap& slice, const engine::MaterialReading& reading
     slice.material.colors.push_back(legend[index].color);
 }
 
-void colorQuantity(PlanetSurfaceMapLayer& layer, Mode mode, const PlanetSurfaceMap& slice) {
+void colorQuantity(PlanetSurfaceMap& slice, const MaterialQuantity& quantity) {
+    auto& layer = slice.*quantity.layer;
+    const auto mode = quantity.mode;
     layer.minimum = std::numeric_limits<double>::infinity();
     layer.maximum = -layer.minimum;
     for (double value : layer.values) {
         if (std::isfinite(value)) {
             layer.minimum = std::min(layer.minimum, value);
             layer.maximum = std::max(layer.maximum, value);
+        } else {
+            layer.hasUndefinedValues = true;
         }
     }
     if (!std::isfinite(layer.minimum)) {
@@ -67,7 +72,8 @@ void colorQuantity(PlanetSurfaceMapLayer& layer, Mode mode, const PlanetSurfaceM
         const double value = layer.values[cell];
         // An explicitly empty volume has zero density and no specific energy.
         if (!std::isfinite(value) || (mode == Mode::Density && value == 0.)) {
-            layer.colors.push_back(slice.material.colors[cell]);
+            // Metal orange would look like a thermal reading. Use one neutral key for uncovered samples.
+            layer.colors.push_back(quantity.requiresPressure ? undefinedSilicateColor : slice.material.colors[cell]);
         } else {
             layer.colors.emplace_back(surfaceMapColor((value - lower) / (upper - lower), mode), 1.f);
         }
@@ -79,9 +85,11 @@ void colorQuantity(PlanetSurfaceMapLayer& layer, Mode mode, const PlanetSurfaceM
 void buildMaterialLayers(PlanetSurfaceMap& slice, std::span<const engine::VolumeReading> readings) {
     slice.material.values.reserve(readings.size());
     slice.material.colors.reserve(readings.size());
-    slice.density.values.reserve(readings.size());
-    slice.specificInternalEnergy.values.reserve(readings.size());
-    slice.energyDeviation.values.reserve(readings.size());
+    for (const auto& quantity : materialQuantities) {
+        if (!quantity.requiresPressure || slice.hydrostatics) {
+            (slice.*quantity.layer).values.reserve(readings.size());
+        }
+    }
     constexpr double undefined = std::numeric_limits<double>::quiet_NaN();
     for (const auto& point : readings) {
         addMaterial(slice, point.material);
@@ -90,10 +98,20 @@ void buildMaterialLayers(PlanetSurfaceMap& slice, std::span<const engine::Volume
             point.material.specificInternalEnergyJoulesPerKilogram.value_or(undefined));
         slice.energyDeviation.values.push_back(
             point.material.specificEnergyDeviationJoulesPerKilogram.value_or(undefined));
+        if (slice.hydrostatics) {
+            const auto& sample = point.material.silicate;
+            slice.temperature.values.push_back(sample ? sample->temperatureKelvin : undefined);
+            slice.meltFraction.values.push_back(sample ? sample->meltMassFraction : undefined);
+            if (sample && !slice.meltingInterval) {
+                slice.meltingInterval = SilicateMeltingInterval{sample->solidusKelvin, sample->liquidusKelvin};
+            }
+        }
     }
-    colorQuantity(slice.density, Mode::Density, slice);
-    colorQuantity(slice.specificInternalEnergy, Mode::SpecificInternalEnergy, slice);
-    colorQuantity(slice.energyDeviation, Mode::EnergyDeviation, slice);
+    for (const auto& quantity : materialQuantities) {
+        if (!(slice.*quantity.layer).values.empty()) {
+            colorQuantity(slice, quantity);
+        }
+    }
 }
 
 } // namespace derivean::render::world
