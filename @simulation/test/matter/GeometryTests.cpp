@@ -36,6 +36,15 @@ int runMaterialGeometryTests() {
     }
     requireSimulationCondition(failures, !interiorsIntersect(simplex, translated),
                                "overlapping bounds can contain disjoint matter");
+    // Orthogonal support edges meet at their midpoints. No face separates the two tetrahedra.
+    const MaterialVolume lower{{Vector3Double{-1, 0, 0.5}, {1, 0, 0.5}, {0, -1, 0}, {0, 1, 0}}};
+    for (const double height : {std::nextafter(0.5, 0.0), 0.5, std::nextafter(0.5, 1.0)}) {
+        const MaterialVolume upper{{Vector3Double{0, -1, height}, {0, 1, height}, {-1, 0, 1}, {1, 0, 1}}};
+        requireSimulationCondition(failures, interiorsIntersect(lower, upper) == (height < 0.5),
+                                   "crossing edges separate exactly at contact");
+        requireSimulationCondition(failures, interiorsIntersect(upper, lower) == (height < 0.5),
+                                   "swapping bodies preserves edge contact");
+    }
     return failures;
 }
 } // namespace derivean::simulation::test

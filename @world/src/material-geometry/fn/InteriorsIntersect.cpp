@@ -1,63 +1,80 @@
+#include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-
 #include <algorithm>
-#include <limits>
 
 namespace derivean::world {
 namespace {
 
-// Project relative to a nearby corner. Treat roundoff in coplanar dot products as contact.
-bool separated(const MaterialVolume& first, const MaterialVolume& second, Vector3Double axis, Vector3Double origin) {
-    if (axis == Vector3Double{}) {
-        return false;
-    }
-    double magnitude = 0;
-    const auto interval = [&](const MaterialVolume& volume) {
-        double lower = std::numeric_limits<double>::infinity();
-        double upper = -lower;
-        for (const auto& corner : volume.cornersMeters) {
-            const auto displacement = subtractVectors(corner, origin);
-            const double coordinate = computeDotProduct(axis, displacement);
-            magnitude = std::max(magnitude, std::abs(axis.coordinateX * displacement.coordinateX) +
-                                                std::abs(axis.coordinateY * displacement.coordinateY) +
-                                                std::abs(axis.coordinateZ * displacement.coordinateZ));
-            lower = std::min(lower, coordinate);
-            upper = std::max(upper, coordinate);
+bool separatedByFace(const MaterialVolume& first, const MaterialVolume& second) {
+    const auto& corners = first.cornersMeters;
+    int interior = orientationSign({corners[0], corners[1]}, {corners[0], corners[2]}, {corners[0], corners[3]});
+    for (std::size_t start = 0; start < 4; ++start) {
+        // A shared opposite vertex is already on the interior side of this face.
+        if (std::ranges::find(second.cornersMeters, corners[(start + 3) % 4]) != second.cornersMeters.end()) {
+            interior = -interior;
+            continue;
         }
-        return std::pair{lower, upper};
-    };
-    const auto [firstLower, firstUpper] = interval(first);
-    const auto [secondLower, secondUpper] = interval(second);
-    const double tolerance = 16 * std::numeric_limits<double>::epsilon() * magnitude;
-    return firstUpper - secondLower <= tolerance || secondUpper - firstLower <= tolerance;
+        const auto origin = corners[start];
+        const auto next = corners[(start + 1) % 4];
+        const auto last = corners[(start + 2) % 4];
+        bool enters = false;
+        for (const auto& position : second.cornersMeters) {
+            if (position == origin || position == next || position == last) {
+                continue;
+            }
+            if (orientationSign({origin, next}, {origin, last}, {origin, position}) == interior) {
+                enters = true;
+                break;
+            }
+        }
+        if (!enters) {
+            return true;
+        }
+        interior = -interior;
+    }
+    return false;
 }
 
-std::array<Vector3Double, 6> edgeDirections(const MaterialVolume& volume) {
-    std::array<Vector3Double, 6> directions;
+std::array<DirectedSegment, 6> edges(const MaterialVolume& volume) {
+    std::array<DirectedSegment, 6> result;
     std::size_t next = 0;
     for (std::size_t start = 0; start < 3; ++start) {
         for (std::size_t end = start + 1; end < 4; ++end) {
-            directions[next++] = subtractVectors(volume.cornersMeters[end], volume.cornersMeters[start]);
+            result[next++] = {volume.cornersMeters[start], volume.cornersMeters[end]};
         }
     }
-    return directions;
+    return result;
 }
 
-} // namespace
-
-bool interiorsIntersect(const MaterialVolume& first, const MaterialVolume& second) {
-    // Convex polyhedra separate on a face normal or the common normal of two edges (credits.md).
-    for (const auto* volume : {&first, &second}) {
-        for (const auto& plane : volumePlanes(*volume)) {
-            if (separated(first, second, plane.inward, plane.origin)) {
-                return false;
+bool separatedAcrossEdges(const MaterialVolume& first, const MaterialVolume& second, const DirectedSegment& firstEdge,
+                          const DirectedSegment& secondEdge) {
+    // All cross-body differences must project in the same direction. If they all
+    // vanish, the edges are parallel and supply no separating axis.
+    int direction = 0;
+    for (const auto& from : first.cornersMeters) {
+        for (const auto& to : second.cornersMeters) {
+            const int sign = orientationSign(firstEdge, secondEdge, {from, to});
+            if (sign != 0) {
+                if (direction == -sign) {
+                    return false;
+                }
+                direction = sign;
             }
         }
     }
-    const auto secondEdges = edgeDirections(second);
-    for (const auto& firstEdge : edgeDirections(first)) {
+    return direction != 0;
+}
+} // namespace
+
+bool interiorsIntersect(const MaterialVolume& first, const MaterialVolume& second) {
+    // A separating support plane touches a face or a pair of edges (credits.md).
+    if (separatedByFace(first, second) || separatedByFace(second, first)) {
+        return false;
+    }
+    const auto secondEdges = edges(second);
+    for (const auto& firstEdge : edges(first)) {
         for (const auto& secondEdge : secondEdges) {
-            if (separated(first, second, computeCrossProduct(firstEdge, secondEdge), first.cornersMeters.front())) {
+            if (separatedAcrossEdges(first, second, firstEdge, secondEdge)) {
                 return false;
             }
         }

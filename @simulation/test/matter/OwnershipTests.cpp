@@ -38,6 +38,49 @@ void checkOwners(int& failures, const ControlPoints& points, world::Vector3Doubl
         requireSimulationNear(failures, "1 cm cube around interior point", box.occupiedCubicMeters, 1e-6, 1e-18, "m3");
     }
 }
+
+void checkContact(int& failures, double lowerTop, double upperBottom) {
+    auto layers = separatedLayers(true);
+    for (auto& layer : layers) {
+        const bool lower = layer.momentumKilogramMetersPerSecond.coordinateZ < 0;
+        for (auto& corner : layer.extent.cornersMeters) {
+            if (corner.coordinateZ == 0.5) {
+                corner.coordinateZ = lower ? lowerTop : upperBottom;
+            }
+        }
+    }
+
+    for (const double spacing : {0.27, 0.5, 2.0}) {
+        auto layout = controlLayout;
+        layout.cellWidthMeters = spacing;
+        world::MatterView current;
+        const auto initial = commitMatter(current, separatedLayers(), layout);
+        requireSimulationCondition(failures, initial.has_value(), "valid state before contact test");
+        for (int order = 0; order < 2; ++order) {
+            const auto previous = current;
+            const auto accepted = commitMatter(current, layers, layout);
+            if (upperBottom < lowerTop) {
+                requireSimulationCondition(failures, !accepted && accepted.error() == "material interiors overlap",
+                                           "even a one-step positive overlap must fail in either order");
+                requireSimulationCondition(failures, current == previous, "overlap rejection keeps the previous view");
+            } else if (!accepted) {
+                requireSimulationCondition(failures, false, accepted.error().c_str());
+            } else {
+                const auto surface = readSection(current, {{0, 0, upperBottom}, {1, 0, 0}, {0, 1, 0}, true}).value();
+                double area = 0;
+                for (const auto& patch : surface.patches) {
+                    area += patch.areaSquareMeters;
+                }
+                requireSimulationNear(failures, "upper layer inward section", area, 1, 1e-13, "m2");
+                const auto reading = readPosition(current, {0.25, 0.25, upperBottom}).value();
+                requireSimulationCondition(
+                    failures, reading.material && reading.material->velocityMetersPerSecond.coordinateZ > 0,
+                    "upper layer owns its base");
+            }
+            std::ranges::reverse(layers);
+        }
+    }
+}
 } // namespace
 
 int runOwnershipTests() {
@@ -51,6 +94,10 @@ int runOwnershipTests() {
     }
     checkOwners(failures, points, {-0.024720000000000013, 0.17304, 0.0618});
     checkOwners(failures, inclinedLayer(), {0.25, 0.25, 0.36250000000000004});
+    checkContact(failures, 0.3, 0.3);
+    checkContact(failures, 0.3, 0.1 + 0.2);
+    checkContact(failures, 0.1 + 0.2, 0.3);
+    checkContact(failures, 0.5, std::nextafter(0.5, 0.0));
     return failures;
 }
 } // namespace derivean::simulation::test

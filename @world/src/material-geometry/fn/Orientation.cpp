@@ -1,3 +1,4 @@
+#include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
 #include <boost/multiprecision/cpp_int.hpp>
@@ -29,25 +30,26 @@ ExactVector relativePosition(Vector3Double point, Vector3Double origin, int mini
             exact(point.coordinateZ) - exact(origin.coordinateZ)};
 }
 
-// All four points are binary64 values. Scaling them by one common power of two preserves
+// All endpoints are binary64 values. Scaling them by one common power of two preserves
 // the sign of the determinant, even for adjacent or subnormal coordinates.
-int exactSide(Vector3Double origin, Vector3Double second, Vector3Double third, Vector3Double position) {
+int exactSign(const DirectedSegment& first, const DirectedSegment& second, const DirectedSegment& displacement,
+              bool assignContact) {
     int minimumExponent = std::numeric_limits<int>::max();
-    for (const auto& point : {origin, second, third, position}) {
+    for (const auto& point : {first[0], first[1], second[0], second[1], displacement[0], displacement[1]}) {
         for (const auto coordinate : {point.coordinateX, point.coordinateY, point.coordinateZ}) {
             if (coordinate != 0) {
                 minimumExponent = std::min(minimumExponent, exponentOf(coordinate));
             }
         }
     }
-    const auto firstEdge = relativePosition(second, origin, minimumExponent);
-    const auto secondEdge = relativePosition(third, origin, minimumExponent);
-    const auto offset = relativePosition(position, origin, minimumExponent);
+    const auto firstEdge = relativePosition(first[1], first[0], minimumExponent);
+    const auto secondEdge = relativePosition(second[1], second[0], minimumExponent);
+    const auto offset = relativePosition(displacement[1], displacement[0], minimumExponent);
     const ExactVector normal{firstEdge[1] * secondEdge[2] - firstEdge[2] * secondEdge[1],
                              firstEdge[2] * secondEdge[0] - firstEdge[0] * secondEdge[2],
                              firstEdge[0] * secondEdge[1] - firstEdge[1] * secondEdge[0]};
     const Integer determinant = normal[0] * offset[0] + normal[1] * offset[1] + normal[2] * offset[2];
-    if (determinant != 0) {
+    if (determinant != 0 || !assignContact) {
         return determinant.sign();
     }
     // Exact contact is owned by an infinitesimal step toward +X, then +Y, then +Z.
@@ -63,20 +65,34 @@ double largestComponent(Vector3Double vector) {
     return std::max({std::abs(vector.coordinateX), std::abs(vector.coordinateY), std::abs(vector.coordinateZ)});
 }
 
-int side(Vector3Double origin, Vector3Double second, Vector3Double third, Vector3Double position) {
-    const auto firstEdge = subtractVectors(second, origin);
-    const auto secondEdge = subtractVectors(third, origin);
-    const auto offset = subtractVectors(position, origin);
+int filteredSign(const DirectedSegment& first, const DirectedSegment& second, const DirectedSegment& displacement,
+                 bool assignContact) {
+    const auto firstEdge = subtractVectors(first[1], first[0]);
+    const auto secondEdge = subtractVectors(second[1], second[0]);
+    const auto offset = subtractVectors(displacement[1], displacement[0]);
     const auto value = computeDotProduct(computeCrossProduct(firstEdge, secondEdge), offset);
     // Filter only unambiguous signs. The six triple products are each bounded by the
     // product of the three maximum components. See docs/matter.md and credits.md.
-    const double scale = largestComponent(firstEdge) * largestComponent(secondEdge) * largestComponent(offset);
-    if (std::isnormal(scale) && std::abs(value) > 64 * std::numeric_limits<double>::epsilon() * scale) {
+    const double product = largestComponent(firstEdge) * largestComponent(secondEdge);
+    const double scale = product * largestComponent(offset);
+    if (std::isnormal(product) && std::isnormal(scale) &&
+        std::abs(value) > 64 * std::numeric_limits<double>::epsilon() * scale) {
         return value > 0 ? 1 : -1;
     }
-    return exactSide(origin, second, third, position);
+    return exactSign(first, second, displacement, assignContact);
+}
+
+int side(Vector3Double origin, Vector3Double second, Vector3Double third, Vector3Double position) {
+    return filteredSign({origin, second}, {origin, third}, {origin, position}, true);
 }
 } // namespace
+
+int orientationSign(const DirectedSegment& first, const DirectedSegment& second, const DirectedSegment& displacement) {
+    if (displacement[0] == displacement[1]) {
+        return 0;
+    }
+    return filteredSign(first, second, displacement, false);
+}
 
 bool containsPosition(const MaterialVolume& volume, Vector3Double position) {
     const auto& corners = volume.cornersMeters;
