@@ -1,6 +1,7 @@
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "regional-surface-geometry/fn/AppendRegionalSurfaceBatches.hpp"
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
 #include "regional-surface-walls/fn/SplitRegionalSurfaceWalls.hpp"
@@ -122,8 +123,8 @@ void appendBorderWalls(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const
     appendSide(southCoarseEdge, {0, cellsPerSide}, {1, 0}, {0, 1}, cellsPerSide * (cellsPerSide - 1), 1);
 }
 
-void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, const PlanetarySurfaceRelief& relief,
-                          const SurfaceExplorer& explorer, double radiusMeters) {
+SurfaceChunkSampling planChunk(glm::vec4 chunk, const PlanetarySurfaceRelief& relief, const SurfaceExplorer& explorer,
+                               double radiusMeters) {
     const double spacing = static_cast<double>(chunk.z) / cellsPerSide;
     const auto origin = glm::dvec2(chunk.x, chunk.y);
     const auto corner = [&](double east, double south) {
@@ -139,16 +140,12 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, co
     const auto locateCell = [&](::derivean::world::Vector3Double direction) {
         return ::derivean::world::locateSurfaceCell(*relief.grid, direction);
     };
-    const auto appendColumn = [&](std::uint32_t cell, SurfaceVoxelColumn column) {
-        appendUniformChunk(geometry, chunk, {column, readPlanetaryCellTemperatureKelvin(relief, cell)});
-    };
     auto commonCell = relief.grid->totalCellCount;
     if (relief.terrain && relief.terrain->base.panelWidth == relief.grid->panelWidth) {
         if (const auto range = ::derivean::world::terrainHeightRange(*relief.terrain, corners, commonCell)) {
             const auto column = makeSurfaceVoxelColumn(range->minimumHeightMeters);
             if (column == makeSurfaceVoxelColumn(range->maximumHeightMeters)) {
-                appendColumn(commonCell, column);
-                return;
+                return {chunk, commonCell, column};
             }
         }
     } else {
@@ -156,11 +153,23 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, co
         if (first == locateCell(corners[1]) && first == locateCell(corners[2]) && first == locateCell(corners[3])) {
             commonCell = first;
             if (!relief.terrain) {
-                appendColumn(first, relief.cellColumns.at(first));
-                return;
+                return {chunk, first, relief.cellColumns.at(first)};
             }
         }
     }
+
+    return {chunk, commonCell, {}};
+}
+
+void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, const SurfaceChunkSampling& sampling,
+                          const PlanetarySurfaceRelief& relief, const SurfaceExplorer& explorer, double radiusMeters) {
+    const auto& [chunk, commonCell, uniformColumn] = sampling;
+    if (uniformColumn) {
+        appendUniformChunk(geometry, chunk, {*uniformColumn, readPlanetaryCellTemperatureKelvin(relief, commonCell)});
+        return;
+    }
+    const double spacing = static_cast<double>(chunk.z) / cellsPerSide;
+    const auto origin = glm::dvec2(chunk.x, chunk.y);
 
     // One convex grid cell still fixes the temperature when the bed or rifts vary.
     // When the temperature field is absent, terrainColumn already performs the only lookup needed.
@@ -168,7 +177,9 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, co
         commonCell == relief.grid->totalCellCount && (!relief.terrain || !relief.cellSurfaceTemperaturesKelvin.empty());
     const auto readSurfaceCell = [&](glm::dvec2 center) {
         const auto direction = chartDirection(explorer, origin + center * spacing, radiusMeters);
-        const auto cellIndex = locateSample ? locateCell({direction.x, direction.y, direction.z}) : commonCell;
+        const auto cellIndex =
+            locateSample ? ::derivean::world::locateSurfaceCell(*relief.grid, {direction.x, direction.y, direction.z})
+                         : commonCell;
         return SampledSurfaceCell{
             .column =
                 relief.terrain ? readPlanetarySurfaceVoxelColumn(relief, direction) : relief.cellColumns.at(cellIndex),
@@ -193,13 +204,8 @@ void appendPlanetaryChunk(RegionalSurfaceGeometry& geometry, glm::vec4 chunk, co
 void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfaceUniforms& uniforms,
                                   std::span<const glm::vec4> chunks, const SurfaceExplorer& explorer,
                                   double radiusMeters, const SurfaceRelief* relief) {
-    geometry.drawWords.clear();
-    geometry.transitionRoofScratch.clear();
-    geometry.mixedRoofScratch.clear();
-    geometry.gapScratch.clear();
-    geometry.wallScratch.clear();
+    clearRegionalSurfaceBatch(geometry);
     geometry.drawWords.reserve(chunks.size() * surfaceChunkDrawWords);
-    geometry.chunkCount = geometry.transitionChunkCount = geometry.mixedChunkCount = 0U;
 
     const PlanetarySurfaceRelief* planetary =
         relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)
@@ -219,21 +225,21 @@ void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfa
             appendUniformChunk(geometry, chunk, cell);
         }
     } else {
-        for (const auto chunk : chunks) {
-            appendPlanetaryChunk(geometry, chunk, *planetary, explorer, radiusMeters);
-        }
+        appendRegionalSurfaceBatches(
+            geometry, chunks, planetary->terrain != nullptr,
+            [&](glm::vec4 chunk) {
+                return planChunk(chunk, *planetary, explorer, radiusMeters);
+            },
+            [&](RegionalSurfaceGeometry& batch, const SurfaceChunkSampling& sampling) {
+                appendPlanetaryChunk(batch, sampling, *planetary, explorer, radiusMeters);
+            });
     }
 
-    const auto appendRecords = [&](const std::vector<glm::vec4>& records) {
-        const auto offset = static_cast<std::uint32_t>(geometry.drawWords.size());
-        geometry.drawWords.insert(geometry.drawWords.end(), records.begin(), records.end());
-        return offset;
-    };
-    uniforms.regionalGeometry.w = appendRecords(geometry.transitionRoofScratch);
-    uniforms.regionalGeometry.z = appendRecords(geometry.mixedRoofScratch);
-    uniforms.gapOffset = appendRecords(geometry.gapScratch);
+    uniforms.regionalGeometry.w = appendRegionalSurfaceRecords(geometry.drawWords, geometry.transitionRoofScratch);
+    uniforms.regionalGeometry.z = appendRegionalSurfaceRecords(geometry.drawWords, geometry.mixedRoofScratch);
+    uniforms.gapOffset = appendRegionalSurfaceRecords(geometry.drawWords, geometry.gapScratch);
     splitRegionalSurfaceWalls(geometry);
-    uniforms.regionalGeometry.x = appendRecords(geometry.wallScratch);
+    uniforms.regionalGeometry.x = appendRegionalSurfaceRecords(geometry.drawWords, geometry.wallScratch);
     geometry.gapCount = static_cast<std::uint32_t>(geometry.gapScratch.size() / surfaceGapDrawWords);
     geometry.wallCount = static_cast<std::uint32_t>(geometry.wallScratch.size() / surfaceWallDrawWords);
 }
