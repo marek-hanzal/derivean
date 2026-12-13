@@ -3,10 +3,11 @@
 import math
 
 from verify_planet_material_mcp import (BASAL_DENSITY, BASAL_PLANE, BASAL_RADIUS_METERS, BOTTOM_SILICATE_PLANE,
-                                        DENSITY, DEVIATION_FIELD, MAXIMUM_HEIGHT_METERS, SILICATE_CUTS_METERS,
+                                        DENSITY, DEVIATION_FIELD, MAXIMUM_HEIGHT_METERS,
                                         TOP_SILICATE_PLANE, balance_counts, sector_volume, signed_count,
                                         verify_hydrostatics, verify_material_profile, verify_voxel_material)
 from verify_silicate_strength import verify_strength
+from verify_terrain_evolution import touches_moving_cut, verify_owner_transition, verify_terrain
 
 ORIGIN = {"epochSeconds": 0, "localSeconds": 0}
 
@@ -101,6 +102,7 @@ def verify_mantle_flow(cell):
 def verify_cell_profiles(cell, depth, probe=None):
     volume = cell["volume"]
     assert volume["depthMeters"] == depth, (volume["depthMeters"], depth)
+    verify_terrain(cell, probe)
     verify_material_profile(volume, cell["areaSquareMeters"], initial=cell["observedClock"] == ORIGIN)
     verify_hydrostatics(volume["hydrostatics"], depth)
     verify_strength(volume, probe)
@@ -124,7 +126,7 @@ def verify_stock_change(before, after):
     """Check mass across snapshots, including two partial steps recomputed from one opening."""
     first, last = (cell["volume"] for cell in (before, after))
     initial, current = (volume["materialProfile"] for volume in (first, last))
-    # A probe crossed by the moving base can switch between two different silicate stocks.
+    # A moving base, surface or cavity can change the owner of the same point.
     if initial["ownerAddress"] != current["ownerAddress"] or not initial["portions"]:
         return
     original, final = (balance_counts(profile["portions"][0])[0] for profile in (initial, current))
@@ -150,6 +152,8 @@ def verify_stock_change(before, after):
 def verify_inventory_evolution(before, after):
     """Keep immutable geometry, metal energy and every stationary mass bit across snapshots."""
     assert before["cellIndex"] == after["cellIndex"] and before["areaSquareMeters"] == after["areaSquareMeters"]
+    verify_terrain(before)
+    verify_terrain(after)
     verify_stock_change(before, after)
     first, last = (cell["volume"] for cell in (before, after))
     depth = first["depthMeters"]
@@ -173,20 +177,12 @@ def verify_inventory_evolution(before, after):
             return dict(value, exactBalance=(mass, *momentum), internalEnergyJoules=None)
         return {key: None if key in thermal_fields else fixed(item) for key, item in value.items()}
 
-    # The grid intersection stays fixed. Material shares and contacts can move through the metric cube.
-    crosses = first["materialProfile"]["ownerAddress"] != last["materialProfile"]["ownerAddress"]
-    reach = math.sqrt(3) * first["voxel"]["edgeMeters"] / 2
-    columns = {(part["address"]["block"], *part["address"]["root"][:2]) for part in first["voxel"]["parts"]}
-    # A seam probe may touch another column with different displacements.
-    touches = crosses or any(abs(depth - cut + shift) <= reach
-                             for volume in (first, last)
-                             for cut, shift in zip((0, SILICATE_CUTS_METERS[-1]), interfaces(volume), strict=True))
-    if len(columns) > 1 and min(abs(depth), abs(depth - SILICATE_CUTS_METERS[-1])) <= MAXIMUM_HEIGHT_METERS + reach:
-        touches = True
+    crosses = verify_owner_transition(first, last)
+    touches = crosses or touches_moving_cut(first) or touches_moving_cut(last)
 
     def stable(volume):
         changing = ("mantleFlow", "relief", "surfaceHeightMeters", "silicateStrength",
-                    "shellThicknessMeters", "faults", "plates")
+                    "shellThicknessMeters", "faults", "plates", "terrain")
         result = {key: value for key, value in volume.items() if key not in changing}
         profile = result["materialProfile"].copy()
         voxel = result["voxel"].copy()
@@ -200,8 +196,11 @@ def verify_inventory_evolution(before, after):
                 del voxel[field]
             # An exposed or buried portion can enter or leave the cube, but retained owners keep their identity.
             other = last if volume is first else first
-            retained = {stock["identifier"] for stock in other["voxel"]["ownerStocks"]}
-            voxel["ownerStocks"] = [stock for stock in voxel["ownerStocks"] if stock["identifier"] in retained]
+            remaining = other["voxel"]["ownerStocks"]
+            identifiers = {stock["identifier"] for stock in remaining}
+            owners = [stock["owner"] for stock in remaining]
+            voxel["ownerStocks"] = [stock for stock in voxel["ownerStocks"]
+                                    if stock["identifier"] in identifiers or stock["owner"] in owners]
         else:
             # Both mobile stocks may round their projected mass differently after transport.
             voxel["shares"] = [dict(share, projectedMassKilograms=None)
