@@ -1,11 +1,9 @@
-"""Check the reference sphere, unassigned inventory and private metric voxel probes."""
+"""Check the spherical shells, transition, central block and private metric voxel probes."""
 
 import math
 
-
-def require_match(quantity, actual, expected):
-    # Covers summation over surface polygons and roundoff in spherical volumes.
-    assert math.isclose(actual, expected, rel_tol=1e-11), (quantity, actual, expected)
+from verify_planet_material_mcp import (CORE_DEPTH_METERS, require_match, verify_material_profile,
+                                        verify_voxel_material)
 
 
 def verify_grid_geometry(state):
@@ -13,7 +11,7 @@ def verify_grid_geometry(state):
     assert math.isfinite(radius) and radius > 0
     area = 4 * math.pi * radius**2
     require_match("sphere area", state["totalSurfaceAreaSquareMeters"], area)
-    assert state["outerRadiusMeters"] > radius
+    assert state["outerRadiusMeters"] == 1.25 * radius
     assert state["panelWidth"] == 42 and state["cellCount"] == 6 * state["panelWidth"]**2
 
 
@@ -30,14 +28,7 @@ def verify_intersection(voxel, edge):
     shares = voxel["shares"]
     require_match("material coverage", math.fsum(s["volumeFraction"] for s in shares)
                   + voxel["outsideCubicMeters"] / edge**3, 1)
-    assert voxel["centerMaterial"]["state"] == "unavailable"
-    assert not voxel.get("ownerStocks") and not voxel.get("contacts")
-    for share in shares:
-        assert share["state"] == "unavailable" and not share.get("owners")
-        assert "projectedMassKilograms" not in share and "projectedInternalEnergyJoules" not in share
-    for field in ("centerSpecificInternalEnergyJoulesPerKilogram", "minimumSpecificInternalEnergyJoulesPerKilogram",
-                  "maximumSpecificInternalEnergyJoulesPerKilogram"):
-        assert voxel.get(field) is None
+    verify_voxel_material(voxel)
 
 
 def verify_volume_round_trip(located, indexed):
@@ -62,12 +53,17 @@ def verify_volume_slices(client, state):
     initial = state["view"]
     verify_intersection(state["player"]["footVoxel"], 0.125)
     cell_index = state["probedCell"]["gridCellIndex"]
-    for depth in (top, top / 2, 0.0, 100.0, radius):
-        view = client.call("game_set_view", {"layer": "cell-volume", "depthMeters": depth})
+    for layer, depth in (("cell-volume", top), ("cell-volume", top / 2), ("material", -0.125),
+                         ("density", 0.0), ("specific-internal-energy", 0.125), ("cell-volume", 100.0),
+                         ("density", radius / 4), ("material", 2_000_000), ("density", CORE_DEPTH_METERS - 0.125),
+                         ("material", CORE_DEPTH_METERS), ("density", CORE_DEPTH_METERS + 0.125),
+                         ("specific-internal-energy", radius - 1_000_000), ("cell-volume", radius)):
+        view = client.call("game_set_view", {"layer": layer, "depthMeters": depth})
         current = client.call("game_get_state")
-        assert view == current["view"] and view["depthMeters"] == depth
+        assert view == current["view"] and view["depthMeters"] == depth and view["layer"] == layer
         probe = current["probedCell"]
         cell = client.call("game_get_planet_cell", {"cellIndex": cell_index})
+        assert current["worldRunIdentifier"] == cell["worldRunIdentifier"] == state["worldRunIdentifier"]
         assert current["snapshotRevision"] == cell["snapshotRevision"] == state["snapshotRevision"]
         assert current["elapsedClock"] == cell["observedClock"] == state["elapsedClock"]
         volume = cell["volume"]
@@ -83,7 +79,17 @@ def verify_volume_slices(client, state):
             for part in voxel["parts"]:
                 # Geographic projection rounds the centre position by a few nanometres.
                 assert math.isclose(part["volumeCubicMeters"] / 0.125**3, 0.5, abs_tol=4e-8)
-        assert probe["materialProfile"] == volume["materialProfile"] == {"state": "unavailable"}
+        assert probe["materialProfile"] == volume["materialProfile"]
+        verify_material_profile(volume)
+        if depth in (0, CORE_DEPTH_METERS):
+            materials = {stock["material"] for stock in voxel["ownerStocks"]}
+            assert materials == ({"silicate"} if depth == 0 else {"metal", "silicate"})
+            assert len(voxel["contacts"]) == 1 and voxel["contacts"][0]["areaSquareMeters"] > 0
+        if depth == radius:
+            assert volume["address"]["block"] == 6 and len(voxel["ownerStocks"]) == 8
+            assert len(voxel["contacts"]) == 12
+            another_ray = client.call("game_get_planet_cell", {"cellIndex": state["cellCount"] - 1})
+            assert another_ray["volume"]["materialProfile"] == volume["materialProfile"]
         faces = volume["faceParts"]
         assert len(faces) == len({face["side"] for face in faces}) == 6
         assert all(face["areaSquareMeters"] > 0 for face in faces)
@@ -102,7 +108,9 @@ def verify_volume_slices(client, state):
     refined = dict(location, horizontalRefinements=3, depthRefinements=2)
     detail = client.call("game_get_planet_cell", refined)["volume"]
     assert detail["address"]["horizontalLevel"] == 3 and detail["address"]["depthLevel"] == 2
-    assert detail["materialProfile"] == original["materialProfile"] == {"state": "unavailable"}
+    verify_material_profile(original)
+    verify_material_profile(detail)
+    assert detail["materialProfile"] == dict(original["materialProfile"], scope="containing-volume")
     assert 0 < detail["volumeCubicMeters"] < original["volumeCubicMeters"]
     assert client.call("game_get_planet_cell", location)["volume"] == original
     assert client.call("game_get_planet_cell", refined)["volume"] == detail

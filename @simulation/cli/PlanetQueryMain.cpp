@@ -24,7 +24,9 @@ constexpr std::string_view usage = R"(derivean-simulation [--seed 42] [--at 2s -
 Defaults to seed 42, cell 0 at the surface and time zero.
 A checkpoint supplies the seed and starting time. Omit --at to inspect that instant.
 Save writes the final confirmed planet after all requested operations succeed.
-Depth is positive inward and negative above the surface.
+Depth is positive inward and negative above the surface. The outer interval owns each internal spherical boundary.
+volume.materialProfile reports owner portions, density in kg/m³ and point specific internal energy in J/kg.
+Empty has zero density and no specific energy. Unavailable has neither.
 Supply increasing absolute times in decimal seconds. Each produces one JSON line.
 )";
 

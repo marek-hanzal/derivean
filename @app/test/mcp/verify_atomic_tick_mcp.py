@@ -4,6 +4,7 @@ import sys
 import time
 
 from mcp_client import discover, open_game
+from verify_planet_material_mcp import verify_material_profile
 
 GEOMETRY = ("planetRadiusMeters", "outerRadiusMeters", "panelWidth", "cellCount", "totalSurfaceAreaSquareMeters")
 SITE = {"cellIndex": 2681, "depthMeters": 750}
@@ -76,7 +77,7 @@ def verify_atomic_ticks(binary):
         client.call("game_set_view", {"projection": "flat"})
         previous = client.call("game_set_running", {"running": False})
         initial = client.call("game_get_planet_cell", SITE)["volume"]
-        assert initial["materialProfile"] == {"state": "unavailable"}
+        verify_material_profile(initial)
         assert previous["acceptedTicks"] == previous["completedTicks"] == 0
         for invalid in (0, -1, 1e-11, True, "4"):
             client.call("game_step", {"seconds": invalid}, expect_error=True)

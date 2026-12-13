@@ -1,16 +1,26 @@
 """Restart the same snapshot with a different cache limit and compare independent continuations."""
 
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
 from mcp_client import discover, open_game
+from verify_planet_material_mcp import CORE_DEPTH_METERS, RADIUS_METERS, verify_material_profile
 
 SITES = (dict(cellIndex=2681, depthMeters=750),
          dict(latitudeDegrees=13, longitudeDegrees=45, depthMeters=0, voxelEdgeMeters=0.25,
-              voxelYawDegrees=13, voxelPitchDegrees=-21, voxelRollDegrees=40))
+              voxelYawDegrees=13, voxelPitchDegrees=-21, voxelRollDegrees=40),
+         dict(cellIndex=2681, depthMeters=-RADIUS_METERS / 4),
+         dict(cellIndex=2681, depthMeters=-0.125),
+         dict(cellIndex=2681, depthMeters=0),
+         dict(cellIndex=2681, depthMeters=0.125),
+         dict(cellIndex=2681, depthMeters=2_000_000),
+         dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS),
+         dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS + 0.125),
+         dict(cellIndex=2681, depthMeters=RADIUS_METERS))
 
 
 def identify(state):
@@ -32,22 +42,45 @@ def save(client, state):
     for field in identity:
         client.call("game_save_checkpoint", {**identity, field: identity[field] + 1}, expect_error=True)
     result = client.call("game_save_checkpoint", identity)
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 60
     while result["checkpoint"]["writing"]:
         assert time.monotonic() < deadline
         time.sleep(0.01)
         result = client.call("game_get_state")
     checkpoint = result["checkpoint"]
     assert not checkpoint["error"] and identify(checkpoint) == identity, checkpoint
-    # An unassigned world has geometry and a continuation, without any planes of stock.
-    assert checkpoint["memoryOnlyBlocks"] == checkpoint["storedBlocks"] == checkpoint["cachedBlocks"] == 0
+    previous = state["checkpoint"]
+    assert checkpoint["memoryOnlyBlocks"] == 0
+    assert checkpoint["storedBlocks"] == previous["memoryOnlyBlocks"] + previous["storedBlocks"]
+    assert 0 < checkpoint["cachedBlocks"] <= checkpoint["residentLimit"] < checkpoint["storedBlocks"]
     compare(state, result)
 
 
 def probe(client, site):
     volume = client.call("game_get_planet_cell", site)["volume"]
-    assert volume["materialProfile"] == {"state": "unavailable"}
+    verify_material_profile(volume)
     return volume
+
+
+def verify_read_failure(client, path, state):
+    # Corrupt only the private test file. Restore the same inode so the pinned reader can retry.
+    backup = path.with_suffix(".backup")
+    shutil.copyfile(path, backup)
+    try:
+        with path.open("r+b") as checkpoint:
+            checkpoint.truncate(1024)
+        depth = CORE_DEPTH_METERS + 0.125
+        client.call("game_get_planet_cell", {"cellIndex": 0, "depthMeters": depth}, expect_error=True)
+        client.call("game_set_view", {"layer": "density", "depthMeters": depth}, expect_error=True)
+        current = client.call("game_get_state")
+        assert current["probeError"] and "probedCell" not in current
+        assert identify(current) == identify(state) and current["elapsedClock"] == state["elapsedClock"]
+        assert current["view"] == state["view"] and current["checkpoint"]["memoryOnlyBlocks"] == 0
+    finally:
+        shutil.copyfile(backup, path)
+        backup.unlink()
+    compare(state, client.call("game_get_state"))
+    probe(client, {"cellIndex": 0, "depthMeters": depth})
 
 
 def verify_restart(binary, path, seed, duration):
@@ -70,6 +103,18 @@ def verify_restart(binary, path, seed, duration):
         assert not state["running"] and state["checkpoint"]["residentLimit"] == 1
         for site, reading in reversed(list(zip(SITES, readings, strict=True))):
             assert probe(restored, site) == reading
+        for depth in (0.125, CORE_DEPTH_METERS + 0.125, RADIUS_METERS):
+            restored.call("game_set_view", {"layer": "density", "depthMeters": depth})
+            current = restored.call("game_get_state")
+            assert identify(current) == identify(state) and current["elapsedClock"] == state["elapsedClock"]
+            sample = current["probedCell"]
+            volume = probe(restored, {"cellIndex": sample["gridCellIndex"]})
+            assert sample["volumeDepthMeters"] == volume["depthMeters"] == depth
+            assert sample["materialProfile"] == volume["materialProfile"]
+        restored.call("game_set_view", state["view"])
+        cache = restored.call("game_get_state")["checkpoint"]
+        assert cache["cachedBlocks"] == 1 and cache["blockReads"] > state["checkpoint"]["blockReads"]
+        assert cache["evictions"] > state["checkpoint"]["evictions"]
         actual = restored.step(duration)
         compare(expected, actual)
         save(restored, actual)
@@ -83,11 +128,14 @@ def verify_restart(binary, path, seed, duration):
         assert not state["checkpoint"]["canSave"]
         reopened.call("game_save_checkpoint", identify(state), expect_error=True)
 
-    # Reject damage at load even when the file contains no material planes to read later.
-    damaged = path.with_suffix(".truncated")
-    damaged.write_bytes(path.read_bytes()[:-1])
-    failure = subprocess.run([binary, "--mcp", "--headless", "--load-checkpoint", damaged],
-                             capture_output=True, timeout=15)
+        if sys.platform != "win32":  # Windows prevents writes to an open checkpoint.
+            verify_read_failure(reopened, path, state)
+
+    # Truncate just the footer after closing the reader, without buffering a planet in Python.
+    with path.open("r+b") as checkpoint:
+        checkpoint.truncate(path.stat().st_size - 1)
+    failure = subprocess.run([binary, "--mcp", "--headless", "--load-checkpoint", path],
+                             capture_output=True, timeout=60)
     assert failure.returncode == 1 and b"checkpoint" in failure.stderr.lower(), failure
     print(f"Seed {seed}, save at {duration} s, cold restart and continuation to {2 * duration} s agree")
 
