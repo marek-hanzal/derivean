@@ -3,6 +3,7 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
+#include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "world-vector/fn/GeographicTangents.hpp"
 
@@ -23,6 +24,9 @@ SurfaceExplorer placeSurfaceExplorer(glm::dvec3 unitDirection) noexcept {
 
 SurfaceExplorer relocateSurfaceExplorer(const SurfaceExplorer& current, glm::dvec3 unitDirection,
                                         double radiusMeters) noexcept {
+    if (current.terrainChartYawOffsetRadians) {
+        return relocateOnTerrainChart(current, unitDirection, radiusMeters);
+    }
     const double up = glm::dot(unitDirection, current.up);
     if (up > 0.0) {
         const auto chartMeters = (radiusMeters / up) * glm::dvec2(glm::dot(unitDirection, current.east),

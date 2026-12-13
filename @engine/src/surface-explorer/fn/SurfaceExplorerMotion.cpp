@@ -1,5 +1,6 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
+#include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
@@ -25,7 +26,10 @@ namespace {
     return glm::normalize(glm::dvec3{1.0, 0.0, 0.0} - up.x * up);
 }
 
-bool reanchorSurfaceExplorer(SurfaceExplorer& explorer, double radiusMeters) noexcept {
+bool reanchorSurfaceExplorer(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief) noexcept {
+    if (explorer.terrainChartYawOffsetRadians || hasDetailedTerrain(relief)) {
+        return alignTerrainChart(explorer, radiusMeters);
+    }
     if (glm::length(explorer.chartMeters) < reanchorDistanceMeters) {
         return false;
     }
@@ -47,10 +51,34 @@ bool reanchorSurfaceExplorer(SurfaceExplorer& explorer, double radiusMeters) noe
     return true;
 }
 
+bool acceptSurfaceStep(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief,
+                       const SurfacePlayerCollisionResult& resolved) noexcept {
+    auto candidate = explorer;
+    candidate.chartMeters = {resolved.feetMeters.x, resolved.feetMeters.z};
+    candidate.radialVelocityMetersPerSecond = resolved.verticalMetersPerSecond;
+    const bool changed = reanchorSurfaceExplorer(candidate, radiusMeters, relief);
+    // Two tangent lattices can sample opposite sides of a sharp wall. A successful sweep in
+    // the outgoing chart cannot grant a jump through a roof in the receiving chart.
+    const bool crossing = changed && hasDetailedTerrain(relief);
+    if (crossing && !fitsSurfaceFootprint(candidate, radiusMeters, *relief, resolved.feetMeters.y)) {
+        return false;
+    }
+    applySurfaceContact(candidate, radiusMeters, relief, resolved.feetMeters.y, changed && !crossing);
+    explorer = candidate;
+    return true;
+}
+
 } // namespace
 
 glm::dvec3 surfaceDirectionToWorld(const SurfaceExplorer& explorer, glm::dvec3 direction) noexcept {
     return explorer.east * direction.x + explorer.up * direction.y + explorer.south * direction.z;
+}
+
+double surfaceChartYawRadians(const SurfaceExplorer& explorer) noexcept {
+    if (!explorer.terrainChartYawOffsetRadians) {
+        return explorer.yawRadians;
+    }
+    return std::remainder(explorer.yawRadians + *explorer.terrainChartYawOffsetRadians, 2. * std::numbers::pi);
 }
 
 SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, double radiusMeters,
@@ -58,13 +86,14 @@ SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, dou
     const auto up = chartUp(explorer.chartMeters, radiusMeters);
     const auto east = chartEast(up);
     const auto south = glm::cross(east, up);
-    const auto forward = east * std::sin(explorer.yawRadians) - south * std::cos(explorer.yawRadians);
+    const double yaw = surfaceChartYawRadians(explorer);
+    const auto forward = east * std::sin(yaw) - south * std::cos(yaw);
     return {
         projectSurfaceChart(explorer.chartMeters, radiusMeters) +
             up * (readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + eyeHeightMeters +
                   explorer.altitudeMeters),
         forward * std::cos(explorer.pitchRadians) + up * std::sin(explorer.pitchRadians),
-        east * std::cos(explorer.yawRadians) + south * std::sin(explorer.yawRadians),
+        east * std::cos(yaw) + south * std::sin(yaw),
         up,
     };
 }
@@ -83,6 +112,14 @@ void toggleSurfaceFlight(SurfaceExplorer& explorer) noexcept {
 void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& explorer, SurfaceMotion motion,
                             double radiusMeters, double surfaceGravityMetersPerSecondSquared,
                             double maximumAltitudeMeters, double seconds, const SurfaceRelief* relief) {
+    if (seconds == 0. || (hasDetailedTerrain(relief) && !explorer.terrainChartYawOffsetRadians)) {
+        const auto previous = explorer;
+        if (reanchorSurfaceExplorer(explorer, radiusMeters, relief)) {
+            const double feet =
+                readSurfaceExplorerGroundElevationMeters(previous, radiusMeters, relief) + previous.altitudeMeters;
+            applySurfaceContact(explorer, radiusMeters, relief, feet, true);
+        }
+    }
     for (double remaining = seconds; remaining > 0.0;) {
         const double groundElevation = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
         const auto view = readSurfaceExplorerView(explorer, radiusMeters);
@@ -116,13 +153,20 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
         remaining -= step;
         const auto feet =
             glm::dvec3{explorer.chartMeters.x, groundElevation + explorer.altitudeMeters, explorer.chartMeters.y};
-        const auto resolved =
+        auto resolved =
             collision.move(explorer, relief, radiusMeters, feet, {projectedVelocity.x, 0.0, projectedVelocity.y},
                            radialMotion, verticalSpeed, motion.jump, surfaceGravityMetersPerSecondSquared, step);
-        explorer.chartMeters = {resolved.feetMeters.x, resolved.feetMeters.z};
-        explorer.radialVelocityMetersPerSecond = resolved.verticalMetersPerSecond;
-        const bool chartChanged = reanchorSurfaceExplorer(explorer, radiusMeters);
-        applySurfaceContact(explorer, radiusMeters, relief, resolved.feetMeters.y, chartChanged);
+        if (!acceptSurfaceStep(explorer, radiusMeters, relief, resolved)) {
+            // Keep gravity, jump and vertical flight while blocked. Pitch lift needs forward travel.
+            resolved = collision.move(explorer, relief, radiusMeters, feet, {}, 0., verticalSpeed, motion.jump,
+                                      surfaceGravityMetersPerSecondSquared, step);
+            if (!acceptSurfaceStep(explorer, radiusMeters, relief, resolved)) {
+                // Even a vertical sweep can slide sideways into the blocked footprint.
+                explorer.radialVelocityMetersPerSecond = 0.;
+                motion.jump = false;
+                continue;
+            }
+        }
         // Crossing a higher floor in level flight must not lose height to a contact tolerance.
         const bool landing = !explorer.flying || (resolved.onGround && resolved.feetMeters.y < feet.y);
         explorer.altitudeMeters = landing && explorer.radialVelocityMetersPerSecond == 0.0 &&
@@ -130,12 +174,6 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                                       ? 0.0
                                       : std::min(explorer.altitudeMeters, maximumAltitudeMeters);
         motion.jump = false;
-    }
-    if (glm::length(explorer.chartMeters) >= reanchorDistanceMeters) {
-        const double feet =
-            readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters;
-        reanchorSurfaceExplorer(explorer, radiusMeters);
-        applySurfaceContact(explorer, radiusMeters, relief, feet, true);
     }
 }
 
