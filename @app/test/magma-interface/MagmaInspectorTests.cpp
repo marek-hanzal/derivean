@@ -13,8 +13,9 @@ namespace {
 
 using simulation::planet::MagmaPath;
 
-constexpr world::QuantityCount kilogram = world::UnsignedCount{1} << world::massFractionBits;
-constexpr world::QuantityCount joule = world::UnsignedCount{1} << world::internalEnergyFractionBits;
+constexpr world::QuantityCount kilogram = world::UnsignedCount{1} << static_cast<unsigned>(world::massFractionBits);
+constexpr world::QuantityCount joule = world::UnsignedCount{1}
+                                       << static_cast<unsigned>(world::internalEnergyFractionBits);
 
 MagmaPath sample(std::uint32_t cell, std::uint32_t marker, int extracted, int delivered) {
     return {

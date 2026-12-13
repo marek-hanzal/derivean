@@ -1,4 +1,4 @@
-// 278 lines keep the single native tools/list response and its conditional tool schemas together.
+// 280 lines keep the single native tools/list response and its conditional tool schemas together.
 #include "mcp/fn/ListMcpTools.hpp"
 
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
@@ -179,7 +179,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "outwardSurfaceMassCounts (layer 3) and outwardBasalMassCounts (layer 2) report the lateral "
             "adjustments included in those transfers, in exact counts with massFractionBits. "
             "volume.magma.paths lists paths from the column during the last thermal interval. Each transfer "
-            "is already included in the radial mass balance. byCell and planet give cumulative budgets. "
+            "is already included in the radial mass balance. opening gives byCell and planet at start. "
+            "Current byCell and planet include an estimate from start if intervalClosed is false. "
+            "The next observation replaces that estimate, so only closed gross totals are monotone. "
             "held is the remaining liquid at outlets and is part of the upper stock. Paths give the route "
             "after fault motion. outlets give the final coordinates after the radial mass change. "
             "volume.plates reports the current region, accepted surface and layer motion, four interfaces and "

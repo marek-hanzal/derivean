@@ -1,4 +1,4 @@
-// 490 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
+// 486 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/AdvectFault.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
