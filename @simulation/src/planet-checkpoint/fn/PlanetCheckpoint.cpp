@@ -18,7 +18,7 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 16;
+constexpr std::uint32_t physicsVersion = 17;
 
 // Keep both directions on the same field order. The interval's signed changes
 // and all fractional tails use the world's exact quantity representation.
@@ -83,6 +83,8 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
                 sameSamples(verified->plateSurvey, flow->plateSurvey) &&
                 verified->outwardHeatCounts == flow->outwardHeatCounts && verified->transfers == flow->transfers &&
                 verified->surfaceTransfers == flow->surfaceTransfers &&
+                verified->basalTransfers == flow->basalTransfers &&
+                verified->openingBasalDisplacementsMeters == flow->openingBasalDisplacementsMeters &&
                 verified->openingHeightsMeters == flow->openingHeightsMeters &&
                 sameSamples(verified->responses, flow->responses) && sameSamples(verified->motions, flow->motions) &&
                 sameSamples(verified->upperResistancePascalsPerVolumeRate, flow->upperResistancePascalsPerVolumeRate) &&

@@ -1,12 +1,11 @@
-// 403 lines. A shared archive fixture checks both endpoints and the exact inputs required to replay the last interval.
+// 469 lines. A shared archive fixture checks both endpoints and the exact inputs required to replay the last interval.
 #include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
-#include "free-surface/fn/FreeSurface.hpp"
-#include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "plate-survey/schema/PlateSurvey.hpp"
+#include "thermal-evolution/fn/SilicateColumns.hpp"
 #include "thermal-history/fn/ThermalAccounting.hpp"
 #include "thermal-history/fn/ThermalInterval.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
@@ -17,7 +16,7 @@
 #include <cmath>
 #include <filesystem>
 #include <limits>
-#include <numeric>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -53,13 +52,16 @@ planet::PlanetState makeArchiveFixture() {
     state.clock = {chronology::planetGenerationEnd.epochSeconds, 0.125};
     auto& applied = history.appliedEnergyCounts;
     applied.resize(4 * grid.totalCellCount);
-    history.appliedSurfaceMassCounts.resize(grid.totalCellCount);
+    history.appliedSurfaceMassCounts.resize(2 * grid.totalCellCount);
+    inventory->basalDisplacementsMeters.resize(grid.totalCellCount);
     inventory->surfaceDisplacementsMeters.resize(grid.totalCellCount);
     applied.front() = last / 2;
     applied.back() = -applied.front() - 7 * planet::thermalCountsPerJoule - 2;
     first += 1 + applied.front();
     last += applied.back();
-    state.materials = std::make_shared<const planet::PlanetMaterials>(inventory, state.materials->hydrostaticProfile);
+    auto materials = std::make_shared<planet::PlanetMaterials>(*state.materials);
+    materials->inventory = std::move(inventory);
+    state.materials = std::move(materials);
     return state;
 }
 
@@ -101,17 +103,26 @@ void checkHistory(int& failures, const planet::PlanetState& state) {
     requireSimulationCondition(failures, !accepts(changed, state.clock),
                                "Reject signed overflow recovering the anchor");
     changed = history;
-    changed.appliedSurfaceMassCounts.pop_back();
-    requireSimulationCondition(failures, !accepts(changed, state.clock), "Each surface stock needs a signed change");
+    const std::size_t width = state.grid->totalCellCount;
+    changed.appliedSurfaceMassCounts.resize(width);
+    requireSimulationCondition(failures, !accepts(changed, state.clock), "Reject a missing plane of partial changes");
     changed = history;
     ++changed.appliedSurfaceMassCounts.front();
-    requireSimulationCondition(failures, !accepts(changed, state.clock), "Reject a one-count mass leak at the anchor");
-    changed.appliedSurfaceMassCounts.front() = std::numeric_limits<QuantityCount>::min();
-    requireSimulationCondition(failures, !accepts(changed, state.clock), "Reject overflow recovering opening mass");
-    changed.appliedSurfaceMassCounts.front() = std::numeric_limits<QuantityCount>::min() / 2;
-    changed.appliedSurfaceMassCounts.back() = changed.appliedSurfaceMassCounts.front();
+    --changed.appliedSurfaceMassCounts.back();
     requireSimulationCondition(failures, !accepts(changed, state.clock),
-                               "Reject overflow summing opening mass changes");
+                               "Equal and opposite errors in different layers cannot cancel at the anchor");
+    for (const auto offset : {std::size_t{0}, width}) {
+        changed = history;
+        auto plane = std::span(changed.appliedSurfaceMassCounts).subspan(offset, width);
+        ++plane.front();
+        requireSimulationCondition(failures, !accepts(changed, state.clock), "Reject a one-count leak at the anchor");
+        plane.front() = std::numeric_limits<QuantityCount>::min();
+        requireSimulationCondition(failures, !accepts(changed, state.clock), "Reject overflow recovering opening mass");
+        plane.front() = std::numeric_limits<QuantityCount>::min() / 2;
+        plane.back() = plane.front();
+        requireSimulationCondition(failures, !accepts(changed, state.clock),
+                                   "Reject overflow summing opening mass changes within a layer");
+    }
     changed = history;
     ++changed.anchorBudget.radiogenic.fractionalCounts;
     requireSimulationCondition(failures, !accepts(changed, state.clock), "Reject one spurious anchor budget count");
@@ -139,11 +150,15 @@ void checkHistory(int& failures, const planet::PlanetState& state) {
     ++changed.appliedEnergyCounts.front();
     requireSimulationCondition(failures, accepts(changed, {0.125}),
                                "An unfinished first interval can carry energy beyond the initial local envelope");
-    ++changed.appliedSurfaceMassCounts.front();
-    --changed.appliedSurfaceMassCounts.back();
-    requireSimulationCondition(failures, !accepts(changed, {0.125}),
-                               "Even a balanced one-count exchange cannot precede assembly");
-    changed.appliedSurfaceMassCounts = history.appliedSurfaceMassCounts;
+    for (const auto offset : {std::size_t{0}, width}) {
+        auto plane = std::span(changed.appliedSurfaceMassCounts).subspan(offset, width);
+        ++plane.front();
+        --plane.back();
+        requireSimulationCondition(failures, !accepts(changed, {0.125}),
+                                   "Even a balanced one-count exchange cannot precede assembly");
+        --plane.front();
+        ++plane.back();
+    }
     changed.anchorBudget.absorbed = changed.anchorBudget.emitted = {1, 0};
     requireSimulationCondition(failures, !accepts(changed, {0.125}),
                                "At the origin even a pair of cancelling gross flows is invalid");
@@ -196,6 +211,13 @@ void checkSurface(int& failures, const planet::PlanetState& state) {
     const auto accepts = [&] {
         return planet::validatedPlanetProfile(inventory, state.clock, history).has_value();
     };
+    auto& basal = inventory.basalDisplacementsMeters;
+    basal.clear();
+    requireSimulationCondition(failures, !accepts(), "An evolved flat base still needs one displacement per cell");
+    basal.resize(grid.totalCellCount);
+    basal.front() = std::nextafter(0., 1.);
+    requireSimulationCondition(failures, !accepts(), "Reject a base displacement unsupported by the basal mass");
+    basal.front() = 0.;
     auto& heights = inventory.surfaceDisplacementsMeters;
     heights.clear();
     requireSimulationCondition(failures, !accepts(), "An evolved flat surface still needs one height per cell");
@@ -205,47 +227,50 @@ void checkSurface(int& failures, const planet::PlanetState& state) {
     auto& receiver = portions.front().balance;
     const auto last = grid.totalCellCount - 1;
     const auto first = grid.totalCellCount - grid.panelWidth * grid.panelWidth;
-    const auto radius = grid.planetRadiusMeters;
-    const auto base = grid.sphericalRadiiMeters.at(grid.sphericalRadiiMeters.size() - 3);
-    const auto sample =
-        planet::sampleHydrostaticProfile(*state.materials->hydrostaticProfile, std::midpoint(base, radius)).value();
-    const auto redistribute = [&](QuantityCount amount) {
-        auto& changes = history.appliedSurfaceMassCounts;
-        const auto extra = amount - changes[first];
-        donor.mass -= extra;
-        receiver.mass += extra;
-        changes[first] = amount;
-        changes[last] = -amount;
-        for (auto cell : {first, last}) {
-            heights[cell] = planet::surfaceHeightMeters(radius, grid.cellAreasSquareMeters[cell],
-                                                        sample.referenceDensityKilogramsPerCubicMeter,
-                                                        world::massKilograms({.mass = changes[cell]}))
-                                .value();
-        }
-    };
+    auto changes = std::span(history.appliedSurfaceMassCounts).last(grid.totalCellCount);
     const auto original = donor.mass;
-    redistribute(original / 8);
+    const auto transfer = original / 8;
+    donor.mass -= transfer;
+    receiver.mass += transfer;
+    changes[first] = transfer;
+    changes[last] = -transfer;
+    // Derive a consistent pair of interfaces before corrupting individual
+    // archive fields. The geometry law is tested separately.
+    planet::SilicateColumnState columns;
+    if (!planet::readSilicateColumns(state, columns)) {
+        requireSimulationCondition(failures, false, "Cannot read the manufactured archive anchor");
+        return;
+    }
+    auto upper = std::span(columns.massCounts).last(grid.totalCellCount);
+    upper[first] = receiver.mass;
+    upper[last] = donor.mass;
+    if (!planet::restoreSurfaceColumns(*state.materials, columns)) {
+        requireSimulationCondition(failures, false, "Cannot reconstruct the redistributed upper stock");
+        return;
+    }
+    heights = columns.heightMeters;
     requireSimulationCondition(failures, accepts(), "Opposite surface changes with matching heights preserve mass");
-    history.appliedSurfaceMassCounts[first] = receiver.mass;
-    history.appliedSurfaceMassCounts[last] = -receiver.mass;
+    changes[first] = receiver.mass;
+    changes[last] = -receiver.mass;
     requireSimulationCondition(failures, !accepts(), "A balanced partial change cannot hide a zero-mass opening stock");
-    history.appliedSurfaceMassCounts[first] = original / 8;
-    history.appliedSurfaceMassCounts[last] = -(original / 8);
+    changes[first] = transfer;
+    changes[last] = -transfer;
     ++receiver.mass;
-    ++history.appliedSurfaceMassCounts[first];
+    ++changes[first];
     requireSimulationCondition(failures, !accepts(), "Reject a single extra mass count below height precision");
     --receiver.mass;
-    --history.appliedSurfaceMassCounts[first];
+    --changes[first];
     heights[first] = std::nextafter(heights[first], 0.);
     requireSimulationCondition(failures, !accepts(), "Reject a single rounding step in the surface displacement");
-    redistribute(original / 8);
+    heights = columns.heightMeters;
     ++donor.momentum.front();
     --receiver.momentum.front();
     requireSimulationCondition(failures, !accepts(), "Opposite momenta still violate the stationary stock model");
     donor.momentum = {};
     receiver.momentum = {};
-    redistribute(3 * (original / 4));
-    requireSimulationCondition(failures, !accepts(), "A surface exchange cannot deform the layer beneath it");
+    changes[first] = -(3 * (original / 4));
+    changes[last] = -changes[first];
+    requireSimulationCondition(failures, !accepts(), "Reject excessive thinning at the opening of a partial interval");
 }
 
 void checkThermalArchive(int& failures, const std::filesystem::path& path, const planet::PlanetState& state) {
@@ -270,10 +295,27 @@ void checkThermalArchive(int& failures, const std::filesystem::path& path, const
                                    thermal.anchor.localSeconds == state.thermal.anchor.localSeconds &&
                                    thermal.anchorBudget == state.thermal.anchorBudget &&
                                    thermal.appliedSurfaceMassCounts == state.thermal.appliedSurfaceMassCounts &&
+                                   restored.planet.materials->inventory->basalDisplacementsMeters ==
+                                       state.materials->inventory->basalDisplacementsMeters &&
                                    restored.planet.materials->inventory->surfaceDisplacementsMeters ==
                                        state.materials->inventory->surfaceDisplacementsMeters &&
                                    thermal.appliedEnergyCounts == state.thermal.appliedEnergyCounts,
                                "Both split clocks, large cancelling budgets and signed partial changes round-trip");
+    const std::size_t width = state.grid->totalCellCount;
+    for (const auto offset : {std::size_t{0}, width}) {
+        invalid = state;
+        auto plane = std::span(invalid.thermal.appliedSurfaceMassCounts).subspan(offset, width);
+        ++plane.front();
+        --plane.back();
+        bool replayRejected = false;
+        try {
+            planet::saveCheckpoint(path, invalid, 4, 3, 1);
+        } catch (const std::runtime_error& error) {
+            replayRejected = std::string_view(error.what()).contains("Inconsistent mantle energy");
+        }
+        requireSimulationCondition(failures, replayRejected,
+                                   "Partial replay must detect a balanced one-count change inside either layer");
+    }
     const auto& inventory = *state.materials->inventory;
     auto continuation = world::loadInventory(path, inventory.definitions, 1).second;
     const auto rejectsChange = [&](std::size_t offset) {
@@ -291,13 +333,20 @@ void checkThermalArchive(int& failures, const std::filesystem::path& path, const
     const auto energyLength = sizeof(std::size_t) + thermal.appliedEnergyCounts.size() * sizeof(QuantityCount);
     requireSimulationCondition(failures, rejectsChange(continuation.size() - sizeof(QuantityCount)),
                                "Reject a checksummed archive with one altered anchor energy count");
-    requireSimulationCondition(failures, rejectsChange(continuation.size() - energyLength - sizeof(QuantityCount)),
-                               "Reject a checksummed archive with one altered anchor mass count");
+    const auto lastMass = continuation.size() - energyLength - sizeof(QuantityCount);
+    requireSimulationCondition(failures, rejectsChange(lastMass), "Reject a changed upper mass count in a valid file");
+    requireSimulationCondition(failures, rejectsChange(lastMass - state.grid->totalCellCount * sizeof(QuantityCount)),
+                               "Reject a changed basal mass count in a valid file");
 }
 
 void checkClosedSurface(int& failures, const std::filesystem::path& path, const planet::PlanetState& initial) {
     auto raised = *initial.materials->inventory;
-    raised.surfaceDisplacementsMeters.resize(initial.grid->totalCellCount);
+    const std::size_t width = initial.grid->totalCellCount;
+    raised.basalDisplacementsMeters.resize(width);
+    requireSimulationCondition(failures, !planet::validatedInitialProfile(raised),
+                               "Assembly requires the empty basal field even when all shifts would be zero");
+    raised.basalDisplacementsMeters.clear();
+    raised.surfaceDisplacementsMeters.resize(width);
     requireSimulationCondition(failures, !planet::validatedInitialProfile(raised),
                                "Assembly requires the empty surface field even when all shifts would be zero");
     const auto first = planet::advancePlanet(initial, planet::nextThermalAnchor({})).value();
@@ -317,24 +366,28 @@ void checkClosedSurface(int& failures, const std::filesystem::path& path, const 
         }
         return false;
     };
-    const auto exchange = [](auto& interval) {
+    for (const auto offset : {std::size_t{0}, width}) {
+        const auto exchange = [=](auto& interval) {
+            auto plane = std::span(interval.closedIntervalSurfaceMassCounts).subspan(offset, width);
+            ++plane.front();
+            --plane.back();
+        };
+        requireSimulationCondition(failures, rejects(first, exchange, "Invalid closed surface masses"),
+                                   "The first closed interval must open with each exact assembly mass");
+        requireSimulationCondition(failures, rejects(second, exchange, "Inconsistent mantle energy"),
+                                   "Replay detects a balanced one-count exchange inside either layer");
+    }
+    const auto truncate = [=](auto& interval) {
+        interval.closedIntervalSurfaceMassCounts.resize(width);
+    };
+    requireSimulationCondition(failures, rejects(second, truncate, "Invalid closed surface masses"),
+                               "Replay cannot invent a missing opening plane");
+    const auto leak = [](auto& interval) {
         ++interval.closedIntervalSurfaceMassCounts.front();
         --interval.closedIntervalSurfaceMassCounts.back();
     };
-    requireSimulationCondition(failures, rejects(first, exchange, "Invalid closed surface masses"),
-                               "The first closed interval must open with the exact assembly mass in every cell");
-    requireSimulationCondition(failures, rejects(second, exchange, "Inconsistent mantle energy"),
-                               "Replaying a later interval detects a balanced one-count exchange at its opening");
-    const auto truncate = [](auto& interval) {
-        interval.closedIntervalSurfaceMassCounts.pop_back();
-    };
-    requireSimulationCondition(failures, rejects(second, truncate, "Invalid closed surface masses"),
-                               "Replay cannot invent a missing opening surface mass");
-    const auto leak = [](auto& interval) {
-        ++interval.closedIntervalSurfaceMassCounts.front();
-    };
     requireSimulationCondition(failures, rejects(second, leak, "Invalid closed surface masses"),
-                               "A closed interval must preserve the exact total opening mass");
+                               "Each layer must conserve mass even if their combined total is unchanged");
     const auto alterBoundary = [](auto& interval) {
         auto changed = std::make_shared<planet::PlateSurvey>(*interval.plateSurvey);
         changed->interfaces.front().motion.slidingMetersPerSecond += 1.;
@@ -347,17 +400,29 @@ void checkClosedSurface(int& failures, const std::filesystem::path& path, const 
     };
     requireSimulationCondition(failures, rejects(second, alterTransfer, "Mismatched mantle interval"),
                                "Reject an extra reported surface transfer even with an unchanged inventory");
+    const auto alterBasalTransfer = [](auto& interval) {
+        ++interval.basalTransfers.at(0);
+    };
+    requireSimulationCondition(failures, rejects(second, alterBasalTransfer, "Mismatched mantle interval"),
+                               "Reject one changed basal transfer with an unchanged inventory");
+    const auto alterOpening = [](auto& interval) {
+        interval.openingBasalDisplacementsMeters.at(0) += 1.;
+    };
+    requireSimulationCondition(failures, rejects(second, alterOpening, "Mismatched mantle interval"),
+                               "Reject a displaced opening base with unchanged masses");
     const auto saved = planet::loadCheckpoint(path, 1);
     const auto& replay = *saved.planet.materials->mantleFlow;
     const auto& expected = *second.materials->mantleFlow;
     requireSimulationCondition(
         failures,
         saved.revision == 3 && saved.planet.thermal.appliedSurfaceMassCounts.empty() &&
-            replay.closedIntervalSurfaceMassCounts.size() == initial.grid->totalCellCount &&
+            replay.closedIntervalSurfaceMassCounts.size() == 2 * initial.grid->totalCellCount &&
             replay.closedIntervalSurfaceMassCounts == expected.closedIntervalSurfaceMassCounts &&
+            replay.openingBasalDisplacementsMeters == first.materials->inventory->basalDisplacementsMeters &&
             replay.openingHeightsMeters == first.materials->inventory->surfaceDisplacementsMeters &&
-            replay.transfers == expected.transfers && replay.surfaceTransfers == expected.surfaceTransfers &&
-            replay.plateSurvey && expected.plateSurvey && *replay.plateSurvey == *expected.plateSurvey &&
+            replay.basalTransfers == expected.basalTransfers && replay.transfers == expected.transfers &&
+            replay.surfaceTransfers == expected.surfaceTransfers && replay.plateSurvey && expected.plateSurvey &&
+            *replay.plateSurvey == *expected.plateSurvey &&
             *replay.loopRatesCubicMetersPerSecond == *expected.loopRatesCubicMetersPerSecond,
         "Cold replay reproduces the opening surface, individual transfers and loop rates");
 }
@@ -384,6 +449,7 @@ int runThermalArchiveTests() {
     // manufactured anchor so the last interval can also be replayed.
     auto materials = std::make_shared<planet::PlanetMaterials>(*anchor.materials);
     auto inventory = std::make_shared<world::MaterialInventory>(*materials->inventory);
+    inventory->basalDisplacementsMeters.resize(anchor.grid->totalCellCount);
     inventory->surfaceDisplacementsMeters.resize(anchor.grid->totalCellCount);
     materials->inventory = std::move(inventory);
     anchor.materials = std::move(materials);

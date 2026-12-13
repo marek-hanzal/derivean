@@ -15,6 +15,8 @@ struct ThermalHistory {
     time::SimulationClock anchor{};
     ThermalBudget anchorBudget{};
     std::vector<world::QuantityCount> appliedEnergyCounts{};
+    // Two complete planes in silicate stock order, basal then surface.
+    // The closed interval stores the same planes as absolute opening counts.
     std::vector<world::QuantityCount> appliedSurfaceMassCounts{};
 };
 

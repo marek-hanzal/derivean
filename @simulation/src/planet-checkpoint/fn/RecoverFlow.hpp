@@ -12,24 +12,45 @@
 
 namespace derivean::simulation::planet {
 
-[[nodiscard]] inline bool restoreClosedSurface(const PlanetMaterials& materials, SilicateColumnState& columns,
-                                               std::span<const world::QuantityCount> input, bool initial) {
-    if (!materials.network || input.size() != materials.inventory->grid->totalCellCount ||
-        columns.massCounts.size() < input.size() ||
-        (initial && !std::ranges::equal(input, materials.network->referenceSurfaceMassCounts))) {
+// readSilicateColumns returns the anchor. At a closed boundary this is
+// the final stock, otherwise it is the stock before the signed changes.
+[[nodiscard]] inline bool recoverSurfaceMasses(const PlanetMaterials& materials, SilicateColumnState& columns,
+                                               std::span<world::QuantityCount> expectedMass,
+                                               std::span<const world::QuantityCount> recorded, bool closed,
+                                               bool initial) {
+    const std::size_t width = materials.inventory->grid->totalCellCount;
+    if (!materials.network || recorded.size() != 2 * width || columns.massCounts.size() < recorded.size() ||
+        expectedMass.size() != columns.massCounts.size()) {
         return false;
     }
-    // The committed endpoint already balances against assembly. Require
-    // this interval to preserve that total down to the last mass count.
-    auto surface = std::span(columns.massCounts).last(input.size());
-    world::QuantityCount change{};
-    for (std::size_t cell = 0; cell < input.size(); ++cell) {
-        if (input[cell] <= 0 || __builtin_add_overflow(change, input[cell] - surface[cell], &change)) {
+    auto opening = std::span(columns.massCounts).last(recorded.size());
+    auto closing = expectedMass.last(recorded.size());
+    const auto& network = *materials.network;
+    std::size_t index = 0;
+    for (const auto* reference : {&network.referenceBasalMassCounts, &network.referenceSurfaceMassCounts}) {
+        if (reference->size() != width) {
             return false;
         }
-        surface[cell] = input[cell];
+        // Lateral exchange preserves each shell separately. A leak between
+        // shells can leave their combined mass and even the surface unchanged.
+        world::QuantityCount change{};
+        for (const auto assembled : *reference) {
+            if (closed) {
+                opening[index] = recorded[index];
+            } else if (__builtin_add_overflow(opening[index], recorded[index], &closing[index])) {
+                return false;
+            }
+            if (opening[index] <= 0 || closing[index] <= 0 || (initial && opening[index] != assembled) ||
+                __builtin_add_overflow(change, closing[index] - opening[index], &change)) {
+                return false;
+            }
+            ++index;
+        }
+        if (change != 0) {
+            return false;
+        }
     }
-    return change == 0 && restoreSurfaceColumns(materials, columns);
+    return !closed || restoreSurfaceColumns(materials, columns);
 }
 
 // Re-evaluate one interval from its physical inputs. Never deserialize
@@ -43,14 +64,15 @@ namespace derivean::simulation::planet {
                 validCumulativeHeat(inputBudget.radiogenic) &&
                 (!time::areSimulationClocksEqual(start, {}) || inputBudget == ThermalBudget{}),
             "Invalid initial mantle accounts");
+    const auto& history = state.thermal;
     if (time::areSimulationClocksEqual(state.clock, {})) {
-        require(input.empty() && surfaceMass.empty() && time::areSimulationClocksEqual(start, {}),
+        require(input.empty() && surfaceMass.empty() && history.appliedSurfaceMassCounts.empty() &&
+                    history.appliedEnergyCounts.empty() && time::areSimulationClocksEqual(start, {}),
                 "Unexpected initial mantle flow");
         return {};
     }
-    const auto& history = state.thermal;
     const auto next = nextThermalAnchor(start);
-    const bool closed = history.appliedEnergyCounts.empty();
+    const bool closed = time::areSimulationClocksEqual(history.anchor, state.clock);
     require(validThermalInterval(start, start) && time::compareSimulationClocks(start, state.clock) < 0 &&
                 (closed ? time::areSimulationClocksEqual(next, state.clock)
                         : (input.empty() && surfaceMass.empty() && inputBudget == ThermalBudget{} &&
@@ -68,20 +90,17 @@ namespace derivean::simulation::planet {
                                                                              }),
                 "Invalid closed mantle inputs");
         columns.energyCounts = input;
-        require(restoreClosedSurface(*state.materials, columns, surfaceMass, time::areSimulationClocksEqual(start, {})),
-                "Invalid closed surface masses");
     } else {
         for (std::size_t index = 0; index < expectedEnergy.size(); ++index) {
             require(!__builtin_add_overflow(expectedEnergy[index], history.appliedEnergyCounts[index],
                                             &expectedEnergy[index]),
                     "Invalid partial mantle energy");
         }
-        auto surface = std::span(expectedMass).last(state.grid->totalCellCount);
-        for (std::size_t cell = 0; cell < surface.size(); ++cell) {
-            require(!__builtin_add_overflow(surface[cell], history.appliedSurfaceMassCounts[cell], &surface[cell]),
-                    "Invalid partial surface mass");
-        }
     }
+    require(recoverSurfaceMasses(*state.materials, columns, expectedMass,
+                                 closed ? surfaceMass : history.appliedSurfaceMassCounts, closed,
+                                 time::areSimulationClocksEqual(start, {})),
+            closed ? "Invalid closed surface masses" : "Invalid partial surface masses");
     auto flow = std::make_shared<MantleFlow>();
     flow->start = start;
     flow->closedIntervalInputCounts = std::move(input);
@@ -104,6 +123,7 @@ namespace derivean::simulation::planet {
     const auto seconds = flow->durationSeconds;
     require(sunlight && advanceInterval(columns, snapshot, budget, *sunlight, start, seconds, flow.get(), workspace) &&
                 columns.energyCounts == expectedEnergy && columns.massCounts == expectedMass &&
+                columns.basalDisplacementsMeters == materials->inventory->basalDisplacementsMeters &&
                 columns.heightMeters == materials->inventory->surfaceDisplacementsMeters && budget == history.budget,
             "Inconsistent mantle energy, mass, height or interval");
     survey = surveyFaults(*state.grid, columns, *flow->faults);
