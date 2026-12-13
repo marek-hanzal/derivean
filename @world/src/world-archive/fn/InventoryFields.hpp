@@ -1,5 +1,6 @@
 #pragma once
 #include "world-material/schema/MaterialInventory.hpp"
+#include <stdexcept>
 #include <type_traits>
 
 namespace derivean::world::archive {
@@ -14,6 +15,9 @@ template <class Stream, class Value> void inventoryFields(Stream& stream, Value&
                value.throughSide, value.donorRadialIndex, value.entryRadialIndex, value.transportedVolumeCubicMeters);
     } else if constexpr (std::is_same_v<Type, MaterialBalance>) {
         stream(value.mass, value.internalEnergy, value.momentum);
+    } else if constexpr (std::is_same_v<Type, Underthrust>) {
+        stream(value.hostCellIndex, value.hostSide, value.sourceCellIndex, value.massCounts,
+               value.footprintSquareMeters, value.normalForceNewtons);
     } else if constexpr (std::is_same_v<Type, MaterialRange>) {
         stream(value.first, value.count, value.state);
     } else if constexpr (std::is_same_v<Type, MaterialBlock>) {
@@ -74,11 +78,35 @@ template <class Stream, class Value> void inventoryFields(Stream& stream, Value&
     }
 }
 
+struct Decoder;
+
+// The current inventory and the opening snapshot use exactly the same sparse record.
+// Bound allocation before reading any host. Stock and geometry need the actual planes.
+template <class Stream, class Records> void underthrustFields(Stream& stream, const WorldGrid& grid, Records& records) {
+    auto count = records.size();
+    stream(count);
+    if (count > 4 * static_cast<std::size_t>(grid.totalCellCount)) {
+        throw std::runtime_error("Too many checkpoint underthrusts");
+    }
+    if constexpr (std::is_same_v<Stream, Decoder>) {
+        constexpr auto recordBytes =
+            2 * sizeof(std::uint32_t) + sizeof(unsigned) + sizeof(QuantityCount) + 2 * sizeof(double);
+        if (count > stream.remaining.size() / recordBytes) {
+            throw std::runtime_error("Incomplete checkpoint underthrusts");
+        }
+        records.resize(count);
+    }
+    for (auto& record : records) {
+        stream(record);
+    }
+}
+
 template <class Stream, class Inventory> void inventoryMetadata(Stream& stream, Inventory& inventory) {
     stream(inventory.definitions, inventory.compositions, inventory.events, inventory.nextIdentifier,
            inventory.partition, inventory.layouts, inventory.movingParts, inventory.partIndex, inventory.remainders,
            inventory.faceContinuation.remainders, inventory.faceContinuation.nextOutlet, inventory.history,
            inventory.lastTransferInstant, inventory.surfaceDisplacementsMeters, inventory.basalDisplacementsMeters,
            inventory.massResiduals);
+    underthrustFields(stream, *inventory.grid, inventory.underthrusts);
 }
 } // namespace derivean::world::archive
