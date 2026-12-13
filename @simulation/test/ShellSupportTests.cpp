@@ -33,16 +33,23 @@ void setEnergy(world::MaterialInventory& inventory, std::uint32_t cell, std::uin
     balance.internalEnergy = (balance.mass / (world::UnsignedCount{1} << difference)) * joulesPerKilogram;
 }
 
-// Reference for the in-plane resultant in docs/architecture.md. Integrate Seager (1–2)
-// with M(r) = A + B*r³ for the two-density sphere. In each stock take the minimum
-// contact area through its outer face, then sum the local Maxwell response at equal
+// In-plane resultant in docs/architecture.md. Integrate Seager (1–2) with M(r) = A + B*r³.
+// Take contact minima through stock faces, then sum the local Maxwell response at equal
 // depth midpoints using Bower (14–15), Foley (5) and Head (Table 1). Refining
-// 32768 to 131072 strips per stock changes these lengths by < 0.000012 m.
-// Allow 1 mm for quadrature and 1 micrometre for rounding analytic lengths.
+// 32768 to 131072 strips changed lengths by < 0.012 mm. Allow 1 mm for quadrature, 1 µm for analytic rounding.
 constexpr double integralToleranceMeters = 1.e-3;
 constexpr double analyticToleranceMeters = 1.e-6;
 
 void checkPressure(int& failures, world::MaterialInventory inventory, planet::HydrostaticProfile profile) {
+    // At 0 K viscosity is constant. Doubling the cold exponent scales it by 9611.582899, so
+    // shortening the hold by this factor gives the same H = 99546.875 exp(-G t / viscosity).
+    setEnergy(inventory, 0, 3, 0);
+    requireSimulationNear(failures, "Cold limit, 0 K", shellThicknessMeters(inventory, profile, 0).value(),
+                          98323.5367718, analyticToleranceMeters, "m");
+    requireSimulationNear(
+        failures, "Doubled cold exponent, 0 K",
+        shellThicknessMeters(inventory, profile, 0, planet::supportDurationSeconds / 9611.582899082783).value(),
+        99546.746934056, analyticToleranceMeters, "m");
     setEnergy(inventory, 0, 3, 450000);
     requireSimulationNear(failures, "450 K, 0 to 4.33247 GPa, 100000 Julian years",
                           shellThicknessMeters(inventory, profile, 0).value(), 52136.8787776, integralToleranceMeters,
